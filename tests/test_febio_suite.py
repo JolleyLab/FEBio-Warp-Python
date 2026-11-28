@@ -64,11 +64,16 @@ EXACT = {
     "mi24": (1e-9, "hex8, static"),
     "sh54": (1e-9, "quad4 shells, static"),
     "sh56": (1e-9, "quad4 shells, static; FEBio's line search acts"),
-    "sh58": (1e-5, "quad4 shells, dynamic, automatic time stepping; FEBio's line search acts from step 15"),
+    "sh58": (5e-5, "quad4 shells, dynamic, automatic time stepping; FEBio's line search acts from step 15"),
 }
 # sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
 # most of them. On CPU the count is FEBio's 435 exactly; on CUDA, where sums
-# are rounded in another order, it was 432 when this was written.
+# are rounded in another order, it was 432 when this was written. The order
+# also varies from one CUDA run to the next (sums accumulated by many threads),
+# so the path does too: the norm is within 3e-7 of FEBio's on CPU, and on a
+# Quadro RTX 8000 it was 1.1e-5 to 1.2e-5 away in about one run in five and
+# closer in the others (ten runs, November 28, 2026). Hence the limit 5e-5 for
+# this problem, where the others of the group have 1e-9.
 ITERATION_SLACK = {"sh58": 5}
 NORM = {
     "mi02": (1e-5, "FEBio: BFGS"),
