@@ -33,7 +33,7 @@ For scale: the same forward run took 134 s before the contact code was changed t
 
 ### A second workload
 
-Shape enforcement of valve leaflets against a fixed target surface (the FINESSE method; public inputs of FEBio model repository project 137), run with the same package and a solver wrapper that is on a branch not yet merged. The numbers of this subsection are from that work, on the second GPU of the same machine with the same library versions; they were not re-measured for this note.
+Shape enforcement of valve leaflets against a fixed target surface (the FINESSE method; public inputs of FEBio model repository project 137), run with the same package and its second cuDSS wrapper (`src/warp_febio/solvers/linear/cudss_reuse.py`, the methods `cudss-padded` and `cudss-reuse`; on `main` since November 28). The numbers of this subsection were measured while that code was being written, on the second GPU of the same machine with the same library versions; they were not re-measured for this note. The three inputs are public and are not stored in this repository.
 
 | Input | Block rows, blocks | What was measured |
 | --- | --- | --- |

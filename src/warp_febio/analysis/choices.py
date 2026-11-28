@@ -80,6 +80,20 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="slide-line tangent",
+        argument="slide_line_tangent",
+        default="exact",
+        febio="febio",
+        values={
+            "exact": "the second derivative of the constraint's energy, also where the secondary line moves or ends",
+            "febio": "FEBio's ContactNodalStiffness, w eps (I - t t^T): the exact one in a special case",
+        },
+        why=(
+            "one tangent for Newton and for the adjoint; the same solution in fewer iterations, 47 against 105 "
+            "on the generated case (docs/design/shape_enforcement.md)"
+        ),
+    ),
+    Choice(
         area="tension-only springs",
         argument="springs",
         default="febio",
