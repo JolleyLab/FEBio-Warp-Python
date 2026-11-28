@@ -128,6 +128,28 @@ class SmoothTierTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_system(model, device=DEVICE, contact="other")
 
+    def test_margin_of_the_pair_list_does_not_change_the_run(self):
+        """The smooth tier keeps its pair list over iterates with a margin
+        (in_run.SMOOTH_SKIN). A run without the margin takes the same
+        iterations and ends at the same state."""
+        from warp_febio.contact import in_run
+
+        _, contact, with_margin, _ = self.at_the_end("sh_self_contact_fold", "smooth")
+        self.assertGreater(contact.potential.search.skin, 0.0)
+        self.assertGreater(contact.potential.search.reuses, 0)
+        self.assertGreaterEqual(contact.candidates, contact.pairs)
+        kept = in_run.SMOOTH_SKIN
+        in_run.SMOOTH_SKIN = 0.0
+        try:
+            _, plain, without, _ = self.at_the_end("sh_self_contact_fold", "smooth")
+        finally:
+            in_run.SMOOTH_SKIN = kept
+        self.assertEqual(plain.potential.search.skin, 0.0)
+        self.assertEqual(plain.pairs, contact.pairs)
+        self.assertEqual([s.iterations for s in without.states], [s.iterations for s in with_margin.states])
+        u, v = without.states[-1].displacement, with_margin.states[-1].displacement
+        self.assertLess(abs(u - v).max(), 1e-10 * abs(u).max())
+
     def test_close_to_febio_form_on_the_small_cases(self):
         """A different model, so not equal: within a few percent here, with
         the same active pairs."""

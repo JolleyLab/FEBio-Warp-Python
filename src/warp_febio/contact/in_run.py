@@ -76,6 +76,14 @@ TIERS = ("febio", "smooth")
 #: the open mitral input (mesh spacing about R_out) 1.0 leaves in-plane
 #: pairs of one leaflet active and 1.5 to 3 give one and the same result.
 SMOOTH_EXCLUSION = 1.5
+#: Margin of the pair list of the smooth tier, in units of R_out
+#: (contact/search.py, "A margin on the list"). The list is kept while no
+#: contact point has moved farther than half of it, and with the list the
+#: sparsity pattern of the contact tangent, which a direct solver would
+#: otherwise analyse again at every change. It does not change a result: the
+#: pairs it adds are beyond R_out and contribute nothing. Not used with
+#: FEBio's form of the law, whose normal test selects pairs by the state.
+SMOOTH_SKIN = 0.2
 _FACETS = ("quad4", "tri3")
 
 
@@ -151,6 +159,7 @@ class ContactPotentialInRun(Term):
         params, kwargs, rule = from_febio_block(block, scale=2.0 if same else 1.0)
         if tier == "smooth":
             kwargs["weight_mode"] = "reference"
+            kwargs["skin"] = SMOOTH_SKIN * float(np.max(params.r_out))
         self.r_out = float(np.max(params.r_out))
         # Contact points are addressed by entries of the field table: a point
         # moves with the `displacement` entries of its facet's nodes (for a
@@ -175,15 +184,30 @@ class ContactPotentialInRun(Term):
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
-        self.pairs = 0
+        #: Pairs in the list. With a margin on the list (the smooth tier)
+        #: some are beyond R_out; `pairs` counts those within.
+        self.candidates = 0
+        self._pairs = 0
         self._K = None
+
+    @property
+    def pairs(self) -> int:
+        """Pairs within R_out at the last `update` (FEBio: the active pairs)."""
+        if self._pairs is None:
+            self._pairs = self.potential.active_pairs() if self.candidates else 0
+        return self._pairs
+
+    def select(self, x: wp.array) -> None:
+        """The pair search for positions `x`."""
+        self.candidates = self.potential.build_pairs(x)
+        self._pairs = None if self.potential.search.skin > 0.0 else self.candidates
 
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
         """Current positions, then the pair search (FEContactPotential::Update)."""
         wp.launch(_positions, dim=self.n, inputs=[self.X, state.u], outputs=[self.x], device=self.device)
-        self.pairs = self.potential.build_pairs(self.x)
+        self.select(self.x)
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
@@ -205,7 +229,7 @@ class ContactPotentialInRun(Term):
         """K_c = d2E_c/dx2 over the current pairs as a block matrix with the
         constrained rows and columns zeroed, or None without pairs. Call
         after `update`."""
-        if self.pairs == 0:
+        if self.candidates == 0:
             return None
         self.potential.search.update_points(self.x)
         self._K = K = self.potential.hessian_bsr(dest=self._K)

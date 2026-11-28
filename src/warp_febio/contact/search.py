@@ -45,6 +45,19 @@ through the surface point's normal. With ``w_tol > 0`` the energy is not
 continuous in the positions (a pair in range can be switched by the normal
 test); with ``w_tol = 0`` it is C2.
 
+A margin on the list (``skin``). With ``skin`` above zero the list holds every
+pair within the outer radius plus ``skin``, and is kept, not rebuilt, as long
+as no point has moved farther than half of ``skin`` since it was built: no
+pair can then have come within the outer radius without being in the list (a
+neighbor list with a margin, as in molecular dynamics: Verlet, Phys Rev 159,
+98-103, 1967, doi:10.1103/PhysRev.159.98). The
+pairs beyond the outer radius contribute nothing to the energy, the force or
+the tangent, so the result is the one without a margin. What it buys is a
+pair list, and with it a sparsity pattern of the contact tangent, that stays
+the same over many iterates, so that a direct solver need not analyse a new
+pattern at each of them. It needs a selection that does not depend on the
+current normals, so it is refused with ``w_tol`` above zero.
+
 Not yet implemented from FEBio: ``check_intersections``.
 """
 
@@ -174,6 +187,7 @@ def pair_active(
     pair_class: wp.array2d(dtype=int),
     r_out: wp.array(dtype=f64),
     w_tol: f64,
+    margin: f64,
 ) -> bool:
     c = pair_class[body[i], body[j]]
     if c < 0:
@@ -182,7 +196,7 @@ def pair_active(
     dist = wp.length(d)
     if dist <= f64(0.0):  # coincident points have no direction; never pair them
         return False
-    if dist - radius[i] - radius[j] >= r_out[c]:
+    if dist - radius[i] - radius[j] >= r_out[c] + margin:
         return False
     if w_tol > f64(0.0):
         e = d / dist
@@ -213,6 +227,7 @@ def count_pairs(
     exclusion: int,
     search_radius: f64,
     r_self: f64,
+    margin: f64,
     counts: wp.array(dtype=int),
 ):
     i = wp.tid()
@@ -221,7 +236,7 @@ def count_pairs(
     j = int(0)
     while wp.hash_grid_query_next(q, j):
         if j > i:
-            if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol):
+            if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol, margin):
                 if not pair_excluded(i, j, body, element, ref_pts, r_self, pt_nodes, exclusion):
                     n += 1
     counts[i] = n
@@ -243,6 +258,7 @@ def fill_pairs(
     exclusion: int,
     search_radius: f64,
     r_self: f64,
+    margin: f64,
     offsets: wp.array(dtype=int),
     pairs: wp.array(dtype=wp.vec2i),
 ):
@@ -253,7 +269,7 @@ def fill_pairs(
     j = int(0)
     while wp.hash_grid_query_next(q, j):
         if j > i:
-            if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol):
+            if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol, margin):
                 if not pair_excluded(i, j, body, element, ref_pts, r_self, pt_nodes, exclusion):
                     if k < cap:
                         pairs[k] = wp.vec2i(i, j)
@@ -270,6 +286,13 @@ def total_from_scan(
     n_pairs[0] = offsets[last] + counts[last]
 
 
+@wp.kernel
+def largest_point_move(pts: wp.array(dtype=vec3d), pts0: wp.array(dtype=vec3d), largest: wp.array(dtype=f64)):
+    """largest[0] = max over points of |pts - pts0|^2."""
+    i = wp.tid()
+    wp.atomic_max(largest, 0, wp.length_sq(pts[i] - pts0[i]))
+
+
 class PairSearch:
     """Device-resident contact points and their current pair list.
 
@@ -280,7 +303,8 @@ class PairSearch:
     ``exclusion`` is ``"element"``, ``"neighbors"`` or ``"none"`` (module
     notes). ``grid_dim`` is the hash grid resolution per axis and
     ``pairs_per_point`` the initial pair-buffer capacity per point; both are
-    performance tunables, and the buffer grows on overflow.
+    performance tunables, and the buffer grows on overflow. ``skin`` is the
+    margin of the list (module notes); zero rebuilds the list at every call.
     """
 
     EXCLUSION_MODES = {"none": 0, "element": 1, "neighbors": 2}
@@ -297,6 +321,7 @@ class PairSearch:
         device: str = "cpu",
         grid_dim: int = 64,
         pairs_per_point: int = 48,
+        skin: float = 0.0,
     ):
         self.points = points
         self.device = device
@@ -306,6 +331,11 @@ class PairSearch:
         self.exclusion = self.EXCLUSION_MODES[exclusion]
         self.r_self = float(r_self)
         self.w_tol = float(w_tol)
+        self.skin = float(skin)
+        if self.skin < 0.0:
+            raise ValueError("skin must not be negative")
+        if self.skin > 0.0 and self.w_tol > 0.0:
+            raise ValueError("a pair list with a margin (skin) needs w_tol = 0: the normal test depends on the state")
         pair_class = np.asarray(pair_class, dtype=np.int32)
         r_out = np.asarray(r_out, dtype=np.float64)
         if pair_class.ndim != 2 or pair_class.shape[0] != pair_class.shape[1]:
@@ -339,8 +369,16 @@ class PairSearch:
         self.pairs = wp.zeros(self.capacity, dtype=wp.vec2i, device=device)
         self.grid = wp.HashGrid(grid_dim, grid_dim, grid_dim, device=device, dtype=f64)
         # every pair whose effective distance can be below r_out must be in reach
-        self.search_radius = float(r_out.max() + 2.0 * points.radius.max())
+        self.search_radius = float(r_out.max() + 2.0 * points.radius.max() + self.skin)
         self.n_pairs = 0
+        #: True when `n_pairs` on the host is the count of the list on the device.
+        self.count_known = True
+        #: Points at which the list in hand was built (skin > 0), and how
+        #: often a list was built and kept, for measurements.
+        self._built_at = None
+        self._moved = wp.zeros(1, dtype=f64, device=device)
+        self.builds = 0
+        self.reuses = 0
 
         ref_x = wp.array(np.asarray(ref_node_x, dtype=np.float64), dtype=vec3d, device=device)
         self.ref_pts = wp.zeros(self.n_pts, dtype=vec3d, device=device)
@@ -385,7 +423,31 @@ class PairSearch:
             self.exclusion,
             f64(self.search_radius),
             f64(self.r_self),
+            f64(self.skin),
         ]
+
+    def launch_dim(self) -> int:
+        """How many pairs a kernel over the list has to visit: the count when
+        the host knows it, the whole buffer otherwise (the kernels return
+        early beyond the count on the device)."""
+        return max(self.n_pairs, 1) if self.count_known else self.capacity
+
+    def invalidate(self) -> None:
+        """Forget the list in hand, so that the next `build` searches."""
+        self._built_at = None
+
+    def _list_still_valid(self) -> bool:
+        if self.skin <= 0.0 or self._built_at is None:
+            return False
+        self._moved.zero_()
+        wp.launch(
+            largest_point_move,
+            dim=self.n_pts,
+            inputs=[self.pts, self._built_at],
+            outputs=[self._moved],
+            device=self.device,
+        )
+        return float(self._moved.numpy()[0]) < (0.5 * self.skin) ** 2
 
     def build(self, node_x: wp.array, sync: bool = True) -> int:
         """Enumerate the pairs of configuration ``node_x``.
@@ -396,6 +458,11 @@ class PairSearch:
         it returns True, since an overflowed list is incomplete.
         """
         self.update_points(node_x)
+        if sync and self._list_still_valid():
+            self.reuses += 1
+            return self.n_pairs
+        self._built_at = None
+        self.builds += 1
         self.grid.build(self.pts, self.search_radius)
         sel = self._selection_args()
         wp.launch(
@@ -420,8 +487,12 @@ class PairSearch:
             outputs=[self.pairs],
             device=self.device,
         )
-        if sync and self.check_overflow():
-            return self.build(node_x, sync=True)
+        self.count_known = False
+        if sync:
+            if self.check_overflow():
+                return self.build(node_x, sync=True)
+            if self.skin > 0.0:
+                self._built_at = wp.clone(self.pts)
         return self.n_pairs
 
     def check_overflow(self) -> bool:
@@ -429,6 +500,7 @@ class PairSearch:
         device count is reset to zero so that no kernel consumes the incomplete
         list, and True is returned: the caller must build again."""
         self.n_pairs = int(self.n_pairs_dev.numpy()[0])
+        self.count_known = True
         if self.n_pairs > self.capacity:
             self.capacity = int(1.5 * self.n_pairs) + 16
             self.pairs = wp.zeros(self.capacity, dtype=wp.vec2i, device=self.device)

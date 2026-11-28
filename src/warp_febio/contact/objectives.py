@@ -158,7 +158,7 @@ class CoaptationMeasures:
         x = wp.zeros(term.n, dtype=vec3d, device=device, requires_grad=True)
         # Selection first, outside the tape: positions, then the pair search.
         wp.launch(_positions, dim=term.n, inputs=[term.X, u_dev], outputs=[x], device=device)
-        term.pairs = pot.build_pairs(x)
+        term.select(x)
         pot.energy.zero_()
         pot.f_pts.zero_()
         self._force.zero_()
@@ -169,10 +169,14 @@ class CoaptationMeasures:
             if pot.weight_mode == "current":
                 s.update_points(x)  # FEBio's form: current weights (values only)
             else:
-                wp.launch(interpolate_points, dim=s.n_pts, inputs=[x, s.pt_nodes, s.pt_w], outputs=[s.pts], device=device)
+                wp.launch(
+                    interpolate_points, dim=s.n_pts, inputs=[x, s.pt_nodes, s.pt_w], outputs=[s.pts], device=device
+                )
             args = pot._pair_args()
-            wp.launch(pair_energy_force, dim=s.capacity, inputs=args, outputs=[pot.energy, pot.f_pts], device=device)
-            wp.launch(_pair_force_sum, dim=s.capacity, inputs=args, outputs=[self._force], device=device)
+            wp.launch(
+                pair_energy_force, dim=s.launch_dim(), inputs=args, outputs=[pot.energy, pot.f_pts], device=device
+            )
+            wp.launch(_pair_force_sum, dim=s.launch_dim(), inputs=args, outputs=[self._force], device=device)
             wp.launch(
                 _soft_area,
                 dim=s.n_pts,
