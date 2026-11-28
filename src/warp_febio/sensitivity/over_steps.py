@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Gradients of an output through the steps of a dynamic run.
+
+TEMPLATE (sensitivity over steps, November 2026). Structure for discussion,
+not final. Design note: docs/design/sensitivity.md, sections 2 and 7.
+
+FEBio counterpart: none. FEBio has no adjoint.
+
+The idea
+    Step n of a dynamic run solves R_n(u_n; s_{n-1}, p) = 0 for the
+    displacement u_n, where s_{n-1} = (u, v, a) of the step before and the
+    velocity and acceleration of the step follow from u_n and s_{n-1} by
+    FEBio's update (analysis/dynamics.py, `_kinematics`). For an output J of
+    the stored states, one sweep from the last step to the first gives the
+    derivative with respect to every parameter:
+
+        g      = dJ/du_n as accumulated so far, with what v_n and a_n pass to u_n
+        K_n^T lambda_n = g                       one transpose solve
+        dJ/dp       += lambda_n . dR_n/dp        one reverse pass of the residual
+        dJ/ds_{n-1} += lambda_n . dR_n/ds_{n-1}, and what v_n and a_n pass back
+
+    K_n = -dR_n/du_n is the exact tangent of the step, with the mass and the
+    damping in it and the contact tangent at the pairs of the converged
+    state. The Newton iterations are not recorded.
+
+How Warp is used
+    One `wp.Tape` per step over the forward kernels: the kinematics update,
+    every term's `update` and `residual`, and the inertial and damping
+    forces. One reverse pass of it, seeded with lambda_n at the residual and
+    with the accumulated sensitivities at v_n and a_n, gives the last two
+    lines above at once.
+
+Held fixed (decision S3 of the note)
+    The step sizes, whatever chose them; the contact pairs of each converged
+    state; the path of the line search. The gradient is that of the steps
+    actually taken.
+
+Limits of this template
+    One dynamic step series. The mass and the damping coefficients carry no
+    gradient (they are constants of the system), so a density or a truss
+    area is differentiated through the stiffness only. Materials with
+    history are not covered. Contact with FEBio's form of the law gives a
+    gradient that is off, as for one solve; use the smooth tier.
+"""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+import warp as wp
+
+from ..analysis.dynamics import _kinematics
+from ..assembly.system import State, System
+from ..solvers.linear.warp_linear import solve
+from .adjoint import adjoint_solve
+
+vec3d = wp.vec3d
+
+
+def _seed(seeds, k, shape):
+    """dJ/du of state k as a host array, or zeros. `seeds` is a dict by state
+    index, or a callable of the index that may return None."""
+    value = seeds(k) if callable(seeds) else seeds.get(k)
+    return np.zeros(shape) if value is None else np.asarray(value, dtype=np.float64)
+
+
+def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "direct", say=None):
+    """dJ/dp for every parameter array of the system, through a dynamic run.
+
+    Args:
+        system: The system that was run.
+        states: Every converged State of the run in order, the initial one
+            included (`run(system, keep_states=True)`).
+        dJ_du: The derivative of the output with respect to the displacements
+            of the states it reads: a dict from the index of a state to an
+            (n_entries, 3) host array, or a callable of the index (None where
+            the output does not read the state). Negative indices count from
+            the end in a dict.
+        linear_solver: As for the forward run.
+        say: Optional callable for one line per step.
+
+    Returns:
+        A dict keyed like `system.parameters()`.
+    """
+    if system.time_integration is None or any(s.v is None for s in states):
+        raise ValueError(
+            "run_gradient is for a dynamic run; a static one needs only parameter_gradient at its last state"
+        )
+    ti, n, device = system.time_integration, system.n, system.device
+    count = len(states)
+    if isinstance(dJ_du, dict):
+        dJ_du = {k % count: v for k, v in dJ_du.items()}
+    for a, b in itertools.pairwise(states):
+        if abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
+            raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
+    params = system.parameters()
+    for array in params.values():
+        array.grad.zero_()
+    totals = {key: np.zeros_like(array.numpy(), dtype=np.float64) for key, array in params.items()}
+    free = system.fields.free
+    shape = (n, 3)
+    grad_array = lambda host: wp.array(host, dtype=vec3d, device=device)
+
+    # Sensitivities of J to the state in hand, as host arrays.
+    u_bar = _seed(dJ_du, count - 1, shape)
+    v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+    for k in range(count - 1, 0, -1):
+        state, before = states[k], states[k - 1]
+        dt = state.dt
+        # What v_n and a_n pass to u_n (the kinematics update is linear in u_n):
+        # da/du = 1 / (beta dt^2), dv/du = gamma / (beta dt).
+        g = (u_bar + a_bar / (ti.beta * dt * dt) + v_bar * ti.gamma / (ti.beta * dt)) * free
+        if not g.any() and not v_bar.any() and not a_bar.any():
+            # Nothing after this step reads it: nothing to pass back.
+            u_bar = _seed(dJ_du, k - 1, shape)
+            continue
+        lam = adjoint_solve(system, state, g, linear_solver)
+
+        # The step again, on a tape: kinematics, update, residual.
+        clone = lambda array: wp.clone(array, requires_grad=True)
+        prev = State(before.time, clone(before.u), v=clone(before.v), a=clone(before.a))
+        zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
+        trial = State(state.time, clone(state.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=dt)
+        tape = wp.Tape()
+        with tape:
+            wp.launch(
+                _kinematics,
+                dim=n,
+                inputs=[trial.u, prev.u, prev.v, prev.a, dt, ti.beta, ti.gamma, ti.alpha_m],
+                outputs=[trial.v, trial.a, trial.a_mass],
+                device=device,
+            )
+            system.update(trial)
+            R = system.residual(trial, requires_grad=True)
+        tape.backward(grads={R: lam, trial.v: grad_array(v_bar), trial.a: grad_array(a_bar)})
+        for key, array in params.items():
+            totals[key] += array.grad.numpy()
+        u_bar = prev.u.grad.numpy() + _seed(dJ_du, k - 1, shape)
+        v_bar, a_bar = prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
+        tape.zero()
+        if say is not None:
+            say(f"reverse step {k}: time {state.time:.6g}, |lambda| {np.linalg.norm(lam.numpy()):.3e}")
+
+    # The initial state. It is at rest; its acceleration is M a_0 = F(0, p)
+    # when a load acts at time zero (FESolidSolver2::InitAccelerations), and
+    # that depends on the parameters of the loads.
+    first = states[0]
+    if a_bar.any() and np.abs(first.a.numpy()).max() > 0.0:
+        system.update(first)
+        system.tangent(first)
+        rhs = grad_array(a_bar * free)
+        mu, _ = solve(system.mass_matrix(), rhs, linear_solver)  # the mass is symmetric
+        system.mask(mu)
+        tape = wp.Tape()
+        with tape:
+            F = wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
+            for term in system.terms:
+                if not term.internal:
+                    term.update(first)
+                    term.residual(first, None, F)
+        tape.backward(grads={F: mu})
+        for key, array in params.items():
+            totals[key] += array.grad.numpy()
+        tape.zero()
+    for array in params.values():
+        array.grad.zero_()
+    return totals

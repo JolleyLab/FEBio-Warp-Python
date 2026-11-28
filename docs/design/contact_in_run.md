@@ -1,6 +1,12 @@
 # Contact in the run
 
-Template for discussion, November 28, 2026 (v0.5). Nothing here is settled.
+Template for discussion, November 28, 2026 (v0.8). Nothing here is settled.
+
+**What changed from v0.7.** Piece 10 is built: the smooth tier places more contact points on the facets that are large against `R_out`, which removes the facet crossings found in v0.7 at no cost in time, and every converged state now reports how many facet pairs intersect (section 6, "Do facets pass through each other?"). FEBio's form of the law can keep its pair list over iterates as an option ([linear_solve.md](linear_solve.md)).
+
+**What changed from v0.6.** Three things, all in section 6. Gradients now go through the dynamic steps of a closure (the remainder of piece 6; detail in [sensitivity.md](sensitivity.md)). The contact code was profiled on the mitral run and made faster without changing a result (piece 9 in part; detail in [linear_solve.md](linear_solve.md)). And a check of whether leaflet facets pass through each other shows that they do, briefly, where elements are large ("Do facets pass through each other?"), which makes piece 10 a robustness item and not only a refinement.
+
+**What changed from v0.5.** The first half of piece 7 is built: three smooth measures of contact that an objective for coaptation can use, with their gradients (`contact/objectives.py`). Their measurements are in section 6 under "Smooth measures for coaptation". Contact in the adjoint of one equilibrium solve (piece 6) was recorded in v0.5.
 
 **What changed from v0.4.** Piece 5 of the plan in section 6 is built: a smooth tier of the contact potential, chosen by a setting, with FEBio's form still the default. Its measurements are in section 6 under "The smooth tier".
 
@@ -130,7 +136,7 @@ The first template stopped converging on the open mitral input at time 0.005 of 
 | The same with the step also scaled to a tenth of `R_out` | 0.02, the end | 290 steps, 1924 iterations: more iterations, fewer step cuts (72 against 171) |
 | The same without the normal test (`w_tol` 0) | 0.02, the end | 248 steps, 869 iterations, 3 minutes; but see below |
 
-So the valve closes with what FEBio itself uses: its line search and its exclusion rule. The projected tangent, a step limit, and `tangent_scale` were not needed for this input, and are kept as options for harder ones (plan below). The stored FEBio 4.9.0 run of the same input ends in an error termination at time 0.0135, and FEBio 4.13.0 does not read the input as written (it rejects `<laugon>PENALTY</laugon>`); a run of FEBio 4.13.0 on a copy with that line written as `0` is kept outside the repository to see how far a current build gets.
+So the valve closes with what FEBio itself uses: its line search and its exclusion rule. The projected tangent, a step limit, and `tangent_scale` were not needed for this input, and are kept as options for harder ones (plan below). The stored FEBio 4.9.0 run of the same input ends in an error termination at time 0.0135, and FEBio 4.13.0 does not read the input as written (it rejects `<laugon>PENALTY</laugon>`); a run of FEBio 4.13.0 (built from source at `e4df3f8`, skyline solver) on a copy with that line written as `0` ended the same way as the stored run: an error termination after 394 converged steps, the last at time 0.0134945 (maximum reformations, then maximum retries), after 2 hours 19 minutes. A current build does not get further on this input.
 
 ### The normal test and a smooth alternative
 
@@ -155,7 +161,7 @@ With the normal test, 268 pairs between nearby points of the same leaflet are ac
 
 ### The smooth tier
 
-`build_system(model, contact="smooth")` runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). FEBio's form, `contact="febio"`, is the default.
+`build_system(model, contact="smooth")` runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). Since v0.8 it also places contact points by facet size (below, "Do facets pass through each other?"); the numbers of this table were measured before that, with FEBio's 2 x 2 points on every facet. FEBio's form, `contact="febio"`, is the default.
 
 | Checked | FEBio's form | Smooth tier |
 | --- | --- | --- |
@@ -164,12 +170,82 @@ With the normal test, 268 pairs between nearby points of the same leaflet are ac
 | Active pairs at the end of the two small cases | 6 and 24 | The same |
 | Results on the two small cases | Agree with FEBio (top of this note) | Within 0.1 to 4 percent of FEBio's form; a different model |
 | Newton iterations on `bk_contact_potential_patch` | 94 | 56 |
-| The open mitral input: steps, iterations, time | 286, 1252, 7.8 min | 248, 857, 2.3 min |
+| The open mitral input: steps, iterations, time | 286, 1252, 7.8 min | 248, 857, 2.3 min when first measured; 77 s since the contact matrix follows the pair count and the pair list has a margin ([linear_solve.md](linear_solve.md), section 6) |
 | The same: contact starts (FEBio: 0.00304) | 0.00304 | 0.00304 |
 | The same: leaflet stress against FEBio, median | 0.49 percent | 0.49 percent |
 | The same: contact area at FEBio's last time (FEBio: 89.6) | 90.2 | 76.5, the part between opposing leaflets |
 
 FEBio's form is not the derivative of an energy because its weights follow the current configuration and are not differentiated (decision K7). That costs Newton some iterations and makes no difference to the converged forward result, but an adjoint built on it would be wrong by the amounts in the first two rows. The smooth tier is exact in both, converges in fewer iterations, and gives leaflet stresses as close to FEBio's as FEBio's own form does here. It is the form the adjoint and the objectives of pieces 6 and 7 use: with it, gradients through a solve with self-contact match central differences to 7e-9 (`GradientThroughContactTests`), where FEBio's form gives gradients off by up to 7 percent.
+
+### Smooth measures for coaptation
+
+FEBio's contact area is the area of the contact points whose traction is not zero: a sum of step functions of the state. Its derivative with respect to a design variable is zero almost everywhere, so it is an output and cannot be an objective. `contact/objectives.py` adds three measures that can, each a scalar function of the displacements through the contact points and the pairs of the state:
+
+| Measure | What it is | Smoothness with the smooth tier |
+| --- | --- | --- |
+| `contact energy` | The energy of the contact potential | Twice continuously differentiable |
+| `contact force` | The sum over the pairs of the magnitude of the pair force: the force the contact carries, counted pair by pair | Once |
+| `soft contact area` | The sum over the points of a t^2 / (t_0^2 + t^2), with a the area of the point, t the magnitude of its contact traction (FEBio's `contact pressure`) and t_0 a traction scale. A point counts in full well above t_0, by half at t_0, and not without contact | Once |
+
+The traction scale decides what counts as contact, and belongs with any reported value. For a valve a fraction of the transvalvular pressure is the natural unit. As t_0 goes to zero the soft contact area becomes FEBio's contact area. Gradients are given only with the smooth tier; with FEBio's form of the law the values are available and a gradient is refused, because the weights are not differentiated there and the normal test switches pairs at a nonzero force.
+
+| Checked | Result | Where |
+| --- | --- | --- |
+| The soft contact area against FEBio's contact area as t_0 shrinks, with FEBio's form of the law, on the two small cases | Below it, growing, and equal to 1e-9 at t_0 of 1e-9 of the largest traction | `tests/test_contact_objectives.py` |
+| The resultant of the contact forces on one of the two pressed blocks against the reaction force at the supports (which agrees with FEBio) | Equal to 1e-9 | The same |
+| The `contact force` measure against that resultant | 11 percent above it: the pairs of a point spread about the normal, and the measure adds magnitudes | The same |
+| The gradient of each measure in the displacements, against central differences along random directions, pairs selected again at each perturbed state | Agree to 1e-9 on both small cases | The same |
+| The gradient of each measure with respect to the four material parameters of the shell, through the solve with self-contact, by the adjoint against central differences of the whole run | Agree to better than 1e-6 | The same |
+| No contact | Value zero and gradient zero | The same |
+
+On the open mitral input with the smooth tier (248 steps, 134 s with the `cudss` solve), evaluated at every converged state; the pressure P is 13.3:
+
+| Time | Pairs | FEBio's contact area | Contact energy | Contact force | Soft contact area, t_0 = 0.01 P | 0.1 P | 0.5 P | P |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.0020 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.00304 | 12 | 0.51 | 0.057 | 2.9 | 0.50 | 0.41 | 0.25 | 0.17 |
+| 0.0040 | 946 | 40.0 | 16.6 | 615 | 38.4 | 33.7 | 25.2 | 19.8 |
+| 0.0050 | 3,318 | 116.4 | 49.8 | 2,029 | 112.7 | 103.6 | 85.0 | 68.2 |
+| 0.0076 | 3,399 | 76.2 | 19.1 | 924 | 74.2 | 69.2 | 56.5 | 43.6 |
+| 0.0136 | 3,369 | 76.6 | 18.7 | 891 | 73.9 | 68.2 | 55.6 | 42.9 |
+| 0.0200 | 3,249 | 74.4 | 19.1 | 898 | 72.1 | 66.3 | 53.6 | 41.3 |
+
+- **The leaflets overshoot as they meet.** At time 0.005 every measure is about one and a half to two and a half times its settled value, and from 0.0076 on they change by a few percent. An objective read at one time should be read after that, or averaged; this is the dynamics of the input, not of the measures.
+- **Tractions at closure are of the order of the pressure**, as they should be: of the points in contact at the end, the median traction is 1.4 P, a quarter are below 0.66 P and a tenth below 0.11 P.
+- **The traction scale matters by tens of percent.** At 0.01 P the soft contact area is 3 percent below FEBio's contact area, at 0.1 P 11 percent, at P 45 percent. The soft area at t_0 is close to the area of the points whose traction exceeds t_0 (66.3 against 67.0 at 0.1 P). A choice is needed, and 0.1 P is proposed as the starting point (decision K10).
+- **Cost.** A value with its gradient in the displacements takes 2.8 ms on a Quadro RTX 8000 for this model (28,800 contact points). The gradient is nonzero at 698 of 14,882 entries: the nodes of the facets in contact.
+
+Not built, and the second half of the piece (7b): a minimum over regions of the coaptation line by a smooth minimum, and a distance-based leak term. The second is needed for any optimization that starts from a valve that does not close: all three measures above are zero, with zero gradient, until contact starts. Also not built: the derivative of a measure with respect to the contact parameters themselves, which enter it directly and not only through the displacements (the remainder of piece 6).
+
+### Do facets pass through each other?
+
+The potential acts between contact points, which are the quadrature points of the facets (2 x 2 per quad4 by default). Where elements are larger than `R_out` a corner or an edge of one facet can pass between the points of another. FEBio has `check_intersections` for this (an edge against facet test that cuts the step); it is not built here. A detector was written as an experiment to see whether it happens: each quad facet split into two triangles, pairs of triangles that share no node tested with `wp.intersect_tri_tri` in double precision behind a `wp.HashGrid` on the centroids (7 to 12 ms per state for 14,400 triangles on the GPU). On the open mitral input with the smooth tier, at every converged state:
+
+| Contact points per quad facet | Contact points | States with intersecting triangle pairs | Most pairs in one state | At the end | Run |
+| --- | --- | --- | --- | --- | --- |
+| 2 x 2 (FEBio's default rule) | 28,800 | 14 of 249, from time 0.0046 to 0.0051 | 33, over 24 triangles | 0 | 248 steps |
+| 4 x 4 (FEBio's `higher-order` rule) | 115,200 | 0 of 246 | 0 | 0 | 245 steps, and roughly twice the time |
+
+The crossings are between opposing leaflets (the two triangles of each pair are 23 apart in the reference configuration), in one place, during the overshoot as the leaflets first meet. The triangles involved have longest edges of 1.4 to 1.5, the largest of the mesh (median 0.86; `R_out` is 0.5), and the nearest two contact points there are 0.31 apart, well outside `R_in`: the facets cross between the points, and the potential does not see it. They separate again within 0.0005 of time, and the closed valve has none. With 16 points per facet it does not happen.
+
+**Points by facet size, built.** The smooth tier now gives a quad facet whose longest edge is more than twice a spacing limit a regular sub-lattice of points at that spacing, in place of FEBio's 2 x 2 Gauss points; the other facets keep FEBio's rule and FEBio's points (`contact/points.py`, `quad_facet_points_by_size`; the setting is `SMOOTH_POINT_SPACING` in `contact/in_run.py`, in units of `R_out`). The weights of a facet sum to its area under either rule. The same run for four settings, with the intersection count now taken from the results of the run:
+
+| Largest point spacing | Facets refined, of 7,200 | Contact points | States with intersecting facet pairs | Steps, iterations, time | Leaflet stress against FEBio, median | Contact area at FEBio's last time |
+| --- | --- | --- | --- | --- | --- | --- |
+| None (2 x 2 everywhere) | 0 | 28,800 | 14 of 249 (33 pairs at most) | 248, 857, 78 s | 0.49 percent | 76.5 |
+| **1.0 `R_out`** | 1,171 to 3 x 3 | 34,655 | **0 of 246** | 245, 814, 70 s | 0.55 percent | 76.3 |
+| 0.75 `R_out` | 2,320 to 3 x 3, 406 to 4 x 4 | 45,272 | 0 of 246 | 245, 808, 72 s | 0.71 percent | 77.3 |
+| 0.5 `R_out` | 6,063, up to 5 x 5 | 88,736 | 0 of 246 | 245, 792, 75 s | 0.73 percent | 78.8 |
+
+Refining only the facets longer than `R_out` (a sixth of them, a fifth more points) is enough to remove every crossing on this input, and the run is no slower: Newton needs fewer iterations. That is the setting. Finer settings add points without a further effect on crossings, and move the result a little further from FEBio's, whose model has the coarse points. FEBio's form of the law (`contact="febio"`) is unchanged and keeps FEBio's rule.
+
+**The check, built.** `contact/intersections.py` holds the detector, and the results of every converged state carry `intersecting facet pairs` for each interface, in both tiers. It is a count and does not act on the solution; `check_intersections` in an input is still refused. `examples/valve/mitral_closure.py` prints it.
+
+So on this input the default rule is too coarse for the largest elements, for a short time, and the result recovers. It was not visible in the comparison with FEBio, which presumably has the same crossings with the same rule (not checked; FEBio's run of this input has `check_intersections` unset). What follows from it:
+
+- Piece 10 (contact points finer than the mechanics rule) was needed for robustness, and is built as above for the smooth tier.
+- The detector is cheap enough to run at every converged state, and does. It is the first half of `check_intersections`; cutting the step on a crossing, as FEBio does, is not built.
+- A question for the FEBio team is added to [deviations.md](deviations.md) (question 6).
 
 ### The plan from here, piece by piece
 
@@ -182,11 +258,11 @@ Each row is one package of work with its own tests and note entry, in this order
 | 3 | The mitral closure as a kept comparison | `examples`, verification | `examples/valve/mitral_closure.py`. Done; a test in the full tier on a GPU would need the `cudss` solve to be affordable | FEBio's stored stresses and contact area |
 | 4 | Element-pair `w_tol` with FEBio's ordered activation | `contact` | FEBio activates a whole element pair when one point pair passes, tested from the primary side only. Needed for a facet-level match with FEBio; not needed for the agreement above | `sh_self_contact_fold`, the mitral contact area |
 | 5 | The smooth tier | `contact` | No normal test; exclusion by neighbors and reference distance; reference weights so that an energy exists and the tangent is its exact second derivative. A different, documented model, chosen by a setting. Done | Force and tangent against central differences; the mitral run against FEBio and against FEBio's form |
-| 6 | Contact in the adjoint | `sensitivity`, `contact` | Pairs frozen at the converged state; the contact tangent in the adjoint matrix. With piece 5 the frozen-pair adjoint is exact, since pairs enter and leave at zero force and zero stiffness. Done for one equilibrium solve: on `sh_self_contact_fold` the gradient of a displacement with respect to the four material parameters matches central differences to 7e-9 with the smooth tier, and is off by up to 7 percent with FEBio's form. No new code was needed: the adjoint already solves with the system matrix, which carries the contact tangent. Still to do: gradients with respect to the contact parameters themselves (`kc`, the radii), and through the dynamic steps of a closure, which needs the reverse sweep of [sensitivity.md](sensitivity.md) | Central differences on `sh_self_contact_fold` (done) and on a leaflet patch |
-| 7 | Objectives for coaptation | `contact`, output | Smooth measures in place of the step-function contact area: contact energy or total contact force, a soft contact area by traction, a minimum over regions by a smooth minimum, and a distance-based leak term that has a gradient before contact starts | Limits against FEBio's contact area; gradients against central differences |
+| 6 | Contact in the adjoint | `sensitivity`, `contact` | Pairs frozen at the converged state; the contact tangent in the adjoint matrix. With piece 5 the frozen-pair adjoint is exact, since pairs enter and leave at zero force and zero stiffness. Done for one equilibrium solve: on `sh_self_contact_fold` the gradient of a displacement with respect to the four material parameters matches central differences to 7e-9 with the smooth tier, and is off by up to 7 percent with FEBio's form. No new code was needed: the adjoint already solves with the system matrix, which carries the contact tangent. Done since for the dynamic steps of a closure: the reverse sweep of [sensitivity.md](sensitivity.md) gives the gradient of the soft contact area at the end of the open mitral run with respect to all 161 parameters in 34 to 46 s, a third to a half of the forward run, and agrees with central differences of whole runs to 6e-4 for a leaflet parameter. A static adjoint at the end state was tried first and is not usable on this input: the valve is still moving at the end (largest nodal speed 223), and a static Newton step from there moves a node by 9.5 for a residual of 0.05 percent of the loads, so the static stiffness has very soft modes. Still to do: gradients with respect to the contact parameters themselves (`kc`, the radii) | Central differences on `sh_self_contact_fold` (done) and on a leaflet patch |
+| 7 | Objectives for coaptation | `contact`, output | Smooth measures in place of the step-function contact area. Done (7a): contact energy, the sum of the pair forces, and a soft contact area by traction, with gradients in the displacements and through a solve. Still to do (7b): a minimum over regions by a smooth minimum, and a distance-based leak term that has a gradient before contact starts | Limits against FEBio's contact area (done); gradients against central differences (done) |
 | 8 | Robustness options | `solvers/nonlinear`, `contact` | The step scaled to a fraction of `R_out` when pairs are close (Kamensky's limiter); the projected contact tangent when the direction is not a descent direction; `tangent_scale`; BFGS for FEBio's iteration path | A harder closure than this input; FEBio's iteration counts |
-| 9 | The linear solve with a changing pattern | `solvers/linear` | cuDSS with a pattern of candidate pairs analysed once per time step, in place of an analysis at every change of the pairs; the symmetric factorization where the tangent is symmetric; the transpose solve for piece 6 | Time per step on the mitral run |
-| 10 | Contact points finer than the mechanics rule | `contact` | Where elements are larger than `R_out` (this mesh: edges up to 1.24), points can pass between points of the other surface | A convergence study on the fold case |
+| 9 | The linear solve with a changing pattern | `solvers/linear`, `contact` | Done in part: the contact matrix sized to the pairs in hand (52 ms to 0.8 ms per call), and a pair list with a margin for the smooth tier, kept over iterates so that the pattern stays (401 analyses to 192). The mitral run with the smooth tier went from 134 s to 77 s with identical results. Still to do: refill in place of reassembly, one merged pattern per list, the symmetric factorization where the tangent is symmetric, the transpose solve for the reverse sweep ([linear_solve.md](linear_solve.md), section 6) | Time per step on the mitral run; identical iterations and results |
+| 10 | Contact points finer than the mechanics rule; a check for intersections | `contact` | Done for the smooth tier: facets longer than `R_out` get a sub-lattice of points (a fifth more points on the open mitral input), and every converged state reports its intersecting facet pairs. With FEBio's 2 x 2 points everywhere, facets of opposing leaflets crossed in 14 states of the closure; with points by size, in none, at no cost in time. Still to do: cutting the step on a crossing (`check_intersections`); triangles by size | Intersecting facet pairs over the mitral closure (done); a convergence study on the fold case |
 
 
 ## 7. Decision points
@@ -201,7 +277,8 @@ Each row is one package of work with its own tests and note entry, in this order
 | K6 | The self-contact exclusion for the smooth tier | (a) FEBio's normal test `w_tol`, a switch that depends on the solution. (b) Exclusion by neighbors and by reference distance only (`R0_min`, Kamensky's `R_self`), which does not depend on the solution. (c) A smooth weight on the normal in place of the switch | (b) for the tier used for gradients, (a) for comparisons with FEBio; built so, as the setting `contact="smooth"` with a distance of 1.5 `R_out`. On the mitral input (b) with `R0_min` from 0.75 to 1.5 starts contact when FEBio does and matches its stresses, with a contact area 17 percent lower, which is the self-interaction of creased leaflets that the normal test lets through and not coaptation (section 6); the distance needs a rule tied to the mesh spacing and `R_out` (here 1.5 times `R_out` was enough and `R_out` was not) | Jeff, Steve, Warp team |
 | K7 | Contact weights | (a) Current-area weights that are not differentiated, as FEBio (then the tangent is not the derivative of the force, and no energy exists). (b) Reference weights, as the original formulation (then there is an energy and the tangent is its second derivative) | (a) for the reference tier, (b) for the smooth tier; built so. With (a) the force is off from the energy gradient by 9 percent and the tangent from the force derivative by 25 percent on the fold case. To ask the FEBio team whether the follower character of (a) is intended | Steve, Jeff |
 | K8 | The step limit | (a) Reject a step in which a node moves more than `R_out`, as now. (b) Scale the increment so that no node moves more than a fraction of `R_out` when pairs are close, as the original formulation does | Keep (a) as the guard. Try (b) with a fraction of 0.1 to 0.25 on a harder closure: on this input it traded step cuts for iterations and was not needed | Steve |
-| K9 | The reference for valve closure | The stored FEBio 4.9.0 run of the open mitral input ends in an error at time 0.0135, and FEBio 4.13.0 rejects the input as written | Ask the FEBio team whether a current build completes it, and for a closure input with a completed run. Until then the comparison covers times up to 0.0135 | Steve, MJ |
+| K9 | The reference for valve closure | The stored FEBio 4.9.0 run of the open mitral input ends in an error at time 0.0135, and FEBio 4.13.0 rejects the input as written | Answered in part on November 28: FEBio 4.13.0 on the input with `laugon` written as `0` ends in the same error at time 0.0135 (section 6). To ask the FEBio team: whether that is known, whether settings exist with which FEBio completes it, and for a closure input with a completed run. Until then the comparison covers times up to 0.0135 | Steve, MJ |
+| K10 | The measure of coaptation used as an objective | (a) The contact energy. (b) The sum of the pair forces. (c) A soft contact area with a traction scale t_0. All three are built | (c) with t_0 a tenth of the transvalvular pressure, reported with the value, where an area is what is meant; (b) where the load carried by the coaptation is. To settle with the people who read contact areas clinically: what traction should count as contact, and whether an area per region is the better target | MJ, Jeff |
 
 ## 8. Verification
 

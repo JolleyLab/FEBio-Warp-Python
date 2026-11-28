@@ -1,6 +1,8 @@
 # Linear solve, nonlinear strategy and the first GPU runs
 
-Template for discussion, November 27, 2026 (v0.3). Nothing here is settled.
+Template for discussion, November 28, 2026 (v0.4). Nothing here is settled.
+
+**What changed from v0.3.** A profile of the closure of the open mitral input, what it led to in the contact code (the contact matrix sized to the pairs in hand, and a pair list with a margin so that the sparsity pattern stays), a faster ordering for the host sparse solve, and the ideas and questions that remain for the Warp and cuDSS teams. All in section 6 under "A changing pattern: the closure of the mitral valve, profiled".
 
 **What changed from v0.2.** That version was design only. A first set of measurements on a GPU is now in section 6 ("First measurements"), with two direct solves added behind the existing call: a sparse LU on the host (`sparse`) and cuDSS on the device (`cudss`, optional). The rest of the note is as it was and has not yet been revised against these numbers. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
@@ -145,6 +147,59 @@ November 27, 2026, on a Quadro RTX 8000 (`cuda:0`), Warp 1.19.0, double precisio
 The line search is now built, as FEBio's. Before it, suite `sh58` (shells, dynamic, full Newton in FEBio) followed FEBio's step sizes and iteration counts for 14 steps and left its path where FEBio's line search first shortens a step, ending 2 percent away; with it, `sh58` takes FEBio's 105 steps and 435 iterations and ends within 3e-7 ([dynamics.md](dynamics.md), section 6). On a GPU the count is 432: over 105 steps the threshold decisions of the line search are sensitive to the order in which sums are rounded. With it, and with FEBio's default for neighbor exclusion in contact, the open mitral input runs to the end in a first experiment ([contact_in_run.md](contact_in_run.md)). BFGS (decision L6) remains: without it the iteration counts of inputs that ask for it differ from FEBio's, and with them the automatic step sizes.
 
 How `cudss` is wired, in `solvers/linear/cudss.py`: the BSR pattern is converted once on the device into scalar CSR index arrays and a gather map; each solve gathers the new values, factors and solves; the analysis is reused while the pattern stays. The Warp arrays are viewed by CuPy without a copy.
+
+### A changing pattern: the closure of the mitral valve, profiled
+
+November 28, 2026. The open mitral input with the smooth contact tier (44,646 unknowns; 248 steps, 857 Newton iterations, 963 linear solves), a Quadro RTX 8000, the `cudss` solve, double precision. Times are from single runs with synchronized timers around the calls, so they are a little above an unprofiled run.
+
+Where the time went before any change (151 s):
+
+| Part | Time | Share | Per call |
+| --- | --- | --- | --- |
+| Building the contact matrix | 50 s | 33 percent | 52 ms |
+| cuDSS analysis, repeated whenever the pattern of the matrix differed from the last one: 401 times in 963 solves | 47 s | 31 percent | 118 ms |
+| cuDSS factorization and solve | 38 s | 25 percent | 39 ms |
+| Everything else: material update, residual, structural tangent, pair search (2 ms per call) | 16 s | 11 percent | |
+
+Two changes in the contact code followed, neither of which changes a result.
+
+**The contact matrix sized to the pairs in hand.** The kernels that turn pair blocks into matrix triplets were launched over the capacity of the pair buffer (48 pairs per contact point, here 1.4 million slots) and returned early beyond the pair count, a habit kept from the contact draft so that the Newton body could be captured in a CUDA graph. Each point pair of two quad facets gives 64 matrix blocks, so the triplet buffers were sized for 88 million blocks (several GB) for about 3,000 pairs. A run reads the pair count back in any case, so the launches and the buffers now follow it. The contact matrix went from 52 ms to 0.8 ms per call.
+
+**A margin on the pair list.** The pattern of the contact matrix followed the pairs within `R_out`, which change at most iterates near closure, and each change cost an analysis. The pair list of the smooth tier now holds the pairs within `R_out` plus a margin, and is kept as long as no contact point has moved farther than half the margin since it was built (a neighbor list with a margin, as in molecular dynamics: Verlet L. Computer "experiments" on classical fluids. I. Thermodynamical properties of Lennard-Jones molecules. Phys Rev 1967;159:98-103. doi:10.1103/PhysRev.159.98). The added pairs are beyond `R_out` and contribute nothing, and their zero blocks are kept in the matrix, so the pattern is that of the list. It needs a selection that does not depend on the solution, which the smooth tier has and FEBio's normal test `w_tol` does not; FEBio's form of the law is unchanged.
+
+| Margin, in `R_out` | Pairs in the final list (3,249 within `R_out`) | Lists built / kept | Analyses | Factor and solve, per call | Whole run |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 3,249 | 1,214 / 0 | 401 | 36 ms | 118 s |
+| 0.05 | 4,799 | 377 / 837 | 315 | 35 ms | 86 s |
+| 0.1 | 6,576 | 295 / 919 | 249 | 36 ms | 80 s |
+| **0.2** | 10,956 | 226 / 988 | 192 | 38 ms | **77 s** |
+| 0.3 | 16,994 | 191 / 1,023 | 181 | 41 ms | 80 s |
+| 0.5 | 42,461 | 161 / 1,053 | 161 | 68 ms | 113 s |
+
+All six runs take the same 857 iterations and end with the same contact area, energy, pair count and largest displacement to the digits printed. A larger margin spares analyses and fills the matrix; 0.2 `R_out` is the setting (`contact/in_run.py`, `SMOOTH_SKIN`). The run that took 134 to 151 s takes 77 s. What is left is the linear solve: 36 s of factorization and solve, 23 s of analysis (192 times 120 ms), and 18 s for everything else.
+
+**The same for FEBio's form of the law, as an option.** The normal test `w_tol` selects pairs by the state, so a kept list cannot contain it. With a margin the test is therefore taken out of the selection and applied when the pairs are evaluated, through one flag per pair written at every update (`contact/search.py`); the pairs that act are the same, and energy, force and tangent agree with the plain selection to 1e-12 on a test case. The setting is `FEBIO_SKIN` in `contact/in_run.py`, zero by default, so FEBio's form runs as before unless asked. On the open mitral input with FEBio's form: without the margin 286 steps, 1,252 iterations, 1,643 analyses in 2,468 solves, 299 s (462 s before the contact matrix followed the pair count); with a margin of 0.2 `R_out` the same steps, iterations and end state, 246 analyses, 249 s. The gain is smaller than for the smooth tier because the list then also holds the pairs within one leaflet that the normal test rejects (28,301 pairs against 3,420 that act), which fills the matrix: 63 ms per factorization and solve against 35. With it switched on, the comparisons with FEBio still pass, suite `co62` with its 85 iterations included.
+
+**The host sparse solve.** SuperLU's default column ordering (COLAMD) is meant for unsymmetric patterns. A tangent has a symmetric pattern, and the minimum degree ordering of A + A^T gives a quarter of the fill: one solve of the mitral matrix takes 0.73 s in place of 9.6 s, with the same solution to 1e-14. That is now the ordering of `sparse` (first measured in the FINESSE exploration on a similar matrix).
+
+**Ideas not built, in the order they seem worth trying.**
+
+| # | Idea | What it would save | What it needs |
+| --- | --- | --- | --- |
+| 1 | Refill, do not reassemble. While the pair list stays, its triplets land in the same places, so the sort that builds the contact matrix is needed once per list and each iteration writes values through a map, as the structural matrix already does | Most of the 6 ms per call that the sum of the two matrices and the contact matrix now take | `bsr_set_from_triplets(..., build_mapping=True)` and `bsr_set_from_mapped_values` of Warp 1.19 per list. No new Warp feature |
+| 2 | One merged pattern per list. Merge the structural pattern and the pattern of the list once, keep an index map for each, and fill the sum by index | The copy and `bsr_axpy` at every solve, and the comparison of patterns before every cuDSS call | A merge of two block patterns with maps back to both; a few kernels here, or a Warp call if one exists |
+| 3 | The symmetric factorization. Newton's matrix is symmetric here (the smooth contact tangent, the mass, the exact damping, FEBio's symmetrized pressure stiffness). cuDSS's `SYMMETRIC` type takes one triangle | Perhaps half of the 36 s of factorization; not measured | One triangle of the matrix handed to cuDSS; a check that the matrix is symmetric; the general type kept for the adjoint, whose matrix is not |
+| 4 | Fewer analyses still. The pattern could be that of all pairs that came within the margin since the start of the time step, or the analysis could be kept across lists that differ in a few pairs | Part of the 23 s of analysis | Idea 2; and question (b) below |
+| 5 | The transpose solve on Newton's factors for the reverse sweep, where Newton's tangent is the exact one | Most of the 46 s of the reverse sweep ([sensitivity.md](sensitivity.md)): an analysis and a factorization per step | cuDSS 1.0's transpose solve mode, which nvmath-python 1.0.1 does not expose (decision L5) |
+| 6 | No matrix at all. The contact tangent exists as a matrix-free action (`hessian_matvec`), and an iterative solver could take the structural matrix and that action as one operator | The contact matrix, the sum and the analysis | A preconditioner that works for thin shells, which is the open question of this note (decision L2). Not before that |
+
+**Questions these raise for the Warp and cuDSS teams.** Collected so that they can be asked together.
+
+- (a) **Warp, incremental assembly.** Is there, or is there planned, a way to add or remove a few blocks of a `BsrMatrix` without a full sort of all triplets, or to sum two block matrices of fixed patterns through a map computed once? `bsr_set_from_triplets` on the development branch has a `topology` argument (`"masked"`, `"padded"`) that looks related; we have not tried it, and 1.19.0 is what is installed here.
+- (b) **cuDSS, a changing pattern.** When a few entries are added to or removed from a pattern, can any part of the analysis be reused? The documentation we read describes none. The alternative we use is a pattern that is a superset (zero blocks kept), which trades analyses for fill, as the table shows.
+- (c) **cuDSS through nvmath-python, the transpose solve.** The solve mode for the transpose on existing factors is in cuDSS 1.0 and not exposed by nvmath-python 1.0.1 (noted on November 27). The reverse sweep now exists and would use it at every step.
+- (d) **Warp, double precision in mesh and BVH queries.** `wp.HashGrid` takes `float64`; `wp.Mesh` and `wp.Bvh` take single precision only, as far as we could tell in 1.19.0 and on the development branch. A contact search on facets (point to triangle, edge to edge) in double precision would have to be written here. Is double precision planned for those queries?
+- (e) **Warp or Newton, a step bound that prevents pass-through.** Newton's cloth solver bounds each vertex's displacement per iteration in place of continuous collision detection. Is that, or a continuous collision query, planned in a form another solver could call, in double precision?
 
 ## 7. Decision points
 

@@ -72,6 +72,13 @@ def closure(device=None, linear_solver="cudss", contact="febio", log=print):
     iterations = sum(s.iterations for s in results.states[1:])
     log(f"{len(times) - 1} steps to time {times[-1]:g}, {iterations} Newton iterations, {wall:.0f} s")
     log(f"final contact area {area[-1]:.2f}, {results.states[-1].contact[interface]['pairs']} active pairs")
+    # Facet pairs of the leaflets that cut through each other, per state: a
+    # check on the contact points (contact/intersections.py).
+    crossing = np.array([s.contact[interface].get("intersecting facet pairs", 0) for s in results.states])
+    log(
+        f"states with intersecting facet pairs: {int((crossing > 0).sum())} of {len(crossing)}"
+        f" (most in one state {int(crossing.max())}, at the end {int(crossing[-1])})"
+    )
 
     def at(t, values):
         j = int(np.searchsorted(times, t))
@@ -111,6 +118,11 @@ def closure(device=None, linear_solver="cudss", contact="febio", log=print):
     log(f"contact starts at time {onset[0]:.5f} in FEBio and {onset[1]:.5f} here")
     log(f"contact area at FEBio's last time ({t_febio[-1]:.4f}): FEBio {a_febio[-1]:.2f}, here {a_mine[-1]:.2f}")
     return dict(
+        results=results,
+        system=system,
+        wall=wall,
+        iterations=iterations,
+        intersections=crossing,
         times=times,
         area=area,
         stress_error=relative,

@@ -19,7 +19,8 @@ from __future__ import annotations
 import numpy as np
 
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED
-from ..materials.discrete import resolve_discrete_material, resolve_truss_material
+from ..materials.discrete import chord_curve_closed_form, resolve_discrete_material, resolve_truss_material
+from ..materials.models.linear_spring import SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .discrete_domain import DiscreteDomain
 from .truss_domain import TrussDomain
 
@@ -138,12 +139,70 @@ def discrete_coverage(model) -> list:
     return rows
 
 
-def build_discrete_domains(model, fields, device) -> list:
+#: How the springs of an input are run (build_system, `springs`).
+#:
+#:   "febio"   as the input says, the default.
+#:   "smooth"  every tension-only spring with its corner rounded: FEBio's
+#:             "tension-only linear spring", and a "nonlinear spring" whose
+#:             point curve is that law (zero up to a knot, then a straight
+#:             line, extrapolated; the chord curve of the valve inputs), are
+#:             run as the "smooth tension-only linear spring" with the same
+#:             stiffness and slack length and the smoothing length given.
+#:             For optimization: FEBio's law has a corner at the slack
+#:             length, where a gradient is one-sided and a finite difference
+#:             misleads. Not FEBio's model: within the smoothing length of
+#:             the slack length the force differs by at most E w / 4. Other
+#:             springs are left as they are.
+SPRING_MODES = ("febio", "smooth")
+
+
+def smooth_spring_form(law, values, smoothing_length: float):
+    """The smooth tension-only form of one spring material, or None if the
+    material is not a tension-only spring: (law, [E, slack_length,
+    smoothing_length])."""
+    if law is TENSION_ONLY_LINEAR_SPRING:
+        return SMOOTH_TENSION_ONLY_LINEAR_SPRING, [values[0], values[1], smoothing_length]
+    options = dict(law.options)
+    if law.febio_type == "nonlinear spring" and options.get("measure") == "elongation":
+        if options.get("extend") == "extrapolate":
+            closed = chord_curve_closed_form(values)
+            if closed is not None:
+                return SMOOTH_TENSION_ONLY_LINEAR_SPRING, [closed[0], closed[1], smoothing_length]
+    return None
+
+
+def smooth_spring_report(model, smoothing_length: float) -> list:
+    """Coverage rows for springs="smooth": which discrete sets are run with
+    the rounded law, and which are left as the input has them."""
+    rows = []
+    for name, pairs, material in _discrete_entries(model):
+        if pairs is None:
+            continue
+        law, values, _ = resolve_discrete_material(material)
+        smooth = smooth_spring_form(law, values, smoothing_length)
+        if smooth is None:
+            note = 'springs="smooth": not a tension-only spring, run as the input has it'
+            rows.append(("discrete material", law.febio_type, IMPLEMENTED, f"discrete set {name}", note))
+            continue
+        E, slack, w = smooth[1]
+        note = (
+            f'springs="smooth": run as "smooth tension-only linear spring" (not a FEBio material: FEBio-Warp only) '
+            f"with E {E:g}, slack_length {slack:g}, smoothing_length {w:g}; "
+            f"the force differs from the input's law by at most {E * w / 4.0:g}, within {w:g} of the slack length"
+        )
+        rows.append(("discrete material", law.febio_type, IMPLEMENTED, f"discrete set {name}", note))
+    return rows
+
+
+def build_discrete_domains(model, fields, device, springs: str = "febio", smoothing_length: float = 0.0) -> list:
     """One DiscreteDomain per spring law in use, each holding every discrete
-    set with that law. Sets keep their file order within a domain."""
+    set with that law. Sets keep their file order within a domain. `springs`
+    is one of SPRING_MODES."""
     batches = {}
     for name, pairs, material in _discrete_entries(model):
         law, values, _ = resolve_discrete_material(material)
+        if springs == "smooth":
+            law, values = smooth_spring_form(law, values, smoothing_length) or (law, values)
         batch = batches.setdefault(law, dict(pairs=[], region=[], params=[], names=[]))
         batch["region"].append(np.full(len(pairs), len(batch["names"]), np.int32))
         batch["pairs"].append(pairs)

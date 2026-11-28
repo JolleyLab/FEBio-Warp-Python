@@ -29,10 +29,18 @@ What is connected here, of the four connections the design note lists
 
 Not yet
     `w_tol` above zero is applied per point pair here and per element pair
-    in FEBio (contact/search.py), so results with it are not FEBio's; the
-    coverage report says so. Activation by step. The projected tangent as a
-    fallback. Contact under the adjoint: the pair search is not taped, and
-    `System.matrix`, which the adjoint uses, leaves the contact blocks out.
+    in FEBio (contact/search.py). On the cases compared so far the results
+    agree with FEBio's all the same (docs/design/contact_in_run.md); a match
+    facet by facet is not to be expected, and the coverage report says so.
+    Activation by step. The projected tangent as a fallback.
+
+Gradients
+    The adjoint solves with the system matrix, contact tangent included,
+    with the pairs of the converged state (sensitivity/adjoint.py). That is
+    exact with the "smooth" tier below and not with FEBio's form. The pair
+    search is not differentiated. Smooth measures of contact for objectives
+    are in contact/objectives.py. Gradients with respect to the contact
+    parameters (`kc`, the radii) are not connected in a run.
 """
 
 from __future__ import annotations
@@ -43,7 +51,8 @@ import warp as wp
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
-from .points import ContactPoints, quad_facet_points, tri_facet_points
+from .intersections import FacetIntersections
+from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size, tri_facet_points
 from .potential import ContactPotential, from_febio_block
 
 TYPE = "contact potential"
@@ -68,6 +77,35 @@ TIERS = ("febio", "smooth")
 #: the open mitral input (mesh spacing about R_out) 1.0 leaves in-plane
 #: pairs of one leaflet active and 1.5 to 3 give one and the same result.
 SMOOTH_EXCLUSION = 1.5
+#: Margin of the pair list of the smooth tier, in units of R_out
+#: (contact/search.py, "A margin on the list"). The list is kept while no
+#: contact point has moved farther than half of it, and with the list the
+#: sparsity pattern of the contact tangent, which a direct solver would
+#: otherwise analyse again at every change. It does not change a result: the
+#: pairs it adds are beyond R_out and contribute nothing. Not used with
+#: FEBio's form of the law, whose normal test selects pairs by the state.
+SMOOTH_SKIN = 0.2
+#: Largest spacing of the contact points of the smooth tier on a quad4 facet,
+#: in units of R_out, or None for FEBio's rule on every facet. A facet whose
+#: longest edge is more than twice this gets a regular sub-lattice of points
+#: at this spacing in place of FEBio's 2 x 2 Gauss points
+#: (contact/points.py, quad_facet_points_by_size); the others keep FEBio's
+#: rule. On the open mitral input, facets of opposing leaflets pass through
+#: each other for a short time where elements are three times R_out across,
+#: with FEBio's rule everywhere (docs/design/contact_in_run.md).
+SMOOTH_POINT_SPACING = 1.0
+#: Whether the results of every converged state carry the number of facet
+#: pairs of the interface that intersect (contact/intersections.py). A
+#: check, not a force: it does not change a solution.
+COUNT_INTERSECTIONS = True
+#: The same margin for FEBio's form of the law. Zero, the default, selects
+#: the pairs again at every update, as FEBio does. Above zero the list is
+#: kept as for the smooth tier and the normal test `w_tol` is applied when
+#: the pairs are evaluated (contact/search.py): the pairs that act are the
+#: same, the order of summation is not, so results agree to round-off and
+#: an iteration count may differ where a threshold is met closely. Left at
+#: zero until that has been measured on the FEBio comparisons.
+FEBIO_SKIN = 0.0
 _FACETS = ("quad4", "tri3")
 
 
@@ -143,6 +181,9 @@ class ContactPotentialInRun(Term):
         params, kwargs, rule = from_febio_block(block, scale=2.0 if same else 1.0)
         if tier == "smooth":
             kwargs["weight_mode"] = "reference"
+            kwargs["skin"] = SMOOTH_SKIN * float(np.max(params.r_out))
+        else:
+            kwargs["skin"] = FEBIO_SKIN * float(np.max(params.r_out))
         self.r_out = float(np.max(params.r_out))
         # Contact points are addressed by entries of the field table: a point
         # moves with the `displacement` entries of its facet's nodes (for a
@@ -150,16 +191,26 @@ class ContactPotentialInRun(Term):
         entry = fields.entries_of("displacement")
         X = np.zeros((self.n, 3))
         X[entry] = model.mesh.nodes
-        sets = []
+        sets, triangles = [], []
+        quad_option = dict(n_per_edge=rule["quad_n_per_edge"])
+        quad_build = quad_facet_points
+        if tier == "smooth" and SMOOTH_POINT_SPACING:
+            quad_build = quad_facet_points_by_size
+            quad_option["max_spacing"] = SMOOTH_POINT_SPACING * float(np.max(params.r_out))
         for body, name in enumerate([primary] if same else [primary, secondary]):
             surface = model.mesh.surfaces[name]
             for kind, build, option in (
-                ("quad4", quad_facet_points, dict(n_per_edge=rule["quad_n_per_edge"])),
+                ("quad4", quad_build, quad_option),
                 ("tri3", tri_facet_points, dict(order=rule["tri_order"])),
             ):
                 facets = [entry[f] for f, t in zip(surface.facets, surface.facet_types) if t == kind]
                 if facets:
-                    sets.append(build(np.array(facets, dtype=np.int32), X, body, **option))
+                    facets = np.array(facets, dtype=np.int32)
+                    sets.append(build(facets, X, body, **option))
+                    # For the intersection check: each quad as two triangles.
+                    triangles.append(facets[:, :3])
+                    if kind == "quad4":
+                        triangles.append(facets[:, [0, 2, 3]])
         points = ContactPoints.concatenate(sets) if len(sets) > 1 else sets[0]
         # One class of pairs. Two surfaces interact with each other only; one
         # surface named twice interacts with itself.
@@ -167,15 +218,31 @@ class ContactPotentialInRun(Term):
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
-        self.pairs = 0
+        #: Pairs in the list. With a margin on the list (the smooth tier)
+        #: some are beyond R_out; `pairs` counts those within.
+        self.intersections = FacetIntersections(np.concatenate(triangles), device) if COUNT_INTERSECTIONS else None
+        self.candidates = 0
+        self._pairs = 0
         self._K = None
+
+    @property
+    def pairs(self) -> int:
+        """Pairs within R_out at the last `update` (FEBio: the active pairs)."""
+        if self._pairs is None:
+            self._pairs = self.potential.active_pairs() if self.candidates else 0
+        return self._pairs
+
+    def select(self, x: wp.array) -> None:
+        """The pair search for positions `x`."""
+        self.candidates = self.potential.build_pairs(x)
+        self._pairs = None if self.potential.search.skin > 0.0 else self.candidates
 
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
         """Current positions, then the pair search (FEContactPotential::Update)."""
         wp.launch(_positions, dim=self.n, inputs=[self.X, state.u], outputs=[self.x], device=self.device)
-        self.pairs = self.potential.build_pairs(self.x)
+        self.select(self.x)
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
@@ -197,7 +264,7 @@ class ContactPotentialInRun(Term):
         """K_c = d2E_c/dx2 over the current pairs as a block matrix with the
         constrained rows and columns zeroed, or None without pairs. Call
         after `update`."""
-        if self.pairs == 0:
+        if self.candidates == 0:
             return None
         self.potential.search.update_points(self.x)
         self._K = K = self.potential.hessian_bsr(dest=self._K)
@@ -218,8 +285,13 @@ class ContactPotentialInRun(Term):
         points with a nonzero traction; the rule of Wu et al. 2022). It is a
         sum of step functions of the state, so it is an output and not an
         objective: its gradient is zero almost everywhere."""
-        return {
+        out = {
             "contact area": self.potential.contact_area() if self.pairs else 0.0,
             "pairs": self.pairs,
             "energy": self.potential.energy_value() if self.pairs else 0.0,
         }
+        if self.intersections is not None:
+            # Facet pairs of the interface that cut through each other at
+            # this state: zero in a sound solution.
+            out["intersecting facet pairs"] = self.intersections.count(self.x)
+        return out

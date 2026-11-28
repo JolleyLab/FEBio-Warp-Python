@@ -65,6 +65,105 @@ def wp_nodes(nodes, requires_grad=False):
     )
 
 
+class PairListMarginTests(unittest.TestCase):
+    """A margin on the pair list (search.py, ``skin``): the list holds the
+    pairs within R_out plus the margin and is kept while no point has moved
+    farther than half of it. The extra pairs are beyond R_out and contribute
+    nothing, so energy, force and tangent are those without a margin."""
+
+    def setUp(self):
+        self.P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5)
+        self.nodes, self.pts = two_plates(gap=0.3)
+        self.n = len(self.nodes)
+
+    def potential(self, skin):
+        return ContactPotential(
+            self.pts, self.P, np.array([[0, 0], [0, 0]]), self.nodes, self.n, device=DEVICE, skin=skin
+        )
+
+    def evaluate(self, cp, nodes):
+        x = wp_nodes(nodes)
+        listed = cp.build_pairs(x)
+        f = wp.zeros(self.n, dtype=vec3d, device=DEVICE)
+        cp.energy_force(x, f)
+        return listed, cp.active_pairs(), cp.energy_value(), f.numpy(), cp.hessian_dense()
+
+    def test_same_energy_force_and_tangent(self):
+        rng = np.random.default_rng(3)
+        plain, margin = self.potential(0.0), self.potential(0.2)
+        nodes = self.nodes.copy()
+        for _ in range(4):  # a walk in small moves, then the comparison at each stop
+            nodes = nodes + 0.02 * rng.normal(size=nodes.shape)
+            n0, a0, E0, f0, K0 = self.evaluate(plain, nodes)
+            n1, a1, E1, f1, K1 = self.evaluate(margin, nodes)
+            self.assertGreater(n1, n0)  # the list is longer
+            self.assertEqual((a0, a1), (n0, n0))  # the pairs within R_out are the same
+            self.assertAlmostEqual(E1, E0, delta=1e-12 * abs(E0))
+            np.testing.assert_allclose(f1, f0, rtol=1e-12, atol=1e-13 * abs(f0).max())
+            np.testing.assert_allclose(K1, K0, rtol=1e-12, atol=1e-13 * abs(K0).max())
+        self.assertGreater(margin.search.reuses, 0)
+
+    def test_list_is_kept_for_small_moves_and_rebuilt_for_large(self):
+        cp = self.potential(0.2)
+        cp.build_pairs(wp_nodes(self.nodes))
+        self.assertEqual((cp.search.builds, cp.search.reuses), (1, 0))
+        shift = np.zeros_like(self.nodes)
+        shift[:, 0] = 0.09  # below half of the margin
+        cp.build_pairs(wp_nodes(self.nodes + shift))
+        self.assertEqual((cp.search.builds, cp.search.reuses), (1, 1))
+        shift[:, 0] = 0.11  # above it
+        cp.build_pairs(wp_nodes(self.nodes + shift))
+        self.assertEqual((cp.search.builds, cp.search.reuses), (2, 1))
+        cp.search.invalidate()
+        cp.build_pairs(wp_nodes(self.nodes + shift))
+        self.assertEqual(cp.search.builds, 3)
+
+    def test_tangent_pattern_follows_the_list(self):
+        """With a margin the assembled tangent keeps the blocks that are
+        zero, so its pattern is the list's and stays while the list stays;
+        that is what spares a direct solver a new analysis."""
+        cp = self.potential(0.2)
+        x = wp_nodes(self.nodes)
+        cp.build_pairs(x)
+        first = cp.hessian_bsr()
+        nnz = first.nnz_sync()
+        columns = first.columns.numpy()[:nnz].copy()
+        shift = np.zeros_like(self.nodes)
+        shift[: self.n // 2, 2] = 0.05  # one plate towards or away from the other
+        x = wp_nodes(self.nodes + shift)
+        cp.build_pairs(x)
+        cp.energy_force(x, wp.zeros(self.n, dtype=vec3d, device=DEVICE))
+        second = cp.hessian_bsr()
+        self.assertEqual(second.nnz_sync(), nnz)
+        np.testing.assert_array_equal(second.columns.numpy()[:nnz], columns)
+
+    def test_with_the_normal_test_the_test_moves_to_the_evaluation(self):
+        """w_tol above zero and a margin: the list no longer depends on the
+        normals, and each pair carries a flag from the normal test. The pairs
+        that act, and with them energy, force and tangent, are those of a
+        list without a margin."""
+
+        def potential(skin):
+            return ContactPotential(
+                self.pts, self.P, np.zeros((2, 2), dtype=int), self.nodes, self.n, w_tol=0.6, device=DEVICE, skin=skin
+            )
+
+        rng = np.random.default_rng(5)
+        plain, margin = potential(0.0), potential(0.2)
+        self.assertTrue(margin.search.gate_at_evaluation)
+        nodes = self.nodes.copy()
+        for _ in range(4):
+            nodes = nodes + 0.02 * rng.normal(size=nodes.shape)
+            n0, a0, E0, f0, K0 = self.evaluate(plain, nodes)
+            n1, a1, E1, f1, K1 = self.evaluate(margin, nodes)
+            self.assertGreater(n1, n0)
+            self.assertEqual((a0, a1), (n0, n0))
+            self.assertAlmostEqual(E1, E0, delta=1e-12 * abs(E0))
+            np.testing.assert_allclose(f1, f0, rtol=1e-12, atol=1e-13 * abs(f0).max())
+            np.testing.assert_allclose(K1, K0, rtol=1e-12, atol=1e-13 * abs(K0).max())
+        self.assertGreater(margin.search.reuses, 0)
+
+
 class ForceLawTests(unittest.TestCase):
     def test_force_is_c1_and_energy_vanishes_at_r_out(self):
         P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5)

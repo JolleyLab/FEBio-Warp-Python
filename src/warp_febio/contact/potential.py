@@ -245,6 +245,7 @@ def G_energy(s: f64, p: f64, s_in: f64, c1: f64, c2: f64) -> f64:
 def pair_energy_force(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),
     radius: wp.array(dtype=f64),
@@ -269,8 +270,9 @@ def pair_energy_force(
     dist = wp.length(d)
     r = dist - radius[i] - radius[j]
     s = r / r_out[c]
-    # out of range, or overlapping capsules, where the law is undefined
-    if s >= f64(1.0) or r <= f64(0.0):
+    # out of range, or overlapping capsules, where the law is undefined; or
+    # switched off by the normal test (search.py, pair_on)
+    if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         return
     C = weight[i] * weight[j]
     wp.atomic_add(energy, 0, C * r_out[c] * kcs[c] * G_energy(s, p[c], s_in[c], c1[c], c2[c]))
@@ -284,6 +286,7 @@ def pair_energy_force(
 def pair_hessian_blocks(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),
     radius: wp.array(dtype=f64),
@@ -308,7 +311,7 @@ def pair_hessian_blocks(
     dist = wp.length(d)
     r = dist - radius[i] - radius[j]
     s = r / r_out[c]
-    if s >= f64(1.0) or r <= f64(0.0):
+    if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         H[k] = mat33d()
         return
     C = weight[i] * weight[j]
@@ -396,6 +399,30 @@ def pair_triplets(
 
 
 @wp.kernel
+def count_active_pairs(
+    pairs: wp.array(dtype=wp.vec2i),
+    n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
+    pts: wp.array(dtype=vec3d),
+    radius: wp.array(dtype=f64),
+    body: wp.array(dtype=int),
+    pair_class: wp.array2d(dtype=int),
+    r_out: wp.array(dtype=f64),
+    count: wp.array(dtype=int),
+):
+    """Pairs of the list within the outer radius (with a margin on the list,
+    not all of them are)."""
+    k = wp.tid()
+    if k >= n_pairs[0]:
+        return
+    i = pairs[k][0]
+    j = pairs[k][1]
+    r = wp.length(pts[j] - pts[i]) - radius[i] - radius[j]
+    if r < r_out[pair_class[body[i], body[j]]] and r > f64(0.0) and pair_on[k] != 0:
+        wp.atomic_add(count, 0, 1)
+
+
+@wp.kernel
 def min_pair_distance(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
@@ -464,6 +491,7 @@ class ContactPotential:
         self.f_pts = wp.zeros(points.count, dtype=vec3d, device=device, requires_grad=True)
         self.energy = wp.zeros(1, dtype=f64, device=device, requires_grad=True)
         self.dmin = wp.zeros(1, dtype=f64, device=device)
+        self._active = wp.zeros(1, dtype=int, device=device)
         self._trip_rows = self._trip_cols = self._trip_vals = None
         self._trip_count = wp.zeros(1, dtype=int, device=device)
         self.H = wp.zeros(self.search.capacity, dtype=mat33d, device=device)
@@ -472,19 +500,43 @@ class ContactPotential:
 
     # --- selection ----------------------------------------------------------
     def build_pairs(self, node_x: wp.array, sync: bool = True) -> int:
+        """Select the pairs of configuration ``node_x``. Returns the number of
+        pairs in the list; with a margin on the list (``skin``) that includes
+        pairs beyond the outer radius, which `active_pairs` leaves out."""
         n = self.search.build(node_x, sync=sync)
         if self.H.shape[0] != self.search.capacity:
             self.H = wp.zeros(self.search.capacity, dtype=mat33d, device=self.device)
         return n
 
+    def active_pairs(self) -> int:
+        """Pairs of the list within the outer radius at the points' current
+        positions (one launch and one host read)."""
+        s = self.search
+        if s.n_pairs == 0 and s.count_known:
+            return 0
+        self._active.zero_()
+        wp.launch(
+            count_active_pairs,
+            dim=s.launch_dim(),
+            inputs=[s.pairs, s.n_pairs_dev, s.pair_on, s.pts, s.radius, s.body, s.pair_class, self.tables[5]],
+            outputs=[self._active],
+            device=self.device,
+        )
+        return int(self._active.numpy()[0])
+
+    def point_weights(self) -> wp.array:
+        """The integration weights the law uses: of the reference
+        configuration, or FEBio's current ones (``weight_mode``)."""
+        return self.search.cur_weight if self.weight_mode == "current" else self.weight
+
     def _pair_args(self):
         s = self.search
-        w = s.cur_weight if self.weight_mode == "current" else self.weight
         return [
             s.pairs,
             s.n_pairs_dev,
+            s.pair_on,
             s.pts,
-            w,
+            self.point_weights(),
             s.radius,
             s.body,
             s.pair_class,
@@ -512,7 +564,7 @@ class ContactPotential:
             )
         wp.launch(
             pair_energy_force,
-            dim=s.capacity,
+            dim=s.launch_dim(),
             inputs=self._pair_args() + [self.energy, self.f_pts],
             device=self.device,
         )
@@ -537,7 +589,7 @@ class ContactPotential:
     def hessian_blocks(self, project: bool = False) -> wp.array:
         wp.launch(
             pair_hessian_blocks,
-            dim=self.search.capacity,
+            dim=self.search.launch_dim(),
             inputs=self._pair_args() + [1 if project else 0, self.H],
             device=self.device,
         )
@@ -563,7 +615,7 @@ class ContactPotential:
         )
         wp.launch(
             hessian_matvec_points,
-            dim=s.capacity,
+            dim=s.launch_dim(),
             inputs=[s.pairs, s.n_pairs_dev, self.H, self._v_pts, self._o_pts],
             device=self.device,
         )
@@ -618,18 +670,26 @@ class ContactPotential:
     def hessian_bsr(self, project: bool = False, dest=None):
         """Assembled contact tangent as a warp.sparse BSR matrix of 3x3 blocks,
         built on the device from the pair list. Pass ``dest`` (from a previous
-        call) to reuse its storage. Not yet exercised under CUDA graph capture."""
+        call) to reuse its storage. Not yet exercised under CUDA graph capture.
+
+        The work and the buffers follow the number of pairs in the list, not
+        the capacity of the pair buffer (which is sized for the worst case).
+        With a margin on the list (``skin``) blocks that are zero are kept,
+        so that the pattern of the matrix is that of the list and stays while
+        the list stays."""
         s = self.search
         self.hessian_blocks(project)
         K = self.points.nodes_per_point
-        n_trip = s.capacity * 4 * K * K
-        if self._trip_rows is None or self._trip_rows.shape[0] != n_trip:
+        n_launch = s.launch_dim()
+        n_trip = n_launch * 4 * K * K
+        if self._trip_rows is None or self._trip_rows.shape[0] < n_trip:
+            n_trip = int(1.25 * n_trip) + 64
             self._trip_rows = wp.zeros(n_trip, dtype=int, device=self.device)
             self._trip_cols = wp.zeros(n_trip, dtype=int, device=self.device)
             self._trip_vals = wp.zeros(n_trip, dtype=mat33d, device=self.device)
         wp.launch(
             pair_triplets,
-            dim=s.capacity,
+            dim=n_launch,
             inputs=[s.pairs, s.n_pairs_dev, self.H, s.pt_nodes, s.pt_w],
             outputs=[
                 self._trip_rows,
@@ -647,6 +707,7 @@ class ContactPotential:
             self._trip_cols,
             self._trip_vals,
             count=self._trip_count,
+            prune_numerical_zeros=s.skin <= 0.0,
         )
         return dest
 
@@ -662,7 +723,7 @@ class ContactPotential:
         self.dmin.fill_(np.inf)
         wp.launch(
             min_pair_distance,
-            dim=s.capacity,
+            dim=s.launch_dim(),
             inputs=[s.pairs, s.n_pairs_dev, s.pts, s.radius, self.dmin],
             device=self.device,
         )

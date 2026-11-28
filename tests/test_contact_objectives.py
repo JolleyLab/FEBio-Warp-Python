@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Smooth measures of contact (contact/objectives.py): limits against FEBio's
+contact area and against the reaction force of a FEBio case, and gradients
+against central differences, also through a solve.
+
+DRAFT (contact in a run, November 2026).
+
+    bk_contact_potential_patch   two hex8 blocks pressed together.
+    sh_self_contact_fold         a quad4 shell surface folded onto itself.
+"""
+
+import hashlib
+import itertools
+import json
+import pathlib
+import unittest
+
+import numpy as np
+import warp as wp
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from warp_febio.analysis.steps import build_system, run
+from warp_febio.contact.objectives import MEASURES, coaptation_measures
+from warp_febio.io import read_feb
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+
+
+def solved(case, tier, dtol=None):
+    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    deck = CASES / ref["input"]
+    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
+    model = read_feb(deck)
+    if dtol is not None:
+        model.steps[0].control.child("solver").set("dtol", dtol)
+    system = build_system(model, device=DEVICE, contact=tier)
+    results, states = run(system, keep_states=True)
+    return system, results, states[-1].u.numpy().copy()
+
+
+def tractions(measures):
+    potential = measures.term.potential
+    return np.linalg.norm(potential.point_forces(), axis=1) / potential.points.weight
+
+
+class ValueTests(unittest.TestCase):
+    def test_energy_is_the_energy_of_the_run(self):
+        for tier in ("smooth", "febio"):
+            with self.subTest(tier=tier):
+                system, results, u = solved("sh_self_contact_fold", tier)
+                measures = coaptation_measures(system, 1.0)
+                kept = results.states[-1].contact[measures.term.name]
+                values = measures.values(u)
+                self.assertAlmostEqual(values["contact energy"], kept["energy"], delta=1e-12 * kept["energy"])
+                self.assertEqual(values["contact area"], kept["contact area"])
+                self.assertEqual(values["pairs"], kept["pairs"])
+
+    def test_soft_area_tends_to_febio_contact_area(self):
+        """The soft contact area is below FEBio's contact area, grows as the
+        traction scale shrinks, and reaches it in the limit. With FEBio's
+        form of the law, so that the comparison is with FEBio's quantity."""
+        for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
+            with self.subTest(case=case):
+                system, _, u = solved(case, "febio")
+                measures = coaptation_measures(system, 1.0)
+                area = measures.values(u)["contact area"]
+                self.assertGreater(area, 0.0)
+                largest = tractions(measures).max()
+                soft = []
+                for factor in (1.0, 1e-1, 1e-3, 1e-6, 1e-9):
+                    measures.traction_scale = factor * largest
+                    soft.append(measures.values(u)["soft contact area"])
+                self.assertTrue(all(b > a for a, b in itertools.pairwise(soft)))
+                self.assertLess(soft[0], 0.6 * area)
+                self.assertLess(soft[-1], area)
+                self.assertAlmostEqual(soft[-1], area, delta=1e-9 * area)
+
+    def test_contact_force_against_the_reaction_of_the_pressed_blocks(self):
+        """Two blocks pressed together: the resultant of the contact forces
+        on one block is the reaction force at the supports (which agrees
+        with FEBio, test_contact_in_run). The contact force measure counts
+        pair by pair, without directions, so it is above the resultant; by a
+        tenth here."""
+        system, results, u = solved("bk_contact_potential_patch", "febio")
+        measures = coaptation_measures(system, 1.0)
+        force = measures.values(u)["contact force"]
+        potential = measures.term.potential
+        resultant = potential.point_forces()[potential.points.body == 0].sum(axis=0)
+        reaction = results.states[-1].reaction_force.sum(axis=0)
+        np.testing.assert_allclose(resultant[2], reaction[2], rtol=1e-8)
+        self.assertGreater(force, abs(resultant[2]))
+        self.assertLess(force, 1.2 * abs(resultant[2]))
+
+    def test_nothing_in_contact_gives_zero(self):
+        system, _, u = solved("bk_contact_potential_patch", "smooth")
+        measures = coaptation_measures(system, 1.0)
+        values = measures.values(np.zeros_like(u))  # the blocks start apart
+        self.assertEqual(values["pairs"], 0)
+        for name in MEASURES:
+            self.assertEqual(values[name], 0.0)
+            value, gradient = measures.output(name)(np.zeros_like(u))
+            self.assertEqual(value, 0.0)
+            self.assertEqual(abs(gradient).max(), 0.0)
+
+    def test_settings_are_checked(self):
+        system, _, u = solved("sh_self_contact_fold", "febio")
+        with self.assertRaises(ValueError):
+            coaptation_measures(system, 0.0)
+        with self.assertRaises(ValueError):
+            coaptation_measures(system, 1.0, interface="no such interface")
+        measures = coaptation_measures(system, 1.0)
+        with self.assertRaises(ValueError):
+            measures.output("contact area")  # the step function is not offered as an objective
+        # FEBio's form of the law: values, and no gradients.
+        self.assertFalse(measures.differentiable)
+        with self.assertRaises(ValueError) as caught:
+            measures.output("contact energy")(u)
+        self.assertIn("smooth", str(caught.exception))
+
+
+class GradientTests(unittest.TestCase):
+    """With the smooth tier of the law."""
+
+    def test_gradient_in_the_displacements(self):
+        """dJ/du of each measure against central differences along random
+        directions, at the converged states of both cases. The pair list is
+        selected again at each perturbed state."""
+        rng = np.random.default_rng(0)
+        for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
+            system, _, u = solved(case, "smooth")
+            measures = coaptation_measures(system, 1.0)
+            measures.values(u)
+            t = tractions(measures)
+            measures.traction_scale = float(np.median(t[t > 0]))  # where the soft area is most sensitive
+            for name in MEASURES:
+                with self.subTest(case=case, measure=name):
+                    output = measures.output(name)
+                    value, gradient = output(u)
+                    self.assertGreater(value, 0.0)
+                    for _ in range(3):
+                        d = rng.normal(size=u.shape)
+                        h = 1e-6
+                        difference = (output(u + h * d)[0] - output(u - h * d)[0]) / (2 * h)
+                        self.assertLess(abs((gradient * d).sum() - difference), 1e-6 * abs(difference))
+
+    def gradients_through_the_solve(self, name):
+        from warp_febio.sensitivity.check import check_parameter_gradients
+
+        system, _, u = solved("sh_self_contact_fold", "smooth", dtol=1e-11)
+        measures = coaptation_measures(system, 1.0)
+        measures.values(u)
+        t = tractions(measures)
+        measures.traction_scale = float(np.median(t[t > 0]))
+        rows = check_parameter_gradients(system, measures.output(name), rel_step=1e-4)
+        self.assertEqual(len(rows), 4)  # the four material parameters of the shell
+        self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
+        return max(r.relative_error for r in rows)
+
+    def test_soft_area_through_a_solve_with_self_contact(self):
+        """The gradient of the soft contact area with respect to the material
+        parameters of the shell, by the adjoint, against central differences
+        of the whole run: what an optimization of coaptation would use."""
+        self.assertLess(self.gradients_through_the_solve("soft contact area"), 1e-6)
+
+    @full_tier("the same check for the contact energy and the contact force; about 20 s on CPU")
+    def test_energy_and_force_through_a_solve_with_self_contact(self):
+        for name in ("contact energy", "contact force"):
+            with self.subTest(measure=name):
+                self.assertLess(self.gradients_through_the_solve(name), 1e-6)
+
+
+if __name__ == "__main__":
+    wp.config.quiet = True
+    unittest.main()

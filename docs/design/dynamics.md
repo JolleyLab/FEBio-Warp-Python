@@ -135,7 +135,7 @@ A step solves R_n(u_n; u_{n-1}, v_{n-1}, a_{n-1}, p) = 0. The reverse sweep is i
 - The v and a update is a kernel, so the tape gives its derivatives with respect to the previous state without extra code.
 - `linearize(exact=True)` must return C gamma/(beta dt) M for mass damping and the true pressure and material tangents, with the same mass term as the forward solve.
 - FEBio has no counterpart to check a gradient against. The check is finite differences of FEBio-Warp itself on a one-element dynamic case over a few steps ([sensitivity.md](sensitivity.md)).
-- Built so far: the gradient through one dynamic step that starts from a state independent of the parameters (section 6). The exact dynamic tangent, with the mass and the derivative of the damping force, is the matrix of that adjoint solve. Gradients over several steps need the reverse sweep of [sensitivity.md](sensitivity.md).
+- Built so far: the gradient through one dynamic step that starts from a state independent of the parameters (section 6). The exact dynamic tangent, with the mass and the derivative of the damping force, is the matrix of that adjoint solve. Gradients over several steps: the reverse sweep of [sensitivity.md](sensitivity.md), built as a first template (`sensitivity/over_steps.py`) and checked there, also with a load at time zero, whose initial accelerations depend on the load.
 
 ## 10. Reserved
 

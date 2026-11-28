@@ -206,8 +206,7 @@ class GradientTests(unittest.TestCase):
         differences. The step starts from rest with no load at time zero, so
         the state it starts from does not depend on the parameters, and the
         adjoint of the step (the transpose of the exact dynamic tangent) is
-        the whole derivative. Gradients over several steps need the reverse
-        sweep of docs/design/sensitivity.md and are not built."""
+        the whole derivative. Several steps: test_sensitivity_over_steps."""
         from warp_febio.sensitivity.check import check_parameter_gradients
 
         _, model = load("sh_lee_sacks_pressure")

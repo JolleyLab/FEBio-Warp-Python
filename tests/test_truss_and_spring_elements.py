@@ -685,6 +685,69 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertTrue((logged[-1] > 0).all())
 
 
+class SmoothSpringOptionTests(unittest.TestCase):
+    """`build_system(model, springs="smooth", spring_smoothing_length=w)`: the
+    tension-only springs of an input run with the corner at their slack
+    length rounded (elements/line_builders.py, SPRING_MODES). An option for
+    optimization, off unless asked for, and named in the coverage report.
+
+    ch_spring_chords has one set of each kind: a linear spring, FEBio's
+    tension-only linear spring, and a nonlinear spring with the chord curve
+    of the valve inputs (the same law as a point curve)."""
+
+    def build(self, **options):
+        ref = load_reference("ch_spring_chords")
+        model = read_feb(CASES / ref["input"])
+        return build_system(model, device=DEVICE, **options)
+
+    def test_default_is_the_input(self):
+        system = self.build()
+        self.assertEqual(system.springs, "febio")
+        self.assertFalse(any("smooth" in e.note for e in system.report.entries))
+
+    def test_zero_smoothing_length_gives_the_same_run(self):
+        """With a smoothing length of zero the smooth law is FEBio's, so the
+        run is the run of the input; what changes is the parameters, which
+        are then the stiffness and the slack length themselves."""
+        plain, smooth = self.build(), self.build(springs="smooth", spring_smoothing_length=0.0)
+        self.assertEqual(smooth.springs, "smooth")
+        a, b = run(plain), run(smooth)
+        self.assertEqual([s.iterations for s in a.states], [s.iterations for s in b.states])
+        u, v = a.states[-1].displacement, b.states[-1].displacement
+        self.assertLess(abs(u - v).max(), 1e-12 * abs(u).max())
+        parameters = smooth.parameters()
+        for name in ("tension_only", "curve"):
+            np.testing.assert_allclose(parameters[f"{name}.material"].numpy(), [[15.0, 0.05, 0.0]])
+        np.testing.assert_allclose(parameters["linear.material"].numpy(), [[15.0]])  # left as it is
+
+    def test_rounding_changes_the_result_a_little_and_the_report_says_so(self):
+        w = 0.01
+        plain, smooth = self.build(), self.build(springs="smooth", spring_smoothing_length=w)
+        u = run(plain).states[-1].displacement
+        v = run(smooth).states[-1].displacement
+        change = abs(u - v).max() / abs(u).max()
+        self.assertGreater(change, 0.0)
+        self.assertLess(change, 0.05)
+        notes = {e.where: e.note for e in smooth.report.entries if 'springs="smooth"' in e.note}
+        self.assertEqual(set(notes), {"discrete set linear", "discrete set tension_only", "discrete set curve"})
+        self.assertIn("run as the input has it", notes["discrete set linear"])
+        for name in ("tension_only", "curve"):
+            note = notes[f"discrete set {name}"]
+            self.assertIn("not a FEBio material", note)
+            self.assertIn("E 15, slack_length 0.05, smoothing_length 0.01", note)
+            self.assertIn(f"at most {15 * w / 4:g}", note)
+
+    def test_what_is_refused(self):
+        with self.assertRaises(ValueError):  # the length must be given
+            self.build(springs="smooth")
+        with self.assertRaises(ValueError):
+            self.build(springs="smooth", spring_smoothing_length=-0.1)
+        with self.assertRaises(ValueError):  # a length without the option would be ignored silently
+            self.build(spring_smoothing_length=0.1)
+        with self.assertRaises(ValueError):
+            self.build(springs="rounded")
+
+
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class SuiteTests(unittest.TestCase):
     """FEBio test suite problems, against the suite's own stored results.
