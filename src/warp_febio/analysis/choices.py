@@ -135,6 +135,6 @@ def describe(chosen: dict | None = None) -> str:
     for c in CHOICES:
         value = chosen[c.argument]
         same = value == c.febio
-        tail = "FEBio's" if same else f'not FEBio\'s; for FEBio\'s: {c.argument}="{c.febio}"'
+        tail = "FEBio's" if same else f"not FEBio's; for FEBio's: {c.argument}=\"{c.febio}\""
         lines.append(f'{c.area}: {c.argument}="{value}" ({tail}). {c.values[value]}')
     return "\n".join(lines)
