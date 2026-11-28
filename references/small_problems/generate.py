@@ -987,6 +987,65 @@ def lee_sacks_shell_patch():
     )
 
 
+def shell_annulus_map():
+    """A Lee-Sacks shell patch whose boundary follows a per-node displacement map.
+
+    The patch of `sh_lee_sacks_pressure`, static, with no load. Every boundary
+    node is moved by its own displacement, written as three scalar NodeData
+    maps (one per component) that a prescribed displacement names and one load
+    curve scales: the boundary contracts in the plane and takes a saddle shape
+    out of it. This is how the annulus motion of the FEBio FINESSE inputs is
+    written (FEBio model repository, project 137). The x and y conditions
+    name their map in a math expression, as those inputs do, and the z
+    condition names it with type "map". The suite has no problem with a
+    prescribed displacement from a nodal map.
+    """
+    n = 6
+    sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
+    edge = sheet.edge(lambda i, j: i in (0, n) or j in (0, n))
+    domain, data = sheet.domain_xml("Part1", "m")
+
+    def move(x, y, _z):
+        a, b = x - 5.0, y - 5.0
+        return (-0.06 * a, -0.04 * b, 0.6 * (a * a - b * b) / 25.0)
+
+    maps = []
+    for k, axis in enumerate("xyz"):
+        rows = "\n".join(
+            f'\t\t\t<node lid="{i}">{move(*sheet.nodes[nid])[k]:.17g}</node>'
+            for i, nid in enumerate(edge, start=1)
+        )
+        maps.append(
+            f'\t\t<NodeData name="annulus_d{axis}" data_type="scalar" node_set="annulus">\n'
+            f"{rows}\n\t\t</NodeData>"
+        )
+    data = data.replace("\t</MeshData>", "\n".join(maps) + "\n\t</MeshData>")
+    assert "annulus_dz" in data
+    bcs = [
+        f'\t\t<bc name="annulus_{axis}" node_set="annulus" type="prescribed displacement">\n'
+        f"\t\t\t<dof>{axis}</dof>\n"
+        f'\t\t\t<value lc="1" type="{kind}">annulus_d{axis}</value>\n'
+        "\t\t\t<relative>0</relative>\n\t\t</bc>"
+        for axis, kind in zip("xyz", ("math", "math", "map"))
+    ]
+    return deck(
+        shell_annulus_map.__doc__,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "lee_sacks")),
+            section("Mesh", sheet.mesh_xml("Part1"), nodeset("annulus", edge)),
+            domain,
+            data,
+            section("Boundary", *bcs),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def shell_self_contact():
     """Self-contact of one shell surface under the contact potential.
 
@@ -1181,6 +1240,8 @@ def main() -> None:
 
     cases["sh_lee_sacks_pressure"] = (
         lee_sacks_shell_patch(), 2, ["isotropic Lee-Sacks", "elastic-shell", "pressure", "mass damping"])  # fmt: skip
+    cases["sh_annulus_map"] = (
+        shell_annulus_map(), 2, ["prescribed displacement", "NodeData", "elastic-shell"])  # fmt: skip
     cases["sh_self_contact_fold"] = (
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
     cases["bk_ring_in_tube"] = (

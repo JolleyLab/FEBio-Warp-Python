@@ -149,6 +149,15 @@
   ]
  },
  {
+  "case": "sh_annulus_map",
+  "tier": 2,
+  "tags": [
+   "prescribed displacement",
+   "NodeData",
+   "elastic-shell"
+  ]
+ },
+ {
   "case": "sh_self_contact_fold",
   "tier": 2,
   "tags": [

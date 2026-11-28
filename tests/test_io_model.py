@@ -276,6 +276,14 @@ class LoadCurves(unittest.TestCase):
         for t, v in pts:
             self.assertAlmostEqual(smooth.value(t), v)
         self.assertAlmostEqual(smooth.value(0.5), 0.75)  # parabola through (0,0), (1,1), (2,0)
+        # SMOOTH STEP (PointCurve::value): a quintic step between two points,
+        # flat at both, half way at the middle, and through the points.
+        step = curve("SMOOTH STEP")
+        for t, v in pts:
+            self.assertAlmostEqual(step.value(t), v)
+        self.assertAlmostEqual(step.value(0.5), 0.5)
+        self.assertAlmostEqual(step.value(0.25), 0.25**3 * (10 - 15 * 0.25 + 6 * 0.25**2))
+        self.assertAlmostEqual(step.value(1e-4), 0.0, places=10)
 
 
 @needs_warp

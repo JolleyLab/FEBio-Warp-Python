@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..constraints.prescribed import nodal_scale
+
 # FEBio variable names, and the component tags FEBio uses for them in input
 # files (x_dof, sx_dof, <dof>z</dof>, ...).
 VARIABLES = ("displacement", "shell displacement")
@@ -64,11 +66,16 @@ _PRESCRIBED_BC = ("prescribed displacement", "prescribed shell displacement")
 
 @dataclass
 class Prescribed:
-    """One prescribed-displacement condition: components, scale and load curve."""
+    """One prescribed-displacement condition: components, scale and load curve.
+
+    The scale is one number per entry, so that a condition can move every
+    node by its own amount (constraints/prescribed.py). A constant in the
+    input gives the same number at every entry.
+    """
 
     entries: np.ndarray  # (n,) entry index
     component: int  # 0, 1 or 2
-    scale: float
+    scale: np.ndarray  # (n,) value at each entry, before the load curve
     load_controller: int | None  # FEBio load controller id, or None
 
 
@@ -105,6 +112,21 @@ class FieldTable:
         return target
 
 
+def isolated_nodes(model) -> np.ndarray:
+    """Indices of the nodes that belong to no element block and to no
+    discrete element (FEBio: FEMesh::RemoveIsolatedVertices)."""
+    mesh = model.mesh
+    used = np.zeros(len(mesh.nodes), dtype=bool)
+    for block in mesh.blocks:
+        used[np.unique(block.connectivity)] = True
+    for r in mesh.other:
+        if r.tag == "DiscreteSet":
+            ids = [np.atleast_1d(c.value) for c in r.children if c.tag == "delem"]
+            if ids:
+                used[mesh.node_index(np.concatenate(ids).astype(np.int64))] = True
+    return np.flatnonzero(~used).astype(np.int32)
+
+
 def build_field_table(model) -> FieldTable:
     """Field table of a Model: displacement at every node, shell displacement
     at the nodes of shell parts, and the boundary conditions of the input."""
@@ -125,6 +147,13 @@ def build_field_table(model) -> FieldTable:
         count=count,
         bc=np.full((count, 3), FREE, dtype=np.int32),
     )
+    # Nodes that no element uses. FEBio excludes them from the analysis
+    # (FEMesh::RemoveIsolatedVertices, called by FEModel::Init); here they
+    # keep their entry, fixed, so that the matrix is not singular. Springs
+    # are elements too (a discrete domain in FEBio).
+    isolated = isolated_nodes(model)
+    if len(isolated):
+        table.bc[table.entries_of("displacement", isolated)] = FIXED
     # Global conditions and those of each step. Per-step activation belongs to
     # the step driver; with one step, as here, the two are the same.
     for r in model.boundary + [b for s in model.steps for b in s.boundary]:
@@ -138,9 +167,9 @@ def build_field_table(model) -> FieldTable:
         elif r.type in _PRESCRIBED_BC:
             variable, comp = COMPONENT[r.get("dof")]
             e = table.entries_of(variable, nodes)
+            scale = nodal_scale(model, r)[e >= 0]
             e = e[e >= 0]
-            value = r.child("value")
-            lc = value.attrs.get("lc")
+            lc = r.child("value").attrs.get("lc")
             table.bc[e, comp] = PRESCRIBED
-            table.prescribed.append(Prescribed(e, comp, float(value.value), int(lc) if lc else None))
+            table.prescribed.append(Prescribed(e, comp, scale, int(lc) if lc else None))
     return table
