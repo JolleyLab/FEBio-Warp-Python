@@ -29,10 +29,18 @@ What is connected here, of the four connections the design note lists
 
 Not yet
     `w_tol` above zero is applied per point pair here and per element pair
-    in FEBio (contact/search.py), so results with it are not FEBio's; the
-    coverage report says so. Activation by step. The projected tangent as a
-    fallback. Contact under the adjoint: the pair search is not taped, and
-    `System.matrix`, which the adjoint uses, leaves the contact blocks out.
+    in FEBio (contact/search.py). On the cases compared so far the results
+    agree with FEBio's all the same (docs/design/contact_in_run.md); a match
+    facet by facet is not to be expected, and the coverage report says so.
+    Activation by step. The projected tangent as a fallback.
+
+Gradients
+    The adjoint solves with the system matrix, contact tangent included,
+    with the pairs of the converged state (sensitivity/adjoint.py). That is
+    exact with the "smooth" tier below and not with FEBio's form. The pair
+    search is not differentiated. Smooth measures of contact for objectives
+    are in contact/objectives.py. Gradients with respect to the contact
+    parameters (`kc`, the radii) are not connected in a run.
 """
 
 from __future__ import annotations
