@@ -76,11 +76,17 @@ class Methods(unittest.TestCase):
         original, limit = warp_linear.sparse_host_solve, warp_linear.DENSE_LIMIT
         warp_linear.sparse_host_solve = lambda *args: calls.append(1) or original(*args)
         try:
-            solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), "direct")
-            self.assertEqual(calls, [])  # 36 unknowns: the dense check solve
-            warp_linear.DENSE_LIMIT = 10
+            # Where SciPy is installed, "direct" is the sparse LU at every
+            # size: the dense solve can take a minute on a small matrix on
+            # a machine with many cores and no thread limit (DENSE_LIMIT).
+            self.assertEqual(limit, 0)
             x, _ = solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), "direct")
             self.assertEqual(calls, [1])
+            np.testing.assert_allclose(x.numpy(), expected, rtol=1e-10, atol=1e-12)
+            # Below a limit the dense solve is used, as it is without SciPy.
+            warp_linear.DENSE_LIMIT = 1000
+            x, _ = solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), "direct")
+            self.assertEqual(calls, [1])  # 36 unknowns: the dense solve, no further sparse call
         finally:
             warp_linear.sparse_host_solve, warp_linear.DENSE_LIMIT = original, limit
         np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-10 * abs(expected).max())

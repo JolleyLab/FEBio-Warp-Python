@@ -182,6 +182,8 @@ All six runs take the same 857 iterations and end with the same contact area, en
 
 **The host sparse solve.** SuperLU's default column ordering (COLAMD) is meant for unsymmetric patterns. A tangent has a symmetric pattern, and the minimum degree ordering of A + A^T gives a quarter of the fill: one solve of the mitral matrix takes 0.73 s in place of 9.6 s, with the same solution to 1e-14. That is now the ordering of `sparse` (first measured in the FINESSE exploration on a similar matrix).
 
+**The dense host solve, and a machine with many cores.** `direct` used a dense solve up to 3,000 unknowns. NumPy's BLAS starts a thread per core for it, and on a 28-core workstation with no thread limit set and other work running, a run of the fold case (456 unknowns) that takes 2 s with `OMP_NUM_THREADS=4` took more than 120 s, with 1,900 s of processor time. A first run by a new user would look hung. The sparse LU solves the same systems in 1.3 s without any limit set, so `direct` now uses it at every size where SciPy is installed; every comparison with FEBio in the tests passes unchanged. The dense solve remains for machines without SciPy.
+
 **Ideas not built, in the order they seem worth trying.**
 
 | # | Idea | What it would save | What it needs |

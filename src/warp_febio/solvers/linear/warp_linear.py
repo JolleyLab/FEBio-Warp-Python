@@ -25,8 +25,14 @@ import warp.optim.linear
 from ...assembly.system import SolveError
 
 METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss")
-# Unknowns above which "direct" uses the sparse LU instead of a dense matrix.
-DENSE_LIMIT = 3000
+# Unknowns above which "direct" uses the sparse LU instead of a dense matrix,
+# where SciPy is installed. Zero: always. The dense solve goes through the
+# threaded BLAS of NumPy, which on a machine with many cores and no thread
+# limit set can take a minute for a matrix of a few hundred unknowns that the
+# sparse LU solves in milliseconds (measured on 28 cores, November 28, 2026:
+# a run of 2 s took more than 120 s). The dense solve remains for machines
+# without SciPy, and for the checks that ask for it by size.
+DENSE_LIMIT = 0
 
 
 def dense(A) -> np.ndarray:
@@ -70,9 +76,9 @@ def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
         raise ValueError(f"linear solver must be one of {METHODS}")
     n = b.shape[0]
     if method == "direct" and 3 * n > DENSE_LIMIT and importlib.util.find_spec("scipy") is not None:
-        # The dense solve is for checks on small models. Beyond that the
-        # same direct answer comes from the sparse LU on the host, where
-        # SciPy is installed (it is not a dependency of the package).
+        # The same direct answer from the sparse LU on the host, where SciPy
+        # is installed (it is not a dependency of the package); see
+        # DENSE_LIMIT for why also for small models.
         method = "sparse"
     # A solve that fails numerically (a singular matrix, a non-finite result)
     # is a failed step: SolveError, so the time stepper can cut the step. A
