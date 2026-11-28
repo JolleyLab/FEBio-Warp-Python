@@ -31,6 +31,8 @@ except ImportError as err:  # the model and I/O layers work without Warp
     ) from err
 
 from .constraints.prescribed import PrescribedValueError, nodal_scale
+from .constraints.rigid_parts import FIXED as RIGID_FIXED
+from .constraints.rigid_parts import fixed_rigid_materials, rigid_materials
 from .coverage import (
     CONTROL_IMPLEMENTED,
     CONTROL_NO_EFFECT,
@@ -97,6 +99,7 @@ def inspect(
         )
 
     # Domains, elements and materials.
+    fixed_rigid = fixed_rigid_materials(model)
     for block in model.mesh.blocks:
         try:
             dom = model.domain_of(block.name)
@@ -110,6 +113,25 @@ def inspect(
             continue
         dtype = dom.params.attrs.get("type")
         where = f"part {block.name}"
+        if dom.material in rigid_materials(model):
+            # A rigid body: read only when it is fixed in all six components,
+            # as geometry (constraints/rigid_parts.py).
+            fixed = dom.material in fixed_rigid
+            rep.add(
+                "domain",
+                f"rigid, {block.febio_type}",
+                IMPLEMENTED if fixed else NOT_SUPPORTED,
+                where,
+                "fixed rigid body: geometry only, nodes fixed" if fixed else "a rigid body that can move",
+            )
+            rep.add(
+                "material",
+                "rigid body",
+                IMPLEMENTED if fixed else NOT_SUPPORTED,
+                f"material {dom.material}",
+                "its parameters have no effect on a fixed body" if fixed else "",
+            )
+            continue
         rows = line_support(model, block, dom) if line_support is not None else None
         if rows is not None:
             for row in rows:
@@ -249,7 +271,13 @@ def inspect(
             known = load_support(r, model) if load_support is not None and len(model.steps) == 1 else None
             status, note = known if known is not None else (NOT_SUPPORTED, "")
             rep.add("load", r.type or r.tag, status, f"step {step.id}: {r.name or ''}", note)
-        for r in step.contact + step.other:
+        for r in step.contact:
+            # As for loads: with one step, an interface of the step acts for
+            # the whole analysis. Activation by step is reserved.
+            known = contact_support(r, model) if contact_support is not None and len(model.steps) == 1 else None
+            status, note = known if known is not None else (NOT_SUPPORTED, "")
+            rep.add("contact", r.type or r.tag, status, f"step {step.id}: {r.name or ''}", note)
+        for r in step.other:
             rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
     for r in model.boundary + [b for s in model.steps for b in s.boundary]:
         _inspect_bc(r, model, rep)
@@ -265,6 +293,21 @@ def inspect(
         if r.tag == "Discrete" and discrete_support is not None:
             for row in discrete_support(model):
                 rep.add(*row)
+            continue
+        if r.tag == "Rigid":
+            for c in r.children:
+                ok = (
+                    c.tag == "rigid_bc"
+                    and c.type == RIGID_FIXED
+                    and (str(c.get("rb")) in fixed_rigid or not rigid_materials(model))
+                )
+                rep.add(
+                    "Rigid",
+                    c.type or c.tag,
+                    IMPLEMENTED if ok and fixed_rigid else NOT_SUPPORTED,
+                    c.name or "",
+                    "the body is fixed in all six components" if ok and fixed_rigid else "",
+                )
             continue
         if r.children:
             for c in r.children:
@@ -533,8 +576,8 @@ def shell_directors(model: Model) -> np.ndarray | None:
     any_shell = False
     for block in mesh.blocks:
         dom = model.domain_of(block.name)
-        if dom.kind != "ShellDomain":
-            continue
+        if dom.kind != "ShellDomain" or dom.material in fixed_rigid_materials(model):
+            continue  # a fixed rigid part is geometry, not a shell
         any_shell = True
         h = shell_thickness(model, block)
         n = block.connectivity.shape[1]
