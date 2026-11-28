@@ -277,7 +277,11 @@ first two derivatives vanish at `R_out`.
   from `FEContactPotential` (reference tier only).
 * `SlidingContact` (penalty and augmented Lagrangian with Coulomb friction,
   `wp.Mesh` closest-point queries), `StickyContact` and `TiedContact`, behind
-  `ContactInterface`.
+  `ContactInterface`. One case of sliding contact is built since, as a term
+  of a run and not behind this seam: FEBio's `sliding-elastic` with the
+  tension flag, penalty only and without friction, against a fixed rigid
+  surface (`contact/sliding_elastic.py`,
+  [shape_enforcement.md](shape_enforcement.md)).
 * FP32 kernels: the module is FP64; the nondimensional law is the preparation
   for an FP32 variant once the linear solve is validated against FP64.
 
