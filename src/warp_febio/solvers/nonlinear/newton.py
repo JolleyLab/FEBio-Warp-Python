@@ -16,9 +16,10 @@ Same as FEBio
 
 Different, and why
     Full Newton: the tangent is reformed every iteration (FEBio defaults to
-    BFGS updates between reformations), and there is no line search yet. The
-    converged solution of a step agrees within the tolerances; iteration
-    counts can differ.
+    BFGS updates between reformations). FEBio's line search is applied as
+    FEBio applies it (line_search below). The converged solution of a step
+    agrees within the tolerances; iteration counts can differ where FEBio
+    used BFGS.
     The loop holds the solution, the residual and the matrix on the device.
     What crosses to the host each iteration is a few scalars: the worst
     status code and the norms for the convergence tests.

@@ -1,7 +1,7 @@
 """Constitutive models behind a common material interface.
 
 FEBio counterpart: FEBioMech materials.
-Status (November 2026): draft, in pull request 2. See the development areas table in the README.
+Status (November 2026): first implementation, under redesign after review. See the development areas table in the README.
 
     model.py      the interface a constitutive model implements, and the registry
     compose.py    solid mixtures

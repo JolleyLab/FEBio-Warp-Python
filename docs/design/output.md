@@ -2,13 +2,13 @@
 
 First template for discussion, November 26, 2026 (v0.2). Design only: there is no code for this note. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**Status, November 28, 2026.** Still design only. The templates written since keep further values in the results that the registry would name: nodal velocity in a dynamic step; for springs, FEBio's `discrete element force` and `discrete element signed force` by discrete set; for trusses, `truss stretch` and the axial force (not a FEBio variable); and, as a kernel output, the chord force on a node set ([trusses_and_springs.md](trusses_and_springs.md)).
+**Status, November 28, 2026.** The registry is still design only. The templates written since keep further values in the results that the registry would name: nodal velocity in a dynamic step; for springs, FEBio's `discrete element force` and `discrete element signed force` by discrete set; for trusses, `truss stretch` and the axial force (not a FEBio variable); as a kernel output, the chord force on a node set ([trusses_and_springs.md](trusses_and_springs.md)); and, per interface and state, FEBio's contact area, the number of pairs, the contact energy and the number of intersecting facet pairs ([contact_in_run.md](contact_in_run.md)). None of these is written as a plot variable yet. What the open valve inputs request and do not get is listed in [valve_workflow.md](valve_workflow.md).
 
 **Scope.** How the variables a FEBio input asks for, in its plot file and its log file, are produced from a State. The writers themselves (`.xplt`, VTKHDF) are in pull request 5 and are not changed.
 
 ## 1. Summary
 
-- **The writers take any variable; only three are produced.** Displacement, stress and reaction force.
+- **The writers take any variable; only three are written to a plot file.** Displacement, stress and reaction force.
 - **The two application inputs ask for nine plot variables between them**, and the mitral input also asks for log data.
 - **Log data matters most for verification.** FEBio's log has 12 digits; its plot file is single precision.
 - **Proposal: a registry from FEBio's variable names to a kernel on the State**, with data moved to the host at output steps only.
@@ -39,11 +39,11 @@ flowchart LR
 | `shell thickness` | yes | yes | `FEPlotShellThickness` | no | Shell domain |
 | `contact gap` | yes | yes | `FEPlotContactGap` | no | Contact term |
 | `contact pressure` | yes | yes | `FEPlotContactPressure` | no | Contact term |
-| `discrete element force` | yes | | `FEPlotDiscreteElementForce` | no | Spring domain |
+| `discrete element force` | yes | | `FEPlotDiscreteElementForce` | kept in the results, not written | Spring domain |
 
 The mitral input also has log data: `Ux;Uy;Uz;s1;E1` per element for seven element sets, `contact gap` per face, and `contact area` for the contact surface.
 
-For the contact potential, FEBio reports as the gap the smallest pair distance found at an integration point, as the pressure the magnitude of the traction there, and as the area the sum over points whose traction is not zero (`FEContactPotential.cpp`). The contact draft reports contact area and contact fraction today.
+For the contact potential, FEBio reports as the gap the smallest pair distance found at an integration point, as the pressure the magnitude of the traction there, and as the area the sum over points whose traction is not zero (`FEContactPotential.cpp`). The contact term of a run keeps FEBio's contact area per state in the results; the gap and the pressure are not produced yet.
 
 ## 4. Proposed
 

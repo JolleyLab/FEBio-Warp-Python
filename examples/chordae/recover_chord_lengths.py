@@ -82,7 +82,8 @@ def recover(device=None, log=print):
         method="L-BFGS-B",
         # Lengths within 10 percent of the geometric ones. Without bounds the
         # first trial step of the optimizer leaves the range in which the
-        # forward solve converges; the run path has no line search yet.
+        # forward solve converged when this was written, before the run path had
+        # FEBio's line search. Whether the bounds are still needed is not tried.
         bounds=[(0.9, 1.1)] * 4,
         options=dict(ftol=1e-22, gtol=1e-10, maxiter=200),
     )

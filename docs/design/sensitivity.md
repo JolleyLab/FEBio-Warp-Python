@@ -10,7 +10,7 @@ First template for discussion, November 28, 2026 (v0.3). Nothing here is settled
 
 ## 1. Summary
 
-- **What exists.** A gradient through one converged static state, with respect to every parameter any term exposes, at the cost of one transpose solve. The solve can sit on a `wp.Tape` as one step. Checked against a closed form and finite differences on the pressure case.
+- **What exists.** A gradient through one converged static state, with respect to every parameter any term exposes, at the cost of one transpose solve; and, since v0.3, through the steps of a dynamic run by a reverse sweep (section 5). The solve can sit on a `wp.Tape` as one step. Checked against a closed form and finite differences on the pressure case.
 - **What both applications need.** A gradient through a dynamic run: 200 steps for the mitral input, more than 200 for TPVR.
 - **The extension is a reverse sweep over the stored States**, one transpose solve per step, with the tape giving the dependence of each step on the one before.
 - **The transpose solve is likely the main added cost of a gradient.** With an iterative solver it is a second Krylov solve. With a direct solver that can solve with the transpose from existing factors, as cuDSS is documented to, it would be two substitutions where Newton's tangent is the exact one ([linear_solve.md](linear_solve.md), section 4 and decision L5).
@@ -50,9 +50,9 @@ The kernels are the forward ones. `linearize` is never taped.
 | Run path | `linearize(exact=True)`; `parameters()` per term; the solve as one taped step | In the template |
 | Dynamics | The update of v and a as a kernel, so the tape gives its derivatives; the mass term in the exact tangent | [dynamics.md](dynamics.md) |
 | Materials with history | Trial and committed history kept apart, so a step can be revisited | In the material layer for uniaxial models; `commit` and `rollback` are called and do nothing in the run path |
-| Contact | Pairs frozen at each converged State and stored with it | The contact note does this for one state |
+| Contact | Pairs frozen at each converged State and stored with it | Built: done at every converged state of a run (section 5) |
 | Time step controller | Step sizes treated as fixed in the reverse sweep | The run path note states this |
-| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure exists; the others are proposed in their notes |
+| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist; mass damping and mass carry no gradient yet; boundary values are proposed in the constraints note |
 
 ## 4. Tangents that are not derivatives
 
@@ -134,7 +134,7 @@ On S6 (c): FEBio's convergence tolerances limit how accurate a difference of two
 | Topic | Proposal | Why |
 | --- | --- | --- |
 | Storage | Keep every converged State on the device (u, v, a, history, contact pairs) | The reverse sweep needs each one. See the estimate below |
-| Entry points | `parameter_gradient` and `solve_on_tape` extended from one step to a run, with the same signatures | Code that uses a static gradient today keeps working |
+| Entry points | `parameter_gradient` and `solve_on_tape` extended from one step to a run, with the same signatures. As built: a separate `run_gradient(system, states, dJ_du)` in `sensitivity/over_steps.py` | Code that uses a static gradient today keeps working |
 | Outputs | J may read any stored State, not only the last | Closure is judged over the cycle; a device's final shape is one state |
 | Checks | `check_parameter_gradients` on a dynamic single element over three steps, for every parameter | The standing gradient case, extended. It runs in the unit tests |
 | Checkpointing | Not now | Only needed when stored States no longer fit |
@@ -148,7 +148,7 @@ Storage estimate, converged States only, double precision, without history or pa
 
 ## 8. Design variables the applications point to
 
-Listed to show which parameters must be device arrays. None is implemented.
+Listed to show which parameters must be device arrays. Built since: chord rest lengths and force curves, leaflet material parameters and the pressure, differentiated through the closure of the open mitral input (section 5). The others are not.
 
 | Application | Variable | Where it lives |
 | --- | --- | --- |

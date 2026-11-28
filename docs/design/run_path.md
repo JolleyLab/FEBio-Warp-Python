@@ -8,7 +8,7 @@ Draft v0.3 for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ryan B
 
 **Scope.** The structure that takes a model and drives it through steps to a result: unknowns, terms, the Newton step, the step driver, and gradients. It is shown on the basic example Steve suggested (one element, one material, prescribed nodal displacements, with free unknowns and a Newton solve), and on one element under a pressure load, which is the standing case for checking gradients.
 
-**Not in scope.** Dynamics, contact in a run, springs, shells beyond quad4, performance tuning. Each has a marked place to attach and no implementation.
+**Not in scope of this note.** Dynamics, contact in a run, springs, shells beyond quad4, performance tuning. Each has a marked place to attach. When this was written none had an implementation; dynamics, contact in a run, springs and trusses have one since November 28, each described in its own note.
 
 **What it replaces.** The test fixture of pull request 5 (`compiled.py`, `analysis/static.py`), which ran the basic example in one piece. The model, reader, writers, material layer and contact are used unchanged.
 
@@ -17,7 +17,7 @@ Draft v0.3 for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ryan B
 ## 1. Summary
 
 - **The rule followed.** FEBio decides what goes in and what comes out: input files, formulations, parameters and defaults, result files, and the reference every result is compared with. The internals are built for Warp: flat device arrays, one kernel per batch, a matrix whose pattern is fixed, and state kept apart from the model so a solve can be differentiated.
-- **The solver sees a field table and a list of terms, and nothing else.** A solid or shell domain and a pressure load are terms today; springs and contact would be too.
+- **The solver sees a field table and a list of terms, and nothing else.** Solid and shell domains, trusses, springs, pressure, nodal loads and the contact potential are terms today.
 - **Warp's own pieces are used where they fit.** Block sparse matrices with a reusable pattern map, the iterative solvers, the tape, and `warp.fem`, which now provides the tet4 element and a second, independent hex8.
 - **Gradients are part of the structure.** A gradient with respect to any number of parameters costs one transpose solve and one reverse pass of the residual, with the same kernels as the forward solve. The solve can sit on a `wp.Tape` as one step, so it composes with other Warp kernels.
 - **Newton and the adjoint do not always want the same tangent.** FEBio's default pressure stiffness is a symmetrized form. Newton uses it; the adjoint asks each term for its exact tangent.
@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph system["System, on the device"]
         fields["<b>FieldTable</b><br/>entries = (node, variable)<br/>free, fixed, prescribed<br/><i>discretization/fields.py</i>"]
-        terms["<b>Terms</b><br/>BrickDomain, FemSolidDomain, PressureLoad<br/>springs, contact next<br/><i>assembly/system.py</i>"]
+        terms["<b>Terms</b><br/>BrickDomain, FemSolidDomain, PressureLoad;<br/>since November 28: TrussDomain, DiscreteDomain,<br/>NodalLoad, ContactPotentialInRun<br/><i>assembly/system.py</i>"]
         blocks["One block buffer, one pattern map"]
     end
     build --> fields & terms
@@ -42,11 +42,11 @@ flowchart TB
     wfem["warp.fem"] --> terms
 
     system --> run["<b>run</b>: steps, time step controller<br/><i>analysis/steps.py</i>"]
-    run --> newton["<b>solve_step</b>: Newton<br/><i>solvers/nonlinear/newton.py</i>"]
-    newton --> lin["<b>solve</b>: warp.optim.linear<br/><i>solvers/linear/warp_linear.py</i>"] --> newton
+    run --> newton["<b>solve_step</b>: Newton, line search<br/><i>solvers/nonlinear/newton.py</i>"]
+    newton --> lin["<b>solve</b>: warp.optim.linear,<br/>sparse LU on the host, cuDSS<br/><i>solvers/linear/</i>"] --> newton
     newton --> state["<b>State</b><br/>one per converged time"]
     state --> results(["Results, .xplt<br/><i>pull request 5</i>"])
-    state --> adj["<b>adjoint</b>, on a wp.Tape<br/><i>sensitivity/adjoint.py</i>"]
+    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/adjoint.py, over_steps.py</i>"]
 ```
 
 | Here | FEBio | What is the same | What differs |
@@ -57,7 +57,7 @@ flowchart TB
 | `FemSolidDomain` | `FEElasticSolidDomain` on hex8 and tet4 | Element, node order, integration rule | Integrated by `warp.fem` over the reference configuration |
 | `PressureLoad` | `FEPressureLoad`, `FESurface::LoadVector`, `LoadStiffness` | Parameters and defaults; load vector; both stiffness forms; 2x2 Gauss on quad4 facets; shell front and back face | The pressure is a device array; an exact tangent on request |
 | `System` | `FEModel` as `FESolidSolver2` uses it | The three passes | Holds no application knowledge; one block buffer |
-| `solve_step` | `FENewtonSolver::SolveStep`, `FESolidSolver2::Quasin` | Prescribed displacements; `dtol`, `etol`, `rtol`, `min_residual`, `max_refs` | Full Newton, no line search yet |
+| `solve_step` | `FENewtonSolver::SolveStep`, `FESolidSolver2::Quasin` | Prescribed displacements; `dtol`, `etol`, `rtol`, `min_residual`, `max_refs` | Full Newton, with FEBio's line search since November 28 |
 | `run` | `FEAnalysis`, `FETimeStepController` | Control settings; retries; must points | A step maps one State to the next |
 | `parameter_gradient`, `solve_on_tape` | none | | Added |
 
@@ -75,12 +75,13 @@ sequenceDiagram
     N->>S: mask right-hand side, constrained matrix (values refilled)
     N->>L: solve
     L-->>N: increment
-    N->>N: apply increment by each variable's rule
-    N->>S: update(state)
+    Note over N,T: line search, since November 28, repeats the next three calls at each trial step length
+    N->>S: update(state) at the trial increment
     S->>T: update: kinematics and material
     T-->>S: status code
     N->>S: residual(state)
     S->>T: residual
+    N->>N: apply the increment taken, by each variable's rule
     N->>N: norms, convergence tests
 ```
 
@@ -160,7 +161,7 @@ From Newton's `SolverBase`, `State` and the experimental `CouplingInterface`.
 | Newton | Here | Gap |
 | --- | --- | --- |
 | `Model.state()`; `solver.step(state_in, state_out, control, contacts, dt)`; states are double-buffered | `system.state()`; `solve_step(system, state, time)` returns a new State | The step takes an absolute time, for FEBio's load curves, not `dt`. A thin wrapper can give Newton's signature |
-| External forces are inputs in `state_in.particle_f`; a solver reads them and never writes them | No nodal force input yet | A nodal-force term is the natural port: forces in, node positions out |
+| External forces are inputs in `state_in.particle_f`; a solver reads them and never writes them | A `nodal_force` term exists since November 28 | A nodal-force term is the natural port: forces in, node positions out |
 | Particles and bodies are the shared currency, in single precision | Nodes as entries, in double precision | Cast at the boundary. Question 3 of the model note asks the Newton team |
 | `CouplingInterface`: effective mass at endpoints, forces harvested on proxies, notice of input state changes | None | Needs a mass matrix, so it follows dynamics |
 | `notify_model_changed(flags)` | Parameters are device arrays changed in place | Map the flags when the wrapper is written |
@@ -202,7 +203,9 @@ Measured on the single-element pressure case:
 | Converged solution | Same to 1e-9 | Same to 1e-9 |
 | Adjoint gradient of the top displacement with respect to Poisson's ratio | 0.0020 (wrong sign) | -0.0350 (matches the closed form) |
 
-### Designed for, not implemented
+### Designed for here; state on November 28
+
+Dynamics and contact are implemented since, as the table describes ([sensitivity.md](sensitivity.md)); the sensitivity to a nodal force is available through the nodal load term. Material history and the explicit term for outputs that read parameters are not.
 
 | Case | How the same structure extends |
 | --- | --- |
@@ -282,7 +285,7 @@ The time stepper and reformation limit findings apply to `analysis/static.py` in
 
 ### The linear solver on shells
 
-On the 1,863-element shell patch, Warp's CG with the `diag` preconditioner took 470 to 990 iterations per solve. On a block matrix that preconditioner is scalar Jacobi; Warp's block-Jacobi and approximate inverse (`FSAI`) preconditioners were not tried ([linear_solve.md](linear_solve.md)). The comparison above used a sparse direct solve from SciPy on the host. A better preconditioner or a direct solver on the device is needed before shell models of this size are practical. Newton's Kamino solver has direct factorizations written in Warp (`kamino/_src/linalg/factorize`), which have not been tried here. cuDSS, NVIDIA's sparse direct solver for the GPU, was suggested in review and has not been tried either; it can solve with the transpose from the same factors, which the adjoint of section 7 needs ([linear_solve.md](linear_solve.md), section 4).
+On the 1,863-element shell patch, Warp's CG with the `diag` preconditioner took 470 to 990 iterations per solve. On a block matrix that preconditioner is scalar Jacobi; Warp's block-Jacobi and approximate inverse (`FSAI`) preconditioners were not tried ([linear_solve.md](linear_solve.md)). The comparison above used a sparse direct solve from SciPy on the host. A better preconditioner or a direct solver on the device is needed before shell models of this size are practical. Newton's Kamino solver has direct factorizations written in Warp (`kamino/_src/linalg/factorize`), which have not been tried here. cuDSS, NVIDIA's sparse direct solver for the GPU, was suggested in review and had not been tried when this was written (it is an optional solve since November 28, with measurements in the linear solve note); it can solve with the transpose from the same factors, which the adjoint of section 7 needs ([linear_solve.md](linear_solve.md), section 4).
 
 ### Tests and the FEBio build
 
@@ -321,9 +324,9 @@ Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12b
 
 ## 11. Limits
 
-- Static analysis, one step. hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve.
+- One analysis step. As the template was first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
 - One small change outside the new files: `inspect` in `compiled.py` takes two optional functions through which a run path says which loads and element types it can build. The fixture's behavior is unchanged.
-- No history, so `commit` and `rollback` are called and do nothing.
+- No material history, so `commit` and `rollback` do nothing for materials.
 - Checked on CPU and on a GPU. No timing beyond the small reference cases was taken.
 - The first-iteration handling of prescribed displacements and the convergence tests were carried over from the fixture, which was compared with FEBio. The reformation limit and the iteration count given to the step controller were checked against the FEBio source and corrected (section 8); the rest was not re-derived.
 - The line search settings `lstol`, `lsmin`, `lsiter` and `ls_check_jacobians` are applied since November 28 (FEBio's line search). Solver settings that are read but have no effect: `qn_method` (always full Newton), and the solver's `symmetric_stiffness` (FEBio uses it to choose matrix storage; here the matrix is always general). The coverage report lists each of them.
