@@ -37,7 +37,7 @@ class ChoiceTests(unittest.TestCase):
         """Contact and the mass damping tangent, each measured and written
         down (docs/design/deviations.md). Anything added here needs the same."""
         differing = {c.argument for c in CHOICES if c.default != c.febio}
-        self.assertEqual(differing, {"contact", "damping_tangent"})
+        self.assertEqual(differing, {"contact", "damping_tangent", "slide_line_tangent"})
 
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
@@ -78,6 +78,20 @@ class ChoiceTests(unittest.TestCase):
         # A model with neither has nothing to say.
         plain = build_system(model_of("ch_spring_chords"), device=DEVICE)
         self.assertFalse(any("the default" in e.note for e in plain.report.entries))
+
+    def test_slide_line_tangent(self):
+        """The argument sets SlideLine.tangent, and the report says when the
+        tangent in use is not FEBio's."""
+        default = build_system(model_of("sl_fixed_curve"), device=DEVICE)
+        (line,) = [t for t in default.terms if type(t).__name__ == "SlideLine"]
+        self.assertEqual(line.tangent, "exact")
+        (note,) = [e.note for e in default.report.entries if "slide_line_tangent" in e.note]
+        self.assertIn("the default", note)
+        self.assertIn('slide_line_tangent="febio"', note)
+        febio = build_system(model_of("sl_fixed_curve"), device=DEVICE, **FEBIO)
+        (line,) = [t for t in febio.terms if type(t).__name__ == "SlideLine"]
+        self.assertEqual(line.tangent, "febio")
+        self.assertFalse(any("slide_line_tangent" in e.note for e in febio.report.entries))
 
     def test_a_value_that_does_not_exist_is_refused_with_the_list(self):
         with self.assertRaises(ValueError) as caught:

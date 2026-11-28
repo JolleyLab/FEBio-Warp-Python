@@ -209,6 +209,7 @@ def build_system(
     springs: str = DEFAULTS["springs"],
     spring_smoothing_length: float | None = None,
     damping_tangent: str = DEFAULTS["damping_tangent"],
+    slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
@@ -237,11 +238,20 @@ def build_system(
     damping_tangent: "exact" (the default: the derivative of the mass
     damping force) or "febio" (FEBio's stiffness for it, which reproduces
     FEBio's iteration counts); System.damping_tangent.
+    slide_line_tangent: "exact" (the default: the second derivative of the
+    energy of a slide-line constraint) or "febio" (FEBio's stiffness for
+    it); SlideLine.tangent. The adjoint always has the exact one.
 
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
     """
-    chosen = dict(solids=solids, contact=contact, springs=springs, damping_tangent=damping_tangent)
+    chosen = dict(
+        solids=solids,
+        contact=contact,
+        springs=springs,
+        damping_tangent=damping_tangent,
+        slide_line_tangent=slide_line_tangent,
+    )
     for argument, value in chosen.items():
         check_choice(argument, value)
     if springs == "smooth" and (spring_smoothing_length is None or spring_smoothing_length < 0.0):
@@ -319,9 +329,21 @@ def build_system(
     # which the solver takes after the contact interfaces).
     for section in model.other_sections:
         if section.tag == "Constraints":
-            terms += [
-                slide_line.SlideLine(r, model, fields, device) for r in section.children if r.type == slide_line.TYPE
-            ]
+            for r in section.children:
+                if r.type == slide_line.TYPE:
+                    terms.append(slide_line.SlideLine(r, model, fields, device))
+                    terms[-1].tangent = slide_line_tangent
+                    if slide_line_tangent != FEBIO["slide_line_tangent"]:
+                        report.add(
+                            "constraint",
+                            r.type,
+                            IMPLEMENTED,
+                            terms[-1].name,
+                            f'slide_line_tangent="{slide_line_tangent}"'
+                            + (" (the default)" if slide_line_tangent == DEFAULTS["slide_line_tangent"] else "")
+                            + ": the same solution as with FEBio's stiffness, in fewer iterations. For FEBio's "
+                            'iteration path: build_system(model, slide_line_tangent="febio")',
+                        )
     system = System(model, fields, terms, device)
     system.report = report
     system.springs = springs
