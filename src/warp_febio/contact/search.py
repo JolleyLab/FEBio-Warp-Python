@@ -21,9 +21,11 @@ whose cell size is at least R_out):
 
 Exclusion (self-contact):
 
-* different bodies: never excluded;
-* same body and reference distance below ``r_self``: excluded (FEBio ``R0_min``);
-* same body and, depending on ``exclusion``: ``"element"`` drops points of the
+* reference distance below ``r_self`` within a body, or below ``r_cross``
+  between two bodies: excluded (FEBio ``R0_min``, which FEBio applies to
+  every pair);
+* source elements that share nodes, whichever body each belongs to (two
+  surfaces can be two names for one set of facets), depending on ``exclusion``: ``"element"`` drops points of the
   same source element (FEBio with ``exclude_neighbors`` set to 0: only an
   element against itself is skipped, neighbors are left to ``w_tol`` and
   ``R0_min``); ``"neighbors"`` drops points whose source elements share a
@@ -161,24 +163,45 @@ def pair_excluded(
     element: wp.array(dtype=int),
     ref_pts: wp.array(dtype=vec3d),
     r_self: f64,
+    r_cross: f64,
     pt_nodes: wp.array2d(dtype=int),
     exclusion: int,
 ) -> bool:
-    """exclusion: 0 none, 1 same source element, 2 source elements sharing a node."""
-    if body[i] != body[j]:
-        return False
-    if wp.length(ref_pts[j] - ref_pts[i]) < r_self:
+    """exclusion: 0 none, 1 same source element, 2 source elements sharing a node.
+
+    As FEContactPotential (BuildNeighborTable, Update): an element pair is
+    left out by the nodes its two elements share, whichever of the two
+    surfaces each is listed under, and by the reference distance of its
+    points. Two surfaces that are two names for one set of facets (some
+    inputs write self-contact so) are therefore treated as self-contact.
+    The reference distance is `r_self` within a body and `r_cross` between
+    two bodies.
+    """
+    same_body = body[i] == body[j]
+    limit = r_cross
+    if same_body:
+        limit = r_self
+    if wp.length(ref_pts[j] - ref_pts[i]) < limit:
         return True
-    if exclusion == 1:
+    if exclusion == 0:
+        return False
+    if exclusion == 1 and same_body:
         return element[i] == element[j]
+    # Nodes the two source elements share. Between two bodies the element
+    # numbers are not comparable, so "the same element" is read from the
+    # nodes: every node of one is a node of the other.
+    shared = int(0)
+    count = int(0)
+    for a in range(pt_nodes.shape[1]):
+        na = pt_nodes[i, a]
+        if na >= 0:
+            count += 1
+            for b in range(pt_nodes.shape[1]):
+                if pt_nodes[j, b] == na:
+                    shared += 1
     if exclusion == 2:
-        for a in range(pt_nodes.shape[1]):
-            na = pt_nodes[i, a]
-            if na >= 0:
-                for b in range(pt_nodes.shape[1]):
-                    if pt_nodes[j, b] == na:
-                        return True
-    return False
+        return shared > 0
+    return shared == count
 
 
 @wp.func
@@ -232,6 +255,7 @@ def count_pairs(
     exclusion: int,
     search_radius: f64,
     r_self: f64,
+    r_cross: f64,
     margin: f64,
     counts: wp.array(dtype=int),
 ):
@@ -242,7 +266,7 @@ def count_pairs(
     while wp.hash_grid_query_next(q, j):
         if j > i:
             if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol, margin):
-                if not pair_excluded(i, j, body, element, ref_pts, r_self, pt_nodes, exclusion):
+                if not pair_excluded(i, j, body, element, ref_pts, r_self, r_cross, pt_nodes, exclusion):
                     n += 1
     counts[i] = n
 
@@ -263,6 +287,7 @@ def fill_pairs(
     exclusion: int,
     search_radius: f64,
     r_self: f64,
+    r_cross: f64,
     margin: f64,
     offsets: wp.array(dtype=int),
     pairs: wp.array(dtype=wp.vec2i),
@@ -275,7 +300,7 @@ def fill_pairs(
     while wp.hash_grid_query_next(q, j):
         if j > i:
             if pair_active(i, j, pts, normals, radius, body, pair_class, r_out, w_tol, margin):
-                if not pair_excluded(i, j, body, element, ref_pts, r_self, pt_nodes, exclusion):
+                if not pair_excluded(i, j, body, element, ref_pts, r_self, r_cross, pt_nodes, exclusion):
                     if k < cap:
                         pairs[k] = wp.vec2i(i, j)
                     k += 1
@@ -352,6 +377,7 @@ class PairSearch:
         grid_dim: int = 64,
         pairs_per_point: int = 48,
         skin: float = 0.0,
+        r_cross: float = 0.0,
     ):
         self.points = points
         self.device = device
@@ -360,6 +386,9 @@ class PairSearch:
             raise ValueError("exclusion must be 'none', 'element' or 'neighbors'")
         self.exclusion = self.EXCLUSION_MODES[exclusion]
         self.r_self = float(r_self)
+        #: Reference-distance exclusion between two bodies (FEBio applies
+        #: R0_min to every pair; the default here, zero, excludes nothing).
+        self.r_cross = float(r_cross)
         self.w_tol = float(w_tol)
         self.skin = float(skin)
         if self.skin < 0.0:
@@ -455,6 +484,7 @@ class PairSearch:
             self.exclusion,
             f64(self.search_radius),
             f64(self.r_self),
+            f64(self.r_cross),
             f64(self.skin),
         ]
 

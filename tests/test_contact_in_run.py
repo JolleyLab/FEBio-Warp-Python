@@ -58,7 +58,7 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_two_blocks_pressed_together(self):
         ref, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE)
+        system = build_system(model, device=DEVICE, contact="febio")
         results = run(system)
         mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")
         self.assertLess(abs(mine - logged).max() / abs(logged).max(), 1e-10)
@@ -85,7 +85,7 @@ class FebioAgreementTests(unittest.TestCase):
         that gate per element pair and the search here per point pair; on
         this case the two give the same result."""
         ref, model = load("sh_self_contact_fold")
-        results = run(build_system(model, device=DEVICE))
+        results = run(build_system(model, device=DEVICE, contact="febio"))
         mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")
         self.assertLess(abs(mine - logged).max() / abs(logged).max(), 1e-8)
         for name in ("ux", "uy"):
@@ -119,12 +119,20 @@ class SmoothTierTests(unittest.TestCase):
 
     def test_settings(self):
         _, model = load("sh_self_contact_fold")
-        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
+        default = build_system(model, device=DEVICE)  # the smooth tier is what a run takes
+        (contact,) = contact_terms(default)
+        self.assertEqual(default.choices["contact"], "smooth")
         self.assertEqual(contact.tier, "smooth")
+        # and the report of the system says that it is not FEBio's model, and how to get FEBio's
+        (row,) = [e for e in default.report.entries if 'contact="smooth"' in e.note]
+        self.assertIn("the default", row.note)
+        self.assertIn('contact="febio"', row.note)
         self.assertEqual(contact.potential.weight_mode, "reference")
         self.assertEqual(contact.potential.params.r_self, 1.5 * 0.5)  # 1.5 R_out
-        (febio,) = contact_terms(build_system(model, device=DEVICE))
+        asked = build_system(model, device=DEVICE, contact="febio")
+        (febio,) = contact_terms(asked)
         self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
+        self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
         with self.assertRaises(ValueError):
             build_system(model, device=DEVICE, contact="other")
 
@@ -245,12 +253,63 @@ class GradientThroughContactTests(unittest.TestCase):
         self.assertGreater(self.gradients("febio"), 1e-2)  # 7e-2 when this was written
 
 
+class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
+    """Self-contact written as two surfaces over the same facets, as some
+    inputs have it (the public FINESSE inputs). It is the same problem as
+    one surface against itself and must give the same run, in both tiers:
+    FEBio excludes neighbors and applies R0_min whichever surface an
+    element is listed under."""
+
+    def run_fold(self, tier, two_names):
+        import copy
+
+        _, model = load("sh_self_contact_fold")
+        if two_names:
+            pair = next(r for r in model.mesh.other if r.tag == "SurfacePair")
+            name = str(pair.get("secondary"))
+            twin = copy.deepcopy(model.mesh.surfaces[name])
+            twin.name = name + "_again"
+            model.mesh.surfaces[twin.name] = twin
+            pair.set("secondary", twin.name)
+        system = build_system(model, device=DEVICE, contact=tier)
+        (contact,) = contact_terms(system)
+        return contact, run(system)
+
+    def test_same_run_as_one_surface_against_itself(self):
+        for tier in ("febio", "smooth"):
+            with self.subTest(tier=tier):
+                one, a = self.run_fold(tier, two_names=False)
+                two, b = self.run_fold(tier, two_names=True)
+                self.assertTrue(two.surfaces_share_nodes)
+                self.assertEqual(two.pairs, 2 * one.pairs)  # each pair from both sides
+                self.assertEqual([s.iterations for s in a.states], [s.iterations for s in b.states])
+                u, v = a.states[-1].displacement, b.states[-1].displacement
+                self.assertLess(abs(u - v).max(), 1e-9 * abs(u).max())
+                # and nothing acts in the undeformed state
+                self.assertEqual(two.pairs_in_reference_state(), 0)
+
+    def test_pairs_that_act_in_the_undeformed_state_are_reported(self):
+        """The look `build_system` takes at the reference state. Without the
+        exclusion of neighbors and with no normal test, points within one
+        flat piece of the fold are within R_out of each other from the
+        start; the report of the system says how many."""
+        _, model = load("sh_self_contact_fold")
+        clean = build_system(model, device=DEVICE)
+        self.assertFalse(any("undeformed configuration" in e.note for e in clean.report.entries))
+        record = model.contact[0]
+        record.set("exclude_neighbors", 0)
+        record.set("w_tol", 0.0)
+        loose = build_system(model, device=DEVICE, contact="febio")
+        (row,) = [e for e in loose.report.entries if "undeformed configuration" in e.note]
+        self.assertIn("point pairs are within R_out", row.note)
+
+
 class StepRuleTests(unittest.TestCase):
     def test_a_move_beyond_r_out_rejects_the_step(self):
         """No node may move farther than R_out in one iterate. Taking the
         whole approach of the two blocks in one step breaks the rule."""
         _, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE)
+        system = build_system(model, device=DEVICE, contact="febio")
         (contact,) = contact_terms(system)
         self.assertEqual(contact.max_move, 0.5)
         contact.r_out = 0.01  # far below the driven displacement of one step

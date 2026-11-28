@@ -28,6 +28,22 @@ def main(argv=None):
             )
             p.add_argument("--vtkhdf", help="also write results as VTKHDF")
             p.add_argument("--device", default=None)
+            # One option per area where this code has a form of its own
+            # beside FEBio's (analysis/choices.py). That module does not
+            # import Warp, so listing the choices stays cheap.
+            from .analysis.choices import CHOICES
+
+            for c in CHOICES:
+                p.add_argument(
+                    f"--{c.argument.replace('_', '-')}",
+                    choices=list(c.values),
+                    default=None,
+                    help=f"{c.area}: default {c.default}; FEBio's is {c.febio}",
+                )
+            p.add_argument(
+                "--spring-smoothing-length", type=float, default=None, help="with --springs smooth: the rounding length"
+            )
+            p.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
     args = parser.parse_args(argv)
 
     from .io import read_feb, write_vtkhdf, write_xplt
@@ -41,11 +57,19 @@ def main(argv=None):
         report = inspect_model(model)
         print(report.table())
         return 0 if report.runnable else 1
+    from .analysis.choices import CHOICES, FEBIO, describe
     from .analysis.steps import build_system, run
     from .coverage import CoverageError
 
+    chosen = dict(FEBIO) if args.febio else {}
+    for c in CHOICES:
+        if getattr(args, c.argument) is not None:
+            chosen[c.argument] = getattr(args, c.argument)
+    if args.spring_smoothing_length is not None:
+        chosen["spring_smoothing_length"] = args.spring_smoothing_length
     try:
-        system = build_system(model, device=args.device)
+        system = build_system(model, device=args.device, **chosen)
+        print(describe(system.choices))
     except CoverageError as err:
         print(err.report.table())
         return 1

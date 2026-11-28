@@ -65,6 +65,48 @@ def wp_nodes(nodes, requires_grad=False):
     )
 
 
+class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
+    """Some inputs write self-contact as two surfaces over the same facets
+    (the public FINESSE inputs do). FEBio leaves an element pair out by the
+    nodes its elements share and by R0_min, whichever surface each element
+    is listed under (FEContactPotential::BuildNeighborTable, Update). So
+    must this search: the same facets as two bodies give the pairs that one
+    body gives, each counted from both sides."""
+
+    def setUp(self):
+        self.nodes, self.quads = quad_plate(5, 5, 1.0, 0.0)  # facets of 0.2: several within R_out
+        self.P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5)
+
+    def pairs(self, bodies, exclusion, r_cross=0.0, r_self=0.0):
+        sets = [quad_facet_points(self.quads, self.nodes, body=b) for b in range(bodies)]
+        points = ContactPoints.concatenate(sets) if bodies > 1 else sets[0]
+        table = np.array([[0]]) if bodies == 1 else np.array([[-1, 0], [0, -1]])
+        P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5, r_self=r_self)
+        cp = ContactPotential(
+            points, P, table, self.nodes, len(self.nodes), exclusion=exclusion, device=DEVICE, r_cross=r_cross
+        )
+        return cp.build_pairs(wp_nodes(self.nodes))
+
+    def test_neighbors_are_excluded_across_the_two_names(self):
+        one = self.pairs(1, "neighbors")
+        two = self.pairs(2, "neighbors")
+        self.assertGreater(one, 0)  # facets two apart are within R_out on this plate
+        self.assertEqual(two, 2 * one)  # each pair from both sides, and none between neighbors
+
+    def test_the_same_element_is_excluded_across_the_two_names(self):
+        one = self.pairs(1, "element")
+        two = self.pairs(2, "element")
+        self.assertEqual(two, 2 * one)
+
+    def test_reference_distance_between_two_bodies(self):
+        """R0_min between the two surfaces, as FEBio applies it to every
+        pair: with a distance beyond R_out nothing in the flat reference
+        state is left, as within one body."""
+        self.assertEqual(self.pairs(1, "neighbors", r_self=0.75), 0)
+        self.assertEqual(self.pairs(2, "neighbors", r_cross=0.75), 0)
+        self.assertGreater(self.pairs(2, "neighbors", r_cross=0.0), 0)
+
+
 class PairListMarginTests(unittest.TestCase):
     """A margin on the pair list (search.py, ``skin``): the list holds the
     pairs within R_out plus the margin and is kept while no point has moved

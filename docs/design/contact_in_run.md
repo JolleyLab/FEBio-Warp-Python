@@ -1,6 +1,8 @@
 # Contact in the run
 
-Template for discussion, November 28, 2026 (v0.8). Nothing here is settled.
+Template for discussion, November 28, 2026 (v0.9). Nothing here is settled.
+
+**What changed from v0.8.** The smooth tier is what a run takes unless told otherwise: `build_system(model)` uses it, and `build_system(model, contact="febio")` gives FEBio's contact potential. The choice is per area and is made apparent as [deviations.md](deviations.md), section 0, describes. Every comparison with FEBio in this note was and is made with FEBio's form unless it says "smooth tier".
 
 **What changed from v0.7.** Piece 10 is built: the smooth tier places more contact points on the facets that are large against `R_out`, which removes the facet crossings found in v0.7 at no cost in time, and every converged state now reports how many facet pairs intersect (section 6, "Do facets pass through each other?"). FEBio's form of the law can keep its pair list over iterates as an option ([linear_solve.md](linear_solve.md)).
 
@@ -161,7 +163,7 @@ With the normal test, 268 pairs between nearby points of the same leaflet are ac
 
 ### The smooth tier
 
-`build_system(model, contact="smooth")` runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). Since v0.8 it also places contact points by facet size (below, "Do facets pass through each other?"); the numbers of this table were measured before that, with FEBio's 2 x 2 points on every facet. FEBio's form, `contact="febio"`, is the default.
+`build_system(model)`, or `contact="smooth"` by name, runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). Since v0.8 it also places contact points by facet size (below, "Do facets pass through each other?"); the numbers of this table were measured before that, with FEBio's 2 x 2 points on every facet. FEBio's form, `contact="febio"`, is the default.
 
 | Checked | FEBio's form | Smooth tier |
 | --- | --- | --- |
@@ -246,6 +248,20 @@ So on this input the default rule is too coarse for the largest elements, for a 
 - Piece 10 (contact points finer than the mechanics rule) was needed for robustness, and is built as above for the smooth tier.
 - The detector is cheap enough to run at every converged state, and does. It is the first half of `check_intersections`; cutting the step on a crossing, as FEBio does, is not built.
 - A question for the FEBio team is added to [deviations.md](deviations.md) (question 6).
+
+### One surface under two names
+
+Found on the public FINESSE HLHS input (FEBio model repository, project 137) by the work on that method, before the smooth tier became the default: the smooth tier started that run with large contact forces at time zero. The input writes leaflet self-contact as two surfaces, primary and secondary, over the same 3,020 facets. This code treated two surface names as two bodies and applied the exclusion of neighbors and of pairs close in the reference configuration only within a body, so 27,595 point pairs within one leaflet were left in (274 of them inside `R_in`). FEBio excludes an element pair by the nodes the two elements share and by `R0_min` whichever surface each is listed under (`FEContactPotential::BuildNeighborTable`, `Update`), and its normal test removed the same pairs in FEBio's form of the law here, which is why the comparisons with FEBio did not show it. The search now follows FEBio's rule; between two surfaces that share nodes the smooth tier's reference distance applies as within one. The fold case written with two surface names gives the same run as with one, in both forms. Two separate bodies are unaffected. The lesson for the default: the smooth form has no normal test to hide a pair that should not be there, so its exclusion rules carry more weight, and a new kind of input is worth a look at the pairs of its reference state.
+
+With the fix, that input was run again to the end in both forms, in the work on FINESSE (with its enforcement terms, which are on a branch not yet merged, and its own cuDSS wrapper; the numbers are from that work and were not re-measured for this note). The input is `FINESSE_HLHS.feb` of project 137 with a capped time step (`dtmax` 1e-5); FEBio 4.13.0 with Pardiso on 8 threads takes 1,039 steps and 3,744 iterations with no failed step, in 573 s.
+
+| | Steps, iterations, failed steps | Time | Final state against FEBio, 3,171 leaflet nodes: median, 95th percentile, largest | Intersecting facet pairs |
+| --- | --- | --- | --- | --- |
+| FEBio's form, before the fix | 1,160, 7,048, 134 | 554 s | 0.0035, 0.0131, 0.031 mm | |
+| FEBio's form, with the fix | 1,000, 3,612, 0 | 194 s | 0.0030, 0.0092, 0.025 mm | 0 in every state |
+| The smooth form, with the fix | 1,000, 3,472, 0 | 159 s | 0.0030, 0.0101, 0.034 mm | 0 in every state |
+
+Displacements there reach 9.9 mm, and the median first principal strain is 0.2125 in both forms against FEBio's 0.2124. So the pairs that should not have been there were also what made FEBio's form fail a step in nine on this input, and with them gone the smooth form is as close to FEBio as FEBio's own form, a little faster, with fewer analyses of the matrix. This is the second full valve run of the smooth form, after the open mitral input, and the one that was awaited before it became the default.
 
 ### The plan from here, piece by piece
 

@@ -60,10 +60,12 @@ TYPE = "contact potential"
 #: The two forms of the law a run can use (decisions K6 and K7 of
 #: docs/design/contact_in_run.md).
 #:
-#:   "febio"   FEBio's, the default: the normal test w_tol, and weights from
-#:             the current configuration that are not differentiated. For
-#:             comparisons with FEBio.
-#:   "smooth"  For gradients. No normal test: a pair is excluded by topology
+#: A run takes "smooth" unless told otherwise (analysis/choices.py).
+#:
+#:   "febio"   FEBio's: the normal test w_tol, and weights from the current
+#:             configuration that are not differentiated. For comparisons
+#:             with FEBio.
+#:   "smooth"  The default of a run. For a GPU and for gradients. No normal test: a pair is excluded by topology
 #:             (elements that share a node) and by the distance of its points
 #:             in the reference configuration, at least SMOOTH_EXCLUSION
 #:             times R_out, as the original formulation does for self-contact
@@ -163,7 +165,7 @@ class ContactPotentialInRun(Term):
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
-    def __init__(self, record, model, fields, device, tier: str = "febio"):
+    def __init__(self, record, model, fields, device, tier: str = "smooth"):
         if tier not in TIERS:
             raise ValueError(f"contact tier must be one of {TIERS}, got {tier!r}")
         self.name = record.name or record.attrs.get("surface_pair", "contact")
@@ -173,6 +175,7 @@ class ContactPotentialInRun(Term):
         primary, secondary = _surface_pair(record, model)
         same = primary == secondary
         block = {c.tag: c.value for c in record.children if c.value is not None}
+        r0_min_of_input = float(block.get("R0_min", 0.0))
         if tier == "smooth":
             r_out = float(block.get("R_out", 2.0))
             block["w_tol"] = 0.0
@@ -215,6 +218,20 @@ class ContactPotentialInRun(Term):
         # One class of pairs. Two surfaces interact with each other only; one
         # surface named twice interacts with itself.
         pair_class = np.array([[0]]) if same else np.array([[-1, 0], [0, -1]])
+        # FEBio applies R0_min to every pair, also between the two surfaces.
+        # The reference-distance exclusion the smooth tier adds is for
+        # self-contact: between two surfaces it applies only where they are
+        # one mesh (they share nodes, as when an input names one set of
+        # facets twice). Two separate bodies may start close and must still
+        # be able to meet.
+        if not same:
+            first, second = (
+                set(np.unique(np.concatenate(model.mesh.surfaces[n].facets))) for n in (primary, secondary)
+            )
+            self.surfaces_share_nodes = bool(first & second)
+            kwargs["r_cross"] = params.r_self if self.surfaces_share_nodes else r0_min_of_input
+        else:
+            self.surfaces_share_nodes = True
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
@@ -224,6 +241,17 @@ class ContactPotentialInRun(Term):
         self.candidates = 0
         self._pairs = 0
         self._K = None
+
+    def pairs_in_reference_state(self) -> int:
+        """Pairs that act in the undeformed configuration. Zero unless the
+        surfaces start within R_out of each other, or a pair that should
+        have been left out is not; `build_system` reports a count above
+        zero, since either is worth knowing before a run."""
+        self.select(self.X)
+        count = self.pairs
+        self.potential.search.invalidate()
+        self.candidates, self._pairs = 0, 0
+        return count
 
     @property
     def pairs(self) -> int:

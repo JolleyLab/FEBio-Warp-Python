@@ -102,7 +102,9 @@ class SuiteProblems(unittest.TestCase):
     def solve(self, name):
         model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
         self.assertTrue(inspect_model(model).runnable)
-        system = build_system(model, device=DEVICE)
+        # FEBio's contact potential, since the comparison is with FEBio (the
+        # default of a run is the smooth form; analysis/choices.py).
+        system = build_system(model, device=DEVICE, contact="febio")
         results, states = run(system, keep_states=True)
         norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))
         return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
