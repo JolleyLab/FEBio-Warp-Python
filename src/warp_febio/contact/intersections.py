@@ -18,12 +18,26 @@ Why it is needed
     the points of another without a force arising. A count of intersecting
     facet pairs says whether that happened.
 
+What counts
+    A pair of triangles that share no node, where an edge of one passes
+    through the inside of the other: its two ends lie strictly on opposite
+    sides of the other's plane, and the point where it meets that plane is
+    strictly inside the triangle. Triangles that only touch, or lie in one
+    plane beside each other, do not count: on a fine mesh two triangles of
+    one leaflet that are two apart are nearly coplanar and close, and a test
+    with a tolerance for the coplanar case (`wp.intersect_tri_tri` has one)
+    reports them. That gave false counts on the fine public FINESSE inputs,
+    and on FEBio's own result for them, which is how it was found.
+
+    A facet listed twice (an input that names one set of facets as two
+    surfaces) is tested once.
+
 How Warp is used
     Each facet is one or two triangles. A `wp.HashGrid` in double precision
     on the triangle centroids gives the candidates (two triangles can only
     intersect if their centroids are closer than the sum of their reaches),
-    and `wp.intersect_tri_tri` in double precision tests each pair that
-    shares no node. One launch and one host read per call.
+    and a kernel in double precision tests the six edges of each pair. One
+    launch and one host read per call.
 """
 
 from __future__ import annotations
@@ -53,6 +67,38 @@ def _centroids(
     wp.atomic_max(reach, 0, wp.max(wp.length(a - m), wp.max(wp.length(b - m), wp.length(c - m))))
 
 
+@wp.func
+def edge_pierces(p: vec3d, q: vec3d, a: vec3d, b: vec3d, c: vec3d) -> bool:
+    """Whether the segment p q passes through the inside of triangle a b c:
+    p and q strictly on opposite sides of its plane, and the crossing point
+    strictly inside. A segment in the plane, or one that only touches an
+    edge or a corner, does not."""
+    n = wp.cross(b - a, c - a)
+    dp = wp.dot(n, p - a)
+    dq = wp.dot(n, q - a)
+    if dp * dq >= f64(0.0):
+        return False
+    x = p + (dp / (dp - dq)) * (q - p)
+    # x is inside if it is on the inner side of all three edges.
+    if wp.dot(wp.cross(b - a, x - a), n) <= f64(0.0):
+        return False
+    if wp.dot(wp.cross(c - b, x - b), n) <= f64(0.0):
+        return False
+    if wp.dot(wp.cross(a - c, x - c), n) <= f64(0.0):
+        return False
+    return True
+
+
+@wp.func
+def triangles_cross(a0: vec3d, a1: vec3d, a2: vec3d, b0: vec3d, b1: vec3d, b2: vec3d) -> bool:
+    """An edge of one triangle passes through the inside of the other."""
+    if edge_pierces(a0, a1, b0, b1, b2) or edge_pierces(a1, a2, b0, b1, b2) or edge_pierces(a2, a0, b0, b1, b2):
+        return True
+    if edge_pierces(b0, b1, a0, a1, a2) or edge_pierces(b1, b2, a0, a1, a2) or edge_pierces(b2, b0, a0, a1, a2):
+        return True
+    return False
+
+
 @wp.kernel
 def _count(
     grid: wp.uint64,
@@ -77,7 +123,7 @@ def _count(
                     if ti[a] == tj[b]:
                         shared = True
             if not shared:
-                if wp.intersect_tri_tri(x[ti[0]], x[ti[1]], x[ti[2]], x[tj[0]], x[tj[1]], x[tj[2]]) != 0:
+                if triangles_cross(x[ti[0]], x[ti[1]], x[ti[2]], x[tj[0]], x[tj[1]], x[tj[2]]):
                     n += 1
     hits[i] = n
 
@@ -93,7 +139,10 @@ class FacetIntersections:
     """
 
     def __init__(self, triangles: np.ndarray, device, grid_dim: int = 64):
-        triangles = np.ascontiguousarray(triangles, dtype=np.int32)
+        triangles = np.asarray(triangles, dtype=np.int32).reshape(-1, 3)
+        # One facet under two names gives each triangle twice: test it once.
+        _, first = np.unique(np.sort(triangles, axis=1), axis=0, return_index=True)
+        triangles = np.ascontiguousarray(triangles[np.sort(first)])
         self.n = len(triangles)
         self.device = device
         self.tri = wp.array(triangles, dtype=wp.vec3i, device=device)

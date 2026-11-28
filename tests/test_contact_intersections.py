@@ -77,6 +77,29 @@ class FacetIntersectionTests(unittest.TestCase):
         self.assertEqual(self.count(flat + through, [[0, 1, 2], [3, 4, 5]]), 1)
         self.assertEqual(self.count(flat + above, [[0, 1, 2], [3, 4, 5]]), 0)
 
+    def test_nearly_coplanar_triangles_beside_each_other_do_not_count(self):
+        """Two triangles of neighboring quads on one face of a fine mesh,
+        sharing no node: nearly in one plane, about 0.009 apart, edges of
+        0.1 to 0.2. They do not pass through each other. A test with a
+        tolerance for the coplanar case reports them (it did, on FEBio's own
+        result for a public FINESSE input)."""
+        a = [[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.15, 0.0]]
+        b = [[0.21, 0.01, 6.9e-5], [0.4, 0.0, -4.1e-5], [0.21, 0.16, 6.2e-6]]
+        self.assertEqual(self.count(a + b, [[0, 1, 2], [3, 4, 5]]), 0)
+        # exactly in one plane and overlapping: still not a pass-through
+        c = [[0.05, 0.02, 0.0], [0.3, 0.02, 0.0], [0.05, 0.2, 0.0]]
+        self.assertEqual(self.count(a + c, [[0, 1, 2], [3, 4, 5]]), 0)
+        # touching at a point of an edge, from one side: not a pass-through
+        d = [[0.1, 0.0, 0.0], [0.1, 0.05, 0.1], [0.12, 0.05, 0.1]]
+        self.assertEqual(self.count(a + d, [[0, 1, 2], [3, 4, 5]]), 0)
+
+    def test_a_facet_listed_twice_is_tested_once(self):
+        flat = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        through = [[0.2, 0.2, -0.5], [0.3, 0.2, 0.5], [0.2, 0.3, 0.5]]
+        once = [[0, 1, 2], [3, 4, 5]]
+        self.assertEqual(self.count(flat + through, once + once), 1)
+        self.assertEqual(self.count(flat + through, [*once, [2, 0, 1], [5, 3, 4]]), 1)  # the same facets, renumbered
+
     def test_triangles_that_share_a_node_are_not_tested(self):
         """Neighbors on a surface touch along an edge or at a corner; that is
         not a pass-through."""
@@ -100,7 +123,10 @@ class FacetIntersectionTests(unittest.TestCase):
         upper = grid + [0.13, 0.17, 0.5]
         self.assertEqual(self.count(np.concatenate([grid, upper]), both), 0)
         tilted = upper.copy()
-        tilted[:, 2] = (upper[:, 0] - 3.0) * 0.4  # crosses z = 0 along the line x = 3
+        # Crosses z = 0 along the line x = 2.87, which is no grid line of the
+        # lower plate: a crossing that runs exactly along edges of the other
+        # mesh is a touch, and is not counted.
+        tilted[:, 2] = (upper[:, 0] - 2.87) * 0.4
         crossing = self.count(np.concatenate([grid, tilted]), both)
         self.assertGreater(crossing, n)
 
