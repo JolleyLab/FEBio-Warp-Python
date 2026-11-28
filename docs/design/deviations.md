@@ -14,16 +14,17 @@ Where this code has a form of its own beside FEBio's, one argument of `build_sys
 | --- | --- | --- | --- | --- | --- |
 | Contact potential | `contact` | `"smooth"` | `"febio"` | The contact energy is smooth and its tangent exact, so gradients through closure are exact; fewer Newton iterations and less time; no facet crossings on the open mitral input; leaflet stresses as close to FEBio's as those of FEBio's form. A different model from FEBio's, chosen as the starting point on November 28 | 14a, 14c, 20a |
 | Mass damping tangent | `damping_tangent` | `"exact"` | `"febio"` | One tangent for Newton and for the adjoint; the same solution in a quarter to a half of the iterations | 1 |
+| Slide-line tangent | `slide_line_tangent` | `"exact"` | `"febio"` | The second derivative of the constraint's energy: one tangent for Newton and for the adjoint, and the same solution in fewer iterations (47 against 105 on the generated case) | 8a |
 | Tension-only springs | `springs` | `"febio"` | `"febio"` | FEBio's law is the default: rounding the corner changes the model by a length only the user can choose (`springs="smooth"` with `spring_smoothing_length`) | 11, 14e |
 | hex8 solids | `solids` | `"dedicated"` | `"dedicated"` | Both values follow FEBio's formulation | |
 
 How it is made apparent:
 
 - `build_system(model)` takes the defaults. `build_system(model, contact="febio")` takes FEBio's contact potential, and `build_system(model, **FEBIO)`, with `FEBIO` from `analysis/choices.py`, FEBio's value in every area.
-- When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
-- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--springs`, `--solids` and `--febio`.
+- When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step; it has a slide-line constraint), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
+- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--slide-line-tangent`, `--springs`, `--solids` and `--febio`.
 - Every comparison with FEBio in the tests and examples asks for FEBio's value by name.
-- A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the two that have).
+- A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the three that have).
 
 ## 1. Differences that change a result or the path to it
 
@@ -37,7 +38,7 @@ How it is made apparent:
 | 6 | Contact potential, step rule | None of this kind | A step is rejected and cut if a node moves farther than `R_out` in one iterate | Beyond `R_out` a point can pass through a surface unseen by the potential (the contact note) | Not needed where steps are small | [contact_in_run.md](contact_in_run.md) |
 | 7 | Linear solver | Pardiso, skyline, FGMRES and others, chosen in the input | Warp's CG, BiCGSTAB or GMRES on the device; a dense or sparse LU on the host; optionally NVIDIA cuDSS on the device. FEBio's linear solver settings are reported as having no effect | What runs on a GPU. The methods agree with each other to 3e-13 on the shell patch | Not applicable | L2, [linear_solve.md](linear_solve.md) |
 | 8 | A truss of zero length | Divides by the length | Writes a status code; the step is rejected | A kernel cannot throw | Not applicable | [trusses_and_springs.md](trusses_and_springs.md) |
-| 8a | `slide-line`, Newton tangent | A stiffness that is the derivative of the force only inside a segment of a fixed line with no multiplier | The exact Hessian of the constraint energy, symmetric. Same converged solution; 47 iterations against 105 on the reference case, and convergence at a penalty where FEBio's iteration fails | An exact tangent, for Newton and for the adjoint | `SlideLine.tangent = "febio"`; then FEBio's iteration counts are reproduced | F1 of [shape_enforcement.md](shape_enforcement.md) |
+| 8a | `slide-line`, Newton tangent | A stiffness that is the derivative of the force only inside a segment of a fixed line with no multiplier | The exact Hessian of the constraint energy, symmetric. Same converged solution; 47 iterations against 105 on the reference case, and convergence at a penalty where FEBio's iteration fails | An exact tangent, for Newton and for the adjoint | `build_system(model, slide_line_tangent="febio")`, which sets `SlideLine.tangent`; then FEBio's iteration counts are reproduced | F1 of [shape_enforcement.md](shape_enforcement.md) |
 | 8b | `sliding-elastic`, Newton tangent | The stiffness of `FESlidingElasticInterface`, with its slip branch | The exact derivative of FEBio's force with the target facet held; not symmetric. Same converged solution; iteration counts differ (45 against 55 on the reference case) | An exact tangent, for Newton and for the adjoint | None: FEBio's stiffness is not transcribed | F2 |
 | 8c | Candidate target facets of `sliding-elastic` | From an octree within the search radius | From a `wp.Mesh` hierarchy of the target, each candidate then tested in double precision as FEBio tests it; a facet counts if its ray parameter lies within the search radius on both sides | The search on the device; the same facets as trying every facet on the reference cases. The window is this draft's reading of FEBio's intent | None | F3 |
 
