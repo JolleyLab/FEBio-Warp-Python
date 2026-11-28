@@ -11,7 +11,11 @@ class TangentOperator(Protocol):
 
 
 class PhysicsTerm(Protocol):
-    """Planned static residual sign: internal + contact - external, in newtons.
+    """Residual sign as first planned: internal + contact - external, in newtons.
+
+    The system of a run (assembly/system.py) uses FEBio's sign instead,
+    external minus internal, in the units of the input file; the contact term
+    of contact/enforcement.py still follows this protocol.
 
     Path-dependent materials must not commit history during rejected Newton trials.
     The pilot examples under pilots/ are not adapters to this protocol.

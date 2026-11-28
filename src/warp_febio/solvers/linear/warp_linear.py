@@ -6,8 +6,9 @@ FEBio counterpart: LinearSolver (Pardiso, skyline, FGMRES, ...) in NumCore.
 
 One call, so the choice of solver stays out of the Newton loop. What is here
 is what Warp 1.19 provides (warp.optim.linear: CG, BiCGSTAB, GMRES with a
-block-diagonal preconditioner, all on the device), a dense host solve for
-checks on small models ("direct"), a sparse LU on the host ("sparse", SciPy)
+diagonal preconditioner, all on the device), a direct solve on the host
+("direct": the sparse LU where SciPy is installed, a dense solve without
+it), the sparse LU by name ("sparse", SciPy)
 and, where nvmath-python is installed, a sparse direct solve on the device
 with NVIDIA cuDSS ("cudss", cudss.py). The interface does not assume
 symmetry: the verification note records that the open device and dilation

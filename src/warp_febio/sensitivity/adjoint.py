@@ -20,8 +20,9 @@ How Warp is used
     kernels the forward solve launches. Each term's parameters live in device
     arrays (`Term.parameters()`), so the tape returns d(residual)/d(parameter)
     contracted with lambda for all of them at once. A term that has its
-    derivative in closed form can supply it directly instead (contact has
-    `residual_parameter_vjp`).
+    derivative in closed form can supply it directly instead (the contact
+    term of contact/enforcement.py has `residual_parameter_vjp`; the contact
+    term of a run, contact/in_run.py, does not expose its parameters yet).
 
 Two ways to call it
     parameter_gradient   given dJ/du as an array, returns dJ/dp. For a check
@@ -36,8 +37,9 @@ Two ways to call it
 Limits of this template
     Static equilibrium at the final state of a path-independent model.
     Outputs that read parameters or point data directly (a stress, say) need
-    the explicit term dJ/dp, which is not wired here. The design for dynamics,
-    history and contact is in docs/design/run_path.md; none is implemented.
+    the explicit term dJ/dp, which is not wired here. Gradients through the
+    steps of a dynamic run, also with contact, are in over_steps.py
+    (docs/design/sensitivity.md); material history is not implemented.
 """
 
 from __future__ import annotations
