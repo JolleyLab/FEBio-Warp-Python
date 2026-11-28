@@ -195,6 +195,29 @@ All six runs take the same 857 iterations and end with the same contact area, en
 | 5 | The transpose solve on Newton's factors for the reverse sweep, where Newton's tangent is the exact one | Most of the 46 s of the reverse sweep ([sensitivity.md](sensitivity.md)): an analysis and a factorization per step | cuDSS 1.0's transpose solve mode, which nvmath-python 1.0.1 does not expose (decision L5) |
 | 6 | No matrix at all. The contact tangent exists as a matrix-free action (`hessian_matvec`), and an iterative solver could take the structural matrix and that action as one operator | The contact matrix, the sum and the analysis | A preconditioner that works for thin shells, which is the open question of this note (decision L2). Not before that |
 
+### A pattern that only grows, and factors reused across solves
+
+`solvers/linear/cudss_reuse.py`, two methods beside `"cudss"`; optional in the same way (nvmath-python, CuPy, a CUDA device). Tests: `tests/test_cudss_reuse.py`.
+
+| Method | What it does | What it saves |
+| --- | --- | --- |
+| `"cudss-padded"` | Keeps the union of every block pattern it has been given. A matrix whose blocks lie in the union is scattered into it, zeros elsewhere, and only factored. The analysis is repeated only when a block appears that was never seen | Analyses, when contact pairs come and go between patterns already seen |
+| `"cudss-reuse"` | The same pattern, and the factors of an earlier matrix as the preconditioner of GMRES on the device with the current matrix. When GMRES needs more than `MAX_INNER` iterations (12), or the previous reused solve needed more than `STALE` (6), the current matrix is factored | Factorizations. Newton's direction is that of the exact tangent, to the tolerance of the Krylov solve (`RTOL`, 1e-10), so the iteration counts of the run do not change |
+
+FEBio does the corresponding thing with one matrix profile and a quasi-Newton update between reformations. Nothing here enters a gradient: the adjoint is solved with the exact tangent of the converged state.
+
+Measured with `"cudss-reuse"` on the three shape-enforcement inputs of FEBio model repository project 137 with a capped time step (1,000 steps; one Quadro RTX 8000), against FEBio 4.13.0 with MKL Pardiso on the 28 cores of the same machine. Single runs.
+
+| Input | Solves | Analyses | Factorizations | Reused | Run, FEBio's contact form | Run, smooth form | FEBio |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HLHS | 2,612 | 545 | 733 | 1,879 | 194 s | 159 s | 573 s |
+| Mitral | 2,637 | 786 | 1,092 | 1,545 | 769 s | 628 s | 2,862 s |
+| CAVC | 3,312 | 633 | 977 | 2,335 | 693 s | 631 s | 3,310 s |
+
+The counts are of the run with FEBio's contact form. The pattern still changes often on these inputs, since new blocks keep appearing as the leaflets close, and an analysis at the mitral size costs about 290 ms: analysis is a third of the cuDSS time that remains. These inputs need terms that are not yet on `main` (a sliding interface against a rigid target), so the runs cannot be repeated from `main` today; the tests use the contact cases that are.
+
+Tried and left off: adding the blocks between structural neighbours of a new block to the union (`PAD_NEIGHBOURS`). On HLHS it cut the analyses from 129 to 83 and made the union 2.5 times larger and the run slower. One practical point: CuPy's memory pool is emptied before each analysis, without which cuDSS ran out of device memory at the mitral size.
+
 **Questions these raise for the Warp and cuDSS teams.** Collected so that they can be asked together. A summary written for those teams, with the cuDSS counts of a closure and of a reverse sweep and the commands to repeat them, is in [cudss_needs.md](cudss_needs.md).
 
 - (a) **Warp, incremental assembly.** Is there, or is there planned, a way to add or remove a few blocks of a `BsrMatrix` without a full sort of all triplets, or to sum two block matrices of fixed patterns through a map computed once? `bsr_set_from_triplets` on the development branch has a `topology` argument (`"masked"`, `"padded"`) that looks related; we have not tried it, and 1.19.0 is what is installed here.

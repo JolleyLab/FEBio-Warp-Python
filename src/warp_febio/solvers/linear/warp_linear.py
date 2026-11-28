@@ -25,7 +25,7 @@ import warp.optim.linear
 
 from ...assembly.system import SolveError
 
-METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss")
+METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse")
 # Unknowns above which "direct" uses the sparse LU instead of a dense matrix,
 # where SciPy is installed. Zero: always. The dense solve goes through the
 # threaded BLAS of NumPy, which on a machine with many cores and no thread
@@ -100,6 +100,15 @@ def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
         if not np.isfinite(x).all():
             raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(x.reshape(n, 3), dtype=wp.vec3d, device=b.device), 1
+    if method in ("cudss-padded", "cudss-reuse"):
+        # cuDSS on a pattern that only grows, optionally reusing factors
+        # across solves (cudss_reuse.py, beside cudss.py).
+        from . import cudss, cudss_reuse
+
+        try:
+            return cudss_reuse.solve(A, b, reuse=method == "cudss-reuse"), 1
+        except cudss.CudssNumericalError as err:
+            raise SolveError(str(err)) from err
     if method == "cudss":
         # Sparse direct solve on the device (NVIDIA cuDSS, optional).
         from . import cudss
