@@ -42,7 +42,7 @@ What follows from this, with the state on November 28:
 - **The valve path is quad4 shells plus chordae.** Both chord elements exist: trusses (regular and tension-only) and springs. The open mitral input, which uses springs, runs through closure.
 - **What both applications share** is dynamic analysis, mass damping and the contact potential. All three exist as first templates. Pressure is a valve load.
 - **Both inputs set `rhoi` to 0**, which in FEBio gives alpha_f = 1, alpha_m = 2, beta = 1, gamma = 1.5. That case is the one built.
-- **The second open valve input** (`Dilation_Mitral.feb`, a clip) needs rigid bodies, joints, sticky contact and an interface declared in a step. None is built; [valve_workflow.md](valve_workflow.md) has the reading.
+- **The second open valve input** (`Dilation_Mitral.feb`, a clip) needs rigid bodies, joints, sticky contact and an interface declared in a step. Of these, an interface declared in the only step is read, and a rigid body fixed in all six components is read as geometry; the rest is not built; [valve_workflow.md](valve_workflow.md) has the reading.
 - **Device elements** (tri3 shell, penta6, three-field solid), `normal displacement`, several steps and per-element material axes are needed by TPVR and are not built.
 
 ## 2. The path
@@ -95,18 +95,19 @@ In the order of the path. Each note's decision points are linked.
 | 1 | Dynamics, mass damping, steps | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Both | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, consistent mass (hex8, quad4 shell, truss), mass damping on a whole part | alpha_f below 1; tet4 mass; several steps and activation by step; mass damping on part of a part or with a load curve; constant body force |
 | 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients | Body force on trusses (suite `dy17`); chords attached to rigid bodies |
 | 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; activation by step; `kc` on a load curve; a step cut on a crossing; gradients in the contact parameters; a measure before contact starts |
-| 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; sparse LU on the host; cuDSS on the device (optional) | Quasi-Newton (BFGS); `tangent_scale`; preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
-| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress and reaction force in the plot file; further values kept in the results | The registry; the plot variables the open inputs request; log file output |
+| 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; sparse LU on the host; cuDSS on the device (optional), also with a pattern that only grows and reused factors | Quasi-Newton (BFGS); `tangent_scale`; preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
+| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress, reaction force and Lagrange strain in the plot file; further values kept in the results, among them principal strains and the gap and pressure of a sliding-elastic interface | The registry; the other plot variables the open inputs request; log file output |
 | 6 | Elements: order of work, device elements | [elements.md](elements.md) | [E1 to E5](elements.md#7-decision-points) | Device | hex8, tet4, quad4 shell, truss, spring | Three-field solid, penta6, tri3 shell; beams |
-| 7 | Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device | Fixed and prescribed displacements | `normal displacement`; prescribed values per node from a map; prescribed deformation |
+| 7 | Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device | Fixed and prescribed displacements, with one value per node from a map; `slide-line`; a fixed rigid body as geometry ([shape_enforcement.md](shape_enforcement.md)) | `normal displacement`; prescribed deformation |
 | 8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both | Adjoint through one solve and a reverse sweep over the steps of a dynamic run, also with self-contact | Material history; several analysis steps; contact parameters, mass and damping; shape gradients |
+| 9a | Shape enforcement | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Valve | `sliding-elastic` with tension against a fixed rigid target, `slide-line`, the strain and contact outputs; the three public FINESSE inputs run and agree with FEBio | Friction, two passes, augmented Lagrangian; a target that moves; the failed steps on the largest input |
 | 9 | The open valve inputs and a repair | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve | The closure input runs | Outputs; steps; rigid bodies and joints; sticky and tied contact |
 
 Not given a note of their own:
 
 - **Material items.** `tangent_scale`, per-element `mat_axis` and a mixture's own `mat_axis` (open items 3 and 6 of [integration.md](integration.md)) belong to the material layer and are not built. Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
 - **Assembly.** Decided on November 24 (full assembly). The record is [assembly.md](assembly.md).
-- **Beams, sliding contact with friction, the superelastic nitinol law.** Design shells. Each note says what it reserves for them.
+- **Beams, sliding contact with friction, the superelastic nitinol law.** Design shells (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
 
 ## 4. Verification: the FEBio test suite first
 
@@ -132,6 +133,7 @@ The pilot-phase examples and data are not used for testing. They were explorator
 | Three-field solid | `ma34` (with a rigid body) | Uncoupled HGO without rigid bodies | `bk_hgo_three_field` | None |
 | penta6, tri3 shell | `sh25` (mixed, with a rigid wall), `sh65` (23,268 elements) | Single elements | To add | None |
 | `normal displacement` | `ma49` (uses a material that is not planned) | A runnable case | To add | None |
+| Shape enforcement | None: the suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map | All of it | `sh_annulus_map`, `sl_fixed_curve`, `sl_moving_curve`, `sl_smooth_step`, `se_patch_to_target`, `se_patch_to_target_flipped`, `se_patch_to_quad_target` | The seven small inputs; the three public FINESSE inputs against FEBio 4.13.0 (not kept as tests) |
 | Rigid bodies, joints, sticky contact | `rj01` to `rj17`, `co42`, `sh30`, `sh31` | A grasp of a shell | To add ([valve_workflow.md](valve_workflow.md)) | None |
 | Gradients | None. FEBio has no gradient of a solution. The `op` problems fit parameters with its optimization module | A reference gradient | Finite differences; see [sensitivity.md](sensitivity.md), decision S6 | Against finite differences and closed forms, through one solve and through the closure of the open mitral input |
 
@@ -223,7 +225,7 @@ What that means for each area:
 | Springs | The corner of the slack curve handled as a fixed choice | Built, with a rounded corner as an option |
 | Contact | Pairs and gates frozen at each converged state | Built for every state of a run, with the smooth form of the law; the contact parameters themselves carry no gradient yet |
 | Linear solve | A non-symmetric transpose solve: GMRES or BiCGSTAB, or the transpose solve of cuDSS from Newton's factors | The sparse LU and cuDSS solve the transpose system today by a new factorization; reuse of Newton's factors is not built |
-| Boundary values | Prescribed values as device arrays | Proposed (B2) |
+| Boundary values | Prescribed values as device arrays | Proposed (B2). Enforcement penalties of the sliding-elastic interface and the slide line carry gradients; a nodal map is still a host array |
 | Output | Outputs used as objectives written as kernels | Built for chord tension, chord force on a node set and the smooth contact measures |
 | Three-field solid | Its tangent checked against finite differences before use | Open (E5) |
 
@@ -250,7 +252,7 @@ From here, for planning only. The valve rows are detailed in [valve_workflow.md]
 
 | Order | Piece | Why | Verified by |
 | --- | --- | --- | --- |
-| 1 | The outputs the open inputs request (contact gap and pressure, discrete element force, Lagrange strain, log files), through the registry | The closure cannot be read in FEBio Studio or by the published post-processing without them | FEBio's plot and log files of the small contact cases and the closure |
+| 1 | The outputs the open inputs request (contact gap and pressure, discrete element force, Lagrange strain, log files), through the registry. Lagrange strain, and gap and pressure of a sliding-elastic interface, exist outside the registry | The closure cannot be read in FEBio Studio or by the published post-processing without them | FEBio's plot and log files of the small contact cases and the closure |
 | 2 | A comparison runner against a pinned FEBio build with Pardiso; the closure as a kept test | Every later piece is checked by it | Itself |
 | 3 | Several steps, activation by step, parameters on a load curve | The clip input, TPVR, and any repair followed by loading | `ms01` to `ms05`; a two-step input with an interface added |
 | 4 | Rigid parts, sticky and tied contact | The clip input; sutures | `co42`, `sh30`, `sh31`; `Dilation_Mitral.feb` against FEBio's run |
