@@ -241,6 +241,8 @@ The crossings are between opposing leaflets (the two triangles of each pair are 
 
 Refining only the facets longer than `R_out` (a sixth of them, a fifth more points) is enough to remove every crossing on this input, and the run is no slower: Newton needs fewer iterations. That is the setting. Finer settings add points without a further effect on crossings, and move the result a little further from FEBio's, whose model has the coarse points. FEBio's form of the law (`contact="febio"`) is unchanged and keeps FEBio's rule.
 
+**The check, corrected.** The detector first used `wp.intersect_tri_tri`, which has a tolerance for triangles in one plane and reports two nearly coplanar triangles that lie beside each other without touching. On the fine public FINESSE inputs (facets of 0.15) that gave counts of 4 and 8 in isolated states, for two triangles of neighboring quads on one face of a leaflet, and FEBio's own result for the same input gave the same counts: false alarms, found in the work on FINESSE. The test is now exact: a pair counts when an edge of one triangle passes through the inside of the other, with its ends strictly on opposite sides of the other's plane. A facet listed twice (an input that names one set of facets as two surfaces) is tested once. The numbers of the table above are unchanged with the exact test (14 of 249 states and 33 pairs with 2 x 2 points; none with points by size), so those crossings are real.
+
 **The check, built.** `contact/intersections.py` holds the detector, and the results of every converged state carry `intersecting facet pairs` for each interface, in both tiers. It is a count and does not act on the solution; `check_intersections` in an input is still refused. `examples/valve/mitral_closure.py` prints it.
 
 So on this input the default rule is too coarse for the largest elements, for a short time, and the result recovers. It was not visible in the comparison with FEBio, which presumably has the same crossings with the same rule (not checked; FEBio's run of this input has `check_intersections` unset). What follows from it:
@@ -262,6 +264,17 @@ With the fix, that input was run again to the end in both forms, in the work on 
 | The smooth form, with the fix | 1,000, 3,472, 0 | 159 s | 0.0030, 0.0101, 0.034 mm | 0 in every state |
 
 Displacements there reach 9.9 mm, and the median first principal strain is 0.2125 in both forms against FEBio's 0.2124. So the pairs that should not have been there were also what made FEBio's form fail a step in nine on this input, and with them gone the smooth form is as close to FEBio as FEBio's own form, a little faster, with fewer analyses of the matrix. This is the second full valve run of the smooth form, after the open mitral input, and the one that was awaited before it became the default.
+
+The two larger inputs of the same project were then run in both forms with the fix, in the same work (capped time step, about 1,000 steps each; the same caveats):
+
+| Input | Form | Steps, iterations, failed steps | Time | Against FEBio's final state: median, 95th percentile, largest |
+| --- | --- | --- | --- | --- |
+| Mitral (16,371 leaflet nodes compared) | FEBio's | 1,000, 3,637, 0 (40 failed steps before the fix) | 769 s (1,164 s before) | 0.0022, 0.0104, 0.0238 mm |
+| | Smooth | 1,000, 3,528, 0 | 628 s | 0.0044, 0.0148, 0.0650 mm |
+| CAVC (17,111 leaflet nodes compared) | FEBio's | 1,036, 4,347, 16 (15 before the fix) | 693 s | 0.0054, 0.0184, 0.0808 mm |
+| | Smooth | 1,037, 4,314, 14 | 631 s | 0.0056, 0.0189, 0.0711 mm |
+
+FEBio 4.13.0 with Pardiso on 8 threads takes 2,862 s for the mitral input and 3,310 s for the CAVC input (displacements up to 19 mm there; the median first principal strain is 0.1725 in FEBio and in FEBio's form here, 0.1726 in the smooth form). On these two inputs the smooth form is a tenth to a fifth faster than FEBio's form and takes about half the analyses of the matrix. On the mitral input it is a little farther from FEBio's final state than FEBio's own form is (0.015 against 0.010 mm at the 95th percentile, with displacements up to 8.9 mm). The failed steps of the CAVC input (no convergence in 15 reformations, in the last quarter of the run, each recovered by a cut) are in both forms, so neither the pairs the fix removed nor the normal test explains them. What the two forms share there is the enforcement term of that method late in its penalty ramp, which is not part of this repository yet and is where its authors are looking. FEBio passes the same stretch without cutting a step, by reforming the stiffness within the step 26 times (its quasi-Newton update limit); full Newton with a step cut is what this code has (decision L6 of [linear_solve.md](linear_solve.md)). The counts of intersecting facet pairs first reported for these runs were the false alarms described above; the final states have none, and the states in between are being checked again with the exact test.
 
 ### The plan from here, piece by piece
 
