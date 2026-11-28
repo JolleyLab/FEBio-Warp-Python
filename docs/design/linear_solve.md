@@ -206,7 +206,7 @@ All six runs take the same 857 iterations and end with the same contact area, en
 
 FEBio does the corresponding thing with one matrix profile and a quasi-Newton update between reformations. Nothing here enters a gradient: the adjoint is solved with the exact tangent of the converged state.
 
-Measured with `"cudss-reuse"` on the three shape-enforcement inputs of FEBio model repository project 137 with a capped time step (1,000 steps; one Quadro RTX 8000), against FEBio 4.13.0 with MKL Pardiso on the 28 cores of the same machine. Single runs.
+Measured with `"cudss-reuse"` on the three shape-enforcement inputs of FEBio model repository project 137 with a capped time step (1,000 steps; one Quadro RTX 8000), against FEBio 4.13.0 with MKL Pardiso on 8 threads of the same machine (14 cores). Single runs.
 
 | Input | Solves | Analyses | Factorizations | Reused | Run, FEBio's contact form | Run, smooth form | FEBio |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -216,7 +216,7 @@ Measured with `"cudss-reuse"` on the three shape-enforcement inputs of FEBio mod
 
 The counts are of the run with FEBio's contact form. The pattern still changes often on these inputs, since new blocks keep appearing as the leaflets close, and an analysis at the mitral size costs about 290 ms: analysis is a third of the cuDSS time that remains. These inputs need terms that are not yet on `main` (a sliding interface against a rigid target), so the runs cannot be repeated from `main` today; the tests use the contact cases that are.
 
-Tried and left off: adding the blocks between structural neighbours of a new block to the union (`PAD_NEIGHBOURS`). On HLHS it cut the analyses from 129 to 83 and made the union 2.5 times larger and the run slower. One practical point: CuPy's memory pool is emptied before each analysis, without which cuDSS ran out of device memory at the mitral size.
+Tried and left off: adding the blocks between structural neighbours of a new block to the union (`PAD_NEIGHBOURS`). On HLHS it cut the analyses from 129 to 83 and made the union 2.5 times larger and the run slower. Two limits to keep in view. The union never shrinks, so a long run through many contact configurations pays fill for patterns it has left. And in a reverse sweep the transposed matrix would be preconditioned by factors of the untransposed one, which is correct but will usually fall back to a factorization; the adjoint does not use these methods today. One practical point: CuPy's memory pool is emptied before each analysis, without which cuDSS ran out of device memory at the mitral size.
 
 **Questions these raise for the Warp and cuDSS teams.** Collected so that they can be asked together. A summary written for those teams, with the cuDSS counts of a closure and of a reverse sweep and the commands to repeat them, is in [cudss_needs.md](cudss_needs.md).
 
