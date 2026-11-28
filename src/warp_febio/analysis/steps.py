@@ -36,6 +36,7 @@ import warp as wp
 
 from ..assembly.system import SolveError, State, System
 from ..compiled import inspect, shell_directors
+from ..constraints import slide_line
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
@@ -97,6 +98,7 @@ def inspect_model(model):
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
         contact_support=inspect_contact,
+        constraint_support=slide_line.inspect_constraint,
     )
     if is_dynamic(model):
         for block in model.mesh.blocks:
@@ -289,6 +291,13 @@ def build_system(
                 f"{at_rest} point pairs are within R_out in the undeformed configuration and act from time zero: "
                 "the surfaces start in contact, or pairs within one surface are not excluded (R0_min, exclude_neighbors)",
             )
+    # Nonlinear constraints of the Constraints section (FEBio: FENLConstraint,
+    # which the solver takes after the contact interfaces).
+    for section in model.other_sections:
+        if section.tag == "Constraints":
+            terms += [
+                slide_line.SlideLine(r, model, fields, device) for r in section.children if r.type == slide_line.TYPE
+            ]
     system = System(model, fields, terms, device)
     system.report = report
     system.springs = springs

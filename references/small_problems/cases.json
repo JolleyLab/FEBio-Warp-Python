@@ -158,6 +158,32 @@
   ]
  },
  {
+  "case": "sl_fixed_curve",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "Edge",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "sl_smooth_step",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "load curve SMOOTH STEP"
+  ]
+ },
+ {
+  "case": "sl_moving_curve",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "Edge",
+   "elastic-shell"
+  ]
+ },
+ {
   "case": "sh_self_contact_fold",
   "tier": 2,
   "tags": [

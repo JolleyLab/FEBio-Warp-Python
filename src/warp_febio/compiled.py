@@ -61,6 +61,7 @@ def inspect(
     discrete_support=None,
     dynamic_support=None,
     contact_support=None,
+    constraint_support=None,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -267,7 +268,11 @@ def inspect(
             continue
         if r.children:
             for c in r.children:
-                rep.add(r.tag, c.type or c.tag, NOT_SUPPORTED, c.name or "")
+                # constraint_support: optional function (record, model) ->
+                # (status, note), or None for a constraint it does not know.
+                known = constraint_support(c, model) if r.tag == "Constraints" and constraint_support else None
+                status, note = known if known is not None else (NOT_SUPPORTED, "")
+                rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:
         interp = str(lc.params.get("interpolate", "LINEAR")).upper()
         extend = str(lc.params.get("extend", "CONSTANT")).upper()

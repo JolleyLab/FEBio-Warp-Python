@@ -1046,6 +1046,145 @@ def shell_annulus_map():
     )
 
 
+def _slide_line_patch(doc, target_fixed, interpolate="LINEAR"):
+    """A clamped Lee-Sacks shell patch whose free edge is drawn to a curve.
+
+    Leaflet: the 10 mm patch of `sh_lee_sacks_pressure`, 6x6 quad4 shells,
+    clamped along y = 0. Its free edge (y = 10) is the primary line of a
+    "slide-line" constraint. The secondary line is one edge of a second part,
+    a strip of 8 quad4 shells that lies beyond the free edge, above the plane
+    and curved. It is shorter than the free edge, so the nodes at both ends
+    of the free edge project onto an end point of the curve and not onto the
+    inside of a segment. The penalty is ramped from zero by a load curve, as
+    in the FEBio FINESSE workflow, over ten static steps.
+    """
+    n, m = 6, 8
+    sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
+    clamped = sheet.edge(lambda i, j: j == 0)
+    free = [sheet.nid(i, n) for i in range(n + 1)]
+
+    def curve(s, row):
+        return (0.8 + 8.0 * s, 10.6 + 0.5 * math.sin(math.pi * s) + 1.5 * row,
+                0.6 + 0.9 * math.sin(math.pi * s) + 0.3 * s)  # fmt: skip
+
+    # Node and element IDs continue those of the leaflet: FEBio's log lists
+    # nodes by their position in the mesh, which is then also their ID.
+    first = (n + 1) ** 2 + 1
+    tid = lambda i, row: first + i + (m + 1) * row  # noqa: E731
+    strip_nodes = {tid(i, row): curve(i / m, row) for row in (0, 1) for i in range(m + 1)}
+    strip_elems = {n * n + 1 + i: [tid(i, 0), tid(i + 1, 0), tid(i + 1, 1), tid(i, 1)] for i in range(m)}
+    target = [tid(i, 0) for i in range(m + 1)]
+    held = list(strip_nodes) if target_fixed else [tid(i, 1) for i in range(m + 1)]
+
+    strip_mesh = (
+        '\t\t<Nodes name="Object2">\n'
+        + "\n".join(f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in strip_nodes.items())
+        + '\n\t\t</Nodes>'
+    )
+    strip_elements = (
+        '\t\t<Elements type="quad4" name="Strip">\n'
+        + "\n".join(f'\t\t\t<elem id="{i}">{",".join(map(str, c))}</elem>' for i, c in strip_elems.items())
+        + '\n\t\t</Elements>'
+    )
+    # FEBio wants every <Nodes> block before the first <Elements> block.
+    nodes_xml, elements_xml = sheet.mesh_xml("Leaflet").split("\n\t\t<Elements", 1)
+    elements_xml = "\t\t<Elements" + elements_xml
+
+    def edge(name, ids):
+        rows = "\n".join(
+            f'\t\t\t<line2 id="{k}">{a},{b}</line2>' for k, (a, b) in enumerate(zip(ids[:-1], ids[1:]), start=1)
+        )
+        return f'\t\t<Edge name="{name}">\n{rows}\n\t\t</Edge>'
+
+    def shell_domain(part):
+        return (
+            f'\t\t<ShellDomain name="{part}" mat="m" type="elastic-shell">\n'
+            "\t\t\t<shell_thickness>0</shell_thickness>\n"
+            "\t\t\t<shell_normal_nodal>1</shell_normal_nodal>\n\t\t</ShellDomain>"
+        )
+
+    def thickness(part, count):
+        t = ",".join([f"{THICKNESS:g}"] * 4)
+        rows = "\n".join(f'\t\t\t<e lid="{i}">{t}</e>' for i in range(1, count + 1))
+        return f'\t\t<ElementData type="shell thickness" elem_set="{part}">\n{rows}\n\t\t</ElementData>'
+
+    def fix(name, node_set):
+        return (
+            f'\t\t<bc name="{name}" node_set="{node_set}" type="zero displacement">\n'
+            "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>\n"
+            f'\t\t<bc name="{name}_shell" node_set="{node_set}" type="zero shell displacement">\n'
+            "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>"
+        )
+
+    return deck(
+        doc,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "lee_sacks")),
+            section(
+                "Mesh",
+                nodes_xml,
+                strip_mesh,
+                elements_xml,
+                strip_elements,
+                edge("free_edge", free),
+                edge("target_curve", target),
+                nodeset("clamped", clamped),
+                nodeset("held", held),
+            ),
+            section("MeshDomains", shell_domain("Leaflet"), shell_domain("Strip")),
+            section("MeshData", thickness("Leaflet", n * n), thickness("Strip", m)),
+            section("Boundary", fix("clamp", "clamped"), fix("hold", "held")),
+            section(
+                "Constraints",
+                '\t\t<constraint name="free_edge_to_curve" type="slide-line">\n'
+                "\t\t\t<laugon>PENALTY</laugon>\n\t\t\t<tolerance>0</tolerance>\n"
+                '\t\t\t<penalty lc="1">4</penalty>\n'
+                "\t\t\t<gaptol>0</gaptol>\n\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>10</maxaug>\n"
+                "\t\t\t<seg_up>0</seg_up>\n"
+                "\t\t\t<primary>free_edge</primary>\n\t\t\t<secondary>target_curve</secondary>\n"
+                "\t\t</constraint>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)], interpolate=interpolate)),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def slide_line_smooth_step():
+    """A slide-line whose penalty follows a SMOOTH STEP load curve.
+
+    `sl_fixed_curve` with the interpolation of its load curve changed, as in
+    the slide-line inputs of the FEBio FINESSE workflow. The suite has no
+    problem with this interpolation on a constraint parameter.
+    """
+    return _slide_line_patch(
+        slide_line_smooth_step.__doc__ + _slide_line_patch.__doc__, target_fixed=True, interpolate="SMOOTH STEP"
+    )
+
+
+def slide_line_fixed_curve():
+    """A shell free edge drawn to a fixed curve by a slide-line.
+
+    The curve is an edge of a strip whose nodes are all held, so only the
+    leaflet deforms. The suite has no problem with a "slide-line".
+    """
+    return _slide_line_patch(slide_line_fixed_curve.__doc__ + _slide_line_patch.__doc__, target_fixed=True)
+
+
+def slide_line_moving_curve():
+    """A shell free edge and a deformable curve drawn together by a slide-line.
+
+    As `sl_fixed_curve`, but the strip is held along its far edge only, so
+    the curve is pulled toward the leaflet as the leaflet is pulled toward
+    it: the forces on the secondary line are exercised.
+    """
+    return _slide_line_patch(slide_line_moving_curve.__doc__ + _slide_line_patch.__doc__, target_fixed=False)
+
+
 def shell_self_contact():
     """Self-contact of one shell surface under the contact potential.
 
@@ -1242,6 +1381,12 @@ def main() -> None:
         lee_sacks_shell_patch(), 2, ["isotropic Lee-Sacks", "elastic-shell", "pressure", "mass damping"])  # fmt: skip
     cases["sh_annulus_map"] = (
         shell_annulus_map(), 2, ["prescribed displacement", "NodeData", "elastic-shell"])  # fmt: skip
+    cases["sl_fixed_curve"] = (
+        slide_line_fixed_curve(), 2, ["slide-line", "Edge", "elastic-shell"])  # fmt: skip
+    cases["sl_smooth_step"] = (
+        slide_line_smooth_step(), 2, ["slide-line", "load curve SMOOTH STEP"])  # fmt: skip
+    cases["sl_moving_curve"] = (
+        slide_line_moving_curve(), 2, ["slide-line", "Edge", "elastic-shell"])  # fmt: skip
     cases["sh_self_contact_fold"] = (
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
     cases["bk_ring_in_tube"] = (
