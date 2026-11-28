@@ -45,6 +45,61 @@ mat66d = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
 _KERNELS = {}
 
 
+@wp.func
+def _principal_values(E: mat33d):
+    """Eigenvalues of a symmetric tensor in descending order, by the closed
+    form of FEBio's mat3ds::exact_eigen (FECore/mat3d.cpp), which its log
+    variables E1, E2, E3 and s1, s2, s3 use."""
+    third = wp.float64(1.0 / 3.0)
+    s3 = wp.float64(1.7320508075688772)
+    s2 = wp.float64(1.4142135623730951)
+    tr = wp.trace(E)
+    S = E - (third * tr) * wp.identity(n=3, dtype=wp.float64)
+    S2 = S * S
+    T = S2 - (third * wp.trace(S2)) * wp.identity(n=3, dtype=wp.float64)
+    nS = wp.sqrt(wp.ddot(S, S))
+    nT = wp.sqrt(wp.ddot(T, T))
+    D = nS * nT
+    if D > wp.float64(0.0):
+        w = wp.clamp(wp.ddot(S, T) / D, wp.float64(-1.0), wp.float64(1.0))
+        t = wp.asin(w) * third
+        z = tr / s3
+        return vec3d(
+            z / s3 + (nS / s2) * (wp.sin(t) / s3 + wp.cos(t)),
+            z / s3 - (s2 / s3) * nS * wp.sin(t),
+            z / s3 + (nS / s2) * (wp.sin(t) / s3 - wp.cos(t)),
+        )
+    # A multiple of the identity; FEBio returns the diagonal here.
+    return vec3d(E[0, 0], E[1, 1], E[2, 2])
+
+
+@wp.kernel
+def _lagrange_strain(
+    X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+    emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
+    u: wp.array(dtype=vec3d),
+    dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3)
+    strain: wp.array2d(dtype=mat33d),  # (E, Q)
+    principal: wp.array2d(dtype=vec3d),  # (E, Q), descending
+):
+    """Green-Lagrange strain E = (F^T F - I) / 2 at every integration point,
+    with F as the domain's update kernel forms it, and its principal values.
+    FEBio: FEElasticMaterialPoint::Strain. A kernel on the State with its
+    inputs and outputs declared, so that an objective can be built on it."""
+    e, q = wp.tid()
+    J0 = mat33d()
+    Jt = mat33d()
+    for i in range(8):
+        dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+        Xi = X[e, i]
+        J0 = J0 + wp.outer(Xi, dn)
+        Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+    F = Jt * wp.inverse(J0)
+    E = wp.float64(0.5) * (wp.transpose(F) * F - wp.identity(n=3, dtype=wp.float64))
+    strain[e, q] = E
+    principal[e, q] = _principal_values(E)
+
+
 def _make_kernels(bound):
     """The three kernels of a brick domain for one material tree."""
     key = bound.model.name
@@ -272,8 +327,30 @@ class BrickDomain(Term):
     def set_parameters(self, values) -> None:
         self.params.assign([self.pvec(*[float(v) for v in values])])
 
-    def plot(self, variable: str) -> np.ndarray:
-        """Host copy of a plot variable at the last update, FEBio's name."""
-        if variable != "stress":
-            raise KeyError(variable)
-        return self.sigma.numpy()  # (E, Q, 3, 3)
+    def lagrange_strain(self, state: State):
+        """Green-Lagrange strain and its principal values at every
+        integration point of `state`, on the device: ((E, Q) mat33d,
+        (E, Q) vec3d). Arrays that can sit on a tape."""
+        Q = len(GAUSS_WEIGHTS)
+        dev = dict(device=self.device, requires_grad=True)
+        strain = wp.zeros((self.count, Q), dtype=mat33d, **dev)
+        principal = wp.zeros((self.count, Q), dtype=vec3d, **dev)
+        wp.launch(
+            _lagrange_strain,
+            dim=(self.count, Q),
+            inputs=[self.X, self.emap, state.u, self.dN],
+            outputs=[strain, principal],
+            device=self.device,
+        )
+        return strain, principal
+
+    def plot(self, variable: str, state: State | None = None) -> np.ndarray:
+        """Host copy of a plot variable, FEBio's name: "stress" at the last
+        update, (E, Q, 3, 3); "Lagrange strain", (E, Q, 3, 3), and
+        "principal Lagrange strain", (E, Q, 3) in descending order, at `state`."""
+        if variable == "stress":
+            return self.sigma.numpy()
+        if variable in ("Lagrange strain", "principal Lagrange strain"):
+            strain, principal = self.lagrange_strain(state)
+            return (strain if variable == "Lagrange strain" else principal).numpy()
+        raise KeyError(variable)

@@ -409,6 +409,16 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             [mean[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
             axis=1,
         )
+        if hasattr(term, "lagrange_strain"):
+            # FEBio's "Lagrange strain" (FEPlotLagrangeStrain, and the log
+            # variables Ex ... Exz): the mean over the integration points.
+            # E1, E2, E3 of the log: the mean of each principal value.
+            strain = np.array(term.plot("Lagrange strain", state)).mean(axis=1)
+            out.lagrange_strain[term.name] = np.stack(
+                [strain[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
+                axis=1,
+            )
+            out.principal_strain[term.name] = np.array(term.plot("principal Lagrange strain", state)).mean(axis=1)
     return out
 
 
