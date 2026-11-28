@@ -1,8 +1,8 @@
 # Sensitivity over steps
 
-First template for discussion, November 26, 2026 (v0.2). Design only: there is no code for this note beyond what the run path already has. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, November 28, 2026 (v0.3). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**Status, November 28, 2026.** One piece now exists beyond the run path: the gradient through one dynamic step that starts from a state independent of the parameters, checked against central differences on a shell patch with pressure and mass damping ([dynamics.md](dynamics.md), section 6). Newton's default tangent for mass damping is now the derivative of the damping force, so that case no longer needs a separate exact tangent (decision D4 there). Gradients of chord tension and of the chord force on a node set through a static solve are in [trusses_and_springs.md](trusses_and_springs.md). Contact in a run is in the adjoint of one equilibrium solve: with the smooth contact tier the gradient through a solve with self-contact matches central differences to 7e-9 ([contact_in_run.md](contact_in_run.md), piece 6); gradients with respect to the contact parameters, and through the dynamic steps of a closure, are not built. The reverse sweep over steps described below is still design only.
+**What changed from v0.2.** That version was design only. The reverse sweep over the steps of a dynamic run is now built as a first template (`sensitivity/over_steps.py`) and checked against central differences, also through the closure of the open mitral input. What was built and measured is in section 5 under "The reverse sweep, as built". The design of the other sections is as it was. Also built since v0.2, and recorded where they belong: gradients of chord tension and of the chord force on a node set ([trusses_and_springs.md](trusses_and_springs.md)); contact in the adjoint with the smooth contact tier, and smooth measures of contact for objectives ([contact_in_run.md](contact_in_run.md), pieces 6 and 7).
 
 **Scope.** How the adjoint of the run path, which differentiates one equilibrium solve, extends to a dynamic run of many steps with history and contact, and which decisions the team needs to make for that to work.
 
@@ -76,7 +76,41 @@ Point 4 of the run path note asks Steve and Jeff whether there are others. The t
 | The reverse pass through `warp.fem` integrands | Passes the gradient check | Run path note |
 | Gradients of the contact potential with pairs frozen | Tested | Contact draft |
 | Gradients of material stress with respect to parameters | Tested | Materials draft |
-| Any gradient through more than one step, through history, or through a run with contact | Not explored | |
+| A gradient through the steps of a dynamic run, also with contact | Built and checked; below | `sensitivity/over_steps.py` |
+| A gradient through material history | Not explored | |
+
+### The reverse sweep, as built
+
+`run_gradient(system, states, dJ_du)` takes every converged State of a dynamic run and the derivative of an output with respect to the displacements of the states it reads, and returns the derivative with respect to every parameter array of the system. Per step, from the last to the first: one solve with the transpose of the exact tangent of the step (mass, damping and the contact tangent at the pairs of the converged state included), and one reverse pass of a `wp.Tape` over the forward kernels of the step (the kinematics update, every term's `update` and `residual`, the inertial and damping forces), seeded with the adjoint solution at the residual and with the accumulated sensitivities at the velocity and the acceleration. That pass gives the parameter derivative of the step and what is handed to the step before. A run that starts with FEBio's initial accelerations (a load at time zero) ends the sweep with one solve with the mass matrix. Step sizes and contact pairs are those of the forward run (decision S3).
+
+Against central differences of the whole run, with respect to every parameter; cases with fixed time steps, converged to `dtol` 1e-11:
+
+| Case | Steps | Output | Largest relative difference |
+| --- | --- | --- | --- |
+| `sh_lee_sacks_pressure`: quad4 shells under pressure, from rest | 6 | A displacement at the end | 5e-10 (four material parameters, the pressure) |
+| The same | 6 | A displacement at step 3 plus the same at the end | below 1e-6 (the pressure) |
+| `bk_mass_damping`: a hex8 block, mass damping, a load at time zero | 5 | A displacement at the end | 2e-8 |
+| `sh_self_contact_fold` run as a dynamic series, smooth contact tier; contact starts on the way | 30 | A displacement at the end | 3e-8 |
+| The same | 30 | The soft contact area at the end | 2e-9 |
+
+Through the closure of the open mitral input (smooth contact tier; 248 steps; a Quadro RTX 8000 with the `cudss` solve). The output is the soft contact area at the end of the run with a traction scale of a tenth of the pressure, 66.26:
+
+| Measured | Result |
+| --- | --- |
+| The forward run, as the input asks (`dtol` 1e-3) | 126 s when this was first measured; 74 s since the contact changes of [linear_solve.md](linear_solve.md), section 6 |
+| The reverse sweep over its 248 steps, for all 161 parameters at once (4 of the leaflet material, 100 chord rest lengths, 7 per chord set of 8 for the spring curves, the pressure) | 46 s; 34 s since |
+| The gradient from the states of that run against the gradient from the same steps converged to `dtol` 1e-9 | Within 2e-4 for every parameter set (relative, in the norm); 1.3e-3 for the pressure. FEBio's tolerance for this input is loose for an adjoint, and costs little here |
+| Central differences of whole runs replayed on the same steps at `dtol` 1e-9, relative step 1e-3: the leaflet parameter `c2` | Agrees to 6e-4 |
+| The same for one chord rest length | Agrees to 4e-3; to 7e-4 with a relative step of 1e-4 and to 2e-5 with 1e-5 |
+| The same for one point of a chord's force curve | Off by 2.8 percent; by 0.16 percent with a relative step of 1e-4. The chord law of this input has a corner at the slack length; see below |
+
+Three readings of this.
+
+- **The sweep costs a third to a half of the forward run** on this model, and the cost does not grow with the number of parameters. Central differences for the same 161 parameters would take 322 runs.
+- **The numbers mean something.** The largest sensitivities of the soft contact area are to the leaflet's `c2` (-175 per unit) and, among the chords, to rest lengths of the sets A1 (-6.4 area units per unit of length for the most sensitive chord), P1 (-3.6) and P2_1 (-2.3). Lengthening those chords loses coaptation area, as one would expect of a prolapse model. No clinical conclusion is drawn from one model.
+- **The chord law has a corner, and the check feels it.** The chords of this input are FEBio `nonlinear spring`s with a piecewise-linear force: zero up to an elongation of 4, then a straight line. The sweep uses the slope on the side each chord is on at each converged state (decision S3); a central difference with a finite step carries chords across the corner. `smooth tension-only linear spring` (decision C9 of [trusses_and_springs.md](trusses_and_springs.md)) exists for this reason. With a step ten times smaller the differences shrink by factors of 6 and 17, and for the rest length by another 30 with a step ten times smaller again (to 2e-5), as they should if the sweep is right and the difference quotient is what the corner disturbs.
+
+Limits of the template: the mass and the damping coefficients carry no gradient (a density or a truss area is differentiated through the stiffness only); materials with history are not covered; one step series; the transpose solve repeats the analysis of the matrix at every step, where the transpose solve mode of cuDSS on the factors of a Newton iteration would not ([linear_solve.md](linear_solve.md), decision L5).
 
 ## 6. Decision points
 
