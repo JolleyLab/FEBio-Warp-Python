@@ -17,7 +17,7 @@ flowchart TB
     layer --> elem["Element kernel (fixture)<br/><i>elements/brick8.py</i>"]
     block --> contact["Contact potential<br/><i>contact/</i>"]
     elem --> run["Static step (fixture)<br/><i>analysis/static.py</i>"]
-    contact -.->|not in the run path yet| run
+    contact -->|a term of the run since November 28| run
     run --> out([".xplt, VTKHDF"])
     refs["FEBio references<br/><i>references/</i>"] -.->|same input files| reader
 ```
@@ -45,22 +45,22 @@ The element and the static step of this note are the test fixture of pull reques
 
 These belong to the next design, elements and assembly, and were not decided here.
 
-1. **Sign of the residual.** The contact term follows `contracts.py` (internal + contact - external). The fixture follows FEBio (`FESolidSolver2`: R = external - internal). One convention has to be chosen when loads, contact and domains share an interface.
-2. **Contact in a run.** Contact points are not yet built from the model's surfaces, and the contact term is not assembled with the domains.
+1. **Sign of the residual.** The contact term follows `contracts.py` (internal + contact - external). The fixture follows FEBio (`FESolidSolver2`: R = external - internal). One convention has to be chosen when loads, contact and domains share an interface. Closed on November 28: the contact term of a run uses FEBio's sign ([contact_in_run.md](contact_in_run.md)).
+2. **Contact in a run.** As merged, contact points were not built from the model's surfaces, and the contact term was not assembled with the domains. Closed on November 28 ([contact_in_run.md](contact_in_run.md)).
 3. **Per-element material axes.** The open device inputs give them as mesh data. The binding reads `mat_axis` given as two vectors on the material; element data is still carried as records.
 4. **Uncoupled materials.** Uncoupled HGO is in the material layer and agrees with FEBio at a material point. It needs a multi-field element to run; the binding accepts it and the coverage report says so.
-5. **Chordae.** The spring and truss laws are in the material layer. A draft of the truss and spring elements for static steps, bound to the `Discrete` section and to truss parts, is described in [trusses_and_springs.md](trusses_and_springs.md).
+5. **Chordae.** The spring and truss laws are in the material layer. Truss and spring elements, for static and dynamic steps, bound to the `Discrete` section and to truss parts, is described in [trusses_and_springs.md](trusses_and_springs.md).
 6. **A mixture's own `mat_axis`.** FEBio applies it on top of the children's. The binding reports it as not supported.
 7. **FEBio's defaults.** A parameter missing from the input is still refused (question 2 in [model.md](model.md)).
 8. **Two readings of the material-point inputs.** The material-point test of pull request 4 parses its inputs itself. The binding tests repeat its coupled cases through the reader. The two can become one when pull request 4 is rebased on the reader.
 
 ## How it was checked
 
-First on CPU, Warp 1.19.0, on Python 3.11 and 3.13: 118 tests, 116 pass and 2 skip (both need a GPU). On November 27 the same 118 were run on a GPU (a workstation with two Quadro RTX 8000 (Warp 1.19.0, driver 580.82.07), Python 3.12) and all pass. Without VTK installed, as in the test workflow, the two VTK adapter tests skip as well.
+First on CPU, Warp 1.19.0, on Python 3.11 and 3.13: 118 tests, 116 pass and 2 skip (both need a GPU). On November 27 the same 118 were run on a GPU (a workstation with two Quadro RTX 8000 (Warp 1.19.0, driver 580.82.07), Python 3.12) and all pass. Without VTK installed the two VTK adapter tests skip as well; VTK has since been added to the dev extra, so the test workflow runs them.
 
 - The comparisons of pull request 5 with FEBio (single hex8, single quad4 shell, 8-element block, 9-element shell patch, displacement and stress to 1e-10) pass with materials taken from the material layer through the binding.
 - The nine coupled material-point cases of pull request 4 agree with their stored FEBio references to 1e-10, in stress and tangent, when the input is read with `read_feb`, bound with `bind_material`, and evaluated through the one-pass function an element calls. They include isotropic elastic, which has no one-pass function of its own, and HGO with material axes away from the global frame.
-- A modulus on a load curve: for the stored FEBio run of `bk_modulus_load_curve.feb`, the bound material evaluated at FEBio's logged deformation and time gives FEBio's logged stress to 2e-10 at every step, across the change in modulus. The run itself needs a pressure load, which is not implemented, so this is a material-point check and not a solve.
+- A modulus on a load curve: for the stored FEBio run of `bk_modulus_load_curve.feb`, the bound material evaluated at FEBio's logged deformation and time gives FEBio's logged stress to 2e-10 at every step, across the change in modulus. When this was written the run itself needed a pressure load, which was not implemented then, so this is a material-point check and not a solve.
 - A two-component solid mixture built from a record equals the sum of its components to 1e-14.
 
 Not checked: any FEBio run made in this session (the references are the stored ones); a solve with a time-dependent parameter or with a mixture.

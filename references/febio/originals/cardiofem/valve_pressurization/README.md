@@ -14,5 +14,6 @@ stress of the leaflet elements to half a percent in the median
 (`docs/design/contact_in_run.md`). The FEBio
 run stored in `febio_results/` (FEBio 4.9.0) itself ends with an error
 termination at time 0.0135 of 0.02, so a comparison with it is possible up to
-that time only. Whether a current FEBio build completes this input is an open
-question for the FEBio team.
+that time only. FEBio 4.13.0 (`e4df3f8`) ends the same way at the same time
+(`docs/design/contact_in_run.md`); whether settings exist with which FEBio
+completes this input is a question for the FEBio team.

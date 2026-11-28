@@ -6,18 +6,18 @@ Template for discussion, November 28, 2026 (v0.4). Nothing here is settled.
 
 **What changed from v0.2.** That version was design only. A first set of measurements on a GPU is now in section 6 ("First measurements"), with two direct solves added behind the existing call: a sparse LU on the host (`sparse`) and cuDSS on the device (`cudss`, optional). The rest of the note is as it was and has not yet been revised against these numbers. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**Scope.** What the linear solve must become for shell models of application size, how the quasi-Newton and line search settings of the inputs attach, and what the first GPU measurements should answer. This is the area where a diagram is least sufficient: the choices depend on measurements that have not been made.
+**Scope.** What the linear solve must become for shell models of application size, how the quasi-Newton and line search settings of the inputs attach, and what the first GPU measurements should answer. This is the area where a diagram is least sufficient: the choices depend on measurements, of which section 6 has the first.
 
 ## 1. Summary
 
-- **This is the main technical risk on the path to the valve application.** The run path measured 470 to 990 conjugate gradient iterations per solve on a static shell patch of 1,863 quad4 elements.
+- **This was the main technical risk on the path to the valve application.** The run path measured 470 to 990 conjugate gradient iterations per solve on a static shell patch of 1,863 quad4 elements. A direct solve has since carried the open mitral input through closure (section 6); iterative solves at that size are still unanswered.
 - **Warp 1.19.0 has more than has been tried.** A factorized sparse approximate inverse preconditioner (`FSAI`) and three block-Jacobi variants are in `warp.optim.linear`. The solve wrapper of the run path passes `diag` only, which on a block matrix is scalar Jacobi (the diagonal entries of each block). The run path note calls it block-diagonal; the 3x3 block variants have not been tried.
 - **The two applications are different problems.** The mitral input asks for a symmetric solve; the TPVR input asks for a non-symmetric one.
 - **Dynamics should help, by an amount not yet known.** The mass term on the diagonal grows as 1/dt^2.
 - **The adjoint may need a non-symmetric solve even when Newton's matrix is symmetric.** On a surface with free edges, such as a leaflet, the exact pressure tangent differs from FEBio's symmetrized form, so it is not expected to be symmetric there, and the adjoint must use it. To confirm by measurement.
 - **Slack truss chordae can make the tangent indefinite**, which a preconditioner for positive definite matrices may not accept.
 - **Proposal: one solver interface with a setup, a refit and a solve, and a ladder of methods behind it**, chosen by measurement.
-- **A direct solver on the device is available outside Warp: cuDSS.** It was suggested in review. As we read its documentation, its transpose solve reuses the factors, which appears to be what the adjoint needs. Not tried (section 4).
+- **A direct solver on the device is available outside Warp: cuDSS.** It was suggested in review. As we read its documentation, its transpose solve reuses the factors, which appears to be what the adjoint needs. Tried since: section 6 has the measurements, and section 4 is the reading of the documentation that preceded them.
 - **A possible order of work, open to correction.** Keep the host direct solve for comparisons with FEBio. Measure Warp's `FSAI` and block Jacobi on suite problem `sh11`. Try cuDSS on the same case on a GPU, with the transpose solve. Then choose, with the Warp team's advice (section 8).
 
 ## 2. Choosing a method
@@ -25,13 +25,13 @@ Template for discussion, November 28, 2026 (v0.4). Nothing here is settled.
 ```mermaid
 flowchart TB
     K["Tangent, 3x3 blocks<br/>structural + contact"] --> ref{"Reference tier or<br/>small problem ?"}
-    ref -- yes --> host["Sparse direct solve on the host<br/><i>what the comparisons use today</i>"]
+    ref -- yes --> host["Sparse direct solve on the host<br/><i>built; what the comparisons use</i>"]
     ref -- no --> sym{"Symmetric ?"}
 
     sym -- "yes (mitral)" --> cg["CG or CR"]
     cg --> pre1{"Preconditioner"}
     pre1 --> d1["diag<br/><i>measured: 470 to 990 iterations</i>"]
-    pre1 --> f1["FSAI, pattern reused,<br/>values refit each iteration"]:::todo
+    pre1 --> f1["FSAI, pattern reused,<br/>values refit each iteration<br/><i>run once, not studied</i>"]:::todo
     pre1 --> b1["block Jacobi"]:::todo
 
     sym -- "no (TPVR)" --> gm["GMRES or BiCGSTAB"]
@@ -41,7 +41,7 @@ flowchart TB
     b1 --> enough
     pre2 --> enough
     enough -- yes --> done["Use it"]
-    enough -- no --> direct["Factorization on the device<br/>cuDSS, as suggested in review; Newton's Kamino routines<br/><i>section 4; point 6 of the run path note</i>"]:::todo
+    enough -- no --> direct["Factorization on the device<br/>cuDSS, optional<br/><i>built; what the valve closure uses (section 6)</i><br/>Newton's Kamino routines not tried"]
 
     classDef todo stroke-dasharray: 5 5
 ```
@@ -81,7 +81,7 @@ Its documented preconditions are a symmetric positive definite matrix with both 
 
 ### A direct solver on the device: cuDSS
 
-Raised in review, and not tried here. cuDSS is NVIDIA's sparse direct solver for the GPU. It is a separate library from Warp, and Warp 1.19.0 does not call it; Python bindings are in `nvmath-python`. What follows is our reading of its documentation, not a result, and the people who suggested it know it far better than we do. Corrections are welcome.
+Raised in review. When this section was written it had not been tried here; it has been since (section 6). cuDSS is NVIDIA's sparse direct solver for the GPU. It is a separate library from Warp, and Warp 1.19.0 does not call it; Python bindings are in `nvmath-python`. What follows is our reading of its documentation, not a result, and the people who suggested it know it far better than we do. Corrections are welcome.
 
 | Point | What the documentation says | What it means here |
 | --- | --- | --- |
@@ -120,9 +120,9 @@ Until then, results agree with FEBio's but step sequences under the automatic ti
 | Full Newton against FEBio's BFGS on a two-material case | Same solution to 2e-9, different iteration counts | Run path note |
 | What Warp 1.19.0 offers beyond what was used | `FSAI`, three block-Jacobi variants (section 4) | The installed package |
 | Newton's Kamino factorizations | Located, not tried | Run path note |
-| cuDSS, with its transpose solve | Read from the documentation, not tried | Section 4 |
-| Any preconditioner other than `diag`; any dynamic solve | Not explored | |
-| A GPU run | The reference cases run on a GPU with the same results (run path, section 8); CG was 5 to 8 times faster there on these very small models. The measurements of section 6 are not done | |
+| cuDSS, with its transpose solve | Tried, rows below; the transpose solve through a wrapper of our own | Section 4, [cudss_needs.md](cudss_needs.md) |
+| Any preconditioner other than `diag`; any dynamic solve | `FSAI` run once on a plate and dynamic solves measured, rows below; no study of preconditioners | |
+| A GPU run | The reference cases run on a GPU with the same results (run path, section 8); CG was 5 to 8 times faster there on these very small models. Of the measurements planned in section 8, those on cuDSS and on the mitral closure are done (below) | |
 
 ### First measurements
 
@@ -142,7 +142,7 @@ November 27, 2026, on a Quadro RTX 8000 (`cuda:0`), Warp 1.19.0, double precisio
 - The transpose solve from the same factors exists in cuDSS 1.0.0 and is not exposed by nvmath-python 1.0.1; through a small wrapper it took 6 ms at 108,000 unknowns. Not in the template. The Warp team pointed us to this solve mode ([`cudssSolveMode_t`](https://docs.nvidia.com/cuda/cudss/latest/types.html#c.cudssSolveMode_t)) as the one commonly used for automatic differentiation, and passed on from the cuDSS developers that finer-grained support for it could be considered for their API if this work needs it. So the adjoint solve of decision L5 has a route on released software, and what we would ask for, if anything, should come out of the measurements.
 - Warp 1.19, its 1.20 release branch and its main branch have no sparse direct solver or algebraic multigrid, as far as we could tell.
 
-`direct` uses the dense solve up to 3,000 unknowns and the sparse LU beyond, where SciPy is installed. A solve that fails numerically is a failed step, which the time stepper cuts; a method that is not installed is reported as such and not retried.
+`direct` uses the sparse LU at every size where SciPy is installed, and the dense solve only without it. A solve that fails numerically is a failed step, which the time stepper cuts; a method that is not installed is reported as such and not retried.
 
 The line search is now built, as FEBio's. Before it, suite `sh58` (shells, dynamic, full Newton in FEBio) followed FEBio's step sizes and iteration counts for 14 steps and left its path where FEBio's line search first shortens a step, ending 2 percent away; with it, `sh58` takes FEBio's 105 steps and 435 iterations and ends within 3e-7 ([dynamics.md](dynamics.md), section 6). On a GPU the count is 432: over 105 steps the threshold decisions of the line search are sensitive to the order in which sums are rounded. With it, and with FEBio's default for neighbor exclusion in contact, the open mitral input runs to the end in a first experiment ([contact_in_run.md](contact_in_run.md)). BFGS (decision L6) remains: without it the iteration counts of inputs that ask for it differ from FEBio's, and with them the automatic step sizes.
 
@@ -223,7 +223,7 @@ Recommended as the first code after these notes. Each is small. Cases from the F
 | 1 | Does `FSAI` or block Jacobi change the iteration count on thin shells ? | Suite `sh11` (2,048 quad4 shells, isotropic elastic, static, nodal force) | Iterations and time per solve, CPU, against `diag` and the host direct solve |
 | 2 | How much does dynamics help ? | The same as a dynamic step at dt 1e-4 with the leaflet density | The same |
 | 3 | Does it hold on the GPU ? | The same two cases on a GPU | Time per Newton iteration, split into update, assembly, solve |
-| 4 | What does contact do to it ? | `sh_self_contact_fold` once contact is a term | Iterations with and without contact blocks in the preconditioner |
+| 4 | What does contact do to it ? | `sh_self_contact_fold`, now that contact is a term; not yet measured with an iterative solve | Iterations with and without contact blocks in the preconditioner |
 | 5 | What do slack trusses do to it ? | A quad4 patch with a branched truss network ([trusses_and_springs.md](trusses_and_springs.md)) | Whether CG with `FSAI` still converges; the smallest eigenvalue on a small case |
 | 6 | What does the adjoint solve cost ? | The pressure gradient case of the run path at patch size | Iterations of the transpose solve against the forward solve |
 | 7 | How does a factorization on the device compare ? | `sh11` and the pressure gradient case with cuDSS on a GPU | Time for analysis, factorization and solve against the best iterative result; the transpose solve reusing the factors |

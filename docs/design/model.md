@@ -4,7 +4,7 @@ Draft v0.3 for discussion, November 25, 2026. For Steve Maas, Jeff Weiss, the Wa
 
 **Status, November 27, 2026.** The code was merged to `main` (pull request 5) and has been run on CPU and on a GPU. The text below is the draft as reviewed, updated where the merge changed a fact.
 
-Scope: the model object and the files that go in and out of it. Elements, assembly, solvers, time stepping, contact and materials are separate designs that are still to be made. A minimal version of some of them exists in the draft only so the model could be exercised end to end, as Steve suggested; section 7 says what that was.
+Scope: the model object and the files that go in and out of it. Elements, assembly, solvers, time stepping, contact and materials are separate designs, each with its own note since. A minimal version of some of them exists in the draft only so the model could be exercised end to end, as Steve suggested; section 7 says what that was.
 
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (sections 8 and 9). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
@@ -28,7 +28,7 @@ flowchart TB
     model["<b>Model</b><br/>host, NumPy, FEBio names and IDs"]
     model --> writer["write_feb"] --> feb2([".feb that FEBio or FEBio-Warp runs"])
     model --> cov["Coverage report<br/>runnable, or the list of what is missing"]
-    cov --> compiled["CompiledModel and State<br/>device, Warp<br/><i>future designs attach here</i>"]
+    cov --> compiled["CompiledModel and State<br/>device, Warp<br/><i>the system of the run path attaches here</i>"]
     compiled --> results["<b>Results</b><br/>host, keyed by FEBio plot-variable names"]
     results --> xplt([".xplt for FEBio Studio"])
     results --> hdf(["VTKHDF for Slicer and ParaView"])
@@ -138,7 +138,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 - **FEBio's defaults** (question 2).
 - **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
 - **Comments.** XML comments in an input are not kept when it is written back.
-- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable; only these two are produced.
+- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable; displacement, stress and reaction force are written, and the run keeps a few more in its results ([output.md](output.md)).
 
 ### Newton and OpenUSD
 
@@ -224,9 +224,9 @@ First on CPU; on November 27 the tests were also run on a GPU (a workstation wit
 | Six suite inputs (`sh52`, `mi06`, `mi24`, `oi06`, `mi25`, `oi10`) | Plot file, single precision | Equal in single precision for three; 1e-5 for three at FEBio's default tolerances, and equal once FEBio's tolerances are tightened |
 
 - The same results were obtained with materials taken from the material layer (pull request 2) and with Warp's own linear solvers (`warp.optim.linear`).
-- The coverage report refuses the other 532 suite inputs and all open application inputs and lists why. For the open mitral input: `isotropic Lee-Sacks`, `contact potential`, nonlinear springs, `pressure`, `mass damping`, dynamic analysis.
+- When this was written the coverage report refused the other 532 suite inputs and all open application inputs and listed why. It accepts 23 suite inputs and the open mitral closure input since November 28; for the open clip input it lists rigid bodies, joints and sticky contact ([valve_workflow.md](valve_workflow.md)).
 
-**Automated tests.** The tests of `tests/test_io_model.py` cover the above. On `main`, with the material layer present, all run except two that need VTK. They do not need FEBio, since its outputs are stored under `references/`.
+**Automated tests.** The tests of `tests/test_io_model.py` cover the above. On `main`, with the material layer present, all run; the two that need VTK run where the dev extra is installed. They do not need FEBio, since its outputs are stored under `references/`.
 
 **Not checked**
 

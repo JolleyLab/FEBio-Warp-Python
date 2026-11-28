@@ -17,9 +17,9 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 | Order | Element | Path | State | Note |
 | --- | --- | --- | --- | --- |
 | 0 | quad4 shell (`elastic-shell`) | Valve | Template in the run path, matches FEBio on single elements and small patches | Section 4 |
-| 1 | Two-node truss (`linear-truss`), with FEBio's `linear truss` or a tension-only law | Valve | Draft domain for static steps, matches FEBio on small inputs and on suite `bt01`; mass and dynamics not yet | [trusses_and_springs.md](trusses_and_springs.md) |
+| 1 | Two-node truss (`linear-truss`), with FEBio's `linear truss` or a tension-only law | Valve | Draft domain, matches FEBio on small inputs and on suite `bt01` (static) and `dy16` (dynamic, with its mass) | [trusses_and_springs.md](trusses_and_springs.md) |
 | 2 | Two-node spring (`discrete`) | Valve (open mitral input) | Draft domain with FEBio's three spring laws, matches FEBio on small inputs and on suite `di01`, `di02` | [trusses_and_springs.md](trusses_and_springs.md) |
-| 3 | tet4, hex8 solids | Device | Template in the run path through `warp.fem` | Run path note |
+| 3 | tet4, hex8 solids | Device | Template in the run path: hex8 on a dedicated kernel by default, tet4 (and hex8 on request) through `warp.fem` | Run path note |
 | 4 | Three-field solid on hex8 | Device (vessel) | Uncoupled HGO exists at a material point; no element | Section 5 |
 | 5 | penta6 solid and three-field penta6 | Device (vessel) | None | Section 5 |
 | 6 | tri3 shell | Device (crimping tubes) | None | Section 5 |
@@ -32,7 +32,7 @@ flowchart TB
     block["Element block and its domain record"] --> kind{"Line, shell<br/>or solid ?"}
 
     kind -- line --> lk{"Section"}
-    lk -- "Mesh, truss material" --> tr["Truss domain<br/><i>draft, static</i>"]
+    lk -- "Mesh, truss material" --> tr["Truss domain<br/><i>draft, static and dynamic</i>"]
     lk -- "Discrete" --> sp["Spring domain<br/><i>draft</i>"]
 
     kind -- shell --> sshape{"Shape"}
@@ -42,7 +42,7 @@ flowchart TB
     kind -- solid --> unc{"Uncoupled material<br/>on hex8 or penta6 ?"}
     unc -- yes --> tf["Three-field solid<br/>brick or wedge kernel with<br/>element-averaged dilatation"]:::todo
     unc -- no --> shape{"Shape"}
-    shape -- hex8 --> h8["warp.fem or brick kernel<br/><i>both exist</i>"]
+    shape -- hex8 --> h8["brick kernel (the default) or warp.fem<br/><i>both exist</i>"]
     shape -- tet4 --> t4["warp.fem<br/><i>exists</i>"]
     shape -- penta6 --> p6["Wedge kernel, 6 points"]:::todo
 
@@ -62,8 +62,8 @@ The open mitral input declares `ShellDomain ... type="elastic-shell"` on quad4 e
 | Pressure on the front and back face | Template, with an exact tangent on request |
 | Nodal normals, thickness from element data | Read by the template |
 | Mass and inertia | Consistent mass for hex8, quad4 shell and truss, as one number per stiffness block ([dynamics.md](dynamics.md)). Not for tet4, which runs through warp.fem |
-| Trusses and springs sharing leaflet nodes | Draft, static: a quad4 patch held by truss chords matches FEBio to 4e-12 ([trusses_and_springs.md](trusses_and_springs.md)) |
-| The linear solve at application size | Open; in [linear_solve.md](linear_solve.md) |
+| Trusses and springs sharing leaflet nodes | Draft, static and dynamic: a quad4 patch held by truss chords matches FEBio to 4e-12 ([trusses_and_springs.md](trusses_and_springs.md)) |
+| The linear solve at application size | Direct solves carry the open mitral input; iterative solves open. In [linear_solve.md](linear_solve.md) |
 
 FEBio also has two other quad shell domains, `elastic-shell-eas` and `elastic-shell-ans`, selected by the element types `q4eas` and `q4ans` or the control setting `shell_formulation`. The open mitral input does not use them. They are decision E1.
 

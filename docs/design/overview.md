@@ -1,6 +1,6 @@
 # FEBio-Warp design overview
 
-Initial draft, November 26, 2026. This page is the entry point to the design. It shows how the pieces fit, says what state each is in, and links to the note that holds the detail. It is a summary of first drafts, not a specification. Sections 1 to 4 describe pieces that have a design note and code, merged to `main` on November 27, 2026; their open questions are the decision points of each note. Each note opens with its own diagrams. Section 5 holds first templates for the areas after that; nothing in it is settled.
+Initial draft, November 26, 2026. This page is the entry point to the design. It shows how the pieces fit, says what state each is in, and links to the note that holds the detail. It is a summary of first drafts, not a specification. Sections 1 to 4 describe pieces that have a design note and code, merged to `main` on November 27, 2026; their open questions are the decision points of each note. Each note opens with its own diagrams. Section 5 holds first templates for the areas after that; nothing in it is settled. Sections 4 to 6 were brought up to date on November 28, 2026, after the open mitral input first ran through closure.
 
 **The rule the design follows.** Follow FEBio where it matters to a user or a reviewer: the same input files, the same names, the same formulations, the same outputs, and FEBio results as the reference. Build the internals for Warp: flat arrays on the device, one kernel per batch, a matrix pattern that is analysed once, state kept apart from the model, and gradients as a design requirement.
 
@@ -16,21 +16,21 @@ flowchart TB
 
     subgraph device["On the device"]
         fields["Unknowns<br/>(node, variable), 3-vectors"]
-        domains["Domains<br/>solid, shell<br/><i>springs, beams later</i>"]
+        domains["Domains<br/>solid, shell, truss, spring<br/><i>beams later</i>"]
         mats["<b>Materials</b><br/>one kernel per material tree"]
-        loads["Loads<br/>pressure"]
+        loads["Loads<br/>pressure, nodal loads,<br/>mass damping"]
         contact["<b>Contact</b><br/>points, pair search, potential"]
-        matrix["One block matrix<br/>pattern analysed once"]
+        matrix["Block matrix, structural pattern analysed once<br/>contact tangent in a matrix of its own"]
     end
 
     build --> fields & domains & loads & contact
     mats --> domains
     domains & loads & contact --> matrix
 
-    matrix --> run["<b>Run path</b><br/>steps, time stepper, Newton, linear solve"]
+    matrix --> run["<b>Run path</b><br/>static or dynamic steps, time stepper,<br/>Newton with line search, linear solve"]
     run --> state["State<br/>one per converged time"]
     state --> results(["Results<br/>.xplt for FEBio Studio, VTKHDF for Slicer and ParaView"])
-    state -.-> grad["Gradients<br/>adjoint through equilibrium, wp.Tape"]
+    state -.-> grad["Gradients<br/>adjoint through equilibrium<br/>and over dynamic steps, wp.Tape"]
     febio["FEBio run of the same input<br/><i>verification</i>"] -.->|compared with| results
 ```
 
@@ -56,15 +56,16 @@ flowchart TB
     status -- yes --> cut["Reject, cut the step back"] --> step
     status -- no --> assemble["Residual and tangent<br/>every term writes its slice of one buffer"]
     assemble --> mask["Mask constrained components"]
-    mask --> solve["Linear solve on the device"]
-    solve --> conv{"Converged ?<br/>dtol, etol, rtol"}
+    mask --> solve["Linear solve<br/>on the device, or sparse LU on the host"]
+    solve --> ls["Line search<br/>FEBio's rule"]
+    ls --> conv{"Converged ?<br/>dtol, etol, rtol"}
     conv -- no, within max_refs --> update
     conv -- no, limit reached --> cut
     conv -- yes --> commit["Commit history, store the State"]
     commit --> more{"End time ?"}
     more -- no --> step
     more -- yes --> out(["Results"])
-    commit -.-> adj["Adjoint at the converged State<br/>transpose of the same tangent"]
+    commit -.-> adj["Adjoint at each converged State<br/>transpose of the same tangent;<br/>a reverse sweep over the steps"]
 ```
 
 ## 4. Where it follows FEBio and where it differs
@@ -75,27 +76,27 @@ flowchart TB
 | Unknowns | Variable names; free, fixed and prescribed states | Numbered by (node, variable) with 3x3 blocks; constrained components masked, not removed, so the matrix pattern never changes |
 | Domains and loads | What each computes, integration rules, node order, sign of the residual (external minus internal) | One contract for domains, loads and contact; flat point data; one kernel set per material tree |
 | Materials | Parameters, ranges, axes, mixtures, formulas checked against FEBio source and runs | Composition happens before compilation; failure is a status code per point, since a kernel cannot throw |
-| Contact potential | The law, its parameters, the default integration points, the exclusion of neighboring elements | Gates applied per point pair; an optional radius offset per point; in a run, the contact tangent in a matrix of its own. Listed in the contact notes and in [deviations.md](deviations.md) |
+| Contact potential | The law, its parameters, the default integration points, the exclusion of neighboring elements | In a run the default is a smooth form of the law (no normal test, exclusion by reference distance, reference weights), with FEBio's form one argument away. In FEBio's form, gates applied per point pair. An optional radius offset per point; the contact tangent in a matrix of its own. Listed in the contact notes and in [deviations.md](deviations.md) |
 | Nonlinear solve | Prescribed displacements, convergence norms, `max_refs`, the time stepper and its retries; in a dynamic step, FEBio's time integration and initial accelerations | Full Newton with FEBio's line search; no BFGS yet. The mass damping stiffness is the derivative of its force by default, with FEBio's form as a setting |
 | State | What a converged step holds | A step maps one State to the next and does not modify the model, so a run can be differentiated |
-| Gradients | None in FEBio | Adjoint through equilibrium using the transpose of the tangent, and `wp.Tape` for the residual. An exact tangent is available where FEBio's is approximate (symmetrized pressure stiffness) |
+| Gradients | None in FEBio | Adjoint through equilibrium using the transpose of the tangent, a reverse sweep over the steps of a dynamic run, and `wp.Tape` for the residual. An exact tangent is available where FEBio's is approximate (symmetrized pressure stiffness) |
 
 ## 5. First templates: nothing here is settled
 
-These areas have a first shape in the run path template, or only a placeholder. Each has a short design note with a flow diagram, a proposed approach, what has been explored and the decision points for the team. Since November 28 several have first template code on branches (trusses and springs, nodal loads, one dynamic step with mass damping, two direct linear solves, the contact potential in a run); the table below is updated for those, and [deviations.md](deviations.md) lists where that code differs from FEBio. [remaining_areas.md](remaining_areas.md) orders them along the path to the first application runs.
+These areas have a first shape in the run path template, or only a placeholder. Each has a short design note with a flow diagram, a proposed approach, what has been explored and the decision points for the team. Since November 28 most have first template code on `main` (trusses and springs, nodal loads, dynamic steps with mass damping, FEBio's line search, two direct linear solves, the contact potential in a run, gradients over the steps of a run); the table below is updated for those, and [deviations.md](deviations.md) lists where that code differs from FEBio. [remaining_areas.md](remaining_areas.md) orders them along the path to the first application runs.
 
 | Area | First template | Not yet | Design note |
 | --- | --- | --- | --- |
-| Elements | hex8 and tet4 solids on `warp.fem`; hex8 and quad4 shell on a dedicated kernel; two-node trusses and springs for chordae; consistent mass for hex8, quad4 shell and truss | tet4 mass; the three-field element, penta6 and tri3 shell (device path) | [trusses_and_springs.md](trusses_and_springs.md), [elements.md](elements.md) |
+| Elements | hex8 and quad4 shell on a dedicated kernel (the default for hex8); hex8 on request and tet4 on `warp.fem`; two-node trusses and springs for chordae; consistent mass for hex8, quad4 shell and truss | tet4 mass; the three-field element, penta6 and tri3 shell (device path) | [trusses_and_springs.md](trusses_and_springs.md), [elements.md](elements.md) |
 | Loads | Follower pressure on quad4 facets; nodal loads; `mass damping` on a whole part | The constant body force; mass damping on part of a part; pressure on tri3 facets | [dynamics.md](dynamics.md) for `mass damping` |
 | Constraints | Fixed and prescribed displacements by masking | `normal displacement`, linear constraints, rigid bodies and joints | [constraints.md](constraints.md) |
 | Linear solve | Warp's CG, BiCGSTAB and GMRES with a Jacobi preconditioner; a sparse LU on the host; optionally cuDSS on the device, which took a shell patch from 20 s to 2 s | A stronger preconditioner for large solids; the transpose solve from cuDSS factors for the adjoint; quasi-Newton (BFGS) | [linear_solve.md](linear_solve.md) |
 | Steps | One static step, or one dynamic step series with alpha_f = 1, with FEBio's time stepper | alpha_f below 1, several steps, activation by step | [dynamics.md](dynamics.md) |
-| Contact in the run | The contact potential as a term, with points from the model's surfaces, pairs found at every iterate and its tangent in a matrix of its own; small cases and suite `co62` agree with FEBio, and the open mitral input closes end to end with FEBio's line search | A smooth tier for gradients; contact in the adjoint; FEBio's element-pair `w_tol` | [contact_in_run.md](contact_in_run.md) |
-| Sensitivity | Parameter gradients through one equilibrium solve or one dynamic step; the solve as one step on a tape; chord tension and chord force on a node set as objectives | History, several dynamic steps, contact pairing, shape gradients | [sensitivity.md](sensitivity.md) |
-| Output | Displacement, stress, reaction force | The registry of FEBio plot variables | [output.md](output.md) |
+| Contact in the run | The contact potential as a term, with points from the model's surfaces, pairs found at every iterate and its tangent in a matrix of its own; small cases and suite `co62` agree with FEBio, and the open mitral input closes end to end with FEBio's line search | FEBio's element-pair `w_tol`; activation by step; gradients with respect to the contact parameters; a measure with a gradient before contact starts. Built since: a smooth tier (the default), contact in the adjoint, smooth measures of coaptation, a count of facet crossings | [contact_in_run.md](contact_in_run.md) |
+| Sensitivity | Parameter gradients through one equilibrium solve, and through the steps of a dynamic run by a reverse sweep, also with self-contact (pairs held as found); the solve as one step on a tape; chord tension, chord force on a node set and smooth contact measures as objectives | Material history, several analysis steps, contact parameters, mass and damping, shape gradients | [sensitivity.md](sensitivity.md) |
+| Output | Displacement, stress and reaction force in the plot file; kept in the results per state but not written as plot variables: velocity, spring force, truss stretch and force, contact area, pairs, energy, intersecting facet pairs | The registry of FEBio plot variables; log file output | [output.md](output.md) |
 | Newton (the physics library) | The step is functional and state is separate, as Newton's solvers expect | A wrapper with Newton's `step` signature; nodal forces in, positions out | [run_path.md](run_path.md), section 6 |
-| Performance | Double precision, checked for correctness on CPU and on a GPU; first whole-run timings on a GPU with four linear solves | Timing at application size; single precision where it is adequate | [linear_solve.md](linear_solve.md), section 6 |
+| Performance | Double precision, checked for correctness on CPU and on a GPU; whole-run timings on a GPU, including the closure of the open mitral input (about 70 s with cuDSS in the smooth contact form) | Assembly and solve timed apart at larger sizes; single precision where it is adequate | [linear_solve.md](linear_solve.md), section 6 |
 
 Design shells, kept in view so that nothing built now closes them off: beam elements for device frames, a superelastic nitinol law for those beams, rigid bodies and joints, sliding and sticky contact.
 
@@ -109,7 +110,7 @@ Design shells, kept in view so that nothing built now closes them off: beam elem
 
 The shared core both applications need: dynamic analysis, mass damping and the contact potential. Pressure is a valve load; TPVR file 3599 has none ([remaining_areas.md](remaining_areas.md), section 1).
 
-Checks so far compare with FEBio on the same input, in double precision, on CPU and on a GPU: material points, single elements, small meshes, pressure, two materials in two domains, reaction forces, and the automatic time stepper. Figures are in the notes linked above. No application input runs end to end yet.
+Checks so far compare with FEBio on the same input, in double precision, on CPU and on a GPU: material points, single elements, small meshes, pressure, two materials in two domains, reaction forces, and the automatic time stepper. Figures are in the notes linked above. One application input runs end to end, the closure of the open mitral input, and is compared with FEBio's stored results ([contact_in_run.md](contact_in_run.md)); what the other open valve input needs is in [valve_workflow.md](valve_workflow.md).
 
 ## 7. Reading order
 
@@ -118,4 +119,4 @@ Checks so far compare with FEBio on the same input, in double precision, on CPU 
 3. [model.md](model.md), then [materials.md](materials.md) and [contact.md](contact.md).
 4. [run_path.md](run_path.md): the path through all of them on small cases.
 5. [verification.md](verification.md): how results are compared with FEBio.
-6. [remaining_areas.md](remaining_areas.md): what is left before the application inputs run, with one short note per area.
+6. [remaining_areas.md](remaining_areas.md): the path to the application inputs as planned on November 26, with one short note per area; and [valve_workflow.md](valve_workflow.md): what the open valve inputs need today.

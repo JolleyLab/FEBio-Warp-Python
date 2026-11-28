@@ -11,8 +11,12 @@ should be able to run as it grows. The suite itself is not copied into this repo
 
 ```bash
 git clone https://github.com/febiosoftware/TestSuite
-python validation/febio_suite/survey.py TestSuite --out validation/febio_suite/coverage.json
+python references/febio_suite/survey.py TestSuite --out references/febio_suite/coverage.json
 ```
+
+The survey classifies by material only, and `coverage.json` was last written on November 24, 2026, with three
+materials listed. Which suite inputs FEBio-Warp can run today is answered by its coverage report
+(`python -m warp_febio inspect <input>`) and by `tests/test_febio_suite.py`.
 
 When a material model is added to FEBio-Warp, add its FEBio type string to
 `SUPPORTED_MATERIALS` in `survey.py` and re-run. See
