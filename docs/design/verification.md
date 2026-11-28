@@ -1,8 +1,8 @@
 # Verification against FEBio: design note
 
-**Draft for discussion, v2.2, November 24, 2026.** Revised after review by Steve Maas on pull request #4. **Tabled until FEBio-Warp can read and run a FEBio input file.** **Status, November 27, 2026:** merged to `main` (pull request 4), with the reader (pull request 5) and the run path template (pull request 6), so FEBio-Warp now reads FEBio inputs and runs small ones; the harness of step 3 is the next piece to build. It was posted to agree the shape of the harness and to keep the inputs and references assembled so far in one place while input and output is worked on.
+**Draft for discussion, v2.2, November 24, 2026.** Revised after review by Steve Maas on pull request #4. It was tabled until FEBio-Warp could read and run a FEBio input file, which it now can. **Status, November 27, 2026:** merged to `main` (pull request 4), with the reader (pull request 5) and the run path template (pull request 6), so FEBio-Warp now reads FEBio inputs and runs small ones; the harness of step 3 was then the next piece to build (see the status of November 28 below for what exists of it). It was posted to agree the shape of the harness and to keep the inputs and references assembled so far in one place while input and output is worked on.
 
-**Status, November 28, 2026.** FEBio 4.13.0 at `e4df3f8` is now also built on the GPU workstation (`tools/build_febio.sh`, with `FEBIO_STATIC_STDLIBS=OFF` there), so references can be made, and iteration counts compared, on the machine that runs the GPU tests. New since the status above: a static shell patch on four chord springs against FEBio's plot file; the two stored dynamic cases, with FEBio's iteration counts reproduced; suite problems `bt01`, `di01`, `di02`, `dy16` and `dy07` against the suite's stored step count, iteration count and solution norm; two stored contact cases in a run. Where a comparison is to FEBio's convergence tolerance and not to round-off, the test and the note say which and why. A survey of the FEBio test suite at `986005f`: the coverage report accepts 23 of its 549 inputs. Eight reproduce the suite's stored step count, iteration count and solution norm exactly (`co62`, the contact potential problem, among them: 20 steps and 85 iterations); nine more, which FEBio ran with BFGS or where its line search acted, agree on the solution norm (`tests/test_febio_suite.py`). The rest are listed there with the reason: they need a line search, or their solution at the end is zero, so that the stored norm is only what FEBio's iteration leaves at its tolerance (`sh52`, `mi16`). Beside these, each section has small closed-form tests that need no FEBio result: the consistent mass, a free body under the time integration scheme, the decay under mass damping, the linear solve on small matrices.
+**Status, November 28, 2026.** FEBio 4.13.0 at `e4df3f8` is now also built on the GPU workstation (`tools/build_febio.sh`, with `FEBIO_STATIC_STDLIBS=OFF` there), so references can be made, and iteration counts compared, on the machine that runs the GPU tests. New since the status above: a static shell patch on four chord springs against FEBio's plot file; the two stored dynamic cases, with FEBio's iteration counts reproduced; suite problems `bt01`, `di01`, `di02`, `dy16` and `dy07` against the suite's stored step count, iteration count and solution norm; two stored contact cases in a run. Where a comparison is to FEBio's convergence tolerance and not to round-off, the test and the note say which and why. A survey of the FEBio test suite at `986005f`: the coverage report accepts 23 of its 549 inputs. In `tests/test_febio_suite.py`, six reproduce the suite's stored step count, iteration count and solution norm exactly (`co62`, the contact potential problem, among them: 20 steps and 85 iterations; two of the six only with FEBio's line search), and ten more, which FEBio ran with BFGS, agree on the solution norm (two of them run only with the line search). Five are compared in the element and dynamics tests (`bt01`, `di01`, `di02`, `dy07`, `dy16`). For the last two the solution at the end is zero, so that the stored norm is only what FEBio's iteration leaves at its tolerance (`sh52`, `mi16`). The closure of the open mitral input is compared with FEBio's stored results as an example ([contact_in_run.md](contact_in_run.md)). Beside these, each section has small closed-form tests that need no FEBio result: the consistent mass, a free body under the time integration scheme, the decay under mass damping, the linear solve on small matrices.
 
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
@@ -52,15 +52,15 @@ Comparisons become possible in this order, each needing more of FEBio-Warp than 
 | Comparison | Needs from FEBio-Warp | State |
 |---|---|---|
 | Material point: stress and tangent for a given deformation | A material model | Working (below) |
-| Element: nodal forces for a patch with every node prescribed | Reader, material, element | Waits on the reader |
-| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | Waits on the reader |
-| Application: the open valve and device models | Everything | Waits on the reader |
+| Element: nodal forces for a patch with every node prescribed | Reader, material, element | Single elements and small meshes compared through the run path |
+| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 23 suite problems against the suite's stored values (`tests/test_febio_suite.py` and the element and dynamics tests); fields against a plot file not yet |
+| Application: the open valve and device models | Everything | The closure of the open mitral input, as an example (`examples/valve/mitral_closure.py`); the clip and device inputs do not run |
 
 ## What can be compared today
 
 `tests/test_febio_agreement_material_point.py` takes the material and the deformation from a FEBio input file, evaluates the FEBio-Warp material model of that FEBio type, and compares Cauchy stress and spatial tangent with the stored FEBio reference for that same file. The inputs are single elements under FEBio's `prescribed deformation` boundary condition, so the deformation is uniform and FEBio's logged element values are point values.
 
-With the models in the materials draft (#2), all twelve material-point cases agree to 1e-10: Lee-Sacks under four deformations, HGO unconstrained under three and HGO uncoupled under three (one of each with material axes away from the global frame), isotropic elastic under one, and neo-Hookean under one. The measured differences are about 1e-12, the limit of FEBio's log output. The test reads the material axes from the input's `mat_axis` vectors, and for an uncoupled material it adds the volumetric terms as `FEUncoupledMaterial` does before comparing. The chord case is compared in the same file: the FEBio-Warp spring, evaluated at the elongations FEBio logged, reproduces FEBio's logged force through slack and tension. The test is skipped on `main`, which has no material models yet.
+With the models in the materials draft (#2), all twelve material-point cases agree to 1e-10: Lee-Sacks under four deformations, HGO unconstrained under three and HGO uncoupled under three (one of each with material axes away from the global frame), isotropic elastic under one, and neo-Hookean under one. The measured differences are about 1e-12, the limit of FEBio's log output. The test reads the material axes from the input's `mat_axis` vectors, and for an uncoupled material it adds the volumetric terms as `FEUncoupledMaterial` does before comparing. The chord case is compared in the same file: the FEBio-Warp spring, evaluated at the elongations FEBio logged, reproduces FEBio's logged force through slack and tension. The test is skipped only where the material layer is absent.
 
 ## Step 1: inputs assembled so far
 
@@ -146,8 +146,8 @@ One measured guide: the suite stores its values separately for Linux, macOS and 
 ## What is needed
 
 - The input reader, first (on `main`, pull request 5).
-- An official FEBio release with Pardiso that the harness can use to generate references.
-- For the two open application models to start with (`P2Prolapse_Mitral.feb` and `RVOT1_TPV25.feb`): the FEBio version they were run with, and one completed run of each to check a reference against.
+- An official FEBio release with Pardiso that the harness can use to generate references. Until then: FEBio 4.13.0 built from source at `e4df3f8`, without MKL for the stored small references and with MKL Pardiso for timings and the larger runs.
+- For the two open application models to start with (`P2Prolapse_Mitral.feb` and `RVOT1_TPV25.feb`): the FEBio version they were run with, and one completed run of each to check a reference against. For the mitral input the stored run is FEBio 4.9.0 and ends in an error at time 0.0135, as does 4.13.0 ([contact_in_run.md](contact_in_run.md), decision K9); a completed run is still wanted.
 
 ## Order of inputs
 
@@ -169,7 +169,7 @@ Pilot-phase examples are not used for testing. The [remaining areas note](remain
 | How far FEBio agrees with itself across platforms | Of 563 suite values, 446 identical on all three platforms |
 | The open application models on current FEBio source | Both valve files stop at `laugon` in the contact potential block |
 | What the suite inputs offer for comparison | One of the 374 solid-module inputs requests log data; the suite's stored results are counts and one value |
-| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; none yet through a suite runner |
+| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; 23 suite problems against the suite's stored step count, iteration count and solution norm (`tests/test_febio_suite.py`), not yet against fields of a plot file |
 
 ## Decision points
 
@@ -195,5 +195,5 @@ In the [work plan](work_plan.md) the comparison runner is item C of the spine. I
 ## Next steps
 
 1. Input and output: read a FEBio input file into FEBio-Warp (on `main`, pull request 5).
-2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run.
+2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run. Started: 23 suite inputs against the suite's stored values; fields against a plot file are next.
 3. Regenerate the stored references on an official FEBio release.

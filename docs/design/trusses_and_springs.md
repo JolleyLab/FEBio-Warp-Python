@@ -4,7 +4,7 @@
 
 Draft for discussion, November 27, 2026 (v0.3). For Steve Maas, Jeff Weiss, Ryan Black and the Warp team. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**What changed from v0.2.** That version was design only. This one comes with a first implementation of both elements for static steps, compared with FEBio, with gradients of chord tension through the solve, and with a first look at what FEBio FINESSE asks of these elements (section 9). The decision points keep their IDs (C1 to C5) and five are added (C6 to C10). C1 was decided on November 27: both a regular and a tension-only truss are offered. Dynamics (mass, inertia, mass damping on trusses) is still design only and waits for [dynamics.md](dynamics.md).
+**What changed from v0.2.** That version was design only. This one comes with a first implementation of both elements for static steps, compared with FEBio, with gradients of chord tension through the solve, and with a first look at what FEBio FINESSE asks of these elements (section 9). The decision points keep their IDs (C1 to C5) and five are added (C6 to C10). C1 was decided on November 27: both a regular and a tension-only truss are offered. Dynamics (mass, inertia, mass damping on trusses) was design only in that version; the truss mass and dynamic steps are built since (section 6, and the verification table).
 
 **Scope.** The two ways chordae are modeled in FEBio valve simulations, as two-node elements:
 
@@ -15,7 +15,7 @@ Draft for discussion, November 27, 2026 (v0.3). For Steve Maas, Jeff Weiss, Ryan
 
 ## 1. Summary
 
-- **Both elements run in the static run path and agree with FEBio.** Four small inputs agree with FEBio's log data to 4e-12 or better, and three FEBio test suite problems (`bt01`, `di01`, `di02`) reproduce the suite's stored step counts, iteration counts and solution norms (section 6).
+- **Both elements run in static and dynamic steps and agree with FEBio.** Four small inputs agree with FEBio's log data to 4e-12 or better, and three FEBio test suite problems (`bt01`, `di01`, `di02`) reproduce the suite's stored step counts, iteration counts and solution norms (section 6).
 - **One mechanics, two domains.** A truss and a spring are both a two-node element with an axial force N(l). FEBio's two stiffness expressions are the same block, (dN/dl - N/l) e (x) e + (N/l) I, and it is the exact derivative of the force. The two FEBio domains are kept apart as terms and share the force and stiffness kernels.
 - **Chord tension is a first-class quantity.** Each domain stores the axial force N per element and can evaluate it as a kernel output, so a tension can be an objective. FEBio writes the spring force but has no output for the axial force of a truss (decision C8).
 - **Gradients of chord tension through the solve work and are checked.** With respect to modulus, area and rest length per truss, to stiffness, slack length, curve points and rest length per spring, and to every other parameter of the system (leaflet material, load), against central differences, on blocks and on a quad4 shell patch held by truss chords.
@@ -40,7 +40,7 @@ flowchart TB
     end
 
     subgraph terms["Terms, elements/"]
-        td["TrussDomain<br/>one per part<br/>arrays: rest length, area,<br/>material rows"]
+        td["TrussDomain<br/>one per part<br/>arrays: rest length, area,<br/>material rows; consistent mass"]
         dd["DiscreteDomain<br/>one per spring law, all sets with that law<br/>arrays: rest length, set index,<br/>material row per set"]
         shared["Shared kernels, line2.py<br/>internal force: +N e, -N e<br/>stiffness: 4 blocks per element"]
     end
@@ -182,7 +182,7 @@ In double precision. The numbers below were produced on CPU. The tests also run 
 | Suite `di01`, `di02` | A linear spring on hex8 blocks | The same three | 10 and 30, as stored; norm to 3e-8 and 4e-9 |
 | Suite `di03` | Springs between two cantilever boards, nodal force | Without a line search it stops on a negative Jacobian, with or without the springs. With FEBio's line search, built since, it runs: FEBio's 50 steps, solution norm to 3e-9 (FEBio used BFGS, so iteration counts differ) | `tests/test_febio_suite.py` |
 | Suite `di04` | Nonlinear springs | Not run | Its curves use `smooth` interpolation, which the point function here does not have. The coverage report says so |
-| Suite `dy16`, `dy17` | Trusses, dynamic | Not run | Need dynamics |
+| Suite `dy16`, `dy17` | Trusses, dynamic | `dy16` passes; `dy17` not run | `dy17` needs the constant body force |
 
 **Element checks**
 
@@ -239,7 +239,7 @@ On the shell patch, the tension of the first chord with respect to the four chor
 - The chord-length example of section 9 gives the same fitted lengths and tensions on both devices to the seven digits printed, in 11 evaluations on each.
 - Not measured: trusses, a full assembly, a solve, single precision.
 
-Not explored: any dynamic step with trusses, the open mitral input in a run, trusses or springs attached to rigid bodies.
+Not explored: trusses or springs attached to rigid bodies. Explored since: dynamic steps with trusses (suite `dy16`), and the open mitral input in a run, with its chord springs ([contact_in_run.md](contact_in_run.md)).
 
 ## 7. Decision points
 
@@ -248,7 +248,7 @@ Not explored: any dynamic step with trusses, the open mitral input in a run, tru
 | C1 | Compression in chords. FEBio's `linear truss` has no tension-only form, so a slack chord carries compressive stress, and its geometric stiffness is then negative across the axis. Confirmed in a FEBio run (section 6) | (a) Follow FEBio exactly. (b) Add a tension-only option here. (c) Add it in FEBio first, then follow | **Decided November 27 (MJ): both are options.** `linear truss` as FEBio has it, and `tension-only linear truss` here. Still open for Jeff and Steve: whether a tension-only truss belongs in FEBio too, so that such an input can be compared, and whether the name and the rule at lambda = 1 are what they would choose | Jeff, Steve |
 | C2 | Nonlinear chord material (the paper names Ogden) | (a) FEBio's `elastic-truss` with a solid material. (b) A uniaxial law on the `linear-truss` structure. (c) Wait | Depends on the answer to question 7 of the materials note. The domain takes either: its law is a plug point, as the tension-only truss shows | Jeff, Steve |
 | C3 | Rest length as a parameter. FEBio takes L from the reference node positions | (a) Geometry only. (b) A per-element rest length array that defaults to the geometric length | (b), now implemented for trusses and springs. Forward results are unchanged; chord and neochord length become design variables without moving nodes. Outputs FEBio computes from node positions (`discrete element stretch`, `elongation`) are computed from the array, which is the same unless it is changed | Team; Warp team for the gradient path |
-| C4 | Which target comes first for chordae | (a) Springs. (b) Trusses | Both now exist for static steps. Trusses lead in what follows (dynamics, the valve patch) | MJ |
+| C4 | Which target comes first for chordae | (a) Springs. (b) Trusses | Both now exist, for static and dynamic steps. The open mitral input, with springs, was the first to close | MJ |
 | C5 | An open valve input with truss chordae | None was identified in the FEBio model repository files read so far | Two small inputs stand in for now (a block and a quad4 shell patch on truss chords), until a model from the paper's workflow can be shared | MJ |
 | C6 | How fine the parameters are | (a) One material row per part or discrete set, as the input gives it; area and rest length per element. (b) Everything per element | (a) as the default. A gradient with respect to a row is the gradient for that chord group, which is how FEBio names parameters. The domain also takes one row per element when a per-chord modulus is wanted | MJ, Warp team |
 | C7 | How springs are grouped | (a) One term per spring law, all sets with that law. (b) One term per `discrete` entry, as FEBio | (a). One launch for the chordae of a valve. Parameters and outputs are keyed by FEBio's discrete set names (decided November 27) | Steve, Warp team |
@@ -275,7 +275,7 @@ FEBio has no adjoint, so these points have no FEBio counterpart to follow.
 | Chord force on a papillary tip as an objective | `force_on(state, weight)` on a tape after `solve_on_tape`, seeded with a direction. Checked against central differences for the spring chords on a block, with respect to the 14 spring parameters, within 1e-5 relative |
 | Which parameter set for springs | The closed form (`tension-only linear spring`: E, `slack_length`) and the three-point curve are the same law. For design variables the closed form is the direct one |
 | Not differentiable | The topology of the network (number of branches, insertion points). Those stay parameters of the geometry tool |
-| Not yet | Gradients over dynamic steps ([sensitivity.md](sensitivity.md)); gradients with respect to node positions, such as a papillary tip; a misfit to a target surface as an objective (section 9) |
+| Not yet | Gradients with respect to node positions, such as a papillary tip; a misfit to a target surface as an objective (section 9) |
 
 ## 9. FINESSE: what it asks of these elements
 
@@ -286,7 +286,7 @@ FEBio FINESSE (Laurence, Sabin, Sulentic, Daemer, Maas, Weiss, Jolley, "FEBio FI
 | Shape enforcement | A `sliding-elastic` interface with the tension flag between the leaflets and the image-derived target, held as a rigid surface. Traction is the penalty times the gap along the leaflet normal; augmented Lagrangian in the synthetic cases, penalty only in vivo | Not available. The contact here is the potential; sliding-elastic and rigid surfaces are reserved (decision C10) |
 | Chordae in the synthetic targets | Tension-only springs giving 2000 mN between stretches of 1.01 and 1.03 | Readable as a `nonlinear spring` with `measure` stretch, if that is how the inputs write it. The inputs were not seen, so this is not confirmed |
 | Chordae when matching an image | Unknown, since they cannot be reconstructed from 3D echo. Emulated by a force on the free-edge nodes normal to the annulus plane (6.0 N in the synthetic sweep), or by prescribing the free-edge motion | A force on a node set is the `nodal_force` term, now with one differentiable value per node. Prescribed motion exists; its values are not yet differentiable (decision B2 of [constraints.md](constraints.md)) |
-| Leaflets | quad4 shells, 0.39 mm, isotropic Lee-Sacks, pressure ramp, dynamic with automatic time stepping | As for the valve path: shells and the material exist, dynamics does not |
+| Leaflets | quad4 shells, 0.39 mm, isotropic Lee-Sacks, pressure ramp, dynamic with automatic time stepping | As for the valve path: shells, the material and dynamic steps exist |
 | Stated limits and plans | Material properties cannot be inferred; chordae are emulated; the authors plan to explore "functional" chordae structures from FINESSE results | The gradients of section 6 are the tool for both |
 
 **What gradients add.** In FINESSE the chordae are a given (a force of chosen size) and the shape is enforced. With chords in the model and the adjoint, they can be unknowns: find the chord lengths, or the forces on the free edge, for which the loaded shape matches the target, and read off the tensions.
@@ -299,7 +299,7 @@ FEBio FINESSE (Laurence, Sabin, Sulentic, Daemer, Maas, Weiss, Jolley, "FEBio FI
 | Rest lengths fitted to the target positions from the unchanged lengths, L-BFGS-B with adjoint gradients | Misfit reduced by 25 orders of magnitude in 11 evaluations, each one forward run and one adjoint solve |
 | Recovered | Rest lengths to 1e-8 relative, tensions to 1e-6 |
 
-This shows the path works end to end, and no more than that. The target is the model's own result, so the fit can be exact. With a target from an image the misfit is a distance to a surface and does not reach zero, and whether chord lengths or tensions are identifiable from shape on a real valve is an open question (a slack chord, for one, leaves no trace in the shape). The unknowns had to be bounded to within 10 percent, because the forward solve has no line search and fails on the optimizer's first long step.
+This shows the path works end to end, and no more than that. The target is the model's own result, so the fit can be exact. With a target from an image the misfit is a distance to a surface and does not reach zero, and whether chord lengths or tensions are identifiable from shape on a real valve is an open question (a slack chord, for one, leaves no trace in the shape). The unknowns had to be bounded to within 10 percent, because the forward solve had no line search then and failed on the optimizer's first long step. FEBio's line search is in the Newton step since; whether the bounds are still needed has not been tried.
 
 **What a FINESSE-style run would need beyond this note**, in rough order: dynamics; a misfit to a target surface as a kernel output (closest point on a triangle mesh, for which Warp has mesh queries); a sliding-elastic interface with tension against a rigid surface, to reproduce FINESSE itself; prescribed values as differentiable arrays.
 
@@ -324,7 +324,7 @@ The suite inputs are not copied into this repository; the suite has no license f
 
 ## 11. Reserved
 
-- Mass, inertia and body forces on trusses in a run, and alpha_f below 1 (length at interpolated positions), with [dynamics.md](dynamics.md).
+- Body forces on trusses in a run (mass and inertia are built), and alpha_f below 1 (length at interpolated positions), with [dynamics.md](dynamics.md).
 - Uniaxial laws with history on these elements (a superelastic strut, say). Such a law is refused for now, not run with its history ignored.
 - Other discrete materials (`experimental spring`, `discrete composite`, `Hill`, `torsion spring`), and `smooth` and other curve interpolations.
 - Springs and trusses attached to rigid bodies. Both FEBio domains also carry rigid rotation.

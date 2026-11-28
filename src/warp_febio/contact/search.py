@@ -65,7 +65,8 @@ the normal test at the current normals), and the pair kernels skip the pairs
 whose flag is zero. The pairs that act are those a list without a margin
 would hold; the order of summation differs, so results agree to round-off.
 
-Not yet implemented from FEBio: ``check_intersections``.
+Not yet implemented from FEBio: ``check_intersections`` (cutting the step on
+a facet crossing; contact/intersections.py counts the crossings).
 """
 
 from __future__ import annotations

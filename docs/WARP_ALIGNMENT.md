@@ -61,7 +61,7 @@ Updates are made deliberately and in one pass, not automatically, because a new 
 
 These are intended for later and are listed so they are not forgotten.
 
-- **GPU runs.** All automated tests run on CPU. A GPU runner is needed for the compatibility job to be meaningful for kernels.
+- **GPU runs.** The compatibility job runs on CPU. A GPU workflow exists and is started by hand ([CONTRIBUTING](../CONTRIBUTING.md#writing-and-running-tests)); the compatibility job would need a GPU to be meaningful for kernels.
 - **A version range for Warp.** The package requires one exact Warp version. A minimum version, with `uv.lock` recording the tested one, would let it install next to newer Warp and Newton releases.
 - **Deprecation warnings as test failures** in the compatibility job.
 - **Automatic pull requests for new Warp releases** (for example Dependabot).

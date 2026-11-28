@@ -31,11 +31,11 @@ Two details of the template that follow FEBio: the initial accelerations of a dy
 
 ## 1. Summary
 
-- **Four connections are missing, and no new mechanics.** Points from the model's surfaces, the interface as a term, its blocks in a matrix of their own, and activation by step.
+- **Four connections were missing when this was written, and no new mechanics.** Three are built since (activation by step is not). Points from the model's surfaces, the interface as a term, its blocks in a matrix of their own, and activation by step.
 - **One change is asked of the contact draft**: its residual sign becomes FEBio's, as in every other term.
 - **The structural pattern never changes.** The contact pattern changes with the pairs and is confined to a second matrix.
 - **Two rules of the contact draft become rules of the Newton step**: no nodal move larger than `R_out`, and the projected tangent as a fallback.
-- **Both application inputs set `w_tol` above zero.** The contact draft applies that gate per point pair and FEBio applies it per element pair, so its element-pair mode is needed before an application can be compared with FEBio.
+- **Both application inputs set `w_tol` above zero.** The contact draft applies that gate per point pair and FEBio applies it per element pair. This summary first said that the element-pair mode was needed before an application could be compared with FEBio; the mitral closure has since been compared without it, to half a percent in stress (decision K3), and the element-pair mode is needed only for a match facet by facet.
 
 ## 2. Where contact sits in one iteration
 
@@ -49,7 +49,7 @@ flowchart TB
     end
 
     subgraph iter["Each Newton iteration"]
-        upd["update: positions of points,<br/>pair search on the device"] --> res["residual: pair forces to nodes"]
+        upd["update: positions of points,<br/>pair search on the device<br/><i>smooth form: list kept with a margin</i>"] --> res["residual: pair forces to nodes"]
         res --> lin["linearize: pair blocks"]
         lin --> kc["Contact matrix<br/>pattern follows the pairs"]
         ks["Structural matrix<br/>pattern fixed"] --> sum["Sum, mask, solve"]
@@ -60,8 +60,9 @@ flowchart TB
     end
 
     term --> upd
-    step["Step driver<br/>which interfaces are active"] --> upd
+    step["Step driver<br/>which interfaces are active<br/><i>not built: all are active throughout</i>"] -.-> upd
     next --> conv["Converged: pairs frozen for the adjoint"]
+    conv --> outs["Per state: contact area, pairs, energy,<br/>intersecting facet pairs;<br/>smooth measures for objectives"]
 ```
 
 ## 3. What FEBio does
@@ -163,7 +164,7 @@ With the normal test, 268 pairs between nearby points of the same leaflet are ac
 
 ### The smooth tier
 
-`build_system(model)`, or `contact="smooth"` by name, runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). Since v0.8 it also places contact points by facet size (below, "Do facets pass through each other?"); the numbers of this table were measured before that, with FEBio's 2 x 2 points on every facet. FEBio's form, `contact="febio"`, is the default.
+`build_system(model)`, or `contact="smooth"` by name, runs the law without the normal test, with exclusion by neighbors and by a reference distance of 1.5 `R_out`, and with weights from the reference configuration (`contact/in_run.py`, `TIERS`). Since v0.8 it also places contact points by facet size (below, "Do facets pass through each other?"); the numbers of this table were measured before that, with FEBio's 2 x 2 points on every facet, and when FEBio's form was still the default. Since v0.9 the smooth tier is the default and FEBio's form is `contact="febio"`.
 
 | Checked | FEBio's form | Smooth tier |
 | --- | --- | --- |
@@ -239,7 +240,7 @@ The crossings are between opposing leaflets (the two triangles of each pair are 
 | 0.75 `R_out` | 2,320 to 3 x 3, 406 to 4 x 4 | 45,272 | 0 of 246 | 245, 808, 72 s | 0.71 percent | 77.3 |
 | 0.5 `R_out` | 6,063, up to 5 x 5 | 88,736 | 0 of 246 | 245, 792, 75 s | 0.73 percent | 78.8 |
 
-Refining only the facets longer than `R_out` (a sixth of them, a fifth more points) is enough to remove every crossing on this input, and the run is no slower: Newton needs fewer iterations. That is the setting. Finer settings add points without a further effect on crossings, and move the result a little further from FEBio's, whose model has the coarse points. FEBio's form of the law (`contact="febio"`) is unchanged and keeps FEBio's rule.
+Refining only the facets whose longest edge is more than twice `R_out` (a sixth of them, a fifth more points) is enough to remove every crossing on this input, and the run is no slower: Newton needs fewer iterations. That is the setting. Finer settings add points without a further effect on crossings, and move the result a little further from FEBio's, whose model has the coarse points. FEBio's form of the law (`contact="febio"`) is unchanged and keeps FEBio's rule.
 
 **The check, corrected.** The detector first used `wp.intersect_tri_tri`, which has a tolerance for triangles in one plane and reports two nearly coplanar triangles that lie beside each other without touching. On the fine public FINESSE inputs (facets of 0.15) that gave counts of 4 and 8 in isolated states, for two triangles of neighboring quads on one face of a leaflet, and FEBio's own result for the same input gave the same counts: false alarms, found in the work on FINESSE. The test is now exact: a pair counts when an edge of one triangle passes through the inside of the other, with its ends strictly on opposite sides of the other's plane. A facet listed twice (an input that names one set of facets as two surfaces) is tested once. The numbers of the table above are unchanged with the exact test (14 of 249 states and 33 pairs with 2 x 2 points; none with points by size), so those crossings are real.
 
@@ -293,7 +294,7 @@ Each row is one package of work with its own tests and note entry, in this order
 | 7 | Objectives for coaptation | `contact`, output | Smooth measures in place of the step-function contact area. Done (7a): contact energy, the sum of the pair forces, and a soft contact area by traction, with gradients in the displacements and through a solve. Still to do (7b): a minimum over regions by a smooth minimum, and a distance-based leak term that has a gradient before contact starts | Limits against FEBio's contact area (done); gradients against central differences (done) |
 | 8 | Robustness options | `solvers/nonlinear`, `contact` | The step scaled to a fraction of `R_out` when pairs are close (Kamensky's limiter); the projected contact tangent when the direction is not a descent direction; `tangent_scale`; BFGS for FEBio's iteration path | A harder closure than this input; FEBio's iteration counts |
 | 9 | The linear solve with a changing pattern | `solvers/linear`, `contact` | Done in part: the contact matrix sized to the pairs in hand (52 ms to 0.8 ms per call), and a pair list with a margin for the smooth tier, kept over iterates so that the pattern stays (401 analyses to 192). The mitral run with the smooth tier went from 134 s to 77 s with identical results. Still to do: refill in place of reassembly, one merged pattern per list, the symmetric factorization where the tangent is symmetric, the transpose solve for the reverse sweep ([linear_solve.md](linear_solve.md), section 6) | Time per step on the mitral run; identical iterations and results |
-| 10 | Contact points finer than the mechanics rule; a check for intersections | `contact` | Done for the smooth tier: facets longer than `R_out` get a sub-lattice of points (a fifth more points on the open mitral input), and every converged state reports its intersecting facet pairs. With FEBio's 2 x 2 points everywhere, facets of opposing leaflets crossed in 14 states of the closure; with points by size, in none, at no cost in time. Still to do: cutting the step on a crossing (`check_intersections`); triangles by size | Intersecting facet pairs over the mitral closure (done); a convergence study on the fold case |
+| 10 | Contact points finer than the mechanics rule; a check for intersections | `contact` | Done for the smooth tier: facets whose longest edge is more than twice `R_out` get a sub-lattice of points (a fifth more points on the open mitral input), and every converged state reports its intersecting facet pairs. With FEBio's 2 x 2 points everywhere, facets of opposing leaflets crossed in 14 states of the closure; with points by size, in none, at no cost in time. Still to do: cutting the step on a crossing (`check_intersections`); triangles by size | Intersecting facet pairs over the mitral closure (done); a convergence study on the fold case |
 
 
 ## 7. Decision points
@@ -327,13 +328,13 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 
 ## 9. Gradients
 
-Unchanged from the contact note: the pair list is frozen at the converged state and the potential is differentiated through it. The contact term supplies its parameter derivative (`kc`) to the adjoint as any term does. Gradients through a change of pairs are reserved.
+Unchanged from the contact note: the pair list is frozen at the converged state and the potential is differentiated through it. The contact term of a run does not yet supply its parameter derivative (`kc`, the radii) to the adjoint; that is the remainder of piece 6. Gradients through a change of pairs are reserved.
 
 ## 10. Reserved
 
 - `sticky` and tied contact, which the dilation model uses.
 - Sliding contact with friction for devices.
-- `check_intersections`.
+- Cutting the step on a facet crossing (`check_intersections`); the count of crossings is built.
 - The pair search captured in a CUDA graph. The contact note records that `hessian_bsr` has not been exercised under capture.
 
 ## 11. Depends on

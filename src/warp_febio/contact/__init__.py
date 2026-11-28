@@ -4,7 +4,7 @@ Point-based contact: point sets, pair search, the Kamensky volume potential,
 and the PhysicsTerm adapter. See docs/design/contact.md.
 
 FEBio counterpart: FEBioMech contact interfaces.
-Status (November 2026): draft, in pull request 1. See the development areas table in the README.
+Status (November 2026): first templates, on its own and as a term of a run. See the development areas table in the README.
 """
 
 from .enforcement import ContactPotentialTerm, ContactTangent

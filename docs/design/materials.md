@@ -4,13 +4,13 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 
 **Status, November 27, 2026.** The code was merged to `main` (pull request 2) and has been run on CPU and on a GPU. Its evaluation functions now take `device=None`, Warp's current device, instead of `"cpu"`. The text below is the draft as reviewed, updated where the merge changed a fact.
 
-**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and the reporting of `tangent_scale`: the coverage report now lists it as having no effect on the solution, since FEBio applies it to the tangent only, and the exact tangent is used. Decision T14 (how a scaled Newton tangent sits beside the true one) is unchanged and still open; the mitral run not yet reaching leaflet closure may bear on it ([deviations.md](deviations.md), row 3).
+**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and the reporting of `tangent_scale`: the coverage report now lists it as having no effect on the solution, since FEBio applies it to the tangent only, and the exact tangent is used. Decision T14 (how a scaled Newton tangent sits beside the true one) is unchanged and still open; the open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
 
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
 ## For reviewers
 
-**In brief.** Materials follow FEBio's structure (typed parameters with ranges, separate material axes and fibers, solid mixtures, the uncoupled split, history), expressed so that Warp compiles each material tree into one kernel. Four coupled solid models are implemented and checked against FEBio's source and against every parameter set the FEBio test suite uses for them. Added on November 25 for the valve and TPVR inputs: the chordae spring, the linear truss law, and the deviatoric part of uncoupled HGO. Gradients are tested for every model. Everything so far was run on CPU, which is adequate for design and correctness checks at this stage; GPU access for this workflow is being set up for the team, and the timings will be repeated there. The solid models and the spring have since been compared with FEBio runs, through the small problems of the verification draft (pull request 4): stress and tangent, and the spring force, agree to the 12 digits FEBio prints.
+**In brief.** Materials follow FEBio's structure (typed parameters with ranges, separate material axes and fibers, solid mixtures, the uncoupled split, history), expressed so that Warp compiles each material tree into one kernel. Four coupled solid models are implemented and checked against FEBio's source and against every parameter set the FEBio test suite uses for them. Added on November 25 for the valve and TPVR inputs: the chordae spring, the linear truss law, and the deviatoric part of uncoupled HGO. Gradients are tested for every model. The first checks were run on CPU; since November 27 the tests of this layer also run on a GPU. The solid models and the spring have since been compared with FEBio runs, through the small problems of the verification draft (pull request 4): stress and tangent, and the spring force, agree to the 12 digits FEBio prints.
 
 **Where to look.**
 
@@ -148,7 +148,7 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | Nitinol, superelastic, uniaxial | none | Beam-element devices | Shell: interface and tests in place, law to be refined later |
 | HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Deviatoric part implemented; needs a three-field element to run |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
-| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented; the truss domain is the first new element ([trusses and springs note](trusses_and_springs.md)) |
+| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain ([trusses and springs note](trusses_and_springs.md)) |
 
 Deferred until a project needs them: Ogden, anisotropic Lee-Sacks, fiber components and continuous fiber distributions, a three-dimensional superelastic law.
 
@@ -204,7 +204,7 @@ The paper's text gives the law as isotropic elastic and its Table 1 as neo-Hooke
 - **Spring.** `nonlinear spring` with a linear point function, the three deformation measures, and constant or extrapolated extension. The number of points, the measure and the extension are fixed when the kernel is built; the scale and the point coordinates are float parameters. The eight chord groups of the mitral input (100 springs) therefore share one kernel, and the slack length is differentiable. Force and 3x3 stiffness match a transcription of `FENonlinearSpringMaterial` to 1e-13; the stiffness equals the finite-difference derivative of the force; tape gradients with respect to the scale and the points match finite differences.
 - **Spring against FEBio runs.** The chord case of the verification draft (elongation and force logged by FEBio through slack and tension) agrees to round-off. Five further one-off runs, covering the three measures, both extensions and a five-point curve, also agreed to round-off; those are not stored.
 - **A difference from FEBio in the spring tangent.** FEBio differentiates the point curve numerically (`PointCurve::derive`), which is accurate to about 1e-7 away from a knot and returns the mean slope at one. Here the slope of the active segment is exact.
-- **Linear truss.** The law (Kirchhoff stress E ln(lambda)) and the force and stiffness of `FELinearTrussDomain` for one element. The stiffness equals the finite-difference derivative of the force. FEBio's converged displacements for three one-element problems satisfy this force law to 1e-12 (one-off runs, not stored). There is no truss element here yet.
+- **Linear truss.** The law (Kirchhoff stress E ln(lambda)) and the force and stiffness of `FELinearTrussDomain` for one element. The stiffness equals the finite-difference derivative of the force. FEBio's converged displacements for three one-element problems satisfy this force law to 1e-12 (one-off runs, not stored). The truss element is built since ([trusses_and_springs.md](trusses_and_springs.md)).
 - **Uncoupled HGO.** The deviatoric energy, stress and tangent of `FEHolzapfelGasserOgden`. It passes the same consistency and gradient checks as the coupled models. Against FEBio runs, with the volumetric terms added as `FEUncoupledMaterial` does: three stored cases with the suite's `ma34` constants, and a one-off run with the TPVR vessel constants, `pressure_model` set to `default` and rotated axes (stress and tangent 2e-12, energy 8e-13). In that run, using the global axes would change the stress by 7 percent and using the material's class-default pressure model by 9 percent, so both must come from the input.
 - **A property of uncoupled HGO.** Under a pure volume change the deviatoric deformation is a rotation, so both fiber strains are exactly zero, which is where the fibers switch on. The stress is continuous there and the tangent is not. FEBio takes the active branch at zero strain and so does this code; the finite-difference check leaves those states out.
 
@@ -334,9 +334,10 @@ Each question was checked before being asked: against the FEBio source (develop,
 
 ## Next steps
 
-1. Verification harness (separate draft).
-2. Assembly: assembled against matrix-free, `warp.fem` against dedicated kernels (separate draft).
-3. A three-field element, so the uncoupled HGO can run (element work).
-4. A truss domain on the `linear truss` law, then a discrete spring domain ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
-5. The timings on a GPU. The tests have been run there (November 27).
+1. Verification harness: in place for material points, elements and small problems ([verification.md](verification.md)).
+2. Assembly: decided, full assembly ([assembly.md](assembly.md)).
+3. A three-field element, so the uncoupled HGO can run (element work). Not built.
+4. A truss domain on the `linear truss` law and a discrete spring domain: built ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
+5. `tangent_scale` as a Newton tangent, and per-element material axes. Not built.
+6. The timings on a GPU. The tests have been run there (November 27).
 6. Later, as dedicated work: the superelastic law.

@@ -126,7 +126,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | A copy of `bk_mass_damping` with `rhoi` 0 | To add | The setting both application inputs use. No simple suite problem has it | `rhoi` 0 |
 | A two-step input that switches a load or contact on in step 2 | To add | Activation by step, which `ms` problems exercise only through the analysis type | |
 
-The suite problems above need three small load terms the run path does not have: the constant `body force`, `nodal_load` and `nodal_force`. Suite inputs with `max_ups` 0 can be compared on iteration counts; those with `max_ups` 10 (BFGS) on results only, until quasi-Newton exists.
+Of the three small load terms the suite problems above need, `nodal_load` and `nodal_force` exist; the constant `body force` does not. Suite inputs with `max_ups` 0 can be compared on iteration counts; those with `max_ups` 10 (BFGS) on results only, until quasi-Newton exists.
 
 ## 9. Gradients
 

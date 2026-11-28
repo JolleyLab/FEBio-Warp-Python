@@ -93,10 +93,10 @@ SOLVER_IMPLEMENTED = {
     "ls_check_jacobians",
 }
 SOLVER_NO_EFFECT = {
-    "symmetric_stiffness": "linear solver settings; this draft uses Warp iterative solvers or a dense host solve",
-    "equation_scheme": "linear solver settings; this draft uses Warp iterative solvers or a dense host solve",
-    "equation_order": "linear solver settings; this draft uses Warp iterative solvers or a dense host solve",
-    "optimize_bw": "linear solver settings; this draft uses Warp iterative solvers or a dense host solve",
+    "symmetric_stiffness": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
+    "equation_scheme": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
+    "equation_order": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
+    "optimize_bw": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
     "check_zero_diagonal": "not checked",
     "zero_diagonal_tol": "not checked",
     "force_partition": "single partition",

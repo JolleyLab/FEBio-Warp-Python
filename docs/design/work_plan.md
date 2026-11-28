@@ -4,7 +4,7 @@ First template for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ry
 
 **Status, November 27, 2026.** The first implementations (model and I/O, materials, contact, the run path template) are on `main` and tested on CPU and on a GPU, so stage 0 is partly done: A is in place, B exists as a template whose four choices still need an answer, and C is not built. No work package has started. The packages, lanes and milestones below are unchanged.
 
-**Status, November 28, 2026.** First templates are now on `main` for several packages, written ahead of the plan's order to learn what a valve run needs: trusses and springs, nodal loads, one dynamic step series with mass damping, two direct linear solves (a sparse LU on the host and, optionally, cuDSS on the device), FEBio's line search, and the contact potential as a term of a run. Each agrees with FEBio on small cases and on problems of the FEBio test suite, and the notes say what was measured. The open mitral input runs end to end through leaflet closure and agrees with the FEBio results stored for it, to half a percent in leaflet stress, over the whole of FEBio's run ([contact_in_run.md](contact_in_run.md)). What comes next, piece by piece, is the plan in that note: a smooth contact tier for gradients, contact in the adjoint, and objectives for coaptation. The packages and milestones below are unchanged and have not been re-ordered against this. Where the code differs from FEBio is collected in [deviations.md](deviations.md).
+**Status, November 28, 2026.** First templates are now on `main` for several packages, written ahead of the plan's order to learn what a valve run needs: trusses and springs, nodal loads, one dynamic step series with mass damping, two direct linear solves (a sparse LU on the host and, optionally, cuDSS on the device), FEBio's line search, and the contact potential as a term of a run. Each agrees with FEBio on small cases and on problems of the FEBio test suite, and the notes say what was measured. The open mitral input runs end to end through leaflet closure and agrees with the FEBio results stored for it, to half a percent in leaflet stress, over the whole of FEBio's run ([contact_in_run.md](contact_in_run.md)). Later the same day the next pieces of that note's plan were built: a smooth contact tier (now the default), contact in the adjoint, gradients through the steps of a dynamic run, and smooth measures of coaptation. In the terms of section 6, milestone M2 is reached in substance (the input runs and agrees with FEBio; the output registry W7, `tangent_scale` W12 and quasi-Newton W13 were not needed for that and are still open), and M4 is reached on the M2 input with its chord springs in place of a patch with trusses: the gradient of a closure measure with respect to every chord, leaflet and load parameter ([sensitivity.md](sensitivity.md)). M1 was passed over. What a valve repair needs beyond closure, and a proposed order for it, is in [valve_workflow.md](valve_workflow.md). The packages and milestones below are unchanged and have not been re-ordered against this. Where the code differs from FEBio is collected in [deviations.md](deviations.md).
 
 **What this is.** The design notes say what has been explored and what needs deciding. This page turns them into a plan in which several people can work on different parts at the same time. It names the few things that must be agreed first, splits the rest into work packages that do not touch each other's files, and says how each one is known to be done.
 
@@ -12,34 +12,36 @@ First template for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ry
 
 ## 1. The shape
 
+The notes in italics give the state on November 28, 2026; boxes without one have no code.
+
 ```mermaid
 flowchart TB
     subgraph s0["Stage 0: agree the spine (serial)"]
         a["A. Model and I/O<br/><i>on main</i>"]
         b["B. Contract v0<br/>unknowns, terms, State, sign<br/><i>template on main, to be agreed</i>"]
-        c["C. Comparison runner<br/>suite input in, FEBio result compared<br/><i>not built</i>"]
+        c["C. Comparison runner<br/>suite input in, FEBio result compared<br/><i>23 suite problems against stored values;<br/>field comparison not built</i>"]
     end
 
     subgraph s1["Stage 1: work packages (parallel)"]
         direction LR
         subgraph valve["Valve lane"]
-            w2["W2 Truss domain"]
-            w4["W4 Spring domain"]
+            w2["W2 Truss domain<br/><i>template</i>"]
+            w4["W4 Spring domain<br/><i>template</i>"]
         end
         subgraph dyn["Dynamics lane"]
-            w1["W1 Small loads"]
-            w3["W3 Dynamics, mass damping"]
+            w1["W1 Small loads<br/><i>template; body force not yet</i>"]
+            w3["W3 Dynamics, mass damping<br/><i>template</i>"]
             w9["W9 Steps and activation"]
         end
         subgraph sol["Solver lane"]
-            w6["W6 Linear solve"]
-            w13["W13 Line search, quasi-Newton"]
+            w6["W6 Linear solve<br/><i>template: host LU, cuDSS</i>"]
+            w13["W13 Line search, quasi-Newton<br/><i>line search built</i>"]
         end
         subgraph con["Contact lane"]
-            w5["W5 Contact as a term"]
+            w5["W5 Contact as a term<br/><i>template</i>"]
         end
         subgraph ad["Gradient lane"]
-            w8["W8 Sensitivity over steps"]
+            w8["W8 Sensitivity over steps<br/><i>template</i>"]
         end
         subgraph dev["Device lane"]
             w10["W10 Three-field, wedge, tri3 shell"]
@@ -53,9 +55,9 @@ flowchart TB
 
     subgraph s2["Stage 2: milestones (integration)"]
         m1(["M1 Valve patch<br/>quad4 shells, trusses, pressure,<br/>damping, self-contact"])
-        m2(["M2 Open mitral input"])
+        m2(["M2 Open mitral input<br/><i>runs, agrees with FEBio</i>"])
         m3(["M3 Open TPVR input"])
-        m4(["M4 Gradient of a closure measure"])
+        m4(["M4 Gradient of a closure measure<br/><i>done on the M2 input</i>"])
     end
 
     s0 --> s1
@@ -75,7 +77,7 @@ Three things every work package depends on. They are the serial part of the plan
 | --- | --- | --- | --- |
 | A | The model and the reader | On `main` (pull request 5), [model.md](model.md) | Done as a first implementation; review continues on the note's decision points |
 | B | Contract v0: unknowns numbered by (node, variable) in 3x3 blocks; constrained components masked; one `Term` contract for domains, loads and contact; FEBio's residual sign; State apart from the model | On `main` as a template (pull request 6), [run_path.md](run_path.md), [decisions R1 to R3](run_path.md#12-decision-points) | A yes, a no, or a change on each of the four. Once given, the contract is frozen as v0 and packages build against it |
-| C | A comparison runner: run a FEBio test suite input in FEBio-Warp and compare with the plot file of a pinned FEBio build | Not built. Proposed in [output.md](output.md) decision O1 and [verification.md](verification.md). The command line (`python -m warp_febio run`) already runs an input and writes a plot file, which is the first half | Agreement on plot file or added log data, and on the pinned build |
+| C | A comparison runner: run a FEBio test suite input in FEBio-Warp and compare with the plot file of a pinned FEBio build | In part: 23 suite problems are compared with the values the suite stores (`tests/test_febio_suite.py`). The comparison of fields with a plot file, proposed in [output.md](output.md) decision O1 and [verification.md](verification.md), is not built | Agreement on plot file or added log data, and on the pinned build |
 
 B is the one that matters most. If numbering or the term contract changes after packages start, each of them is reworked. If they are frozen as v0, even provisionally, packages can proceed, and a later change is one migration.
 
@@ -101,7 +103,30 @@ Each package owns its files, attaches through contract v0, and is done when the 
 | W12 | Material items: `tangent_scale`, per-element axes | [materials.md](materials.md) | `materials/` | The material layer on `main` | Coverage report no longer lists them on the open inputs | none |
 | W13 | Line search and quasi-Newton | [linear_solve.md](linear_solve.md) | `solvers/nonlinear/` | W5, W6 | Iteration counts of suite problems with `max_ups` 10 | L6 |
 
-What can start as soon as contract v0 is frozen, with no dependence on each other: W1, W2, W4, W5, W6, W11, and C. W3 follows W1 by a small step. That is six or seven pieces of work in parallel.
+### State of the packages, November 28, 2026
+
+First templates of seven packages were written in two days by one lane, ahead of the freeze of contract v0 and ahead of review, to learn what a valve run needs. "Done when" is the column of the table above.
+
+| ID | Built | Of its "done when" | Still to do |
+| --- | --- | --- | --- |
+| W1 | `nodal_load`, `nodal_force` | Used by `bt01`, `di03`, `dy16` | Constant body force |
+| W2 | Truss domain, regular and tension-only, with mass | `bt01`, `dy16` | `dy17` (needs the body force) |
+| W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping on a whole part | `dy07`, `sh58`, `bk_mass_damping` | `dy01`, `sh32`, `sh34` (need the body force); tet4 mass; alpha_f below 1 |
+| W4 | Spring domain | `di01` to `di03`, `ch_chord_slack_tension` | `di04` |
+| W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol`; activation by step; `kc` on a load curve |
+| W6 | Sparse LU on the host, cuDSS on the device (optional) | Measured on plates and on the mitral closure | The measurements on `sh11` as listed; preconditioners; the transpose solve and a symmetric factorization |
+| W7 | Nothing of the registry; a few values kept in the results | | All of it |
+| W8 | A reverse sweep over the steps of a dynamic run, with self-contact | Against finite differences on small cases and through the mitral closure | Material history; contact parameters, mass and damping |
+| W9 | Nothing | | All of it |
+| W10 | Nothing | | All of it |
+| W11 | Nothing | | All of it |
+| W12 | `tangent_scale` reported as having no effect on the solution | | `tangent_scale` as a Newton tangent; per-element axes |
+| W13 | FEBio's line search | Exact iteration counts on the suite problems that use full Newton | Quasi-Newton (BFGS) |
+| C | 23 suite problems against the suite's stored step count, iteration count and solution norm | | Fields against the plot file of a pinned FEBio build |
+
+Packages to add, proposed in [valve_workflow.md](valve_workflow.md) for the open clip input and for a repair, with no ID until they are agreed: parameters on a load curve for contact and mass damping; rigid parts with prescribed motion; sticky and tied contact; rigid bodies as unknowns, and joints.
+
+What can start now, with no dependence on each other: W7, W9, W10, W11, W12, C, the body force of W1, and the quasi-Newton half of W13. The templates of W1 to W6, W8 and W13 are open for review and for a second pair of hands; none is settled.
 
 ### Lanes
 
@@ -152,13 +177,14 @@ A lane can be carried by a person working with coding agents. The packages are s
 
 | | Milestone | Needs | Input |
 | --- | --- | --- | --- |
-| M1 | A quad4 leaflet patch with truss chordae, pressure, mass damping and self-contact | W2, W3, W5, W6 | A small input to add |
-| M2 | The open mitral input | M1, W4, W7, W12; W13 to match its step sequence | Project 134, `P2Prolapse_Mitral.feb` |
+| M1 | A quad4 leaflet patch with truss chordae, pressure, mass damping and self-contact | W2, W3, W5, W6 | A small input to add. Not made; M2 was reached without it |
+| M2 | The open mitral input | M1, W4, W7, W12; W13 to match its step sequence | Project 134, `P2Prolapse_Mitral.feb`. Runs and agrees with FEBio; its requested outputs (W7) and FEBio's step sequence (W12, W13) are still open |
 | M3 | An open TPVR input | W3, W5, W9, W10, W11, W12, a non-symmetric solve | Project 136 |
-| M4 | The gradient of a closure measure with respect to chord cross-sectional area | M1, W8 | The M1 input |
+| M4 | The gradient of a closure measure with respect to chord cross-sectional area | M1, W8 | The M1 input. Done on the M2 input, with respect to the rest length and force curve of every chord spring |
+| M5 | The open clip input, first stage | W9, and the packages to add of section 3 | Project 134, `Dilation_Mitral.feb`, against a FEBio 4.13.0 run |
 
 M1 and M4 are the first results that show what FEBio-Warp adds: a valve-like problem on the GPU, and a gradient FEBio does not provide.
 
 ## 7. What is not in this plan
 
-Beams, rigid bodies and joints, sticky and sliding contact, and the superelastic nitinol law. Each has a reserved place in the notes and no package yet.
+Beams, sliding contact with friction, and the superelastic nitinol law. Each has a reserved place in the notes and no package yet. Rigid bodies, joints and sticky contact were on this list until November 28; the open clip input needs them, and [valve_workflow.md](valve_workflow.md) proposes packages for them.
