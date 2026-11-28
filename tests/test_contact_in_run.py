@@ -22,7 +22,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.analysis.steps import build_system, inspect_model, run
 from warp_febio.assembly.system import SolveError
@@ -176,6 +176,51 @@ class SmoothTierTests(unittest.TestCase):
         self.assertLess(errors["smooth"][1], 1e-6)
         # FEBio's form: off by far more than the difference quotient's error.
         self.assertGreater(errors["febio"][1], 100 * errors["smooth"][1])
+
+
+class GradientThroughContactTests(unittest.TestCase):
+    """Adjoint gradients through a solve with self-contact
+    (sh_self_contact_fold), against central differences of the whole run.
+
+    The adjoint solve uses the transpose of the system matrix at the
+    converged state, contact tangent included, with the pairs as they are
+    there. With the smooth tier that is exact: the contact tangent is the
+    derivative of the contact force, and a pair enters or leaves at zero
+    force and zero stiffness, so holding the pairs fixed loses nothing. With
+    FEBio's form the tangent is not that derivative, and the gradient is off
+    by several percent."""
+
+    def gradients(self, tier):
+        from warp_febio.sensitivity.check import check_parameter_gradients
+
+        _, model = load("sh_self_contact_fold")
+        model.steps[0].control.child("solver").set("dtol", 1e-11)
+        system = build_system(model, device=DEVICE, contact=tier)
+        _, states = run(system, keep_states=True)
+        (contact,) = contact_terms(system)
+        self.assertGreater(contact.pairs, 0)
+        u = states[-1].u.numpy()
+        k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+        def output(u, k=k):
+            dJ = np.zeros_like(u)
+            dJ[k] = 1.0
+            return float(u[k]), dJ
+
+        rows = check_parameter_gradients(system, output, rel_step=1e-4)
+        self.assertEqual(len(rows), 4)  # the four material parameters of the shell
+        self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
+        return max(r.relative_error for r in rows)
+
+    def test_smooth_tier_gradient_matches_central_differences(self):
+        self.assertLess(self.gradients("smooth"), 1e-6)  # 7e-9 when this was written
+
+    @full_tier("the same gradient check with FEBio's form of the law, which fails it by design; about 20 s on CPU")
+    def test_febio_form_gradient_does_not(self):
+        """Not a defect of FEBio, which has no adjoint: its contact tangent
+        is a Newton tangent. The point is that this code's adjoint must not
+        be built on it (decision K7)."""
+        self.assertGreater(self.gradients("febio"), 1e-2)  # 7e-2 when this was written
 
 
 class StepRuleTests(unittest.TestCase):
