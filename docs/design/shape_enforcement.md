@@ -1,0 +1,125 @@
+# Shape enforcement: sliding-elastic with tension, the slide line, and fixed rigid targets
+
+First template for discussion, November 28, 2026 (v0.2). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+
+**Scope.** The FEBio features with which FEBio FINESSE (Laurence, Sabin, Sulentic, Daemer, Maas, Weiss, Jolley, Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3) draws a simulated valve onto an image-derived shape: a `sliding-elastic` interface with the tension flag against a fixed rigid surface, the `slide-line` constraint between two edges (FEBio 4.10), a rigid body fixed in all six components, a prescribed displacement with one value per node from a `NodeData` map, and the outputs the method reads. Each is a generic FEBio feature. The open inputs are those of FEBio model repository project 137.
+
+**The rule followed.** FEBio decides the inputs, the formulations and the outputs. The internals are arranged for Warp: kernels on the device, parameters as device arrays that carry gradients, and tangents that are the exact derivative of the force. Where that differs from FEBio it is listed in section 6.
+
+## 1. Summary
+
+- **The three public FINESSE inputs run end to end and agree with FEBio.** `FINESSE_HLHS.feb`, `FINESSE_Mitral.feb` and `FINESSE_CAVC.feb` of project 137, with a capped time step (section 5): final leaflet node positions within 0.009 to 0.019 mm of FEBio's at the 95th percentile, on displacements up to 19 mm; the median first principal strain agrees to 2e-4. On one GPU the runs take 159 to 769 s against 573 to 3,310 s for FEBio 4.13.0 with Pardiso on 8 threads.
+- **Each feature agrees with FEBio on a small generated case**, on CPU and on a GPU, to between 1e-12 and 1e-10 (section 7).
+- **Two tangents are not FEBio's.** The slide line has an exact symmetric tangent, of which FEBio's stiffness is a special case; with it the same solution takes 47 iterations where FEBio's form takes 105. The sliding-elastic tangent is the exact derivative of FEBio's force and is not symmetric; FEBio's slip-branch stiffness is not transcribed.
+- **A fixed rigid body is geometry.** It needs no unknowns, no mass and no rigid solver. A rigid body that can move is refused.
+- **Gradients pass through all of it.** With respect to each enforcement penalty and the leaflet material, through a static solve and through the steps of a dynamic run, against central differences.
+- **Two cautions.** The enforcement force has small jumps when an integration point changes target facet, in FEBio as here (section 8). At FEBio's usual tolerance (`dtol` 1e-3) this is not seen; at a tight tolerance a valve-size run may not converge. And on the largest input (CAVC) 14 to 16 of about 1,000 steps do not converge late in the penalty ramp and are repeated with a smaller step; FEBio gets through the same stretch by reforming its stiffness within the step (decision F7).
+
+## 2. From the input to terms
+
+```mermaid
+flowchart TB
+    subgraph input["FEBio input"]
+        nd["NodeData maps<br/>prescribed displacement, value type math or map"]
+        rb["rigid body material, rigid_fixed"]
+        se["contact, type sliding-elastic<br/>tension 1, penalty on a load curve"]
+        sl["Constraints, type slide-line<br/>primary and secondary Edge"]
+    end
+    nd --> ft["Field table<br/>one prescribed value per entry"]
+    rb --> geo["Fixed rigid part<br/>nodes fixed, no term, a wp.Mesh of its surface"]
+    geo --> seT["SlidingElastic term<br/>blocks in the fixed pattern"]
+    se --> seT
+    sl --> slT["SlideLine term<br/>blocks in a matrix of its own"]
+    seT --> newton["Newton step with the other terms"]
+    slT --> newton
+    ft --> newton
+    newton --> out["Outputs per state<br/>Lagrange strain, principal strains,<br/>contact gap and pressure"]
+    newton -.-> adj["Adjoint<br/>projection and segment held fixed"]
+```
+
+## 3. What FEBio does
+
+Read from the source at `e4df3f8` (4.13.0).
+
+| Feature | FEBio | Source |
+| --- | --- | --- |
+| `sliding-elastic`, the case FINESSE uses | At each integration point of a primary facet (2x2 Gauss on a quad4), the ray along the current facet normal `nu` meets the secondary surface at `q`. Gap `g = nu . (r - q)`; traction `-(Lm + eps g) nu`; nodal forces with the current area. With `tension` 1 a point stays active whatever the sign. The facet found last time is kept while the ray still meets it | `FESlidingElasticInterface.cpp`, `FENormalProjection.cpp`, `FESurface.cpp` (`IntersectTri`, `IntersectQuad`) |
+| `slide-line` | Each node of the primary edge is projected to its closest point on the secondary edge (every segment tried, clamped to the segment). Force `w (Lm + eps g)` along the unit vector to that point, with `w` half the reference length of each adjoining primary segment; the opposite force goes to the two nodes of the segment | `FESlideLineConstraint.cpp` |
+| Rigid body, `rigid_fixed` | The nodes of a part of `rigid body` material follow six unknowns of the body; `rigid_fixed` fixes the chosen ones | `FERigidMaterial.cpp`, `FERigidBC.cpp` |
+| Prescribed value from a map | `value type="math"` or `"map"` naming a scalar `NodeData`; the value of node i is row i of the map times the load curve | `FEPrescribedDOF.cpp`, `FEScalarValuator.cpp` |
+| Nodes that no element uses | Excluded from the analysis | `FEMesh::RemoveIsolatedVertices` |
+| `SMOOTH STEP` load curve | A quintic step between two points | `PointCurve.cpp` |
+| Strain outputs | `Lagrange strain` and the log variables Ex..Exz: mean over the integration points; E1..E3: mean of each principal value, by a closed form | `FEBioMechPlot.cpp`, `FEBioMechData.cpp`, `mat3d.cpp` |
+
+## 4. What is built
+
+| Piece | File | Notes |
+| --- | --- | --- |
+| Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or the name of a scalar map on the same nodes in the same order. General math expressions are refused |
+| Edges as segments | `model/model.py` (`Mesh.edge`) | line2 only |
+| Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped |
+| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent or FEBio's (`SlideLine.tangent`); penalty as a value times its load curve |
+| `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision |
+| Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py` | Strain as a kernel on the State; gap and pressure per facet |
+
+## 5. Initial explorations
+
+| Explored | Result |
+| --- | --- |
+| Each feature against FEBio on a small case | Section 7 |
+| The public HLHS input as published, against FEBio 4.13.0 with Pardiso on 8 threads | Positions within 0.015 mm at the 95th percentile; 35 s on one GPU with cuDSS against 81 s |
+| The public mitral input as published | FEBio 4.13.0 ends with an error at 87 percent of the simulated time, which is why the next row caps the time step |
+| The three public inputs with a capped time step (`dtmax` a tenth of the step size, 10 retries, the step halved on a failure; 1,000 steps), one Quadro RTX 8000 with `"cudss-reuse"` ([linear_solve.md](linear_solve.md), section 6) | HLHS: 194 s with FEBio's contact form and 159 s with the smooth form, against 573 s; no failed step; positions within 0.009 and 0.010 mm at the 95th percentile. Mitral: 769 s and 628 s against 2,862 s; no failed step; 0.010 and 0.015 mm. CAVC: 693 s and 631 s against 3,310 s; 16 and 14 failed steps, each repeated with a smaller step; 0.018 and 0.019 mm. No facet of the leaflets crosses another in any state checked ([contact_in_run.md](contact_in_run.md)) |
+| Slide line at twice the penalty of the reference case | FEBio's iteration does not converge at the last step; with the exact tangent the run completes |
+| Gradients | With respect to the penalties and the material: against central differences to 1e-6 or better through a static solve and through six dynamic steps. A pressure and a penalty recovered from an observed shape in 15 evaluations (`examples/finesse/recover_pressure_and_penalty.py`). Through the whole HLHS run as published (110 dynamic steps): section 8 |
+| The target search | Same facets as trying every facet, point by point; 83 ms to 3 ms per update on 12,960 points against 4,820 facets |
+
+## 6. Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form | Steve |
+| F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case) | Steve, Jeff |
+| F3 | The search window. FEBio takes candidates from an octree within the search radius | A facet counts if its ray parameter lies within the search radius on both sides | To confirm against FEBio's intent; it is this draft's reading | Steve |
+| F4 | A fixed rigid body | (a) Geometry only. (b) Wait for rigid bodies (decision B1 of [constraints.md](constraints.md)) | (a) now; (b) is not needed by any FINESSE input | Steve |
+| F5 | Jumps at a change of facet (section 8) | (a) As FEBio. (b) A smoothed projection for optimization, as the smooth contact tier does for the potential | (a) for results compared with FEBio; (b) to explore before gradients on valve-size runs are relied on | Jeff, Warp team |
+| F6 | Prescribed values and penalties as design variables | Device arrays that carry gradients (decision B2) | Done for the penalties; the nodal map is still a host array | Warp team |
+| F7 | Steps that do not converge late in the penalty ramp on the largest public input (14 to 16 of about 1,000 on CAVC, with either contact form) | (a) As now: the step is repeated with a smaller one. (b) Find the cause first; the likely one is the target facet of a point switching between iterates, which the exact tangent does not see. (c) A smoothed projection, as in F5 | (b), then (c) if that is the cause. Not yet investigated | Steve, Jeff |
+
+## 7. Verification
+
+FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all generated geometry.
+
+| Case | What it exercises | Agreement with FEBio |
+| --- | --- | --- |
+| `sh_annulus_map` | Boundary nodes following per-node maps | Displacement 6e-13, stress 1.5e-12, FEBio's iteration counts |
+| `sl_fixed_curve`, `sl_moving_curve` | Slide line to a fixed and to a deformable line | With FEBio's stiffness: 4e-12 and FEBio's iteration counts (105, 111). With the exact tangent: 1.5e-9, 47 iterations |
+| `sl_smooth_step` | A penalty on a `SMOOTH STEP` curve | 1e-10 at every step, FEBio's iteration counts |
+| `se_patch_to_target`, `_flipped` | Shape enforcement on a tri3 target, either orientation | Displacement 8e-11, stress 4e-10, gap 7e-13; strain components 1.2e-11, principal strains 8e-10 |
+| `se_patch_to_quad_target` | The same on bilinear quad4 facets | Displacement 1e-10 |
+| `FINESSE_HLHS.feb`, project 137 | A published patient input, end to end | Section 1. Not stored in the repository: patient-derived |
+
+The suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map.
+
+## 8. Gradients, and where they are limited
+
+| Point | Statement |
+| --- | --- |
+| What is held fixed | The target facet of each integration point and the segment of each slide-line node, at the converged state. As the contact pairs (decision S3 of [sensitivity.md](sensitivity.md)) |
+| Parameters | Each interface's and each constraint's penalty; with them every other parameter of the system |
+| Strain as an objective | `BrickDomain.lagrange_strain(state)` on a tape |
+| The jump at a change of facet | A point keeps its facet while the ray meets it within `search_tol`, on the plane of that facet extended, and then takes another. The gap changes by a small step there. With a tri3 target the normal also jumps between facets. FEBio does the same. On the public HLHS input the forward run converges at `dtol` 1e-3 and stops converging partway at 1e-7. This limits how tightly a gradient on such a run can be checked, and is the reason for decision F5 |
+| Through a whole valve run | The HLHS input as published, FEBio's contact form, the input's own tolerances; output: the mean first principal Lagrange strain at the end. Forward run 35 s; one reverse sweep 22 s for the derivative with respect to all 159 parameters (4 material, 151 nodal forces, the pressure, 3 penalties). Against central differences of whole runs: the pressure to 0.4 percent, the nodal forces together to 1.1 percent. For a penalty the output carries jitter of about 1e-4 from changes of facet, as large as its whole change for steps up to 5 percent, so a difference quotient is only steady at steps of 10 to 20 percent; there the adjoint is about 10 percent lower. So the sweep gives the trend with respect to a penalty and is not confirmed more tightly than that |
+| Not yet | The nodal map as a design variable; gradients with respect to the target geometry; a gradient through the capped runs |
+
+## 9. Reserved
+
+- Friction, two passes, augmented Lagrangian, `auto_penalty`, an offset, shell bottoms, `tension` 0 (carried by the kernels, not checked against FEBio).
+- A secondary surface that can move; tri3 primary facets.
+- Three-node edges; `seg_up`; augmented Lagrangian for the slide line (the multiplier is in the force and the tangent; the run path has no augmentation loop).
+- Rigid bodies that move, rigid loads and joints.
+- General math expressions for prescribed values.
+
+## 10. Depends on
+
+The `Term` contract of the run path; the contact potential in a run for leaflet self-contact ([contact_in_run.md](contact_in_run.md)); the reverse sweep over steps ([sensitivity.md](sensitivity.md)); a non-symmetric linear solve, and for the larger inputs the cuDSS methods with a grow-only pattern ([linear_solve.md](linear_solve.md)).
