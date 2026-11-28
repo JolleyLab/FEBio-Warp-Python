@@ -152,8 +152,13 @@ def quad_facet_points(
     n_per_edge: int = 2,
     rule: str = "gauss",
     radius: float = 0.0,
+    element_ids: np.ndarray | None = None,
 ) -> ContactPoints:
     """Points on bilinear Quad4 facets.
+
+    ``element_ids`` numbers the facets (the default is their position in
+    ``quads``); give it when one surface is built by several calls, so that
+    the source element of a point stays unique within its body.
 
     ``n_per_edge=2, rule='gauss'`` is FEBio's default integration rule;
     ``n_per_edge=4`` is its ``higher-order`` rule (16 per quad). ``rule='lattice'``
@@ -164,6 +169,7 @@ def quad_facet_points(
     quads = np.asarray(quads, dtype=np.int32)
     node_x = np.asarray(node_x, dtype=np.float64)
     r_all, s_all, w_all = _quad_rule(n_per_edge, rule)
+    ids = np.arange(len(quads), dtype=np.int32) if element_ids is None else np.asarray(element_ids, dtype=np.int32)
     X = node_x[quads]  # [nq, 4, 3]
     pt_nodes, pt_w, weight, element, dw1, dw2, rule_w = [], [], [], [], [], [], []
     for r, s, w in zip(r_all, s_all, w_all):
@@ -179,7 +185,7 @@ def quad_facet_points(
         dw2.append(np.tile(dNs, (len(quads), 1)))
         weight.append(w * J)
         rule_w.append(np.full(len(quads), w))
-        element.append(np.arange(len(quads), dtype=np.int32))
+        element.append(ids)
     weight = np.concatenate(weight)
     n = weight.shape[0]
     return ContactPoints(
@@ -194,6 +200,50 @@ def quad_facet_points(
         np.concatenate(dw2),
         np.concatenate(rule_w),
     )
+
+
+def quad_points_per_edge(quads: np.ndarray, node_x: np.ndarray, max_spacing: float) -> np.ndarray:
+    """For each Quad4 facet, the number of lattice points per edge at which
+    neighboring points are no farther apart than ``max_spacing``: the longest
+    edge of the facet divided by ``max_spacing``, rounded up."""
+    X = np.asarray(node_x, dtype=np.float64)[np.asarray(quads, dtype=np.int32)]
+    edges = np.linalg.norm(X - np.roll(X, -1, axis=1), axis=2)  # [nq, 4]
+    return np.maximum(1, np.ceil(edges.max(axis=1) / max_spacing - 1e-12)).astype(int)
+
+
+def quad_facet_points_by_size(
+    quads: np.ndarray,
+    node_x: np.ndarray,
+    body: int,
+    max_spacing: float,
+    n_per_edge: int = 2,
+    radius: float = 0.0,
+) -> ContactPoints:
+    """Points on Quad4 facets, more of them on the larger facets.
+
+    A facet keeps FEBio's rule (``n_per_edge`` Gauss points per edge) unless
+    its longest edge is longer than ``n_per_edge * max_spacing``. Such a facet
+    gets a regular sub-lattice with a spacing of at most ``max_spacing``
+    (Kamensky 2018, Section 4.3: contact points denser than, and independent
+    of, the mechanics quadrature). The weights of a facet sum to its area
+    under either rule.
+
+    Why: the potential acts between points. Where facets are several times
+    R_out across, a corner or an edge of one facet can pass between the
+    points of another unseen (docs/design/contact_in_run.md, "Do facets pass
+    through each other?").
+    """
+    quads = np.asarray(quads, dtype=np.int32)
+    wanted = quad_points_per_edge(quads, node_x, max_spacing)
+    ids = np.arange(len(quads), dtype=np.int32)
+    keep = wanted <= n_per_edge
+    sets = []
+    if keep.any():
+        sets.append(quad_facet_points(quads[keep], node_x, body, n_per_edge, "gauss", radius, ids[keep]))
+    for n in np.unique(wanted[~keep]):
+        group = wanted == n
+        sets.append(quad_facet_points(quads[group], node_x, body, int(n), "lattice", radius, ids[group]))
+    return ContactPoints.concatenate(sets) if len(sets) > 1 else sets[0]
 
 
 # -----------------------------------------------------------------------------

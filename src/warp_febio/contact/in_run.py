@@ -51,7 +51,8 @@ import warp as wp
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
-from .points import ContactPoints, quad_facet_points, tri_facet_points
+from .intersections import FacetIntersections
+from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size, tri_facet_points
 from .potential import ContactPotential, from_febio_block
 
 TYPE = "contact potential"
@@ -84,6 +85,27 @@ SMOOTH_EXCLUSION = 1.5
 #: pairs it adds are beyond R_out and contribute nothing. Not used with
 #: FEBio's form of the law, whose normal test selects pairs by the state.
 SMOOTH_SKIN = 0.2
+#: Largest spacing of the contact points of the smooth tier on a quad4 facet,
+#: in units of R_out, or None for FEBio's rule on every facet. A facet whose
+#: longest edge is more than twice this gets a regular sub-lattice of points
+#: at this spacing in place of FEBio's 2 x 2 Gauss points
+#: (contact/points.py, quad_facet_points_by_size); the others keep FEBio's
+#: rule. On the open mitral input, facets of opposing leaflets pass through
+#: each other for a short time where elements are three times R_out across,
+#: with FEBio's rule everywhere (docs/design/contact_in_run.md).
+SMOOTH_POINT_SPACING = 1.0
+#: Whether the results of every converged state carry the number of facet
+#: pairs of the interface that intersect (contact/intersections.py). A
+#: check, not a force: it does not change a solution.
+COUNT_INTERSECTIONS = True
+#: The same margin for FEBio's form of the law. Zero, the default, selects
+#: the pairs again at every update, as FEBio does. Above zero the list is
+#: kept as for the smooth tier and the normal test `w_tol` is applied when
+#: the pairs are evaluated (contact/search.py): the pairs that act are the
+#: same, the order of summation is not, so results agree to round-off and
+#: an iteration count may differ where a threshold is met closely. Left at
+#: zero until that has been measured on the FEBio comparisons.
+FEBIO_SKIN = 0.0
 _FACETS = ("quad4", "tri3")
 
 
@@ -160,6 +182,8 @@ class ContactPotentialInRun(Term):
         if tier == "smooth":
             kwargs["weight_mode"] = "reference"
             kwargs["skin"] = SMOOTH_SKIN * float(np.max(params.r_out))
+        else:
+            kwargs["skin"] = FEBIO_SKIN * float(np.max(params.r_out))
         self.r_out = float(np.max(params.r_out))
         # Contact points are addressed by entries of the field table: a point
         # moves with the `displacement` entries of its facet's nodes (for a
@@ -167,16 +191,26 @@ class ContactPotentialInRun(Term):
         entry = fields.entries_of("displacement")
         X = np.zeros((self.n, 3))
         X[entry] = model.mesh.nodes
-        sets = []
+        sets, triangles = [], []
+        quad_option = dict(n_per_edge=rule["quad_n_per_edge"])
+        quad_build = quad_facet_points
+        if tier == "smooth" and SMOOTH_POINT_SPACING:
+            quad_build = quad_facet_points_by_size
+            quad_option["max_spacing"] = SMOOTH_POINT_SPACING * float(np.max(params.r_out))
         for body, name in enumerate([primary] if same else [primary, secondary]):
             surface = model.mesh.surfaces[name]
             for kind, build, option in (
-                ("quad4", quad_facet_points, dict(n_per_edge=rule["quad_n_per_edge"])),
+                ("quad4", quad_build, quad_option),
                 ("tri3", tri_facet_points, dict(order=rule["tri_order"])),
             ):
                 facets = [entry[f] for f, t in zip(surface.facets, surface.facet_types) if t == kind]
                 if facets:
-                    sets.append(build(np.array(facets, dtype=np.int32), X, body, **option))
+                    facets = np.array(facets, dtype=np.int32)
+                    sets.append(build(facets, X, body, **option))
+                    # For the intersection check: each quad as two triangles.
+                    triangles.append(facets[:, :3])
+                    if kind == "quad4":
+                        triangles.append(facets[:, [0, 2, 3]])
         points = ContactPoints.concatenate(sets) if len(sets) > 1 else sets[0]
         # One class of pairs. Two surfaces interact with each other only; one
         # surface named twice interacts with itself.
@@ -186,6 +220,7 @@ class ContactPotentialInRun(Term):
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
         #: Pairs in the list. With a margin on the list (the smooth tier)
         #: some are beyond R_out; `pairs` counts those within.
+        self.intersections = FacetIntersections(np.concatenate(triangles), device) if COUNT_INTERSECTIONS else None
         self.candidates = 0
         self._pairs = 0
         self._K = None
@@ -250,8 +285,13 @@ class ContactPotentialInRun(Term):
         points with a nonzero traction; the rule of Wu et al. 2022). It is a
         sum of step functions of the state, so it is an output and not an
         objective: its gradient is zero almost everywhere."""
-        return {
+        out = {
             "contact area": self.potential.contact_area() if self.pairs else 0.0,
             "pairs": self.pairs,
             "energy": self.potential.energy_value() if self.pairs else 0.0,
         }
+        if self.intersections is not None:
+            # Facet pairs of the interface that cut through each other at
+            # this state: zero in a sound solution.
+            out["intersecting facet pairs"] = self.intersections.count(self.x)
+        return out
