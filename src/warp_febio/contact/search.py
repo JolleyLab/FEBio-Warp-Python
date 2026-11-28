@@ -55,8 +55,13 @@ pairs beyond the outer radius contribute nothing to the energy, the force or
 the tangent, so the result is the one without a margin. What it buys is a
 pair list, and with it a sparsity pattern of the contact tangent, that stays
 the same over many iterates, so that a direct solver need not analyse a new
-pattern at each of them. It needs a selection that does not depend on the
-current normals, so it is refused with ``w_tol`` above zero.
+pattern at each of them. The list must not depend on the state. With
+``w_tol`` above zero and a margin, the normal test is therefore taken out of
+the selection and applied when the pairs are evaluated: `build` writes one
+flag per pair of the list (``pair_on``: within the outer radius and passing
+the normal test at the current normals), and the pair kernels skip the pairs
+whose flag is zero. The pairs that act are those a list without a margin
+would hold; the order of summation differs, so results agree to round-off.
 
 Not yet implemented from FEBio: ``check_intersections``.
 """
@@ -287,6 +292,31 @@ def total_from_scan(
 
 
 @wp.kernel
+def flag_pairs(
+    pairs: wp.array(dtype=wp.vec2i),
+    n_pairs: wp.array(dtype=int),
+    pts: wp.array(dtype=vec3d),
+    normals: wp.array(dtype=vec3d),
+    radius: wp.array(dtype=f64),
+    body: wp.array(dtype=int),
+    pair_class: wp.array2d(dtype=int),
+    r_out: wp.array(dtype=f64),
+    w_tol: f64,
+    pair_on: wp.array(dtype=int),
+):
+    """pair_on[k] = 1 where pair k of the list is within the outer radius and
+    passes the normal test now (the test `pair_active` makes in a selection
+    without a margin), else 0."""
+    k = wp.tid()
+    if k >= n_pairs[0]:
+        return
+    if pair_active(pairs[k][0], pairs[k][1], pts, normals, radius, body, pair_class, r_out, w_tol, f64(0.0)):
+        pair_on[k] = 1
+    else:
+        pair_on[k] = 0
+
+
+@wp.kernel
 def largest_point_move(pts: wp.array(dtype=vec3d), pts0: wp.array(dtype=vec3d), largest: wp.array(dtype=f64)):
     """largest[0] = max over points of |pts - pts0|^2."""
     i = wp.tid()
@@ -334,8 +364,9 @@ class PairSearch:
         self.skin = float(skin)
         if self.skin < 0.0:
             raise ValueError("skin must not be negative")
-        if self.skin > 0.0 and self.w_tol > 0.0:
-            raise ValueError("a pair list with a margin (skin) needs w_tol = 0: the normal test depends on the state")
+        #: With a margin and the normal test, the test moves from the
+        #: selection to the evaluation (module notes).
+        self.gate_at_evaluation = self.skin > 0.0 and self.w_tol > 0.0
         pair_class = np.asarray(pair_class, dtype=np.int32)
         r_out = np.asarray(r_out, dtype=np.float64)
         if pair_class.ndim != 2 or pair_class.shape[0] != pair_class.shape[1]:
@@ -367,6 +398,7 @@ class PairSearch:
         self.n_pairs_dev = wp.zeros(1, dtype=int, device=device)
         self.capacity = int(pairs_per_point * self.n_pts)
         self.pairs = wp.zeros(self.capacity, dtype=wp.vec2i, device=device)
+        self.pair_on = wp.ones(self.capacity, dtype=int, device=device)
         self.grid = wp.HashGrid(grid_dim, grid_dim, grid_dim, device=device, dtype=f64)
         # every pair whose effective distance can be below r_out must be in reach
         self.search_radius = float(r_out.max() + 2.0 * points.radius.max() + self.skin)
@@ -418,7 +450,7 @@ class PairSearch:
             self.element,
             self.pair_class,
             self.r_out,
-            f64(self.w_tol),
+            f64(0.0 if self.gate_at_evaluation else self.w_tol),
             self.pt_nodes,
             self.exclusion,
             f64(self.search_radius),
@@ -460,6 +492,7 @@ class PairSearch:
         self.update_points(node_x)
         if sync and self._list_still_valid():
             self.reuses += 1
+            self._flag_pairs()
             return self.n_pairs
         self._built_at = None
         self.builds += 1
@@ -493,7 +526,30 @@ class PairSearch:
                 return self.build(node_x, sync=True)
             if self.skin > 0.0:
                 self._built_at = wp.clone(self.pts)
+        self._flag_pairs()
         return self.n_pairs
+
+    def _flag_pairs(self) -> None:
+        """pair_on for the list in hand at the current points and normals."""
+        if not self.gate_at_evaluation:
+            return
+        wp.launch(
+            flag_pairs,
+            dim=self.launch_dim(),
+            inputs=[
+                self.pairs,
+                self.n_pairs_dev,
+                self.pts,
+                self.normals,
+                self.radius,
+                self.body,
+                self.pair_class,
+                self.r_out,
+                f64(self.w_tol),
+            ],
+            outputs=[self.pair_on],
+            device=self.device,
+        )
 
     def check_overflow(self) -> bool:
         """Host read of the pair count. On overflow the buffer is regrown, the
@@ -504,6 +560,7 @@ class PairSearch:
         if self.n_pairs > self.capacity:
             self.capacity = int(1.5 * self.n_pairs) + 16
             self.pairs = wp.zeros(self.capacity, dtype=wp.vec2i, device=self.device)
+            self.pair_on = wp.ones(self.capacity, dtype=int, device=self.device)
             self.n_pairs_dev.zero_()
             self.n_pairs = 0
             return True

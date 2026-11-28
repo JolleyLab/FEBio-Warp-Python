@@ -137,11 +137,31 @@ class PairListMarginTests(unittest.TestCase):
         self.assertEqual(second.nnz_sync(), nnz)
         np.testing.assert_array_equal(second.columns.numpy()[:nnz], columns)
 
-    def test_refused_with_the_normal_test(self):
-        with self.assertRaises(ValueError):
-            ContactPotential(
-                self.pts, self.P, np.zeros((2, 2), dtype=int), self.nodes, self.n, w_tol=0.6, device=DEVICE, skin=0.1
+    def test_with_the_normal_test_the_test_moves_to_the_evaluation(self):
+        """w_tol above zero and a margin: the list no longer depends on the
+        normals, and each pair carries a flag from the normal test. The pairs
+        that act, and with them energy, force and tangent, are those of a
+        list without a margin."""
+
+        def potential(skin):
+            return ContactPotential(
+                self.pts, self.P, np.zeros((2, 2), dtype=int), self.nodes, self.n, w_tol=0.6, device=DEVICE, skin=skin
             )
+
+        rng = np.random.default_rng(5)
+        plain, margin = potential(0.0), potential(0.2)
+        self.assertTrue(margin.search.gate_at_evaluation)
+        nodes = self.nodes.copy()
+        for _ in range(4):
+            nodes = nodes + 0.02 * rng.normal(size=nodes.shape)
+            n0, a0, E0, f0, K0 = self.evaluate(plain, nodes)
+            n1, a1, E1, f1, K1 = self.evaluate(margin, nodes)
+            self.assertGreater(n1, n0)
+            self.assertEqual((a0, a1), (n0, n0))
+            self.assertAlmostEqual(E1, E0, delta=1e-12 * abs(E0))
+            np.testing.assert_allclose(f1, f0, rtol=1e-12, atol=1e-13 * abs(f0).max())
+            np.testing.assert_allclose(K1, K0, rtol=1e-12, atol=1e-13 * abs(K0).max())
+        self.assertGreater(margin.search.reuses, 0)
 
 
 class ForceLawTests(unittest.TestCase):

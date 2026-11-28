@@ -245,6 +245,7 @@ def G_energy(s: f64, p: f64, s_in: f64, c1: f64, c2: f64) -> f64:
 def pair_energy_force(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),
     radius: wp.array(dtype=f64),
@@ -269,8 +270,9 @@ def pair_energy_force(
     dist = wp.length(d)
     r = dist - radius[i] - radius[j]
     s = r / r_out[c]
-    # out of range, or overlapping capsules, where the law is undefined
-    if s >= f64(1.0) or r <= f64(0.0):
+    # out of range, or overlapping capsules, where the law is undefined; or
+    # switched off by the normal test (search.py, pair_on)
+    if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         return
     C = weight[i] * weight[j]
     wp.atomic_add(energy, 0, C * r_out[c] * kcs[c] * G_energy(s, p[c], s_in[c], c1[c], c2[c]))
@@ -284,6 +286,7 @@ def pair_energy_force(
 def pair_hessian_blocks(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),
     radius: wp.array(dtype=f64),
@@ -308,7 +311,7 @@ def pair_hessian_blocks(
     dist = wp.length(d)
     r = dist - radius[i] - radius[j]
     s = r / r_out[c]
-    if s >= f64(1.0) or r <= f64(0.0):
+    if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         H[k] = mat33d()
         return
     C = weight[i] * weight[j]
@@ -399,6 +402,7 @@ def pair_triplets(
 def count_active_pairs(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     radius: wp.array(dtype=f64),
     body: wp.array(dtype=int),
@@ -414,7 +418,7 @@ def count_active_pairs(
     i = pairs[k][0]
     j = pairs[k][1]
     r = wp.length(pts[j] - pts[i]) - radius[i] - radius[j]
-    if r < r_out[pair_class[body[i], body[j]]] and r > f64(0.0):
+    if r < r_out[pair_class[body[i], body[j]]] and r > f64(0.0) and pair_on[k] != 0:
         wp.atomic_add(count, 0, 1)
 
 
@@ -514,20 +518,25 @@ class ContactPotential:
         wp.launch(
             count_active_pairs,
             dim=s.launch_dim(),
-            inputs=[s.pairs, s.n_pairs_dev, s.pts, s.radius, s.body, s.pair_class, self.tables[5]],
+            inputs=[s.pairs, s.n_pairs_dev, s.pair_on, s.pts, s.radius, s.body, s.pair_class, self.tables[5]],
             outputs=[self._active],
             device=self.device,
         )
         return int(self._active.numpy()[0])
 
+    def point_weights(self) -> wp.array:
+        """The integration weights the law uses: of the reference
+        configuration, or FEBio's current ones (``weight_mode``)."""
+        return self.search.cur_weight if self.weight_mode == "current" else self.weight
+
     def _pair_args(self):
         s = self.search
-        w = s.cur_weight if self.weight_mode == "current" else self.weight
         return [
             s.pairs,
             s.n_pairs_dev,
+            s.pair_on,
             s.pts,
-            w,
+            self.point_weights(),
             s.radius,
             s.body,
             s.pair_class,

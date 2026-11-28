@@ -75,6 +75,7 @@ MEASURES = ("contact energy", "contact force", "soft contact area")
 def _pair_force_sum(
     pairs: wp.array(dtype=wp.vec2i),
     n_pairs: wp.array(dtype=int),
+    pair_on: wp.array(dtype=int),
     pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),
     radius: wp.array(dtype=f64),
@@ -98,7 +99,7 @@ def _pair_force_sum(
     c = pair_class[body[i], body[j]]
     r = wp.length(pts[j] - pts[i]) - radius[i] - radius[j]
     s = r / r_out[c]
-    if s >= f64(1.0) or r <= f64(0.0):
+    if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         return
     wp.atomic_add(total, 0, weight[i] * weight[j] * kcs[c] * g_force(s, p[c], s_in[c], c1[c], c2[c]))
 
@@ -180,7 +181,7 @@ class CoaptationMeasures:
             wp.launch(
                 _soft_area,
                 dim=s.n_pts,
-                inputs=[pot.f_pts, args[3], self._area, f64(self.traction_scale**2)],
+                inputs=[pot.f_pts, pot.point_weights(), self._area, f64(self.traction_scale**2)],
                 outputs=[self._soft],
                 device=device,
             )
