@@ -36,7 +36,9 @@ import warp as wp
 
 from ..assembly.system import SolveError, State, System
 from ..compiled import inspect, shell_directors
-from ..constraints import slide_line
+from ..constraints import rigid, slide_line
+from ..contact import sliding_elastic
+from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
@@ -88,6 +90,19 @@ def dynamic_support(control):
     return IMPLEMENTED, note
 
 
+def contact_support(record, model):
+    """Coverage of one contact record, by its type."""
+    known = sliding_elastic.inspect_contact(record, model)
+    return known if known is not None else inspect_contact(record, model)
+
+
+def contact_records(model) -> list:
+    """The contact interfaces that act in the run: those of the model and,
+    with one step, those of the step (as for loads; activation by step is
+    reserved)."""
+    return model.contact + (model.steps[0].contact if len(model.steps) == 1 else [])
+
+
 def inspect_model(model):
     """The coverage report of this run path: what `build_system` can build."""
     report = inspect(
@@ -97,7 +112,7 @@ def inspect_model(model):
         line_support=line_support,
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
-        contact_support=inspect_contact,
+        contact_support=contact_support,
         constraint_support=slide_line.inspect_constraint,
     )
     if is_dynamic(model):
@@ -124,6 +139,8 @@ def select_domain(model, block, fields, directors, device, solids="dedicated"):
     Discrete section.
     """
     dom = model.domain_of(block.name)
+    if rigid.is_fixed_rigid_part(model, block.name):
+        return rigid.FixedRigidPart(block.name)
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device)
     bound, _ = bind_material(model.material(dom.material), model)
@@ -242,8 +259,12 @@ def build_system(
             report.add(*row)
     # A default that is not FEBio's, where it applies to this model, is said
     # in the report.
-    if contact != FEBIO["contact"] and model.contact:
-        for record in model.contact:
+    # Only for the contact potential: the argument does not apply to another
+    # kind of interface. With one step, an interface of the step counts too.
+    if contact != FEBIO["contact"]:
+        for record in contact_records(model):
+            if record.type != POTENTIAL_TYPE:
+                continue
             report.add(
                 "contact",
                 record.type,
@@ -276,7 +297,10 @@ def build_system(
             continue  # not a term: applied through the mass blocks, below
         terms.append(select_load(record, model, fields, directors, device))
     # Contact interfaces, after the domains and loads as in FEBio's solver.
-    for record in model.contact:
+    for record in contact_records(model):
+        if record.type == sliding_elastic.TYPE:
+            terms.append(sliding_elastic.SlidingElastic(record, model, fields, device))
+            continue
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
         # A look at the undeformed state: pairs that act there mean surfaces
         # that start in contact, or an exclusion rule that does not fit the
@@ -307,6 +331,8 @@ def build_system(
         # Reference density of each part, then the mass of every term and
         # the mass damping coefficients, once (analysis/dynamics.py).
         for term, block in zip(terms, model.mesh.blocks):
+            if isinstance(term, rigid.FixedRigidPart):
+                continue  # no mass: the body does not move
             material = model.material(model.domain_of(block.name).material)
             term.density = float(material.params.get("density", 1.0))
         for term, block in zip(terms, model.mesh.blocks):

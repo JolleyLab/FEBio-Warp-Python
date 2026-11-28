@@ -3,6 +3,7 @@
 """The choices of a run by area (analysis/choices.py): one argument of
 `build_system` per area, with FEBio's behavior as one of its values."""
 
+import copy
 import inspect
 import json
 import pathlib
@@ -57,6 +58,23 @@ class ChoiceTests(unittest.TestCase):
         notes = [e.note for e in damped.report.entries if "the default" in e.note]
         self.assertEqual(len(notes), 1)
         self.assertIn('damping_tangent="febio"', notes[0])
+        # The contact argument is about the contact potential only: with a
+        # sliding-elastic interface beside a potential, one row, on the
+        # potential.
+        both = model_of("se_patch_to_target")
+        potential = copy.deepcopy(model_of("sh_self_contact_fold").contact[0])
+        potential.attrs["name"] = "self"
+        potential.attrs["surface_pair"] = both.contact[0].attrs["surface_pair"]
+        both.contact.append(potential)
+        rows = [e for e in build_system(both, device=DEVICE).report.entries if "the default" in e.note]
+        self.assertEqual([(e.febio_name, e.where) for e in rows], [("contact potential", "self")])
+        # A potential declared inside the only step acts in the run, and the
+        # report says the same of it.
+        in_step = model_of("sh_self_contact_fold")
+        in_step.steps[0].contact, in_step.contact = in_step.contact, []
+        notes = [e.note for e in build_system(in_step, device=DEVICE).report.entries if "the default" in e.note]
+        self.assertEqual(len(notes), 1)
+        self.assertIn('build_system(model, contact="febio")', notes[0])
         # A model with neither has nothing to say.
         plain = build_system(model_of("ch_spring_chords"), device=DEVICE)
         self.assertFalse(any("the default" in e.note for e in plain.report.entries))

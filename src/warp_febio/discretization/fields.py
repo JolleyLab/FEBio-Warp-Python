@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..constraints.prescribed import nodal_scale
+from ..constraints.rigid_parts import fixed_rigid_materials, fixed_rigid_nodes
 
 # FEBio variable names, and the component tags FEBio uses for them in input
 # files (x_dof, sx_dof, <dof>z</dof>, ...).
@@ -134,8 +135,12 @@ def build_field_table(model) -> FieldTable:
     N = len(mesh.nodes)
     active = np.zeros((N, len(VARIABLES)), dtype=bool)
     active[:, 0] = True
+    # A fixed rigid part is geometry (constraints/rigid.py): its nodes keep a
+    # displacement entry, fixed below, and get no shell displacement.
+    rigid = fixed_rigid_materials(model)
     for block in mesh.blocks:
-        if model.domain_of(block.name).kind == "ShellDomain":
+        dom = model.domain_of(block.name)
+        if dom.kind == "ShellDomain" and dom.material not in rigid:
             active[np.unique(block.connectivity), 1] = True
     entry = np.full(active.shape, -1, dtype=np.int32)
     entry[active] = np.arange(active.sum(), dtype=np.int32)
@@ -154,6 +159,9 @@ def build_field_table(model) -> FieldTable:
     isolated = isolated_nodes(model)
     if len(isolated):
         table.bc[table.entries_of("displacement", isolated)] = FIXED
+    rigid_nodes = fixed_rigid_nodes(model)
+    if len(rigid_nodes):
+        table.bc[table.entries_of("displacement", rigid_nodes)] = FIXED
     # Global conditions and those of each step. Per-step activation belongs to
     # the step driver; with one step, as here, the two are the same.
     for r in model.boundary + [b for s in model.steps for b in s.boundary]:

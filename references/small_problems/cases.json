@@ -184,6 +184,35 @@
   ]
  },
  {
+  "case": "se_patch_to_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "se_patch_to_target_flipped",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "flip_primary",
+   "flip_secondary"
+  ]
+ },
+ {
+  "case": "se_patch_to_quad_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "quad4 target"
+  ]
+ },
+ {
   "case": "sh_self_contact_fold",
   "tier": 2,
   "tags": [

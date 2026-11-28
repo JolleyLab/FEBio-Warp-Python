@@ -1185,6 +1185,148 @@ def slide_line_moving_curve():
     return _slide_line_patch(slide_line_moving_curve.__doc__ + _slide_line_patch.__doc__, target_fixed=False)
 
 
+def shell_patch_to_rigid_target(flip=0, facets="tri3"):
+    """A Lee-Sacks shell patch drawn onto a fixed rigid surface by sliding-elastic contact.
+
+    The 10 mm patch of `sh_lee_sacks_pressure`, 6x6 quad4 shells, static,
+    with its four edges pinned. Above it lies a curved surface of 200 tri3
+    shells of "rigid body" material, fixed in all six components by a
+    "rigid_fixed" entry. A "sliding-elastic" interface with the tension flag
+    joins the patch (primary) to the surface (secondary): each integration
+    point of the patch is projected along the patch normal onto the surface
+    and drawn toward it by a penalty on the gap, which a load curve ramps
+    from zero over ten steps. This is the shape enforcement of FEBio FINESSE
+    (Laurence et al., Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3)
+    in small, with the settings of its public inputs (FEBio model
+    repository, project 137). The suite has no problem with the tension flag.
+    """
+    n, m = 6, 10
+    sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
+    edge = sheet.edge(lambda i, j: i in (0, n) or j in (0, n))
+
+    def height(x, y):
+        a, b = (x - 5.0) / 5.0, (y - 5.0) / 5.0
+        return 0.5 + 0.9 * math.exp(-1.5 * (a * a + b * b)) + 0.15 * a - 0.1 * a * b
+
+    first = (n + 1) ** 2 + 1
+    tid = lambda i, j: first + i + (m + 1) * j  # noqa: E731
+    # The surface overhangs the patch, and its grid is placed so that no
+    # integration point of the patch projects onto an edge of a triangle:
+    # there two facets are equally good and round-off would choose.
+    span_x = lambda k: -1.13 + 12.3 * k / m  # noqa: E731
+    span_y = lambda k: -0.87 + 12.1 * k / m  # noqa: E731
+    target_nodes = {
+        tid(i, j): (span_x(i), span_y(j), height(span_x(i), span_y(j))) for j in range(m + 1) for i in range(m + 1)
+    }
+    # Triangles ordered so that their normals point down, toward the patch:
+    # FEBio's ray test accepts a facet only if its normal opposes the ray.
+    triangles = []
+    for j in range(m):
+        for i in range(m):
+            a, b, c, d = tid(i, j), tid(i + 1, j), tid(i + 1, j + 1), tid(i, j + 1)
+            # A quad4 target facet is one bilinear patch (the target of the
+            # synthetic FINESSE cases is the mesh of a simulation).
+            triangles += [(a, c, b), (a, d, c)] if facets == "tri3" else [(a, d, c, b)]
+    target_ids = range(n * n + 1, n * n + 1 + len(triangles))
+
+    nodes_xml, elements_xml = sheet.mesh_xml("Leaflet").split("\n\t\t<Elements", 1)
+    elements_xml = "\t\t<Elements" + elements_xml
+    target_mesh = (
+        '\t\t<Nodes name="Object2">\n'
+        + "\n".join(f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in target_nodes.items())
+        + "\n\t\t</Nodes>"
+    )
+    target_elements = (
+        f'\t\t<Elements type="{facets}" name="Target">\n'
+        + "\n".join(f'\t\t\t<elem id="{i}">{",".join(map(str, c))}</elem>' for i, c in zip(target_ids, triangles))
+        + "\n\t\t</Elements>"
+    )
+    target_surface = (
+        '\t\t<Surface name="target">\n'
+        + "\n".join(
+            f'\t\t\t<{facets} id="{k}">{",".join(map(str, c))}</{facets}>' for k, c in enumerate(triangles, start=1)
+        )
+        + "\n\t\t</Surface>"
+    )
+    t = ",".join([f"{THICKNESS:g}"] * 4)
+    thickness = (
+        '\t\t<ElementData type="shell thickness" elem_set="Leaflet">\n'
+        + "\n".join(f'\t\t\t<e lid="{i}">{t}</e>' for i in sheet.elems)
+        + "\n\t\t</ElementData>"
+    )
+    return deck(
+        shell_patch_to_rigid_target.__doc__,
+        [
+            control(steps=10, dt=0.1),
+            section(
+                "Material",
+                material_xml(1, "m", "lee_sacks"),
+                '\t\t<material id="2" name="target" type="rigid body">\n'
+                "\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>\n\t\t</material>",
+            ),
+            section(
+                "Mesh",
+                nodes_xml,
+                target_mesh,
+                elements_xml,
+                target_elements,
+                nodeset("edge", edge),
+                surface("leaflet", list(sheet.elems.values())),
+                target_surface,
+                '\t\t<SurfacePair name="enforce">\n\t\t\t<primary>leaflet</primary>\n'
+                "\t\t\t<secondary>target</secondary>\n\t\t</SurfacePair>",
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Leaflet" mat="m" type="elastic-shell">\n'
+                "\t\t\t<shell_thickness>0</shell_thickness>\n"
+                "\t\t\t<shell_normal_nodal>1</shell_normal_nodal>\n\t\t</ShellDomain>",
+                '\t\t<ShellDomain name="Target" mat="target">\n'
+                "\t\t\t<shell_thickness>0</shell_thickness>\n\t\t</ShellDomain>",
+            ),
+            section("MeshData", thickness),
+            section(
+                "Boundary",
+                '\t\t<bc name="pin" node_set="edge" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Rigid",
+                '\t\t<rigid_bc name="hold_target" type="rigid_fixed">\n\t\t\t<rb>target</rb>\n'
+                + "".join(f"\t\t\t<R{c}_dof>1</R{c}_dof>\n" for c in "xyzuvw")
+                + "\t\t</rigid_bc>",
+            ),
+            section(
+                "Contact",
+                '\t\t<contact name="enforce" surface_pair="enforce" type="sliding-elastic">\n'
+                "\t\t\t<laugon>PENALTY</laugon>\n\t\t\t<tolerance>0.1</tolerance>\n"
+                "\t\t\t<gaptol>0</gaptol>\n"
+                '\t\t\t<penalty lc="1">30</penalty>\n'
+                "\t\t\t<auto_penalty>0</auto_penalty>\n\t\t\t<update_penalty>0</update_penalty>\n"
+                "\t\t\t<two_pass>0</two_pass>\n\t\t\t<knmult>0</knmult>\n"
+                "\t\t\t<search_tol>0.01</search_tol>\n"
+                "\t\t\t<symmetric_stiffness>0</symmetric_stiffness>\n"
+                "\t\t\t<search_radius>5</search_radius>\n\t\t\t<seg_up>0</seg_up>\n"
+                "\t\t\t<tension>1</tension>\n"
+                "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>10</maxaug>\n"
+                "\t\t\t<node_reloc>0</node_reloc>\n\t\t\t<fric_coeff>0</fric_coeff>\n"
+                "\t\t\t<smooth_aug>1</smooth_aug>\n"
+                f"\t\t\t<flip_primary>{flip}</flip_primary>\n\t\t\t<flip_secondary>{flip}</flip_secondary>\n"
+                "\t\t\t<shell_bottom_primary>0</shell_bottom_primary>\n"
+                "\t\t\t<shell_bottom_secondary>0</shell_bottom_secondary>\n"
+                "\t\t\t<offset>0</offset>\n\t\t</contact>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+                '<face_data data="contact gap;contact pressure" delim="," surface="leaflet"/>',
+                '<element_data data="Ex;Ey;Ez;Exy;Eyz;Exz;E1;E2;E3" delim="," elem_set="Leaflet"/>',
+            ),
+        ],
+    )
+
+
 def shell_self_contact():
     """Self-contact of one shell surface under the contact potential.
 
@@ -1387,6 +1529,13 @@ def main() -> None:
         slide_line_smooth_step(), 2, ["slide-line", "load curve SMOOTH STEP"])  # fmt: skip
     cases["sl_moving_curve"] = (
         slide_line_moving_curve(), 2, ["slide-line", "Edge", "elastic-shell"])  # fmt: skip
+    cases["se_patch_to_target"] = (
+        shell_patch_to_rigid_target(), 2, ["sliding-elastic", "tension", "rigid body", "elastic-shell"])  # fmt: skip
+    # The same with both surfaces flipped, as the public FINESSE inputs have them.
+    cases["se_patch_to_target_flipped"] = (
+        shell_patch_to_rigid_target(flip=1), 2, ["sliding-elastic", "tension", "flip_primary", "flip_secondary"])  # fmt: skip
+    cases["se_patch_to_quad_target"] = (
+        shell_patch_to_rigid_target(facets="quad4"), 2, ["sliding-elastic", "tension", "quad4 target"])  # fmt: skip
     cases["sh_self_contact_fold"] = (
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
     cases["bk_ring_in_tube"] = (
