@@ -124,10 +124,10 @@ class InRunTests(unittest.TestCase):
         in_run.SMOOTH_POINT_SPACING = 0.1
         try:
             fine = build_system(self.model(), device=DEVICE, contact="smooth")
-            febio = build_system(self.model(), device=DEVICE)
+            febio = build_system(self.model(), device=DEVICE, contact="febio")
         finally:
             in_run.SMOOTH_POINT_SPACING = kept
-        default = build_system(self.model(), device=DEVICE, contact="smooth")
+        default = build_system(self.model(), device=DEVICE)
         count = lambda system: next(t for t in system.terms if t.element_type == "contact").potential.points.count
         self.assertEqual(count(febio), 4 * 54)  # 54 quad4 facets, 2 x 2 each
         self.assertGreater(count(fine), 4 * count(febio))

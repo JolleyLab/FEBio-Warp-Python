@@ -43,7 +43,6 @@ from ..elements.brick_domain import BrickDomain
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
 from ..elements.line_builders import (
-    SPRING_MODES,
     build_discrete_domains,
     build_truss_domain,
     discrete_coverage,
@@ -55,6 +54,8 @@ from ..loads import mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
+from .choices import DEFAULTS, FEBIO
+from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
 
@@ -184,30 +185,46 @@ def select_load(record, model, fields, directors, device):
 def build_system(
     model,
     device=None,
-    solids: str = "dedicated",
-    contact: str = "febio",
-    springs: str = "febio",
+    solids: str = DEFAULTS["solids"],
+    contact: str = DEFAULTS["contact"],
+    springs: str = DEFAULTS["springs"],
     spring_smoothing_length: float | None = None,
+    damping_tangent: str = DEFAULTS["damping_tangent"],
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
     Raises CoverageError, carrying the report, if the model needs a feature
     that is not supported. The coverage rules are those of pull request 5,
     extended by what this run path adds (loads, tet4).
+
+    Where this code has a form of its own beside FEBio's, one argument per
+    area chooses, with FEBio's behavior as one of its values
+    (analysis/choices.py lists them; `build_system(model, **FEBIO)` gives
+    FEBio's in every area):
+
     solids: "dedicated" (hex8 by the hand-written brick kernel) or
     "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
-    contact: "febio" (FEBio's contact potential, the default) or "smooth" (the
-    form for gradients; contact/in_run.py, TIERS).
+    contact: "smooth" (the default: the form of the contact potential for a
+    GPU and for gradients; contact/in_run.py, TIERS) or "febio" (FEBio's
+    contact potential, for comparisons with FEBio). Not FEBio's model by
+    default: the coverage report of the system says so when the model has
+    contact.
     springs: "febio" (the springs as the input has them, the default) or
     "smooth" (every tension-only spring with the corner at its slack length
     rounded over `spring_smoothing_length`, a length in the units of the
     input, which must then be given; elements/line_builders.py,
     SPRING_MODES). For optimization. Not FEBio's model: the coverage report
-    of the system (`system.report`) lists the springs it changes and by how
-    much the force can differ.
+    lists the springs it changes and by how much the force can differ.
+    damping_tangent: "exact" (the default: the derivative of the mass
+    damping force) or "febio" (FEBio's stiffness for it, which reproduces
+    FEBio's iteration counts); System.damping_tangent.
+
+    `system.choices` holds the values in use, and
+    `analysis.choices.describe(system.choices)` prints them.
     """
-    if springs not in SPRING_MODES:
-        raise ValueError(f"springs must be one of {SPRING_MODES}, got {springs!r}")
+    chosen = dict(solids=solids, contact=contact, springs=springs, damping_tangent=damping_tangent)
+    for argument, value in chosen.items():
+        check_choice(argument, value)
     if springs == "smooth" and (spring_smoothing_length is None or spring_smoothing_length < 0.0):
         raise ValueError(
             'springs="smooth" needs spring_smoothing_length: the length, in the units of the input, over which '
@@ -221,6 +238,30 @@ def build_system(
     if springs == "smooth":
         for row in smooth_spring_report(model, float(spring_smoothing_length)):
             report.add(*row)
+    # A default that is not FEBio's, where it applies to this model, is said
+    # in the report.
+    if contact != FEBIO["contact"] and model.contact:
+        for record in model.contact:
+            report.add(
+                "contact",
+                record.type,
+                IMPLEMENTED,
+                record.name or record.attrs.get("surface_pair", ""),
+                f'contact="{contact}"' + (" (the default)" if contact == DEFAULTS["contact"] else "") + ": "
+                "the smooth form of the law, not FEBio's model (no normal test w_tol, reference weights, contact "
+                'points by facet size). For FEBio\'s contact potential: build_system(model, contact="febio")',
+            )
+    if damping_tangent != FEBIO["damping_tangent"] and is_dynamic(model) and mass_damping.damping_by_part(model):
+        report.add(
+            "load",
+            mass_damping.TYPE,
+            IMPLEMENTED,
+            "Newton tangent",
+            f'damping_tangent="{damping_tangent}"'
+            + (" (the default)" if damping_tangent == DEFAULTS["damping_tangent"] else "")
+            + ": the same solution as FEBio's in fewer iterations. For FEBio's iteration path: "
+            'build_system(model, damping_tangent="febio")',
+        )
     device = wp.get_device(device)
     fields = build_field_table(model)
     directors = shell_directors(model)
@@ -235,9 +276,24 @@ def build_system(
     # Contact interfaces, after the domains and loads as in FEBio's solver.
     for record in model.contact:
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
+        # A look at the undeformed state: pairs that act there mean surfaces
+        # that start in contact, or an exclusion rule that does not fit the
+        # input. Either is said in the report.
+        at_rest = terms[-1].pairs_in_reference_state()
+        if at_rest:
+            report.add(
+                "contact",
+                record.type,
+                IMPLEMENTED,
+                terms[-1].name,
+                f"{at_rest} point pairs are within R_out in the undeformed configuration and act from time zero: "
+                "the surfaces start in contact, or pairs within one surface are not excluded (R0_min, exclude_neighbors)",
+            )
     system = System(model, fields, terms, device)
     system.report = report
     system.springs = springs
+    system.choices = chosen
+    system.damping_tangent = damping_tangent
     if is_dynamic(model):
         # Reference density of each part, then the mass of every term and
         # the mass damping coefficients, once (analysis/dynamics.py).

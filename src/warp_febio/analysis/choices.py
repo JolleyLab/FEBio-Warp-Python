@@ -1,0 +1,140 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The choices a run makes where FEBio-Warp can differ from FEBio, by area.
+
+FEBio decides the inputs, the formulations and the outputs. In a few areas
+this code has a form that suits a GPU and gradients better than FEBio's, and
+FEBio's form beside it. Each such area has one argument of `build_system`
+with FEBio's behavior as one of its values. This module is the one list of
+them: the argument, the values, which is the default and which is FEBio's.
+
+    build_system(model)                          the defaults below
+    build_system(model, contact="febio")         FEBio's contact potential
+    build_system(model, **FEBIO)                 FEBio's value in every area
+
+A default differs from FEBio's value only where that was measured and
+written down (docs/design/deviations.md, "Defaults, and FEBio's value for
+each"). When a default that is not FEBio's applies to a model, the coverage
+report of the system says so in a row of its own, and `describe` prints the
+choices of a system.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Choice:
+    """One area with more than one form.
+
+    Args:
+        area: What it is about, in a word or two.
+        argument: The keyword of `build_system`.
+        default: The value used when the argument is not given.
+        febio: The value that gives FEBio's behavior.
+        values: Each value with one line on what it is.
+        why: Why the default is what it is, with where it was measured.
+    """
+
+    area: str
+    argument: str
+    default: str
+    febio: str
+    values: dict
+    why: str
+
+
+CHOICES = (
+    Choice(
+        area="contact potential",
+        argument="contact",
+        default="smooth",
+        febio="febio",
+        values={
+            "smooth": (
+                "no normal test w_tol; pairs excluded by neighbors and by reference distance; weights of the "
+                "reference configuration; contact points by facet size; the pair list kept over iterates"
+            ),
+            "febio": "FEBio's FEContactPotential: the normal test w_tol, current weights, FEBio's contact points",
+        },
+        why=(
+            "the contact energy is smooth and its tangent exact, so gradients through closure are exact; fewer "
+            "Newton iterations and less time; no facet crossings on the open mitral input; leaflet stresses as "
+            "close to FEBio's as those of FEBio's form (docs/design/contact_in_run.md, section 6)"
+        ),
+    ),
+    Choice(
+        area="mass damping tangent",
+        argument="damping_tangent",
+        default="exact",
+        febio="febio",
+        values={
+            "exact": "the derivative of the damping force, C gamma / (beta dt) per unit mass",
+            "febio": "FEBio's stiffness C / dt per unit mass, with the sign of each domain as in FEBio",
+            "consistent": "FEBio's stiffness with one sign for every domain",
+        },
+        why=(
+            "one tangent for Newton and for the adjoint, and the same solution in a quarter to a half of the "
+            "iterations (docs/design/dynamics.md, decision D4)"
+        ),
+    ),
+    Choice(
+        area="tension-only springs",
+        argument="springs",
+        default="febio",
+        febio="febio",
+        values={
+            "febio": "the springs as the input has them",
+            "smooth": (
+                "the corner at the slack length rounded over spring_smoothing_length, which must be given; "
+                "for optimization"
+            ),
+        },
+        why="FEBio's law is the default: rounding changes the model by a length only the user can choose",
+    ),
+    Choice(
+        area="hex8 solids",
+        argument="solids",
+        default="dedicated",
+        febio="dedicated",
+        values={
+            "dedicated": "the hand-written brick kernel, as FEBio's elastic solid domain",
+            "warp.fem": "the same element through warp.fem (static only)",
+        },
+        why="both follow FEBio's formulation; the dedicated kernel also has the mass",
+    ),
+)
+
+#: The arguments of `build_system` that give FEBio's behavior in every area:
+#: build_system(model, **FEBIO).
+FEBIO = {c.argument: c.febio for c in CHOICES}
+#: The defaults: what build_system(model) uses.
+DEFAULTS = {c.argument: c.default for c in CHOICES}
+
+
+def choice(argument: str) -> Choice:
+    return next(c for c in CHOICES if c.argument == argument)
+
+
+def check(argument: str, value: str) -> str:
+    """`value` if it is one of the values of the area, else a ValueError that
+    lists them."""
+    c = choice(argument)
+    if value not in c.values:
+        listed = ", ".join(f'"{v}"' for v in c.values)
+        raise ValueError(f'{argument} must be one of {listed} (FEBio\'s: "{c.febio}"), got {value!r}')
+    return value
+
+
+def describe(chosen: dict | None = None) -> str:
+    """The areas as text, one per line: the value in use (the defaults when
+    `chosen` is not given), and FEBio's value where it is another."""
+    chosen = {**DEFAULTS, **(chosen or {})}
+    lines = []
+    for c in CHOICES:
+        value = chosen[c.argument]
+        same = value == c.febio
+        tail = "FEBio's" if same else f'not FEBio\'s; for FEBio\'s: {c.argument}="{c.febio}"'
+        lines.append(f'{c.area}: {c.argument}="{value}" ({tail}). {c.values[value]}')
+    return "\n".join(lines)
