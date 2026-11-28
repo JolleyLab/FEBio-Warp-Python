@@ -43,10 +43,12 @@ from ..elements.brick_domain import BrickDomain
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
 from ..elements.line_builders import (
+    SPRING_MODES,
     build_discrete_domains,
     build_truss_domain,
     discrete_coverage,
     is_truss,
+    smooth_spring_report,
     truss_coverage,
 )
 from ..loads import mass_damping, nodal_load, pressure
@@ -179,7 +181,14 @@ def select_load(record, model, fields, directors, device):
     return pressure.PressureLoad(record, model, fields, directors, device)
 
 
-def build_system(model, device=None, solids: str = "dedicated", contact: str = "febio") -> System:
+def build_system(
+    model,
+    device=None,
+    solids: str = "dedicated",
+    contact: str = "febio",
+    springs: str = "febio",
+    spring_smoothing_length: float | None = None,
+) -> System:
     """Check coverage, then build the field table and the term list.
 
     Raises CoverageError, carrying the report, if the model needs a feature
@@ -189,16 +198,35 @@ def build_system(model, device=None, solids: str = "dedicated", contact: str = "
     "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
     contact: "febio" (FEBio's contact potential, the default) or "smooth" (the
     form for gradients; contact/in_run.py, TIERS).
+    springs: "febio" (the springs as the input has them, the default) or
+    "smooth" (every tension-only spring with the corner at its slack length
+    rounded over `spring_smoothing_length`, a length in the units of the
+    input, which must then be given; elements/line_builders.py,
+    SPRING_MODES). For optimization. Not FEBio's model: the coverage report
+    of the system (`system.report`) lists the springs it changes and by how
+    much the force can differ.
     """
+    if springs not in SPRING_MODES:
+        raise ValueError(f"springs must be one of {SPRING_MODES}, got {springs!r}")
+    if springs == "smooth" and (spring_smoothing_length is None or spring_smoothing_length < 0.0):
+        raise ValueError(
+            'springs="smooth" needs spring_smoothing_length: the length, in the units of the input, over which '
+            "the corner of a tension-only spring is rounded (0 gives FEBio's law)"
+        )
+    if springs == "febio" and spring_smoothing_length is not None:
+        raise ValueError('spring_smoothing_length has no effect without springs="smooth"')
     report = inspect_model(model)
     if not report.runnable:
         raise CoverageError(report)
+    if springs == "smooth":
+        for row in smooth_spring_report(model, float(spring_smoothing_length)):
+            report.add(*row)
     device = wp.get_device(device)
     fields = build_field_table(model)
     directors = shell_directors(model)
     terms = [select_domain(model, b, fields, directors, device, solids) for b in model.mesh.blocks]
     # Springs of the Discrete section: one term per spring law in use.
-    terms += build_discrete_domains(model, fields, device)
+    terms += build_discrete_domains(model, fields, device, springs, float(spring_smoothing_length or 0.0))
     # The loads of the model and, with one step, those of the step.
     for record in model.loads + (model.steps[0].loads if len(model.steps) == 1 else []):
         if record.type == mass_damping.TYPE:
@@ -209,6 +237,7 @@ def build_system(model, device=None, solids: str = "dedicated", contact: str = "
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
     system = System(model, fields, terms, device)
     system.report = report
+    system.springs = springs
     if is_dynamic(model):
         # Reference density of each part, then the mass of every term and
         # the mass damping coefficients, once (analysis/dynamics.py).
