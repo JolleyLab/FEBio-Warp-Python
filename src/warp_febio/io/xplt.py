@@ -174,6 +174,7 @@ FACET_MAX_NODES = 10
 KNOWN_VARIABLES = {
     "displacement": ("nodal", PLT_VEC3F, FMT_NODE),
     "stress": ("domain", PLT_MAT3FS, FMT_ITEM),
+    "Lagrange strain": ("domain", PLT_MAT3FS, FMT_ITEM),
 }
 
 
@@ -546,9 +547,15 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
             for item in items:
                 if item.name == "displacement":
                     per_var.append({0: s.displacement.astype(np.float32).ravel()})
-                elif item.name == "stress":
+                elif item.name in ("stress", "Lagrange strain"):
+                    # A part without the variable (a fixed rigid part) is
+                    # written as zeros, as FEBio writes a rigid domain.
+                    values = s.stress if item.name == "stress" else s.lagrange_strain
                     per_var.append(
-                        {d + 1: s.stress[b.name].astype(np.float32).ravel() for d, b in enumerate(mesh.blocks)}
+                        {
+                            d + 1: values.get(b.name, np.zeros((b.count, 6))).astype(np.float32).ravel()
+                            for d, b in enumerate(mesh.blocks)
+                        }
                     )
             state.data[category] = per_var
         pf.states.append(state)

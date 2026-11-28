@@ -22,15 +22,25 @@ class StateResult:
                         the plain mean over integration points, as FEBio's
                         plot variable "stress" (FEPlotElementStress).
     stress_points       part name -> (E, Q, 3, 3) stress at integration points
+    lagrange_strain     part name -> (E, 6) element-average Green-Lagrange
+                        strain, the same order and average: FEBio's plot
+                        variable "Lagrange strain" and log Ex ... Exz
+    principal_strain    part name -> (E, 3) mean over the integration points
+                        of the principal Lagrange strains, descending:
+                        FEBio's log variables E1, E2, E3
     truss_stretch       truss part name -> (E,) FEBio's "truss stretch"
     axial_force         truss part name -> (E,) axial force, tension positive.
                         Not a FEBio plot variable; it is the chord tension
     discrete            discrete set name -> {FEBio plot variable name: array}
                         for the springs of that set
-    contact             contact interface name -> {"contact area": FEBio's
+    contact             contact interface name -> the interface's results.
+                        For a contact potential: {"contact area": FEBio's
                         surface data of that name, the area of the contact points
                         with a nonzero force; "pairs": active point pairs;
-                        "energy": the contact potential energy}
+                        "energy": the contact potential energy; "intersecting
+                        facet pairs"}. For a sliding-elastic interface: FEBio's
+                        "contact gap" and "contact pressure" per primary facet,
+                        and "active points"
     """
 
     time: float
@@ -38,6 +48,8 @@ class StateResult:
     shell_displacement: np.ndarray | None = None
     stress: dict = field(default_factory=dict)
     stress_points: dict = field(default_factory=dict)
+    lagrange_strain: dict = field(default_factory=dict)
+    principal_strain: dict = field(default_factory=dict)
     iterations: int = 0
     #: FEBio's nodal reaction forces (N, 3); set by the run path template.
     reaction_force: np.ndarray | None = None

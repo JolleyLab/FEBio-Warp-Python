@@ -52,7 +52,7 @@ from .model import Model
 # Degrees of freedom per node, FEBio names
 # (FEBioMech::InitModule: "displacement" x, y, z; "shell displacement" sx, sy, sz).
 DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
-PLOT_VARIABLES = {"displacement", "stress"}
+PLOT_VARIABLES = {"displacement", "stress", "Lagrange strain"}
 
 
 def inspect(
