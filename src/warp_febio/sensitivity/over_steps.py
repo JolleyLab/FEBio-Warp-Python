@@ -46,6 +46,8 @@ Limits of this template
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import warp as wp
 
@@ -83,12 +85,14 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
         A dict keyed like `system.parameters()`.
     """
     if system.time_integration is None or any(s.v is None for s in states):
-        raise ValueError("run_gradient is for a dynamic run; a static one needs only parameter_gradient at its last state")
+        raise ValueError(
+            "run_gradient is for a dynamic run; a static one needs only parameter_gradient at its last state"
+        )
     ti, n, device = system.time_integration, system.n, system.device
     count = len(states)
     if isinstance(dJ_du, dict):
         dJ_du = {k % count: v for k, v in dJ_du.items()}
-    for a, b in zip(states, states[1:]):
+    for a, b in itertools.pairwise(states):
         if abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
     params = system.parameters()

@@ -11,6 +11,7 @@ DRAFT (contact in a run, November 2026).
 """
 
 import hashlib
+import itertools
 import json
 import pathlib
 import unittest
@@ -70,7 +71,7 @@ class ValueTests(unittest.TestCase):
                 for factor in (1.0, 1e-1, 1e-3, 1e-6, 1e-9):
                     measures.traction_scale = factor * largest
                     soft.append(measures.values(u)["soft contact area"])
-                self.assertTrue(all(b > a for a, b in zip(soft, soft[1:])))
+                self.assertTrue(all(b > a for a, b in itertools.pairwise(soft)))
                 self.assertLess(soft[0], 0.6 * area)
                 self.assertLess(soft[-1], area)
                 self.assertAlmostEqual(soft[-1], area, delta=1e-9 * area)
