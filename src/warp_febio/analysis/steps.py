@@ -179,7 +179,7 @@ def select_load(record, model, fields, directors, device):
     return pressure.PressureLoad(record, model, fields, directors, device)
 
 
-def build_system(model, device=None, solids: str = "dedicated") -> System:
+def build_system(model, device=None, solids: str = "dedicated", contact: str = "febio") -> System:
     """Check coverage, then build the field table and the term list.
 
     Raises CoverageError, carrying the report, if the model needs a feature
@@ -187,6 +187,8 @@ def build_system(model, device=None, solids: str = "dedicated") -> System:
     extended by what this run path adds (loads, tet4).
     solids: "dedicated" (hex8 by the hand-written brick kernel) or
     "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
+    contact: "febio" (FEBio's contact potential, the default) or "smooth" (the
+    form for gradients; contact/in_run.py, TIERS).
     """
     report = inspect_model(model)
     if not report.runnable:
@@ -204,7 +206,7 @@ def build_system(model, device=None, solids: str = "dedicated") -> System:
         terms.append(select_load(record, model, fields, directors, device))
     # Contact interfaces, after the domains and loads as in FEBio's solver.
     for record in model.contact:
-        terms.append(ContactPotentialInRun(record, model, fields, device))
+        terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
     system = System(model, fields, terms, device)
     system.report = report
     if is_dynamic(model):
