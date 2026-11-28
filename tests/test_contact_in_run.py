@@ -95,6 +95,89 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertIn("w_tol", entry.note)
 
 
+class SmoothTierTests(unittest.TestCase):
+    """The smooth form of the law, for gradients (contact/in_run.py, TIERS;
+    decisions K6 and K7): no normal test, exclusion by neighbors and by
+    reference distance, reference weights. Not FEBio's model: FEBio's form
+    stays the default and is what the comparisons with FEBio use."""
+
+    def at_the_end(self, case, tier):
+        _, model = load(case)
+        system = build_system(model, device=DEVICE, contact=tier)
+        results, states = run(system, keep_states=True)
+        (contact,) = contact_terms(system)
+        return system, contact, results, states[-1]
+
+    def contact_force_and_energy(self, system, contact, u):
+        from warp_febio.assembly.system import State
+
+        state = State(0.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+        contact.update(state)
+        force = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+        contact.residual(state, None, force)
+        return force.numpy().copy(), contact.potential.energy_value()
+
+    def test_settings(self):
+        _, model = load("sh_self_contact_fold")
+        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
+        self.assertEqual(contact.tier, "smooth")
+        self.assertEqual(contact.potential.weight_mode, "reference")
+        self.assertEqual(contact.potential.params.r_self, 1.5 * 0.5)  # 1.5 R_out
+        (febio,) = contact_terms(build_system(model, device=DEVICE))
+        self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
+        with self.assertRaises(ValueError):
+            build_system(model, device=DEVICE, contact="other")
+
+    def test_close_to_febio_form_on_the_small_cases(self):
+        """A different model, so not equal: within a few percent here, with
+        the same active pairs."""
+        for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
+            with self.subTest(case=case):
+                _, febio, a, _ = self.at_the_end(case, "febio")
+                _, smooth, b, _ = self.at_the_end(case, "smooth")
+                self.assertEqual(smooth.pairs, febio.pairs)
+                u, v = a.states[-1].displacement, b.states[-1].displacement
+                self.assertLess(abs(u - v).max() / abs(u).max(), 0.05)
+                r, q = a.states[-1].reaction_force, b.states[-1].reaction_force
+                self.assertLess(abs(r - q).max() / abs(r).max(), 0.1)
+
+    def test_force_is_the_gradient_of_an_energy_and_the_tangent_its_derivative(self):
+        """What the adjoint through closure needs. With the smooth form the
+        contact force is minus the gradient of the contact energy, and the
+        contact tangent is minus the derivative of the force, both checked by
+        central differences along random directions at a state with contact.
+        With FEBio's form the weights follow the current configuration and
+        are not differentiated, so the tangent is not that derivative."""
+        rng = np.random.default_rng(0)
+        errors = {}
+        for tier in ("smooth", "febio"):
+            system, contact, _, state = self.at_the_end("sh_self_contact_fold", tier)
+            u = state.u.numpy().copy()
+            self.assertGreater(contact.pairs, 0)
+            from warp_febio.solvers.linear.warp_linear import dense
+
+            contact.update(state)
+            free = wp.array(np.ones((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+            K = dense(contact.contact_matrix(free))
+            f0, _ = self.contact_force_and_energy(system, contact, u)
+            loaded = np.flatnonzero(np.linalg.norm(f0, axis=1) > 0)
+            h, worst_energy, worst_tangent = 1e-5, 0.0, 0.0
+            for _ in range(4):
+                d = np.zeros_like(u)
+                d[loaded] = rng.normal(size=(len(loaded), 3))
+                fp, Ep = self.contact_force_and_energy(system, contact, u + h * d)
+                fm, Em = self.contact_force_and_energy(system, contact, u - h * d)
+                dE = (Ep - Em) / (2 * h)
+                worst_energy = max(worst_energy, abs(dE + (f0 * d).sum()) / abs(dE))
+                dF = (fp - fm).reshape(-1) / (2 * h)
+                worst_tangent = max(worst_tangent, abs(dF + K @ d.reshape(-1)).max() / abs(dF).max())
+            errors[tier] = (worst_energy, worst_tangent)
+        self.assertLess(errors["smooth"][0], 1e-6)
+        self.assertLess(errors["smooth"][1], 1e-6)
+        # FEBio's form: off by far more than the difference quotient's error.
+        self.assertGreater(errors["febio"][1], 100 * errors["smooth"][1])
+
+
 class StepRuleTests(unittest.TestCase):
     def test_a_move_beyond_r_out_rejects_the_step(self):
         """No node may move farther than R_out in one iterate. Taking the

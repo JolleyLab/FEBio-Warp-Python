@@ -31,6 +31,7 @@ Each is marked in the code and, where it can appear in an input, in the coverage
 | 12 | Axial force of a truss as an output | The chord tension per element | FEBio writes `stress` and `truss stretch` and has no axial force variable | C8 |
 | 13 | Chord force on a node set | The resultant force the chords exert on a set of nodes (a papillary tip), as a vector and as an objective | The sum FEBio's `discrete element force` gives over the springs at those nodes | [trusses_and_springs.md](trusses_and_springs.md) |
 | 14 | Gradients | Adjoint gradients through one equilibrium solve or one dynamic step | FEBio has no adjoint. Checked against central differences of this code | [sensitivity.md](sensitivity.md) |
+| 14a | A smooth tier of the contact potential (`contact="smooth"`) | No normal test `w_tol`; exclusion by neighbors and by reference distance; weights from the reference configuration | FEBio's form is the default. The smooth tier follows the original formulation (Kamensky et al. 2018) where FEBio departs from it, so that the contact energy is smooth and its tangent exact, which gradients through closure need. On the open mitral input its leaflet stresses are as close to FEBio's as those of FEBio's form | K6, K7, [contact_in_run.md](contact_in_run.md) |
 
 ## 3. Same result, different arrangement
 

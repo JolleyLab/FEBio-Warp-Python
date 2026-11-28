@@ -15,12 +15,14 @@ different time steps (FEBio used BFGS, and the step size follows the
 iteration count), so this run is interpolated linearly in time to FEBio's
 output times.
 
-    uv run examples/valve/mitral_closure.py [device] [linear solver] [w_tol]
+    uv run examples/valve/mitral_closure.py [device] [linear solver] [contact tier]
 
 On a GPU with the "cudss" solver (optional, see solvers/linear/cudss.py) the
-run takes about 8 minutes; with "cg" much longer. Passing w_tol 0 runs the
-variant without the normal test, whose energy is smooth in the positions.
-What was measured is in docs/design/contact_in_run.md.
+run takes about 8 minutes; with "cg" much longer. The contact tier is "febio"
+(the default: FEBio's form of the law) or "smooth" (the form for gradients:
+no normal test, exclusion by reference distance, reference weights; see
+contact/in_run.py), which takes about 2 minutes. What was measured is in
+docs/design/contact_in_run.md.
 """
 
 import pathlib
@@ -56,12 +58,10 @@ def first_principal(stress):
     return np.linalg.eigvalsh(m)[..., -1]
 
 
-def closure(device=None, linear_solver="cudss", w_tol=None, log=print):
+def closure(device=None, linear_solver="cudss", contact="febio", log=print):
     wp.config.quiet = True
     model = read_feb(CASE / "mitral_p2prolapse.feb")
-    if w_tol is not None:
-        next(r for r in model.contact if r.type == "contact potential").set("w_tol", float(w_tol))
-    system = build_system(model, device=device)
+    system = build_system(model, device=device, contact=contact)
     start = time.perf_counter()
     results = run(system, linear_solver=linear_solver)
     wall = time.perf_counter() - start
@@ -125,5 +125,5 @@ if __name__ == "__main__":
     closure(
         device=args[0] if args else None,
         linear_solver=args[1] if len(args) > 1 else "cudss",
-        w_tol=args[2] if len(args) > 2 else None,
+        contact=args[2] if len(args) > 2 else "febio",
     )

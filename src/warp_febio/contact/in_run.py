@@ -47,6 +47,27 @@ from .points import ContactPoints, quad_facet_points, tri_facet_points
 from .potential import ContactPotential, from_febio_block
 
 TYPE = "contact potential"
+
+#: The two forms of the law a run can use (decisions K6 and K7 of
+#: docs/design/contact_in_run.md).
+#:
+#:   "febio"   FEBio's, the default: the normal test w_tol, and weights from
+#:             the current configuration that are not differentiated. For
+#:             comparisons with FEBio.
+#:   "smooth"  For gradients. No normal test: a pair is excluded by topology
+#:             (elements that share a node) and by the distance of its points
+#:             in the reference configuration, at least SMOOTH_EXCLUSION
+#:             times R_out, as the original formulation does for self-contact
+#:             (Kamensky et al. 2018, R_self; FEBio's R0_min). Weights from
+#:             the reference configuration. Neither depends on the solution,
+#:             so the contact energy is smooth in the positions, its tangent
+#:             is its exact second derivative, and pairs enter and leave at
+#:             zero force and zero stiffness.
+TIERS = ("febio", "smooth")
+#: Reference-distance exclusion of the smooth tier, in units of R_out. On
+#: the open mitral input (mesh spacing about R_out) 1.0 leaves in-plane
+#: pairs of one leaflet active and 1.5 to 3 give one and the same result.
+SMOOTH_EXCLUSION = 1.5
 _FACETS = ("quad4", "tri3")
 
 
@@ -104,13 +125,24 @@ class ContactPotentialInRun(Term):
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
-    def __init__(self, record, model, fields, device):
+    def __init__(self, record, model, fields, device, tier: str = "febio"):
+        if tier not in TIERS:
+            raise ValueError(f"contact tier must be one of {TIERS}, got {tier!r}")
         self.name = record.name or record.attrs.get("surface_pair", "contact")
+        self.tier = tier
         self.device = device
         self.n = fields.count
         primary, secondary = _surface_pair(record, model)
         same = primary == secondary
-        params, kwargs, rule = from_febio_block(record, scale=2.0 if same else 1.0)
+        block = {c.tag: c.value for c in record.children if c.value is not None}
+        if tier == "smooth":
+            r_out = float(block.get("R_out", 2.0))
+            block["w_tol"] = 0.0
+            block["exclude_neighbors"] = 1
+            block["R0_min"] = max(float(block.get("R0_min", 0.0)), SMOOTH_EXCLUSION * r_out)
+        params, kwargs, rule = from_febio_block(block, scale=2.0 if same else 1.0)
+        if tier == "smooth":
+            kwargs["weight_mode"] = "reference"
         self.r_out = float(np.max(params.r_out))
         # Contact points are addressed by entries of the field table: a point
         # moves with the `displacement` entries of its facet's nodes (for a
