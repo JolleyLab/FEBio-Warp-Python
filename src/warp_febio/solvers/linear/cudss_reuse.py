@@ -1,0 +1,351 @@
+"""cuDSS with a pattern that only grows, and factors reused across solves.
+
+TEMPLATE (linear solve draft, November 2026). Structure for discussion, not final.
+Design note: docs/design/linear_solve.md, section 6. It stands beside cudss.py
+and changes nothing there. Optional, as cudss.py is: it needs nvmath-python,
+CuPy and a CUDA device.
+
+FEBio counterpart
+    FEBio keeps one matrix profile and one set of factors and reuses both:
+    BuildMatrixProfile is called when contact changes, and between
+    reformations of the stiffness the quasi-Newton update (BFGS) solves
+    with the factors it has (FENewtonSolver, BFGSSolver). On the public
+    FINESSE input of the model repository FEBio factors 135 times in 877
+    iterations.
+
+Why this file
+    Measured on that input with cudss.py: 602 solves, of which 261 repeated
+    cuDSS's analysis (reordering and symbolic factorization) because the
+    contact pattern had changed by a few blocks, and every solve factored.
+    The analysis costs far more than a numeric factorization, and a
+    factorization far more than a substitution.
+
+Two things are done here
+    A grow-only pattern. The solver keeps the union of every block pattern
+    it has been given. A matrix whose blocks all lie in that union is
+    scattered into it, with zeros elsewhere, and only factored. The analysis
+    is repeated only when a block appears that was never seen, and the
+    union then grows. As contact settles the union stops changing.
+    ("cudss-padded")
+
+    Reuse of factors. With factors of an earlier matrix M at hand, the
+    system A x = b is solved by GMRES on the device, preconditioned by
+    those factors: each iteration costs one product with A and one pair of
+    substitutions. A is the current exact tangent, so Newton's direction is
+    the same as from a fresh factorization, to the tolerance of the Krylov
+    solve. When GMRES needs more than `max_inner` iterations, A is factored
+    and becomes the new M. ("cudss-reuse")
+
+Differentiation
+    Nothing here enters a gradient. The adjoint is solved with the exact
+    tangent of the converged state, by whichever method (decision S1 of
+    docs/design/sensitivity.md).
+
+Not here
+    The transpose solve from the same factors; single precision factors
+    with double precision residuals.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import time
+
+import numpy as np
+import warp as wp
+
+from .cudss import CudssNumericalError, CudssUnavailable, _modules
+
+#: Relative residual at which the preconditioned Krylov solve stops.
+RTOL = 1.0e-10
+#: Krylov iterations after which the factors are judged too old.
+MAX_INNER = 12
+
+#: Counters, for measurements: analyses, factorizations, solves, Krylov iterations.
+STATS = {
+    "analyses": 0,
+    "factorizations": 0,
+    "solves": 0,
+    "krylov_iterations": 0,
+    "reused": 0,
+    "seconds_analysis": 0.0,
+    "seconds_factorization": 0.0,
+    "seconds_krylov": 0.0,
+    "seconds_load": 0.0,
+    "union_blocks": 0,
+}
+#: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
+#: or None for cuDSS's default; and the host threads it may use.
+REORDERING = None
+HOST_THREADS = None
+#: Krylov iterations of a reused solve above which the next solve factors
+#: first: the factors have grown stale.
+STALE = 6
+#: When a block appears that the union lacks, also add the blocks between
+#: the structural neighbours of its two entries, so that a contact pair that
+#: moves to the next node does not force another analysis. Off: on the
+#: public FINESSE HLHS input it cut the analyses from 129 to 83 but made the
+#: union 2.5 times larger, and the run slower (56 s against 53 s).
+PAD_NEIGHBOURS = False
+
+
+def _threading_layer():
+    """Path of cuDSS's OpenMP threading layer beside nvmath-python, or None.
+    Without it cuDSS plans on one thread and says so."""
+    import nvmath
+
+    site = os.path.dirname(os.path.dirname(nvmath.__file__))
+    found = sorted(glob.glob(os.path.join(site, "nvidia", "cu*", "lib", "libcudss_mtlayer_gomp.so*")))
+    return found[0] if found else None
+
+
+def _scalar_pattern(cp, n, off, col):
+    """Scalar CSR index arrays of a block pattern with 3x3 blocks (block CSR
+    offsets and columns on the device), and the map that gathers a
+    (blocks, 3, 3) value buffer into CSR order. As cudss._csr_pattern."""
+    nnz = int(col.shape[0])
+    per_row = off[1:] - off[:-1]
+    # Row of every block: the number of row starts at or before it, less one.
+    block_row = cp.searchsorted(off, cp.arange(nnz, dtype=cp.int64), side="right") - 1
+    local = cp.arange(nnz, dtype=cp.int64) - off[block_row]
+    i = cp.arange(3, dtype=cp.int64)
+    dest = (
+        (9 * off[block_row])[:, None, None]
+        + i[None, :, None] * 3 * per_row[block_row][:, None, None]
+        + 3 * local[:, None, None]
+        + i[None, None, :]
+    ).reshape(-1)
+    gather = cp.empty(9 * nnz, dtype=cp.int64)
+    gather[dest] = cp.arange(9 * nnz, dtype=cp.int64)
+    indices = cp.empty(9 * nnz, dtype=cp.int32)
+    columns = 3 * col[:, None, None] + cp.arange(3, dtype=cp.int32)[None, None, :] + cp.zeros((1, 3, 1), cp.int32)
+    indices[dest] = columns.reshape(-1).astype(cp.int32)
+    indptr = cp.zeros(3 * n + 1, dtype=cp.int32)
+    indptr[1:] = cp.cumsum(cp.repeat(3 * per_row, 3)).astype(cp.int32)
+    return indptr, indices, gather
+
+
+class PaddedCudssSolver:
+    """One system size on one device: the union pattern, its analysis, the
+    current factors, and the matrix those factors belong to."""
+
+    def __init__(self, n: int, device):
+        cp, csp, nsa = _modules()
+        if not device.is_cuda:
+            raise CudssUnavailable('the "cudss" linear solvers run on a CUDA device')
+        self.cp, self.csp, self.nsa = cp, csp, nsa
+        self.n = n
+        self.device = device
+        self.keys = None  # sorted block keys row * n + column of the union
+        self.solver = None
+        self.factored = False
+        self.stale = False
+        self.structure = None  # block pattern of the first matrix, as a boolean matrix
+
+    # -- pattern -------------------------------------------------------------
+
+    def _block_keys(self, A):
+        cp = self.cp
+        nnz = A.nnz_sync()
+        col = cp.asarray(A.columns)[:nnz].astype(cp.int64)
+        # Row of every block, on the device (no round trip through the host).
+        rows = cp.asarray(A.uncompress_rows())[:nnz].astype(cp.int64)
+        return rows * self.n + col, nnz
+
+    def _plan(self, keys):
+        """A new analysis for the union pattern `keys`."""
+        cp, csp, nsa = self.cp, self.csp, self.nsa
+        if self.solver is not None:
+            self.solver.free()
+            self.solver = None
+        # cuDSS allocates outside CuPy's pool. Blocks the pool keeps from the
+        # arrays of the pattern before this one would stand in its way: on a
+        # valve-size input with hundreds of analyses the next plan otherwise
+        # fails to allocate.
+        cp.get_default_memory_pool().free_all_blocks()
+        self.keys = keys
+        rows = keys // self.n
+        col = (keys % self.n).astype(cp.int32)
+        off = cp.zeros(self.n + 1, dtype=cp.int64)
+        off[1:] = cp.cumsum(cp.bincount(rows, minlength=self.n))
+        indptr, indices, self.gather = _scalar_pattern(cp, self.n, off, col)
+        self.blocks = cp.zeros((int(keys.shape[0]), 3, 3), dtype=cp.float64)
+        data = cp.zeros(9 * int(keys.shape[0]), dtype=cp.float64)
+        # Two matrices on one pattern: the one cuDSS factors, and the
+        # current one, which the Krylov solve multiplies with.
+        self.factored_matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
+        self.current = csp.csr_matrix((data.copy(), indices, indptr), shape=(3 * self.n, 3 * self.n))
+        self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
+        options = nsa.DirectSolverOptions(
+            sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
+            blocking=True,
+            multithreading_lib=_threading_layer(),
+        )
+        self.solver = nsa.DirectSolver(self.factored_matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
+        if REORDERING is not None or HOST_THREADS is not None:
+            import nvmath.bindings.cudss as bindings
+
+            if REORDERING is not None:
+                self.solver.plan_config.reordering_algorithm = bindings.ReorderingAlg[REORDERING]
+            if HOST_THREADS is not None:
+                self.solver.plan_config.host_nthreads = HOST_THREADS
+        # The analysis itself is run by `_load`, once the values are in.
+        self.planned = False
+        self.factored = False
+
+    def _load(self, A) -> None:
+        """Scatter A into the union pattern (`self.current`), growing the
+        union and repeating the analysis if A has a block never seen."""
+        cp = self.cp
+        keys, nnz = self._block_keys(A)
+        if self.keys is None:
+            first = cp.unique(keys)
+            ones = cp.ones(int(first.shape[0]), dtype=cp.float32)
+            self.structure = self.csp.coo_matrix(
+                (ones, (first // self.n, first % self.n)), shape=(self.n, self.n)
+            ).tocsr()
+            self._plan(first)
+        position = cp.searchsorted(self.keys, keys)
+        inside = position < self.keys.shape[0]
+        inside &= self.keys[cp.minimum(position, self.keys.shape[0] - 1)] == keys
+        if not bool(inside.all()):
+            grown = cp.union1d(self.keys, keys)
+            if PAD_NEIGHBOURS and self.structure is not None:
+                # Blocks (i, j) never seen: add (i', j') for the structural
+                # neighbours i' of i and j' of j as well.
+                fresh = keys[~inside]
+                ones = cp.ones(int(fresh.shape[0]), dtype=cp.float32)
+                N = self.csp.coo_matrix((ones, (fresh // self.n, fresh % self.n)), shape=(self.n, self.n)).tocsr()
+                padded = (self.structure @ N @ self.structure).tocoo()
+                grown = cp.union1d(grown, padded.row.astype(cp.int64) * self.n + padded.col.astype(cp.int64))
+            self._plan(grown)
+            position = cp.searchsorted(self.keys, keys)
+        self.blocks[...] = 0.0
+        self.blocks[position] = cp.asarray(A.values)[:nnz]
+        self.current.data[...] = self.blocks.reshape(-1)[self.gather]
+        if not self.planned:
+            self.factored_matrix.data[...] = self.current.data
+            t = time.perf_counter()
+            self.solver.plan()
+            cp.cuda.Stream.null.synchronize()
+            STATS["seconds_analysis"] += time.perf_counter() - t
+            self.planned = True
+            STATS["analyses"] += 1
+            STATS["union_blocks"] = int(self.keys.shape[0])
+
+    # -- solves --------------------------------------------------------------
+
+    def _factor(self) -> None:
+        self.factored_matrix.data[...] = self.current.data
+        t = time.perf_counter()
+        self.solver.factorize()
+        self.cp.cuda.Stream.null.synchronize()
+        STATS["seconds_factorization"] += time.perf_counter() - t
+        self.factored = True
+        self.stale = False
+        STATS["factorizations"] += 1
+
+    def _substitute(self, r):
+        """M^-1 r with the factors at hand."""
+        self.rhs[...] = r
+        return self.solver.solve()
+
+    def _finish(self, x) -> wp.array:
+        cp = self.cp
+        if not bool(cp.isfinite(x).all()):
+            raise CudssNumericalError("cuDSS returned a non-finite solution")
+        out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
+        cp.asarray(out).reshape(-1)[...] = x
+        cp.cuda.Stream.null.synchronize()
+        STATS["solves"] += 1
+        return out
+
+    def solve(self, A, b: wp.array, reuse: bool) -> wp.array:
+        cp = self.cp
+        wp.synchronize_device(self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            t = time.perf_counter()
+            self._load(A)
+            STATS["seconds_load"] += time.perf_counter() - t
+            rhs = cp.asarray(b).reshape(-1).copy()
+            if reuse and self.factored and not self.stale:
+                t = time.perf_counter()
+                before = STATS["krylov_iterations"]
+                x = self._krylov(rhs)
+                cp.cuda.Stream.null.synchronize()
+                STATS["seconds_krylov"] += time.perf_counter() - t
+                self.stale = STATS["krylov_iterations"] - before > STALE
+                if x is not None:
+                    STATS["reused"] += 1
+                    return self._finish(x)
+            self._factor()
+            return self._finish(self._substitute(rhs))
+
+    def _krylov(self, b):
+        """Right-preconditioned GMRES for A x = b with the factors of an
+        earlier matrix, at most MAX_INNER iterations. Returns x, or None if
+        the residual has not fallen to RTOL by then."""
+        cp = self.cp
+        bnorm = float(cp.linalg.norm(b))
+        if bnorm == 0.0:
+            return cp.zeros_like(b)
+        m = MAX_INNER
+        V = cp.zeros((m + 1, b.shape[0]), dtype=cp.float64)
+        Z = cp.zeros((m, b.shape[0]), dtype=cp.float64)
+        H = np.zeros((m + 1, m))
+        V[0] = b / bnorm
+        g = np.zeros(m + 1)
+        g[0] = bnorm
+        cs, sn = np.zeros(m), np.zeros(m)
+        for k in range(m):
+            Z[k] = self._substitute(V[k])
+            w = self.current @ Z[k]
+            # Modified Gram-Schmidt, twice: the basis is small and the
+            # second pass keeps it orthogonal in double precision.
+            for _pass in range(2):
+                h = V[: k + 1] @ w
+                w -= h @ V[: k + 1]
+                H[: k + 1, k] += cp.asnumpy(h)
+            H[k + 1, k] = float(cp.linalg.norm(w))
+            if H[k + 1, k] > 0.0:
+                V[k + 1] = w / H[k + 1, k]
+            for i in range(k):  # Givens rotations of the Hessenberg column
+                H[i, k], H[i + 1, k] = cs[i] * H[i, k] + sn[i] * H[i + 1, k], -sn[i] * H[i, k] + cs[i] * H[i + 1, k]
+            rho = np.hypot(H[k, k], H[k + 1, k])
+            cs[k], sn[k] = H[k, k] / rho, H[k + 1, k] / rho
+            H[k, k], H[k + 1, k] = rho, 0.0
+            g[k + 1] = -sn[k] * g[k]
+            g[k] = cs[k] * g[k]
+            STATS["krylov_iterations"] += 1
+            if abs(g[k + 1]) <= RTOL * bnorm:
+                y = np.linalg.solve(np.triu(H[: k + 1, : k + 1]), g[: k + 1])
+                return cp.asarray(y) @ Z[: k + 1]
+        return None
+
+    def close(self) -> None:
+        if self.solver is not None:
+            self.solver.free()
+
+
+_SOLVERS: dict = {}
+
+
+def solve(A, b: wp.array, reuse: bool = False) -> wp.array:
+    """Solve A x = b with cuDSS on a grow-only pattern; with reuse=True, by
+    GMRES preconditioned with the factors of an earlier matrix where that
+    converges in a few iterations."""
+    key = (A.values.device.alias, A.nrow)
+    solver = _SOLVERS.get(key)
+    if solver is None:
+        solver = _SOLVERS[key] = PaddedCudssSolver(A.nrow, A.values.device)
+    return solver.solve(A, b, reuse)
+
+
+def reset() -> None:
+    """Forget every solver and zero the counters (for tests and measurements)."""
+    for solver in _SOLVERS.values():
+        solver.close()
+    _SOLVERS.clear()
+    for k in STATS:
+        STATS[k] = 0
