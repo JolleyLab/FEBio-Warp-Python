@@ -10,6 +10,9 @@ skipped otherwise.
     run      two contact cases with each method against the same run with
              the host direct solve; on the fold, where the contact pattern
              changes, far fewer analyses than solves
+    non-symmetric   `se_patch_to_target`, whose tangent is not symmetric
+             (sliding-elastic against a fixed target), with each method
+             against FEBio 4.13.0, as tightly as with the host direct solve
 """
 
 import hashlib
@@ -128,6 +131,22 @@ class RunTests(unittest.TestCase):
                     if method == "cudss-reuse":
                         self.assertGreater(stats["reused"], 0)
                         self.assertLess(stats["factorizations"], stats["solves"])
+        cudss_reuse.reset()
+
+    def test_non_symmetric_tangent_against_febio(self):
+        from warp_febio.solvers.linear import cudss_reuse
+
+        ref, model = load("se_patch_to_target")
+        rec = next(r for r in ref["records"] if "ux" in r["data"])
+        logged = np.array(rec["values"])
+        nodes = model.mesh.node_index(rec["items"])
+        for method in ("cudss-padded", "cudss-reuse"):
+            with self.subTest(method=method):
+                cudss_reuse.reset()
+                results = run(build_system(model, device=DEVICE), linear_solver=method)
+                u = np.stack([s.displacement[nodes] for s in results.states])
+                self.assertLess(abs(u - logged).max() / abs(logged).max(), 1e-8)
+        self.assertGreater(cudss_reuse.STATS["reused"], 0)
         cudss_reuse.reset()
 
 
