@@ -199,6 +199,33 @@ class Mesh:
             raise KeyError("node ID not present in the mesh")
         return idx.astype(np.int32)
 
+    def edge_names(self) -> list:
+        """Names of the <Edge> items of the mesh, in file order."""
+        return [r.attrs.get("name") for r in self.other if r.tag == "Edge"]
+
+    def edge(self, name: str) -> np.ndarray:
+        """Segments of a named <Edge>: (m, 2) int32 node indices, in file order.
+
+        FEBio counterpart: FEBModel::EdgeSet, read by
+        FEBioMeshSection4::ParseEdgeSection, which becomes an FEEdge of
+        FELineElements. The order of the segments and of the two nodes of
+        each is the order of the file. Nothing is assumed about the segments
+        forming one chain: a line constraint such as "slide-line" projects
+        onto every segment (FESlideLine::ClosestProjection).
+
+        Only two-node segments (line2) are returned. FEBio also reads line3;
+        an edge that has any is refused here.
+        """
+        for r in self.other:
+            if r.tag == "Edge" and r.attrs.get("name") == name:
+                if any(c.tag != "line2" or np.size(c.value) != 2 for c in r.children):
+                    raise ValueError(f"edge {name!r}: only line2 segments are read")
+                if not r.children:
+                    return np.zeros((0, 2), np.int32)
+                ids = np.array([c.value for c in r.children], dtype=np.int64)
+                return self.node_index(ids).astype(np.int32)
+        raise KeyError(f"no edge named {name!r}")
+
     def node_set_indices(self, name: str) -> np.ndarray:
         """Node indices of a node set.
 
@@ -269,7 +296,7 @@ class LoadController:
         """Value at `time`, as PointCurve::value
         (https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp).
 
-        Interpolation LINEAR, STEP and SMOOTH; extension CONSTANT. Other modes
+        Interpolation LINEAR, STEP, SMOOTH and SMOOTH STEP; extension CONSTANT. Other modes
         are reported by the coverage report as not yet supported.
         """
         if self.type != "loadcurve" or self.points is None:
@@ -299,6 +326,11 @@ class LoadController:
             q1 = _qerp(time, t[k - 2 : k + 1], v[k - 2 : k + 1])
             q2 = _qerp(time, t[k - 1 : k + 2], v[k - 1 : k + 2])
             return _lerp(time, t[k - 1], q1, t[k], q2)
+        if interp == "SMOOTH STEP":
+            # PointCurve::value, SMOOTH_STEP: a quintic step between two
+            # points, with zero first and second derivative at both.
+            w = (time - t[k - 1]) / (t[k] - t[k - 1])
+            return float(v[k - 1] + (v[k] - v[k - 1]) * w**3 * (10.0 - 15.0 * w + 6.0 * w * w))
         raise NotImplementedError(f"load curve interpolation {interp!r}")
 
 
@@ -407,6 +439,18 @@ class Model:
     def element_data(self, data_type: str, block_name: str) -> Record | None:
         for r in self.mesh_data:
             if r.tag == "ElementData" and r.attrs.get("type") == data_type and r.attrs.get("elem_set") == block_name:
+                return r
+        return None
+
+    def node_data(self, name: str) -> Record | None:
+        """The <NodeData name="..."> map with this name, or None.
+
+        FEBio counterpart: FEMesh::FindDataMap for an FENodeDataMap. When the
+        rows were read in order, `value` is an (n, k) array with one row per
+        node of the map's node set, in the order of that set.
+        """
+        for r in self.mesh_data:
+            if r.tag == "NodeData" and r.attrs.get("name") == name:
                 return r
         return None
 

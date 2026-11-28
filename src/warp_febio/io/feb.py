@@ -417,9 +417,15 @@ def _read_mesh_data(item) -> Record:
     When the rows are one <e lid="i"> per item in order (the usual case, for
     example shell thickness), they are stored as one (n, k) array in `value`.
     Otherwise the element is carried generically.
+
+    The rows of a NodeData may carry any tag. FEBio reads them by their "lid"
+    attribute and does not look at the tag (FEBioMeshDataSection4::ParseNodeData);
+    FEBio Studio writes <node lid="i">.
     """
     kids = list(item)
-    row_tag = {"ElementData": "e", "NodeData": "n", "SurfaceData": "f"}.get(item.tag)
+    row_tag = {"ElementData": "e", "SurfaceData": "f"}.get(item.tag)
+    if item.tag == "NodeData" and kids:
+        row_tag = kids[0].tag
     if (
         row_tag
         and kids
@@ -576,7 +582,8 @@ def _element(rec: Record, tag=None):
 
 def _mesh_data_element(rec: Record):
     if isinstance(rec.value, np.ndarray) and rec.value.ndim == 2:
-        row_tag = {"ElementData": "e", "NodeData": "n", "SurfaceData": "f"}[rec.tag]
+        # NodeData rows are written as FEBio Studio writes them.
+        row_tag = {"ElementData": "e", "NodeData": "node", "SurfaceData": "f"}[rec.tag]
         e = ET.Element(rec.tag, rec.attrs)
         for i, row in enumerate(rec.value):
             ET.SubElement(e, row_tag, {"lid": str(i + 1)}).text = _format_value(row)

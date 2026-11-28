@@ -30,6 +30,7 @@ except ImportError as err:  # the model and I/O layers work without Warp
         "(warp_febio.io, warp_febio.model) does not need it."
     ) from err
 
+from .constraints.prescribed import PrescribedValueError, nodal_scale
 from .coverage import (
     CONTROL_IMPLEMENTED,
     CONTROL_NO_EFFECT,
@@ -199,11 +200,29 @@ def inspect(
                 IMPLEMENTED,
                 f"part {r.attrs.get('elem_set')}",
             )
+        elif r.tag == "NodeData" and isinstance(r.value, np.ndarray) and r.attrs.get("data_type", "scalar") == "scalar":
+            rep.add(
+                "mesh data",
+                "NodeData, scalar",
+                IMPLEMENTED,
+                f"{r.attrs.get('name')} on {r.attrs.get('node_set')}",
+                "a nodal map; where it is used is listed separately",
+            )
         else:
-            rep.add("mesh data", f"{r.tag} {r.attrs.get('type')}", NOT_SUPPORTED)
+            rep.add("mesh data", f"{r.tag} {r.attrs.get('type') or r.attrs.get('name')}", NOT_SUPPORTED)
     for r in model.mesh.other:
         if r.tag == "Edge":
-            rep.add("mesh", "Edge", IMPLEMENTED, r.attrs.get("name", ""), "as a node set")
+            try:
+                segments = len(model.mesh.edge(r.attrs.get("name")))
+                rep.add(
+                    "mesh",
+                    "Edge",
+                    IMPLEMENTED,
+                    r.attrs.get("name", ""),
+                    f"{segments} line2 segments; a boundary condition uses it as a node set",
+                )
+            except (ValueError, KeyError) as err:
+                rep.add("mesh", "Edge", NOT_SUPPORTED, r.attrs.get("name", ""), str(err))
         else:
             rep.add(
                 "mesh",
@@ -254,7 +273,7 @@ def inspect(
         extend = str(lc.params.get("extend", "CONSTANT")).upper()
         ok = (
             lc.type == "loadcurve"
-            and interp in ("LINEAR", "STEP", "SMOOTH")
+            and interp in ("LINEAR", "STEP", "SMOOTH", "SMOOTH STEP")
             and extend == "CONSTANT"
             and lc.points is not None
             and len(lc.points) >= 2
@@ -402,6 +421,13 @@ def _inspect_bc(r, model, rep):
             status, note = NOT_SUPPORTED, "relative = 1"
         if r.get("dof") not in _BC_PRESCRIBED[r.type]:
             status, note = NOT_SUPPORTED, f"dof {r.get('dof')!r}"
+        try:
+            nodal_scale(model, r)
+        except PrescribedValueError as err:
+            status, note = NOT_SUPPORTED, str(err)
+        else:
+            if status == IMPLEMENTED and r.child("value").attrs.get("type") in ("map", "math"):
+                note = "one value per node, from a NodeData map"
     rep.add("boundary condition", r.type, status, where, note)
 
 
@@ -442,7 +468,7 @@ class CompiledDomain:
 @dataclass
 class Prescribed:
     dofs: np.ndarray  # global degrees of freedom
-    scale: float
+    scale: np.ndarray  # (n,) value at each degree of freedom, before the load curve
     load_controller: int | None  # id, or None for a constant
 
 
@@ -468,7 +494,7 @@ class CompiledModel:
         for p in self.prescribed:
             f = 1.0 if p.load_controller is None else self.model.load_controller(p.load_controller).value(time)
             dofs.append(p.dofs)
-            vals.append(np.full(len(p.dofs), p.scale * f))
+            vals.append(p.scale * f)
         if not dofs:
             return np.zeros(0, np.int64), np.zeros(0)
         return np.concatenate(dofs), np.concatenate(vals)
@@ -624,12 +650,11 @@ def compile(model: Model, device=None) -> CompiledModel:
                     fixed[d[d >= 0]] = True
         else:
             d = dof_index[nodes, DOF_NAMES.index(r.get("dof"))]
-            value = r.child("value")
-            lc = value.attrs.get("lc")
+            lc = r.child("value").attrs.get("lc")
             prescribed.append(
                 Prescribed(
                     dofs=d[d >= 0],
-                    scale=float(value.value),
+                    scale=nodal_scale(model, r)[d >= 0],
                     load_controller=int(lc) if lc else None,
                 )
             )
