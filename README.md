@@ -34,6 +34,13 @@ prints each stage, compares the result with FEBio, and ends with adjoint gradien
 `--device cuda:0` to `run`, or `cuda:0` after the example, to use a GPU. [Install](#install) has
 the details.
 
+FEBio-Warp follows FEBio, and in a few areas also has a form of its own that suits a GPU and
+gradients better. Each such area is one argument with FEBio's behavior as one of its values, and
+`run` prints the choices in use. Today the contact potential runs in its smooth form by default;
+`--contact febio` (in Python, `build_system(model, contact="febio")`) gives FEBio's, and `--febio`
+gives FEBio's value in every area. The list, with what was measured for each, is in
+[where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
+
 ## Driving applications
 
 The first targets set the scope. Capabilities are added because one of these needs them.

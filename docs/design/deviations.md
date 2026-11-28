@@ -6,6 +6,25 @@ For Steve Maas and Jeff Weiss. November 28, 2026. Nothing here is settled.
 
 **Scope.** Trusses and springs, nodal loads, dynamics and mass damping, the linear solve, and contact in a run: the work of November 27 and 28. Differences in the material layer, the model and input and output are in their own notes ([materials.md](materials.md), [model.md](model.md)).
 
+## 0. Defaults, and FEBio's value for each
+
+Where this code has a form of its own beside FEBio's, one argument of `build_system` per area chooses between them, and FEBio's behavior is always one of its values. There is no switch for the whole package. `src/warp_febio/analysis/choices.py` is the one list; this table mirrors it.
+
+| Area | Argument | Default | FEBio's value | Why the default is what it is | Rows below |
+| --- | --- | --- | --- | --- | --- |
+| Contact potential | `contact` | `"smooth"` | `"febio"` | The contact energy is smooth and its tangent exact, so gradients through closure are exact; fewer Newton iterations and less time; no facet crossings on the open mitral input; leaflet stresses as close to FEBio's as those of FEBio's form. A different model from FEBio's, chosen as the starting point on November 28 | 14a, 14c, 20a |
+| Mass damping tangent | `damping_tangent` | `"exact"` | `"febio"` | One tangent for Newton and for the adjoint; the same solution in a quarter to a half of the iterations | 1 |
+| Tension-only springs | `springs` | `"febio"` | `"febio"` | FEBio's law is the default: rounding the corner changes the model by a length only the user can choose (`springs="smooth"` with `spring_smoothing_length`) | 11, 14e |
+| hex8 solids | `solids` | `"dedicated"` | `"dedicated"` | Both values follow FEBio's formulation | |
+
+How it is made apparent:
+
+- `build_system(model)` takes the defaults. `build_system(model, contact="febio")` takes FEBio's contact potential, and `build_system(model, **FEBIO)`, with `FEBIO` from `analysis/choices.py`, FEBio's value in every area.
+- When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
+- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--springs`, `--solids` and `--febio`.
+- Every comparison with FEBio in the tests and examples asks for FEBio's value by name.
+- A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the two that have).
+
 ## 1. Differences that change a result or the path to it
 
 | # | Area | FEBio | Here | Why | To get FEBio's behavior | Decision |
@@ -31,7 +50,7 @@ Each is marked in the code and, where it can appear in an input, in the coverage
 | 12 | Axial force of a truss as an output | The chord tension per element | FEBio writes `stress` and `truss stretch` and has no axial force variable | C8 |
 | 13 | Chord force on a node set | The resultant force the chords exert on a set of nodes (a papillary tip), as a vector and as an objective | The sum FEBio's `discrete element force` gives over the springs at those nodes | [trusses_and_springs.md](trusses_and_springs.md) |
 | 14 | Gradients | Adjoint gradients through one equilibrium solve, or through the steps of a dynamic run by a reverse sweep, also with self-contact (smooth tier) | FEBio has no adjoint. Checked against central differences of this code | [sensitivity.md](sensitivity.md) |
-| 14a | A smooth tier of the contact potential (`contact="smooth"`) | No normal test `w_tol`; exclusion by neighbors and by reference distance; weights from the reference configuration | FEBio's form is the default. The smooth tier follows the original formulation (Kamensky et al. 2018) where FEBio departs from it, so that the contact energy is smooth and its tangent exact, which gradients through closure need. On the open mitral input its leaflet stresses are as close to FEBio's as those of FEBio's form | K6, K7, [contact_in_run.md](contact_in_run.md) |
+| 14a | A smooth tier of the contact potential (`contact="smooth"`) | No normal test `w_tol`; exclusion by neighbors and by reference distance; weights from the reference configuration | The default of a run since November 28 (section 0); FEBio's form with `contact="febio"`. The smooth tier follows the original formulation (Kamensky et al. 2018) where FEBio departs from it, so that the contact energy is smooth and its tangent exact, which gradients through closure need. On the open mitral input its leaflet stresses are as close to FEBio's as those of FEBio's form | K6, K7, [contact_in_run.md](contact_in_run.md) |
 | 14b | Smooth measures of contact for objectives (`contact/objectives.py`) | The contact energy, the sum of the pair forces, and a soft contact area: each point counted by t^2 / (t_0^2 + t^2) of its contact traction t against a traction scale t_0 | FEBio's contact area is a sum of step functions of the state, with a zero derivative almost everywhere. The soft contact area tends to it as t_0 goes to zero (checked on the two small cases to 1e-9). Gradients only with the smooth tier | [contact_in_run.md](contact_in_run.md), piece 7 |
 | 14c | Contact points by facet size, smooth contact tier only | A quad facet longer than `R_out` gets a regular sub-lattice of contact points at a spacing of at most `R_out`, in place of the 2 x 2 Gauss points | FEBio has the 2 x 2 rule or, with `integration_rule` `higher-order`, 4 x 4 on every facet. With 2 x 2 everywhere, facets of opposing leaflets pass through each other for a short time on the open mitral input; with points by size they do not, at a fifth more points and no more time. FEBio's form of the law keeps FEBio's rule | [contact_in_run.md](contact_in_run.md), piece 10 |
 | 14d | A count of intersecting facet pairs per converged state | Each facet as one or two triangles, tested pair by pair in double precision | FEBio's `check_intersections` fails the step on an intersection. Here it is counted and reported, in both tiers, and does not act on the solution | [contact_in_run.md](contact_in_run.md), piece 10 |
@@ -68,6 +87,7 @@ Points a reviewer might expect to differ, and that were checked against the sour
 | Default density of an elastic material: 1 | `FESolidMaterial` |
 | Truss and spring force and stiffness; `tension-only linear spring` active at exactly the slack length; the guard for a spring of zero length | [trusses_and_springs.md](trusses_and_springs.md), section 4 |
 | Sign of the residual, external minus internal, for every term including contact | The run path note |
+| Contact potential, which pairs are left out: elements that share a node, and pairs closer than `R0_min` in the reference configuration, whichever of the two surfaces of the interface each element is listed under. Until November 28 this code applied both only within one surface, which was wrong where an input names one set of facets as two surfaces (the public FINESSE inputs do); FEBio's normal test hid it in FEBio's form of the law, and the smooth form showed it | `FEContactPotential::BuildNeighborTable` and `Update`; the fold case written with two surface names gives the same run as with one, in both forms |
 
 ## 5. Questions these raise
 
