@@ -19,6 +19,7 @@ import numpy as np
 
 from ..analysis.steps import run
 from .adjoint import parameter_gradient
+from .over_steps import run_gradient
 
 
 @dataclass
@@ -39,17 +40,28 @@ def check_parameter_gradients(system, output, rel_step: float = 1e-5, linear_sol
     """Adjoint against central differences for every parameter of `system`.
 
     output(u) -> (J, dJ_du), with u and dJ_du as (n_entries, 3) host arrays:
-    a scalar output of the final state and its derivative.
+    a scalar output of the final state and its derivative. A static run is
+    differentiated at its final state, a dynamic one through all its steps.
+    The central differences run the model with the steps the automatic time
+    stepper chooses, so a dynamic case for this check should have fixed
+    steps.
     Returns one GradientRow per scalar parameter.
     """
 
-    def final(_=None):
-        _, states = run(system, linear_solver=linear_solver, keep_states=True)
-        return states[-1]
+    def states():
+        return run(system, linear_solver=linear_solver, keep_states=True)[1]
 
-    state = final()
+    def final(_=None):
+        return states()[-1]
+
+    kept = states()
+    state = kept[-1]
     _, dJ_du = output(state.u.numpy())
-    gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
+    if state.v is not None:
+        # A dynamic run: the reverse sweep over its steps (over_steps.py).
+        gradients = run_gradient(system, kept, {-1: dJ_du}, linear_solver)
+    else:
+        gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
 
     rows = []
     for key, array in system.parameters().items():
