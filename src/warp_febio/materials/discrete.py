@@ -58,6 +58,13 @@ TRUSS_LAWS = {
     "smooth tension-only linear truss": SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
 }
 FEBIO_WARP_ONLY = "not a FEBio material: FEBio-Warp only, FEBio will not read this input"
+#: The material types of two-node elements that FEBio does not have. Each
+#: has a row in docs/design/beyond_febio.md (tests/test_beyond_febio.py).
+FEBIO_WARP_ONLY_TYPES = (
+    "tension-only linear truss",
+    "smooth tension-only linear truss",
+    "smooth tension-only linear spring",
+)
 
 
 def resolve_truss_material(material):
@@ -84,7 +91,7 @@ def resolve_truss_material(material):
         issues.append(MaterialIssue("material parameter", f"{febio_type}.v", NOT_SUPPORTED, "v must be in [-1, 0.5]"))
     if _failed(issues):
         return None, None, None, issues
-    note = FEBIO_WARP_ONLY if febio_type != "linear truss" else ""
+    note = FEBIO_WARP_ONLY if febio_type in FEBIO_WARP_ONLY_TYPES else ""
     issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, note))
     values = [float(E), v, w] if smooth else [float(E), v]
     return TRUSS_LAWS[febio_type], values, float(record.get("density", 1.0)), issues
@@ -154,7 +161,7 @@ def resolve_discrete_material(record):
         issues.append(MaterialIssue("discrete material", str(febio_type), NOT_SUPPORTED))
     if _failed(issues):
         return None, None, issues
-    note = FEBIO_WARP_ONLY if law is SMOOTH_TENSION_ONLY_LINEAR_SPRING else ""
+    note = FEBIO_WARP_ONLY if febio_type in FEBIO_WARP_ONLY_TYPES else ""
     issues.insert(0, MaterialIssue("discrete material", febio_type, IMPLEMENTED, note))
     return law, values, issues
 

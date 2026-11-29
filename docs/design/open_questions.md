@@ -10,7 +10,7 @@ Status of every row on November 29, 2026: open.
 
 ## 1. For the FEBio team
 
-The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence. Questions 12 and 13 came with the outputs ([output.md](output.md); question 13 is in its [section 3.3](output.md#33-log-data)) and are not in that list: FEBio's behavior is followed in both, so neither is a deviation.
+The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence. Questions 12 and 13 came with the outputs ([output.md](output.md); question 13 is in its [section 3.3](output.md#33-log-data)) and are not in that list: FEBio's behavior is followed in both, so neither is a deviation. Every feature that FEBio does not have, with how it is kept equivalent to FEBio, is in [beyond_febio.md](beyond_febio.md).
 
 | # | Question | Kind | Status |
 | --- | --- | --- | --- |
@@ -22,11 +22,13 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 11 | In a time step that does not start with a reformation, the prescribed-displacement term of the first right-hand side is the one of the last reformation. Is it intended? | Possibly unintended | Open |
 | 12 | The `contact gap` of a contact potential is, per integration point, the distance to the first passing point of each element that no earlier point of the same facet has found, and zero for a point that finds no new element; so a facet value is near a quarter of a distance. Is that the intended meaning of the variable? ([output.md, section 3.2](output.md#32-gap-pressure-and-area-of-a-contact-potential)) | Possibly unintended | Open |
 | 13 | In a log `format` string, `%n` prints the two characters `%s` and a line break in place of the text before it (`DataRecord::printToFormatString`). Is it intended? Followed here as it is | Possibly unintended | Open |
+| 14 | A `surface_data` record of `contact area` logs zero when a surface load names the same surface as the contact interface, and the area when the load has the same facets under another name. Is that intended? Not followed here: this code logs the area of the contact surface ([deviations.md](deviations.md), row 8d) | Possibly unintended | Open |
 | 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
 | 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
 | 2 | Would the derivative of the mass damping force be welcome as FEBio's stiffness for it? | Welcome in FEBio? | Open |
-| 3 | Would a tension-only truss, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
+| 3 | Would a tension-only truss, a smooth form of it, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
+| 15 | Would a rest length, or a prestretch, per truss element be of use in FEBio, and an area per element? Today a truss has the length of its node distance and the one area of its domain | Welcome in FEBio? | Open |
 
 One practical question, stated here since it belongs to no note: FEBio's test suite repository (`febiosoftware/TestSuite`) shows no license. This project's tests read its inputs and stored values from a checkout at commit `986005f`, and CI fetches it at that commit for each run; no file of the suite is copied into this repository. Is that use acceptable? Status: open.
 
@@ -76,5 +78,7 @@ Each note ends with its decision points; these are the ones the work of November
 | Which output names to write beyond those the open mitral closure input requests | Only the closure's; those the stored logs use; more | Decided by MJ, 2026-11-29: what makes sense for the FEBio tools and FEBio Studio. Added from values the terms hold: the spring variables, `truss stretch`, `right stretch`, `contact area`, `nodal velocity`, and the log names `effective stress`, `discrete element elongation` and `stretch`. Names that need a new value are listed in the note | MJ | [output.md](output.md#7-open-and-reserved) |
 | W2. The authors' annuloplasty inputs | The band and suture `.feb` files of Aslan et al. and the script that computes the per-node displacements | None in this repository. The held per-node displacement the band needs is checked on a small case; the suture is not built: the FEBio form of its constraint cannot be read from the paper | MJ, the input's authors | [valve_workflow.md](valve_workflow.md#42-what-the-published-repairs-use) |
 | B1. The route for linear constraints, if the suture needs them | Eliminate, as FEBio's `linear constraint` boundary condition does; or a penalty or multiplier term, as FEBio's constraint set and `node distance` are | None built; refused by the coverage report | Steve, MJ | [constraints.md](constraints.md#7-what-masking-reserves), [valve_workflow.md](valve_workflow.md#42-what-the-published-repairs-use) |
+| C12 to C14. The chord tension in FEBio's plot file; the nonlinear chord law; how a rest length is given outside code | See the note | Outside FEBio's files only; no nonlinear law yet; in code only | MJ | [trusses_and_springs.md](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) |
+| AH1, AH2. Whether a FEBio plugin is how additions are offered to FEBio; who decides that an addition goes ahead of FEBio | See the note | No plugin; MJ decided the truss additions of November 29 | MJ, Steve | [beyond_febio.md](beyond_febio.md#4-decisions) |
 
 Decided, for the record: a body load with an element set keeps FEBio's meaning (question 7 above asks whether FEBio intends it); a load on some elements only would come as one value per element ([dynamics.md, section 4](dynamics.md#4-proposed)).
