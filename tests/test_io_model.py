@@ -367,18 +367,11 @@ class SingleElement(unittest.TestCase):
             with self.subTest(name):
                 self.compare(name)
 
-    @full_tier("the fixture with every iterative solver on every case, about 4 minutes on CPU")
-    def test_agrees_with_febio_using_warp_linear_solvers(self):
-        """The same comparison with Warp's iterative solvers on the device."""
-        for method in ("cg", "bicgstab", "gmres"):
-            for name, folder in (
-                (CASES[0], SINGLE),
-                (CASES[1], SINGLE),
-                ("hex_block", SMALL),
-                ("shell_patch", SMALL),
-            ):
-                with self.subTest(method=method, name=name):
-                    self.compare(name, folder, method)
+    def test_agrees_with_febio_using_an_iterative_solver(self):
+        """The fixture with conjugate gradients on the device, on one element.
+        Every iterative method on every case is tested through the run path
+        (test_run_path.py) and on a matrix (test_linear_solvers.py)."""
+        self.compare(CASES[0], SINGLE, "cg")
 
     def test_small_meshes_agree_with_febio(self):
         """Eight hexahedra, and nine shells on a curved surface."""

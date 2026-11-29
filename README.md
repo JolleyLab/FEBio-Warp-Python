@@ -167,7 +167,7 @@ The project uses [uv](https://docs.astral.sh/uv/) for environments and
 
 ```bash
 uv sync --extra dev
-uv run -m unittest discover -s tests -v                                  # quick tier, CPU, about a minute
+uv run -m unittest discover -s tests -v                                  # quick tier, CPU, about two minutes
 WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v    # the same on a GPU
 WARP_FEBIO_TEST_LEVEL=full uv run -m unittest discover -s tests -v       # full tier, before merging
 ```

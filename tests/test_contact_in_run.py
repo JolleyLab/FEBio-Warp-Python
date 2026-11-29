@@ -220,7 +220,7 @@ class GradientThroughContactTests(unittest.TestCase):
     FEBio's form the tangent is not that derivative, and the gradient is off
     by several percent."""
 
-    def gradients(self, tier):
+    def gradients(self, tier, quick=False):
         from warp_febio.sensitivity.check import check_parameter_gradients
 
         _, model = load("sh_self_contact_fold")
@@ -237,12 +237,21 @@ class GradientThroughContactTests(unittest.TestCase):
             dJ[k] = 1.0
             return float(u[k]), dJ
 
-        rows = check_parameter_gradients(system, output, rel_step=1e-4)
-        self.assertEqual(len(rows), 5)  # the four material parameters of the shell, and kc of the interface
+        # Quick: the first material parameter of the shell and kc of the
+        # interface, four runs where all five scalars take ten.
+        rows = check_parameter_gradients(system, output, rel_step=1e-4, entries=1 if quick else None)
+        # The four material parameters of the shell, and kc of the interface.
+        self.assertEqual(len(rows), 2 if quick else 5)
+        self.assertEqual(len({r.parameter for r in rows}), 2)
         self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
         return max(r.relative_error for r in rows)
 
     def test_smooth_tier_gradient_matches_central_differences(self):
+        """One material parameter and kc; every parameter in the full tier."""
+        self.assertLess(self.gradients("smooth", quick=True), 1e-6)
+
+    @full_tier("the same check for every parameter of the system; about 9 s on CPU")
+    def test_smooth_tier_gradient_for_every_parameter(self):
         self.assertLess(self.gradients("smooth"), 1e-6)  # 7e-9 when this was written
 
     @full_tier("the same gradient check with FEBio's form of the law, which fails it by design; about 20 s on CPU")

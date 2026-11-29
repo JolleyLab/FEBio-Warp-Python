@@ -771,8 +771,20 @@ class SuiteTests(unittest.TestCase):
         "di02": (10, 30, 3.93956169936, "direct"),
     }
 
+    # bt01 runs with conjugate gradients and takes about 7 s on CPU.
+    SLOW = ("bt01",)
+
     def test_truss_and_spring_problems(self):
-        for name, (steps, iterations, norm, solver) in self.GOLD.items():
+        self.compare([name for name in self.GOLD if name not in self.SLOW])
+
+    @full_tier("bt01, a truss with mechanisms solved by conjugate gradients; about 7 s on CPU")
+    def test_truss_with_mechanisms(self):
+        self.assertTrue(set(self.SLOW) <= set(self.GOLD))
+        self.compare(self.SLOW)
+
+    def compare(self, names):
+        for name in names:
+            steps, iterations, norm, solver = self.GOLD[name]
             with self.subTest(problem=name):
                 system = build_system(read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb"), device=DEVICE)
                 # bt01 is a truss with mechanisms at zero stress: its first

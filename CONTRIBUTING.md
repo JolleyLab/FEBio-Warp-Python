@@ -132,13 +132,13 @@ Every contribution that changes numerical behavior needs evidence that it is cor
 Tests use `unittest` and live in `tests/`.
 
 ```bash
-# quick tier on CPU (the default): one representative case per area, about a minute
+# quick tier on CPU (the default): one representative case per area, about two minutes
 uv run -m unittest discover -s tests -v
 
 # the same on a GPU
 WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
-# full tier, before merging to main: about 9 minutes on CPU, 3 to 5 minutes on a GPU
+# full tier, before merging to main: about 6 minutes on CPU and on a GPU
 WARP_FEBIO_TEST_LEVEL=full uv run -m unittest discover -s tests -v
 WARP_FEBIO_TEST_LEVEL=full WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
@@ -168,13 +168,14 @@ FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
 - Run kernel tests on CPU and, where available, on CUDA. Pass the device explicitly, through `wp.ScopedDevice(device)` or `device=device`, instead of relying on the default device. On a machine with a GPU, Warp's default device is `cuda:0`, so a test that relies on it runs on the GPU even in a CPU run.
 - Two environment variables, read in [`tests/support.py`](tests/support.py): `WARP_FEBIO_TEST_DEVICE` names the device (`cpu` by default, `cuda:0` for a GPU), and `WARP_FEBIO_TEST_LEVEL` the tier (`quick` by default, or `full`).
 - A test module that uses Warp starts with `from support import DEVICE, setUpModule, tearDownModule`. While its tests run, `DEVICE` is Warp's current device, and calls that name a device pass `device=DEVICE`. A test that compares CUDA with CPU on purpose names both devices.
-- The quick tier is one representative case per area and is what to run while working. The full tier adds every FEBio suite parameter set, every linear solver on every case and the larger problems. Mark a test that takes more than a few seconds on CPU with `@full_tier("what it adds, and about how long")` from `support`, and keep a fast case of the same check in the quick tier. In a quick run, full-tier tests show in the skip count with that reason.
+- The quick tier is one representative case per area and is what to run while working. The full tier adds every FEBio suite parameter set, every linear solver on every case and the larger problems. Mark a test that takes more than about 5 seconds on CPU or on a GPU with `@full_tier("what it adds, and about how long")` from `support`, and keep a fast case of the same check in the quick tier. For a gradient check, `check_parameter_gradients` takes `parameters` and `entries` to check a few scalars in the quick tier and all of them in the full tier. In a quick run, full-tier tests show in the skip count with that reason.
 - Before a change is merged to `main`, the full tier passes on CPU and, for code that runs on the device, on a GPU. CI runs the full tier on CPU only, so state in the pull request which GPU the full tier ran on.
 - GPU time in CI is billed, so it is used sparingly. The workflow `gpu (manual)` runs the quick tier on the project's GPU runner and starts only by hand (Actions, "gpu (manual)", "Run workflow", or `gh workflow run gpu.yml`); it never runs on a push or a pull request. Do routine GPU testing, and the full tier on a GPU, on a workstation with a GPU.
 - Library functions take `device=None`, meaning Warp's current device, rather than `device="cpu"`, so that a `wp.ScopedDevice` takes effect.
 - To confirm that a run stayed on one device, look for `load on device` in the output: each Warp module load names its device.
 - When a test cannot run in an environment (no CUDA device, missing optional dependency), skip it with a `unittest` skip decorator so it shows up in the skip count. Do not leave it out silently.
 - Compare arrays with a stated tolerance, and choose the tolerance deliberately. For FEBio comparisons, record where the tolerance came from.
+- Do not verify by bitwise agreement. Parallel execution can change the last digits of a sum from run to run, so a float that comes out of an assembly or a solve is compared at a tolerance tied to what is compared (round-off of the operation, or the solver's convergence tolerance), never with exact equality. Iteration and step counts are decisions made at thresholds and can move with those digits: compare them with FEBio's, since they show the path is FEBio's, but give a count an allowance wherever movement was measured or is to be expected (long runs, accumulation on CUDA, counts seen to differ between machines or FEBio builds), sized from what was measured and stated in the test. Keep the sharp check where the arithmetic is deterministic and the check is what proves the feature: integers, index tables, values that are set and not computed, closed-form results of one element, short runs of a few iterations per step.
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` from a test. It is unsafe when tests run in parallel.
 - Tests that do not depend on a device (parsers, file readers) can be plain test methods.
 

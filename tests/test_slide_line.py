@@ -279,7 +279,9 @@ class GradientTests(unittest.TestCase):
             dJ[free_edge, 2] = 1.0 / len(free_edge)
             return float(u[free_edge, 2].mean()), dJ
 
-        rows = [r for r in check_parameter_gradients(system, output, rel_step=1e-4) if r.parameter.endswith(".penalty")]
+        # Only the penalty: two runs, where every parameter would be twenty.
+        penalty = [key for key in system.parameters() if key.endswith(".penalty")]
+        rows = check_parameter_gradients(system, output, rel_step=1e-4, parameters=penalty)
         self.assertEqual(len(rows), 1)
         self.assertGreater(abs(rows[0].adjoint), 1e-3)
         # Measured: adjoint 0.00854433238, central difference 0.00854433245 (CPU and CUDA).
