@@ -14,7 +14,7 @@ First template for discussion, November 28, 2026 (v0.3). Nothing here is settled
 - **What both applications need.** A gradient through a dynamic run: 200 steps for the mitral input, more than 200 for TPVR.
 - **The extension is a reverse sweep over the stored States**, one transpose solve per step, with the tape giving the dependence of each step on the one before.
 - **The transpose solve is likely the main added cost of a gradient.** With an iterative solver it is a second Krylov solve. With a direct solver that can solve with the transpose from existing factors, as cuDSS is documented to, it would be two substitutions where Newton's tangent is the exact one ([linear_solve.md](linear_solve.md), section 4 and decision L5).
-- **Every term must be able to give its exact tangent.** There are now three known places where FEBio's Newton tangent is not the derivative of the residual.
+- **Every term must be able to give its exact tangent.** Section 4 lists the known places where FEBio's Newton tangent is not the derivative of the residual: three when this was written, six now.
 - **Memory is modest for the first targets** if only converged States are stored.
 
 ## 2. Forward run and reverse sweep
@@ -54,7 +54,7 @@ The kernels are the forward ones. `linearize` is never taped.
 | Materials with history | Trial and committed history kept apart, so a step can be revisited | In the material layer for uniaxial models; `commit` and `rollback` are called and do nothing in the run path |
 | Contact | Pairs frozen at each converged State and stored with it | Built: done at every converged state of a run (section 5) |
 | Time step controller | Step sizes treated as fixed in the reverse sweep | The run path note states this |
-| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist; mass damping and mass carry no gradient yet; boundary values are proposed in the constraints note |
+| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist, as do the `C` of a mass damping load, the vector of a constant body force, the scale of a nodal load, `kc` of a contact potential and the penalties of a `sliding-elastic` interface and a `slide-line` constraint. The mass carries no gradient yet; boundary values are proposed in the constraints note |
 
 ## 4. Tangents that are not derivatives
 
@@ -65,8 +65,11 @@ Newton only needs a direction, so FEBio is free to use an approximate tangent. T
 | `pressure` with `symmetric_stiffness` 1 | Symmetrized form | The full follower-load derivative | Run path note, measured |
 | `tangent_scale` on `isotropic Lee-Sacks` | `c0` multiplied by the scale in the tangent only | The unscaled tangent | Integration note |
 | `mass damping` | C/dt | C gamma/(beta dt) | `FEMassDamping::stiffness`; found while writing [dynamics.md](dynamics.md) |
+| `contact potential` | The pair Hessian with weights of the current configuration that are not differentiated | With reference weights (the smooth form) the tangent is the second derivative of an energy; with FEBio's weights the tangent is off from the derivative of the force by 25 percent on the fold case | [contact_in_run.md](contact_in_run.md), decision K7 |
+| `slide-line` | `eps w (I - t t^T)`, the derivative only inside a segment of a fixed line with no multiplier | The second derivative of the constraint energy | [shape_enforcement.md](shape_enforcement.md), decision F1 |
+| `sliding-elastic` | FEBio's slip-branch stiffness, not transcribed here | The derivative of FEBio's force with the facet held, not symmetric | [shape_enforcement.md](shape_enforcement.md), decision F2 |
 
-Point 4 of the run path note asks Steve and Jeff whether there are others. The third row is one answer found in the source. One case found to be exact: the stiffness of FEBio's `linear-truss` domain is the derivative of its force ([trusses_and_springs.md](trusses_and_springs.md)). Not yet checked: the three-field solid.
+Point 4 of the run path note asks Steve and Jeff whether there are others. The third row is one answer found in the source, and the last three were found while those features were built (for `sliding-elastic` the two were not compared entry by entry; the iteration counts differ). One case found to be exact: the stiffness of FEBio's `linear-truss` domain is the derivative of its force ([trusses_and_springs.md](trusses_and_springs.md)). Not yet checked: the three-field solid.
 
 ## 5. Initial explorations
 
@@ -121,12 +124,12 @@ Limits of the template: the mass carries no gradient (a density or a truss area 
 | S1 | How a run is differentiated | (a) Adjoint per converged step, with the tape used only for one residual evaluation. (b) Tape the whole run including Newton iterations | (a). Memory and cost do not grow with the number of Newton iterations, and the result does not depend on how the solve converged | Warp team |
 | S2 | The exact-tangent contract | Every term must be able to return the true derivative of its residual, apart from the tangent Newton uses | Keep `linearize(exact=True)` as part of the `Term` contract, with a finite-difference test per term | Steve, Jeff |
 | S3 | Choices that are not differentiable | Contact pairs and gates, the slack corner of a spring, step sizes, line search and quasi-Newton history | Hold each fixed at its converged value. The gradient is then that of the path actually taken. State this in the documentation of every gradient | Warp team, Steve |
-| S4 | Which parameters are differentiable | (a) Only material parameters. (b) Every parameter a term holds as a device array | (b): material, pressure, `kc`, spring curve, truss area, modulus and rest length, prescribed values. Node coordinates later | MJ, team |
+| S4 | Which parameters are differentiable | (a) Only material parameters. (b) Every parameter a term holds as a device array | (b): material, pressure, `kc`, spring curve, truss area, modulus and rest length, prescribed values. Node coordinates later. Built as (b) for all of these but the prescribed values; still open | MJ, team |
 | S5 | Parameter names | A registry from FEBio's names (`fem.material('Valve').c0`, as FEBio's optimization module writes them) to device arrays | Use FEBio's naming so an optimization input can name the same parameters | Steve |
 | S6 | Checking a gradient when FEBio has none | (a) Finite differences of FEBio-Warp itself. (b) Closed forms on single elements. (c) Central differences of two FEBio runs with a perturbed input, on a suite problem. (d) Recovering the parameter of a suite `op` problem | (a) and (b) in the unit tests for every term. (c) once per area as an independent check. (d) as an outcome-level check | Steve, Warp team |
 | S7 | Storage for the reverse sweep | (a) Keep every converged State. (b) Checkpoint and recompute | (a) for the first targets (estimate below) | Warp team |
 | S8 | Precision | (a) Double for forward and reverse. (b) Single for the reverse pass | (a) | Warp team |
-| S9 | The port for other tools | The adjoint solution is the sensitivity to a nodal force. A nodal-force term gives Newton, the physics library, forces in and positions out with gradients | Build the nodal-force term early. The suite's truss and spring problems need it for their loads in any case | Warp and Newton teams |
+| S9 | The port for other tools | The adjoint solution is the sensitivity to a nodal force. A nodal-force term gives Newton, the physics library, forces in and positions out with gradients | Build the nodal-force term early. The suite's truss and spring problems need it for their loads in any case. The term is built (`loads/nodal_load.py`, one differentiable value per node); the wrapper with Newton's `step` signature is not | Warp and Newton teams |
 | S10 | Tangents from automatic differentiation | (a) Hand-written tangents transcribed from FEBio. (b) Tangents derived from the residual or energy by Warp's differentiation, as FEBio does with dual numbers for two materials | (a) for Newton, so iteration counts match FEBio. (b) as the standing check that a tangent is exact, and as a candidate for new terms. A material-layer question as much as one for this note | Steve, Jeff, Warp team |
 
 On S6 (c): FEBio's convergence tolerances limit how accurate a difference of two FEBio runs can be, so the inputs would be run with tight tolerances and a step in the parameter chosen well above the solver noise. On S6 (d): the suite pairs eleven models (`oi01` to `oi11`) with optimization inputs (`op01` to `op11`). Four fit a neo-Hookean parameter on small solid models (`op06`, `op08`, `op10`, `op11`). Running FEBio's side needs a build with the Levenberg-Marquardt library, which the source build used so far does not have.

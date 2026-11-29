@@ -14,7 +14,7 @@ The first open question for reviewers is how a new term enters the system: [deci
 | Contact | [contact.md](contact.md) ([decisions](contact.md#decision-points)), with [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) | On `main` |
 | Assembly | [assembly.md](assembly.md) | Decided (full assembly); carried out in the run path template |
 | Run path (unknowns, terms, Newton step, steps, pressure, warp.fem solids, gradients) | [run_path.md](run_path.md) ([decisions](run_path.md#12-decision-points)), with [PR #6](https://github.com/JolleyLab/FEBio-Warp-Python/pull/6) | Template on `main` |
-| Verification | [verification.md](verification.md) ([decisions](verification.md#decision-points)) | On `main`: material points, single elements, small meshes, small problems, 23 suite problems, and the open mitral closure as an example. A runner that compares fields with a pinned FEBio build is not built |
+| Verification | [verification.md](verification.md) ([decisions](verification.md#decision-points)) | On `main`: material points, single elements, small meshes, small problems, 31 suite problems, and the open mitral closure as an example. A runner that compares fields with a pinned FEBio build is not built |
 | Central model, input and output | [model.md](model.md) ([decisions](model.md#9-decision-points)), with [PR #5](https://github.com/JolleyLab/FEBio-Warp-Python/pull/5) | On `main` |
 
 [integration.md](integration.md) says how these drafts were made to fit together before they were merged to `main` on November 27, 2026, and what is left open.
@@ -32,7 +32,7 @@ Each is a short note with a flow diagram, the FEBio source it follows, the appro
 | Linear solve, nonlinear strategy, first GPU runs (FEBio's line search; a sparse solve on the host and cuDSS on the device, also with a pattern that only grows and reused factors; measurements). What a valve closure asks of cuDSS is in [cudss_needs.md](cudss_needs.md) | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Valve and device |
 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Valve and device |
 | Elements: order of work; three-field solid, penta6, tri3 shell | [elements.md](elements.md) | [E1 to E5](elements.md#7-decision-points) | Valve (order), device |
-| Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device |
+| Constraints: normal displacement (design only; the `slide-line` constraint and fixed rigid bodies that are built are in the shape enforcement note) | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device |
 | Sensitivity over steps: adjoints and automatic differentiation (template code: a reverse sweep over the steps of a dynamic run, also with self-contact) | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both |
 | Shape enforcement (template code: `sliding-elastic` with tension against a fixed rigid target, the `slide-line` constraint, prescribed values per node from a map, strain and contact outputs; the public FINESSE inputs run and agree with FEBio) | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Valve |
 | The open valve inputs and what a repair needs: outputs, steps, rigid parts, sticky and tied contact (design only) | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve |

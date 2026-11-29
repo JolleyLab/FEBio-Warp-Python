@@ -4,6 +4,8 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 
 **Status, November 28, 2026.** Still design only for constraints. On the loads side, `nodal_load`, `nodal_force` and `mass damping` now exist as templates ([trusses_and_springs.md](trusses_and_springs.md), [dynamics.md](dynamics.md)), and a load written inside the single step of a model is built as a load of the model. The constant body force (`const`, `body force`) exists too ([dynamics.md](dynamics.md)); suite problems `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` run with it.
 
+**Status, November 29, 2026.** `normal displacement`, linear constraints and rigid bodies that move are still design only, and the coverage report refuses them. Three things of this area were built since, with shape enforcement and with the analysis steps, and the `constraints/` package now holds them. A prescribed displacement can take one value per node from a scalar `NodeData` map (`constraints/prescribed.py`). FEBio's `slide-line` constraint is a term of a run (`constraints/slide_line.py`; [shape_enforcement.md](shape_enforcement.md)). A rigid body that is fixed in all six components is read as geometry, with its nodes fixed in the field table (`constraints/rigid_parts.py`, `constraints/rigid.py`). With several analysis steps, the conditions of a step act while it runs, and the field table holds one mask per step with the matrix pattern unchanged ([steps.md](steps.md)), which is option (a) of decision B3.
+
 **Scope.** The one boundary condition the open TPVR input needs that the run path does not have, `normal displacement`, and a statement of how the masking approach would extend to the constraint types that are reserved.
 
 ## 1. Summary
@@ -24,7 +26,7 @@ flowchart LR
     rhs --> solve
 ```
 
-The first three record types exist in the run path. This note adds the fourth.
+The first three record types exist in the run path. This note adds the fourth, which is not built.
 
 ## 3. What FEBio does
 
@@ -59,7 +61,7 @@ In TPVR file 3599 there are two, one on each crimping tube, each with `scale` 22
 | --- | --- | --- | --- | --- |
 | B1 | Linear constraints and rigid bodies with masking | Routes A and B of section 7 | None yet. Point 1 of the run path note asks Steve whether numbering by (node, variable) loses anything these need | Steve |
 | B2 | Prescribed values as parameters | (a) Constants from load curves. (b) Device arrays that carry gradients | (b). The adjoint solution already gives the sensitivity to a prescribed displacement, so the crimp depth and similar values become design variables at no extra solve | Warp team |
-| B3 | When boundary conditions change between steps | (a) Rebuild the masks, keep the matrix pattern. (b) Renumber | (a), which is why masking was chosen | Steve |
+| B3 | When boundary conditions change between steps | (a) Rebuild the masks, keep the matrix pattern. (b) Renumber | (a), which is why masking was chosen. Built as (a) ([steps.md](steps.md)); still open | Steve |
 
 ## 6. Verification
 
@@ -84,4 +86,4 @@ Route A keeps FEBio's formulation and costs a matrix product per iteration with 
 
 ## 8. Depends on
 
-Masking of constrained components (run path, section 4). Step activation is in [dynamics.md](dynamics.md).
+Masking of constrained components (run path, section 4). Step activation is in [steps.md](steps.md).
