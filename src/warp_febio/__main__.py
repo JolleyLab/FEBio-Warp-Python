@@ -3,6 +3,10 @@
     python -m warp_febio inspect model.feb
     python -m warp_febio run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
 
+`run` writes the plot file and, where the input has a <logfile>, its log
+data: a log file beside the plot file (the same name with .log) and the data
+files the records name, in that folder.
+
 `inspect` prints the coverage report: every feature of the file and whether
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
@@ -77,6 +81,13 @@ def main(argv=None):
     out = args.output or str(Path(args.input).with_suffix(".xplt"))
     write_xplt(model, results, out)
     print(f"wrote {out}")
+    # Log data, where the input has a <logfile> with records that can be
+    # written: the log file beside the plot file, and the files it names.
+    from .output.logdata import log_records, write_logfile
+
+    if any(not r.problem for r in log_records(model)):
+        for written in write_logfile(model, results, Path(out).with_suffix(".log")):
+            print(f"wrote {written}")
     if args.vtkhdf:
         write_vtkhdf(model, results, args.vtkhdf)
         print(f"wrote {args.vtkhdf}")

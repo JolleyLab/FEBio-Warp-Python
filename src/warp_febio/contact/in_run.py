@@ -394,7 +394,7 @@ class ContactPotentialInRun(Term):
         )
         return K
 
-    def surface_data(self) -> dict:
+    def surface_data(self, state: State | None = None) -> dict:
         """FEBio's surface outputs of the interface at the last `update`:
         {surface name: {"contact gap": (facets,), "contact pressure":
         (facets,), "contact area": number}}.

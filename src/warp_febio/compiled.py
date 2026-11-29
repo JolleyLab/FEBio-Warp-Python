@@ -53,6 +53,7 @@ from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
 from .model.model import EXTEND_MODES
+from .output.logdata import log_records
 from .output.registry import plot_variable
 
 # Degrees of freedom per node, FEBio names
@@ -409,7 +410,7 @@ def inspect(
                     else:
                         note = variable.note(model) if variable.note else ""
                         rep.add("plot variable", name, IMPLEMENTED, note=note)
-            else:
+            elif sec.tag != "logfile":
                 for c in sec.children or [sec]:
                     rep.add(
                         "output",
@@ -417,6 +418,14 @@ def inspect(
                         NOT_WRITTEN,
                         note=str(c.attrs.get("data", "")),
                     )
+        # Log data: a record is written when every name of its `data` has a
+        # producer and its items resolve (output/logdata.py).
+        for record in log_records(model):
+            where = record.file or (record.surface or "")
+            if record.problem:
+                rep.add("output", f"logfile/{record.kind}", NOT_WRITTEN, where, f"{record.title}: {record.problem}")
+            else:
+                rep.add("output", f"logfile/{record.kind}", IMPLEMENTED, where, record.title)
     return rep
 
 
@@ -444,6 +453,13 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             )
         elif c.tag in CONTROL_IMPLEMENTED:
             rep.add("control", c.tag, IMPLEMENTED, where)
+        elif c.tag in ("output_level", "output_stride"):
+            # Log data is written after the run, one record per state kept
+            # (output/logdata.py), which is FEBio's default.
+            default = {"output_level": "OUTPUT_MAJOR_ITRS", "output_stride": "1"}[c.tag]
+            followed = str(c.value) == default
+            note = "" if followed else "not followed: log data is written for every state kept"
+            rep.add("control", c.tag, IMPLEMENTED if followed else NO_EFFECT, where, note)
         elif c.tag in CONTROL_NO_EFFECT:
             rep.add("control", c.tag, NO_EFFECT, where, CONTROL_NO_EFFECT[c.tag])
         elif c.tag == "solver":

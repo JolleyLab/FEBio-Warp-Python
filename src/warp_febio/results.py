@@ -28,6 +28,14 @@ class StateResult:
     principal_strain    part name -> (E, 3) mean over the integration points
                         of the principal Lagrange strains, descending:
                         FEBio's log variables E1, E2, E3
+    principal_stress    part name -> (E, 3) mean over the integration points
+                        of the principal Cauchy stresses, descending:
+                        FEBio's log variables s1, s2, s3
+    right_stretch       part name -> (E, 6) mean over the integration points
+                        of the right stretch tensor U, the order of the
+                        stress: FEBio's log variables Ux, Uy, Uz, Uxy, Uyz,
+                        Uxz (for an element, U is the stretch, not a
+                        displacement)
     relative_volume     part name -> (E,) mean over the integration points
                         of J = det F: FEBio's plot variable "relative
                         volume" and log variable J
@@ -60,9 +68,15 @@ class StateResult:
     stress_points: dict = field(default_factory=dict)
     lagrange_strain: dict = field(default_factory=dict)
     principal_strain: dict = field(default_factory=dict)
+    principal_stress: dict = field(default_factory=dict)
+    right_stretch: dict = field(default_factory=dict)
     relative_volume: dict = field(default_factory=dict)
     shell_thickness: dict = field(default_factory=dict)
     iterations: int = 0
+    #: Time steps completed in the analysis step when the state was reached
+    #: (FEBio's FEAnalysis::m_ntimesteps, the "Step" of a log data record);
+    #: 0 for the state at time zero.
+    time_step: int = 0
     #: FEBio's nodal reaction forces (N, 3); set by the run path template.
     reaction_force: np.ndarray | None = None
     #: Nodal velocity (N, 3) in a dynamic step (FEBio's vx, vy, vz), else None.

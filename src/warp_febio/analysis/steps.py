@@ -64,6 +64,7 @@ from ..elements.line_builders import (
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..model.activity import records_and_steps
+from ..output.logdata import exact_eigen, right_stretch, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
@@ -544,11 +545,12 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         out.shell_displacement[shell >= 0] = u[shell[shell >= 0]]
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
-            out.contact[term.name] = term.results()
-            # FEBio's surface outputs of the interface, by surface name.
+            # FEBio's surface outputs of the interface, by surface name,
+            # evaluated at this state.
             if hasattr(term, "surface_data"):
-                for name, values in term.surface_data().items():
+                for name, values in term.surface_data(state).items():
                     out.surface.setdefault(name, {}).update(values)
+            out.contact[term.name] = term.results()
             continue
         if isinstance(term, rigid.FixedRigidPart):
             # A rigid part has no stress or strain in FEBio's plot file
@@ -588,6 +590,9 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             [mean[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
             axis=1,
         )
+        # FEBio's log variables s1, s2, s3 (FELogElemStress1 ...): the mean
+        # of the principal values at the points, by FEBio's closed form.
+        out.principal_stress[term.name] = exact_eigen(s).mean(axis=1)
         # FEBio's "relative volume" (FEPlotRelativeVolume) and log variable
         # J: the mean of det F over the integration points.
         if hasattr(term, "relative_volume"):  # the brick domain: a kernel on the State
@@ -601,7 +606,11 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             # FEBio's "Lagrange strain" (FEPlotLagrangeStrain, and the log
             # variables Ex ... Exz): the mean over the integration points.
             # E1, E2, E3 of the log: the mean of each principal value.
-            strain = np.array(term.plot("Lagrange strain", state)).mean(axis=1)
+            at_points = np.array(term.plot("Lagrange strain", state))
+            strain = at_points.mean(axis=1)
+            # FEBio's log variables Ux ... Uxz (FELogElemRightStretchX ...):
+            # the mean over the points of U = sqrt(1 + 2 E).
+            out.right_stretch[term.name] = symmetric_components(right_stretch(at_points)).mean(axis=1)
             out.lagrange_strain[term.name] = np.stack(
                 [strain[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
                 axis=1,
@@ -716,6 +725,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
         dt = dt0
         if controller is not None:
             dt = controller.auto(0, time, dt)
+        completed = 0  # time steps of this analysis step (FEBio's m_ntimesteps)
         while tend - time > eps:
             new_time = min(time + dt, tend)
             try:
@@ -733,8 +743,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             new_state.step = index
             state, time = new_state, new_time
             say(f"converged at time {time:.6g} in {iterations} iterations")
+            completed += 1
             if not must_only or at_must:
                 results.states.append(collect(system, state, iterations=iterations))
+                results.states[-1].time_step = completed
                 states.append(state)
             if controller is not None:
                 controller.retries = 0
