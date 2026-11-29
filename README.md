@@ -37,16 +37,6 @@ Where FEBio-Warp has a form of its own that suits a GPU and gradients better, FE
 one argument away (`--febio`), and `run` prints the choices in use; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
 
-## Driving applications
-
-The first targets set the scope. Capabilities are added because one of these needs them.
-
-| Application | Needs |
-|---|---|
-| Atrioventricular valve closure and repair | Quadrilateral shell leaflets, fiber-reinforced hyperelastic tissue, chordae as trusses or springs, pressure loading, leaflet self-contact |
-| Self-expanding nitinol devices (transcatheter pulmonary valve replacement, septal occluders) | Beam frames, nitinol material, device-to-vessel contact, hyperelastic vessel wall |
-| Patch and material verification problems | Small problems with known or FEBio reference solutions, used to verify each component |
-
 ## Design and status
 
 ```mermaid
