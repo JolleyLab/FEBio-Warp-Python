@@ -15,6 +15,7 @@ import itertools
 import json
 import pathlib
 import unittest
+import warnings
 
 import numpy as np
 import warp as wp
@@ -42,6 +43,15 @@ def solved(case, tier, dtol=None):
 def tractions(measures):
     potential = measures.term.potential
     return np.linalg.norm(potential.point_forces(), axis=1) / potential.points.weight
+
+
+def output_of(measures, name):
+    """measures.output(name) without its warning about the gradient with
+    respect to kc, for the tests that do not ask for that gradient
+    (gradients_through_the_solve checks that the warning is given)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return measures.output(name)
 
 
 class ValueTests(unittest.TestCase):
@@ -99,7 +109,7 @@ class ValueTests(unittest.TestCase):
         self.assertEqual(values["pairs"], 0)
         for name in MEASURES:
             self.assertEqual(values[name], 0.0)
-            value, gradient = measures.output(name)(np.zeros_like(u))
+            value, gradient = output_of(measures, name)(np.zeros_like(u))
             self.assertEqual(value, 0.0)
             self.assertEqual(abs(gradient).max(), 0.0)
 
@@ -115,7 +125,7 @@ class ValueTests(unittest.TestCase):
         # FEBio's form of the law: values, and no gradients.
         self.assertFalse(measures.differentiable)
         with self.assertRaises(ValueError) as caught:
-            measures.output("contact energy")(u)
+            output_of(measures, "contact energy")(u)
         self.assertIn("smooth", str(caught.exception))
 
 
@@ -135,7 +145,7 @@ class GradientTests(unittest.TestCase):
             measures.traction_scale = float(np.median(t[t > 0]))  # where the soft area is most sensitive
             for name in MEASURES:
                 with self.subTest(case=case, measure=name):
-                    output = measures.output(name)
+                    output = output_of(measures, name)
                     value, gradient = output(u)
                     self.assertGreater(value, 0.0)
                     for _ in range(3):
@@ -152,7 +162,18 @@ class GradientTests(unittest.TestCase):
         measures.values(u)
         t = tractions(measures)
         measures.traction_scale = float(np.median(t[t > 0]))
-        rows = check_parameter_gradients(system, measures.output(name), rel_step=1e-4)
+        # Without kc of the interface: these measures read the contact
+        # tractions, which depend on kc directly as well as through the
+        # solution, and the direct part dJ/dp of an output is not wired in
+        # the adjoint (sensitivity/adjoint.py, "Limits of this template").
+        # The output warns of it and names the parameter.
+        # kc through the solution: test_parameter_load_curves.py.
+        with self.assertWarnsRegex(UserWarning, "lacks the direct part"):
+            output = measures.output(name)
+        self.assertEqual(len(output.direct_parameters), 1)
+        self.assertIn(output.direct_parameters[0], system.parameters())
+        rows = check_parameter_gradients(system, output, rel_step=1e-4)
+        rows = [r for r in rows if r.parameter not in output.direct_parameters]
         self.assertEqual(len(rows), 4)  # the four material parameters of the shell
         self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
         return max(r.relative_error for r in rows)

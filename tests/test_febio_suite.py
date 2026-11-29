@@ -11,8 +11,8 @@ degrees of freedom after the last step (code/linuxGoldStandards.py). The
 values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
-Of the 549 inputs of the suite at commit 986005f, the coverage report accepts
-23. They fall into three groups.
+Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
+and the coverage report accepts 33 of those. They fall into three groups.
 
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
 happened to take the same iterations. This code takes FEBio's steps and
@@ -65,6 +65,9 @@ EXACT = {
     "sh54": (1e-9, "quad4 shells, static"),
     "sh56": (1e-9, "quad4 shells, static; FEBio's line search acts"),
     "sh58": (5e-5, "quad4 shells, dynamic, automatic time stepping; FEBio's line search acts from step 15"),
+    "dy01": (1e-9, "one hex8, dynamic, free, under a constant body force (`const`)"),
+    "sh32": (1e-9, "one quad4 shell, dynamic, free, under a constant body force"),
+    "sh34": (1e-9, "40 quad4 shells, dynamic, 200 steps, under a constant body force"),
 }
 # sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
 # most of them. On CPU the count is FEBio's 435 exactly; on CUDA, where sums
@@ -74,6 +77,10 @@ EXACT = {
 # Quadro RTX 8000 it was 1.1e-5 to 1.2e-5 away in about one run in five and
 # closer in the others (ten runs, November 28, 2026). Hence the limit 5e-5 for
 # this problem, where the others of the group have 1e-9.
+# sh34 (596 iterations over 200 steps, no line search acting) is compared
+# exactly: 15 runs on cuda:0 gave 596 every time and norms within 6e-13 of
+# each other (November 29, 2026). If its count is ever seen to move, it gets
+# an allowance here like sh58.
 ITERATION_SLACK = {"sh58": 5}
 NORM = {
     "mi02": (1e-5, "FEBio: BFGS"),
@@ -86,7 +93,16 @@ NORM = {
     "sh11": (1e-5, "quad4 shells; FEBio: BFGS"),
     "di03": (1e-6, "springs between two cantilever boards; FEBio: BFGS. Needs the line search"),
     "sh06": (1e-5, "quad4 shells; FEBio: BFGS. Needs the line search"),
+    "sh10": (1e-5, "quad4 shells, static, under a constant body force; FEBio: BFGS, 11 steps there and 10 here"),
+    "dy17": (1e-5, "trusses, dynamic, 1000 steps, constant `body force` and mass damping; FEBio: BFGS"),
+    "dy02": (5e-3, "hex8 beam swinging under a constant body force, 168 dynamic steps; FEBio: BFGS. See below"),
 }
+# dy02: an undamped beam followed over 168 steps at dtol 1e-3, so what each
+# step leaves at its tolerance stays in the motion, and FEBio's BFGS path and
+# the Newton path here end 1.5e-3 apart in the norm. With both run by full
+# Newton at dtol 1e-9 (max_ups 0), the nodal displacements at the end agree
+# to 2e-11 of the largest (checked once against FEBio 4.13.0 at e4df3f8,
+# November 28, 2026). Hence 5e-3 for this problem.
 
 
 def stored_values():
@@ -126,7 +142,7 @@ class SuiteProblems(unittest.TestCase):
                 self.assertLessEqual(abs(mine[1] - iterations), ITERATION_SLACK.get(name, 0))
                 self.assertLess(abs(mine[2] - norm) / norm, tolerance)
 
-    @full_tier("ten more suite problems compared on the solution norm; about 25 s on CPU")
+    @full_tier("thirteen more suite problems compared on the solution norm; about 35 s on CPU")
     def test_norm_where_febio_takes_another_path(self):
         stored = stored_values()
         for name, (tolerance, _) in NORM.items():

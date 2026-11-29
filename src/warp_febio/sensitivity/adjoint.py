@@ -21,8 +21,10 @@ How Warp is used
     arrays (`Term.parameters()`), so the tape returns d(residual)/d(parameter)
     contracted with lambda for all of them at once. A term that has its
     derivative in closed form can supply it directly instead (the contact
-    term of contact/enforcement.py has `residual_parameter_vjp`; the contact
-    term of a run, contact/in_run.py, does not expose its parameters yet).
+    term of contact/enforcement.py has `residual_parameter_vjp`). The contact
+    term of a run, contact/in_run.py, has its `kc` as a parameter array and
+    goes through the tape; the C of a mass damping load is a parameter of
+    the system itself (assembly/system.py).
 
 Two ways to call it
     parameter_gradient   given dJ/du as an array, returns dJ/dp. For a check

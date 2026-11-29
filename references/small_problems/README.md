@@ -26,10 +26,18 @@ commit `e4df3f8` made by `tools/build_febio.sh`; each reference names its build.
 FEBio-Warp is compared with these references in `tests/`. Compared today: the
 material point inputs (`mp_`); the three chord inputs (`ch_`); the two dynamic
 inputs, `bk_mass_damping` and `sh_lee_sacks_pressure` (`tests/test_dynamics.py`);
+the constant body force, `bk_body_force` (`tests/test_body_force.py`; its reference
+is from the build at `e4df3f8` on the GPU workstation, GCC 11.5);
+load curves on mass damping `C` and on contact `kc`, `bk_mass_damping_ramped` and
+`bk_contact_potential_ramped_kc` (`tests/test_parameter_load_curves.py`, same build);
+body loads on an element set, `bk_element_set_loads`
+(`tests/test_body_load_element_sets.py`, same build);
+the extend modes of load curves, `lc_extend_modes` (`tests/test_load_curve_extend.py`,
+same build);
 and two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`). The others wait on the features they need:
 `bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on a
 prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
-chord, `bk_` small solid problems, `sh_` shell problems.
+chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves.

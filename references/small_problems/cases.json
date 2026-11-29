@@ -125,6 +125,41 @@
   ]
  },
  {
+  "case": "bk_body_force",
+  "tier": 2,
+  "tags": [
+   "const",
+   "body force"
+  ]
+ },
+ {
+  "case": "bk_mass_damping_ramped",
+  "tier": 2,
+  "tags": [
+   "mass damping",
+   "dynamic",
+   "parameter load curve"
+  ]
+ },
+ {
+  "case": "bk_element_set_loads",
+  "tier": 2,
+  "tags": [
+   "mass damping",
+   "const",
+   "element set",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "lc_extend_modes",
+  "tier": 1,
+  "tags": [
+   "load curve",
+   "extend"
+  ]
+ },
+ {
   "case": "bk_modulus_load_curve",
   "tier": 2,
   "tags": [
@@ -136,6 +171,14 @@
   "tier": 2,
   "tags": [
    "contact potential"
+  ]
+ },
+ {
+  "case": "bk_contact_potential_ramped_kc",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "parameter load curve"
   ]
  },
  {

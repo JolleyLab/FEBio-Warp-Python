@@ -57,6 +57,8 @@ How Warp is used
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import warp as wp
 
@@ -141,6 +143,13 @@ class CoaptationMeasures:
         self._soft = wp.zeros(1, dtype=f64, device=device, requires_grad=True)
 
     @property
+    def direct_parameters(self) -> tuple:
+        """Names, as in `system.parameters()`, of the parameters the measures
+        depend on directly and not only through the displacements. The
+        adjoint gradient with respect to these is incomplete."""
+        return (f"{self.term.name}.kc",)
+
+    @property
     def differentiable(self) -> bool:
         """Whether the gradients are those of the values (the smooth tier)."""
         return self.term.tier == "smooth"
@@ -209,11 +218,22 @@ class CoaptationMeasures:
         host arrays with one row per entry of the field table."""
         if measure not in MEASURES:
             raise ValueError(f"measure must be one of {MEASURES}, got {measure!r}")
+        # The measures read the contact tractions, which are proportional to
+        # kc. The adjoint has only the part of d(measure)/d(kc) that goes
+        # through the solution, not the direct part, so its entry for kc of
+        # this interface is wrong. It is said here, where the output is made,
+        # because the adjoint takes dJ/du as an array and cannot know.
+        warnings.warn(
+            f"the adjoint gradient of {measure!r} with respect to {self.direct_parameters[0]!r} lacks the direct "
+            "part dJ/d(kc) and is not to be used; the gradients with respect to the other parameters are complete",
+            stacklevel=2,
+        )
 
         def output(u):
             values, gradient = self._evaluate(u, measure)
             return values[measure], gradient
 
+        output.direct_parameters = self.direct_parameters
         return output
 
 

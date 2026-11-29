@@ -92,9 +92,9 @@ In the order of the path. Each note's decision points are linked.
 
 | # | Area | Note | Decisions | Needed by | Built | Still to do |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Dynamics, mass damping, steps | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Both | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, consistent mass (hex8, quad4 shell, truss), mass damping on a whole part | alpha_f below 1; tet4 mass; several steps and activation by step; mass damping on part of a part or with a load curve; constant body force |
-| 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients | Body force on trusses (suite `dy17`); chords attached to rigid bodies |
-| 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; activation by step; `kc` on a load curve; a step cut on a crossing; gradients in the contact parameters; a measure before contact starts |
+| 1 | Dynamics, mass damping, steps | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Both | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, consistent mass (hex8, quad4 shell, truss), mass damping (also with `C` on a load curve) and a constant body force, on whole parts as FEBio applies them | alpha_f below 1; tet4 mass; several steps and activation by step |
+| 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients; a constant body force on trusses (suite `dy17`) | Chords attached to rigid bodies |
+| 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; activation by step; a step cut on a crossing; gradients in the radii and the exponent (`kc` has a load curve and a gradient); a measure before contact starts |
 | 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; sparse LU on the host; cuDSS on the device (optional), also with a pattern that only grows and reused factors | Quasi-Newton (BFGS); `tangent_scale`; preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
 | 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress, reaction force and Lagrange strain in the plot file; further values kept in the results, among them principal strains and the gap and pressure of a sliding-elastic interface | The registry; the other plot variables the open inputs request; log file output |
 | 6 | Elements: order of work, device elements | [elements.md](elements.md) | [E1 to E5](elements.md#7-decision-points) | Device | hex8, tet4, quad4 shell, truss, spring | Three-field solid, penta6, tri3 shell; beams |
@@ -121,9 +121,9 @@ The pilot-phase examples and data are not used for testing. They were explorator
 
 | Area | Suite problems that fit | What the suite lacks | Small input that fills it | Runs and agrees today |
 | --- | --- | --- | --- | --- |
-| Dynamics | `dy01`, `dy07` (hex8); `sh32`, `sh34`, `sh58` (quad4 shells); `dy10`, `dy11`, `dy13`, `dy14` (`rhoi` 1) | A simple problem at `rhoi` 0 | To add | `dy07`, `sh58`. `dy01`, `sh32` and `sh34` need the constant body force; the `rhoi` 1 problems need alpha_f below 1 |
+| Dynamics | `dy01`, `dy07` (hex8); `sh32`, `sh34`, `sh58` (quad4 shells); `dy10`, `dy11`, `dy13`, `dy14` (`rhoi` 1) | A simple problem at `rhoi` 0 | To add | `dy01`, `dy07`, `sh32`, `sh34`, `sh58`. The `rhoi` 1 problems need alpha_f below 1 |
 | Several steps | `ms01`, `ms02`, `ms03`, `ms05` (one static and one dynamic step) | A load or contact switched on by step | To add | None: one step only |
-| Mass damping | `dy17` (on trusses) | Mass damping on solids or shells | `bk_mass_damping`, `sh_lee_sacks_pressure` | Both small inputs. `dy17` needs the body force |
+| Mass damping | `dy17` (on trusses) | Mass damping on solids or shells | `bk_mass_damping`, `sh_lee_sacks_pressure` | Both small inputs, and `dy17` |
 | Trusses | `bt01` (static), `dy16`, `dy17` (dynamic) | Trusses sharing nodes with shells | `ch_truss_chords` | `bt01`, `dy16`, `ch_truss_chords` |
 | Springs | `di01`, `di02`, `di03` (linear), `di04` (nonlinear) | The slack curve of the mitral input | `ch_chord_slack_tension`, `ch_spring_chords` | `di01`, `di02`, `di03`, both small inputs, and the springs of the open mitral input |
 | quad4 shells | `sh52`, `sh54`, `sh02`, `sh06`, `sh05`, `sh56` | Lee-Sacks on shells (no suite problem uses that material) | `sh_lee_sacks_pressure` | `sh02` to `sh06`, `sh11`, `sh54`, `sh56`, the small input |
@@ -145,7 +145,7 @@ Three facts about the suite shape how it can be used.
 - **Iteration counts compare only with full Newton.** 167 of the 374 inputs set `max_ups` to 0. The rest use quasi-Newton updates, where results can be compared and counts cannot until quasi-Newton exists here.
 - **The suite repository has no license file**, so its inputs are referenced by commit and not copied. That question is already with Steve in the verification note.
 
-Of the three small load terms the suite problems named above need, `nodal_load` and `nodal_force` exist; the constant body force (`const`) does not, and it holds back `dy01`, `sh32`, `sh34` and `dy17`.
+The three small load terms the suite problems named above need, `nodal_load`, `nodal_force` and the constant body force (`const`, `body force`), exist.
 
 ## 5. Decisions, by who is best placed to make them
 
@@ -241,7 +241,7 @@ The order proposed in v0.2 was followed for its steps 1 to 7, in two days, ahead
 
 | Step of v0.2 | Piece | State |
 | --- | --- | --- |
-| 1 | Nodal force and constant body force terms | Nodal load and nodal force built; body force not |
+| 1 | Nodal force and constant body force terms | Built |
 | 2 | Truss domain, static | Built; `bt01` agrees |
 | 3 | Dynamics at default parameters, mass, mass damping | Built; `dy07`, `dy16`, `sh58` agree |
 | 4 | Spring domain | Built; `di01` to `di03` and the small inputs agree |
@@ -258,7 +258,7 @@ From here, for planning only. The valve rows are detailed in [valve_workflow.md]
 | 2 | A comparison runner against a pinned FEBio build with Pardiso; the closure as a kept test | Every later piece is checked by it | Itself |
 | 3 | Several steps, activation by step, parameters on a load curve | The clip input, TPVR, and any repair followed by loading | `ms01` to `ms05`; a two-step input with an interface added |
 | 4 | Rigid parts, sticky and tied contact | The clip input; sutures | `co42`, `sh30`, `sh31`; `Dilation_Mitral.feb` against FEBio's run |
-| 5 | The small pieces that hold suite problems back: constant body force, tet4 mass, alpha_f below 1 | `dy01`, `sh32`, `sh34`, `dy17`, the `rhoi` 1 problems | Those problems |
+| 5 | The small pieces that hold suite problems back: tet4 mass, alpha_f below 1 (the constant body force is built: `dy01`, `sh32`, `sh34`, `dy17` pass) | The `rhoi` 1 problems | Those problems |
 | 6 | Quasi-Newton and `tangent_scale`, to follow FEBio's iteration path | Iteration counts on the 207 suite inputs that use them; harder closures | Suite iteration counts |
 | 7 | Device path: three-field solid, penta6, tri3 shell, `normal displacement`, per-element axes | TPVR | `bk_hgo_three_field`, single elements, a small tube |
 | 8 | Gradients: contact parameters, a measure before contact starts, material history | Optimization of a repair | Finite differences |

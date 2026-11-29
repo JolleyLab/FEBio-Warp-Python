@@ -32,6 +32,7 @@ FEBio input format: https://help.febio.org/docs/FEBioUser-4-7/UM47-Chapter-3.htm
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import json
 import math
@@ -702,7 +703,7 @@ def hgo_three_field_block():
     )
 
 
-def damped_block():
+def damped_block(doc=None, damping="<C>2</C>", curves=(), steps=200):
     """Mass damping on a solid element.
 
     One neo-Hookean hex8 (E = 1, density = 1) with symmetry planes, a pressure
@@ -714,9 +715,9 @@ def damped_block():
     grid = Grid((1, 1, 1), (1, 1, 1))
     sets, bcs = _block_bcs(grid)
     return deck(
-        damped_block.__doc__,
+        doc or damped_block.__doc__,
         [
-            control("DYNAMIC", steps=200, dt=0.1),
+            control("DYNAMIC", steps=steps, dt=0.1),
             section("Material", material_xml(1, "m", "neo_hookean")),
             section(
                 "Mesh",
@@ -734,13 +735,196 @@ def damped_block():
                 "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
                 "\t\t\t<linear>0</linear>\n\t\t</surface_load>",
                 '\t\t<body_load elem_set="Part1" type="mass damping">\n'
-                "\t\t\t<C>2</C>\n\t\t</body_load>",
+                f"\t\t\t{damping}\n\t\t</body_load>",
             ),
-            section("LoadData", load_curve(1, [(0, 1), (20, 1)])),
+            section("LoadData", load_curve(1, [(0, 1), (20, 1)]), *curves),
             output(
                 f'<node_data data="uz;vz" delim=",">{grid.nid(1, 1, 1)}</node_data>',
                 f'<element_data data="{S_VARS}" delim=","/>',
             ),
+        ],
+    )
+
+
+def damped_block_ramped():
+    """Mass damping with C on a load curve.
+
+    The block of bk_mass_damping, over 100 steps, with the damping
+    coefficient on a load curve: C = 2 times a factor that rises from 0 at
+    t = 0 to 1 at t = 4 and falls to 0.25 at t = 10. The block rings freely
+    at first, is damped most at t = 4, and less again afterwards. FEBio
+    takes the current value of C in the damping force and in its stiffness.
+    """
+    return damped_block(
+        inspect.cleandoc(damped_block_ramped.__doc__),
+        damping='<C lc="2">2</C>',
+        curves=[load_curve(2, [(0, 0), (4, 1), (10, 0.25)])],
+        steps=100,
+    )
+
+
+def body_force_block():
+    """A constant body force on a solid, static, with a prescribed face.
+
+    Two neo-Hookean hex8 (E = 1, v = 0.3, density = 2) stacked in z, with
+    symmetry planes. The top face is moved in z by a prescribed displacement
+    that ramps to 0.05, and a body force of type "const" ramps to (0.03, 0,
+    0.08) per unit mass, its x and z components on load curves of their own.
+    FEBio applies a body force f as -density f, so the column is pushed
+    towards -x and -z. The log has the displacement and the reaction force of
+    every node: at the prescribed components the reaction counts the body
+    force, at the fixed ones FEBio reports zero.
+    """
+    grid = Grid((1, 1, 2), (1, 1, 2))
+    sets, bcs = _block_bcs(grid)
+    return deck(
+        inspect.cleandoc(body_force_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                *sets,
+                nodeset("top", grid.face_nodes(2, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                *bcs,
+                '\t\t<bc name="move" node_set="top" type="prescribed displacement">\n'
+                '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">0.05</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<body_load name="weight" type="const">\n'
+                '\t\t\t<x lc="2">0.03</x>\n\t\t\t<y>0</y>\n\t\t\t<z lc="1">0.08</z>\n'
+                "\t\t</body_load>",
+            ),
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 1)]),
+                load_curve(2, [(0, 0), (0.5, 1), (1, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def element_set_loads():
+    """Body loads on element sets that are half of a part.
+
+    Two neo-Hookean hex8 (density 1.5) stacked in z as ONE part, with
+    symmetry planes and a tension stepped onto the top face, dynamic. Mass
+    damping C = 2 names an element set that holds only the lower element,
+    and a body force of type "const", ramped to (0, 0, 0.1), one that holds
+    only the upper. FEBio keeps the domains of an element set, not its
+    elements (FEBodyLoad::SetDomainList), so both loads act on the whole
+    part: this input gives what the same loads on Part1 give.
+    """
+    grid = Grid((1, 1, 2), (1, 1, 2))
+    sets, bcs = _block_bcs(grid)
+    return deck(
+        inspect.cleandoc(element_set_loads.__doc__),
+        [
+            control("DYNAMIC", steps=40, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 1.5})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                *sets,
+                surface("top", grid.face_quads(2, 1)),
+                '\t\t<ElementSet name="lower">1</ElementSet>',
+                '\t\t<ElementSet name="upper">2</ElementSet>',
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section("Boundary", *bcs),
+            section(
+                "Loads",
+                '\t\t<surface_load name="pull" surface="top" type="pressure">\n'
+                '\t\t\t<pressure lc="1">-0.05</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<linear>0</linear>\n\t\t</surface_load>",
+                '\t\t<body_load name="damping" elem_set="lower" type="mass damping">\n'
+                "\t\t\t<C>2</C>\n\t\t</body_load>",
+                '\t\t<body_load name="weight" elem_set="upper" type="const">\n'
+                '\t\t\t<x>0</x>\n\t\t\t<y>0</y>\n\t\t\t<z lc="2">0.1</z>\n\t\t</body_load>',
+            ),
+            section("LoadData", load_curve(1, [(0, 1), (20, 1)]), load_curve(2, [(0, 0), (2, 1), (20, 1)])),
+            output(
+                '<node_data data="uz;vz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+# Curves of lc_extend_modes: (interpolate, extend, points). Each is sampled
+# by FEBio before, within and after the times of its points.
+_LC_SMOOTH_POINTS = [(0.2, 0.1), (0.3, 0.6), (0.45, 0.5), (0.6, 1.1)]
+EXTEND_CURVES = [
+    *[
+        (interpolate, extend, _LC_SMOOTH_POINTS)
+        for extend in ("EXTRAPOLATE", "REPEAT", "REPEAT OFFSET")
+        for interpolate in ("LINEAR", "STEP", "SMOOTH", "SMOOTH STEP")
+    ],
+    ("SMOOTH", "CONSTANT", _LC_SMOOTH_POINTS),
+    # Three points and two points: PointCurve::value has a branch for each.
+    ("SMOOTH", "EXTRAPOLATE", [(0.2, 0.1), (0.4, 0.7), (0.6, 0.4)]),
+    ("SMOOTH", "REPEAT OFFSET", [(0.2, 0.1), (0.6, 0.9)]),
+    # Points out of time order, as one curve of Dilation_Mitral.feb has them
+    # (model repository, project 134). FEBio does not sort them.
+    ("LINEAR", "CONSTANT", [(0, 0), (0.999, 0), (0.1, 1), (1.4, 1.5)]),
+]
+
+
+def load_curve_extend_modes():
+    """Load curves outside the times of their points: FEBio's extend modes.
+
+    A column of three hex8. The x displacement of each of its 16 nodes is
+    prescribed as 0.001 times a load curve of its own, so the log of ux is a
+    table of what FEBio's PointCurve::value returns for 16 curves at the 30
+    times 0.05, 0.1, ... 1.5: before, between and after their points. The
+    curves: EXTRAPOLATE, REPEAT and REPEAT OFFSET, each with LINEAR, STEP,
+    SMOOTH and SMOOTH STEP interpolation, on four points from t = 0.2 to
+    0.6; SMOOTH with CONSTANT; SMOOTH on three points and on two; and one
+    curve whose points are not in time order, which FEBio does not sort.
+    The y and z displacements are free except at the base.
+    """
+    grid = Grid((1, 1, 3), (1, 1, 3))
+    ids = sorted(grid.nodes)
+    assert len(ids) == len(EXTEND_CURVES)
+    sets = [nodeset("base", grid.face_nodes(2, 0))] + [nodeset(f"n{i}", [i]) for i in ids]
+    bcs = [
+        '\t\t<bc name="hold" node_set="base" type="zero displacement">\n'
+        "\t\t\t<x_dof>0</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>"
+    ] + [
+        f'\t\t<bc name="curve{i}" node_set="n{i}" type="prescribed displacement">\n'
+        f'\t\t\t<dof>x</dof>\n\t\t\t<value lc="{i}">0.001</value>\n'
+        "\t\t\t<relative>0</relative>\n\t\t</bc>"
+        for i in ids
+    ]
+    curves = [
+        load_curve(i, points, interpolate).replace("<extend>CONSTANT</extend>", f"<extend>{extend}</extend>")
+        for i, (interpolate, extend, points) in zip(ids, EXTEND_CURVES)
+    ]
+    return deck(
+        inspect.cleandoc(load_curve_extend_modes.__doc__),
+        [
+            control(steps=30, dt=0.05),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section("Mesh", grid.nodes_xml("Object1"), grid.elems_xml("Part1"), *sets),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section("Boundary", *bcs),
+            section("LoadData", *curves),
+            output('<node_data data="ux" delim=","/>'),
         ],
     )
 
@@ -795,7 +979,7 @@ def modulus_step_block():
     )
 
 
-def contact_potential_patch():
+def contact_potential_patch(doc=None, kc="<kc>1e-2</kc>", curves=()):
     """Two blocks brought together under the contact potential.
 
     The setup of suite problem co62 on a small generated mesh: a fixed lower
@@ -811,7 +995,7 @@ def contact_potential_patch():
         (2, 2, 1), (2, 2, 1), origin=(0.5, 0.5, 1.6), first_node=33, first_elem=10
     )
     return deck(
-        contact_potential_patch.__doc__,
+        doc or contact_potential_patch.__doc__,
         [
             control(
                 steps=20,
@@ -854,16 +1038,33 @@ def contact_potential_patch():
             section(
                 "Contact",
                 '\t\t<contact name="potential" surface_pair="pair" type="contact potential">\n'
-                "\t\t\t<kc>1e-2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n"
+                f"\t\t\t{kc}\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n"
                 "\t\t\t<R_out>0.5</R_out>\n\t\t\t<R0_min>0</R0_min>\n"
                 "\t\t\t<w_tol>0</w_tol>\n\t\t</contact>",
             ),
-            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)]), *curves),
             output(
                 '<node_data data="uz;Rz" delim="," node_set="upper_top"/>',
                 f'<element_data data="{S_VARS}" delim="," elem_set="PartUpper"/>',
             ),
         ],
+    )
+
+
+def contact_potential_ramped_kc():
+    """The contact potential with kc on a load curve.
+
+    The two blocks of bk_contact_potential_patch, pressed together in the
+    same way, with the stiffness of the contact potential on a load curve:
+    kc = 0.01 times a factor that rises linearly from 0.5 at t = 0 to 2.5 at
+    t = 1, so it changes all through the time the blocks are in contact.
+    FEBio derives the constants of the law from the current kc at every
+    update, so the whole law scales with the curve.
+    """
+    return contact_potential_patch(
+        inspect.cleandoc(contact_potential_ramped_kc.__doc__),
+        kc='<kc lc="2">1e-2</kc>',
+        curves=[load_curve(2, [(0, 0.5), (1, 2.5)])],
     )
 
 
@@ -1514,11 +1715,19 @@ def main() -> None:
     cases["bk_hgo_three_field"] = (
         hgo_three_field_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
     cases["bk_mass_damping"] = (damped_block(), 2, ["mass damping", "dynamic"])
+    cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
+    cases["bk_mass_damping_ramped"] = (
+        damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
+    cases["bk_element_set_loads"] = (
+        element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
+    cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (
         contact_potential_patch(), 2, ["contact potential"])  # fmt: skip
 
+    cases["bk_contact_potential_ramped_kc"] = (
+        contact_potential_ramped_kc(), 2, ["contact potential", "parameter load curve"])  # fmt: skip
     cases["sh_lee_sacks_pressure"] = (
         lee_sacks_shell_patch(), 2, ["isotropic Lee-Sacks", "elastic-shell", "pressure", "mass damping"])  # fmt: skip
     cases["sh_annulus_map"] = (

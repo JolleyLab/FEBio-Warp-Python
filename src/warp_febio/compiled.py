@@ -48,6 +48,7 @@ from .coverage import (
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
 from .materials.febio import bind_material
 from .model import Model
+from .model.model import EXTEND_MODES
 
 # Degrees of freedom per node, FEBio names
 # (FEBioMech::InitModule: "displacement" x, y, z; "shell displacement" sx, sy, sz).
@@ -183,12 +184,18 @@ def inspect(
             dynamic = dynamic_support is not None and any(
                 str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps
             )
+            # A constant body force is density times the force per unit mass,
+            # in a static analysis too (loads/body_force.py). The report does
+            # not look at which parts the load acts on: with such a load in
+            # the model, a density is reported as read.
+            body_force = any(r.type in ("const", "body force") for r in model.loads)
+            used = dynamic or body_force
             rep.add(
                 "material parameter",
                 "density",
-                IMPLEMENTED if dynamic else NO_EFFECT,
+                IMPLEMENTED if used else NO_EFFECT,
                 f"material {mat.name}",
-                "" if dynamic else "static analysis",
+                ("" if dynamic else "through the body force") if used else "static analysis",
             )
 
     # Shells that share nodes with solid elements. FEBio then ties the solid to
@@ -317,20 +324,33 @@ def inspect(
                 status, note = known if known is not None else (NOT_SUPPORTED, "")
                 rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:
-        interp = str(lc.params.get("interpolate", "LINEAR")).upper()
-        extend = str(lc.params.get("extend", "CONSTANT")).upper()
+        interp, extend = lc.interpolate, lc.extend
         ok = (
             lc.type == "loadcurve"
             and interp in ("LINEAR", "STEP", "SMOOTH", "SMOOTH STEP")
-            and extend == "CONSTANT"
+            and extend in EXTEND_MODES
             and lc.points is not None
             and len(lc.points) >= 2
         )
+        note = ""
+        if ok and extend in ("REPEAT", "REPEAT OFFSET") and lc.points[-1, 0] < lc.points[0, 0]:
+            # The period would be negative: FEBio's loop in
+            # PointCurve::ExtendValue would not end, and LoadController.value
+            # raises. Said here, before a run.
+            ok = False
+            note = f"{extend} needs the last point later than the first"
+        elif ok and not lc.points_in_order:
+            # FEBio does not sort the points; neither does this code.
+            note = (
+                "the points are not in time order: evaluated in file order by FEBio's search, as FEBio does, "
+                "which is not the curve through the sorted points"
+            )
         rep.add(
             "load controller",
             f"{lc.type}, {interp}, {extend}",
             IMPLEMENTED if ok else NOT_SUPPORTED,
             f"id {lc.id}",
+            note,
         )
 
     # Output requests.

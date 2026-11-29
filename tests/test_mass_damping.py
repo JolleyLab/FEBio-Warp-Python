@@ -92,13 +92,18 @@ class Coverage(unittest.TestCase):
         load = next(r for r in model.loads if r.type == mass_damping.TYPE)
         status, _ = mass_damping.inspect_load(load, model)
         self.assertEqual(status, "implemented")
+        # A set that is not in the model is refused; one that is part of a
+        # part is accepted (test_body_load_element_sets.py).
         load.attrs["elem_set"] = "some_elements"
         status, note = mass_damping.inspect_load(load, model)
         self.assertEqual(status, "not yet supported")
-        self.assertIn("not a whole part", note)
+        self.assertIn("not in the model", note)
+        # A load curve on C is accepted (test_parameter_load_curves.py).
         load.attrs["elem_set"] = "Part1"
         load.child("C").attrs["lc"] = "1"
-        self.assertEqual(mass_damping.inspect_load(load, model)[0], "not yet supported")
+        status, note = mass_damping.inspect_load(load, model)
+        self.assertEqual(status, "implemented")
+        self.assertIn("load curve", note)
 
     def test_no_effect_in_a_static_analysis(self):
         model = read_feb(CASE)

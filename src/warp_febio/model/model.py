@@ -292,12 +292,37 @@ class LoadController:
     params: Record
     points: np.ndarray | None = None
 
+    @property
+    def interpolate(self) -> str:
+        """FEBio's `interpolate`, by name (the input may give the number)."""
+        return _enum(self.params.get("interpolate", "LINEAR"), INTERPOLATE_MODES)
+
+    @property
+    def extend(self) -> str:
+        """FEBio's `extend`, by name (the input may give the number)."""
+        return _enum(self.params.get("extend", "CONSTANT"), EXTEND_MODES)
+
+    @property
+    def points_in_order(self) -> bool:
+        """Whether the times of the points do not decrease. FEBio does not
+        sort the points and searches them as if they were sorted, so a curve
+        out of order has the value FEBio's search gives, which `value`
+        reproduces, and not that of the sorted points."""
+        return self.points is None or bool(np.all(np.diff(self.points[:, 0]) >= 0.0))
+
     def value(self, time: float) -> float:
         """Value at `time`, as PointCurve::value
         (https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp).
 
-        Interpolation LINEAR, STEP, SMOOTH and SMOOTH STEP; extension CONSTANT. Other modes
-        are reported by the coverage report as not yet supported.
+        Interpolation LINEAR, STEP, SMOOTH and SMOOTH STEP. Outside the times
+        of the first and the last point, FEBio's four extend modes
+        (PointCurve::ExtendValue; `_extend_value`). Other interpolations are
+        reported by the coverage report as not yet supported.
+
+        The points are taken in the order of the file. "First" and "last"
+        are the first and the last point of the file, and the search between
+        them is FEBio's binary search, also where the points are not in time
+        order (`points_in_order`).
         """
         if self.type != "loadcurve" or self.points is None:
             raise NotImplementedError(f"load controller type {self.type!r}")
@@ -305,13 +330,14 @@ class LoadController:
         n = len(t)
         if n == 0:
             return 0.0
-        if n == 1 or time <= t[0]:
-            return float(v[0])  # CONSTANT extension below the first point
-        if time >= t[-1]:
-            return float(v[-1])  # CONSTANT extension above the last point
-        interp = str(self.params.get("interpolate", "LINEAR")).upper()
-        # FEBio's binarySearch: the first point whose time is greater than `time`.
-        k = int(np.searchsorted(t, time, side="right"))
+        if n == 1 or time == t[0]:
+            return float(v[0])
+        if time == t[-1]:
+            return float(v[-1])
+        if time < t[0] or time > t[-1]:
+            return self._extend_value(float(time))
+        interp = self.interpolate
+        k = _binary_search(t, time)
         if interp == "LINEAR":
             return _lerp(time, t[k - 1], v[k - 1], t[k], v[k])
         if interp == "STEP":
@@ -332,6 +358,96 @@ class LoadController:
             w = (time - t[k - 1]) / (t[k] - t[k - 1])
             return float(v[k - 1] + (v[k] - v[k - 1]) * w**3 * (10.0 - 15.0 * w + 6.0 * w * w))
         raise NotImplementedError(f"load curve interpolation {interp!r}")
+
+    def _extend_value(self, time: float) -> float:
+        """Value before the first point or after the last, as
+        PointCurve::ExtendValue (FECore/PointCurve.cpp), with its arithmetic.
+
+        CONSTANT        the value of the first or of the last point.
+        EXTRAPOLATE     LINEAR: along the first or the last segment. SMOOTH:
+                        along the line through the end point and the curve
+                        value 0.001 of the curve's time span inside it.
+                        STEP and SMOOTH STEP: constant.
+        REPEAT          the curve repeated with its time span as the period.
+        REPEAT OFFSET   the same, each period raised by the rise of the curve
+                        over its span.
+        """
+        t, v = self.points[:, 0], self.points[:, 1]
+        last = len(t) - 1
+        span = t[last] - t[0]
+        dt = 0.001 * span
+        if dt == 0:
+            return float(v[0])
+        before = time < t[0]
+        extend, interp = self.extend, self.interpolate
+        if extend == "CONSTANT" or (extend == "EXTRAPOLATE" and interp in ("STEP", "SMOOTH STEP")):
+            return float(v[0] if before else v[last])
+        if extend == "EXTRAPOLATE":
+            if interp == "LINEAR":
+                if before:
+                    return _lerp(time, t[0], v[0], t[1], v[1])
+                return _lerp(time, t[last - 1], v[last - 1], t[last], v[last])
+            if interp == "SMOOTH":
+                if before:
+                    return _lerp(time, t[0], v[0], t[0] + dt, self.value(t[0] + dt))
+                return _lerp(time, t[last] - dt, self.value(t[last] - dt), t[last], v[last])
+            raise NotImplementedError(f"load curve interpolation {interp!r}")
+        if extend in ("REPEAT", "REPEAT OFFSET"):
+            if span < 0:
+                # FEBio's loops below would not end.
+                raise ValueError(f"load controller {self.id}: {extend} needs the last point later than the first")
+            # FEBio shifts the time one span at a time; the same sums here,
+            # so the shifted time is FEBio's to the last digit.
+            periods = 0
+            if before:
+                while time < t[0]:
+                    time += span
+                    periods -= 1
+            else:
+                while time > t[last]:
+                    time -= span
+                    periods += 1
+            offset = periods * (v[last] - v[0]) if extend == "REPEAT OFFSET" else 0.0
+            return float(self.value(time) + offset)
+        raise NotImplementedError(f"load curve extend mode {extend!r}")
+
+
+#: FEBio's names of the interpolation and extend modes of a load curve, in
+#: the order of its enums (FECore/FELoadCurve.cpp, PointCurve.h), so that a
+#: number in the input can be read too.
+INTERPOLATE_MODES = (
+    "LINEAR",
+    "STEP",
+    "SMOOTH",
+    "CUBIC SPLINE",
+    "CONTROL POINTS",
+    "APPROXIMATION",
+    "SMOOTH STEP",
+    "C2-SMOOTH",
+)
+EXTEND_MODES = ("CONSTANT", "EXTRAPOLATE", "REPEAT", "REPEAT OFFSET")
+
+
+def _enum(value, names) -> str:
+    """The name of an enum value given by name or by number."""
+    text = str(value).strip().upper()
+    if text.isdigit() and int(text) < len(names):
+        return names[int(text)]
+    return text
+
+
+def _binary_search(t, x) -> int:
+    """FEBio's binarySearch (FECore/PointCurve.cpp): for times in order, the
+    index of the first point later than x. Written out as FEBio has it, so
+    that points out of order give what FEBio gives."""
+    low, high = 0, len(t) - 1
+    while low <= high:
+        mid = low + (high - low) // 2
+        if t[mid] <= x:
+            low = mid + 1
+        else:
+            high = mid - 1
+    return low
 
 
 def _lerp(t, t0, f0, t1, f1):

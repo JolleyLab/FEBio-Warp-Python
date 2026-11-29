@@ -105,7 +105,7 @@ model.mesh.nodes  # (N, 3) float64
 model.mesh.block("Part3").connectivity  # (E, 4) int32, zero-based
 model.mesh.node_set_indices("@surface:Pressure1")  # FEBio's set references resolve here
 model.material("Valve").value("c0")  # by FEBio tag
-model.load_controller(1).value(0.5)  # FEBio's interpolation
+model.load_controller(1).value(0.5)  # FEBio's interpolation and extend modes, points in file order
 model.plot_variables()  # what the file asks to be written
 
 write_feb(model, "valve_copy.feb")  # a file FEBio runs
