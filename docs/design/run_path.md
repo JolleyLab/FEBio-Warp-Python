@@ -297,6 +297,8 @@ FEBio for the new references is 4.13.0 built from source at `e4df3f8` without MK
 
 Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12bf1e6`) and the code on the integration branch.
 
+**First, for both teams: how a new term enters the system.** Every new domain, load, interface or constraint is added today by editing `select_domain`, `select_load` or `build_system` (section 10). Whether a registry keyed by FEBio's type names would be the better structure, and whether a Warp or Newton convention applies, is stated once, as [decision P1 of the work plan](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system). It is open, and work continues the current way.
+
 **For Steve and Jeff**
 
 1. **Numbering by (node, variable).** FEBio numbers each free degree of freedom and removes constrained ones. Here every entry is a 3-vector and constrained components are masked. Does this lose anything FEBio relies on that we should plan for now, for example linear constraints or rigid bodies?
@@ -340,6 +342,7 @@ Each row summarizes a point of section 9, where the full text is given. IDs foll
 
 | ID | Decision | Options | Proposed | For | Detail |
 | --- | --- | --- | --- | --- | --- |
+| [P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) | How a new term enters the system (a decision of the work plan, listed first here because it is about this path) | (a) Edit `select_domain`, `select_load` or `build_system` per term. (b) A registry keyed by FEBio's type names | Open. Work continues with (a) | Steve, Jeff, Warp team | Section 9, first point |
 | R1 | How unknowns are numbered | (a) By (node, variable), each a 3-vector, with constrained components masked. (b) FEBio's equation numbers, with constrained ones removed | (a). 3x3 blocks throughout and a pattern that never changes | Steve, Jeff | Point 1 |
 | R2 | One contract for domains, loads and contact | (a) One `Term` contract and a list. (b) Separate families called in turn, as FEBio | (a) | Steve, Jeff | Point 2 |
 | R3 | Residual sign | (a) FEBio's, external minus internal, everywhere. (b) The sign the contact draft documents | (a) | Steve | Point 3 |

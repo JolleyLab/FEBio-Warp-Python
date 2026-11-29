@@ -150,7 +150,7 @@ A lane can be carried by a person working with coding agents. The packages are s
 
 | Shared place | Packages | How to avoid it |
 | --- | --- | --- |
-| `select_domain`, `select_load` and `build_system` in `analysis/steps.py` | Every package that adds a term | Decision P1 below: a registry, so a new term registers itself and does not edit a shared function |
+| `select_domain`, `select_load` and `build_system` in `analysis/steps.py` | Every package that adds a term | Decision P1 below, which is open. With a registry a new term would register itself and not edit a shared function; until it is answered, a package adds its own branch and touches no other |
 | `analysis/steps.py` (`run`) | W3, W9 | W9 after W3, same lane |
 | `solvers/nonlinear/newton.py` | W3 (time integration), W5 (step limit), W13 | W3 first; W5 adds its rule through a hook the term provides; W13 last |
 | `State` | W3 (velocity, acceleration), W8 (history, stored pairs) | W3 defines the layout as part of decision D2 |
@@ -158,9 +158,24 @@ A lane can be carried by a person working with coding agents. The packages are s
 
 ## 4. Decision points of the plan itself
 
+### P1, the first open question: how a new term enters the system
+
+**State: open. Work continues with option (a) in the meantime.** This is the one statement of the question; the README, [run_path.md](run_path.md#9-points-for-review) and [remaining_areas.md](remaining_areas.md#5-decisions-by-who-is-best-placed-to-make-them) link here.
+
+> **Open question for the FEBio and Warp teams: how should a new term enter the system?** Today every new domain, load, interface or constraint is added by editing `select_domain`, `select_load` or `build_system` in `analysis/steps.py`, together with its entry in the coverage functions beside them. FEBio registers each class under its type string and creates it through a factory. Would a registry keyed by FEBio's type names, where a term registers its own builder, be the structure you would choose here, and is there a Warp or Newton convention it should follow? Work continues the current way in the meantime, and a change would be one migration.
+
+What the two factual sentences rest on, as read on November 28, 2026:
+
+- **This code** (`analysis/steps.py` on `main`). `select_domain` is one function with a branch per kind of part. `select_load` has a branch per load type, and `mass damping` is taken apart from it in `build_system`. Contact interfaces, the springs of the Discrete section and the `slide-line` constraint are each a branch of `build_system`. The coverage report has its own functions per family (`domain_support`, `load_support`, `contact_support` and others). One small table keyed by FEBio's type name is already there: `LOADS`, which the coverage report reads.
+- **FEBio** (source at `e4df3f8`; our reading of the source, not a statement from the FEBio team). `REGISTER_FECORE_CLASS(theClass, "type")` in `FECore/FECoreKernel.h` makes a factory object that records the class's super-class ID and type string and adds itself to the kernel; `FECoreKernel::Create(superClassID, type, model)` finds the factory and creates the object. The registrations of a module are written in one function, for example `FEBioMech::InitModule` in `FEBioMech/FEBioMechModule.cpp`, and not in each class's own file. A domain whose type the input does not name is one step further: `FESolidDomainFactory::CreateDomain` chooses the type string from the element and the material class, then creates it through the same registry.
+
+So two forms of option (b) can be told apart, and we do not know which a reviewer would prefer: a registry each term's module adds itself to, or one list per package in FEBio's manner. Either would replace the branches named above. What a migration would touch once several analysis steps are built is to be set out with that work.
+
+### The decisions
+
 | ID | Decision | Options | Proposed | For |
 | --- | --- | --- | --- | --- |
-| P1 | How a new term enters the system | (a) Each package edits `select_domain` or `build_system`. (b) A registry keyed by FEBio's type names, where a package registers its own builder | (b). It is what lets packages land in any order without conflicts, and it mirrors how FEBio registers classes | Steve, Warp team |
+| P1 | How a new term enters the system | (a) Each package edits `select_domain` or `build_system`. (b) A registry keyed by FEBio's type names, where a package registers its own builder | **Open, and the first question of the plan** (stated above). The plan leaned to (b), since it would let packages land in any order without conflicts and resembles how FEBio registers classes. Work continues with (a) until it is answered | Steve, Jeff, Warp team |
 | P2 | Whether contract v0 is frozen before its review is complete | (a) Wait. (b) Freeze provisionally on the four choices, with one planned migration if review changes them | (b). The template is on `main`, so packages can already build against it | Steve, MJ |
 | P3 | How a package is tracked | (a) A pull request per package from the start. (b) The lanes table on this page, with coordination where the team already talks; a draft pull request opened only when a package has code | Decided November 27: (b), without long-lived drafts. Notes hold the plan, and code comes as short-lived pull requests against `main`. The README table links each area to its note and its decisions, and this page says who has what | MJ |
 | P4 | The reference tier and the faster tier | (a) Every package delivers the reference tier first (double precision, matches FEBio). (b) Some packages go straight to GPU performance | (a), except W6, whose purpose is performance | Team |
