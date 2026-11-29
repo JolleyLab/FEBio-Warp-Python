@@ -53,7 +53,7 @@ Comparisons become possible in this order, each needing more of FEBio-Warp than 
 |---|---|---|
 | Material point: stress and tangent for a given deformation | A material model | Working (below) |
 | Element: nodal forces for a patch with every node prescribed | Reader, material, element | Single elements and small meshes compared through the run path |
-| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 23 suite problems against the suite's stored values (`tests/test_febio_suite.py` and the element and dynamics tests); fields against a plot file not yet |
+| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 31 suite problems against the suite's stored values on November 29 (23 on November 28; `tests/test_febio_suite.py`, `tests/test_steps.py` and the element and dynamics tests); fields against a plot file not yet |
 | Application: the open valve and device models | Everything | The closure of the open mitral input, as an example (`examples/valve/mitral_closure.py`); the clip and device inputs do not run |
 
 ## What can be compared today
@@ -64,7 +64,7 @@ With the models in the materials draft (#2), all twelve material-point cases agr
 
 ## Step 1: inputs assembled so far
 
-**The FEBio test suite** (https://github.com/febiosoftware/TestSuite, commit `986005f`), 549 input files. `references/febio_suite/survey.py` lists the materials, elements, contact types and loads each one needs, so that at any time we can say which suite inputs FEBio-Warp should be able to run. By material alone today: 156 use only materials FEBio-Warp has, 194 need a missing material, 35 are rigid only, and 164 are fluid, mixture or FSI and set aside.
+**The FEBio test suite** (https://github.com/febiosoftware/TestSuite, commit `986005f`), 549 input files. `references/febio_suite/survey.py` lists the materials, elements, contact types and loads each one needs, so that at any time we can say which suite inputs FEBio-Warp should be able to run. By material alone, as surveyed on November 24, 2026 (the scoreboard below is the current count of what runs): 156 use only materials FEBio-Warp has, 194 need a missing material, 35 are rigid only, and 164 are fluid, mixture or FSI and set aside.
 
 **The suite scoreboard.** `tools/suite_scoreboard.py` runs the coverage report of the run path (`inspect_model`) over every solid-module input of the suite, runs the runnable ones with FEBio's value in every area, and compares steps, iterations and the solution norm with the values the suite stores. It prints the totals, the missing features by the number of inputs each is the sole blocker of, and one row per runnable input; `--json` and `--compare` list what a change moved. It replaces `tools/survey_inputs.py`, which called the older coverage report. As observed on November 29, 2026, with the constant body force, FEBio's quasi-Newton strategies and several analysis steps built (Quadro RTX 8000 for the GPU column), with the norm compared at 1e-4; the column `main` is `572e3bf`, before those, where CPU and `cuda:0` gave the same totals:
 
@@ -104,7 +104,7 @@ How far the suite covers what the valve and device models use (problems in scope
 
 The general machinery is well covered. The features most specific to these models are thin.
 
-**Small inputs where the suite is thin,** in `references/small_problems/inputs/`. Twenty-two FEBio 4.0 input files, each mirroring or extending a suite problem, all generated geometry.
+**Small inputs where the suite is thin,** in `references/small_problems/inputs/`. Twenty-two FEBio 4.0 input files when this was written and 37 on November 29, each mirroring or extending a suite problem or a setting of an open model, all generated geometry.
 
 | Inputs | Feature | Mirrors or extends |
 |---|---|---|
@@ -121,6 +121,9 @@ The general machinery is well covered. The features most specific to these model
 | `bk_modulus_load_curve` | A modulus on a load curve | `ma20` to `ma25` |
 | `bk_ring_in_tube` | Crimp under contact potential, then a modulus step | The open device model's mechanism |
 | `bk_hgo_three_field` | Three-field HGO on a 2x2x2 block | `ma34` |
+| `bk_body_force`, `bk_element_set_loads`, `bk_mass_damping_ramped`, `bk_contact_potential_ramped_kc`, `lc_extend_modes` (added November 28) | A constant body force; body loads on an element set; load curves on `C` and on `kc`; the extend modes of a load curve | `dy01`, `dy17`; [dynamics.md](dynamics.md) |
+| `sh_two_step_pressure`, `bk_two_step_fix`, `bk_two_step_contact` (added November 29) | Loads, conditions and an interface that act in one analysis step | `ms01` to `ms05`; [steps.md](steps.md) |
+| `sh_annulus_map`, `sl_fixed_curve`, `sl_moving_curve`, `sl_smooth_step`, `se_patch_to_target`, `se_patch_to_target_flipped`, `se_patch_to_quad_target` (added November 28) | A prescribed value per node from a map; the `slide-line` constraint; `sliding-elastic` with tension against a fixed rigid target | The public FINESSE inputs; [shape_enforcement.md](shape_enforcement.md) |
 
 **The open application models** in the FEBio model repository (https://repo.febio.org/modelRepo/UserProjects). They are public, so the harness refers to them there and nothing is copied here.
 
@@ -135,7 +138,7 @@ Read from the files: the valve models are Lee-Sacks quad4 shells with contact po
 
 `references/small_problems/make_references.py` runs FEBio on an input and stores the logged data with the FEBio version, a description of the build, and the hash of the input file. A reference is valid only for the input whose hash it carries. The script records what FEBio produced and checks nothing.
 
-References for the 22 small inputs are in `references/small_problems/febio/`. They come from provisional FEBio 4.13.0 builds from source (commit `552138d`, no MKL) and are labelled as such. The three added on November 25 come from a second build of the same commit and options, which reproduced the 17 earlier references exactly. The two chord networks added on November 27 come from a build at commit `e4df3f8` with the same options.
+References for the 22 small inputs are in `references/small_problems/febio/`. They come from provisional FEBio 4.13.0 builds from source (commit `552138d`, no MKL) and are labelled as such. The three added on November 25 come from a second build of the same commit and options, which reproduced the 17 earlier references exactly. The two chord networks added on November 27 come from a build at commit `e4df3f8` with the same options, as do the fifteen added since: each stored reference records its build, and 20 of the 37 are from `552138d` and 17 from `e4df3f8`.
 
 What a pinned build needs:
 
@@ -182,7 +185,7 @@ Pilot-phase examples are not used for testing. The [remaining areas note](remain
 | How far FEBio agrees with itself across platforms | Of 563 suite values, 446 identical on all three platforms |
 | The open application models on current FEBio source | Both valve files stop at `laugon` in the contact potential block |
 | What the suite inputs offer for comparison | One of the 374 solid-module inputs requests log data; the suite's stored results are counts and one value |
-| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; 23 suite problems against the suite's stored step count, iteration count and solution norm (`tests/test_febio_suite.py`), not yet against fields of a plot file |
+| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; 31 suite problems against the suite's stored step count, iteration count and solution norm (`tests/test_febio_suite.py`; 23 on November 28), not yet against fields of a plot file |
 
 ## Decision points
 
@@ -208,5 +211,5 @@ In the [work plan](work_plan.md) the comparison runner is item C of the spine. I
 ## Next steps
 
 1. Input and output: read a FEBio input file into FEBio-Warp (on `main`, pull request 5).
-2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run. Started: 23 suite inputs against the suite's stored values; fields against a plot file are next.
+2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run. Started: 31 suite inputs against the suite's stored values (November 29); fields against a plot file are next.
 3. Regenerate the stored references on an official FEBio release.

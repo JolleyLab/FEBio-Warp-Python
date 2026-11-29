@@ -2,6 +2,8 @@
 
 First template for discussion, November 26, 2026 (v0.2). Design only: there is no code for this note. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
+**Status, November 29, 2026.** The note itself is still a plan, but the elements of orders 0 to 3 of section 2 are on `main` (quad4 shell, truss, spring, hex8, tet4; `select_domain` in `analysis/steps.py`). Orders 4 to 6 (three-field solid, penta6, tri3 shell) and beams have no code, and the coverage report refuses them. Of rigid parts, one case is built: a rigid body fixed in all six components is read as geometry ([shape_enforcement.md](shape_enforcement.md)).
+
 **Scope.** The element types the first targets need beyond the run path template, how they are selected, and the order to build them. It addresses open items 3 and 4 of the [integration note](integration.md). Beams and rigid parts are kept as design shells.
 
 ## 1. Summary
@@ -23,7 +25,7 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 | 4 | Three-field solid on hex8 | Device (vessel) | Uncoupled HGO exists at a material point; no element | Section 5 |
 | 5 | penta6 solid and three-field penta6 | Device (vessel) | None | Section 5 |
 | 6 | tri3 shell | Device (crimping tubes) | None | Section 5 |
-| Later | Beam, rigid parts | Devices as beams; dilation model | Design shells | Section 8 |
+| Later | Beam, rigid parts | Devices as beams; dilation model | Design shells; a fixed rigid body is read as geometry | Section 9 |
 
 ## 3. Selection
 
@@ -36,13 +38,13 @@ flowchart LR
     lk -- "Discrete" --> sp["Spring domain<br/><i>draft</i>"]
 
     kind -- shell --> sshape{"Shape"}
-    sshape -- quad4 --> q4["Brick kernel, 8 points<br/><i>exists; the valve shell</i>"]
-    sshape -- tri3 --> t3["Wedge kernel, 6 points<br/><i>devices only</i>"]:::todo
+    sshape -- quad4 --> q4["Brick kernel,<br/>8 points<br/><i>exists; the<br/>valve shell</i>"]
+    sshape -- tri3 --> t3["Wedge kernel,<br/>6 points<br/><i>devices only</i>"]:::todo
 
-    kind -- solid --> unc{"Uncoupled<br/>material on hex8<br/>or penta6 ?"}
+    kind -- solid --> unc{"Uncoupled<br/>material<br/>on hex8 or<br/>penta6 ?"}
     unc -- yes --> tf["Three-field solid<br/>brick or wedge kernel,<br/>averaged dilatation"]:::todo
     unc -- no --> shape{"Shape"}
-    shape -- hex8 --> h8["Brick kernel (default)<br/>or warp.fem<br/><i>both exist</i>"]
+    shape -- hex8 --> h8["Brick kernel<br/>(default)<br/>or warp.fem<br/><i>both exist</i>"]
     shape -- tet4 --> t4["warp.fem<br/><i>exists</i>"]
     shape -- penta6 --> p6["Wedge kernel,<br/>6 points"]:::todo
 
@@ -123,7 +125,7 @@ Kept in view so nothing above closes them off. No implementation is proposed.
 | Element | FEBio | What it would need here |
 | --- | --- | --- |
 | Beam | `linear-beam` domain with a beam material on section resultants | A `rotation` variable in the field table with an update through the exponential map, which the field table's per-variable update rule allows |
-| Rigid part | `rigid-solid`, `rigid-shell` | Rigid body unknowns and a rule tying nodes to them. See [constraints.md](constraints.md) |
+| Rigid part | `rigid-solid`, `rigid-shell` | Rigid body unknowns and a rule tying nodes to them. See [constraints.md](constraints.md). A body fixed in all six components needs neither and is built, as geometry with its nodes fixed (`constraints/rigid_parts.py`) |
 
 ## 10. Depends on
 

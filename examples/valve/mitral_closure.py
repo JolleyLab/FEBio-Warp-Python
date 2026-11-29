@@ -18,10 +18,10 @@ output times.
     uv run examples/valve/mitral_closure.py [device] [linear solver] [contact tier] [nonlinear] [material tangent]
 
 On a GPU with the "cudss" solver (optional, see solvers/linear/cudss.py) the
-run takes about 8 minutes; with "cg" much longer. The contact tier is "febio"
+run takes about 5 minutes; with "cg" much longer. The contact tier is "febio"
 (the default: FEBio's form of the law) or "smooth" (the form for gradients:
 no normal test, exclusion by reference distance, reference weights; see
-contact/in_run.py), which takes about 2 minutes. What was measured is in
+contact/in_run.py), which takes a little over a minute. What was measured is in
 docs/design/contact_in_run.md. The Newton strategy is "newton" (the default
 of a run: full Newton) or "input" (FEBio's: BFGS updates between
 reformations, as the input asks). The material tangent is "exact" (the

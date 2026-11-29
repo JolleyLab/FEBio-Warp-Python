@@ -47,7 +47,7 @@ What follows from this, with the state on November 28:
 
 ## 2. The path
 
-Solid boxes exist on `main`, as a template or as a first draft. Dashed boxes are the remaining areas. A note in italics gives the state of a box on November 28, 2026.
+Solid boxes exist on `main`, as a template or as a first draft. Dashed boxes are the remaining areas. A note in italics gives the state of a box on November 29, 2026.
 
 ```mermaid
 flowchart TB
@@ -72,15 +72,13 @@ flowchart TB
     sens["Sensitivity over steps<br/><i>template, with contact;<br/>history not yet</i>"]
 
     have --> dyn --> chd --> con --> valve
-    have ~~~ lin
-    dyn ~~~ out
-    chd ~~~ mat
+    have ~~~ lin ~~~ out ~~~ mat
     lin --> valve
     out --> valve
     mat --> valve
     valve --> steps --> tpvr
     valve ~~~ elem
-    valve ~~~ cons
+    elem ~~~ cons
     valve ~~~ nsym
     elem --> tpvr
     cons --> tpvr
@@ -102,16 +100,16 @@ In the order of the path. Each note's decision points are linked.
 | 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients; a constant body force on trusses (suite `dy17`) | Chords attached to rigid bodies |
 | 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; a step cut on a crossing; gradients in the radii and the exponent (`kc` has a load curve and a gradient); a measure before contact starts |
 | 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; FEBio's quasi-Newton strategies (BFGS, Broyden) with `tangent_scale` as an option; sparse LU on the host; cuDSS on the device (optional), also with a pattern that only grows and reused factors | Preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
-| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress, reaction force and Lagrange strain in the plot file; further values kept in the results, among them principal strains and the gap and pressure of a sliding-elastic interface | The registry; the other plot variables the open inputs request; log file output |
+| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress and Lagrange strain (hex8 and quad4 shell parts) in the plot file; further values kept in the results, among them the reaction force, principal strains and the gap and pressure of a sliding-elastic interface | The registry; the other plot variables the open inputs request; log file output |
 | 6 | Elements: order of work, device elements | [elements.md](elements.md) | [E1 to E5](elements.md#7-decision-points) | Device | hex8, tet4, quad4 shell, truss, spring | Three-field solid, penta6, tri3 shell; beams |
 | 7 | Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device | Fixed and prescribed displacements, with one value per node from a map; `slide-line`; a fixed rigid body as geometry ([shape_enforcement.md](shape_enforcement.md)) | `normal displacement`; prescribed deformation |
-| 8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both | Adjoint through one solve and a reverse sweep over the steps of a dynamic run, also with self-contact, and across the boundary between analysis steps | Material history; contact parameters, mass and damping; shape gradients |
+| 8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both | Adjoint through one solve and a reverse sweep over the steps of a dynamic run, also with self-contact, and across the boundary between analysis steps | Material history; the radii and the exponent of the contact potential; the mass; shape gradients |
 | 9a | Shape enforcement | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Valve | `sliding-elastic` with tension against a fixed rigid target, `slide-line`, the strain and contact outputs; the three public FINESSE inputs run and agree with FEBio | Friction, two passes, augmented Lagrangian; a target that moves; the failed steps on the largest input |
 | 9 | The open valve inputs and a repair | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve | The closure input runs | Outputs; steps; rigid bodies and joints; sticky and tied contact |
 
 Not given a note of their own:
 
-- **Material items.** Per-element `mat_axis` and a mixture's own `mat_axis` (open item 6 of [integration.md](integration.md)) belong to the material layer and are not built. `tangent_scale` (open item 3) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
+- **Material items.** Per-element `mat_axis` (open item 3 of [integration.md](integration.md)) and a mixture's own `mat_axis` (open item 6) belong to the material layer and are not built. `tangent_scale` ("Found on the way" in the same note) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
 - **Assembly.** Decided on November 24 (full assembly). The record is [assembly.md](assembly.md).
 - **Beams, sliding contact with friction, the superelastic nitinol law.** Design shells (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
 
@@ -130,7 +128,7 @@ The pilot-phase examples and data are not used for testing. They were explorator
 | Dynamics | `dy01`, `dy07` (hex8); `sh32`, `sh34`, `sh58` (quad4 shells); `dy10`, `dy11`, `dy13`, `dy14` (`rhoi` 1) | A simple problem at `rhoi` 0 | To add | `dy01`, `dy07`, `sh32`, `sh34`, `sh58`. The `rhoi` 1 problems need alpha_f below 1 |
 | Several steps | `ms01`, `ms02`, `ms03`, `ms05` (one static and one dynamic step) | A load or contact switched on by step | Added: `sh_two_step_pressure`, `bk_two_step_fix`, `bk_two_step_contact` | All four, with FEBio's time steps and iterations ([steps.md](steps.md#12-what-was-built-and-measured)) |
 | Mass damping | `dy17` (on trusses) | Mass damping on solids or shells | `bk_mass_damping`, `sh_lee_sacks_pressure` | Both small inputs, and `dy17` |
-| Trusses | `bt01` (static), `dy16`, `dy17` (dynamic) | Trusses sharing nodes with shells | `ch_truss_chords` | `bt01`, `dy16`, `ch_truss_chords` |
+| Trusses | `bt01` (static), `dy16`, `dy17` (dynamic) | Trusses sharing nodes with shells | `ch_truss_chords` | `bt01`, `dy16`, `dy17`, `ch_truss_chords`, and `shell_patch_truss_chords` for trusses that share nodes with shells |
 | Springs | `di01`, `di02`, `di03` (linear), `di04` (nonlinear) | The slack curve of the mitral input | `ch_chord_slack_tension`, `ch_spring_chords` | `di01`, `di02`, `di03`, both small inputs, and the springs of the open mitral input |
 | quad4 shells | `sh52`, `sh54`, `sh02`, `sh06`, `sh05`, `sh56` | Lee-Sacks on shells (no suite problem uses that material) | `sh_lee_sacks_pressure` | `sh02` to `sh06`, `sh11`, `sh54`, `sh56`, the small input |
 | Pressure | `sh54`, `sh06`, `sh05`, `sh56` (shells), `oi11` (hex8) | | | The four shell problems |
@@ -231,13 +229,13 @@ What that means for each area:
 | Dynamics | Velocity and acceleration in the State; the exact damping tangent | Built; the exact tangent is the default |
 | Trusses | Nothing extra: FEBio's truss tangent is exact and the law is smooth. Area, modulus and rest length as arrays | Built |
 | Springs | The corner of the slack curve handled as a fixed choice | Built, with a rounded corner as an option |
-| Contact | Pairs and gates frozen at each converged state | Built for every state of a run, with the smooth form of the law; the contact parameters themselves carry no gradient yet |
+| Contact | Pairs and gates frozen at each converged state | Built for every state of a run, with the smooth form of the law. `kc` carries a gradient; the radii and the exponent do not yet |
 | Linear solve | A non-symmetric transpose solve: GMRES or BiCGSTAB, or the transpose solve of cuDSS from Newton's factors | The sparse LU and cuDSS solve the transpose system today by a new factorization; reuse of Newton's factors is not built |
 | Boundary values | Prescribed values as device arrays | Proposed (B2). Enforcement penalties of the sliding-elastic interface and the slide line carry gradients; a nodal map is still a host array |
 | Output | Outputs used as objectives written as kernels | Built for chord tension, chord force on a node set and the smooth contact measures |
 | Three-field solid | Its tangent checked against finite differences before use | Open (E5) |
 
-Known places where FEBio's Newton tangent is not the derivative of the residual: the symmetrized pressure stiffness, `tangent_scale`, and the `mass damping` stiffness (C/dt in FEBio; the derivative is C gamma/(beta dt)). The last was found in the source while writing these notes.
+Known places where FEBio's Newton tangent is not the derivative of the residual: the symmetrized pressure stiffness, `tangent_scale`, and the `mass damping` stiffness (C/dt in FEBio; the derivative is C gamma/(beta dt)). The last was found in the source while writing these notes. Three more were found while the features were built and are in the table of [sensitivity.md](sensitivity.md), section 4: the contact potential with FEBio's weights, the `slide-line` stiffness and the `sliding-elastic` stiffness.
 
 How a gradient is checked when FEBio has none is decision S6: finite differences of FEBio-Warp, closed forms on single elements, central differences of two FEBio runs on a suite problem, and recovery of the parameter in one of the suite's `op` problems.
 
@@ -267,7 +265,7 @@ From here, for planning only. The valve rows are detailed in [valve_workflow.md]
 | 5 | The small pieces that hold suite problems back: tet4 mass, alpha_f below 1 (the constant body force is built: `dy01`, `sh32`, `sh34`, `dy17` pass) | The `rhoi` 1 problems | Those problems |
 | 6 | Quasi-Newton and `tangent_scale`, to follow FEBio's iteration path. Built as the choices `nonlinear` and `material_tangent` | Iteration counts on the 207 suite inputs that use them; harder closures | Suite iteration counts: observed equal on 16 of the 18 runnable one-step problems FEBio ran with BFGS, and on the four two-step ones |
 | 7 | Device path: three-field solid, penta6, tri3 shell, `normal displacement`, per-element axes | TPVR | `bk_hgo_three_field`, single elements, a small tube |
-| 8 | Gradients: contact parameters, a measure before contact starts, material history | Optimization of a repair | Finite differences |
+| 8 | Gradients: the radii and the exponent of the contact potential, a measure before contact starts, material history | Optimization of a repair | Finite differences |
 
 ## 8. What these notes depend on
 

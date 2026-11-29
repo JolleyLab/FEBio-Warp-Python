@@ -18,7 +18,7 @@ flowchart TB
     points["<b>ContactPoints</b><br/>node-weighted points: weight, area, radius, body, source element"]
     block(["FEBio contact potential block"]) --> params["<b>PotentialParams</b><br/>kc, p, R_in, R_out, scale per pair class<br/>from_febio_block"]
     points --> search["<b>PairSearch</b><br/>wp.HashGrid, count and fill on the device<br/>exclusions, R0_min, w_tol, pair classes"]
-    search --> pot["<b>Potential</b><br/>pair energy, force, Hessian blocks<br/>full or PSD-projected"]
+    search --> pot["<b>ContactPotential</b><br/>pair energy, force, Hessian blocks<br/>full or PSD-projected"]
     params --> pot
     pot --> term["<b>ContactPotentialTerm</b> on its own,<br/><b>ContactPotentialInRun</b> as a term of a run<br/>residual, tangent, results"]
     term --> solver["Newton solve<br/>with domains and loads"]
@@ -31,28 +31,28 @@ One Newton iteration with contact, and what the adjoint reuses.
 
 ```mermaid
 flowchart TB
-    x(["Current positions"]) --> upd["Update point positions<br/>and, in current weight mode, weights"]
-    upd --> pairs["build_pairs<br/>hash grid, exclusions, gates<br/><i>smooth form in a run: list kept with a margin</i>"]
-    pairs --> force["Pair energy and force<br/>scattered to nodes through the point weights"]
+    x(["Current positions"]) --> upd["Update point positions<br/>and, in current weight mode,<br/>weights"]
+    upd --> pairs["build_pairs<br/>hash grid, exclusions, gates<br/><i>smooth form in a run:<br/>list kept with a margin</i>"]
+    pairs --> force["Pair energy and force<br/>scattered to nodes through<br/>the point weights"]
     force --> hess["Pair Hessian blocks<br/>full tangent first"]
     hess --> tang["ContactTangent<br/>matrix-free action or hessian_bsr"]
     tang --> over{"check_overflow<br/>the only host read"}
-    over -- list incomplete --> grow["Rebuild the pair list"] --> pairs
+    over -- list incomplete --> grow["Rebuild the<br/>pair list"] --> pairs
     over -- complete --> solve["Linear solve with the other terms"]
     solve --> desc{"Solver rule:<br/>descent direction ?"}
-    desc -- no --> proj["Use the PSD-projected tangent<br/><i>not yet a rule of the run</i>"] --> solve
-    desc -- yes --> guard{"Solver rule:<br/>no nodal move above R_out<br/><i>(a crossing is counted, not yet acted on)</i>"}
+    desc -- no --> proj["Use the<br/>PSD-projected tangent<br/><i>not yet a rule<br/>of the run</i>"] --> solve
+    desc -- yes --> guard{"Solver rule:<br/>no nodal move<br/>above R_out<br/><i>(a crossing is counted,<br/>not yet acted on)</i>"}
     guard -- no --> cutstep["Cut the step"]
     guard -- yes --> conv{"Converged ?"}
     conv -- no --> x
-    conv -- yes --> adj["Converged state:<br/>pairs frozen for the adjoint"]
+    conv -- yes --> adj["Converged state:<br/>pairs frozen<br/>for the adjoint"]
 ```
 
 ## What is implemented
 
 | File | Content |
 |---|---|
-| `contact/points.py` | `ContactPoints`: node-weighted points with integration weight, area, radius offset, body, source element, and the derivative weights that give current normals and current Jacobians. Builders for Quad4 facets (`quad_facet_points`: FEBio default 2x2 Gauss, `higher-order` 4x4, or a regular sub-lattice), Tri3 facets (`tri_facet_points`: 1, 3 or 7 points), 2-node segments for chordae and beam centerlines (`segment_points`, by spacing or count), nodes as points (`node_points`), and `boundary_triangles` for a Tet4 surface. |
+| `contact/points.py` | `ContactPoints`: node-weighted points with integration weight, area, radius offset, body, source element, and the derivative weights that give current normals and current Jacobians. Builders for Quad4 facets (`quad_facet_points`: FEBio default 2x2 Gauss, `higher-order` 4x4, or a regular sub-lattice; `quad_facet_points_by_size`, added November 28: a sub-lattice only on the facets that are large against a spacing limit), Tri3 facets (`tri_facet_points`: 1, 3 or 7 points), 2-node segments for chordae and beam centerlines (`segment_points`, by spacing or count), nodes as points (`node_points`), and `boundary_triangles` for a Tet4 surface. |
 | `contact/search.py` | `PairSearch`: float64 `wp.HashGrid` on the points, count-and-fill pair list with a device-side scan, fixed-capacity buffer with a single host overflow check. Exclusion by body, reference distance (`R0_min`), shared node (`exclude_neighbors`, FEBio's default) or same element only, and `w_tol`. Pair classes from an `[n_bodies, n_bodies]` table. |
 | `contact/potential.py` | The Kamensky volume potential as FEBio implements it (`FEContactPotential`): `PotentialParams` (per-class `kc`, `p`, `R_in`, `R_out`, pair multiplicity `scale`), nondimensional force law, pair energy/force kernel, pair Hessian blocks (full or PSD-projected), matrix-free tangent action chained through the point weights, device BSR assembly (`hessian_bsr`, warp.sparse), host triplets and dense for tests, minimum effective distance for the `r_min` guard, reference or current (FEBio) integration weights, Wu 2022 contact area and Zelonis 2026 contact fraction. `from_febio_block` translates a FEBio `contact potential` block, FEBio names unchanged. |
 | `contact/enforcement.py` | `ContactPotentialTerm`: the potential behind `contracts.PhysicsTerm` with the residual sign convention (internal + contact - external), a `ContactTangent` operator (apply, apply_transpose, assemble), results, and `energy_and_gradient` as the building block for PyTorch and JAX custom ops. |
@@ -60,7 +60,9 @@ flowchart TB
 | `contact/in_run.py` | Added November 28. `ContactPotentialInRun`: the potential as a term of a run, with FEBio's residual sign, points from the model's surfaces, and its tangent in a matrix of its own; FEBio's form and a smooth form of the law. See [contact in a run](contact_in_run.md). |
 | `contact/objectives.py` | Added November 28. Smooth measures of contact for objectives: contact energy, contact force, a soft contact area, with gradients. |
 | `contact/intersections.py` | Added November 28. A count of intersecting facet pairs per state, with an exact test. |
+| `contact/sliding_elastic.py` | Added November 28. `SlidingElastic`: FEBio's `sliding-elastic` interface with the tension flag, penalty only and without friction, against a fixed rigid surface, as a term of a run. See [shape enforcement](shape_enforcement.md). |
 | `tests/test_contact_potential.py` | Law continuity; force against finite differences of the energy and tangent action against finite differences of the force, in the blend region, in the stiff core, and with radius offsets; assembled symmetry; PSD projection; tape gradient in both weight modes; parameter adjoint against finite differences; exclusion rules; guards for coincident and overlapping points; pair classes; current weights; pair multiplicity; BSR against the matrix-free action; FEBio block translation; FEBio's contact diagnostic check; metrics. FP64. Run on CPU and on a GPU: `WARP_FEBIO_TEST_DEVICE=cuda:0` runs the same checks on a GPU, and one graph-capture test runs only there. |
+| `tests/test_contact_from_model.py`, `tests/test_contact_in_run.py`, `tests/test_contact_objectives.py`, `tests/test_contact_intersections.py`, `tests/test_sliding_elastic.py` | The tests of the files added November 28: a FEBio record to contact parameters, contact in a run against FEBio, the smooth measures, the intersection test, and the sliding-elastic interface. |
 | `examples/contact/point_spacing.py` | The lattice sums behind the point-spacing rule. |
 
 FEBio's own test suite (`FEBioTest/` on the develop branch) is the reference

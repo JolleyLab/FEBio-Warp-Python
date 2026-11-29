@@ -37,16 +37,6 @@ Where FEBio-Warp has a form of its own that suits a GPU and gradients better, FE
 one argument away (`--febio`), and `run` prints the choices in use; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
 
-## Driving applications
-
-The first targets set the scope. Capabilities are added because one of these needs them.
-
-| Application | Needs |
-|---|---|
-| Atrioventricular valve closure and repair | Quadrilateral shell leaflets, fiber-reinforced hyperelastic tissue, chordae as trusses or springs, pressure loading, leaflet self-contact |
-| Self-expanding nitinol devices (transcatheter pulmonary valve replacement, septal occluders) | Beam frames, nitinol material, device-to-vessel contact, hyperelastic vessel wall |
-| Patch and material verification problems | Small problems with known or FEBio reference solutions, used to verify each component |
-
 ## Design and status
 
 ```mermaid
@@ -103,7 +93,7 @@ points that are still open.
 | Area | Package | Works today | Still to do | Design notes and diagrams |
 |---|---|---|---|---|
 | Model, input and output | `model/`, `io/` | One model object for a FEBio input. Reads and writes `.feb` and `.xplt`; writes VTKHDF; mesh exchange with 3D Slicer. Coverage report (`inspect`) | Registry of plot and log variables; log file output | [Model and I/O](docs/design/model.md) ([diagram](docs/design/model.md#2-big-picture), [decisions](docs/design/model.md#9-decision-points)), [output](docs/design/output.md) ([diagram](docs/design/output.md#2-from-a-state-to-a-file)) |
-| Materials | `materials/` | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO (unconstrained and uncoupled), solid mixtures; spring and linear truss laws; effective-modulus nitinol ([Zelonis et al.](https://arxiv.org/abs/2507.06337), [Maheshwari et al.](https://doi.org/10.1016/j.jmbbm.2026.107642)). One Warp kernel per material tree, with gradients; `tangent_scale` of isotropic Lee-Sacks as an option for Newton's tangent | Redesign after review; superelastic nitinol; Ogden; per-element material axes | [Materials](docs/design/materials.md) ([diagram](docs/design/materials.md#at-a-glance), [decisions](docs/design/materials.md#decision-points)) |
+| Materials | `materials/` | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO (unconstrained; the uncoupled form at the material level only, since a run of it needs the three-field solid), solid mixtures; spring and linear truss laws; effective-modulus nitinol ([Zelonis et al.](https://arxiv.org/abs/2507.06337), [Maheshwari et al.](https://doi.org/10.1016/j.jmbbm.2026.107642)). One Warp kernel per material tree, with gradients; `tangent_scale` of isotropic Lee-Sacks as an option for Newton's tangent | Redesign after review; superelastic nitinol; Ogden; per-element material axes | [Materials](docs/design/materials.md) ([diagram](docs/design/materials.md#at-a-glance), [decisions](docs/design/materials.md#decision-points)) |
 | Contact | `contact/` | FEBio's `contact potential`, on its own and in a run: pair search on the device, force, tangent, gradients. FEBio's form and a smooth form. Smooth contact measures for objectives. Count of intersecting facet pairs. FEBio's `sliding-elastic` with tension against a fixed rigid target (shape enforcement) | Element-pair `w_tol`; step cut on a facet crossing; gradients in the radii and the exponent of the potential (`kc` has one); sticky and tied contact; sliding contact with friction; contact against rigid bodies that move; activation by step for `sliding-elastic` (a `contact potential` of a step is built) | [Contact](docs/design/contact.md) ([diagram](docs/design/contact.md#at-a-glance), [decisions](docs/design/contact.md#decision-points)), [contact in a run](docs/design/contact_in_run.md) ([diagram](docs/design/contact_in_run.md#2-where-contact-sits-in-one-iteration)), [shape enforcement](docs/design/shape_enforcement.md) ([diagram](docs/design/shape_enforcement.md#2-from-the-input-to-terms)) |
 | Elements | `elements/` | hex8 and tet4 solids; quad4 shell; two-node trusses (regular and tension-only); springs. Consistent mass for hex8, quad4 shell and truss | tet4 mass; rigid bodies; three-field solid, penta6, tri3 shell; beams | [Trusses and springs](docs/design/trusses_and_springs.md) ([diagram](docs/design/trusses_and_springs.md#2-from-the-input-to-a-term)), [elements](docs/design/elements.md) ([diagram](docs/design/elements.md#3-selection)) |
 | Unknowns and assembly | `discretization/`, `assembly/` | Unknowns by (node, variable); full assembly of residual and tangent into a block sparse matrix with a fixed pattern | How a new term enters the system ([open question P1](docs/design/work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system)); timing on a GPU at application size | [Run path](docs/design/run_path.md) ([diagram](docs/design/run_path.md#2-the-path), [decisions](docs/design/run_path.md#12-decision-points)), [assembly](docs/design/assembly.md) |

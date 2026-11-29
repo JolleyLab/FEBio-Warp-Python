@@ -2,7 +2,7 @@
 
 First template for discussion, November 28 and 29, 2026 (v0.2). Nothing here is settled.
 
-**Design and first implementation.** The note was written as a design first and comes with a first implementation, described and measured in [section 12](#12-what-was-built-and-measured): the steps of a model run in sequence, the four two-step problems of the suite take FEBio's time steps and iterations, and three generated two-step inputs agree with FEBio. Sections 1 to 11 are the design as it was written before the code, with the outcome of each decision noted in section 7. Part of the set introduced in [remaining_areas.md](remaining_areas.md); it takes over the "Steps (not built)" row of [dynamics.md](dynamics.md#4-proposed).
+**Design and first implementation.** The note was written as a design first and comes with a first implementation, described and measured in [section 12](#12-what-was-built-and-measured): the steps of a model run in sequence, the four two-step problems of the suite take FEBio's time steps and iterations, and three generated two-step inputs agree with FEBio. Sections 1 to 11 are the design as it was written before the code, with the outcome of each decision noted in section 7. Part of the set introduced in [remaining_areas.md](remaining_areas.md); it takes over the "Steps" row of [dynamics.md](dynamics.md#4-proposed), which read "not built" then.
 
 **Scope.** Running the steps of a FEBio input in sequence, as FEBio does: each step with its own `Control`, and with the boundary conditions, loads, interfaces and constraints declared inside it active only while it runs. Every repair in the valve inputs is a sequence of steps, and `Dilation_Mitral.feb` declares an interface inside its step. Out of scope: rigid bodies and their per-step conditions, linear constraints, mesh adaptors, restarts.
 
@@ -133,7 +133,7 @@ The first two are tabled by MJ as of November 28, with an interim rule: build (a
 | --- | --- | --- |
 | Steps | Steps add one fact per term (when it acts). If `build_system` sets it after the term is built, no branch learns about steps, so steps add nothing to the cost of (a) | The same fact would be set in the same place. Steps neither need nor block a registry |
 | FEBio | | FEBio creates every class from its type string through one kernel (`REGISTER_FECORE_CLASS`, `FECoreKernel::Create`). Its registrations are one list per module (`FEBioMech::InitModule`), which is nearer to "one table in one file" than to "each term registers itself" |
-| This code today | Four load types, three kinds of interface or constraint, five kinds of part. The branches are short, and the order of terms in the list is visible in one function; FEBio's solver takes domains, loads, contact and constraints in a fixed order too | Three threads edited `build_system` and `select_load` on November 28 and had to be ordered to avoid conflicts. `LOADS`, a table by type name, already exists for the coverage report, so half of a registry is there for loads |
+| This code today | Four load types, three kinds of interface or constraint, five kinds of part. The branches are short, and the order of terms in the list is visible in one function; FEBio's solver takes domains, loads, contact and constraints in a fixed order too | Three pieces of work edited `build_system` and `select_load` on November 28 and had to be ordered to avoid conflicts. `LOADS`, a table by type name, already exists for the coverage report, so half of a registry is there for loads |
 | What a builder needs | | The branches do not have one signature: a domain needs the block and the directors, a load its record, the potential a tier, the slide line a tangent choice, mass damping is not a term. A registry has to settle that signature, which is a design question for the term contract (R2), not for steps |
 | Cost of waiting | Each new term adds one more branch to move later | |
 
@@ -193,7 +193,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what it lacks. 
 
 ### The FEBio runs behind this note
 
-Made on November 28, 2026 with FEBio 4.13.0 built from source at `e4df3f8` on the workstation WS02 (`tools/build_febio.sh`): the build without MKL, whose default linear solver is skyline and which the stored small-problem references were made with. A second build on the same machine, with MKL and Pardiso as its default solver, was used as a cross-check on the third input and gave the same nodal displacement, velocity and acceleration to 1e-13. Each input is `ms03.feb` of the suite at `986005f` with a node log of `ux;vx;ax` at node 7 added and the change named. They are not stored references yet; `bk_two_step_fix` above would make them so.
+Made on November 28, 2026 with FEBio 4.13.0 built from source at `e4df3f8` on the GPU workstation (`tools/build_febio.sh`): the build without MKL, whose default linear solver is skyline and which the stored small-problem references were made with. A second build on the same machine, with MKL and Pardiso as its default solver, was used as a cross-check on the third input and gave the same nodal displacement, velocity and acceleration to 1e-13. Each input is `ms03.feb` of the suite at `986005f` with a node log of `ux;vx;ax` at node 7 added and the change named. They are not stored references yet; `bk_two_step_fix` above would make them so.
 
 | Variant of `ms03` | Change | Seen | MD5 of the input |
 | --- | --- | --- | --- |
@@ -217,7 +217,7 @@ Numbering by (node, variable) with masking (R1) and the `Term` contract (R2) of 
 
 ## 12. What was built and measured
 
-Built with the pull request that adds this note, on November 28 and 29, 2026. In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`) of the workstation WS02. FEBio references: 4.13.0 at `e4df3f8`, built on WS02 without MKL.
+Built with the pull request that adds this note, on November 28 and 29, 2026. In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`) of the same workstation. FEBio references: 4.13.0 at `e4df3f8`, built there without MKL.
 
 ### Built
 

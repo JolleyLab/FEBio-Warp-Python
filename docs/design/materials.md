@@ -6,6 +6,8 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 
 **Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and `tangent_scale`: FEBio applies it to the tangent only, so it does not change the solution. Decision T14 (how a scaled Newton tangent sits beside the true one) was built later that day as proposed, option (a): the choice `material_tangent` of `build_system`, `"exact"` by default and `"febio"` for the scaled term, with a row in the coverage report where a model sets it and it is not applied; see the note under the decision table. The open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
 
+**Status, November 29, 2026.** What the layer holds beyond the draft below, all on `main`: FEBio's `linear spring` and `tension-only linear spring` and the smooth form of the latter (`materials/models/linear_spring.py`); a `tension-only linear truss` law beside `linear truss`, which is not a FEBio material and is reported so (`materials/models/linear_truss.py`); the binding from a FEBio material record to a model, its parameters and its issues for the coverage report (`materials/febio.py`, `bind_material`, which also binds a `solid mixture` of the implemented models; `materials/discrete.py` for truss and spring materials). Uncoupled HGO is read by the binding and reported as not yet supported ("uncoupled; needs a multi-field element"), so a model with it does not run. The spring and truss laws are described in the [trusses and springs note](trusses_and_springs.md).
+
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
 ## For reviewers
@@ -69,7 +71,7 @@ flowchart TB
 | Model kind | Input to output | Used by | Models so far |
 |---|---|---|---|
 | Solid | F to energy, Cauchy stress, tangent | Solid and shell elements | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO unconstrained, HGO uncoupled (deviatoric part) |
-| Uniaxial | Axial strain and committed history to stress, tangent, trial history | Chordae springs, trusses, beam fibers | Nonlinear spring, linear truss, superelastic nitinol (interface only) |
+| Uniaxial | Axial strain and committed history to stress, tangent, trial history | Chordae springs, trusses, beam fibers | Nonlinear spring, linear and tension-only linear springs, linear truss, tension-only linear truss, superelastic nitinol (interface only) |
 | Schedule on a parameter | Time to parameter value | Any model | Effective-modulus nitinol (step curve on E) |
 
 ## Recommendation
@@ -148,7 +150,8 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | Nitinol, superelastic, uniaxial | none | Beam-element devices | Shell: interface and tests in place, law to be refined later |
 | HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Deviatoric part implemented; needs a three-field element to run |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
-| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain ([trusses and springs note](trusses_and_springs.md)) |
+| Linear springs | `linear spring`, `tension-only linear spring` | Chordae with the slack length and the stiffness as parameters | Implemented, with a smooth form of the second that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
+| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
 
 Deferred until a project needs them: Ogden, anisotropic Lee-Sacks, fiber components and continuous fiber distributions, a three-dimensional superelastic law.
 
@@ -259,7 +262,7 @@ Unchanged in substance. The exchange kernel returns Cauchy stress and the 6x6 sp
 - The pilot implementations are not the basis for the design (MJ, Steve).
 - Superelastic nitinol for beams, kept as a shell for now; no shape-memory material in FEBio for now (MJ).
 - A non-finite result is handled like a negative Jacobian. FEBio retries the step in both cases, so this needed no question.
-- Chordae follow the published valve models (Wu et al. 2022; arXiv 2509.22865): tension-only two-node springs with zero force until the elongation passes a threshold and a linear response beyond it, modeled with FEBio's `nonlinear spring`. The repository's mitral input has eight such groups, with thresholds of 2 to 12 mm. This is now implemented. Trusses are now the priority for chordae: current valve models use branched networks of `linear truss` elements (Mangine, Laurence et al., arXiv 2411.09599). The linear truss law is in place, the truss domain is designed in the [chordae note](trusses_and_springs.md), and the elastic-truss route waits on question 7.
+- Chordae follow the published valve models (Wu et al. 2022; arXiv 2509.22865): tension-only two-node springs with zero force until the elongation passes a threshold and a linear response beyond it, modeled with FEBio's `nonlinear spring`. The repository's mitral input has eight such groups, with thresholds of 2 to 12 mm. This is now implemented. Trusses are now the priority for chordae: current valve models use branched networks of `linear truss` elements (Mangine, Laurence et al., arXiv 2411.09599). The linear truss law is in place, the truss domain is built since ([chordae note](trusses_and_springs.md)), and the elastic-truss route waits on question 7.
 
 ## Initial explorations
 
@@ -295,9 +298,9 @@ Each row summarizes a question below, where the full text and what was checked a
 | T9 | What the MFEM exchange returns | Cauchy stress and the full 6x6; whether a secant form is also needed | Open | Ryan | Question 9 |
 | T10 | How kernels are grouped and shipped | One module per material tree, or a named module per model; ahead-of-time compilation | Open | Warp team | Question 10 |
 | T11 | Precision by domain | (a) Double everywhere. (b) Double for stiff parts, single for tissue and for contact queries | (a) for the reference tier; (b) to plan for | Warp team | Question 11 |
-| T12 | `warp.fem` for nonlinear solids | Point data stored once and indexed in the integrand, or a faster route | The run path draft now uses this route for hex8 and tet4 | Warp team | Question 12 |
+| T12 | `warp.fem` for nonlinear solids | Point data stored once and indexed in the integrand, or a faster route | The run path uses this route for tet4, and for hex8 with `solids="warp.fem"`; by default hex8 goes to the dedicated kernel. Still open | Warp team | Question 12 |
 | T13 | Shells | Dedicated kernels here, or a shell element in `warp.fem` | See decision E2 in the [elements note](elements.md#7-decision-points) | Warp team | Question 13 |
-| T14 | Tangents that Newton and the adjoint do not share | `tangent_scale` on isotropic Lee-Sacks scales the tangent only. (a) Carry both the scaled and the true tangent. (b) Drop the scaling | (a). Newton then matches FEBio and the adjoint stays exact; see decision S2 in the [sensitivity note](sensitivity.md#6-decision-points) | Steve, Jeff | Integration note |
+| T14 | Tangents that Newton and the adjoint do not share | `tangent_scale` on isotropic Lee-Sacks scales the tangent only. (a) Carry both the scaled and the true tangent. (b) Drop the scaling | (a). Newton then matches FEBio and the adjoint stays exact; see decision S2 in the [sensitivity note](sensitivity.md#6-decision-points). Built as (a), described below; still open | Steve, Jeff | Integration note |
 
 For gradients: parameters are device arrays by region, options are fixed when the kernel is built, and the tape differentiates each model as written. What is still open for gradients at this layer is T14.
 

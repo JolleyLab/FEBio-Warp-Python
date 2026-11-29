@@ -12,7 +12,7 @@ First template for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ry
 
 ## 1. The shape
 
-The notes in italics give the state on November 28, 2026; boxes without one have no code.
+The notes in italics give the state on November 29, 2026; boxes without one have no code.
 
 ```mermaid
 flowchart TB
@@ -27,11 +27,11 @@ flowchart TB
         dyn["<b>Dynamics lane</b><br/>W1 Small loads <i>built</i><br/>W3 Dynamics, mass damping<br/><i>template</i><br/>W9 Steps and activation<br/><i>template</i>"]
         sol["<b>Solver lane</b><br/>W6 Linear solve <i>template</i><br/>W13 Line search,<br/>quasi-Newton <i>built</i>"]
         con["<b>Contact lane</b><br/>W5 Contact as a term <i>template</i>"]
-        sup["<b>Support</b><br/>W7 Output registry<br/>W12 Material items"]
+        sup["<b>Support</b><br/>W7 Output registry<br/>W12 Material items<br/><i>tangent_scale built</i>"]
         dev["<b>Device lane</b><br/>W10 Three-field, wedge,<br/>tri3 shell<br/>W11 Normal displacement"]
         ad["<b>Gradient lane</b><br/>W8 Sensitivity over steps<br/><i>template</i>"]
         valve ~~~ sol ~~~ sup
-        dyn ~~~ con ~~~ dev ~~~ ad
+        dyn ~~~ con ~~~ dev
     end
 
     subgraph s2["Stage 2: milestones (integration)"]
@@ -95,7 +95,7 @@ First templates of most packages were written in three days by one lane, ahead o
 | W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol` |
 | W6 | Sparse LU on the host, cuDSS on the device (optional), also with a pattern that only grows and factors reused across solves | Measured on plates, on the mitral closure and on the public FINESSE inputs | The measurements on `sh11` as listed; preconditioners; the transpose solve and a symmetric factorization |
 | W7 | Nothing of the registry; a few values kept in the results, among them Lagrange strain (also in the plot file) and contact gap and pressure | `Lagrange strain` against FEBio's log on a small case | All of the registry |
-| W8 | A reverse sweep over the steps of a dynamic run, with self-contact, and across the boundary between analysis steps | Against finite differences on small cases and through the mitral closure | Material history; contact parameters, mass and damping |
+| W8 | A reverse sweep over the steps of a dynamic run, with self-contact, and across the boundary between analysis steps | Against finite differences on small cases and through the mitral closure | Material history; the radii and the exponent of the contact potential; the mass |
 | W9 | The steps of a model run in sequence, each with its own `Control` and with its conditions, loads and interfaces acting while it runs ([steps.md](steps.md)) | `ms01`, `ms02`, `ms03`, `ms05`, with FEBio's time steps and iterations; three generated two-step inputs against FEBio | A static step after a dynamic one; `Rigid`, `Initial` and `Constraints` sections in a step; a `sliding-elastic` interface declared in a later step |
 | W10 | Nothing | | All of it |
 | W11 | Nothing | | All of it |
@@ -173,7 +173,7 @@ So two forms of option (b) can be told apart, and we do not know which a reviewe
 | | Milestone | Needs | Input |
 | --- | --- | --- | --- |
 | M1 | A quad4 leaflet patch with truss chordae, pressure, mass damping and self-contact | W2, W3, W5, W6 | A small input to add. Not made; M2 was reached without it |
-| M2 | The open mitral input | M1, W4, W7, W12; W13 to match its step sequence | Project 134, `P2Prolapse_Mitral.feb`. Runs and agrees with FEBio; its requested outputs (W7) and FEBio's step sequence (W12, W13) are still open |
+| M2 | The open mitral input | M1, W4, W7, W12; W13 to match its step sequence | Project 134, `P2Prolapse_Mitral.feb`. Runs and agrees with FEBio; its requested outputs (W7) are still open. W12 (`tangent_scale`) and W13 are built as options since; with them the step and iteration counts of the closure are of the same order as FEBio's and not the same ([linear_solve.md](linear_solve.md), section 6) |
 | M3 | An open TPVR input | W3, W5, W9, W10, W11, W12, a non-symmetric solve | Project 136 |
 | M4 | The gradient of a closure measure with respect to chord cross-sectional area | M1, W8 | The M1 input. Done on the M2 input, with respect to the rest length and force curve of every chord spring |
 | M5 | The open clip input, first stage | W9, and the packages to add of section 3 | Project 134, `Dilation_Mitral.feb`, against a FEBio 4.13.0 run |

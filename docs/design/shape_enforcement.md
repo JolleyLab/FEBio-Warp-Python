@@ -26,7 +26,7 @@ flowchart TB
         sl["Constraints, type<br/>slide-line<br/>primary and<br/>secondary Edge"]
     end
     nd --> ft["Field table<br/>one prescribed value<br/>per entry"]
-    rb --> geo["Fixed rigid part<br/>nodes fixed, no term,<br/>a wp.Mesh of its surface"]
+    rb --> geo["Fixed rigid part<br/>nodes fixed, a term that<br/>adds nothing, a wp.Mesh<br/>of its surface"]
     geo --> seT["SlidingElastic term<br/>blocks in the fixed pattern"]
     se --> seT
     sl --> slT["SlideLine term<br/>blocks in a matrix<br/>of its own"]
@@ -57,8 +57,8 @@ Read from the source at `e4df3f8` (4.13.0).
 | --- | --- | --- |
 | Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or the name of a scalar map on the same nodes in the same order. General math expressions are refused |
 | Edges as segments | `model/model.py` (`Mesh.edge`) | line2 only |
-| Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped |
-| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent or FEBio's (`SlideLine.tangent`); penalty as a value times its load curve |
+| Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped. `FixedRigidPart` holds the part's place in the term list and adds no force, stiffness or mass |
+| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent or FEBio's (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio"` for FEBio's; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve |
 | `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py` | Strain as a kernel on the State; gap and pressure per facet |
 
@@ -78,10 +78,10 @@ Read from the source at `e4df3f8` (4.13.0).
 
 | ID | Decision | Options | Proposed | For |
 | --- | --- | --- | --- | --- |
-| F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form | Steve |
-| F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case) | Steve, Jeff |
+| F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form. Built so (`slide_line_tangent`); still open | Steve |
+| F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case). Built as (b), with no setting for (a); still open | Steve, Jeff |
 | F3 | The search window. FEBio takes candidates from an octree within the search radius | A facet counts if its ray parameter lies within the search radius on both sides | To confirm against FEBio's intent; it is this draft's reading | Steve |
-| F4 | A fixed rigid body | (a) Geometry only. (b) Wait for rigid bodies (decision B1 of [constraints.md](constraints.md)) | (a) now; (b) is not needed by any FINESSE input | Steve |
+| F4 | A fixed rigid body | (a) Geometry only. (b) Wait for rigid bodies (decision B1 of [constraints.md](constraints.md)) | (a) now; (b) is not needed by any FINESSE input. Built as (a); still open | Steve |
 | F5 | Jumps at a change of facet (section 8) | (a) As FEBio. (b) A smoothed projection for optimization, as the smooth contact tier does for the potential | (a) for results compared with FEBio; (b) to explore before gradients on valve-size runs are relied on | Jeff, Warp team |
 | F6 | Prescribed values and penalties as design variables | Device arrays that carry gradients (decision B2) | Done for the penalties; the nodal map is still a host array | Warp team |
 | F7 | Steps that do not converge late in the penalty ramp on the largest public input (14 to 16 of about 1,000 on CAVC, with either contact form) | (a) As now: the step is repeated with a smaller one. (b) Find the cause first; the likely one is the target facet of a point switching between iterates, which the exact tangent does not see. (c) A smoothed projection, as in F5 | (b), then (c) if that is the cause. Not yet investigated | Steve, Jeff |

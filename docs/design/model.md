@@ -138,7 +138,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 - **FEBio's defaults** (question 2).
 - **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
 - **Comments.** XML comments in an input are not kept when it is written back.
-- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable; displacement, stress and reaction force are written, and the run keeps a few more in its results ([output.md](output.md)).
+- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable; displacement, stress and (since November 28, for hex8 and quad4 shell parts) Lagrange strain are written to the plot file, and the run keeps more in its results, the reaction force among them ([output.md](output.md)).
 
 ### Newton and OpenUSD
 
@@ -224,7 +224,7 @@ First on CPU; on November 27 the tests were also run on a GPU (a workstation wit
 | Six suite inputs (`sh52`, `mi06`, `mi24`, `oi06`, `mi25`, `oi10`) | Plot file, single precision | Equal in single precision for three; 1e-5 for three at FEBio's default tolerances, and equal once FEBio's tolerances are tightened |
 
 - The same results were obtained with materials taken from the material layer (pull request 2) and with Warp's own linear solvers (`warp.optim.linear`).
-- When this was written the coverage report refused the other 532 suite inputs and all open application inputs and listed why. It accepts 23 suite inputs and the open mitral closure input since November 28; for the open clip input it lists rigid bodies, joints and sticky contact ([valve_workflow.md](valve_workflow.md)).
+- When this was written the coverage report refused the other 532 suite inputs and all open application inputs and listed why. It accepted 23 suite inputs and the open mitral closure input on November 28, and accepts 37 of the suite's 374 solid-module inputs on November 29 (`tools/suite_scoreboard.py --no-run`); for the open clip input it lists rigid bodies, joints and sticky contact ([valve_workflow.md](valve_workflow.md)).
 
 **Automated tests.** The tests of `tests/test_io_model.py` cover the above. On `main`, with the material layer present, all run; the two that need VTK run where the dev extra is installed. They do not need FEBio, since its outputs are stored under `references/`.
 

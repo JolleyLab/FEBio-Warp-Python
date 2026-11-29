@@ -16,7 +16,7 @@ FEBio-Warp-Python reimplements formulations of the finite element code FEBio on 
 | Gradient | A reverse sweep over the 245 steps: one solve with the transpose of the tangent of each step. It gives the derivative of one output with respect to all 161 parameters |
 | Optimization | Each step is one forward run and one reverse sweep |
 
-Software: cuDSS 0.8.0 (`nvidia-cudss-cu12` 0.8.0.10) through nvmath-python 1.0.1 (`nvmath.sparse.advanced.DirectSolver`), CuPy 14.2.0, Warp 1.19.0, CUDA 12.9 libraries, one Quadro RTX 8000 (48 GB). The wrapper is `src/warp_febio/solvers/linear/cudss.py`: about 100 lines. It plans once per pattern (`plan()`), and for each solve writes the new values into the planned buffers and calls `factorize()` and `solve()`. It passes cuDSS's threading layer (`multithreading_lib`), found beside the cuDSS library, so the analysis is multithreaded.
+Software: cuDSS 0.8.0 (`nvidia-cudss-cu12` 0.8.0.10) through nvmath-python 1.0.1 (`nvmath.sparse.advanced.DirectSolver`), CuPy 14.2.0, Warp 1.19.0, CUDA 12.9 libraries, one Quadro RTX 8000 (48 GB). The wrapper is `src/warp_febio/solvers/linear/cudss.py`: about 100 lines of code when this was measured, about 250 with its comments now. It plans once per pattern (`plan()`), and for each solve writes the new values into the planned buffers and calls `factorize()` and `solve()`. It passes cuDSS's threading layer (`multithreading_lib`), found beside the cuDSS library, so the analysis is multithreaded.
 
 ## 2. What was measured
 

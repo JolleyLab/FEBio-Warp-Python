@@ -32,7 +32,7 @@ Not yet
     in FEBio (contact/search.py). On the cases compared so far the results
     agree with FEBio's all the same (docs/design/contact_in_run.md); a match
     facet by facet is not to be expected, and the coverage report says so.
-    Activation by step. The projected tangent as a fallback.
+    The projected tangent as a fallback.
 
 Gradients
     The adjoint solves with the system matrix, contact tangent included,
