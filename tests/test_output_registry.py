@@ -47,19 +47,21 @@ class RegistryTests(unittest.TestCase):
 
     def test_types_and_formats_are_those_of_febio_plot_file(self):
         # Integers that FEBio wrote: compared exactly.
-        seen = 0
-        for category, items in self.febio.dictionary.items():
-            for item in items:
-                variable = registry.plot_variable(item.name)
-                if variable is None:
-                    continue
-                seen += 1
-                with self.subTest(variable=item.name):
-                    self.assertEqual(variable.category, category)
-                    self.assertEqual(variable.type, item.type)
-                    self.assertEqual(variable.fmt, item.fmt)
-        # The input requests every registered name, so none goes unchecked.
-        self.assertEqual(seen, len(registry.PLOT_VARIABLES))
+        # The fold case, and the truss case for `truss stretch`.
+        seen = set()
+        for febio in (self.febio, read_xplt(CASES / "febio" / "ch_truss_chords.xplt")):
+            for category, items in febio.dictionary.items():
+                for item in items:
+                    variable = registry.plot_variable(item.name)
+                    if variable is None:
+                        continue
+                    seen.add(item.name)
+                    with self.subTest(variable=item.name):
+                        self.assertEqual(variable.category, category)
+                        self.assertEqual(variable.type, item.type)
+                        self.assertEqual(variable.fmt, item.fmt)
+        # The two inputs request every registered name, so none goes unchecked.
+        self.assertEqual(seen, set(registry.PLOT_VARIABLES))
 
     def test_writer_takes_its_variables_from_the_registry(self):
         model = read_feb(CASES / "inputs" / f"{CASE}.feb")
@@ -90,7 +92,8 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(rows["no such variable"], NOT_WRITTEN)
         self.assertEqual(rows["displacement"], IMPLEMENTED)
         for name in registry.PLOT_VARIABLES:
-            self.assertEqual(rows[name], IMPLEMENTED, name)
+            if name != "truss stretch":  # not requested by this input
+                self.assertEqual(rows[name], IMPLEMENTED, name)
         pf = plot_file_from_results(model, one_state(model))
         written = [i.name for items in pf.dictionary.values() for i in items]
         self.assertNotIn("no such variable", written)

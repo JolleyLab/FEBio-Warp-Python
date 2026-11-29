@@ -41,7 +41,7 @@ two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
 (`tests/test_valve_outputs.py`, `tests/test_log_data.py`; docs/design/output.md), whose reference also
 holds FEBio's plot file and the data files its log records name (`febio/vo_fold_with_chords.xplt`,
-`febio/vo_fold_with_chords.files/`). A note on `generate.py`: the comment at the head of several stored inputs is the
+`febio/vo_fold_with_chords.files/`); the plot file of `ch_truss_chords` is kept too, for `truss stretch`. A note on `generate.py`: the comment at the head of several stored inputs is the
 docstring of its function, and Python 3.13 strips the indentation of a docstring
 where 3.12, the version of this project, keeps it. Run under 3.12 the script
 rewrites those inputs with an indented comment, which changes their hashes and

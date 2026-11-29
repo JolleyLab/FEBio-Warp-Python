@@ -128,6 +128,44 @@ class ValveOutputTests(unittest.TestCase):
         item = next(k for k, i in enumerate(self.ours.dictionary["domain"]) if i.name == "discrete element force")
         self.assertEqual(sorted(self.ours.states[-1].data["domain"][item]), [2, 3])
 
+    def test_other_spring_variables_against_febio(self):
+        for name in (
+            "discrete element stretch",
+            "discrete element elongation",
+            "discrete element percent elongation",
+            "discrete element direction",
+            "discrete element length",
+            "discrete element signed force",
+        ):
+            ours, febio = (f.variable(name) for f in (self.ours, self.febio))
+            self.assertEqual((len(ours), len(febio)), (2, 2), name)
+            for k, (a, b) in enumerate(zip(ours, febio)):
+                assert_plot_values(self, a, b, f"{name}, discrete set {k}")
+
+    def test_right_stretch_against_febio(self):
+        ours, febio = (f.variable("right stretch") for f in (self.ours, self.febio))
+        # On the shell part only. U is near 1 on the diagonal, so the scale
+        # is that of U - 1.
+        self.assertEqual((len(ours), len(febio)), (1, 1))
+        identity = np.array([1, 1, 1, 0, 0, 0], np.float32)
+        assert_plot_values(self, ours[0] - identity, febio[0] - identity, "right stretch - 1")
+
+    def test_contact_area_variable_against_febio(self):
+        ours, febio = (f.variable("contact area") for f in (self.ours, self.febio))
+        # One number per contact surface (FMT_REGION).
+        self.assertEqual(sorted(ours), sorted(febio))
+        for name, values in febio.items():
+            self.assertEqual(values.shape[1:], (1, 1))
+            assert_plot_values(self, ours[name], values, f"contact area, {name}")
+
+    def test_nodal_velocity_is_zero_in_a_static_step_as_in_febio(self):
+        # The values of a dynamic step are FEBio's by the log names vx, vy,
+        # vz (test_log_data.py, bk_mass_damping), from the same array.
+        ours, febio = (f.variable("nodal velocity") for f in (self.ours, self.febio))
+        self.assertEqual(ours.shape, febio.shape)
+        self.assertEqual(float(np.abs(febio).max()), 0.0)
+        np.testing.assert_array_equal(ours, febio)
+
     def test_relative_volume_against_febio(self):
         ours, febio = (f.variable("relative volume") for f in (self.ours, self.febio))
         # On the shell part only: FEBio writes none for a discrete domain.
@@ -343,6 +381,27 @@ class SuiteContactOutputTests(unittest.TestCase):
             self.assertEqual(sorted(values), sorted(self.FEBIO[name]))
             for surface, febio in self.FEBIO[name].items():
                 np.testing.assert_allclose(values[surface][-1, 0, 0], febio, rtol=2e-6, atol=1e-12, err_msg=name)
+
+
+class TrussStretchTests(unittest.TestCase):
+    """`truss stretch` of `ch_truss_chords` against FEBio's plot file."""
+
+    def test_truss_stretch_against_febio(self):
+        case = "ch_truss_chords"
+        model = read_feb(CASES / "inputs" / f"{case}.feb")
+        results = run(build_system(model, device=DEVICE))
+        febio = read_xplt(CASES / "febio" / f"{case}.xplt")
+        with tempfile.TemporaryDirectory() as tmp:
+            write_xplt(model, results, pathlib.Path(tmp) / "out.xplt")
+            ours = read_xplt(pathlib.Path(tmp) / "out.xplt")
+        self.assertEqual(
+            [(i.name, i.type, i.fmt) for i in ours.dictionary["domain"]],
+            [(i.name, i.type, i.fmt) for i in febio.dictionary["domain"]],
+        )
+        a, b = (f.variable("truss stretch") for f in (ours, febio))
+        # On the truss part and not on the block.
+        self.assertEqual((len(a), len(b)), (1, 1))
+        assert_plot_values(self, a[0] - 1.0, b[0] - 1.0, "truss stretch - 1")
 
 
 class RelativeVolumeOfSolidsTests(unittest.TestCase):

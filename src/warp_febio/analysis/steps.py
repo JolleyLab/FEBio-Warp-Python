@@ -572,7 +572,15 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         if term.element_type == "discrete":
             # Springs have no stress. Their outputs are kept by discrete set
             # name, under FEBio's plot variable names.
-            for variable in ("discrete element force", "discrete element signed force"):
+            for variable in (
+                "discrete element force",
+                "discrete element signed force",
+                "discrete element elongation",
+                "discrete element stretch",
+                "discrete element percent elongation",
+                "discrete element length",
+                "discrete element direction",
+            ):
                 for name, values in term.plot_by_set(variable).items():
                     out.discrete.setdefault(name, {})[variable] = values
             continue

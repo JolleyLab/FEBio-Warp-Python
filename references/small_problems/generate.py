@@ -575,7 +575,7 @@ def truss_chords():
         ]
         return mesh, domains, []
 
-    return _chord_network(
+    feb = _chord_network(
         truss_chords.__doc__,
         sections,
         ['<element_data data="sx;sy;sz;sxy;syz;sxz" delim="," elem_set="Chords"/>'],
@@ -584,6 +584,9 @@ def truss_chords():
             material_xml(2, "chord", "chord_truss"),
         ],
     )
+    # The plot file also holds the stretch of the trusses.
+    last = '<var type="reaction forces"/>\n'
+    return feb.replace(last, last + '\t\t\t<var type="truss stretch"/>\n')
 
 
 def spring_chords():
@@ -1668,6 +1671,9 @@ def valve_outputs_fold():
                 for v in (
                     "displacement", "stress", "relative volume", "contact gap", "discrete element force",
                     "shell thickness", "Lagrange strain", "contact pressure", "reaction forces",
+                    "contact area", "right stretch", "nodal velocity", "discrete element stretch",
+                    "discrete element elongation", "discrete element percent elongation",
+                    "discrete element direction", "discrete element length", "discrete element signed force",
                 )  # fmt: skip
             )
             + "\t\t</plotfile>"
@@ -1686,6 +1692,8 @@ def valve_outputs_fold():
             '<node_data data="ux;uy;uz;Rx;Ry;Rz" delim=","/>',
             '<element_data data="discrete element force" delim="," elem_set="chord_a"/>',
             '<element_data data="discrete element force" delim="," elem_set="chord_b"/>',
+            '<element_data data="discrete element elongation;discrete element stretch" delim="," elem_set="chord_a"/>',
+            '<element_data data="effective stress" delim=","/>',
             # The `format` attribute, to a file.
             f'<node_data data="ux;uy;uz" format="node %i: %g %g %g" file="vo_format.txt">{sheet.nid(0, 0)},{sheet.nid(0, nv)}</node_data>',
         ]

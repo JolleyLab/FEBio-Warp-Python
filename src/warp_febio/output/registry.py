@@ -140,6 +140,10 @@ def _reaction_forces(model, state):
     return state.reaction_force
 
 
+def _velocity(model, state):
+    return np.zeros_like(state.displacement) if state.velocity is None else state.velocity
+
+
 def _discrete(variable: str):
     """Producer for a spring variable kept by discrete set name."""
 
@@ -226,3 +230,27 @@ register(
         "contact pressure", "FEPlotContactPressure", "surface", PLT_FLOAT, FMT_ITEM, _surface("contact pressure")
     )
 )
+# FEPlotContactArea(PLT_FLOAT, FMT_REGION): one number per contact surface,
+# FEContactSurface::GetContactArea. For a contact potential, the current
+# area of the points with a nonzero traction.
+register(PlotVariable("contact area", "FEPlotContactArea", "surface", PLT_FLOAT, FMT_REGION, _surface("contact area")))
+# The other spring variables (FEPlotDiscreteElement*, FMT_ITEM, discrete
+# domains only). Lengths are between the node positions; the percent
+# elongation is the fraction (L - L0) / L0; the signed force is F . e.
+for _name, _class, _type in (
+    ("discrete element stretch", "FEPlotDiscreteElementStretch", PLT_FLOAT),
+    ("discrete element elongation", "FEPlotDiscreteElementElongation", PLT_FLOAT),
+    ("discrete element percent elongation", "FEPlotDiscreteElementPercentElongation", PLT_FLOAT),
+    ("discrete element direction", "FEPlotDiscreteElementDirection", PLT_VEC3F),
+    ("discrete element length", "FEPlotDiscreteElementLength", PLT_FLOAT),
+    ("discrete element signed force", "FEPlotDiscreteElementSignedForce", PLT_FLOAT),
+):
+    register(PlotVariable(_name, _class, "domain", _type, FMT_ITEM, _discrete(_name)))
+# FEPlotRightStretch(PLT_MAT3FS, FMT_ITEM): the mean over the integration
+# points of U = sqrt(F^T F), for the parts with an elastic material.
+register(PlotVariable("right stretch", "FEPlotRightStretch", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("right_stretch")))
+# FEPlotNodeVelocity(PLT_VEC3F, FMT_NODE): zero in a static step.
+register(PlotVariable("nodal velocity", "FEPlotNodeVelocity", "nodal", PLT_VEC3F, FMT_NODE, _velocity))
+# FEPlotTrussStretch(PLT_FLOAT, FMT_ITEM): current over reference length, on
+# truss domains only.
+register(PlotVariable("truss stretch", "FEPlotTrussStretch", "domain", PLT_FLOAT, FMT_ITEM, _by_part("truss_stretch")))

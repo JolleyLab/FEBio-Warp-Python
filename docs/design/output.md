@@ -57,10 +57,18 @@ Type and format are FEBio's, read from the constructor of each class in `FEBioMe
 | `contact gap` | yes | yes | `FEPlotContactGap` | scalar, facet | Contact term: contact potential and `sliding-elastic` |
 | `contact pressure` | yes | yes | `FEPlotContactPressure` | scalar, facet | As `contact gap` |
 | `discrete element force` | yes | | `FEPlotDiscreteElementForce` | vector, element | Spring domain, on the discrete domains only |
+| `discrete element signed force`, `stretch`, `elongation`, `percent elongation`, `length` | | | `FEPlotDiscreteElement...` | scalar, element | Spring domain. `percent elongation` is the fraction (L - L0) / L0, as in FEBio |
+| `discrete element direction` | | | `FEPlotDiscreteElementDirection` | vector, element | Spring domain: the unit vector from the first node to the second |
+| `truss stretch` | | | `FEPlotTrussStretch` | scalar, element | Truss domain, on the truss parts only |
+| `right stretch` | | | `FEPlotRightStretch` | symmetric tensor, element | Mean over the points of U, which the log names `Ux` to `Uxz` use too |
+| `contact area` | | | `FEPlotContactArea` | scalar, surface (`FMT_REGION`) | Contact term: one number per contact surface |
+| `nodal velocity` | | | `FEPlotNodeVelocity` | vector, node | The State; zero in a static step, as in FEBio |
+
+The rows without a mark are not requested by either input. They are the variables a user of FEBio Studio would add to a valve model from values the terms already hold (section 3.5).
 
 What FEBio's plot file holds beside the values, and is followed:
 
-- **Springs are domains.** FEBio adds one line2 domain per `<discrete>` entry after the parts, numbers its elements on from the largest element ID, lists the discrete materials among the parts and adds an element set per discrete set. The writer does the same, so a file opens in FEBio Studio with its chords.
+- **Springs are domains.** FEBio adds one line2 domain per `<discrete>` entry after the parts, numbers its elements on from the largest element ID, lists the discrete materials among the parts and adds an element set per discrete set. The writer does the same, so the chords are in the file as FEBio Studio expects them (section 3.5).
 - **A domain without a variable is left out**, not written as zeros. A rigid part has no `stress` and no `Lagrange strain` in FEBio's file (it was written as zeros here before); it has `relative volume` 1 and, as a shell part, the thickness of the input.
 - **`shell thickness` at time zero is the input's thickness**, not the director length: FEBio's first update has not run. The two differ where the nodal director averages elements that meet at an angle.
 - **Surface variables are written for every surface of a contact interface.** The secondary surface of a single-pass `sliding-elastic` interface holds zeros; the secondary of a contact potential holds its pressure and a gap of zero.
@@ -94,12 +102,12 @@ The log names are FEBio's log data classes (`FEBioMech/FEBioMechData.cpp`), and 
 
 - **`Ux`, `Uy`, `Uz` of `element_data` are components of the right stretch tensor U** (`FELogElemRightStretchX`), not displacements. They are near 1.
 - **`s1` and `E1` are the mean over the integration points of the principal value at each point**, by FEBio's closed form (`mat3ds::exact_eigen`), not the principal value of the mean tensor.
-- **`discrete element force` in the log is the signed scalar force**; the plot variable of that name is the force vector. `discrete element signed force` is a plot name only.
+- **`discrete element force` in the log is the signed scalar force**; the plot variable of that name is the force vector. `discrete element signed force` is a plot name only. `effective stress` is the von Mises norm of the mean stress (`mat3ds::effective_norm`), not the mean of the norm.
 
 | Record | Names written |
 | --- | --- |
 | `node_data` | `x`, `y`, `z`; `ux`, `uy`, `uz`; `vx`, `vy`, `vz`; `Rx`, `Ry`, `Rz` |
-| `element_data` | `sx` to `sxz`; `s1`, `s2`, `s3`; `Ex` to `Exz`; `E1`, `E2`, `E3`; `Ux` to `Uxz`; `J`; `discrete element force` |
+| `element_data` | `sx` to `sxz`; `s1`, `s2`, `s3`; `Ex` to `Exz`; `E1`, `E2`, `E3`; `Ux` to `Uxz`; `J`; `effective stress`; `discrete element force`, `discrete element elongation`, `discrete element stretch` |
 | `face_data` | `contact gap`, `contact pressure` |
 | `surface_data` | `contact area` |
 
@@ -108,6 +116,18 @@ The closure asks for `Ux;Uy;Uz;s1;E1`, `contact gap` and `contact area`. The oth
 ### 3.4 VTKHDF
 
 The VTKHDF writer takes the same variables from the registry, in double precision. A VTK grid has no surfaces, and a cell array covers every cell, so: a part without a variable holds zeros; `shell thickness` is the mean over the nodes of an element; a surface value is on the element its facet belongs to; the springs of a model with discrete sets are line cells after the parts.
+
+### 3.5 Compatibility with FEBio Studio and the FEBio tools
+
+The aim is that a plot file and the log data written here are read by FEBio Studio, and by scripts written for FEBio's files, with no change. Three rules keep it so:
+
+- **Every name, type and format is FEBio's**, and a test reads them from the dictionary of a plot file FEBio wrote (`tests/test_output_registry.py`). A new variable is added with a FEBio plot file that holds it.
+- **The mesh section is laid out as FEBio lays it out** (domains, parts, element sets, springs as domains), compared with FEBio's file entry by entry.
+- **No name of our own goes in a FEBio file.** A quantity FEBio does not have (the chord tension of a truss, `axial_force`) stays in the results and is not written under an invented plot name.
+
+Beyond what the two valve inputs request, the registry holds the variables a user would add in FEBio Studio for a valve model and that the terms already hold: the other spring variables, `truss stretch`, `right stretch`, `contact area` and `nodal velocity`.
+
+Not done: no file written here has been opened in FEBio Studio itself. The check so far is the reader of this package on both files. Opening the closure's plot file in FEBio Studio is a step for a person with the program.
 
 ## 4. How it is built
 
@@ -140,9 +160,11 @@ All four are open. "Built as" is what the code does while they are.
 | --- | --- | --- | --- |
 | Types and formats of the registry | Dictionary of FEBio 4.13.0's plot file | Equal | `test_output_registry.py` |
 | Mesh section with springs | FEBio's plot file of `vo_fold_with_chords` | Equal (domains, parts, element sets) | `test_valve_outputs.py` |
-| The ten plot variables | The same file, facet by facet and element by element, 31 states | Equal after rounding to single precision; compared at 1e-6 of the largest value | `test_valve_outputs.py` |
+| The plot variables, but `truss stretch` | The same file, facet by facet and element by element, 31 states | Equal after rounding to single precision; compared at 1e-6 of the largest value | `test_valve_outputs.py` |
 | Gap and pressure of `sliding-elastic` in the plot file | FEBio's log of `se_patch_to_target` | 1e-10 relative | `test_valve_outputs.py` |
 | Suite `co62` (two hex8 blocks): relative volume, contact pressure, contact gap | FEBio's plot file of the unmodified input | 4e-7 relative or better | `test_valve_outputs.py` (needs the suite) |
+| `truss stretch` | FEBio's plot file of `ch_truss_chords` | Equal after rounding to single precision | `test_valve_outputs.py` |
+| `nodal velocity` | The same file as the other variables, a static case | Zero in both. The values of a dynamic step are checked through the log names `vx`, `vy`, `vz` on `bk_mass_damping`, which read the same array; no stored FEBio plot file holds a nonzero velocity | `test_valve_outputs.py`, `test_log_data.py` |
 | J of a tet4 part | Closed form | Round-off | `test_valve_outputs.py` |
 | Log data files and log records | FEBio's files and log of `vo_fold_with_chords` | 3e-8 of the largest value of a column or better; headings and item numbers equal | `test_log_data.py` |
 | Log records of other small cases (trusses, `sliding-elastic`, two steps, dynamic) | The stored FEBio logs | 1.2e-7 or better | `test_log_data.py` |
@@ -169,7 +191,8 @@ With FEBio's form of the contact potential (`contact="febio"`, 286 steps) the sa
 
 ## 7. Open and reserved
 
-- **More log names.** Cheap to add from values the terms already have: `discrete element elongation` and `discrete element stretch` (the stored spring logs ask for the first, and are reported as not written), nodal accelerations, the strain energy density. Which to add is for MJ.
+- **More names.** Not written, and each needs a value the terms do not hold yet: `nodal acceleration` and the log names `ax`, `ay`, `az`; `strain energy density` and `sed`; `contact traction` and `contact force`; `discrete element strain energy`; the deformation gradient and the other stress and strain measures of the log (`Fxx`, `Sx`, `Pxx`, `hx`); `fiber stretch`. A name that is not written is reported by `inspect`, and the run proceeds.
+- **A file has not been opened in FEBio Studio** (section 3.5).
 - **`Lagrange strain` of tet4 parts**, and of hex8 through `warp.fem`.
 - **Streaming** results to the writer (O3).
 - `beam stress` and other beam variables; variables of sticky contact; `rigid_body_data` and the other record kinds.

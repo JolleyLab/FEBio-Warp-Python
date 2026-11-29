@@ -172,18 +172,37 @@ def _by_part(field_name: str, component: int | None):
     return values
 
 
-def _spring_force(state):
-    return {
-        name: kept["discrete element signed force"]
-        for name, kept in state.discrete.items()
-        if "discrete element signed force" in kept
-    }
+def _spring(variable: str):
+    def values(state):
+        return {name: kept[variable] for name, kept in state.discrete.items() if variable in kept}
+
+    return values
 
 
 #: element_data: name -> values(state), {part or discrete set name: one
 #: number per element}. An element of a part that is not in the dictionary
 #: gets 0.
-ELEMENT_DATA = {"J": _by_part("relative_volume", None), "discrete element force": _spring_force}
+def _effective_stress(state):
+    # FELogElemStressEffective: the von Mises norm of the mean stress,
+    # sqrt(3/2 dev : dev) (mat3ds::effective_norm), not the mean of the norm.
+    out = {}
+    for name, s in state.stress.items():
+        dev = s[:, :3] - s[:, :3].mean(axis=1, keepdims=True)
+        out[name] = np.sqrt(1.5 * ((dev**2).sum(axis=1) + 2.0 * (s[:, 3:] ** 2).sum(axis=1)))
+    return out
+
+
+ELEMENT_DATA = {
+    "J": _by_part("relative_volume", None),
+    "effective stress": _effective_stress,
+    # FELogDiscreteElementScalarForce: the log's force is the signed number,
+    # the plot file's the vector.
+    "discrete element force": _spring("discrete element signed force"),
+    # FELogDiscreteElementElongation, FELogDiscreteElementStretch: the
+    # current length less, and over, the reference length.
+    "discrete element elongation": _spring("discrete element elongation"),
+    "discrete element stretch": _spring("discrete element stretch"),
+}
 for _k, _c in enumerate(_SYMMETRIC):
     # FELogElemStressX ..., FELogElemStrainX ..., FELogElemRightStretchX ...:
     # the mean over the integration points of the component.

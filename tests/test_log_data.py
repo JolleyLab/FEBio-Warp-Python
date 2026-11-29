@@ -285,9 +285,9 @@ class StoredLogTests(unittest.TestCase):
     def test_dynamic_step_and_springs(self):
         # node_data vz.
         self.compare("bk_mass_damping")
-        # `discrete element elongation` has no producer for the log yet: the
-        # three spring records are left out and reported.
-        self.compare("ch_spring_chords", expect_not_written=3)
+        # element_data discrete element elongation and force, one record per
+        # spring type.
+        self.compare("ch_spring_chords")
 
 
 class CommandLineTests(unittest.TestCase):
