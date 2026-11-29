@@ -16,6 +16,7 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.analysis.steps import build_system, inspect_model, run
+from warp_febio.coverage import CoverageError
 from warp_febio.io import read_feb
 
 INPUT = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_meshes" / "two_material_pressure.feb"
@@ -40,14 +41,20 @@ class LoadsInAStep(unittest.TestCase):
             np.testing.assert_array_equal(a.displacement, b.displacement)
 
     def test_refused_with_several_steps(self):
-        """Activation by step is not built: with two steps the load of a
-        step is not treated as a load of the model."""
+        """Activation by step is not built: with two steps the model is
+        refused, for the steps. The load of a step is reported for what it
+        is, with its step, so that the report says what else is missing
+        (model/activity.py)."""
         model = self.moved()
         model.steps.append(model.steps[0])
         report = inspect_model(model)
         self.assertFalse(report.runnable)
+        self.assertEqual([(e.category, e.febio_name) for e in report.missing()], [("analysis", "2 steps")])
         entry = next(e for e in report.entries if e.category == "load")
-        self.assertEqual(entry.status, "not yet supported")
+        self.assertEqual(entry.status, "implemented")
+        self.assertTrue(entry.where.startswith("step "))
+        with self.assertRaises(CoverageError):
+            build_system(model, device=DEVICE)
 
 
 if __name__ == "__main__":

@@ -50,12 +50,19 @@ from .coverage import (
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
 from .materials.febio import bind_material
 from .model import Model
+from .model.activity import build_activity
+from .model.activity import coverage_rows as activity_rows
 from .model.model import EXTEND_MODES
 
 # Degrees of freedom per node, FEBio names
 # (FEBioMech::InitModule: "displacement" x, y, z; "shell displacement" sx, sy, sz).
 DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
 PLOT_VARIABLES = {"displacement", "stress", "Lagrange strain"}
+
+
+# Contact interfaces that are built for a start at time zero only: declared in
+# a step after the first, they are refused (docs/design/steps.md, section 9).
+ACTIVATED_AT_TIME_ZERO_ONLY = ("sliding-elastic",)
 
 
 def inspect(
@@ -67,6 +74,7 @@ def inspect(
     dynamic_support=None,
     contact_support=None,
     constraint_support=None,
+    several_steps: bool = False,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -84,6 +92,9 @@ def inspect(
     dynamic_support: optional function (control record) -> (status, note), by
     which a run path says whether it can run a DYNAMIC step with that step's
     time integration settings. Without it a dynamic step is not supported.
+    several_steps: True if the run path runs the steps of a model in
+    sequence with activation by step (analysis/steps.py). Without it a model
+    with more than one step is not supported.
     """
     rep = CoverageReport()
     for issue in model.issues:
@@ -265,31 +276,60 @@ def inspect(
             )
 
     # Steps.
-    if len(model.steps) != 1:
+    if len(model.steps) != 1 and not (several_steps and model.steps):
         rep.add(
             "analysis",
             f"{len(model.steps)} steps",
             NOT_SUPPORTED,
             note="one step only in this draft",
         )
+    elif len(model.steps) > 1:
+        rep.add(
+            "analysis",
+            f"{len(model.steps)} steps",
+            IMPLEMENTED,
+            note="run in sequence, each with its own Control and with its own conditions, loads and "
+            "interfaces acting while it runs (listed step by step below)",
+        )
+    if len(model.steps) > 1:
+        # Which record acts in which step, and the kind of every component
+        # per step by FEBio's order of activation (model/activity.py). The
+        # report prints it after its rows, and lists here what the steps ask
+        # for beyond being run in sequence.
+        rep.activity = build_activity(model)
+        for category, name, supported, where, note in activity_rows(model, rep.activity):
+            rep.add(category, name, IMPLEMENTED if supported else NOT_SUPPORTED, where, note)
     for step in model.steps:
         _inspect_control(step.control, rep, f"step {step.id}", dynamic_support)
+        # A feature of a step is reported for what it is, whether or not the
+        # model has other steps: with several, the row above is what keeps
+        # the model from running, and these rows say what else is missing.
         for r in step.loads:
-            # With one step, a load of the step acts for the whole analysis,
-            # as a load of the model does. Activation by step is reserved.
-            known = load_support(r, model) if load_support is not None and len(model.steps) == 1 else None
+            known = load_support(r, model) if load_support is not None else None
             status, note = known if known is not None else (NOT_SUPPORTED, "")
             rep.add("load", r.type or r.tag, status, f"step {step.id}: {r.name or ''}", note)
         for r in step.contact:
-            # As for loads: with one step, an interface of the step acts for
-            # the whole analysis. Activation by step is reserved.
-            known = contact_support(r, model) if contact_support is not None and len(model.steps) == 1 else None
+            known = contact_support(r, model) if contact_support is not None else None
             status, note = known if known is not None else (NOT_SUPPORTED, "")
+            if status == IMPLEMENTED and r.type in ACTIVATED_AT_TIME_ZERO_ONLY and step is not model.steps[0]:
+                # FESlidingElasticInterface::Activate projects its surfaces
+                # when the interface is activated. Here that is done for the
+                # undeformed state only, and a later start was not compared
+                # with FEBio (docs/design/steps.md, section 9).
+                status = NOT_SUPPORTED
+                note = (
+                    "declared in a step after the first: what FEBio does when it activates this interface in a "
+                    "deformed state is not built"
+                )
             rep.add("contact", r.type or r.tag, status, f"step {step.id}: {r.name or ''}", note)
         for r in step.other:
             rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
-    for r in model.boundary + [b for s in model.steps for b in s.boundary]:
+    for r in model.boundary:
         _inspect_bc(r, model, rep)
+    for step in model.steps:
+        for r in step.boundary:
+            # With several steps, the row says which step declares it.
+            _inspect_bc(r, model, rep, f"step {step.id}: " if len(model.steps) > 1 else "")
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
         status, note = known if known is not None else (NOT_SUPPORTED, "")
@@ -473,8 +513,8 @@ _BC_PRESCRIBED = {
 }
 
 
-def _inspect_bc(r, model, rep):
-    where = r.name or ""
+def _inspect_bc(r, model, rep, prefix=""):
+    where = prefix + (r.name or "")
     if r.tag != "bc" or r.type not in {**_BC_FLAGS, **_BC_PRESCRIBED}:
         rep.add("boundary condition", r.type or r.tag, NOT_SUPPORTED, where)
         return
