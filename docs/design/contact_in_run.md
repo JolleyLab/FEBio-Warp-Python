@@ -60,7 +60,7 @@ flowchart TB
     end
 
     term --> upd
-    step["Step driver<br/>which interfaces are active<br/><i>not built: all are active throughout</i>"] -.-> upd
+    step["Step driver<br/>which interfaces act in the step<br/><i>built for the contact potential</i>"] -.-> upd
     next --> conv["Converged: pairs frozen for the adjoint"]
     conv --> outs["Per state: contact area, pairs, energy,<br/>intersecting facet pairs;<br/>smooth measures for objectives"]
 ```

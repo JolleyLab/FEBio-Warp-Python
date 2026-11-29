@@ -51,31 +51,37 @@ Solid boxes exist on `main`, as a template or as a first draft. Dashed boxes are
 
 ```mermaid
 flowchart TB
-    have["Run path template<br/>static step, hex8, tet4, quad4 shell,<br/>pressure, adjoint through equilibrium"]
+    have["Run path template<br/>static step, hex8, tet4,<br/>quad4 shell, pressure,<br/>adjoint through equilibrium"]
 
-    dyn["Dynamics<br/>mass, mass damping, FEBio's time stepper<br/><i>template; alpha_f below 1 not yet</i>"]
+    dyn["Dynamics<br/>mass, mass damping,<br/>FEBio's time stepper<br/><i>template; alpha_f below 1 not yet</i>"]
     chd["Chordae<br/>trusses and springs<br/><i>template</i>"]
     con["Contact in the run<br/>term, own matrix<br/><i>template</i>"]
-    lin["Linear solve for shells<br/>sparse LU on the host, cuDSS on the device<br/><i>template; preconditioners not studied</i>"]
+    lin["Linear solve and<br/>nonlinear strategy<br/>sparse LU, cuDSS,<br/>FEBio's quasi-Newton<br/><i>template; preconditioners<br/>not studied</i>"]
     out["Output registry<br/>plot and log variables"]:::todo
-    mat["Material layer<br/>tangent_scale, per-element axes<br/><i>pull request 2</i>"]
+    mat["Material layer<br/>tangent_scale built;<br/>per-element axes not yet<br/><i>pull request 2</i>"]
 
     valve(["Valve closure<br/>quad4 shells, chordae, self-contact<br/><i>the open mitral input runs</i>"])
 
-    steps["Several steps<br/>activation by step<br/><i>template</i>"]
-    elem["Device elements<br/>three-field solid, penta6, tri3 shell"]:::todo
+    steps["Several steps<br/>activation by step<br/><i>template; rigid and<br/>sliding-elastic by step<br/>not yet</i>"]
+    elem["Device elements<br/>three-field solid,<br/>penta6, tri3 shell"]:::todo
     cons["Constraints<br/>normal displacement"]:::todo
-    nsym["Non-symmetric solve<br/>line search<br/><i>template</i>"]
+    nsym["Non-symmetric solve<br/>line search, Broyden<br/><i>template</i>"]
 
     tpvr(["TPVR deployment"])
 
-    sens["Sensitivity over steps<br/><i>template, with contact; history not yet</i>"]
+    sens["Sensitivity over steps<br/><i>template, with contact;<br/>history not yet</i>"]
 
     have --> dyn --> chd --> con --> valve
+    have ~~~ lin
+    dyn ~~~ out
+    chd ~~~ mat
     lin --> valve
     out --> valve
     mat --> valve
     valve --> steps --> tpvr
+    valve ~~~ elem
+    valve ~~~ cons
+    valve ~~~ nsym
     elem --> tpvr
     cons --> tpvr
     nsym --> tpvr

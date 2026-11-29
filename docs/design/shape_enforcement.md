@@ -20,21 +20,21 @@ First template for discussion, November 28, 2026 (v0.2). Nothing here is settled
 ```mermaid
 flowchart TB
     subgraph input["FEBio input"]
-        nd["NodeData maps<br/>prescribed displacement, value type math or map"]
-        rb["rigid body material, rigid_fixed"]
-        se["contact, type sliding-elastic<br/>tension 1, penalty on a load curve"]
-        sl["Constraints, type slide-line<br/>primary and secondary Edge"]
+        nd["NodeData maps<br/>prescribed displacement,<br/>value type math or map"]
+        rb["rigid body material,<br/>rigid_fixed"]
+        se["contact, type<br/>sliding-elastic<br/>tension 1, penalty<br/>on a load curve"]
+        sl["Constraints, type<br/>slide-line<br/>primary and<br/>secondary Edge"]
     end
-    nd --> ft["Field table<br/>one prescribed value per entry"]
-    rb --> geo["Fixed rigid part<br/>nodes fixed, no term, a wp.Mesh of its surface"]
+    nd --> ft["Field table<br/>one prescribed value<br/>per entry"]
+    rb --> geo["Fixed rigid part<br/>nodes fixed, no term,<br/>a wp.Mesh of its surface"]
     geo --> seT["SlidingElastic term<br/>blocks in the fixed pattern"]
     se --> seT
-    sl --> slT["SlideLine term<br/>blocks in a matrix of its own"]
+    sl --> slT["SlideLine term<br/>blocks in a matrix<br/>of its own"]
     seT --> newton["Newton step with the other terms"]
     slT --> newton
     ft --> newton
     newton --> out["Outputs per state<br/>Lagrange strain, principal strains,<br/>contact gap and pressure"]
-    newton -.-> adj["Adjoint<br/>projection and segment held fixed"]
+    newton -.-> adj["Adjoint<br/>projection and segment<br/>held fixed"]
 ```
 
 ## 3. What FEBio does

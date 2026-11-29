@@ -16,20 +16,22 @@ flowchart TB
 
     subgraph device["On the device"]
         fields["Unknowns<br/>(node, variable), 3-vectors"]
+        mats["<b>Materials</b><br/>one kernel per<br/>material tree"]
         domains["Domains<br/>solid, shell, truss, spring<br/><i>beams later</i>"]
-        mats["<b>Materials</b><br/>one kernel per material tree"]
-        loads["Loads<br/>pressure, nodal loads,<br/>mass damping"]
-        contact["<b>Contact</b><br/>points, pair search, potential"]
-        matrix["Block matrix, structural pattern analysed once<br/>contact tangent in a matrix of its own"]
+        loads["Loads<br/>pressure, nodal loads,<br/>body force, mass damping"]
+        contact["<b>Contact</b><br/>points, pair search,<br/>potential"]
+        matrix["Block matrix<br/>structural pattern analysed once;<br/>contact tangent in a matrix of its own"]
     end
 
-    build --> fields & domains & loads & contact
+    build --> fields
+    build --> mats
+    fields --> domains & loads & contact
     mats --> domains
     domains & loads & contact --> matrix
 
-    matrix --> run["<b>Run path</b><br/>static or dynamic steps, time stepper,<br/>Newton with line search, linear solve"]
+    matrix --> run["<b>Run path</b><br/>static and dynamic steps in sequence,<br/>time stepper, Newton or quasi-Newton<br/>with line search, linear solve"]
     run --> state["State<br/>one per converged time"]
-    state --> results(["Results<br/>.xplt for FEBio Studio, VTKHDF for Slicer and ParaView"])
+    state --> results(["Results<br/>.xplt for FEBio Studio,<br/>VTKHDF for Slicer and ParaView"])
     state -.-> grad["Gradients<br/>adjoint through equilibrium<br/>and over dynamic steps, wp.Tape"]
     febio["FEBio run of the same input<br/><i>verification</i>"] -.->|compared with| results
 ```
@@ -50,13 +52,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     start(["Model"]) --> system["build_system<br/>field table and terms"]
-    system --> step["Step driver<br/>load curves, time stepper, must points"]
+    system --> step["Step driver<br/>analysis steps and what acts in each,<br/>load curves, time stepper, must points"]
     step --> update["Update<br/>each domain evaluates its material once per point"]
     update --> status{"Any failed point ?<br/>negative Jacobian, non-finite"}
     status -- yes --> cut["Reject, cut the step back"] --> step
     status -- no --> assemble["Residual and tangent<br/>every term writes its slice of one buffer"]
     assemble --> mask["Mask constrained components"]
-    mask --> solve["Linear solve<br/>on the device, or sparse LU on the host"]
+    mask --> solve["Linear solve<br/>on the device, or sparse LU on the host;<br/>with a quasi-Newton strategy, old factors and update pairs"]
     solve --> ls["Line search<br/>FEBio's rule"]
     ls --> conv{"Converged ?<br/>dtol, etol, rtol"}
     conv -- no, within max_refs --> update

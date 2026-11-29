@@ -33,20 +33,20 @@ flowchart TB
 
     subgraph system["System, on the device"]
         fields["<b>FieldTable</b><br/>entries = (node, variable)<br/>free, fixed, prescribed<br/><i>discretization/fields.py</i>"]
-        terms["<b>Terms</b><br/>BrickDomain, FemSolidDomain, PressureLoad;<br/>since November 28: TrussDomain, DiscreteDomain,<br/>NodalLoad, ContactPotentialInRun<br/><i>assembly/system.py</i>"]
-        blocks["One block buffer, one pattern map"]
+        terms["<b>Terms</b><br/>domains: Brick, FemSolid, Truss, Discrete<br/>loads: Pressure, NodalLoad, BodyForce<br/>contact and constraints: ContactPotentialInRun,<br/>SlidingElastic, SlideLine<br/><i>assembly/system.py</i>"]
+        blocks["One block buffer,<br/>one pattern map"]
     end
     build --> fields & terms
     terms --> blocks
     mat["Material layer<br/><i>pull request 2</i>"] --> terms
     wfem["warp.fem"] --> terms
 
-    system --> run["<b>run</b>: steps, time step controller<br/><i>analysis/steps.py</i>"]
-    run --> newton["<b>solve_step</b>: Newton, line search<br/><i>solvers/nonlinear/newton.py</i>"]
+    system --> run["<b>run</b>: analysis steps in sequence,<br/>time step controller<br/><i>analysis/steps.py</i>"]
+    run --> newton["<b>solve_step</b>: Newton or a<br/>quasi-Newton strategy, line search<br/><i>solvers/nonlinear/newton.py</i>"]
     newton --> lin["<b>solve</b>: warp.optim.linear,<br/>sparse LU on the host, cuDSS<br/><i>solvers/linear/</i>"] --> newton
     newton --> state["<b>State</b><br/>one per converged time"]
     state --> results(["Results, .xplt<br/><i>pull request 5</i>"])
-    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/adjoint.py, over_steps.py</i>"]
+    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/</i>"]
 ```
 
 | Here | FEBio | What is the same | What differs |
@@ -69,21 +69,23 @@ sequenceDiagram
     participant S as System
     participant T as Terms
     participant L as Linear solve
-    Note over N,T: point data is current from the previous iterate
-    Note over N,L: with FEBio's strategy the next three calls happen only at a reformation, and the solve is a back substitution with update pairs around it
+    Note over N,T: point data is current<br/>from the previous iterate
+    Note over N,L: with FEBio's strategy the next three calls<br/>happen only at a reformation, and the solve is<br/>a back substitution with update pairs around it
     N->>S: tangent(state)
-    S->>T: linearize: each term fills its slice of the block buffer
-    N->>S: mask right-hand side, constrained matrix (values refilled)
+    S->>T: linearize
+    Note over S,T: each term fills its slice<br/>of the block buffer
+    N->>S: mask, constrain
     N->>L: solve
     L-->>N: increment
-    Note over N,T: line search, since November 28, repeats the next three calls at each trial step length
-    N->>S: update(state) at the trial increment
-    S->>T: update: kinematics and material
+    Note over N,T: the line search repeats the next<br/>three calls at each trial step length
+    N->>S: update(state)
+    S->>T: update
+    Note over S,T: kinematics and material<br/>at the trial increment
     T-->>S: status code
     N->>S: residual(state)
     S->>T: residual
-    N->>N: apply the increment taken, by each variable's rule
-    N->>N: norms, convergence tests
+    N->>N: apply the increment
+    N->>N: norms, tests
 ```
 
 ## 4. Internals built for the device

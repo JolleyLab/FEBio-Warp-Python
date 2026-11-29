@@ -18,55 +18,34 @@ The notes in italics give the state on November 28, 2026; boxes without one have
 flowchart TB
     subgraph s0["Stage 0: agree the spine (serial)"]
         a["A. Model and I/O<br/><i>on main</i>"]
-        b["B. Contract v0<br/>unknowns, terms, State, sign<br/><i>template on main, to be agreed</i>"]
-        c["C. Comparison runner<br/>suite input in, FEBio result compared<br/><i>31 suite problems against stored values;<br/>field comparison not built</i>"]
+        b["B. Contract v0<br/>unknowns, terms,<br/>State, sign<br/><i>template on main,<br/>to be agreed</i>"]
+        c["C. Comparison runner<br/><i>31 suite problems<br/>against stored values;<br/>field comparison<br/>not built</i>"]
     end
 
-    subgraph s1["Stage 1: work packages (parallel)"]
-        direction LR
-        subgraph valve["Valve lane"]
-            w2["W2 Truss domain<br/><i>template</i>"]
-            w4["W4 Spring domain<br/><i>template</i>"]
-        end
-        subgraph dyn["Dynamics lane"]
-            w1["W1 Small loads<br/><i>template</i>"]
-            w3["W3 Dynamics, mass damping<br/><i>template</i>"]
-            w9["W9 Steps and activation"]
-        end
-        subgraph sol["Solver lane"]
-            w6["W6 Linear solve<br/><i>template: host LU, cuDSS</i>"]
-            w13["W13 Line search, quasi-Newton<br/><i>line search, BFGS and Broyden built</i>"]
-        end
-        subgraph con["Contact lane"]
-            w5["W5 Contact as a term<br/><i>template</i>"]
-        end
-        subgraph ad["Gradient lane"]
-            w8["W8 Sensitivity over steps<br/><i>template</i>"]
-        end
-        subgraph dev["Device lane"]
-            w10["W10 Three-field, wedge, tri3 shell"]
-            w11["W11 Normal displacement"]
-        end
-        subgraph sup["Support"]
-            w7["W7 Output registry"]
-            w12["W12 Material items"]
-        end
+    subgraph s1["Stage 1: work packages (parallel lanes)"]
+        valve["<b>Valve lane</b><br/>W2 Truss domain <i>template</i><br/>W4 Spring domain <i>template</i>"]
+        dyn["<b>Dynamics lane</b><br/>W1 Small loads <i>built</i><br/>W3 Dynamics, mass damping<br/><i>template</i><br/>W9 Steps and activation<br/><i>template</i>"]
+        sol["<b>Solver lane</b><br/>W6 Linear solve <i>template</i><br/>W13 Line search,<br/>quasi-Newton <i>built</i>"]
+        con["<b>Contact lane</b><br/>W5 Contact as a term <i>template</i>"]
+        sup["<b>Support</b><br/>W7 Output registry<br/>W12 Material items"]
+        dev["<b>Device lane</b><br/>W10 Three-field, wedge,<br/>tri3 shell<br/>W11 Normal displacement"]
+        ad["<b>Gradient lane</b><br/>W8 Sensitivity over steps<br/><i>template</i>"]
+        valve ~~~ sol ~~~ sup
+        dyn ~~~ con ~~~ dev ~~~ ad
     end
 
     subgraph s2["Stage 2: milestones (integration)"]
-        m1(["M1 Valve patch<br/>quad4 shells, trusses, pressure,<br/>damping, self-contact"])
-        m2(["M2 Open mitral input<br/><i>runs, agrees with FEBio</i>"])
-        m3(["M3 Open TPVR input"])
-        m4(["M4 Gradient of a closure measure<br/><i>done on the M2 input</i>"])
+        m1(["M1 Valve patch<br/>quad4 shells, trusses,<br/>pressure, damping,<br/>self-contact<br/><i>needs W2, W3, W5, W6</i>"])
+        m2(["M2 Open mitral input<br/><i>needs M1, W4, W7, W12;<br/>runs, agrees with FEBio</i>"])
+        m3(["M3 Open TPVR input<br/><i>needs W9, W10, W11</i>"])
+        m4(["M4 Gradient of a<br/>closure measure<br/><i>needs M1, W8;<br/>done on the M2 input</i>"])
     end
 
     s0 --> s1
-    w2 & w3 & w5 & w6 --> m1
+    s1 --> s2
     m1 --> m2
-    w4 & w12 & w7 --> m2
-    w9 & w10 & w11 --> m3
-    w8 --> m4
     m1 --> m4
+    m4 ~~~ m3
 ```
 
 ## 2. Stage 0: the spine

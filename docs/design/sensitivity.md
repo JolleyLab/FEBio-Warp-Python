@@ -20,14 +20,16 @@ First template for discussion, November 28, 2026 (v0.3). Nothing here is settled
 ## 2. Forward run and reverse sweep
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph fwd["Forward: Newton iterations are not recorded"]
-        s0(["State 0"]) --> st1["step 1"] --> s1(["State 1"]) --> st2["step 2"] --> s2(["..."]) --> stn["step N"] --> sn(["State N"])
+        direction TB
+        s0(["State 0"]) --> st1["step 1"] --> s1(["State 1"]) --> stn["steps 2 to N"] --> sn(["State N"])
     end
     sn --> J["Output J"]
 
     subgraph rev["Reverse: one transpose solve per step"]
-        an["adjoint N<br/>K_N^T lambda_N = dJ/du_N"] --> an1["adjoint N-1<br/>adds the dependence of<br/>step N on State N-1"] --> a1["..."] --> a0["adjoint 1"]
+        direction TB
+        an["adjoint N<br/>K_N^T lambda_N = dJ/du_N"] --> an1["adjoint N-1<br/>adds the dependence of<br/>step N on State N-1"] --> a0["... down to adjoint 1"]
     end
     J --> an
     an -.-> g["dJ/dp<br/>summed over steps"]

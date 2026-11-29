@@ -29,45 +29,35 @@ Draft for discussion, November 27, 2026 (v0.3). For Steve Maas, Jeff Weiss, Ryan
 
 ```mermaid
 flowchart TB
-    subgraph input["FEBio input"]
-        tin["Mesh: Elements type line2<br/>MeshDomains: BeamDomain type linear-truss,<br/>cross_sectional_area<br/>Material: linear truss or<br/>tension-only linear truss (E, v, density)"]
-        sin["Mesh: DiscreteSet (node pairs)<br/>Discrete: discrete_material<br/>linear spring, tension-only linear spring,<br/>nonlinear spring; discrete (set, material)"]
-    end
+    tin["<b>FEBio input: trusses</b><br/>Mesh: Elements type line2<br/>MeshDomains: BeamDomain, type linear-truss,<br/>cross_sectional_area<br/>Material: linear truss or tension-only linear truss"]
+    sin["<b>FEBio input: springs</b><br/>Mesh: DiscreteSet (node pairs)<br/>Discrete: discrete_material, linear,<br/>tension-only linear or nonlinear spring;<br/>discrete (set, material)"]
 
-    subgraph laws["Uniaxial laws, materials/"]
-        tlaw["linear truss<br/>tau = E ln(lambda)<br/>tension-only linear truss<br/>the same, zero below lambda = 1"]
-        slaw["spring laws<br/>F(elongation, strain or stretch)"]
-    end
+    tlaw["<b>Uniaxial law</b>, materials/<br/>linear truss: tau = E ln(lambda);<br/>tension-only: the same, zero below lambda = 1"]
+    slaw["<b>Uniaxial law</b>, materials/<br/>spring laws:<br/>F(elongation, strain or stretch)"]
 
-    subgraph terms["Terms, elements/"]
-        td["TrussDomain<br/>one per part<br/>arrays: rest length, area,<br/>material rows; consistent mass"]
-        dd["DiscreteDomain<br/>one per spring law, all sets with that law<br/>arrays: rest length, set index,<br/>material row per set"]
-        shared["Shared kernels, line2.py<br/>internal force: +N e, -N e<br/>stiffness: 4 blocks per element"]
-    end
+    td["<b>TrussDomain</b>, elements/<br/>one per part: rest length, area,<br/>material rows; consistent mass"]
+    dd["<b>DiscreteDomain</b>, elements/<br/>one per spring law: rest length,<br/>set index, material row per set"]
 
-    tin --> td
-    sin --> dd
-    tlaw --> td
-    slaw --> dd
-    td --> shared
+    tin --> tlaw --> td
+    sin --> slaw --> dd
+    td --> shared["Shared kernels, line2.py<br/>internal force: +N e, -N e<br/>stiffness: 4 blocks per element"]
     dd --> shared
+    td --> out1["stress, truss stretch,<br/>axial force<br/>(not a FEBio variable)"]
+    dd --> out2["discrete element force,<br/>signed force, stretch,<br/>elongation"]
     shared --> sys["System<br/>residual, block matrix with a fixed pattern"]
-    td --> out1["stress, truss stretch<br/>axial force (not a FEBio variable)"]
-    dd --> out2["discrete element force,<br/>signed force, stretch, elongation"]
-    td -.-> grad["Gradients through the solve<br/>E, A, rest length; spring parameters, rest length"]
-    dd -.-> grad
+    sys -.-> grad["Gradients through the solve<br/>E, A, rest length; spring parameters"]
 ```
 
 One iteration of one element, the same for both domains:
 
 ```mermaid
-flowchart LR
+flowchart TB
     u(["u at the two nodes"]) --> kin["l, e<br/>current length and axis"]
     p(["rest length, area,<br/>material row"]) --> law["law<br/>stress or force,<br/>and its slope"]
     kin --> law
     law --> N["N and dN/dl<br/>stored per element"]
-    N --> res["residual<br/>+N e on node a, -N e on node b"]
-    N --> K["stiffness block<br/>(dN/dl - N/l) e (x) e + (N/l) I"]
+    N --> res["residual<br/>+N e on node a,<br/>-N e on node b"]
+    N --> K["stiffness block<br/>(dN/dl - N/l) e (x) e<br/>+ (N/l) I"]
     N --> J["outputs and objectives<br/>chord tension"]
     res -. "tape, reverse" .-> p
     J -. "tape, reverse" .-> p

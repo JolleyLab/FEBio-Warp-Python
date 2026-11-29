@@ -50,32 +50,39 @@ The first targets set the scope. Capabilities are added because one of these nee
 ## Design and status
 
 ```mermaid
-flowchart LR
+flowchart TB
     feb([".feb"]):::done --> model["Model and I/O"]:::done
     model --> system
     subgraph system["System on the device"]
         direction TB
         mat["Materials"]:::done
         elem["Solids and shells<br/>hex8, tet4, quad4"]:::done
-        loads["Pressure, nodal loads, mass damping,<br/>fixed and prescribed displacements"]:::done
-        pot["Contact potential<br/>on its own"]:::done
         chord["Trusses and springs<br/>for chordae"]:::done
-        inrun["Contact in a run<br/>first template"]:::done
-        beams["Beams, three-field solid,<br/>constraints"]:::todo
-        shape["Shape enforcement<br/>sliding-elastic to a fixed target, slide-line"]:::done
-        rigid["Rigid bodies that move, joints,<br/>sticky contact, friction"]:::todo
+        loads["Pressure, nodal loads,<br/>body force, mass damping,<br/>load curves"]:::done
+        bcs["Fixed and prescribed<br/>displacements"]:::done
+        shape["Shape enforcement<br/>sliding-elastic to a fixed<br/>target, slide-line"]:::done
+        pot["Contact potential,<br/>on its own and in a run"]:::done
+        beams["Beams, three-field<br/>solid, constraints"]:::todo
+        rigid["Rigid bodies that move,<br/>joints, sticky contact,<br/>friction"]:::todo
+        mat ~~~ loads ~~~ pot
+        elem ~~~ bcs ~~~ beams
+        chord ~~~ shape ~~~ rigid
     end
     system --> run
     subgraph run["Run path"]
         direction TB
-        static["Static and dynamic steps in sequence, Newton or FEBio's<br/>quasi-Newton strategies with FEBio's line search,<br/>iterative or direct linear solve"]:::done
-        dyn["Preconditioning"]:::todo
+        steps["Static and dynamic steps<br/>in sequence,<br/>activation by step"]:::done
+        newton["Newton or FEBio's<br/>quasi-Newton,<br/>FEBio's line search"]:::done
+        linear["Linear solve<br/>iterative, sparse LU,<br/>cuDSS"]:::done
+        pre["Preconditioning<br/>for shells"]:::todo
+        steps --> newton --> linear
+        steps ~~~ pre
     end
     run --> results([".xplt, VTKHDF"]):::done
+    febio["FEBio, same input"] -.->|verification| results
     run -.-> grad["Gradients through<br/>one equilibrium solve"]:::done
     grad -.-> traj["Gradients over the steps<br/>of a dynamic run"]:::done
-    traj -.-> hist["Gradients through material history,<br/>contact parameters"]:::todo
-    febio["FEBio, same input"] -.->|verification| results
+    traj -.-> hist["Gradients through<br/>material history"]:::todo
     classDef done fill:#d8f0e1,stroke:#1a7f47,color:#0b3d20
     classDef todo fill:#f6f6f6,stroke:#8a8a8a,color:#444444,stroke-dasharray:5 4
 ```
