@@ -22,7 +22,7 @@ No open input with truss chordae has been found (decision C5 of [trusses_and_spr
 
 | Item | State | Why it matters |
 | --- | --- | --- |
-| Plot variables `contact gap`, `contact pressure`, `discrete element force`, `Lagrange strain`, `shell thickness`, `relative volume` | Not written. Contact area, pairs, energy and intersecting facet pairs are in the results per state, but not as FEBio's plot variables | A user opens the plot file in FEBio Studio and expects these. Chord forces and leaflet strain are what a repair is judged by |
+| Plot variables `contact gap`, `contact pressure`, `discrete element force`, `Lagrange strain`, `shell thickness`, `relative volume` | `Lagrange strain` is written since November 28 (the coverage report lists it as implemented for this input); the other five are not. Contact area, pairs, energy and intersecting facet pairs are in the results per state, but not as FEBio's plot variables | A user opens the plot file in FEBio Studio and expects these. Chord forces and leaflet strain are what a repair is judged by |
 | Log file output: `element_data` (`Ux;Uy;Uz;s1;E1` per leaflet region), `face_data` (`contact gap`), `surface_data` (`contact area`) | Not written | The published post-processing reads these files. The comparison in `examples/valve/mitral_closure.py` rebuilds two of them by hand |
 | A complete FEBio reference | FEBio 4.9.0 and 4.13.0 both end in an error at time 0.0135 of 0.02 (decision K9) | The comparison stops where FEBio stops. A closure input with a completed FEBio run is the first thing to ask for |
 | The closure as a kept test | An example; not in the test tiers, since it needs a GPU and cuDSS | A change to contact or the solver is checked on it by hand today |
@@ -118,7 +118,7 @@ In the open model repository copies here, project 137 uses `sliding-elastic` (pe
 
 **What the others wait for.** A rigid body is declared in 123 of the 549 suite inputs and is the most common reason a contact input is refused: all three sticky inputs, both solid tied-elastic inputs (`co52`, `co53`, which also have two steps) and the sliding-elastic inputs against a rigid part (`co34`, `sh28`) need it. In `co42` the rigid body has free components (x and the rotation about y), so it is an unknown and not moving geometry: the suite's sticky inputs need piece 8, not piece 5. The shell inputs `sh17` to `sh27`, `sh30` and `sh31` need a shell attached to solid elements; several need hex20 and quad8.
 
-**Against the draft on the branch.** The `sliding-elastic` draft covers the case project 137 uses: penalty, one pass, `tension` 1, no friction, a fixed rigid target. The suite's inputs need what it leaves out: a deformable secondary surface (forces on its nodes, and the tangent that couples the two surfaces), two passes, `auto_penalty`, the release of a point in tension when `tension` is 0, and then friction.
+**Against what is built.** The `sliding-elastic` term on `main` ([shape_enforcement.md](shape_enforcement.md)) covers the case project 137 uses: penalty, one pass, `tension` 1, no friction, a fixed rigid target. The suite's inputs need what it leaves out: a deformable secondary surface (forces on its nodes, and the tangent that couples the two surfaces), two passes, `auto_penalty`, the release of a point in tension when `tension` is 0, and then friction.
 
 ### 4.2 What the published repairs use
 
@@ -164,7 +164,7 @@ Each row is one package with its own tests and note entry, in the manner of the 
 
 | # | Piece | Package | Checked against |
 | --- | --- | --- | --- |
-| 1 | The outputs of the closure input: `contact gap`, `contact pressure`, `discrete element force`, `Lagrange strain`, `shell thickness`, reaction forces; log file rows | `results.py`, producers per term (W7) | FEBio's plot file and log files for the two small contact cases and the closure |
+| 1 | The outputs of the closure input: `contact gap`, `contact pressure`, `discrete element force`, `Lagrange strain` (written since November 28), `shell thickness`, reaction forces; log file rows | `results.py`, producers per term (W7) | FEBio's plot file and log files for the two small contact cases and the closure |
 | 2 | The closure as a kept comparison: FEBio with Pardiso run once and stored; a full-tier test on a GPU; times for the host solve, cuDSS and FEBio side by side | verification | Itself |
 | 3 | Parameters on a load curve for the terms that lack it (`kc`, mass damping `C`), as a value array times a factor, with gradients | `contact`, `loads` | Built: `bk_contact_potential_ramped_kc` and `bk_mass_damping_ramped` against FEBio, and the gradient checks (`tests/test_parameter_load_curves.py`) |
 | 4 | Several steps and activation by step, for loads, boundary conditions and interfaces | `analysis` (W9) | Built: suite `ms01`, `ms02`, `ms03`, `ms05`, and `bk_two_step_contact`, which adds an interface in step 2, against FEBio (`tests/test_steps.py`) |

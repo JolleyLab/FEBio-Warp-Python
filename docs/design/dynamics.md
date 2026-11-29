@@ -90,9 +90,9 @@ In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`), against FE
 | Explored | Result | Where |
 | --- | --- | --- |
 | `bk_mass_damping`: one hex8, a pressure stepped on at time zero, mass damping, 200 steps | Displacement, velocity and stress agree with FEBio to 6e-14 over the whole run. The run starts from FEBio's initial accelerations (M a = F at time zero) | `tests/test_dynamics.py` |
-| `sh_lee_sacks_pressure`: 36 quad4 shells, isotropic Lee-Sacks, pressure ramp, mass damping, 100 steps. The valve setting in small | Displacement and stress agree to 3e-8 relative at the input's `dtol` of 1e-7, where both codes stop on a linearly converging iteration. With `dtol` 1e-10 in both, the displacement agrees to 6e-13 (FEBio 4.13.0 run on WS02; not a stored reference) | Same |
+| `sh_lee_sacks_pressure`: 36 quad4 shells, isotropic Lee-Sacks, pressure ramp, mass damping, 100 steps. The valve setting in small | Displacement and stress agree to 3e-8 relative at the input's `dtol` of 1e-7, where both codes stop on a linearly converging iteration. With `dtol` 1e-10 in both, the displacement agrees to 6e-13 (FEBio 4.13.0 run on the GPU workstation; not a stored reference) | Same |
 | Exact tangent of a dynamic step (mass and damping included) against central differences of the residual | Agrees to 1e-7. It differs from the Newton tangent by (gamma/beta - 1) C M / dt, as section 3 says, and by the antisymmetric part of the pressure stiffness | Same |
-| Newton iteration counts against FEBio (4.13.0 at `e4df3f8`, run on WS02), with FEBio's damping stiffness (`damping_tangent = "febio"`) | `bk_mass_damping`: 902, FEBio 902. `sh_lee_sacks_pressure`: 1400, FEBio 1397 | Same |
+| Newton iteration counts against FEBio (4.13.0 at `e4df3f8`, run on the GPU workstation), with FEBio's damping stiffness (`damping_tangent = "febio"`) | `bk_mass_damping`: 902, FEBio 902. `sh_lee_sacks_pressure`: 1400, FEBio 1397 | Same |
 | The three damping stiffnesses Newton can use, same two cases, total iterations | Shell case: FEBio's form 1400, the sign of the solid for all domains 744, the derivative 325. Solid case: 902, 902, 416. The solutions agree within the tolerance of the input | Same |
 | Gradient through one dynamic step: a displacement of the shell patch with respect to every parameter of the system, adjoint against central differences | Agree to 1e-4 relative, the test tolerance. The step starts from rest with no load at time zero, so the start does not depend on the parameters | Same |
 | Suite `dy16` (trusses with mass) and `dy07` (40 hex8), against the suite's stored values | FEBio's 100 steps and its 276 and 200 iterations (observed equal); solution norm to 1.4e-5 and 4e-7 with the default strategy (FEBio ran them with BFGS at `dtol` 1e-3), and to 2e-13 with FEBio's strategy | Same, with `FEBIO_TEST_SUITE` set |
@@ -134,7 +134,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | `sh32` | Suite | One quad4 shell, constant body force. Passes (section 6) | Default |
 | `sh34`, `sh58` | Suite | 40 quad4 shells, body force or nodal force. Both pass, `sh58` with the line search (section 6) | Default |
 | `dy16`, `dy17` | Suite | Trusses; `dy17` has mass damping ([trusses_and_springs.md](trusses_and_springs.md)). Both pass (section 6); `dy17` on the solution norm with the default strategy, and on FEBio's counts with FEBio's value in every area | Default |
-| `ms01`, `ms02`, `ms03`, `ms05` | Suite | Two steps, one static and one dynamic | Default |
+| `ms01`, `ms02`, `ms03`, `ms05` | Suite | Two steps, one static and one dynamic. All four pass ([steps.md](steps.md#12-what-was-built-and-measured)) | Default |
 | `dy10`, `dy11`, `dy13`, `dy14` | Suite | One hex8 or one quad4 shell | `rhoi` 1 (needs D3) |
 | `bk_mass_damping`, `sh_lee_sacks_pressure` | `references/small_problems` | Mass damping on a solid and on Lee-Sacks shells with pressure. The suite has mass damping only on trusses | Default |
 | A copy of `bk_mass_damping` with `rhoi` 0 | To add | The setting both application inputs use. No simple suite problem has it | `rhoi` 0 |

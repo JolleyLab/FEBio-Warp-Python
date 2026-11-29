@@ -17,7 +17,7 @@ Draft v0.3 for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ryan B
 ## 1. Summary
 
 - **The rule followed.** FEBio decides what goes in and what comes out: input files, formulations, parameters and defaults, result files, and the reference every result is compared with. The internals are built for Warp: flat device arrays, one kernel per batch, a matrix whose pattern is fixed, and state kept apart from the model so a solve can be differentiated.
-- **The solver sees a field table and a list of terms, and nothing else.** Solid and shell domains, trusses, springs, pressure, nodal loads and the contact potential are terms today.
+- **The solver sees a field table and a list of terms, and nothing else.** Solid and shell domains, trusses, springs, pressure, nodal loads, a constant body force, the contact potential, the `sliding-elastic` interface and the `slide-line` constraint are terms today.
 - **Warp's own pieces are used where they fit.** Block sparse matrices with a reusable pattern map, the iterative solvers, the tape, and `warp.fem`, which now provides the tet4 element and a second, independent hex8.
 - **Gradients are part of the structure.** A gradient with respect to any number of parameters costs one transpose solve and one reverse pass of the residual, with the same kernels as the forward solve. The solve can sit on a `wp.Tape` as one step, so it composes with other Warp kernels.
 - **Newton and the adjoint do not always want the same tangent.** FEBio's default pressure stiffness is a symmetrized form. Newton uses it; the adjoint asks each term for its exact tangent.
@@ -155,7 +155,7 @@ Checked against Warp 1.19.0 as installed and Newton at `12bf1e6`.
 - **It does not cover shells.** `warp.fem` has no thick shell, so quad4 shells stay on the dedicated kernel. Question 13 of the materials draft asks the Warp team about this.
 - **Speed is open.** The assembly note measured a dedicated kernel at about four times the `warp.fem` route on CPU. On a GPU only the small reference cases have been timed (section 8), which says little about speed.
 
-So the earlier either-or between dedicated kernels and `warp.fem` becomes: `warp.fem` for solids to start, dedicated kernels where `warp.fem` has no element or measurements say it is needed, and each as a check on the other for hex8.
+So the earlier either-or between dedicated kernels and `warp.fem` becomes: `warp.fem` for solids to start, dedicated kernels where `warp.fem` has no element or measurements say it is needed, and each as a check on the other for hex8. As built since November 28: hex8 goes to the dedicated kernel by default, which also has the mass, and to `warp.fem` on request (`solids="warp.fem"`); tet4 goes to `warp.fem` (decision R7).
 
 ## 6. What Newton expects, and where this stands
 
@@ -224,11 +224,11 @@ Dynamics and contact are implemented since, as the table describes ([sensitivity
 | --- | --- | --- |
 | `build_field_table(model)` | `discretization/fields.py` | Entries and boundary condition states |
 | `select_domain(...)`, `select_load(...)` | `analysis/steps.py` | FEBio's choice of domain and load class |
-| `build_system(model, device, solids)` | `analysis/steps.py` | Coverage check, field table, term list |
+| `build_system(model, device, solids, ...)` | `analysis/steps.py` | Coverage check, field table, term list. One argument per area with more than one form (`analysis/choices.py`) |
 | `System.update`, `residual`, `tangent`, `constrained_matrix` | `assembly/system.py` | The passes of an iteration |
 | `solve_step(system, state, time, ...)` | `solvers/nonlinear/newton.py` | One time step |
-| `solve(A, b, method)` | `solvers/linear/warp_linear.py` | CG, BiCGSTAB, GMRES on the device; dense on the host for checks |
-| `run(system)` | `analysis/steps.py` | The step, with the time step controller |
+| `solve(A, b, method)` | `solvers/linear/warp_linear.py` | CG, BiCGSTAB, GMRES on the device; dense on the host for checks. Since November 28 also a sparse LU on the host and, optionally, cuDSS on the device, and `factor` beside `solve` ([linear_solve.md](linear_solve.md)) |
+| `run(system)` | `analysis/steps.py` | The step, with the time step controller; since November 29 the analysis steps of a model in sequence ([steps.md](steps.md)) |
 | `parameter_gradient`, `solve_on_tape` | `sensitivity/adjoint.py` | Adjoint gradients |
 | `check_parameter_gradients(system, output)` | `sensitivity/check.py` | Adjoint against finite differences for every parameter of every term |
 
@@ -298,7 +298,7 @@ FEBio for the new references is 4.13.0 built from source at `e4df3f8` without MK
 
 ## 9. Points for review
 
-Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12bf1e6`) and the code on the integration branch.
+Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12bf1e6`) and the code of the combined drafts, which was merged to `main` on November 27.
 
 **First, for both teams: how a new term enters the system.** Every new domain, load, interface or constraint is added today by editing `select_domain`, `select_load` or `build_system` (section 10). Whether a registry keyed by FEBio's type names would be the better structure, and whether a Warp or Newton convention applies, is stated once, as [decision P1 of the work plan](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system). It is open, and work continues the current way.
 
@@ -315,6 +315,8 @@ Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12b
 6. **A direct solver.** Thin shells need more than a block-diagonal preconditioner (section 8). Warp's `warp.optim.linear` is iterative only. Newton's Kamino solver has block-sparse LDL and blocked LLT factorizations in Warp. Are those meant to be usable outside Kamino for a matrix of 10^4 to 10^6 unknowns, or is another route recommended? Since this was written, cuDSS was suggested in review ([linear_solve.md](linear_solve.md), section 4).
 
 ## 10. Where the next features attach
+
+The table is the plan as first written. Built since, each as its row says and described in its own note: `mass damping`, nodal forces, chordae, the contact potential, several steps and dynamic analysis. Not built: penta6, tri3 and three-field domains, `pressure` on tri3 facets, beams, and rigid bodies that move.
 
 | Feature | Attaches as | In |
 | --- | --- | --- |
@@ -349,10 +351,10 @@ Each row summarizes a point of section 9, where the full text is given. IDs foll
 | R1 | How unknowns are numbered | (a) By (node, variable), each a 3-vector, with constrained components masked. (b) FEBio's equation numbers, with constrained ones removed | (a). 3x3 blocks throughout and a pattern that never changes | Steve, Jeff | Point 1 |
 | R2 | One contract for domains, loads and contact | (a) One `Term` contract and a list. (b) Separate families called in turn, as FEBio | (a) | Steve, Jeff | Point 2 |
 | R3 | Residual sign | (a) FEBio's, external minus internal, everywhere. (b) The sign the contact draft documents | (a) | Steve | Point 3 |
-| R4 | Tangents Newton and the adjoint do not share | A term returns FEBio's tangent for Newton and the true derivative on request | Keep `linearize(exact=True)`. Known cases: symmetrized pressure, `tangent_scale`, and `mass damping` ([sensitivity.md](sensitivity.md), section 4) | Steve, Jeff | Point 4 |
+| R4 | Tangents Newton and the adjoint do not share | A term returns FEBio's tangent for Newton and the true derivative on request | Keep `linearize(exact=True)`. Known cases: symmetrized pressure, `tangent_scale`, and `mass damping`, with three more found since in contact and constraint terms ([sensitivity.md](sensitivity.md), section 4) | Steve, Jeff | Point 4 |
 | R5 | Running the forward solve without recording it | Call the solve outside the tape block, or a supported way to pause a tape | Open | Warp team | Point 5 |
-| R6 | A direct solver or stronger preconditioner for shells | Warp's `FSAI` and block Jacobi, a factorization on the device (cuDSS was suggested in review), or another route | Measure the preconditioners and try cuDSS ([linear_solve.md](linear_solve.md), decisions L1 and L2) | Warp team | Point 6 |
-| R7 | Two hex8 implementations | (a) `warp.fem` for solids, dedicated kernels where it has no element. (b) Dedicated kernels throughout | (a) to start; both agree to round-off | Steve, Warp team | Section 5 |
+| R6 | A direct solver or stronger preconditioner for shells | Warp's `FSAI` and block Jacobi, a factorization on the device (cuDSS was suggested in review), or another route | Measure the preconditioners and try cuDSS ([linear_solve.md](linear_solve.md), decisions L1 and L2). cuDSS is an optional solve since November 28; the preconditioners were not studied. Still open | Warp team | Point 6 |
+| R7 | Two hex8 implementations | (a) `warp.fem` for solids, dedicated kernels where it has no element. (b) Dedicated kernels throughout | (a) to start; both agree to round-off. As built since November 28, the dedicated kernel is the default for hex8, with `warp.fem` on request and for tet4. Still open | Steve, Warp team | Section 5 |
 | R8 | The fixture of pull request 5 | It differs from FEBio in two places found here. Correct it there, or leave it since this path replaces it | Decided November 27: corrected in the fixture before the merge | Steve, MJ | Section 8 |
 
 For gradients: R1, R2 and R4 are the ones the adjoint depends on. State apart from the model, one implementation of each term for the forward and reverse passes, and an exact tangent on request are what make a gradient cost one transpose solve.

@@ -23,10 +23,10 @@ Where this code has a form of its own beside FEBio's, one argument of `build_sys
 How it is made apparent:
 
 - `build_system(model)` takes the defaults. `build_system(model, contact="febio")` takes FEBio's contact potential, and `build_system(model, **FEBIO)`, with `FEBIO` from `analysis/choices.py`, FEBio's value in every area.
-- When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step; it has a slide-line constraint; its input asks for quasi-Newton updates, as FEBio's default does), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
-- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--slide-line-tangent`, `--nonlinear`, `--springs`, `--solids` and `--febio`.
+- When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step; it has a slide-line constraint; its input asks for quasi-Newton updates, as FEBio's default does; a material of it sets `tangent_scale`), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
+- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--slide-line-tangent`, `--nonlinear`, `--material-tangent`, `--springs` (with `--spring-smoothing-length`), `--solids` and `--febio`.
 - Every comparison with FEBio in the tests and examples asks for FEBio's value by name.
-- A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the three that have).
+- A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the five defaults that are not FEBio's value; for `nonlinear` and `material_tangent` which value is the default is still an open decision, as the table says).
 
 ## 1. Differences that change a result or the path to it
 
@@ -79,7 +79,7 @@ These do not change a result. They are listed so that a reader of the code knows
 | 21 | Loads and interfaces written inside a step | Activated when the step starts, deactivated when it ends | The same: each term is marked with the steps in which it acts, and one system serves the whole run ([steps.md](steps.md)) | No deviation in the result. FEBio numbers its equations again for each step; here the unknowns stay and a mask changes |
 | 22 | A failed integration point | Throws | A status code per point, read once per update | A kernel cannot throw |
 | 23 | Mass and damping coefficients | Evaluated from the material and geometry whenever a matrix is built | Computed once on the host when the system is built | The mass is constant. It does not follow later changes of density or truss area, and carries no gradient yet |
-| 23a | A rigid body fixed in all six components | Six unknowns of the body, all fixed | Geometry: its nodes are fixed, it has no term, no mass and no shell displacement. A rigid body that can move is refused by the coverage report | Needs no rigid solver |
+| 23a | A rigid body fixed in all six components | Six unknowns of the body, all fixed | Geometry: its nodes are fixed, its term adds no force and no stiffness, and it has no mass and no shell displacement. A rigid body that can move is refused by the coverage report | Needs no rigid solver |
 | 24 | `discrete` entries | `type="spring"` (or none) and `type="wire"` | Only springs; a `wire` entry, or settings inside `discrete`, is refused by the coverage report | Not built |
 
 ## 4. Checked and the same as FEBio
