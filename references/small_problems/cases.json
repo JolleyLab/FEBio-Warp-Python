@@ -312,5 +312,15 @@
    "several steps",
    "contact potential"
   ]
+ },
+ {
+  "case": "sh_two_step_held_map",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "NodeData"
+  ]
  }
 ]

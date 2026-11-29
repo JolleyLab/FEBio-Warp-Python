@@ -43,6 +43,8 @@ the extend modes of load curves, `lc_extend_modes` (`tests/test_load_curve_exten
 same build);
 three inputs with two analysis steps, `sh_two_step_pressure`, `bk_two_step_fix` and
 `bk_two_step_contact` (`tests/test_steps.py`, same build; docs/design/steps.md);
+a per-node displacement applied in step 1 and held through step 2,
+`sh_two_step_held_map` (`tests/test_two_step_held_map.py`, same build);
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`);
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
