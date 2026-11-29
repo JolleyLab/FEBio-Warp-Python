@@ -2,7 +2,7 @@
 
 **On the name.** This note was first called "Chordae", after the application it was written for. The elements are general: FEBio's `linear-truss` domain and its `discrete` domain with spring materials, for any two-node member that carries an axial force. Chordae tendineae of the atrioventricular valves are the first application and the source of the examples, and sutures, neochordae and device struts in tension are others. The code has had the general names from the start (`TrussDomain`, `DiscreteDomain`, `elements/line2.py`). The decision points keep their IDs (C1 to C10).
 
-Draft for discussion, November 27, 2026 (v0.3). For Steve Maas, Jeff Weiss, Ryan Black and the Warp team. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+Draft for discussion, November 27, 2026 (v0.3). For Steve Maas, Jeff Weiss, Ryan Black and the Warp team. Nothing here is settled. Section 13, added November 29, is a proposal for the next truss work for chordae. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
 **What changed from v0.2.** That version was design only. This one comes with a first implementation of both elements for static steps, compared with FEBio, with gradients of chord tension through the solve, and with a first look at what FEBio FINESSE asks of these elements (section 9). The decision points keep their IDs (C1 to C5) and five are added (C6 to C10). C1 was decided on November 27: both a regular and a tension-only truss are offered. Dynamics (mass, inertia, mass damping on trusses) was design only in that version; the truss mass and dynamic steps are built since (section 6, and the verification table).
 
@@ -324,3 +324,35 @@ The suite inputs are not copied into this repository; the suite has no license f
 ## 12. Depends on
 
 The `Term` contract of the run path, the uniaxial family of the material layer, and [dynamics.md](dynamics.md) for mass and mass damping.
+
+## 13. Trusses for chordae: what is next
+
+Proposal, November 29, 2026. Scope decided by MJ the same day (C11): G1 to G4 now, G5 and G6 after. Nothing in this section is built yet.
+
+**The reading of "for this purpose".** Chordae of the atrioventricular valves modeled as trusses, native chords and ePTFE neochords, for two uses: a closure or repair run whose chords behave as chords do (no compression, a nonlinear response, the tension reported), and a chord's length, size, material and anchor as design variables with gradients, which is what planning a neochord needs. FEBio is followed where it has the feature; where it has none, the addition is a named choice with FEBio's behavior kept as one value.
+
+**What trusses lack today for that**, from the code on `mattjolley/output-registry` at `4d32e4a` and FEBio at `e4df3f8`.
+
+| # | Item | Today | Proposed | Does FEBio have it | Checked against |
+| --- | --- | --- | --- | --- | --- |
+| G1 | Chord tension in the written results | The axial force N is kept per state (`StateResult.axial_force`) and is written to no file | Write it outside FEBio's files, under a name of our own: a cell array of the VTKHDF file and a data file per truss part. FEBio's plot file is unchanged. Document how a FEBio Studio user gets it from what FEBio writes: N = s A lambda^(-2v), with s the axial `stress`, lambda the `truss stretch` and A the area of the input | No. `stress` and `truss stretch` only, and no log name for either truss quantity (question 3 of [deviations.md](deviations.md)) | The reaction at the fixed apex of `ch_truss_chords` in FEBio's log; the formula against FEBio's plot file of that case |
+| G2 | What the outputs mean once a rest length is changed (C3) | `truss stretch`, the spring `stretch` and `elongation` are taken from the rest length array; FEBio takes the node distance. The mass uses the node distance. Nothing tells the reader of a file that a rest length was changed | One rule, stated in the files' report: stretch, elongation and stress are measured from the rest length, since that is what the law sees; `length` is the current length; the mass keeps FEBio's node distance. A row of the coverage report when any rest length differs from the node distance, with the count and the largest change | No for trusses. For springs the same model can be written in FEBio, as a `slack_length` or a knot of the curve | Springs: FEBio with the slack length changed by the same amount. Trusses: a truss-only network in FEBio with its nodes placed at the rest lengths, compared in current positions and stress |
+| G3 | A valve-like case with truss chords (milestone M1, passed over) | Trusses are checked on blocks, a clamped shell patch and three suite problems. No case has a branched network with junction nodes, pressure, mass damping, self-contact and chords that go slack | One generated case with all of it, in a dynamic step, small enough for the quick tier, with FEBio's `linear truss` | Yes, all of it | FEBio 4.13.0 on the same input: displacements, truss stress and stretch, iteration counts |
+| G4 | Tension-only chords without editing the input, and a smooth form | `tension-only linear truss` exists as a material type that FEBio cannot read. No smooth form for trusses (C9), and `springs="smooth"` does not reach them | A choice of `build_system`, `trusses`: `"febio"` (the default, the input as written), `"tension-only"` and `"smooth"` (with a smoothing stretch that must be given), applied to every `linear truss` part and listed in the coverage report | No | Equal to `linear truss` while every chord is in tension (G3's case); central differences of the force; the gradient at the slack point, as for the smooth spring |
+| G5 | A nonlinear chord law | `linear truss` only (E ln lambda). Chord tissue has a toe region and then stiffens; the paper names Ogden as the better model (section 3) | A uniaxial law on the `linear-truss` structure (decision C2, option b): incompressible one-term Ogden in uniaxial stress, with FEBio's parameter names | In part. `elastic-truss` takes a solid material, but by our reading its stiffness is unfinished: k = E, the geometric term reads a stress that `Update` never sets, and the length is taken as L0 / lambda (question 7 of [materials.md](materials.md)) | FEBio's Ogden on one hex8 in uniaxial stress with free sides; `elastic-truss` where it converges; central differences |
+| G6 | Gradients for chord design | Checked for E, area and rest length of trusses in static steps on small cases, and for the chord springs of the open mitral input through closure. Not for trusses through a dynamic closure, not for the position of an anchor, and the mass does not follow the area | In this order: chord tension and a closure measure with respect to E, area and rest length of every truss through G3's case; the reference position of a node that only trusses use (a papillary tip) as a parameter; mass that follows area | No | Central differences |
+
+Not proposed now: chord rupture, viscoelastic chords, trusses on rigid bodies, alpha_f below 1, the topology of the network as a variable.
+
+**Order recommended.** G1 and G2 first: they are small, and they settle what a chord result means before more results are made. Then G3, since every later item is checked on it. Then G4, G5, G6. G5 can move ahead of G4 if the nonlinear response matters more to the lab than slack chords.
+
+**Open and private.** G1 to G6 are open: each is a general element feature, checked on generated or public inputs. Private, in `FEBio-Warp-Python-Private` on top of these: choosing neochord lengths or anchors on the lab's valves, the objectives and the optimizer of the unpublished chord optimization work, and any geometry from a patient.
+
+**Decisions for MJ.** C12 to C14 are open; the work proceeds on the recommended option of each, which changes nothing in a FEBio file.
+
+| ID | Decision | Options | Recommended |
+| --- | --- | --- | --- |
+| C11 | Scope and order | All of G1 to G6 in the order above; a subset; another order | **Decided November 29 (MJ): G1 to G4 now**, G5 and G6 after |
+| C12 | The chord tension in FEBio's plot file (rule 3 of [output.md](output.md), section 3.5) | (a) Never under a name of our own; outside FEBio's files only. (b) A plot variable named here. (c) Ask the FEBio developers for a variable, then follow | (a) and (c) |
+| C13 | The nonlinear law of G5 | One-term Ogden; a stress against stretch curve, as `nonlinear spring` has for force; a law fitted to the lab's chord data | Ogden first, since FEBio has it to compare with |
+| C14 | How a rest length is given outside code | (a) In code only, as today. (b) A file beside the input. (c) A tag of our own in the input, which FEBio would refuse | (a) for now |
