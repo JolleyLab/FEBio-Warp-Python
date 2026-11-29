@@ -1,0 +1,191 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Measure one run of an input with a chosen Newton strategy and linear solver.
+
+    uv run tools/measure_newton.py INPUT.feb DEVICE NONLINEAR LINEAR_SOLVER [options]
+
+    NONLINEAR       "input", "newton" or "reuse" (analysis/choices.py)
+    LINEAR_SOLVER   a method of solvers/linear/warp_linear.py
+    --contact       "smooth" (the default of a run) or "febio"
+    --febio         FEBio's value in every other area as well
+    --material-tangent   "exact" (the default of a run) or "febio" (a
+                    material's tangent_scale applied); given, it also
+                    overrides --febio
+    --stop T        end time, if the run is to stop before the input's
+    --solver NAME=VALUE   a setting of the input's solver block to change,
+                    for example reform_each_time_step=0 or max_ups=20
+                    (max_ups and the other settings of qn_method go there)
+    --timing        also measure where the time goes; each reading waits for
+                    the device, so the wall time of such a run is not the one
+                    to quote
+    --deterministic Warp's deterministic mode (run to run) for every kernel,
+                    with --max-records atomic writes allowed per thread (8:
+                    a contact point writes to the nodes of its facet in a
+                    loop, which Warp cannot bound when it compiles the kernel)
+    --cudss-deterministic   cuDSS's deterministic mode
+    --max-records N see --deterministic
+    --save FILE     the final displacement, stresses and principal strains,
+                    and the iterations per step (.npz)
+    --log           the converged, failed and reformed lines of the run, with
+                    the time, on standard error
+
+Prints one line of JSON: wall time, steps, iterations, residual evaluations,
+reformations, cuDSS analyses, and with --timing the seconds in assembly,
+factorization, back substitution, analysis and the quasi-Newton updates.
+It is what the measurement tables of docs/design/linear_solve.md were made
+with. The cuDSS methods need nvmath-python and CuPy, which are not in the
+project environment (see solvers/linear/cudss.py).
+"""
+
+import argparse
+import json
+import sys
+import time
+
+import numpy as np
+import warp as wp
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("input")
+    parser.add_argument("device")
+    parser.add_argument("nonlinear")
+    parser.add_argument("linear_solver")
+    parser.add_argument("--contact", default="smooth")
+    parser.add_argument("--febio", action="store_true")
+    parser.add_argument("--material-tangent", default=None)
+    parser.add_argument("--stop", type=float, default=None)
+    parser.add_argument("--solver", action="append", default=[], metavar="NAME=VALUE")
+    parser.add_argument("--timing", action="store_true")
+    parser.add_argument("--deterministic", action="store_true")
+    parser.add_argument("--max-records", type=int, default=8)
+    parser.add_argument("--cudss-deterministic", action="store_true")
+    parser.add_argument("--save", default=None)
+    parser.add_argument("--log", action="store_true")
+    args = parser.parse_args(argv)
+
+    wp.config.quiet = True
+    if args.deterministic:
+        # Before any kernel of the package is compiled.
+        wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
+        wp.config.deterministic_max_records = args.max_records
+
+    from warp_febio.analysis.choices import FEBIO
+    from warp_febio.analysis.steps import build_system, run
+    from warp_febio.assembly.system import SolveError
+    from warp_febio.io import read_feb
+    from warp_febio.solvers.linear import warp_linear
+    from warp_febio.solvers.nonlinear import newton
+
+    cudss = cudss_reuse = None
+    if args.linear_solver.startswith("cudss") or args.nonlinear == "reuse":
+        from warp_febio.solvers.linear import cudss, cudss_reuse
+
+        cudss.DETERMINISTIC = args.cudss_deterministic
+        cudss_reuse.reset()
+        cudss.reset()
+
+    model = read_feb(args.input)
+    control = model.steps[0].control
+    if args.stop is not None:
+        control.set("time_steps", round(args.stop / float(control.get("step_size"))))
+    solver = control.child("solver")
+    for setting in args.solver:
+        name, value = setting.split("=", 1)
+        number = float(value)
+        number = int(number) if number == int(number) else number
+        qn = solver.child("qn_method")
+        target = qn if name in ("max_ups", "max_buffer_size", "cycle_buffer", "cmax") and qn is not None else solver
+        target.set(name, number)
+    chosen = dict(FEBIO) if args.febio else {}
+    chosen.update(contact=args.contact, nonlinear=args.nonlinear)
+    if args.material_tangent is not None:
+        chosen.update(material_tangent=args.material_tangent)
+    system = build_system(model, device=args.device, **chosen)
+    tangent_scale = sorted(
+        {t.tangent_scale for t in system.terms if getattr(t, "apply_tangent_scale", False) and t.tangent_scale != 1.0}
+    )
+
+    newton.reset_stats()
+    warp_linear.reset_stats()
+    newton.TIMING = args.timing
+    failed = [0]
+
+    def log(*message):
+        text = " ".join(str(m) for m in message)
+        failed[0] += "failed" in text
+        if args.log and ("converged" in text or "failed" in text or "reformed" in text):
+            print(f"{time.perf_counter() - start:8.1f} {text[:140]}", file=sys.stderr, flush=True)
+
+    start = time.perf_counter()
+    stopped = None
+    results = None
+    try:
+        results = run(system, log=log, linear_solver=args.linear_solver)
+    except (SolveError, RuntimeError, NotImplementedError) as err:
+        # A run that stops is a result too: a step that fails at the smallest
+        # step size, or a kernel Warp's deterministic mode refuses.
+        stopped = f"{type(err).__name__}: {str(err)[:200]}"
+    if system.device.is_cuda:
+        wp.synchronize_device(system.device)
+    wall = time.perf_counter() - start
+
+    out = dict(
+        input=args.input.rsplit("/", 1)[-1],
+        device=args.device,
+        nonlinear=args.nonlinear,
+        material_tangent=system.choices["material_tangent"],
+        linear_solver=args.linear_solver,
+        contact=args.contact,
+        tangent_scale_applied=tangent_scale,
+        solver_settings=args.solver,
+        timing=args.timing,
+        deterministic=args.deterministic,
+        cudss_deterministic=args.cudss_deterministic,
+        wall=round(wall, 2),
+        failed_steps=failed[0],
+        stopped=stopped,
+        iterations=newton.STATS["iterations"],
+        residual_evaluations=newton.STATS["residual_evaluations"],
+        reformations=newton.STATS["reformations"],
+        updates=newton.STATS["updates"],
+        factorizations=warp_linear.STATS["factorizations"],
+        back_solves=warp_linear.STATS["back_solves"],
+    )
+    if results is not None:
+        out["steps"] = len(results.states) - 1
+        out["end_time"] = float(results.states[-1].time)
+        out["converged_iterations"] = int(sum(s.iterations for s in results.states[1:]))
+        u = results.states[-1].displacement
+        out["displacement_norm"] = float(np.linalg.norm(u))
+        if args.save:
+            np.savez(
+                args.save,
+                displacement=u,
+                times=np.array([s.time for s in results.states]),
+                iterations=np.array([s.iterations for s in results.states]),
+                **{f"stress_{k}": v for k, v in results.states[-1].stress.items()},
+                **{f"principal_{k}": v for k, v in results.states[-1].principal_strain.items()},
+            )
+    if cudss is not None:
+        out["analyses"] = cudss.STATS["analyses"] + cudss_reuse.STATS["analyses"]
+        out["seconds_analysis"] = round(cudss.STATS["seconds_analysis"] + cudss_reuse.STATS["seconds_analysis"], 2)
+        out["krylov_iterations"] = cudss_reuse.STATS["krylov_iterations"]
+        out["reuse_factorizations"] = cudss_reuse.STATS["factorizations"]
+        out["reused_solves"] = cudss_reuse.STATS["reused"]
+        if args.nonlinear == "reuse":
+            # The solve of "cudss-reuse" is one call; its own counters time it.
+            out["seconds_reuse_factorization"] = round(cudss_reuse.STATS["seconds_factorization"], 2)
+            out["seconds_reuse_krylov"] = round(cudss_reuse.STATS["seconds_krylov"], 2)
+            out["seconds_reuse_load"] = round(cudss_reuse.STATS["seconds_load"], 2)
+    if args.timing:
+        for key in ("seconds_assembly", "seconds_residual", "seconds_update", "seconds_linear"):
+            out[key] = round(newton.STATS[key], 2)
+        out["seconds_factor"] = round(warp_linear.STATS["seconds_factor"], 2)
+        out["seconds_back_solve"] = round(warp_linear.STATS["seconds_back_solve"], 2)
+    print(json.dumps(out), flush=True)
+
+
+if __name__ == "__main__":
+    main()

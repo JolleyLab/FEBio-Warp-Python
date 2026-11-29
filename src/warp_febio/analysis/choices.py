@@ -110,8 +110,8 @@ CHOICES = (
             ),
         },
         why=(
-            "what the code did before it had FEBio's strategy; which of the three is the default is an open "
-            "decision, to be taken from measurements (docs/design/linear_solve.md, decision L6)"
+            "what the code did before it had FEBio's strategy; which value is the default is an open decision, "
+            "to be taken from the measurements (docs/design/linear_solve.md, section 6 and decision L6)"
         ),
     ),
     Choice(
@@ -129,7 +129,8 @@ CHOICES = (
         why=(
             "one tangent for the iteration and for the adjoint, and fewer iterations where it was measured: the "
             "shell patch takes 1,397 iterations with the exact tangent and 1,702 with tangent_scale 2 "
-            "(docs/design/materials.md, T14 as built)"
+            "(docs/design/materials.md, T14 as built), and with tangent_scale 10 the valve closure takes about "
+            "ten iterations a step and nearly twice the time (docs/design/linear_solve.md, section 6)"
         ),
     ),
     Choice(
