@@ -30,6 +30,8 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 
 One practical question, stated here since it belongs to no note: FEBio's test suite repository (`febiosoftware/TestSuite`) shows no license. This project's tests read its inputs and stored values from a checkout at commit `986005f`, and CI fetches it at that commit for each run; no file of the suite is copied into this repository. Is that use acceptable? Status: open.
 
+One note on FEBio Studio, from loading plot files with its `fbs` module (FEBio Studio `6838094`): its plot reader appears to flush the file after closing it, which ended the Python process on some files, FEBio's own included. The source lines, what valgrind showed and the smallest change we can see are in [model.md, section 6](model.md#6-input-needed). We also ask whether building `fbs` outside the program, as `tools/build_fbs.sh` does, is a use you support. Status: open.
+
 ## 2. For the cuDSS and nvmath-python teams
 
 The requests are numbered as in [cudss_needs.md, section 3](cudss_needs.md#3-what-would-help-in-the-order-it-would-help-us), a note written to be read on its own, with the workload, the measurements and the commands to repeat them.
