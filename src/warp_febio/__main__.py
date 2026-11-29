@@ -7,6 +7,10 @@
 data: a log file beside the plot file (the same name with .log) and the data
 files the records name, in that folder.
 
+With `--axial-force`, `run` also writes the axial force of each truss part
+(the chord tension), which FEBio has no output for, to a data file of its own
+beside the plot file (output/truss_force.py).
+
 `inspect` prints the coverage report: every feature of the file and whether
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
@@ -43,6 +47,12 @@ def main(argv=None):
                 ),
             )
             p.add_argument("--vtkhdf", help="also write results as VTKHDF")
+            p.add_argument(
+                "--axial-force",
+                action="store_true",
+                help="also write the axial force of each truss part (the chord tension) to a data file "
+                "beside the plot file; not a FEBio output",
+            )
             p.add_argument("--device", default=None)
             # One option per area where this code has a form of its own
             # beside FEBio's (analysis/choices.py). That module does not
@@ -114,6 +124,11 @@ def main(argv=None):
     print(f"wrote {out}")
     if write_log:
         for written in write_logfile(model, results, log_path, overwrite=True):
+            print(f"wrote {written}")
+    if args.axial_force:
+        from .output.truss_force import write_axial_force
+
+        for written in write_axial_force(model, results, Path(out).with_suffix("")):
             print(f"wrote {written}")
     if args.vtkhdf:
         write_vtkhdf(model, results, args.vtkhdf)

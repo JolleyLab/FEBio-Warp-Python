@@ -319,7 +319,7 @@ The suite inputs are not copied into this repository; the suite has no license f
 - Other discrete materials (`experimental spring`, `discrete composite`, `Hill`, `torsion spring`), and `smooth` and other curve interpolations.
 - Springs and trusses attached to rigid bodies. Both FEBio domains also carry rigid rotation.
 - Chord rupture and other failure criteria.
-- The plot file and log outputs of springs and of the truss stretch. The spring variables and `truss stretch` are written in the plot file through the [output registry](output.md), and `discrete element force`, `elongation` and `stretch` in the log; only `axial_force` is kept in the results without a writer.
+- Log names for the truss stretch and the axial force: FEBio has none. The spring variables and `truss stretch` are written in the plot file through the [output registry](output.md), and `discrete element force`, `elongation` and `stretch` in the log. `axial_force`, the chord tension, has no FEBio name and is written outside FEBio's files (section 13, item G1).
 
 ## 12. Depends on
 
