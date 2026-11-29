@@ -78,6 +78,9 @@ class State:
     a: wp.array | None = None  # acceleration
     a_mass: wp.array | None = None  # alpha_m a + (1 - alpha_m) a_n, what the inertial force acts on
     dt: float = 0.0  # the step that led to this state
+    # Index of the analysis step the state was solved in (System.set_step).
+    # The reverse sweep sets the system to it before it linearizes.
+    step: int = 0
 
 
 @dataclass
@@ -99,6 +102,9 @@ class DampingLoad:
     newton: wp.array  # the same with FEBio's sign per domain, for the Newton tangent "febio"
     load_controller: Any = None  # the load curve of C, or None
     factor: float = field(default=1.0)  # the curve value at the last update
+    # Indices of the analysis steps in which the load acts; None for every
+    # step (a load at the top level of the input).
+    steps: tuple | None = None
 
 
 class BlockTangent:
@@ -150,6 +156,12 @@ class Term:
     #: Number of 3x3 blocks the term contributes to the tangent. Fixed for
     #: the life of the system, with fixed (row, column) pairs.
     block_count: int = 0
+    #: Indices of the analysis steps in which the term acts, or None for
+    #: every step. Set by `build_system` from the activity table of the model
+    #: (model/activity.py), not by the term: a term does not know about
+    #: steps. FEBio counterpart: FEStepComponent::IsActive, which the solver
+    #: asks before it takes a load, an interface or a constraint.
+    steps: tuple | None = None
 
     def bind_blocks(self, rows: wp.array, cols: wp.array, vals: wp.array) -> None:
         """Receive the term's slice of the system's block buffer. `linearize`
@@ -317,7 +329,13 @@ class System:
     def __init__(self, model, fields: FieldTable, terms: list, device):
         self.model = model
         self.fields = fields
+        # Every term of every analysis step, in the order of the block
+        # buffer, and those that act in the current step (`set_step`). The
+        # passes of an iteration go over `terms`; with one step the two are
+        # the same list.
+        self.all_terms = terms
         self.terms = terms
+        self.step = 0
         self.device = device
         self.n = n = fields.count
         self.free = wp.array(fields.free, dtype=vec3d, device=device)
@@ -349,7 +367,11 @@ class System:
         #: The adjoint always uses the derivative (exact=True).
         self.damping_tangent = DAMPING_TANGENT
         self.mass = None  # (total,) consistent mass per block
-        self.damping_loads = []  # one DampingLoad per `mass damping` load
+        self.all_damping_loads = []  # one DampingLoad per `mass damping` load
+        self.damping_loads = []  # those acting in the current step
+        # Per analysis step: its TimeIntegration, or None for a static step.
+        # None for a model whose steps are all static.
+        self.step_time_integration = None
 
     @property
     def has_damping(self) -> bool:
@@ -374,7 +396,7 @@ class System:
         sign = np.zeros(self.block_count)
         slices = {}
         offset = 0
-        for term in self.terms:
+        for term in self.all_terms:
             end = offset + term.block_count
             m = term.mass_coefficients()
             if m is not None:
@@ -384,16 +406,17 @@ class System:
             offset = end
         self.time_integration = time_integration
         self.mass = wp.array(mass, dtype=wp.float64, device=self.device)
-        self.damping_loads = []
-        for name, C, load_controller, term_names in damping or []:
+        self.all_damping_loads = []
+        for name, C, load_controller, term_names, *rest in damping or []:
             coefficient = np.zeros(self.block_count)
             for term_name in term_names:
                 if term_name in slices:
                     coefficient[slices[term_name]] = mass[slices[term_name]]
             if not coefficient.any():
                 continue  # no part with mass under this load
-            self.damping_loads.append(
+            self.all_damping_loads.append(
                 DampingLoad(
+                    steps=rest[0] if rest else None,
                     name=name,
                     C=wp.array([float(C)], dtype=wp.float64, device=self.device, requires_grad=True),
                     coefficient=wp.array(coefficient, dtype=wp.float64, device=self.device),
@@ -402,6 +425,39 @@ class System:
                     load_controller=load_controller,
                 )
             )
+        self.damping_loads = [d for d in self.all_damping_loads if d.steps is None or self.step in d.steps]
+
+    def set_step(self, step: int, first_time_step: bool = False) -> None:
+        """Make `step` the current analysis step.
+
+        FEBio counterpart: FEAnalysis::Activate, and the parts of
+        FESolidSolver2::Init that depend on the step. FEBio numbers its
+        equations again for the step; here the unknowns stay as they are and
+        four things change:
+
+            the mask          `free`, from the field table of the step
+            the terms         those whose `steps` include the step
+            the damping loads likewise
+            time integration  that of the step, or None for a static step,
+                              so that mass enters only a dynamic step
+
+        The matrix pattern is that of all terms, whatever the step: the
+        blocks of a term that does not act hold zeros (`tangent`).
+
+        Args:
+            step: Index of the analysis step.
+            first_time_step: True while the first time step of the step is
+                being solved, in which components a fixed condition of the
+                step has just taken are brought to zero (FieldTable.set_step).
+        """
+        self.step = step
+        self.fields.set_step(step, first_time_step)
+        self.free.assign(self.fields.free)
+        acts = lambda x: x.steps is None or step in x.steps
+        self.terms = [t for t in self.all_terms if acts(t)]
+        self.damping_loads = [d for d in self.all_damping_loads if acts(d)]
+        if self.step_time_integration is not None:
+            self.time_integration = self.step_time_integration[step]
 
     def state(self, requires_grad: bool = False) -> State:
         """A zero state. The call mirrors Newton's `Model.state(requires_grad=...)`."""
@@ -458,6 +514,23 @@ class System:
         for term in self.terms:
             if term.linearize(state, None, exact) is None and term.block_count:
                 term.vals.zero_()
+        if len(self.terms) != len(self.all_terms):
+            # Terms that do not act in the current step: their blocks stay in
+            # the pattern and hold zeros. The first time, each writes its
+            # (row, column) pairs, so that the pattern map of the system is
+            # that of all terms from the first assembly on. `update` and
+            # `linearize` are called on such a term for that purpose only:
+            # its values are set to zero right after, and its residual is
+            # never called, so nothing of it reaches the tangent, the
+            # residual or the reaction forces.
+            acting = {id(t) for t in self.terms}
+            for term in self.all_terms:
+                if id(term) in acting or not term.block_count:
+                    continue
+                if not self._blocks_placed:
+                    term.update(state)
+                    term.linearize(state, None, exact)
+                term.vals.zero_()
         self._blocks_placed = True
         if self.time_integration is not None and state.dt > 0.0:
             # FESolidSolver2::StiffnessMatrix: the mass scaled by
@@ -488,6 +561,33 @@ class System:
                         load.C,
                         load.factor * damping_scale,
                     ],
+                    outputs=[self.vals],
+                    device=self.device,
+                )
+        elif (
+            not exact
+            and self.damping_tangent == "febio"
+            and self.mass is not None
+            and self.damping_loads
+            and state.dt > 0.0
+        ):
+            # A static step of a model that also has a dynamic one. The mass
+            # damping force is zero here (FEBio's velocity stays zero in a
+            # static step), but FEBio's solver asks every active body load
+            # for its stiffness whatever the analysis type
+            # (FESolidSolver2::StiffnessMatrix), and FEMassDamping::stiffness
+            # gives C / dt per unit mass. So FEBio's Newton tangent of a
+            # static step has it, with FEBio's sign per domain, and its
+            # iteration counts follow: on sh_two_step_pressure 48 iterations
+            # in the static step with it and 33 without, in FEBio as here.
+            # The converged state is the same. Only for "febio": the other
+            # two choices are derivatives or near it, and the derivative of
+            # a zero force is zero.
+            for load in self.damping_loads:
+                wp.launch(
+                    _add_damping_blocks,
+                    dim=self.block_count,
+                    inputs=[load.newton, load.C, load.factor / state.dt],
                     outputs=[self.vals],
                     device=self.device,
                 )
@@ -581,7 +681,7 @@ class System:
         springs of a model: "discrete set name.material"); see
         `qualified_parameters` on the term."""
         out = {}
-        for term in self.terms:
+        for term in self.all_terms:
             qualified = getattr(term, "qualified_parameters", False)
             for key, array in term.parameters().items():
                 name = key if qualified else f"{term.name}.{key}"
@@ -591,7 +691,7 @@ class System:
                     )
                 out[name] = array
         # The C of each mass damping load, which the system applies itself.
-        for load in self.damping_loads:
+        for load in self.all_damping_loads:
             name = f"{load.name}.C"
             if name in out:
                 raise ValueError(f"two parameter arrays are named {name!r}; give the mass damping loads names")

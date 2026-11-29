@@ -321,13 +321,13 @@ Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12b
 | Nodal forces (the port for Newton) | A `Term` whose parameter is the force array | `loads/` |
 | Chordae (`Discrete`, nonlinear spring) | A `Term` on the uniaxial law of the material layer | `elements/` |
 | Contact potential | The contact draft's interface as a `Term`, with its blocks in their own matrix | `contact/` |
-| Several steps, per-step activation | A loop in `run` that switches terms and conditions | `analysis/steps.py` |
+| Several steps, per-step activation (built November 28; [steps.md](steps.md)) | A loop in `run`; `System.set_step` switches the mask, the acting terms and the time integration | `analysis/steps.py`, `assembly/system.py` |
 | Dynamic analysis | Inertia from the domains through the same terms; generalized-alpha in the step | `analysis/`, `solvers/nonlinear/` |
 | Beams, rigid bodies | New variables in the field table with their own update rule | `discretization/fields.py` |
 
 ## 11. Limits
 
-- One analysis step. As the template was first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
+- One analysis step as the template was first written (several since November 28; [steps.md](steps.md)). As first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
 - One small change outside the new files: `inspect` in `compiled.py` takes two optional functions through which a run path says which loads and element types it can build. The fixture's behavior is unchanged.
 - No material history, so `commit` and `rollback` do nothing for materials.
 - Checked on CPU and on a GPU. No timing beyond the small reference cases was taken.

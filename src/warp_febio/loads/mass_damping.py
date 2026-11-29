@@ -27,6 +27,7 @@ as in FEBio (loads/body_load.py has the source and the check).
 from __future__ import annotations
 
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from ..model.activity import records_and_steps
 from .body_load import element_set_note, parts_of
 
 TYPE = "mass damping"
@@ -50,28 +51,35 @@ def inspect_load(record, model):
     return IMPLEMENTED, note + ("; " + partial if partial else "")
 
 
+def _records_and_steps(model) -> list:
+    """The mass damping loads with the analysis steps in which each acts,
+    from the one listing of activity by step (model/activity.py):
+    (record, None) for a load of the model, which acts in every step, and
+    (record, (index,)) for a load declared in a step."""
+    return [(r, steps) for r, steps in records_and_steps(model, "load") if r.type == TYPE]
+
+
 def _records(model) -> list:
-    """The mass damping loads of the model and, with one step, those of the
-    step (analysis/steps.py, build_system)."""
-    loads = model.loads + (model.steps[0].loads if len(model.steps) == 1 else [])
-    return [r for r in loads if r.type == TYPE]
+    """The mass damping loads of the model and of its steps."""
+    return [r for r, _ in _records_and_steps(model)]
 
 
 def damping_loads(model) -> list:
     """The mass damping loads as `System.set_dynamics` takes them: one
-    (name, C, load curve of C or None, part names) per load. A load without
+    (name, C, load curve of C or None, part names, steps) per load, where
+    `steps` is None for a load that acts in every analysis step. A load without
     an element set acts on every part, and one with an element set on every
     part the set touches, as in FEBio (loads/body_load.py). Loads without a
     name are numbered, so that each has a parameter name of its own."""
     out = []
-    records = _records(model)
-    for i, record in enumerate(records):
+    records = _records_and_steps(model)
+    for i, (record, steps) in enumerate(records):
         name = record.name or (TYPE if len(records) == 1 else f"{TYPE} {i + 1}")
         c = record.child("C")
         lc = c.attrs.get("lc") if c is not None else None
         # FEMassDamping: m_C = 0 unless the input gives it.
         controller = model.load_controller(int(lc)) if lc else None
-        out.append((name, float(record.get("C", 0.0)), controller, parts_of(record, model)))
+        out.append((name, float(record.get("C", 0.0)), controller, parts_of(record, model), steps))
     return out
 
 

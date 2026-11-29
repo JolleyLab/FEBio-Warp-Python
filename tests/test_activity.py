@@ -28,6 +28,7 @@ import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.analysis.steps import build_system, inspect_model
+from warp_febio.compiled import inspect
 from warp_febio.coverage import NOT_SUPPORTED, CoverageError
 from warp_febio.io import read_feb
 from warp_febio.model import Record
@@ -138,6 +139,10 @@ class WhichRecordsAct(unittest.TestCase):
         self.assertEqual(
             [(r.name, steps) for r, steps in records_and_steps(model, "contact")], [("touch", None), ("late", (2,))]
         )
+        # Mass damping reads the same listing (loads/mass_damping.py).
+        from warp_febio.loads.mass_damping import damping_loads
+
+        self.assertEqual([(d[0], d[4]) for d in damping_loads(model)], [("damp", None), ("damp2", (1,))])
 
     def test_one_step_is_the_special_case(self):
         model = read_feb(SMALL_MESHES / "hex_block.feb")
@@ -248,25 +253,34 @@ class CoverageReportPerStep(unittest.TestCase):
         # A condition of a step is listed with its step.
         self.assertIn("step 1: pull", [e.where for e in report.entries if e.category == "boundary condition"])
 
-    def test_several_steps_are_still_refused_and_only_for_that(self):
+    def test_several_steps_are_accepted_by_the_run_path_and_not_by_the_fixture(self):
         model = self.two_steps()
         report = inspect_model(model)
-        self.assertFalse(report.runnable)
-        self.assertEqual([(e.category, e.febio_name) for e in report.missing()], [("analysis", "2 steps")])
+        self.assertTrue(report.runnable)
+        entry = next(e for e in report.entries if e.febio_name == "2 steps")
+        self.assertEqual(entry.status, "implemented")
+        self.assertEqual(len(build_system(model, device=DEVICE).fields.steps), 2)
+        # The fixture of analysis/static.py runs one step, and says so.
+        fixture = inspect(model)
+        self.assertEqual([(e.category, e.febio_name) for e in fixture.missing()][0], ("analysis", "2 steps"))
+
+    def test_what_a_step_may_not_declare_yet_is_refused(self):
+        model = self.two_steps()
+        model.steps[1].other = [Record("Initial")]
+        report = inspect_model(model)
+        self.assertEqual([(e.category, e.where) for e in report.missing()], [("Initial", "step 2")])
         with self.assertRaises(CoverageError):
             build_system(model, device=DEVICE)
 
     def test_a_load_of_a_step_is_reported_for_what_it_is(self):
-        # With several steps a supported load of a step is no longer listed
-        # as missing: the row about the steps is what keeps the model from
-        # running. An unknown load still is.
+        # A supported load of a step is reported as implemented, with its
+        # step. An unknown one is what keeps the model from running.
         model = self.two_steps()
         load = Record("nodal_load", {"name": "push", "node_set": "Top", "type": "nodal_force"})
         load.set("value", np.array([0.0, 0.0, 1.0]))
         model.steps[1].loads = [load, Record("surface_load", {"name": "odd", "type": "no such load"})]
         missing = [(e.category, e.febio_name, e.where) for e in inspect_model(model).missing()]
-        self.assertIn(("load", "no such load", "step 2: odd"), missing)
-        self.assertNotIn("nodal_force", [m[1] for m in missing])
+        self.assertEqual(missing, [("load", "no such load", "step 2: odd")])
 
     def test_a_static_step_after_a_dynamic_one_is_refused(self):
         model = block(3)
@@ -303,19 +317,49 @@ class CoverageReportPerStep(unittest.TestCase):
                 self.assertNotIn(
                     "step 2", [r[3] for r in coverage_rows(model, table) if r[1] == "overlapping conditions"]
                 )
-                names = [e.febio_name for e in inspect_model(model).missing()]
-                self.assertIn("prescribed condition under a released one", names)
-        # The other way round is FEBio's sequence, which is followed: fixed
-        # at the top level, prescribed in step 1, open after it.
+                report = inspect_model(model)
+                self.assertFalse(report.runnable)
+                with self.assertRaises(CoverageError):
+                    build_system(model, device=DEVICE)
+        # The other way round is FEBio's supported sequence (bk_two_step_fix):
+        # fixed at the top level, prescribed in step 1, open after it.
         model = block(2)
         model.boundary = [fixed("hold", "Bottom"), fixed("also", "Top", "z")]
         model.steps[0].boundary = [prescribed("pull", "Top", "z")]
         rows = coverage_rows(model, build_activity(model))
         self.assertEqual([(r[1], r[2], r[3]) for r in rows], [("overlapping conditions", True, "step 2")])
+        self.assertTrue(inspect_model(model).runnable)
         # And a prescribed condition of the top level alone stays prescribed.
         model = block(2)
         model.boundary = [fixed("hold", "Bottom"), prescribed("pull", "Top", "z")]
         self.assertEqual(coverage_rows(model, build_activity(model)), [])
+
+    def test_sliding_elastic_declared_in_a_later_step_is_refused(self):
+        """FESlidingElasticInterface::Activate projects its surfaces when the
+        interface is activated; that is built for a start at time zero only.
+        In step 1, or at the top level, the interface is accepted."""
+        source = read_feb(ROOT / "references" / "small_problems" / "inputs" / "se_patch_to_target.feb")
+        self.assertTrue(inspect_model(source).runnable)
+        interface = next(r for r in source.contact if r.type == "sliding-elastic")
+
+        def with_interface_in(index):
+            model = copy.deepcopy(source)
+            model.contact = [r for r in model.contact if r.type != "sliding-elastic"]
+            second = copy.deepcopy(model.steps[0])
+            second.id = model.steps[0].id + 1
+            model.steps.append(second)
+            model.steps[index].contact = [copy.deepcopy(interface)]
+            return model
+
+        report = inspect_model(with_interface_in(1))
+        self.assertEqual(
+            [(e.category, e.febio_name, e.where) for e in report.missing()],
+            [("contact", "sliding-elastic", f"step 2: {interface.name}")],
+        )
+        self.assertIn("declared in a step after the first", report.missing()[0].note)
+        with self.assertRaises(CoverageError):
+            build_system(with_interface_in(1), device=DEVICE)
+        self.assertTrue(inspect_model(with_interface_in(0)).runnable)
 
     def test_one_step_reports_as_before(self):
         model = read_feb(SMALL_MESHES / "hex_block.feb")
@@ -336,11 +380,11 @@ class SuiteTwoStepProblems(unittest.TestCase):
     def report(self, name):
         return inspect_model(read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb"))
 
-    def test_ms02_ms03_ms05_miss_only_the_steps(self):
-        for name in ("ms02", "ms03", "ms05"):
+    def test_the_four_are_runnable(self):
+        for name in ("ms01", "ms02", "ms03", "ms05"):
             with self.subTest(name):
                 report = self.report(name)
-                self.assertEqual([(e.category, e.febio_name) for e in report.missing()], [("analysis", "2 steps")])
+                self.assertEqual(report.missing(), [])
                 self.assertEqual([s.analysis for s in report.activity.spans], ["STATIC", "DYNAMIC"])
 
     def test_ms03_releases_its_prescribed_face(self):

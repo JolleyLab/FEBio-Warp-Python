@@ -800,7 +800,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         kinematics = lambda: update_kinematics(system, state, state0)
     else:
         u = wp.clone(state0.u)
-        state = State(time, u)
+        # dt: FEBio's stiffness of a body force divides by the time increment
+        # in a static step too (System.tangent).
+        state = State(time, u, dt=time - state0.time)
         kinematics = lambda: None
 
     # Prescribed components: target values at this time, and their increment.
