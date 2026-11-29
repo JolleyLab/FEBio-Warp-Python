@@ -866,6 +866,69 @@ def element_set_loads():
     )
 
 
+# Curves of lc_extend_modes: (interpolate, extend, points). Each is sampled
+# by FEBio before, within and after the times of its points.
+_LC_SMOOTH_POINTS = [(0.2, 0.1), (0.3, 0.6), (0.45, 0.5), (0.6, 1.1)]
+EXTEND_CURVES = [
+    *[
+        (interpolate, extend, _LC_SMOOTH_POINTS)
+        for extend in ("EXTRAPOLATE", "REPEAT", "REPEAT OFFSET")
+        for interpolate in ("LINEAR", "STEP", "SMOOTH", "SMOOTH STEP")
+    ],
+    ("SMOOTH", "CONSTANT", _LC_SMOOTH_POINTS),
+    # Three points and two points: PointCurve::value has a branch for each.
+    ("SMOOTH", "EXTRAPOLATE", [(0.2, 0.1), (0.4, 0.7), (0.6, 0.4)]),
+    ("SMOOTH", "REPEAT OFFSET", [(0.2, 0.1), (0.6, 0.9)]),
+    # Points out of time order, as one curve of Dilation_Mitral.feb has them
+    # (model repository, project 134). FEBio does not sort them.
+    ("LINEAR", "CONSTANT", [(0, 0), (0.999, 0), (0.1, 1), (1.4, 1.5)]),
+]
+
+
+def load_curve_extend_modes():
+    """Load curves outside the times of their points: FEBio's extend modes.
+
+    A column of three hex8. The x displacement of each of its 16 nodes is
+    prescribed as 0.001 times a load curve of its own, so the log of ux is a
+    table of what FEBio's PointCurve::value returns for 16 curves at the 30
+    times 0.05, 0.1, ... 1.5: before, between and after their points. The
+    curves: EXTRAPOLATE, REPEAT and REPEAT OFFSET, each with LINEAR, STEP,
+    SMOOTH and SMOOTH STEP interpolation, on four points from t = 0.2 to
+    0.6; SMOOTH with CONSTANT; SMOOTH on three points and on two; and one
+    curve whose points are not in time order, which FEBio does not sort.
+    The y and z displacements are free except at the base.
+    """
+    grid = Grid((1, 1, 3), (1, 1, 3))
+    ids = sorted(grid.nodes)
+    assert len(ids) == len(EXTEND_CURVES)
+    sets = [nodeset("base", grid.face_nodes(2, 0))] + [nodeset(f"n{i}", [i]) for i in ids]
+    bcs = [
+        '\t\t<bc name="hold" node_set="base" type="zero displacement">\n'
+        "\t\t\t<x_dof>0</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>"
+    ] + [
+        f'\t\t<bc name="curve{i}" node_set="n{i}" type="prescribed displacement">\n'
+        f'\t\t\t<dof>x</dof>\n\t\t\t<value lc="{i}">0.001</value>\n'
+        "\t\t\t<relative>0</relative>\n\t\t</bc>"
+        for i in ids
+    ]
+    curves = [
+        load_curve(i, points, interpolate).replace("<extend>CONSTANT</extend>", f"<extend>{extend}</extend>")
+        for i, (interpolate, extend, points) in zip(ids, EXTEND_CURVES)
+    ]
+    return deck(
+        inspect.cleandoc(load_curve_extend_modes.__doc__),
+        [
+            control(steps=30, dt=0.05),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section("Mesh", grid.nodes_xml("Object1"), grid.elems_xml("Part1"), *sets),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section("Boundary", *bcs),
+            section("LoadData", *curves),
+            output('<node_data data="ux" delim=","/>'),
+        ],
+    )
+
+
 def modulus_step_block():
     """A material parameter on a load curve: the effective-modulus device law.
 
@@ -1657,6 +1720,7 @@ def main() -> None:
         damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
     cases["bk_element_set_loads"] = (
         element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
+    cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (

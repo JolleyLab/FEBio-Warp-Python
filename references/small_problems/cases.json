@@ -152,6 +152,14 @@
   ]
  },
  {
+  "case": "lc_extend_modes",
+  "tier": 1,
+  "tags": [
+   "load curve",
+   "extend"
+  ]
+ },
+ {
   "case": "bk_modulus_load_curve",
   "tier": 2,
   "tags": [
