@@ -155,6 +155,7 @@ A selection. Every decision has an ID and sits in a table in its note with the o
 
 | ID | Decision | Note |
 | --- | --- | --- |
+| P1 | **Open, and asked first:** how a new term enters the system, by editing `build_system` as now or through a registry keyed by FEBio's type names | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) |
 | C1 | Chords in compression: FEBio's `linear truss` has no tension-only form | [trusses_and_springs.md](trusses_and_springs.md#7-decision-points) |
 | C2 | The route to a nonlinear chord material (follows question 7 of the materials note) | [trusses_and_springs.md](trusses_and_springs.md#7-decision-points) |
 | D3 | Whether to build stress at an interpolated deformation now, to use the suite's `rhoi` 1 problems | [dynamics.md](dynamics.md#7-decision-points) |
@@ -173,6 +174,7 @@ A selection. Every decision has an ID and sits in a table in its note with the o
 
 | ID | Decision | Note |
 | --- | --- | --- |
+| P1 | **Open, and asked first:** how a new term enters the system, by editing `build_system` as now or through a registry keyed by FEBio's type names, and whether a Warp or Newton convention applies | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) |
 | S1 | Adjoint per converged step, or a tape over the whole run | [sensitivity.md](sensitivity.md#6-decision-points) |
 | S3 | How non-differentiable choices (contact pairs, gates, step sizes) are treated | [sensitivity.md](sensitivity.md#6-decision-points) |
 | L2 | Iterative or direct linear solve at application size | [linear_solve.md](linear_solve.md#7-decision-points) |
