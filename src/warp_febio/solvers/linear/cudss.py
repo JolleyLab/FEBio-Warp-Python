@@ -104,8 +104,9 @@ def _csr_pattern(cp, A):
 
 
 class CudssSolver:
-    """Analysis once, then factor and solve per call, for one BSR matrix
-    whose pattern does not change."""
+    """Analysis once for one BSR matrix whose pattern does not change, then
+    `factor(A)` for new values and `back_solve(b)` for each right-hand side
+    (FEBio: LinearSolver::Factor and BackSolve); `solve` is the two in one."""
 
     def __init__(self, A):
         cp, csp, nsa = _modules()
@@ -130,6 +131,8 @@ class CudssSolver:
             )
             self.solver = nsa.DirectSolver(self.matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
             self.solver.plan()
+        #: Counts the factorizations: what tells one set of factors from the next.
+        self.generation = 0
 
     def same_pattern(self, A) -> bool:
         cp = self.cp
@@ -141,14 +144,25 @@ class CudssSolver:
                 and cp.array_equal(cp.asarray(A.columns)[: self.nnz], self.columns)
             )
 
-    def solve(self, A, b: wp.array) -> wp.array:
+    def factor(self, A) -> int:
+        """Factor A, which has the pattern of the analysis. The factors stay
+        until the next call. Returns their generation number."""
         cp = self.cp
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal):
-            # New values into the buffers the solver was planned with.
+            # New values into the buffer the solver was planned with.
             self.matrix.data[...] = cp.asarray(A.values).reshape(-1)[self.gather]
-            self.rhs[...] = cp.asarray(b).reshape(-1)
             self.solver.factorize()
+            cp.cuda.Stream.null.synchronize()
+        self.generation += 1
+        return self.generation
+
+    def back_solve(self, b: wp.array) -> wp.array:
+        """x with A x = b for the A last factored."""
+        cp = self.cp
+        wp.synchronize_device(self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            self.rhs[...] = cp.asarray(b).reshape(-1)
             x = self.solver.solve()
             if not bool(cp.isfinite(x).all()):
                 raise CudssNumericalError("cuDSS returned a non-finite solution")
@@ -156,6 +170,10 @@ class CudssSolver:
             cp.asarray(out).reshape(-1)[...] = x
             cp.cuda.Stream.null.synchronize()
         return out
+
+    def solve(self, A, b: wp.array) -> wp.array:
+        self.factor(A)
+        return self.back_solve(b)
 
     def close(self) -> None:
         self.solver.free()
@@ -168,13 +186,21 @@ class CudssSolver:
 _SOLVERS: dict = {}
 
 
-def solve(A, b: wp.array) -> wp.array:
-    """Solve A x = b with cuDSS, reusing the analysis while the pattern stays."""
+def solver_for(A) -> CudssSolver:
+    """The solver for the device and size of A, with an analysis of A's
+    pattern: the one at hand while the pattern stays, a new one otherwise."""
     key = (A.values.device.alias, A.nrow)
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
         if solver is not None:
             del _SOLVERS[key]  # first, so a failed analysis leaves no closed solver behind
+            # Factors handed out from the old solver are no longer valid.
+            solver.generation = -1
             solver.close()
         solver = _SOLVERS[key] = CudssSolver(A)
-    return solver.solve(A, b)
+    return solver
+
+
+def solve(A, b: wp.array) -> wp.array:
+    """Solve A x = b with cuDSS, reusing the analysis while the pattern stays."""
+    return solver_for(A).solve(A, b)

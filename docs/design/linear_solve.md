@@ -96,7 +96,7 @@ One point on which guidance would help. The adjoint needs the transpose of the e
 
 | Topic | Proposal | Why |
 | --- | --- | --- |
-| Interface | `setup(pattern)`, `refit(values)`, `solve(b)` behind one name per method | Separates what is done once per pattern from what is done per iteration. A direct factorization and `FSAI` both have that split |
+| Interface | `setup(pattern)`, `refit(values)`, `solve(b)` behind one name per method. Built so far: `factor(A, method)` and `back_solve(b)`, with the analysis inside `factor` where the pattern is new (section 6) | Separates what is done once per pattern from what is done per iteration. A direct factorization and `FSAI` both have that split |
 | Symmetry | The method is chosen from the solver's `symmetric_stiffness` setting, which today is read and ignored | FEBio uses the setting to choose matrix storage. Here it would choose between CG and GMRES |
 | Contact | Start with the summed matrix. Measure the preconditioner built from the structural matrix alone against one built from the sum | The first is reusable across pair changes; the second is more accurate |
 | Reference tier | Keep the host direct solve for comparisons with FEBio | Removes the linear solver from the list of reasons a result differs |
@@ -225,6 +225,19 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 - (c) **cuDSS through nvmath-python, the transpose solve.** The solve mode for the transpose on existing factors is in cuDSS 1.0 and not exposed by nvmath-python 1.0.1 (noted on November 27). The reverse sweep now exists and would use it at every step.
 - (d) **Warp, double precision in mesh and BVH queries.** `wp.HashGrid` takes `float64`; `wp.Mesh` and `wp.Bvh` take single precision only, as far as we could tell in 1.19.0 and on the development branch. A contact search on facets (point to triangle, edge to edge) in double precision would have to be written here. Is double precision planned for those queries?
 - (e) **Warp or Newton, a step bound that prevents pass-through.** Newton's cloth solver bounds each vertex's displacement per iteration in place of continuous collision detection. Is that, or a continuous collision query, planned in a form another solver could call, in double precision?
+
+### Factor and back-substitute as two calls
+
+`solve(A, b, method)` is now also available in FEBio's two parts (`LinearSolver::Factor` and `BackSolve`): `factor(A, method)` returns an object with `back_solve(b)`, for any number of right-hand sides (`solvers/linear/warp_linear.py`). It is what a quasi-Newton strategy needs, which solves many right-hand sides with the factors of one tangent. Built November 28; tests in `tests/test_linear_solvers.py` and, for cuDSS, `tests/test_cudss_reuse.py`.
+
+| Method | `factor` | `back_solve` |
+| --- | --- | --- |
+| `"direct"`, `"sparse"` | The sparse LU on the host (SciPy). Without SciPy the dense matrix is kept | Forward and back substitution on the host; without SciPy a dense solve per right-hand side |
+| `"cudss"` | The analysis if the pattern differs from the last one, then the numeric factorization (`CudssSolver.factor`) | cuDSS's solve phase on the device (`CudssSolver.back_solve`) |
+| `"cudss-padded"`, `"cudss-reuse"` | The matrix scattered into the union pattern and factored there (`PaddedCudssSolver.factor`). The Krylov reuse of older factors belongs to `solve` and has no part here, where the caller decides when to factor | The same solve phase |
+| `"cg"`, `"bicgstab"`, `"gmres"` | No factors: a copy of the matrix and its diagonal preconditioner are kept | The Krylov solve, as FEBio's iterative solvers do in `BackSolve` |
+
+A cuDSS solver holds the factors of one matrix at a time, per device and size of system. Factors that a later factorization on the same solver has replaced refuse a `back_solve`, so a caller cannot use them by mistake. `warp_linear.STATS` counts factorizations and back-solves and the seconds in each (on CUDA after a wait for the device).
 
 ## 7. Decision points
 

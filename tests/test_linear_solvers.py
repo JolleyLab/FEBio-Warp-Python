@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The linear solve call on small matrices: the direct methods agree, a
 singular matrix is a failed step, and "direct" changes method with size.
+The same in two parts, `factor` and then `back_solve` for several right-hand
+sides, as a quasi-Newton strategy uses it.
 
 DRAFT (linear solve template, November 2026). Runs against FEBio references
 are in test_run_path.py.
@@ -12,11 +14,11 @@ import unittest
 import numpy as np
 import warp as wp
 import warp.sparse
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.assembly.system import SolveError
 from warp_febio.solvers.linear import warp_linear
-from warp_febio.solvers.linear.warp_linear import dense, solve
+from warp_febio.solvers.linear.warp_linear import dense, factor, solve
 
 
 def block_matrix(n=12, seed=0, symmetric=True, singular=False):
@@ -90,6 +92,76 @@ class Methods(unittest.TestCase):
         finally:
             warp_linear.sparse_host_solve, warp_linear.DENSE_LIMIT = original, limit
         np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-10 * abs(expected).max())
+
+
+class FactorThenBackSolve(unittest.TestCase):
+    """`factor(A, method)` once, then `back_solve(b)` for each right-hand
+    side (FEBio: LinearSolver::Factor and BackSolve). The cuDSS methods are
+    in test_cudss_reuse.py, which needs a GPU."""
+
+    def serves_several(self, cases):
+        """`cases`: (symmetric matrix or not, methods)."""
+        rng = np.random.default_rng(3)
+        for symmetric, methods in cases:
+            A, K = block_matrix(symmetric=symmetric)
+            for method in methods:
+                with self.subTest(method=method, symmetric=symmetric):
+                    before = dict(warp_linear.STATS)
+                    factors = factor(A, method)
+                    for _ in range(3):
+                        b = rng.normal(size=(A.nrow, 3))
+                        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
+                        x = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
+                        self.assertEqual(str(x.device), str(wp.get_device(DEVICE)))
+                        np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-9 * abs(expected).max())
+                        self.assertGreaterEqual(factors.iterations, 1)
+                    self.assertEqual(warp_linear.STATS["factorizations"] - before["factorizations"], 1)
+                    self.assertEqual(warp_linear.STATS["back_solves"] - before["back_solves"], 3)
+
+    def test_one_factorization_serves_several_right_hand_sides(self):
+        """The host factors and one iterative method, on a symmetric matrix."""
+        self.serves_several([(True, ("direct", "sparse", "cg"))])
+
+    @full_tier("every method on a symmetric and a non-symmetric matrix; about 6 s on CPU, most of it kernel loading")
+    def test_one_factorization_serves_several_right_hand_sides_with_every_method(self):
+        self.serves_several([(True, ("bicgstab", "gmres")), (False, ("direct", "sparse", "bicgstab", "gmres"))])
+
+    def test_the_factors_are_of_the_matrix_as_it_was(self):
+        """The system refills its matrix in place at the next tangent; the
+        factors, and the copy an iterative method keeps, must not follow."""
+        A, K = block_matrix()
+        b = np.random.default_rng(4).normal(size=(A.nrow, 3))
+        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
+        for method in ("sparse", "cg"):
+            with self.subTest(method=method):
+                A, _ = block_matrix()
+                factors = factor(A, method)
+                A.values.assign(2.0 * A.values.numpy())
+                x = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
+                np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-9 * abs(expected).max())
+
+    def test_without_scipy_the_dense_solve_stands_in(self):
+        A, K = block_matrix()
+        b = np.random.default_rng(5).normal(size=(A.nrow, 3))
+        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
+        limit, warp_linear.DENSE_LIMIT = warp_linear.DENSE_LIMIT, 1000
+        try:
+            factors = factor(A, "direct")
+        finally:
+            warp_linear.DENSE_LIMIT = limit
+        self.assertIsNone(factors.lu)
+        x = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
+        np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-10 * abs(expected).max())
+
+    def test_a_singular_matrix_is_a_failed_step(self):
+        A, _ = block_matrix(singular=True)
+        with self.assertRaises(SolveError):
+            factor(A, "sparse")
+
+    def test_unknown_method_is_refused(self):
+        A, _ = block_matrix()
+        with self.assertRaises(ValueError):
+            factor(A, "pardiso")
 
 
 if __name__ == "__main__":
