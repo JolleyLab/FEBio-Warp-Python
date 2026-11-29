@@ -5,12 +5,13 @@ TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 FEBio counterpart
     FENewtonSolver::SolveStep and FESolidSolver2::Quasin: the iteration, the
     handling of prescribed degrees of freedom, and the convergence tests.
-    FENewtonStrategy and its classes (BFGSSolver, FEFullNewtonStrategy,
-    FEModifiedNewtonStrategy): what is solved with between reformations of
-    the stiffness, and when it is reformed.
+    FENewtonStrategy and its classes (BFGSSolver, FEBroydenStrategy,
+    FEFullNewtonStrategy, FEModifiedNewtonStrategy): what is solved with
+    between reformations of the stiffness, and when it is reformed.
     https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENewtonSolver.cpp
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
     https://github.com/febiosoftware/FEBio/blob/develop/FECore/BFGSSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEBroydenStrategy.cpp
 
 Same as FEBio
     R = F_external - F_internal. In the first iteration the increment of the
@@ -23,7 +24,7 @@ Same as FEBio
     only when FEBio would (the update count reaches max_ups, an update is
     refused on cmax, the line search step falls below lsmin, the energy norm
     grows); between reformations the factors at hand are used, with BFGS
-    update pairs around them. Iteration and reformation counts are then
+    or Broyden update vectors around them. Iteration and reformation counts are then
     FEBio's, and so are the step sizes of the automatic time stepper, which
     follow the iteration count.
 
@@ -377,7 +378,11 @@ class Strategy:
         (FENewtonStrategy::SolveEquations). Returns (du, linear iterations)."""
         return self.factors.back_solve(rhs), self.factors.iterations
 
-    def update(self, s: float, D: wp.array, R0: wp.array, R1: wp.array) -> bool:
+    #: True if `update` wants the direction du as the solve returned it,
+    #: before the line search scaled it (the step taken is s du).
+    needs_direction = False
+
+    def update(self, s: float, D: wp.array, R0: wp.array, R1: wp.array, du: wp.array | None = None) -> bool:
         """After an iteration that did not converge: take a quasi-Newton
         update from the step taken D = s du, the right-hand side R0 it was
         solved for and the residual R1 after it (FENewtonStrategy::Update).
@@ -426,7 +431,7 @@ class ModifiedNewton(Strategy):
 
     name = "modified Newton"
 
-    def update(self, s, D, R0, R1) -> bool:
+    def update(self, s, D, R0, R1, du=None) -> bool:
         return True
 
 
@@ -492,7 +497,7 @@ class BFGS(Strategy):
             self.coefficients = wp.zeros(2 * self.buffer, dtype=wp.float64, device=device)
             self.dg_dh = wp.zeros(2, dtype=wp.float64, device=device)
 
-    def update(self, s, D, R0, R1) -> bool:
+    def update(self, s, D, R0, R1, du=None) -> bool:
         if self.max_ups == 0:
             return False  # full Newton
         if self.nups >= self.max_ups - 1:
@@ -555,12 +560,188 @@ class BFGS(Strategy):
         return x, iterations
 
 
+@wp.kernel
+def _broyden_apply(
+    D: wp.array(dtype=vec3d),
+    R: wp.array(dtype=vec3d),
+    rho: wp.array(dtype=wp.float64),
+    pair: int,
+    w: wp.array(dtype=wp.float64),
+    slot: int,
+    q: wp.array(dtype=vec3d),
+):
+    """q += rho[pair] w[slot] (D - R): one stored update applied to q, with
+    w[slot] = D . q computed before (FEBroydenStrategy)."""
+    i = wp.tid()
+    g = rho[pair] * w[slot]
+    q[i] = q[i] + g * (D[i] - R[i])
+
+
+@wp.kernel
+def _broyden_solution(
+    q: wp.array(dtype=vec3d),
+    D: wp.array(dtype=vec3d),
+    R: wp.array(dtype=vec3d),
+    rho: wp.array(dtype=wp.float64),
+    pair: int,
+    w: wp.array(dtype=wp.float64),
+    slot: int,
+    x: wp.array(dtype=vec3d),
+):
+    """x = q + rho[pair] w[slot] (D - R): the newest update, which leaves q
+    as it is (FEBroydenStrategy::SolveEquations)."""
+    i = wp.tid()
+    g = w[slot] * rho[pair]
+    x[i] = q[i] + g * (D[i] - R[i])
+
+
+@wp.kernel
+def _broyden_store(
+    q: wp.array(dtype=vec3d),
+    du: wp.array(dtype=vec3d),
+    s: wp.float64,
+    R: wp.array(dtype=vec3d),
+    D: wp.array(dtype=vec3d),
+):
+    """R = q - du and D = -s du (FEBroydenStrategy::Update)."""
+    i = wp.tid()
+    R[i] = q[i] - du[i]
+    D[i] = -s * du[i]
+
+
+@wp.kernel
+def _reciprocal(a: wp.array(dtype=wp.float64), slot: int, out: wp.array(dtype=wp.float64), pair: int):
+    out[pair] = wp.float64(1.0) / a[slot]
+
+
+class Broyden(Strategy):
+    """FEBio's Broyden strategy (FEBroydenStrategy.cpp), for a stiffness
+    that is not symmetric.
+
+    The inverse of the stiffness is updated so that it maps the change of
+    the residual of the last step to that step (Broyden's update of the
+    inverse). With H the inverse before the update, d = s du the step taken
+    and G = R0 - R1,
+
+        H_new = H + (d - H G) d^T H / (d^T H G)
+
+    FEBio stores it as two vectors and a number per update,
+
+        R = q - du,    D = -s du,    rho = 1 / (D . R),    q = H R1
+
+    since then H_new b = (I + rho (D - R) D^T) H b. A solve for the next
+    right-hand side, which is R1, starts from the q the update left and
+    applies the newest update only. So an update costs one back
+    substitution and the solve after it none; FEBio's form does not solve
+    for any other right-hand side between updates, and neither does this.
+
+    An update is refused, so that the stiffness is reformed, when max_ups
+    is 0 or the update count has reached max_ups - 1. Unlike BFGS there is
+    no test on cmax (the parameter is read and not used by FEBio's class).
+    The update vectors are two device arrays of shape (max_buffer_size, n),
+    cycled as in FEBio, and the inner products stay on the device.
+
+    Args:
+        settings: max_ups, max_buffer_size and cycle_buffer.
+        linear_solver: The method of solvers/linear/warp_linear.py.
+    """
+
+    name = "Broyden"
+    needs_direction = True
+
+    def __init__(self, settings: NewtonSettings, linear_solver: str = "direct"):
+        super().__init__(linear_solver)
+        self.max_ups = settings.max_ups
+        self.buffer = settings.max_buffer_size if settings.max_buffer_size > 0 else settings.max_ups
+        self.cycle = settings.cycle_buffer
+        self.R = self.D = self.q = None
+        # FEBio's m_bnewStep: set at the start of a step (PreSolveUpdate),
+        # cleared by the first solve. A solve that finds it set with updates
+        # in store builds q anew from its right-hand side.
+        self.new_step = True
+
+    def begin_step(self, settings: NewtonSettings) -> bool:
+        self.new_step = True
+        return super().begin_step(settings)
+
+    def _allocate(self, like: wp.array) -> None:
+        n, device = like.shape[0], like.device
+        if self.R is None or self.R.shape[1] != n or self.R.device != device:
+            self.R = wp.zeros((self.buffer, n), dtype=vec3d, device=device)
+            self.D = wp.zeros((self.buffer, n), dtype=vec3d, device=device)
+            self.rho = wp.zeros(self.buffer, dtype=wp.float64, device=device)
+            self.w = wp.zeros(self.buffer + 1, dtype=wp.float64, device=device)
+
+    def _apply(self, pairs, q) -> None:
+        """q <- (I + rho (D - R) D^T) q for each of `pairs`, in order."""
+        n, device = q.shape[0], q.device
+        for j, k in enumerate(pairs):
+            wp.utils.array_inner(self.D[k], q, out=self.w[j : j + 1])
+            wp.launch(
+                _broyden_apply, dim=n, inputs=[self.D[k], self.R[k], self.rho, k, self.w, j], outputs=[q], device=device
+            )
+
+    def update(self, s, D, R0, R1, du=None) -> bool:
+        if self.max_ups == 0:
+            return False  # full Newton
+        if self.nups >= self.max_ups - 1:
+            return False
+        self._allocate(R1)
+        n, device, m = R1.shape[0], R1.device, self.buffer
+        # q = K^-1 R1 with the factors at hand: one back substitution.
+        self.q, _ = Strategy.solve(self, R1)
+        with _Timer("seconds_update", device):
+            if self.nups < m or self.cycle:
+                # The updates in store, oldest first; once the buffer is
+                # full, without the oldest, whose place the new one takes.
+                count = m - 1 if self.nups >= m else self.nups
+                first = (self.nups + 1) % m if self.nups >= m else 0
+                slot = self.nups % m if self.nups >= m else self.nups
+                self._apply([(first + j) % m for j in range(count)], self.q)
+                wp.launch(
+                    _broyden_store, dim=n, inputs=[self.q, du, s], outputs=[self.R[slot], self.D[slot]], device=device
+                )
+                wp.utils.array_inner(self.D[slot], self.R[slot], out=self.w[m : m + 1])
+                wp.launch(_reciprocal, dim=1, inputs=[self.w, m], outputs=[self.rho, slot], device=device)
+            self.nups += 1
+        STATS["updates"] += 1
+        return True
+
+    def solve(self, rhs):
+        if self.nups == 0:
+            self.new_step = False
+            return super().solve(rhs)
+        n, device, m = rhs.shape[0], rhs.device, self.buffer
+        count = min(self.nups, m)
+        first, newest = 0, count - 1
+        if self.nups > m and self.cycle:
+            first, newest = self.nups % m, (self.nups - 1) % m
+        if self.new_step:
+            self.q, _ = super().solve(rhs)
+            with _Timer("seconds_update", device):
+                self._apply([(first + j) % m for j in range(count - 1)], self.q)
+            self.new_step = False
+        with _Timer("seconds_update", device):
+            x = wp.empty(n, dtype=vec3d, device=device)
+            wp.utils.array_inner(self.D[newest], self.q, out=self.w[m : m + 1])
+            wp.launch(
+                _broyden_solution,
+                dim=n,
+                inputs=[self.q, self.D[newest], self.R[newest], self.rho, newest, self.w, m],
+                outputs=[x],
+                device=device,
+            )
+        return x, 1
+
+
 def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "direct") -> Strategy:
     """The strategy the input asks for in `qn_method`, as FEBio runs it
     (the run's choice nonlinear="input")."""
     method = settings.qn_method
     if method == "BFGS":
         return BFGS(settings, linear_solver)
+    if method == "Broyden":
+        return Broyden(settings, linear_solver)
     if method == "full Newton":
         # FEFullNewtonStrategy: every update refused. BFGS with max_ups 0.
         full = BFGS(settings, linear_solver)
@@ -712,7 +893,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             step = 1.0
             evaluate(step)
         R1 = trial["R1"]
+        direction = du
         if step != 1.0:
+            if strategy.needs_direction:
+                direction = wp.clone(du)  # the direction as solved for
             wp.launch(_scale, dim=n, inputs=[du, step], device=device)  # du is now the step taken
         _apply_increment(system, Ui, du)
         # FESolidSolver2::Quasin: the solution norm of the scaled increment,
@@ -763,7 +947,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 normEm = normEi = normE1
                 normRi = normR1
                 force = True
-        if force or not strategy.update(step, du, rhs, R1):
+        if force or not strategy.update(step, du, rhs, R1, direction):
             reform()
         R = R1
         it += 1

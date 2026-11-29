@@ -6,6 +6,9 @@ systems, apart from any model.
     solve     the two loops around a back substitution give the solve with
               the explicitly updated inverse, and the update satisfies the
               secant equation
+    broyden   the same for FEBio's Broyden strategy on a matrix that is not
+              symmetric: Broyden's update of the inverse, and FEBio's
+              buffer
     buffer    the update pairs are stored, cycled and counted as in FEBio's
               BFGSSolver (a transcription of its loops is the reference)
     rules     when an update is refused so that the stiffness is reformed:
@@ -13,9 +16,9 @@ systems, apart from any model.
     step      what a strategy carries from one time step to the next: the
               reformation at the start of a step, and after a failed step
     settings  the strategy and its settings as read from an input
-    febio     small inputs of references/small_problems with BFGS and ten
-              updates between reformations, and with modified Newton:
-              FEBio's iterations and reformations step by step
+    febio     small inputs of references/small_problems with BFGS and with
+              Broyden, ten updates between reformations, and with modified
+              Newton: FEBio's iterations and reformations step by step
 
 Runs against the FEBio test suite's stored counts are in test_febio_suite.py.
 """
@@ -38,6 +41,7 @@ from warp_febio.solvers.linear.warp_linear import dense, factor
 from warp_febio.solvers.nonlinear import newton
 from warp_febio.solvers.nonlinear.newton import (
     BFGS,
+    Broyden,
     FullNewton,
     ModifiedNewton,
     NewtonSettings,
@@ -133,6 +137,59 @@ class FebioBfgs:
         return x
 
 
+class FebioBroyden:
+    """FEBroydenStrategy::Update and SolveEquations, transcribed loop for
+    loop from FEBio (FECore/FEBroydenStrategy.cpp at e4df3f8), with a dense
+    inverse standing in for the linear solver."""
+
+    def __init__(self, Kinv, max_ups, buffer, cycle):
+        self.Kinv, self.maxups, self.cycle = Kinv, max_ups, cycle
+        self.buf = buffer if buffer > 0 else max_ups
+        n = Kinv.shape[0]
+        self.R, self.D, self.rho = np.zeros((self.buf, n)), np.zeros((self.buf, n)), np.zeros(self.buf)
+        self.q = np.zeros(n)
+        self.nups = 0
+        self.new_step = True
+
+    def update(self, s, ui, R0, R1):
+        if self.maxups == 0:
+            return False
+        if self.nups >= self.maxups - 1:
+            return False
+        self.q = self.Kinv @ R1
+        if self.nups < self.buf or self.cycle:
+            nups = self.buf - 1 if self.nups >= self.buf else self.nups
+            n0 = (self.nups + 1) % self.buf if self.nups >= self.buf else 0
+            n1 = self.nups % self.buf if self.nups >= self.buf else self.nups
+            for j in range(nups):
+                n = (n0 + j) % self.buf
+                g = self.rho[n] * (self.D[n] @ self.q)
+                self.q += g * (self.D[n] - self.R[n])
+            self.R[n1] = self.q - ui
+            self.D[n1] = -s * ui
+            self.rho[n1] = 1.0 / (self.D[n1] @ self.R[n1])
+        self.nups += 1
+        return True
+
+    def solve(self, b):
+        if self.nups == 0:
+            self.new_step = False
+            return self.Kinv @ b
+        nups = min(self.nups, self.buf)
+        n0, n1 = 0, nups - 1
+        if self.nups > self.buf and self.cycle:
+            n0, n1 = self.nups % self.buf, (self.nups - 1) % self.buf
+        if self.new_step:
+            self.q = self.Kinv @ b
+            for j in range(nups - 1):
+                n = (n0 + j) % self.buf
+                g = self.rho[n] * (self.D[n] @ self.q)
+                self.q += g * (self.D[n] - self.R[n])
+            self.new_step = False
+        rho = (self.D[n1] @ self.q) * self.rho[n1]
+        return self.q + rho * (self.D[n1] - self.R[n1])
+
+
 def iterate(strategy, reference, K_true, b, count):
     """Quasi-Newton iterations on the linear problem R(u) = b - K_true u with
     the factors the strategy holds, the same in the reference. Yields, after
@@ -146,7 +203,7 @@ def iterate(strategy, reference, K_true, b, count):
         s = 1.0 if k % 2 == 0 else 0.6  # a line search that sometimes shortens the step
         u = u + s * du
         R1 = b - K_true @ u
-        mine = strategy.update(s, vec(s * du), vec(R0), vec(R1))
+        mine = strategy.update(s, vec(s * du), vec(R0), vec(R1), vec(du))
         theirs = reference.update(s, du, R0, R1)
         yield mine, theirs, s * du, R0 - R1
         R0 = R1
@@ -247,6 +304,83 @@ class Solve(unittest.TestCase):
         # numbers with a copy of themselves, not two computations.
         np.testing.assert_array_equal(strategy.V.numpy(), kept)
         self.assertEqual(strategy._pairs(), [0, 1, 2])
+
+
+class BroydenSolve(unittest.TestCase):
+    def setUp(self):
+        # Not symmetric, as the stiffness of the inputs that ask for Broyden.
+        self.A, K = spd_matrix()
+        skew = np.random.default_rng(5).normal(size=K.shape)
+        self.K = K  # the matrix the factors are of
+        self.K_true = K + 0.1 * (skew - skew.T) + 0.05 * (skew + skew.T)
+        self.b = np.random.default_rng(2).normal(size=3 * N)
+
+    def strategy(self, **values):
+        s = settings(qn_method="Broyden", **values)
+        strategy = strategy_from_settings(s, "direct")
+        self.assertIsInstance(strategy, Broyden)
+        strategy.factors = factor(self.A, "direct")
+        strategy.begin_step(s)
+        strategy.new_step = False  # as after the first solve of a step, which `iterate` makes
+        reference = FebioBroyden(np.linalg.inv(self.K), s.max_ups, s.max_buffer_size, s.cycle_buffer)
+        return strategy, reference
+
+    def test_the_solve_is_broydens_update_of_the_inverse(self):
+        """With H the inverse before an update, d the step taken and G the
+        change of the residual: H_new = H + (d - H G) d^T H / (d^T H G),
+        which maps G to d. The solve after an update is H_new R1."""
+        strategy, reference = self.strategy()
+        H = np.linalg.inv(self.K)
+        u = np.zeros(3 * N)
+        R0 = self.b - self.K_true @ u
+        for k in range(6):
+            du, _ = strategy.solve(vec(R0))
+            du = du.numpy().reshape(-1)
+            np.testing.assert_allclose(du, H @ R0, rtol=1e-9, atol=1e-12 * abs(du).max())
+            np.testing.assert_allclose(du, reference.solve(R0), rtol=1e-9, atol=1e-12 * abs(du).max())
+            s = 1.0 if k % 2 == 0 else 0.6
+            d = s * du
+            u = u + d
+            R1 = self.b - self.K_true @ u
+            G = R0 - R1
+            self.assertTrue(strategy.update(s, vec(d), vec(R0), vec(R1), vec(du)))
+            self.assertTrue(reference.update(s, du, R0, R1))
+            H = H + np.outer(d - H @ G, d @ H) / (d @ H @ G)
+            np.testing.assert_allclose(H @ G, d, rtol=1e-9, atol=1e-12 * abs(d).max())  # the secant equation
+            R0 = R1
+        self.assertEqual(strategy.nups, 6)
+        # The linear problem is solved by then far better than by the old factors alone.
+        self.assertLess(np.linalg.norm(R0), 1e-3 * np.linalg.norm(self.b))
+
+    def test_the_buffer_cycles_as_febio_does(self):
+        strategy, reference = self.strategy(max_ups=9, max_buffer_size=3)
+        for mine, theirs, _, _ in iterate(strategy, reference, self.K_true, self.b, 8):
+            self.assertEqual(mine, theirs)
+            self.assertEqual(strategy.nups, reference.nups)
+            np.testing.assert_allclose(strategy.R.numpy().reshape(3, -1), reference.R, rtol=1e-8, atol=1e-12)
+            np.testing.assert_allclose(strategy.D.numpy().reshape(3, -1), reference.D, rtol=1e-8, atol=1e-12)
+            np.testing.assert_allclose(strategy.rho.numpy(), reference.rho, rtol=1e-8)
+        self.assertEqual(strategy.nups, 8)
+
+    def test_a_new_step_with_updates_in_store_builds_q_from_the_right_hand_side(self):
+        """FEBio's m_bnewStep: the one case in which a solve applies all
+        stored updates to a new back substitution."""
+        strategy, reference = self.strategy()
+        for _ in iterate(strategy, reference, self.K_true, self.b, 4):
+            pass
+        strategy.new_step = reference.new_step = True
+        probe = np.random.default_rng(9).normal(size=3 * N)
+        x, _ = strategy.solve(vec(probe))
+        np.testing.assert_allclose(x.numpy().reshape(-1), reference.solve(probe), rtol=1e-9, atol=1e-12)
+        self.assertFalse(strategy.new_step)
+
+    def test_refusals(self):
+        """max_ups 0, and the count at max_ups - 1. There is no test on cmax."""
+        strategy, reference = self.strategy(max_ups=4, cmax=1e-30)
+        accepted = [(a, b) for a, b, _, _ in iterate(strategy, reference, self.K_true, self.b, 4)]
+        self.assertEqual(accepted, [(True, True)] * 3 + [(False, False)])
+        full, _ = self.strategy(max_ups=0, max_buffer_size=1)
+        self.assertFalse(full.update(1.0, vec(self.b), vec(self.b), vec(self.b), vec(self.b)))
 
 
 class Rules(unittest.TestCase):
@@ -386,6 +520,13 @@ class Settings(unittest.TestCase):
         strategy = strategy_from_settings(s)
         self.assertEqual((strategy.max_ups, strategy.buffer, strategy.cycle, strategy.cmax), (25, 5, False, 50.0))
 
+    def test_broyden(self):
+        strategy = strategy_from_settings(NewtonSettings.from_record(self.solver("Broyden")))
+        self.assertIsInstance(strategy, Broyden)
+        self.assertEqual((strategy.max_ups, strategy.buffer, strategy.cycle), (10, 10, True))
+        self.assertTrue(strategy.needs_direction)
+        self.assertIn("Broyden", newton.QN_METHODS)  # so that build_system accepts it
+
     def test_full_and_modified_newton(self):
         full = strategy_from_settings(NewtonSettings.from_record(self.solver("full Newton")))
         self.assertEqual((full.name, full.max_ups), ("full Newton", 0))
@@ -410,8 +551,11 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 # the whole run.
 FEBIO_COUNTS = {
     ("ch_spring_chords", "BFGS"): ([4, 10, 4, 4, 4, 4, 4, 4, 4, 4], [1] * 10),
+    ("ch_spring_chords", "Broyden"): ([4, 8, 4, 4, 4, 4, 4, 4, 4, 4], [1] * 10),
     ("ch_truss_chords", "BFGS"): ([4] * 10, [1] * 10),
+    ("ch_truss_chords", "Broyden"): ([5] * 10, [1] * 10),
     ("sh_lee_sacks_pressure", "BFGS"): ([8, 9, 11, 14, 15, 14, 14, 14, 11, 8], [1, 1, 2, 2, 2, 2, 2, 2, 2, 1]),
+    ("sh_lee_sacks_pressure", "Broyden"): ([8, 9, 11, 13, 15, 15, 15, 15, 11, 8], [1, 1, 2, 2, 2, 2, 2, 2, 2, 1]),
     ("sh_lee_sacks_pressure", "modified Newton"): ([25, 29, 54, 26, 35, 42, 40, 30, 52, 20], [1] * 10),
 }
 # The same build on inputs with one more solver setting changed, so that a
@@ -459,8 +603,29 @@ FEBIO_RULES = {
         [4, 5, 5, 4, 5, 4, 5, 5, 5, 5],
         [1, 0, 1, 0, 0, 1, 0, 0, 1, 0],
     ),
+    # Broyden under the same settings. With the factors kept its update
+    # vectors and their count are kept as well, and the first solve of a
+    # step rebuilds q from its right-hand side (FEBroydenStrategy's
+    # m_bnewStep). The shell patch: six steps, as above.
+    ("sh_lee_sacks_pressure", "Broyden", (("lstol", 0),)): (
+        [8, 9, 11, 13, 15, 13, 13, 15, 11, 8],
+        [1, 1, 2, 2, 2, 3, 3, 2, 2, 1],
+    ),
+    ("sh_lee_sacks_pressure", "Broyden", (("lsmin", 0.9),)): (
+        [8, 9, 11, 13, 15, 10, 10, 15, 11, 8],
+        [1, 1, 2, 2, 2, 2, 2, 2, 2, 1],
+    ),
+    ("sh_lee_sacks_pressure", "Broyden", (("reform_each_time_step", 0),)): ([8, 9, 10, 11, 13, 12], [1] * 6),
+    ("ch_spring_chords", "Broyden", (("reform_each_time_step", 0),)): (
+        [4, 8, 5, 5, 5, 5, 5, 5, 5, 5],
+        [1, 1, 2, 2, 2, 2, 2, 2, 2, 2],
+    ),
+    ("ch_truss_chords", "Broyden", (("reform_each_time_step", 0),)): (
+        [5, 5, 4, 5, 5, 4, 5, 5, 5, 5],
+        [1, 0, 1, 0, 0, 1, 0, 1, 0, 0],
+    ),
 }
-FEBIO_PATCH_TOTALS = {"BFGS": (779, 107), "modified Newton": (1569, 100)}
+FEBIO_PATCH_TOTALS = {"BFGS": (779, 107), "Broyden": (762, 107), "modified Newton": (1569, 100)}
 QUICK_STEPS = 3  # of the ten steps, in the quick tier
 
 
@@ -528,11 +693,11 @@ class AgainstFebio(unittest.TestCase):
     def test_iterations_and_reformations_of_the_first_steps(self):
         self.step_by_step(QUICK_STEPS)
 
-    @full_tier("ten steps of each small input with BFGS and with modified Newton; about 2 s")
+    @full_tier("ten steps of each small input with BFGS, Broyden and modified Newton; about 3 s")
     def test_iterations_and_reformations_step_by_step(self):
         self.step_by_step(10)
 
-    @full_tier("all 100 steps of the shell patch with BFGS and with modified Newton, 2,350 iterations; about 5 s")
+    @full_tier("all 100 steps of the shell patch with BFGS, Broyden and modified Newton, 3,100 iterations; about 7 s")
     def test_the_whole_run_of_the_shell_patch(self):
         for method, (iterations, reformations) in FEBIO_PATCH_TOTALS.items():
             with self.subTest(method=method):

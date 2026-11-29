@@ -253,7 +253,7 @@ def build_system(
     nonlinear: the strategy of the Newton loop, which `run` follows.
     "newton" (the default: full Newton, the tangent reformed in every
     iteration), "input" (what the input asks in `qn_method`, as FEBio runs
-    it: BFGS updates between reformations with FEBio's reformation rules,
+    it: BFGS or Broyden updates between reformations with FEBio's rules,
     which gives FEBio's iteration counts and so the step sizes of its
     automatic time stepper) or "reuse" (full Newton with the linear solver
     "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree

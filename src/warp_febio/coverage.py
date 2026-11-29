@@ -117,7 +117,7 @@ _WITH_INPUT = 'followed by a run built with nonlinear="input"; a run is full New
 #: The values of `qn_method` that are built (solvers/nonlinear/newton.py).
 #: The one list of them: the coverage report, `build_system` and the
 #: strategy factory all read it.
-QN_METHODS = ("BFGS", "full Newton", "modified Newton")
+QN_METHODS = ("BFGS", "Broyden", "full Newton", "modified Newton")
 SOLVER_WITH_INPUT = {
     "qn_method": ", ".join(QN_METHODS) + ", with max_ups, max_buffer_size, cycle_buffer and cmax; " + _WITH_INPUT,
     "reform_each_time_step": _WITH_INPUT,

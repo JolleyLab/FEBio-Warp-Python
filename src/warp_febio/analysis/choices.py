@@ -101,7 +101,7 @@ CHOICES = (
         values={
             "newton": "full Newton: the tangent reformed and factored in every iteration, whatever the input asks",
             "input": (
-                "what the input asks in qn_method, as FEBio runs it: BFGS updates between reformations, "
+                "what the input asks in qn_method, as FEBio runs it: BFGS or Broyden updates between reformations, "
                 "FEBio's reformation rules"
             ),
             "reuse": (
