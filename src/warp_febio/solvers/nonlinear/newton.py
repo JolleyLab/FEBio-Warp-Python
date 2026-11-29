@@ -303,8 +303,10 @@ def _bfgs_pair(
 
 class Strategy:
     """What a step solves with between reformations of the stiffness, and
-    when it reforms. One object serves a whole run: the factors, and the
-    request for a reformation after a failed step, outlive a time step.
+    when it reforms. One object serves the time steps of one analysis step:
+    the factors, and the request for a reformation after a failed time step,
+    outlive a time step. `run` makes a new object for each analysis step, as
+    FEBio has one solver per step (analysis/steps.py).
 
     FEBio counterpart: FENewtonStrategy, with the part of FENewtonSolver
     that decides on reformations (QNInit, QNUpdate, ReformStiffness,
@@ -800,7 +802,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         kinematics = lambda: update_kinematics(system, state, state0)
     else:
         u = wp.clone(state0.u)
-        state = State(time, u)
+        # dt: FEBio's stiffness of a body force divides by the time increment
+        # in a static step too (System.tangent).
+        state = State(time, u, dt=time - state0.time)
         kinematics = lambda: None
 
     # Prescribed components: target values at this time, and their increment.

@@ -16,20 +16,22 @@ flowchart TB
 
     subgraph device["On the device"]
         fields["Unknowns<br/>(node, variable), 3-vectors"]
+        mats["<b>Materials</b><br/>one kernel per<br/>material tree"]
         domains["Domains<br/>solid, shell, truss, spring<br/><i>beams later</i>"]
-        mats["<b>Materials</b><br/>one kernel per material tree"]
-        loads["Loads<br/>pressure, nodal loads,<br/>mass damping"]
-        contact["<b>Contact</b><br/>points, pair search, potential"]
-        matrix["Block matrix, structural pattern analysed once<br/>contact tangent in a matrix of its own"]
+        loads["Loads<br/>pressure, nodal loads,<br/>body force, mass damping"]
+        contact["<b>Contact</b><br/>points, pair search,<br/>potential"]
+        matrix["Block matrix<br/>structural pattern analysed once;<br/>contact tangent in a matrix of its own"]
     end
 
-    build --> fields & domains & loads & contact
+    build --> fields
+    build --> mats
+    fields --> domains & loads & contact
     mats --> domains
     domains & loads & contact --> matrix
 
-    matrix --> run["<b>Run path</b><br/>static or dynamic steps, time stepper,<br/>Newton with line search, linear solve"]
+    matrix --> run["<b>Run path</b><br/>static and dynamic steps in sequence,<br/>time stepper, Newton or quasi-Newton<br/>with line search, linear solve"]
     run --> state["State<br/>one per converged time"]
-    state --> results(["Results<br/>.xplt for FEBio Studio, VTKHDF for Slicer and ParaView"])
+    state --> results(["Results<br/>.xplt for FEBio Studio,<br/>VTKHDF for Slicer and ParaView"])
     state -.-> grad["Gradients<br/>adjoint through equilibrium<br/>and over dynamic steps, wp.Tape"]
     febio["FEBio run of the same input<br/><i>verification</i>"] -.->|compared with| results
 ```
@@ -50,13 +52,13 @@ flowchart TB
 ```mermaid
 flowchart TB
     start(["Model"]) --> system["build_system<br/>field table and terms"]
-    system --> step["Step driver<br/>load curves, time stepper, must points"]
+    system --> step["Step driver<br/>analysis steps and what acts in each,<br/>load curves, time stepper, must points"]
     step --> update["Update<br/>each domain evaluates its material once per point"]
     update --> status{"Any failed point ?<br/>negative Jacobian, non-finite"}
     status -- yes --> cut["Reject, cut the step back"] --> step
     status -- no --> assemble["Residual and tangent<br/>every term writes its slice of one buffer"]
     assemble --> mask["Mask constrained components"]
-    mask --> solve["Linear solve<br/>on the device, or sparse LU on the host"]
+    mask --> solve["Linear solve<br/>on the device, or sparse LU on the host;<br/>with a quasi-Newton strategy, old factors and update pairs"]
     solve --> ls["Line search<br/>FEBio's rule"]
     ls --> conv{"Converged ?<br/>dtol, etol, rtol"}
     conv -- no, within max_refs --> update
@@ -77,7 +79,7 @@ flowchart TB
 | Domains and loads | What each computes, integration rules, node order, sign of the residual (external minus internal) | One contract for domains, loads and contact; flat point data; one kernel set per material tree |
 | Materials | Parameters, ranges, axes, mixtures, formulas checked against FEBio source and runs | Composition happens before compilation; failure is a status code per point, since a kernel cannot throw |
 | Contact potential | The law, its parameters, the default integration points, the exclusion of neighboring elements | In a run the default is a smooth form of the law (no normal test, exclusion by reference distance, reference weights), with FEBio's form one argument away. In FEBio's form, gates applied per point pair. An optional radius offset per point; the contact tangent in a matrix of its own. Listed in the contact notes and in [deviations.md](deviations.md) |
-| Nonlinear solve | Prescribed displacements, convergence norms, `max_refs`, the time stepper and its retries; in a dynamic step, FEBio's time integration and initial accelerations | Full Newton with FEBio's line search; no BFGS yet. The mass damping stiffness is the derivative of its force by default, with FEBio's form as a setting |
+| Nonlinear solve | Prescribed displacements, convergence norms, `max_refs`, the time stepper and its retries; in a dynamic step, FEBio's time integration and initial accelerations | Full Newton with FEBio's line search by default; FEBio's quasi-Newton strategies (BFGS, Broyden, modified Newton) with `nonlinear="input"`. The mass damping stiffness is the derivative of its force by default, with FEBio's form as a setting |
 | State | What a converged step holds | A step maps one State to the next and does not modify the model, so a run can be differentiated |
 | Gradients | None in FEBio | Adjoint through equilibrium using the transpose of the tangent, a reverse sweep over the steps of a dynamic run, and `wp.Tape` for the residual. An exact tangent is available where FEBio's is approximate (symmetrized pressure stiffness) |
 
@@ -91,10 +93,10 @@ These areas have a first shape in the run path template, or only a placeholder. 
 | Loads | Follower pressure on quad4 facets; nodal loads; `mass damping` and a constant body force, on the whole of every part its element set touches, as FEBio; load curves on mass damping `C` and contact `kc` | A body force that varies in space; pressure on tri3 facets | [dynamics.md](dynamics.md) for `mass damping` |
 | Constraints | Fixed and prescribed displacements by masking, with one value per node from a NodeData map; the `slide-line` constraint between two edges; a rigid body fixed in all six components, read as geometry | `normal displacement`, linear constraints, rigid bodies that move and joints; general math expressions for prescribed values | [constraints.md](constraints.md), [shape_enforcement.md](shape_enforcement.md) |
 | Linear solve | Warp's CG, BiCGSTAB and GMRES with a Jacobi preconditioner; a sparse LU on the host; optionally cuDSS on the device, which took a shell patch from 20 s to 2 s, also with a pattern that only grows and factors reused across solves | A stronger preconditioner for large solids; the transpose solve from cuDSS factors for the adjoint; quasi-Newton (BFGS) | [linear_solve.md](linear_solve.md) |
-| Steps | One static step, or one dynamic step series with alpha_f = 1, with FEBio's time stepper | alpha_f below 1, several steps, activation by step | [dynamics.md](dynamics.md) |
-| Contact in the run | The contact potential as a term, with points from the model's surfaces, pairs found at every iterate and its tangent in a matrix of its own; small cases and suite `co62` agree with FEBio, and the open mitral input closes end to end with FEBio's line search | FEBio's element-pair `w_tol`; activation by step; gradients with respect to the contact parameters; a measure with a gradient before contact starts. Built since: a smooth tier (the default), contact in the adjoint, smooth measures of coaptation, a count of facet crossings | [contact_in_run.md](contact_in_run.md) |
+| Steps | Static and dynamic steps (alpha_f = 1) with FEBio's time stepper; several steps in sequence with activation by step | alpha_f below 1; a static step after a dynamic one | [dynamics.md](dynamics.md), [steps.md](steps.md) |
+| Contact in the run | The contact potential as a term, with points from the model's surfaces, pairs found at every iterate and its tangent in a matrix of its own; small cases and suite `co62` agree with FEBio, and the open mitral input closes end to end with FEBio's line search | FEBio's element-pair `w_tol`; gradients with respect to the contact parameters; a measure with a gradient before contact starts. Built since: a smooth tier (the default), contact in the adjoint, smooth measures of coaptation, a count of facet crossings | [contact_in_run.md](contact_in_run.md) |
 | Shape enforcement | FEBio's `sliding-elastic` interface with tension against a fixed rigid target, with the exact non-symmetric tangent and its penalty on a load curve; the three public FINESSE inputs run end to end and agree with FEBio, 3 to 5 times faster on one GPU than FEBio with Pardiso on 8 threads | Friction, two passes, augmented Lagrangian; a target that moves; the steps that fail late in the ramp on the largest input | [shape_enforcement.md](shape_enforcement.md) |
-| Sensitivity | Parameter gradients through one equilibrium solve, and through the steps of a dynamic run by a reverse sweep, also with self-contact (pairs held as found); the solve as one step on a tape; chord tension, chord force on a node set and smooth contact measures as objectives | Material history, several analysis steps, contact parameters, mass and damping, shape gradients | [sensitivity.md](sensitivity.md) |
+| Sensitivity | Parameter gradients through one equilibrium solve, and through the steps of a dynamic run by a reverse sweep, also with self-contact (pairs held as found); the solve as one step on a tape; chord tension, chord force on a node set and smooth contact measures as objectives; the sweep also crosses the boundary between analysis steps | Material history, contact parameters, mass and damping, shape gradients | [sensitivity.md](sensitivity.md) |
 | Output | Displacement, stress and reaction force in the plot file; Lagrange strain of hex8 parts in the results and the plot file, with its principal values; contact gap and pressure of a sliding-elastic interface in the results; kept in the results per state but not written as plot variables: velocity, spring force, truss stretch and force, contact area, pairs, energy, intersecting facet pairs | The registry of FEBio plot variables; log file output | [output.md](output.md) |
 | Newton (the physics library) | The step is functional and state is separate, as Newton's solvers expect | A wrapper with Newton's `step` signature; nodal forces in, positions out | [run_path.md](run_path.md), section 6 |
 | Performance | Double precision, checked for correctness on CPU and on a GPU; whole-run timings on a GPU, including the closure of the open mitral input (about 70 s with cuDSS in the smooth contact form) | Assembly and solve timed apart at larger sizes; single precision where it is adequate | [linear_solve.md](linear_solve.md), section 6 |

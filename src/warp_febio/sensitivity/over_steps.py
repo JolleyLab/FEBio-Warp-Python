@@ -36,8 +36,22 @@ Held fixed (decision S3 of the note)
     state; the path of the line search. The gradient is that of the steps
     actually taken.
 
+Several analysis steps (docs/design/steps.md)
+    Each State carries the index of the analysis step it was solved in, and
+    the sweep sets the system to that step (`System.set_step`) before it
+    linearizes: the mask, the terms that act and the time integration are
+    those of the step. Which step a state belongs to is an event of the
+    input, held as found in the forward run, as contact pairs are.
+
+    A state of a static step solves R_n(u_n; p) = 0 and reads nothing of the
+    state before it, so the sweep passes nothing back from it. A dynamic
+    step that follows a static one starts with velocity and acceleration
+    zero (analysis/steps.py, enter_step), which depend on nothing: their
+    sensitivities end at the boundary, and that of the displacement passes
+    through.
+
 Limits of this template
-    One dynamic step series. The mass carries no gradient (it is a constant
+    The mass carries no gradient (it is a constant
     of the system), so a density or a truss area is differentiated through
     the stiffness only; the C of a mass damping load does carry one. Materials with
     history are not covered. Contact with FEBio's form of the law gives a
@@ -84,24 +98,29 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
     Returns:
         A dict keyed like `system.parameters()`.
     """
-    if system.time_integration is None or any(s.v is None for s in states):
+    if all(s.v is None for s in states):
         raise ValueError(
-            "run_gradient is for a dynamic run; a static one needs only parameter_gradient at its last state"
+            "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
+            "last state"
         )
-    ti, n, device = system.time_integration, system.n, system.device
+    n, device = system.n, system.device
+    step_in_use = system.step
     count = len(states)
     if isinstance(dJ_du, dict):
         dJ_du = {k % count: v for k, v in dJ_du.items()}
     for a, b in itertools.pairwise(states):
-        if abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
+        # A state of a dynamic step reads the one before it, so none may be
+        # missing. A state of a static step reads none.
+        if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
     totals = {key: np.zeros_like(array.numpy(), dtype=np.float64) for key, array in params.items()}
-    free = system.fields.free
     shape = (n, 3)
     grad_array = lambda host: wp.array(host, dtype=vec3d, device=device)
+    clone = lambda array: wp.clone(array, requires_grad=True)
+    zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
 
     # Sensitivities of J to the state in hand, as host arrays.
     u_bar = _seed(dJ_du, count - 1, shape)
@@ -109,6 +128,27 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
     for k in range(count - 1, 0, -1):
         state, before = states[k], states[k - 1]
         dt = state.dt
+        # The analysis step of this state: its mask, terms, time integration.
+        system.set_step(state.step)
+        ti, free = system.time_integration, system.fields.free
+        if state.v is None:
+            # A state of a static step: R_n(u_n; p) = 0, with nothing read
+            # from the state before.
+            g = u_bar * free
+            if g.any():
+                lam = adjoint_solve(system, state, g, linear_solver)
+                trial = State(state.time, clone(state.u), dt=dt, step=state.step)
+                tape = wp.Tape()
+                with tape:
+                    system.update(trial)
+                    R = system.residual(trial, requires_grad=True)
+                tape.backward(grads={R: lam})
+                for key, array in params.items():
+                    totals[key] += array.grad.numpy()
+                tape.zero()
+            u_bar = _seed(dJ_du, k - 1, shape)
+            v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+            continue
         # What v_n and a_n pass to u_n (the kinematics update is linear in u_n):
         # da/du = 1 / (beta dt^2), dv/du = gamma / (beta dt).
         g = (u_bar + a_bar / (ti.beta * dt * dt) + v_bar * ti.gamma / (ti.beta * dt)) * free
@@ -118,11 +158,16 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
             continue
         lam = adjoint_solve(system, state, g, linear_solver)
 
-        # The step again, on a tape: kinematics, update, residual.
-        clone = lambda array: wp.clone(array, requires_grad=True)
-        prev = State(before.time, clone(before.u), v=clone(before.v), a=clone(before.a))
-        zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
-        trial = State(state.time, clone(state.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=dt)
+        # The step again, on a tape: kinematics, update, residual. After a
+        # static step, the velocity and acceleration before it are zero.
+        after_static = before.v is None
+        prev = State(
+            before.time,
+            clone(before.u),
+            v=zeros() if after_static else clone(before.v),
+            a=zeros() if after_static else clone(before.a),
+        )
+        trial = State(state.time, clone(state.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=dt, step=state.step)
         tape = wp.Tape()
         with tape:
             wp.launch(
@@ -138,7 +183,10 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
         for key, array in params.items():
             totals[key] += array.grad.numpy()
         u_bar = prev.u.grad.numpy() + _seed(dJ_du, k - 1, shape)
-        v_bar, a_bar = prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
+        if after_static:
+            v_bar, a_bar = np.zeros(shape), np.zeros(shape)  # zeros that depend on nothing
+        else:
+            v_bar, a_bar = prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
         tape.zero()
         if say is not None:
             say(f"reverse step {k}: time {state.time:.6g}, |lambda| {np.linalg.norm(lam.numpy()):.3e}")
@@ -147,7 +195,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
     # when a load acts at time zero (FESolidSolver2::InitAccelerations), and
     # that depends on the parameters of the loads.
     first = states[0]
-    if a_bar.any() and np.abs(first.a.numpy()).max() > 0.0:
+    system.set_step(first.step)
+    free = system.fields.free
+    if first.a is not None and a_bar.any() and np.abs(first.a.numpy()).max() > 0.0:
         system.update(first)
         system.tangent(first)
         rhs = grad_array(a_bar * free)
@@ -166,4 +216,5 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
         tape.zero()
     for array in params.values():
         array.grad.zero_()
+    system.set_step(step_in_use)
     return totals

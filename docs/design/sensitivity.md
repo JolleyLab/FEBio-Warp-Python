@@ -20,14 +20,16 @@ First template for discussion, November 28, 2026 (v0.3). Nothing here is settled
 ## 2. Forward run and reverse sweep
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph fwd["Forward: Newton iterations are not recorded"]
-        s0(["State 0"]) --> st1["step 1"] --> s1(["State 1"]) --> st2["step 2"] --> s2(["..."]) --> stn["step N"] --> sn(["State N"])
+        direction TB
+        s0(["State 0"]) --> st1["step 1"] --> s1(["State 1"]) --> stn["steps 2 to N"] --> sn(["State N"])
     end
     sn --> J["Output J"]
 
     subgraph rev["Reverse: one transpose solve per step"]
-        an["adjoint N<br/>K_N^T lambda_N = dJ/du_N"] --> an1["adjoint N-1<br/>adds the dependence of<br/>step N on State N-1"] --> a1["..."] --> a0["adjoint 1"]
+        direction TB
+        an["adjoint N<br/>K_N^T lambda_N = dJ/du_N"] --> an1["adjoint N-1<br/>adds the dependence of<br/>step N on State N-1"] --> a0["... down to adjoint 1"]
     end
     J --> an
     an -.-> g["dJ/dp<br/>summed over steps"]
@@ -110,7 +112,7 @@ Three readings of this.
 - **The numbers mean something.** The largest sensitivities of the soft contact area are to the leaflet's `c2` (-175 per unit) and, among the chords, to rest lengths of the sets A1 (-6.4 area units per unit of length for the most sensitive chord), P1 (-3.6) and P2_1 (-2.3). Lengthening those chords loses coaptation area, as one would expect of a prolapse model. No clinical conclusion is drawn from one model.
 - **The chord law has a corner, and the check feels it.** The chords of this input are FEBio `nonlinear spring`s with a piecewise-linear force: zero up to an elongation of 4, then a straight line. The sweep uses the slope on the side each chord is on at each converged state (decision S3); a central difference with a finite step carries chords across the corner. `smooth tension-only linear spring` (decision C9 of [trusses_and_springs.md](trusses_and_springs.md)) exists for this reason. With a step ten times smaller the differences shrink by factors of 6 and 17, and for the rest length by another 30 with a step ten times smaller again (to 2e-5), as they should if the sweep is right and the difference quotient is what the corner disturbs.
 
-Limits of the template: the mass and the damping coefficients carry no gradient (a density or a truss area is differentiated through the stiffness only); materials with history are not covered; one step series; the transpose solve repeats the analysis of the matrix at every step, where the transpose solve mode of cuDSS on the factors of a Newton iteration would not ([linear_solve.md](linear_solve.md), decision L5).
+Limits of the template: the mass carries no gradient (a density or a truss area is differentiated through the stiffness only; the `C` of a mass damping load, `kc` of a contact potential and the vector of a constant body force are parameters with gradients); materials with history are not covered; a static step after a dynamic one is not covered (the reverse sweep does cross the other boundaries between analysis steps, [steps.md](steps.md)); the transpose solve repeats the analysis of the matrix at every step, where the transpose solve mode of cuDSS on the factors of a Newton iteration would not ([linear_solve.md](linear_solve.md), decision L5).
 
 ## 6. Decision points
 

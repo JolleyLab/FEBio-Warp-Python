@@ -33,6 +33,9 @@ class Entry:
 @dataclass
 class CoverageReport:
     entries: list = field(default_factory=list)
+    # model.activity.ActivityTable of the model, when it has several steps:
+    # which records act in which step. Printed by `table` after the entries.
+    activity: object | None = None
 
     def add(self, category, febio_name, status, where="", note=""):
         self.entries.append(Entry(category, str(febio_name), status, where, note))
@@ -55,7 +58,8 @@ class CoverageReport:
             if k == 0:
                 lines.append("  ".join("-" * w for w in widths))
         verdict = "runnable" if self.runnable else "not yet runnable"
-        return "\n".join(lines) + f"\n\nVerdict: {verdict}"
+        steps = "\n\n" + self.activity.describe() if self.activity is not None else ""
+        return "\n".join(lines) + steps + f"\n\nVerdict: {verdict}"
 
 
 class CoverageError(RuntimeError):

@@ -272,5 +272,34 @@
    "material load curve",
    "prescribed deformation"
   ]
+ },
+ {
+  "case": "sh_two_step_pressure",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "nodal_force",
+   "release"
+  ]
+ },
+ {
+  "case": "bk_two_step_fix",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "zero displacement",
+   "prescribed displacement",
+   "overlap"
+  ]
+ },
+ {
+  "case": "bk_two_step_contact",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "contact potential"
+  ]
  }
 ]

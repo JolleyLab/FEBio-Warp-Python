@@ -28,25 +28,23 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 ## 3. Selection
 
 ```mermaid
-flowchart TB
-    block["Element block and its domain record"] --> kind{"Line, shell<br/>or solid ?"}
+flowchart LR
+    kind{"Element block:<br/>line, shell<br/>or solid ?"}
 
     kind -- line --> lk{"Section"}
-    lk -- "Mesh, truss material" --> tr["Truss domain<br/><i>draft, static and dynamic</i>"]
+    lk -- "Mesh, truss<br/>material" --> tr["Truss domain<br/><i>draft, static<br/>and dynamic</i>"]
     lk -- "Discrete" --> sp["Spring domain<br/><i>draft</i>"]
 
     kind -- shell --> sshape{"Shape"}
     sshape -- quad4 --> q4["Brick kernel, 8 points<br/><i>exists; the valve shell</i>"]
     sshape -- tri3 --> t3["Wedge kernel, 6 points<br/><i>devices only</i>"]:::todo
 
-    kind -- solid --> unc{"Uncoupled material<br/>on hex8 or penta6 ?"}
-    unc -- yes --> tf["Three-field solid<br/>brick or wedge kernel with<br/>element-averaged dilatation"]:::todo
+    kind -- solid --> unc{"Uncoupled<br/>material on hex8<br/>or penta6 ?"}
+    unc -- yes --> tf["Three-field solid<br/>brick or wedge kernel,<br/>averaged dilatation"]:::todo
     unc -- no --> shape{"Shape"}
-    shape -- hex8 --> h8["brick kernel (the default) or warp.fem<br/><i>both exist</i>"]
+    shape -- hex8 --> h8["Brick kernel (default)<br/>or warp.fem<br/><i>both exist</i>"]
     shape -- tet4 --> t4["warp.fem<br/><i>exists</i>"]
-    shape -- penta6 --> p6["Wedge kernel, 6 points"]:::todo
-
-    tr & sp & q4 & t3 & tf & h8 & t4 & p6 --> term["A domain: one element type,<br/>one material tree, one kernel set"]
+    shape -- penta6 --> p6["Wedge kernel,<br/>6 points"]:::todo
 
     classDef todo stroke-dasharray: 5 5
 ```

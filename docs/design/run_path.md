@@ -33,20 +33,20 @@ flowchart TB
 
     subgraph system["System, on the device"]
         fields["<b>FieldTable</b><br/>entries = (node, variable)<br/>free, fixed, prescribed<br/><i>discretization/fields.py</i>"]
-        terms["<b>Terms</b><br/>BrickDomain, FemSolidDomain, PressureLoad;<br/>since November 28: TrussDomain, DiscreteDomain,<br/>NodalLoad, ContactPotentialInRun<br/><i>assembly/system.py</i>"]
-        blocks["One block buffer, one pattern map"]
+        terms["<b>Terms</b><br/>domains: Brick, FemSolid, Truss, Discrete<br/>loads: Pressure, NodalLoad, BodyForce<br/>contact and constraints: ContactPotentialInRun,<br/>SlidingElastic, SlideLine<br/><i>assembly/system.py</i>"]
+        blocks["One block buffer,<br/>one pattern map"]
     end
     build --> fields & terms
     terms --> blocks
     mat["Material layer<br/><i>pull request 2</i>"] --> terms
     wfem["warp.fem"] --> terms
 
-    system --> run["<b>run</b>: steps, time step controller<br/><i>analysis/steps.py</i>"]
-    run --> newton["<b>solve_step</b>: Newton, line search<br/><i>solvers/nonlinear/newton.py</i>"]
+    system --> run["<b>run</b>: analysis steps in sequence,<br/>time step controller<br/><i>analysis/steps.py</i>"]
+    run --> newton["<b>solve_step</b>: Newton or a<br/>quasi-Newton strategy, line search<br/><i>solvers/nonlinear/newton.py</i>"]
     newton --> lin["<b>solve</b>: warp.optim.linear,<br/>sparse LU on the host, cuDSS<br/><i>solvers/linear/</i>"] --> newton
     newton --> state["<b>State</b><br/>one per converged time"]
     state --> results(["Results, .xplt<br/><i>pull request 5</i>"])
-    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/adjoint.py, over_steps.py</i>"]
+    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/</i>"]
 ```
 
 | Here | FEBio | What is the same | What differs |
@@ -57,7 +57,7 @@ flowchart TB
 | `FemSolidDomain` | `FEElasticSolidDomain` on hex8 and tet4 | Element, node order, integration rule | Integrated by `warp.fem` over the reference configuration |
 | `PressureLoad` | `FEPressureLoad`, `FESurface::LoadVector`, `LoadStiffness` | Parameters and defaults; load vector; both stiffness forms; 2x2 Gauss on quad4 facets; shell front and back face | The pressure is a device array; an exact tangent on request |
 | `System` | `FEModel` as `FESolidSolver2` uses it | The three passes | Holds no application knowledge; one block buffer |
-| `solve_step` | `FENewtonSolver::SolveStep`, `FESolidSolver2::Quasin` | Prescribed displacements; `dtol`, `etol`, `rtol`, `min_residual`, `max_refs` | Full Newton, with FEBio's line search since November 28 |
+| `solve_step` | `FENewtonSolver::SolveStep`, `FESolidSolver2::Quasin` | Prescribed displacements; `dtol`, `etol`, `rtol`, `min_residual`, `max_refs` | Full Newton by default, with FEBio's line search; FEBio's quasi-Newton strategy as a `Strategy` object beside it ([linear_solve.md](linear_solve.md), section 6) |
 | `run` | `FEAnalysis`, `FETimeStepController` | Control settings; retries; must points | A step maps one State to the next |
 | `parameter_gradient`, `solve_on_tape` | none | | Added |
 
@@ -69,21 +69,23 @@ sequenceDiagram
     participant S as System
     participant T as Terms
     participant L as Linear solve
-    Note over N,T: point data is current from the previous iterate
-    Note over N,L: with FEBio's strategy the next three calls happen only at a reformation, and the solve is a back substitution with update pairs around it
+    Note over N,T: point data is current<br/>from the previous iterate
+    Note over N,L: with FEBio's strategy the next three calls<br/>happen only at a reformation, and the solve is<br/>a back substitution with update pairs around it
     N->>S: tangent(state)
-    S->>T: linearize: each term fills its slice of the block buffer
-    N->>S: mask right-hand side, constrained matrix (values refilled)
+    S->>T: linearize
+    Note over S,T: each term fills its slice<br/>of the block buffer
+    N->>S: mask, constrain
     N->>L: solve
     L-->>N: increment
-    Note over N,T: line search, since November 28, repeats the next three calls at each trial step length
-    N->>S: update(state) at the trial increment
-    S->>T: update: kinematics and material
+    Note over N,T: the line search repeats the next<br/>three calls at each trial step length
+    N->>S: update(state)
+    S->>T: update
+    Note over S,T: kinematics and material<br/>at the trial increment
     T-->>S: status code
     N->>S: residual(state)
     S->>T: residual
-    N->>N: apply the increment taken, by each variable's rule
-    N->>N: norms, convergence tests
+    N->>N: apply the increment
+    N->>N: norms, tests
 ```
 
 ## 4. Internals built for the device
@@ -260,7 +262,7 @@ These were run to find what the first cases did not exercise. Four of them found
 | Reaction forces | FEBio's nodal `R` is minus the internal force at free and prescribed components and zero at fixed ones. It is not the residual at constrained components. `collect` now follows FEBio, and `StateResult` has `reaction_force`. |
 | Automatic time stepper | FEBio passes the number of Newton iterations of the converged step to `AutoTimeStep`. The run path passed one fewer, as the fixture does, and took larger steps than FEBio. |
 | Reformation limit | With full Newton FEBio allows `max_refs` iterations. The run path allowed one more, as the fixture does. With `max_refs` 8 on the stepper case FEBio fails 13 attempts and stops at t = 0.955516; the run path now converges the same ten steps, fails the same 13 attempts and stops at the same point. |
-| FEBio's default BFGS (`max_ups` 10) against full Newton | Same solution to 2e-9 on the two-material case. Iteration counts differ, so step sequences under the automatic stepper can differ from a FEBio run that uses BFGS. |
+| FEBio's default BFGS (`max_ups` 10) against full Newton | Same solution to 2e-9 on the two-material case. Iteration counts differ with the default strategy, so step sequences under the automatic stepper can differ from a FEBio run that uses BFGS; with `nonlinear="input"` FEBio's BFGS is followed. |
 
 The time stepper and reformation limit findings apply to `analysis/static.py` in the model and I/O draft as well. On a displacement-driven single element with `opt_iter` 3, FEBio keeps the step at 0.1 for ten steps and the fixture grows it and finishes in six. The fixture was corrected in both places before the merge to `main` (decision R8).
 
@@ -321,13 +323,13 @@ Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12b
 | Nodal forces (the port for Newton) | A `Term` whose parameter is the force array | `loads/` |
 | Chordae (`Discrete`, nonlinear spring) | A `Term` on the uniaxial law of the material layer | `elements/` |
 | Contact potential | The contact draft's interface as a `Term`, with its blocks in their own matrix | `contact/` |
-| Several steps, per-step activation | A loop in `run` that switches terms and conditions | `analysis/steps.py` |
+| Several steps, per-step activation (built November 28; [steps.md](steps.md)) | A loop in `run`; `System.set_step` switches the mask, the acting terms and the time integration | `analysis/steps.py`, `assembly/system.py` |
 | Dynamic analysis | Inertia from the domains through the same terms; generalized-alpha in the step | `analysis/`, `solvers/nonlinear/` |
 | Beams, rigid bodies | New variables in the field table with their own update rule | `discretization/fields.py` |
 
 ## 11. Limits
 
-- One analysis step. As the template was first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
+- One analysis step as the template was first written (several since November 28; [steps.md](steps.md)). As first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
 - One small change outside the new files: `inspect` in `compiled.py` takes two optional functions through which a run path says which loads and element types it can build. The fixture's behavior is unchanged.
 - No material history, so `commit` and `rollback` do nothing for materials.
 - Checked on CPU and on a GPU. No timing beyond the small reference cases was taken.

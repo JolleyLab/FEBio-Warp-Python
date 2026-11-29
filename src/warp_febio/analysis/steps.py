@@ -25,8 +25,16 @@ Different, and why
 Where the next features attach
     build_system    one branch per domain type (select_domain), one per load,
                     one per contact interface; each returns a Term
-    run             per-step activation of terms; the analysis type (static
-                    here; dynamic adds inertia through the same terms)
+    run             the analysis type (dynamic adds inertia through the
+                    same terms)
+
+Several steps (docs/design/steps.md)
+    One system for the whole run. `build_system` builds every term of every
+    step and marks each with the steps in which it acts, from the activity
+    table of the model (model/activity.py); the terms themselves do not know
+    about steps. `run` goes through the steps in order: `System.set_step`
+    switches the mask, the acting terms and the time integration, and the
+    State of one step is handed to the next.
 """
 
 from __future__ import annotations
@@ -55,6 +63,7 @@ from ..elements.line_builders import (
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
+from ..model.activity import records_and_steps
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
@@ -97,10 +106,8 @@ def contact_support(record, model):
 
 
 def contact_records(model) -> list:
-    """The contact interfaces that act in the run: those of the model and,
-    with one step, those of the step (as for loads; activation by step is
-    reserved)."""
-    return model.contact + (model.steps[0].contact if len(model.steps) == 1 else [])
+    """The contact interfaces of the model and of its steps."""
+    return [record for record, _ in records_and_steps(model, "contact")]
 
 
 def inspect_model(model):
@@ -114,6 +121,7 @@ def inspect_model(model):
         dynamic_support=dynamic_support,
         contact_support=contact_support,
         constraint_support=slide_line.inspect_constraint,
+        several_steps=True,
     )
     if is_dynamic(model):
         for block in model.mesh.blocks:
@@ -298,7 +306,7 @@ def build_system(
     # A default that is not FEBio's, where it applies to this model, is said
     # in the report.
     # Only for the contact potential: the argument does not apply to another
-    # kind of interface. With one step, an interface of the step counts too.
+    # kind of interface. An interface of a step counts too.
     if contact != FEBIO["contact"]:
         for record in contact_records(model):
             if record.type != POTENTIAL_TYPE:
@@ -323,12 +331,34 @@ def build_system(
             + ": the same solution as FEBio's in fewer iterations. For FEBio's iteration path: "
             'build_system(model, damping_tangent="febio")',
         )
-    settings = NewtonSettings.from_record(model.steps[0].control.child("solver"))
-    if nonlinear == "input" and settings.qn_method not in QN_METHODS:
-        raise NotImplementedError(
-            f'nonlinear="input": qn_method "{settings.qn_method}" is not built (built: {", ".join(QN_METHODS)})'
+    if damping_tangent == FEBIO["damping_tangent"] and not is_dynamic(model) and mass_damping.damping_by_part(model):
+        # FEBio asks every active body load for its stiffness whatever the
+        # analysis type, so mass damping adds C M / dt to the tangent of a
+        # static step although its force is zero there. With a dynamic step
+        # in the model the system has the mass and does the same
+        # (System.tangent). A model whose steps are all static has no mass
+        # here, so its tangent is without that part.
+        report.add(
+            "load",
+            mass_damping.TYPE,
+            NO_EFFECT,
+            "Newton tangent",
+            'damping_tangent="febio" in a model without a dynamic step: FEBio adds the stiffness of mass damping '
+            "to the tangent of a static step, which is not built here without the mass. The same solution; "
+            "iteration counts can differ from FEBio's",
         )
-    if nonlinear != FEBIO["nonlinear"] and (settings.max_ups > 0 or settings.qn_method == "modified Newton"):
+    # Each step has its own solver settings (FEBio: its own solver object).
+    every_step = [NewtonSettings.from_record(step.control.child("solver")) for step in model.steps]
+    for settings in every_step:
+        if nonlinear == "input" and settings.qn_method not in QN_METHODS:
+            raise NotImplementedError(
+                f'nonlinear="input": qn_method "{settings.qn_method}" is not built (built: {", ".join(QN_METHODS)})'
+            )
+    # The first step that asks for updates between reformations, if any: one
+    # row in the report says what this run does instead.
+    asks = [s for s in every_step if s.max_ups > 0 or s.qn_method == "modified Newton"]
+    settings = asks[0] if asks else every_step[0]
+    if nonlinear != FEBIO["nonlinear"] and asks:
         # The input asks for updates between reformations, and this run
         # reforms in every iteration.
         report.add(
@@ -360,17 +390,24 @@ def build_system(
         material = model.material(model.domain_of(block.name).material)
         term.density = float(material.params.get("density", 1.0))
         domains[block.name] = term
-    # The loads of the model and, with one step, those of the step.
-    for record in model.loads + (model.steps[0].loads if len(model.steps) == 1 else []):
+    # The loads of the model and of every step. Activity by step is set here,
+    # on what a builder returns, and nowhere else: the builders are not told
+    # about steps (docs/design/steps.md, section 8).
+    for record, steps in records_and_steps(model, "load"):
         if record.type == mass_damping.TYPE:
             continue  # not a term: applied through the mass blocks, below
         terms.append(select_load(record, model, fields, directors, device, domains))
+        terms[-1].steps = steps
     # Contact interfaces, after the domains and loads as in FEBio's solver.
-    for record in contact_records(model):
+    for record, steps in records_and_steps(model, "contact"):
         if record.type == sliding_elastic.TYPE:
             terms.append(sliding_elastic.SlidingElastic(record, model, fields, device))
+            terms[-1].steps = steps
             continue
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
+        terms[-1].steps = steps
+        if steps is not None and 0 not in steps:
+            continue  # it does not act at time zero
         # A look at the undeformed state: pairs that act there mean surfaces
         # that start in contact, or an exclusion rule that does not fit the
         # input. Either is said in the report.
@@ -449,7 +486,13 @@ def build_system(
                 raise NotImplementedError(
                     f"part {block.name!r}: the mass of this domain is not built, so it cannot run in a dynamic step"
                 )
-        system.set_dynamics(TimeIntegration.from_control(model.steps[0].control), mass_damping.damping_loads(model))
+        # Each step has its own time integration, or none if it is static
+        # (FESolidSolver2::Init reads the analysis type of the step). The
+        # mass is that of the model and is collected once.
+        per_step = [TimeIntegration.from_control(step.control) for step in model.steps]
+        system.set_dynamics(next(ti for ti in per_step if ti is not None), mass_damping.damping_loads(model))
+        system.step_time_integration = per_step
+    system.set_step(0)
     return system
 
 
@@ -551,63 +594,113 @@ def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str
     return FullNewton(linear_solver), linear_solver
 
 
+def enter_step(system: System, state: State) -> State:
+    """The State a step starts from, given the last State of the step before.
+
+    FEBio keeps the state on its nodes and does not reset it between steps
+    (FEModel::Solve), so displacement, velocity and acceleration carry over.
+    One case needs something here.
+
+    A dynamic step after a static one: the static step has no velocity or
+    acceleration, and the dynamic step starts with both zero. FEBio solves
+    for initial accelerations (M a = F) only when a dynamic step starts at
+    time zero (FESolidSolver2::Init), so none is solved here either
+    (decision ST4 of docs/design/steps.md; seen in a FEBio 4.13.0 run of
+    suite input ms03).
+
+    The State of the step before is not changed: a new State shares its
+    displacement array, which no step writes to.
+    """
+    if system.time_integration is not None and state.v is None:
+        zeros = lambda: wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
+        state = State(state.time, state.u, v=zeros(), a=zeros(), a_mass=zeros(), dt=0.0, step=state.step)
+    return state
+
+
 def run(system: System, log=None, linear_solver: str = "direct", keep_states: bool = False):
-    """Run the model's step. Returns Results (the states FEBio would plot);
-    with keep_states=True, also the list of converged device States.
+    """Run the model's steps in order. Returns Results (the states FEBio
+    would plot); with keep_states=True, also the list of converged device
+    States, each with the index of its step.
+
+    FEBio counterpart: FEModel::Solve, which activates each step, solves it
+    and deactivates it, and FEAnalysis::Solve for the time steps of one step.
+    Time runs on from one step to the next; each step has its own Control
+    (time steps, time stepper, plot level, solver settings).
 
     The Newton strategy is the system's choice `nonlinear` (build_system).
     With nonlinear="reuse" the linear solver is "cudss-reuse", whatever
     `linear_solver` says."""
     say = log or (lambda *_: None)
     model = system.model
-    # One step, as the coverage report enforces today. With several, this
-    # body becomes a loop that activates each step's terms and conditions.
-    control = model.steps[0].control
-    settings = NewtonSettings.from_record(control.child("solver"))
-    # One strategy object for the run: it keeps factors, and its request
-    # for a reformation after a failed step, from one time step to the next.
-    strategy, linear_solver = newton_strategy(system, settings, linear_solver)
-    nsteps = int(control.get("time_steps", 10))
-    dt0 = float(control.get("step_size", 0.1))
-    tend = nsteps * dt0
-    eps = tend * 1e-12
-    must_only = str(control.get("plot_level", "PLOT_MAJOR_ITRS")) == "PLOT_MUST_POINTS"
-    stepper = control.child("time_stepper")
-    controller = TimeStepController(stepper, model, dt0, tend) if stepper is not None else None
-
-    if system.time_integration is not None:
-        # At rest, with FEBio's initial accelerations if a load acts at time 0.
-        state = initial_state(system, linear_solver)
-    else:
-        state = system.state()
+    asked_solver = linear_solver
     results = Results()
-    states = [state]
-    system.update(state)  # stresses of the reference state (zero)
-    results.states.append(collect(system, state))
+    states = []
+    state = None
+    time = 0.0
+    for index, step in enumerate(model.steps):
+        system.set_step(index)
+        control = step.control
+        settings = NewtonSettings.from_record(control.child("solver"))
+        # One strategy object per step, as FEBio has one solver per step: it
+        # keeps factors, and its request for a reformation after a failed
+        # time step, from one time step to the next, and starts afresh with
+        # the mask and the terms of a new step.
+        strategy, linear_solver = newton_strategy(system, settings, asked_solver)
+        nsteps = int(control.get("time_steps", 10))
+        dt0 = float(control.get("step_size", 0.1))
+        # FEAnalysis::Activate: the step ends time_steps * step_size after
+        # its start; FEAnalysis::Solve takes its tolerance from the end time.
+        tend = time + nsteps * dt0
+        eps = tend * 1e-12
+        must_only = str(control.get("plot_level", "PLOT_MAJOR_ITRS")) == "PLOT_MUST_POINTS"
+        stepper = control.child("time_stepper")
+        controller = TimeStepController(stepper, model, dt0, tend) if stepper is not None else None
 
-    time, dt = 0.0, dt0
-    if controller is not None:
-        dt = controller.auto(0, time, dt)
-    while tend - time > eps:
-        new_time = min(time + dt, tend)
-        try:
-            new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say, strategy)
-        except SolveError as err:
-            if controller is not None and controller.retries < controller.max_retries:
-                dt = controller.retry(dt)
-                say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
-                continue
-            raise
-        at_must = controller.at_must if controller is not None else True
-        state, time = new_state, new_time
-        say(f"converged at time {time:.6g} in {iterations} iterations")
-        if not must_only or at_must:
-            results.states.append(collect(system, state, iterations=iterations))
+        if index == 0:
+            if system.time_integration is not None:
+                # At rest, with FEBio's initial accelerations if a load acts at time 0.
+                state = initial_state(system, linear_solver)
+            else:
+                state = system.state()
             states.append(state)
+            system.update(state)  # stresses of the reference state (zero)
+            results.states.append(collect(system, state))
+        else:
+            say(f"step {step.id} starts at time {time:.6g}")
+            state = enter_step(system, state)
+        # Components a fixed condition of this step has just taken are
+        # brought to zero in its first time step (FieldTable.set_step).
+        first_time_step = index > 0 and system.fields.steps[index].first is not None
+        if first_time_step:
+            system.set_step(index, first_time_step=True)
+
+        dt = dt0
         if controller is not None:
-            controller.retries = 0
-            if time + eps < tend:
-                # FEBio passes m_niter, the number of Newton iterations of
-                # the converged step (FEAnalysis.cpp, AutoTimeStep call).
-                dt = controller.auto(iterations, time, dt)
+            dt = controller.auto(0, time, dt)
+        while tend - time > eps:
+            new_time = min(time + dt, tend)
+            try:
+                new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say, strategy)
+            except SolveError as err:
+                if controller is not None and controller.retries < controller.max_retries:
+                    dt = controller.retry(dt)
+                    say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
+                    continue
+                raise
+            if first_time_step:
+                first_time_step = False
+                system.set_step(index)
+            at_must = controller.at_must if controller is not None else True
+            new_state.step = index
+            state, time = new_state, new_time
+            say(f"converged at time {time:.6g} in {iterations} iterations")
+            if not must_only or at_must:
+                results.states.append(collect(system, state, iterations=iterations))
+                states.append(state)
+            if controller is not None:
+                controller.retries = 0
+                if time + eps < tend:
+                    # FEBio passes m_niter, the number of Newton iterations of
+                    # the converged step (FEAnalysis.cpp, AutoTimeStep call).
+                    dt = controller.auto(iterations, time, dt)
     return (results, states) if keep_states else results

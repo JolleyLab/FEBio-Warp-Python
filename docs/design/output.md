@@ -16,15 +16,15 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 ## 2. From a State to a file
 
 ```mermaid
-flowchart LR
+flowchart TB
     req["Output section of the input<br/>plot variables, log data"] --> reg["Registry<br/>FEBio name to producer"]
-    state(["State at an output time"]) --> prod["Producer<br/>a kernel on the device,<br/>owned by a domain, a contact term<br/>or the system"]
+    state(["State at an output time"]) --> prod["Producer<br/>a kernel on the device, owned by<br/>a domain, a contact term or the system"]
     reg --> prod
+    reg --> cov["Coverage report<br/>names not registered"]
     prod --> host["Copy to the host<br/>at output steps only"]
     host --> xplt[".xplt"]
     host --> vtk["VTKHDF"]
     host --> log["Log data<br/>for comparison with FEBio"]
-    reg --> cov["Coverage report<br/>names not registered"]
 ```
 
 ## 3. What the inputs ask for

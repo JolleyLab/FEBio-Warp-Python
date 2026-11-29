@@ -239,8 +239,10 @@ class CoaptationMeasures:
 
 def coaptation_measures(system, traction_scale: float, interface: str | None = None) -> CoaptationMeasures:
     """The measures of a system's contact interface (the only one, or the one
-    named)."""
-    terms = [t for t in system.terms if isinstance(t, ContactPotentialInRun)]
+    named). An interface declared in an analysis step counts in whatever step
+    the system is at: `system.terms` holds only the terms of the current
+    step."""
+    terms = [t for t in system.all_terms if isinstance(t, ContactPotentialInRun)]
     if interface is not None:
         terms = [t for t in terms if t.name == interface]
     if len(terms) != 1:

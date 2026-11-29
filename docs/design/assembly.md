@@ -11,7 +11,7 @@ Record of a decision, November 24, 2026, written into the repository on November
 FEBio-Warp forms an assembled sparse tangent (full assembly) and solves with it. Partial assembly, in MFEM's sense of storing point data and applying the operator element by element, is not part of the design. The tangent of a term keeps an operator form (`apply`, `apply_transpose`) beside its blocks, so a matrix-free domain could be added later without changing elements or materials.
 
 ```mermaid
-flowchart LR
+flowchart TB
     upd["update<br/>material once per point,<br/>stress and 6x6 tangent stored"] --> res["residual<br/>from stored stress"]
     upd --> blk["linearize<br/>3x3 blocks per node pair"]
     blk --> buf["One block buffer<br/>every term writes its slice"]

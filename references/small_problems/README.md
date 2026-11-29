@@ -34,8 +34,16 @@ body loads on an element set, `bk_element_set_loads`
 (`tests/test_body_load_element_sets.py`, same build);
 the extend modes of load curves, `lc_extend_modes` (`tests/test_load_curve_extend.py`,
 same build);
+three inputs with two analysis steps, `sh_two_step_pressure`, `bk_two_step_fix` and
+`bk_two_step_contact` (`tests/test_steps.py`, same build; docs/design/steps.md);
 and two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
-(`tests/test_contact_in_run.py`). The others wait on the features they need:
+(`tests/test_contact_in_run.py`). A note on `generate.py`: the comment at the head of several stored inputs is the
+docstring of its function, and Python 3.13 strips the indentation of a docstring
+where 3.12, the version of this project, keeps it. Run under 3.12 the script
+rewrites those inputs with an indented comment, which changes their hashes and
+nothing else; restore them (`git checkout -- inputs`) and keep only the new
+input. The newer functions pass their docstring through `inspect.cleandoc` and
+give the same file under both. The others wait on the features they need:
 `bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on a
 prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
