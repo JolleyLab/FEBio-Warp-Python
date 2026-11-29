@@ -2151,6 +2151,10 @@ def main() -> None:
         two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
     cases["sh_two_step_held_map"] = (
         two_step_held_map(), 2, ["several steps", "prescribed displacement", "prescribed shell displacement", "NodeData"])  # fmt: skip
+    # Trusses as chordae, kept in a file of their own (generate_trusses.py).
+    from generate_trusses import cases as truss_cases
+
+    cases.update(truss_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():
