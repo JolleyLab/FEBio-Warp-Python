@@ -159,6 +159,8 @@ FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
   FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/suite_scoreboard.py --device cpu
   ```
 
+- `tools/measure_newton.py` runs one input with a chosen Newton strategy, material tangent and linear solver and prints one line of JSON: wall time, steps, iterations, residual evaluations, reformations and, with `--timing`, where the time goes. It is what the tables of [docs/design/linear_solve.md](docs/design/linear_solve.md), section 6, were made with; state the hardware and library versions with any number taken from it.
+
 - Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it); the large shell patches run on a GPU only.
 - On a machine with many cores, set `OMP_NUM_THREADS` to a small number (4, say) for CPU runs. The small host solves of the tests are slowed down, not sped up, by a library that starts a thread per core.
 - A FEBio reference is made with FEBio built by `tools/build_febio.sh` (see the script for its options). State the FEBio version and commit with every reference, and where a comparison is to FEBio's convergence tolerance and not to round-off, say so in the test.

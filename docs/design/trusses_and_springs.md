@@ -180,9 +180,9 @@ In double precision. The numbers below were produced on CPU. The tests also run 
 | `shell_patch_truss_chords` (new) | Nine quad4 shells, one edge clamped, the opposite edge held by four truss chords. Trusses sharing nodes with shells | Displacements, shell and truss stress; iteration counts | 4e-12; 3 iterations per step in both |
 | Suite `bt01` | 59 trusses, static, nodal load | Steps, iterations, solution norm stored in the suite | 10 and 20, as stored; norm to 7e-11 |
 | Suite `di01`, `di02` | A linear spring on hex8 blocks | The same three | 10 and 30, as stored; norm to 3e-8 and 4e-9 |
-| Suite `di03` | Springs between two cantilever boards, nodal force | Without a line search it stops on a negative Jacobian, with or without the springs. With FEBio's line search, built since, it runs: FEBio's 50 steps, solution norm to 3e-9 (FEBio used BFGS, so iteration counts differ) | `tests/test_febio_suite.py` |
+| Suite `di03` | Springs between two cantilever boards, nodal force | Without a line search it stops on a negative Jacobian, with or without the springs. With FEBio's line search, built since, it runs: FEBio's 50 steps, solution norm to 3e-9 (FEBio used BFGS; with FEBio's strategy the count is 215 against the suite's stored 252, inside the spread of FEBio's own builds, 213 to 252, [linear_solve.md](linear_solve.md), section 6) | `tests/test_febio_suite.py` |
 | Suite `di04` | Nonlinear springs | Not run | Its curves use `smooth` interpolation, which the point function here does not have. The coverage report says so |
-| Suite `dy16`, `dy17` | Trusses, dynamic | Both pass; `dy17` on the solution norm (FEBio ran it with BFGS) | |
+| Suite `dy16`, `dy17` | Trusses, dynamic | Both pass; `dy17` on the solution norm with the default strategy and on FEBio's counts with FEBio's value in every area | |
 
 **Element checks**
 
@@ -313,7 +313,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | `di01`, `di02` | Suite | A linear spring on hex8 blocks | Pass, the same way |
 | `di03` | Suite | Springs, nodal force | Passes on the solution norm, with the line search |
 | `di04` | Suite | Nonlinear springs with `smooth` curves | Waits for that interpolation |
-| `dy16`, `dy17` | Suite | Trusses, dynamic; `dy17` has body force and mass damping | `dy16` passes: FEBio's 100 steps and 276 iterations exactly, solution norm to 1.4e-5 ([dynamics.md](dynamics.md)). `dy17` (1000 steps, constant body force and mass damping on the trusses): FEBio's 1000 steps, solution norm to 2e-8; FEBio ran it with BFGS and took 3208 iterations where Newton takes 3010 |
+| `dy16`, `dy17` | Suite | Trusses, dynamic; `dy17` has body force and mass damping | `dy16` passes: FEBio's 100 steps and 276 iterations (observed equal), solution norm to 1.4e-5 ([dynamics.md](dynamics.md)). `dy17` (1000 steps, constant body force and mass damping on the trusses): FEBio's 1000 steps, solution norm to 2e-8; FEBio ran it with BFGS and took 3208 iterations where Newton takes 3010; with FEBio's value in every area this code takes 3208 as well |
 | `ch_chord_slack_tension` | `references/small_problems` | One nonlinear spring from slack into tension | Passes in a run |
 | `ch_truss_chords`, `ch_spring_chords` | `references/small_problems`, new | Chord networks on a block: load sharing, three spring types, slack at the start | Pass |
 | Tension-only truss | No FEBio counterpart | Checked against the linear truss where both apply, against finite differences, and by its own gradients | Passes. A FEBio comparison needs the material in FEBio (decision C1) |

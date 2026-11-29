@@ -4,7 +4,7 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 
 **Status, November 27, 2026.** The code was merged to `main` (pull request 2) and has been run on CPU and on a GPU. Its evaluation functions now take `device=None`, Warp's current device, instead of `"cpu"`. The text below is the draft as reviewed, updated where the merge changed a fact.
 
-**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and the reporting of `tangent_scale`: the coverage report now lists it as having no effect on the solution, since FEBio applies it to the tangent only, and the exact tangent is used. Decision T14 (how a scaled Newton tangent sits beside the true one) was built later that day as proposed, option (a), and is not applied by default; see the note under the decision table. The open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
+**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and `tangent_scale`: FEBio applies it to the tangent only, so it does not change the solution. Decision T14 (how a scaled Newton tangent sits beside the true one) was built later that day as proposed, option (a): the choice `material_tangent` of `build_system`, `"exact"` by default and `"febio"` for the scaled term, with a row in the coverage report where a model sets it and it is not applied; see the note under the decision table. The open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
 
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
@@ -352,6 +352,6 @@ Each question was checked before being asked: against the FEBio source (develop,
 2. Assembly: decided, full assembly ([assembly.md](assembly.md)).
 3. A three-field element, so the uncoupled HGO can run (element work). Not built.
 4. A truss domain on the `linear truss` law and a discrete spring domain: built ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
-5. `tangent_scale` as a Newton tangent, and per-element material axes. Not built.
+5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: not built.
 6. The timings on a GPU. The tests have been run there (November 27).
 6. Later, as dedicated work: the superelastic law.

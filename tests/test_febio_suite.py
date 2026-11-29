@@ -12,9 +12,10 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 33 of those. Of these, 27 are compared with
+and the coverage report accepts 37 of those. Of these, 31 are compared with
 FEBio: the 21 of the two groups below here with the default strategy, five in
-other test modules, and dy02 with FEBio's strategy only. The 18 that FEBio
+other test modules, dy02 with FEBio's strategy only, and the four with two
+analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py. The 18 that FEBio
 ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
 `nonlinear`).
 

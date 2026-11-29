@@ -66,18 +66,18 @@ With the models in the materials draft (#2), all twelve material-point cases agr
 
 **The FEBio test suite** (https://github.com/febiosoftware/TestSuite, commit `986005f`), 549 input files. `references/febio_suite/survey.py` lists the materials, elements, contact types and loads each one needs, so that at any time we can say which suite inputs FEBio-Warp should be able to run. By material alone today: 156 use only materials FEBio-Warp has, 194 need a missing material, 35 are rigid only, and 164 are fluid, mixture or FSI and set aside.
 
-**The suite scoreboard.** `tools/suite_scoreboard.py` runs the coverage report of the run path (`inspect_model`) over every solid-module input of the suite, runs the runnable ones with FEBio's value in every area, and compares steps, iterations and the solution norm with the values the suite stores. It prints the totals, the missing features by the number of inputs each is the sole blocker of, and one row per runnable input; `--json` and `--compare` list what a change moved. It replaces `tools/survey_inputs.py`, which called the older coverage report. On `main` at `572e3bf` (November 28, 2026, Quadro RTX 8000 for the GPU column), with the norm compared at 1e-4:
+**The suite scoreboard.** `tools/suite_scoreboard.py` runs the coverage report of the run path (`inspect_model`) over every solid-module input of the suite, runs the runnable ones with FEBio's value in every area, and compares steps, iterations and the solution norm with the values the suite stores. It prints the totals, the missing features by the number of inputs each is the sole blocker of, and one row per runnable input; `--json` and `--compare` list what a change moved. It replaces `tools/survey_inputs.py`, which called the older coverage report. As observed on November 29, 2026, with the constant body force, FEBio's quasi-Newton strategies and several analysis steps built (Quadro RTX 8000 for the GPU column), with the norm compared at 1e-4; the column `main` is `572e3bf`, before those, where CPU and `cuda:0` gave the same totals:
 
-| | CPU | `cuda:0` |
-| --- | --- | --- |
-| Solid-module inputs | 374 | 374 |
-| Runnable | 27 | 27 |
-| Steps, iterations and norm are FEBio's (`counts`) | 10 | 10 |
-| The norm agrees on another path (`norm`) | 11 | 11 |
-| The norm differs (`sh52`, `mi16`: the solution at the end is zero) | 2 | 2 |
-| No stored values (`oi06`, `oi08`, `oi10`, `oi11`) | 4 | 4 |
+| | `main` | CPU | `cuda:0` |
+| --- | --- | --- | --- |
+| Solid-module inputs | 374 | 374 | 374 |
+| Runnable | 27 | 37 | 37 |
+| Steps and iterations equal FEBio's in this run, and the norm agrees (`counts`) | 10 | 29 | 28 or 29 |
+| The norm agrees on another path (`norm`) | 11 | 3 | 4 or 3 |
+| The norm differs (`sh52`, and on `main` also `mi16`: the solution at the end is zero) | 2 | 1 | 1 |
+| No stored values (`oi06`, `oi08`, `oi10`, `oi11`) | 4 | 4 | 4 |
 
-`sh58` (105 dynamic steps with the line search at its threshold) took 434 iterations on CPU and 432 to 434 on `cuda:0` (it varies from run to run there) where FEBio took 435, so it is in the `norm` row on both; `tests/test_febio_suite.py` allows it 5. The scoreboard is a tool for the working loop; the lists in the tests, with their tolerances and reasons, stay the record of what is verified.
+The ten inputs that became runnable are `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` (the constant body force) and `ms01`, `ms02`, `ms03` and `ms05` (several steps). The `norm` row on CPU is `di03` and `mi31`, whose BFGS paths depend on round-off in FEBio as here (`tests/test_febio_suite.py` has the measurements), and `sh58` (105 dynamic steps with the line search at its threshold: 434 iterations on CPU where FEBio took 435). On `cuda:0` the count of `sh58` varies from run to run (430 to 437 over 20 runs on `main`; [linear_solve.md](linear_solve.md) has ten more), so it was in the `counts` row in one of two runs there and in the `norm` row in the other, and `sh05` joined the `norm` row in both with 126 iterations against FEBio's 125. A count is a sum of decisions at thresholds, so `counts` means equal as observed in that run, not a promise; the test gives `sh58` an allowance of 2 on CPU and 10 on CUDA. The scoreboard is a tool for the working loop; the lists in the tests, with their tolerances and reasons, stay the record of what is verified.
 
 How far the suite covers what the valve and device models use (problems in scope):
 
