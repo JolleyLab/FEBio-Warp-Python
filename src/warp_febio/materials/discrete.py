@@ -7,6 +7,7 @@ two-node elements. FEBio reads these from two places:
 
     <Material>   type "linear truss"                      (FETrussMaterial)
                  type "tension-only linear truss"         (FEBio-Warp only)
+                 type "smooth tension-only linear truss"  (FEBio-Warp only)
     <Discrete>   <discrete_material> of type "linear spring",
                  "tension-only linear spring", "nonlinear spring"
                                                           (FEDiscreteElasticMaterial)
@@ -28,7 +29,7 @@ import numpy as np
 
 from .febio import IMPLEMENTED, NOT_SUPPORTED, MaterialIssue
 from .models.linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
-from .models.linear_truss import LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+from .models.linear_truss import LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
 from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring
 
 
@@ -48,20 +49,33 @@ def _failed(issues) -> bool:
 
 # Truss material type strings and their laws. "tension-only linear truss" is
 # not a FEBio type: it has the parameters of "linear truss" and no stress in
-# compression (materials/models/linear_truss.py).
-TRUSS_LAWS = {"linear truss": LINEAR_TRUSS, "tension-only linear truss": TENSION_ONLY_LINEAR_TRUSS}
+# compression. "smooth tension-only linear truss" is not one either: the
+# same with the corner at a stretch of 1 rounded over `smoothing_strain`
+# (materials/models/linear_truss.py).
+TRUSS_LAWS = {
+    "linear truss": LINEAR_TRUSS,
+    "tension-only linear truss": TENSION_ONLY_LINEAR_TRUSS,
+    "smooth tension-only linear truss": SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
+}
 FEBIO_WARP_ONLY = "not a FEBio material: FEBio-Warp only, FEBio will not read this input"
 
 
 def resolve_truss_material(material):
-    """A truss material -> (law, [E, v], density, issues)."""
+    """A truss material -> (law, [E, v], density, issues); for the smooth
+    tension-only truss the values are [E, v, smoothing_strain]."""
     record = getattr(material, "params", material)
     febio_type = record.attrs.get("type")
     issues = []
     if febio_type not in TRUSS_LAWS:
         issues.append(MaterialIssue("material", str(febio_type), NOT_SUPPORTED, "not a truss material"))
         return None, None, None, issues
-    _unknown_children(record, ("E", "v", "density"), febio_type, issues)
+    smooth = febio_type == "smooth tension-only linear truss"
+    _unknown_children(record, ("E", "v", "density") + (("smoothing_strain",) if smooth else ()), febio_type, issues)
+    w = float(record.get("smoothing_strain", 0.0)) if smooth else 0.0
+    if w < 0.0:
+        issues.append(
+            MaterialIssue("material parameter", f"{febio_type}.smoothing_strain", NOT_SUPPORTED, "must not be negative")
+        )
     E = record.get("E")
     v = float(record.get("v", 0.5))
     if E is None or not float(E) > 0.0:
@@ -72,7 +86,8 @@ def resolve_truss_material(material):
         return None, None, None, issues
     note = FEBIO_WARP_ONLY if febio_type != "linear truss" else ""
     issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, note))
-    return TRUSS_LAWS[febio_type], [float(E), v], float(record.get("density", 1.0)), issues
+    values = [float(E), v, w] if smooth else [float(E), v]
+    return TRUSS_LAWS[febio_type], values, float(record.get("density", 1.0)), issues
 
 
 def resolve_discrete_material(record):

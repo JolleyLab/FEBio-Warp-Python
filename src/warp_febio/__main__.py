@@ -69,6 +69,9 @@ def main(argv=None):
             p.add_argument(
                 "--spring-smoothing-length", type=float, default=None, help="with --springs smooth: the rounding length"
             )
+            p.add_argument(
+                "--truss-smoothing-strain", type=float, default=None, help="with --trusses smooth: the rounding strain"
+            )
             p.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
     args = parser.parse_args(argv)
 
@@ -93,6 +96,8 @@ def main(argv=None):
             chosen[c.argument] = getattr(args, c.argument)
     if args.spring_smoothing_length is not None:
         chosen["spring_smoothing_length"] = args.spring_smoothing_length
+    if args.truss_smoothing_strain is not None:
+        chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
     try:
         system = build_system(model, device=args.device, **chosen)
         print(describe(system.choices))

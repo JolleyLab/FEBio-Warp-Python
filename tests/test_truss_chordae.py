@@ -19,6 +19,13 @@ Rest lengths (item G2)
               has slack_length 0 and the rest lengths raised by FEBio's
               slack length.
 
+Chords that carry no compression (item G4)
+    The `trusses` choice of `build_system` and the smooth tension-only truss
+    law. FEBio has neither, so the checks are: equality with FEBio's linear
+    truss where every chord is stretched (`ch_truss_chords`), closed forms,
+    central differences, and the valve-like case, where the chord FEBio
+    compresses carries nothing.
+
 A valve-like case (item G3)
     `vl_fold_truss_chords`: a folded leaflet with self-contact, pressure,
     mass damping and a branched truss network in a dynamic step, one chord
@@ -40,12 +47,15 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.analysis.choices import FEBIO
 from warp_febio.analysis.steps import build_system, run
+from warp_febio.assembly.system import State
 from warp_febio.elements.truss_domain import TrussDomain
 from warp_febio.io import read_feb
+from warp_febio.materials.models.linear_truss import SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+from warp_febio.model import Record
 
 wp.config.quiet = True
 
@@ -238,6 +248,198 @@ class ValveLikeTrussCaseTests(unittest.TestCase):
         # Forces on the junction: the trunk pulls it back, the branches forward.
         net = -trunk * axis[0] + left * axis[1] + right * axis[2]
         self.assertLess(np.linalg.norm(net), 0.02 * trunk)
+
+
+class SmoothTensionOnlyTrussTests(unittest.TestCase):
+    """The smooth tension-only linear truss (FEBio-Warp only): the
+    tension-only truss outside a band around a stretch of 1, so FEBio's
+    linear truss above the band; continuous stiffness inside it; a two-sided
+    gradient with respect to the rest length at the corner. Closed forms
+    and central differences: FEBio has no such law."""
+
+    E, AREA, LENGTH, W = 150.0, 0.5, 2.0, 0.01
+
+    def one_truss(self, law, row, stretch, rest_length=None):
+        """One truss along x of length LENGTH, its second node moved so that
+        the current length is stretch times LENGTH."""
+        X = np.array([[0.0, 0, 0], [self.LENGTH, 0, 0]])
+        rest = None if rest_length is None else [rest_length]
+        term = TrussDomain("one", X[None], np.array([[0, 1]]), self.AREA, [row], 2, DEVICE, model=law, rest_length=rest)
+        u = [[0.0, 0, 0], [(stretch - 1.0) * self.LENGTH, 0, 0]]
+        return term, State(0.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+
+    def force(self, law, row, stretch, rest_length=None):
+        term, state = self.one_truss(law, row, stretch, rest_length)
+        self.assertEqual(term.update(state), 0)
+        return float(term.data["axial_force"].numpy()[0]), float(term.data["axial_tangent"].numpy()[0])
+
+    def test_is_the_tension_only_truss_outside_the_band_and_at_zero_width(self):
+        smooth, sharp = SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+        for stretch in (0.8, np.exp(-1.5 * self.W), np.exp(1.5 * self.W), 1.1, 1.5):
+            np.testing.assert_allclose(
+                self.force(smooth, [self.E, 0.5, self.W], stretch),
+                self.force(sharp, [self.E, 0.5], stretch),
+                atol=1e-13,
+            )
+        for stretch in (0.9, 0.999, 1.0, 1.001, 1.2):
+            self.assertEqual(self.force(smooth, [self.E, 0.5, 0.0], stretch), self.force(sharp, [self.E, 0.5], stretch))
+        # Above the band both are FEBio's linear truss: N = E ln(lambda) L A / l.
+        N, _ = self.force(smooth, [self.E, 0.5, self.W], 1.1)
+        self.assertAlmostEqual(N, self.E * np.log(1.1) * self.AREA / 1.1, delta=1e-12)
+
+    def test_force_is_within_its_bound_and_stiffness_is_its_derivative(self):
+        smooth, sharp = SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+        row, h = [self.E, 0.5, self.W], 1e-6
+        worst = 0.0
+        # 24 points, so that none is an edge of the band, where the slope
+        # has a kink and a central difference is of first order only; the
+        # middle of the band is checked after the loop.
+        for x in np.linspace(-1.2 * self.W, 1.2 * self.W, 24):
+            stretch = float(np.exp(x))
+            N, dN = self.force(smooth, row, stretch)
+            N_sharp, _ = self.force(sharp, row[:2], stretch)
+            worst = max(worst, (N - N_sharp) * stretch / self.AREA)  # as a Kirchhoff stress
+            self.assertGreaterEqual(N, 0.0)
+            # dN/dl against a central difference in the current length.
+            up, down = (self.force(smooth, row, stretch + sign * h / self.LENGTH)[0] for sign in (1.0, -1.0))
+            self.assertAlmostEqual(dN, (up - down) / (2 * h), delta=1e-6 * self.E)
+        # The largest difference is E w / 4, at a stretch of 1.
+        self.assertLess(worst, self.E * self.W / 4.0)
+        self.assertGreater(worst, 0.8 * self.E * self.W / 4.0)
+        at_rest, _ = self.force(smooth, row, 1.0)
+        self.assertAlmostEqual(at_rest, self.E * self.W / 4.0 * self.AREA, delta=1e-12)
+
+    def test_gradient_with_respect_to_the_rest_length_is_two_sided(self):
+        """At its rest length the smooth truss has a gradient with respect to
+        the rest length that equals the central difference. The tension-only
+        truss has a corner there: reverse mode returns the slope of the
+        active side, -E A / L, and the central difference is half of it."""
+        h = 1e-6
+
+        def gradient_and_difference(law, row):
+            term, state = self.one_truss(law, row, 1.0)
+            tape = wp.Tape()
+            with tape:
+                N = term.axial_force(state)
+            tape.backward(grads={N: wp.ones(1, dtype=wp.float64, device=DEVICE)})
+            adjoint = float(term.rest_length.grad.numpy()[0])
+            up, down = (self.force(law, row, 1.0, self.LENGTH + sign * h)[0] for sign in (1.0, -1.0))
+            return adjoint, (up - down) / (2 * h)
+
+        slope = self.E * self.AREA / self.LENGTH
+        adjoint, fd = gradient_and_difference(SMOOTH_TENSION_ONLY_LINEAR_TRUSS, [self.E, 0.5, self.W])
+        # d/dL of E (x + w)^2 / (4 w) L A / l at l = L, x = ln(l / L) = 0.
+        self.assertAlmostEqual(adjoint, -slope / 2.0 + self.E * self.W * self.AREA / (4.0 * self.LENGTH), delta=1e-10)
+        self.assertAlmostEqual(adjoint, fd, delta=1e-6 * slope)
+        adjoint, fd = gradient_and_difference(TENSION_ONLY_LINEAR_TRUSS, [self.E, 0.5])
+        self.assertAlmostEqual(adjoint, -slope, delta=1e-10)
+        self.assertAlmostEqual(fd, -slope / 2.0, delta=1e-5 * slope)
+
+
+class TrussChoiceTests(unittest.TestCase):
+    """`build_system(model, trusses=...)`: the linear truss parts of an input
+    run as chords that carry no compression, without editing the input."""
+
+    def chord_stress(self, results, part):
+        return np.stack([s.stress[part][:, :3].sum(axis=1) for s in results.states])
+
+    def test_default_is_the_input(self):
+        _, model = load("vl_fold_truss_chords")
+        system = build_system(model, device=DEVICE)
+        self.assertEqual(system.choices["trusses"], "febio")
+        self.assertEqual(
+            [t.law.febio_type for t in system.all_terms if isinstance(t, TrussDomain)], ["linear truss"] * 2
+        )
+        self.assertFalse(any("trusses=" in e.note for e in system.report.entries))
+
+    def test_tension_only_equals_febio_while_every_chord_is_stretched(self):
+        """`ch_truss_chords`: four chords, all in tension. FEBio's results for
+        its linear truss are those of the tension-only truss."""
+        ref, model = load("ch_truss_chords")
+        system = build_system(model, device=DEVICE, trusses="tension-only")
+        results = run(system)
+        ((items, u, _),) = records(ref, "ux")
+        nodes = model.mesh.node_index(items)
+        close(self, np.stack([s.displacement[nodes] for s in results.states]), u, 1e-8, "displacement")
+        ((_, stress, _),) = records(ref, "sx")
+        close(self, np.stack([s.stress["Chords"] for s in results.states]), stress, 1e-8, "stress")
+        (row,) = [e for e in system.report.entries if "trusses=" in e.note]
+        self.assertEqual((row.febio_name, row.where), ("linear truss", "part Chords"))
+        self.assertIn("not a FEBio material", row.note)
+
+    def test_a_chord_that_febio_compresses_carries_nothing(self):
+        """`vl_fold_truss_chords`: in FEBio the flap chord is in compression
+        from the first step. As a tension-only truss it carries exactly
+        zero, the network stays in tension, and the flaps still meet."""
+        ref, model = load("vl_fold_truss_chords")
+        febio_flap = records(ref, "sx")[1][1][:, 0, :3].sum(axis=1)
+        self.assertLess(febio_flap[-1], -100.0)  # kPa: FEBio's chord pushes
+        system = build_system(model, device=DEVICE, **{**FEBIO, "trusses": "tension-only"})
+        results = run(system)
+        self.assertEqual(len(results.states), 61)
+        np.testing.assert_array_equal(self.chord_stress(results, "FlapChord")[1:], 0.0)
+        np.testing.assert_array_equal(np.stack([s.axial_force["FlapChord"] for s in results.states[1:]]), 0.0)
+        network = self.chord_stress(results, "Chords")
+        self.assertGreater(network[1:].min(), 0.0)
+        # The network is not the flap chord's neighbor, so its stress stays
+        # near FEBio's: within 5 percent of the largest value (measured: 0.9).
+        febio_network = records(ref, "sx")[0][1][:, :, :3].sum(axis=2)
+        self.assertLess(np.abs(network - febio_network).max(), 0.05 * febio_network.max())
+        self.assertGreater(results.states[-1].surface["leaflet"]["contact area"], 1.0)
+        notes = [e.where for e in system.report.entries if 'trusses="tension-only"' in e.note]
+        self.assertEqual(notes, ["part Chords", "part FlapChord"])
+
+    @full_tier("three more runs of the valve-like case")
+    def test_smooth_is_within_its_bound_of_tension_only(self):
+        _, model = load("vl_fold_truss_chords")
+        w = 1e-4
+        system = build_system(model, device=DEVICE, truss_smoothing_strain=w, **{**FEBIO, "trusses": "smooth"})
+        results = run(system)
+        flap = self.chord_stress(results, "FlapChord")
+        E = 150000.0
+        # Never compression, and never more than the law gives at a stretch
+        # of 1: tau = E w / 4, as a Cauchy stress (v = 0.5, so J = 1).
+        self.assertGreaterEqual(flap.min(), 0.0)
+        self.assertLessEqual(flap.max(), E * w / 4.0 * (1.0 + 1e-9))
+        # At rest the smooth law pulls with E w / 4, which the network gives
+        # up in the first steps (its trunk is slack for two of them); after
+        # that the network is in tension, as with the tension-only law.
+        network = self.chord_stress(results, "Chords")
+        np.testing.assert_allclose(network[0], E * w / 4.0, rtol=1e-12)
+        self.assertGreaterEqual(network.min(), 0.0)
+        self.assertGreater(network[10:].min(), 0.0)
+        rows = [e for e in system.report.entries if 'trusses="smooth"' in e.note]
+        self.assertEqual(len(rows), 2)
+        self.assertIn(f"at most {E * w / 4.0:g}", rows[0].note)
+        # A smoothing strain of zero is the tension-only law.
+        sharp = run(build_system(model, device=DEVICE, **{**FEBIO, "trusses": "tension-only"}))
+        zero = run(build_system(model, device=DEVICE, truss_smoothing_strain=0.0, **{**FEBIO, "trusses": "smooth"}))
+        np.testing.assert_allclose(zero.states[-1].displacement, sharp.states[-1].displacement, atol=1e-10)
+        # And the rounded law ends within 1 percent of it in the network.
+        np.testing.assert_allclose(network[-1], self.chord_stress(sharp, "Chords")[-1], rtol=0.01)
+
+    def test_what_is_refused(self):
+        _, model = load("ch_truss_chords")
+        with self.assertRaisesRegex(ValueError, "needs truss_smoothing_strain"):
+            build_system(model, device=DEVICE, trusses="smooth")
+        with self.assertRaisesRegex(ValueError, "no effect"):
+            build_system(model, device=DEVICE, truss_smoothing_strain=1e-3)
+        with self.assertRaisesRegex(ValueError, "trusses must be one of"):
+            build_system(model, device=DEVICE, trusses="slack")
+
+    def test_material_type_in_an_input(self):
+        """The law can also be named in an input, which FEBio will not read;
+        the coverage report says so."""
+        _, model = load("ch_truss_chords")
+        material = model.material("chord")
+        material.params.attrs["type"] = "smooth tension-only linear truss"
+        material.params.children.append(Record("smoothing_strain", {}, value=1e-3))
+        system = build_system(model, device=DEVICE)
+        (term,) = [t for t in system.all_terms if isinstance(t, TrussDomain)]
+        self.assertIs(term.law, SMOOTH_TENSION_ONLY_LINEAR_TRUSS)
+        np.testing.assert_allclose(term.params.numpy()[0], [150.0, 0.5, 1e-3])
+        notes = [e.note for e in system.report.entries if e.febio_name == "smooth tension-only linear truss"]
+        self.assertTrue(any("FEBio will not read this input" in n for n in notes))
 
 
 if __name__ == "__main__":

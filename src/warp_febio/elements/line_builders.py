@@ -21,6 +21,11 @@ import numpy as np
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED
 from ..materials.discrete import chord_curve_closed_form, resolve_discrete_material, resolve_truss_material
 from ..materials.models.linear_spring import SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
+from ..materials.models.linear_truss import (
+    LINEAR_TRUSS,
+    SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
+    TENSION_ONLY_LINEAR_TRUSS,
+)
 from .discrete_domain import DiscreteDomain
 from .truss_domain import TrussDomain
 
@@ -69,9 +74,76 @@ def truss_coverage(model, block, dom) -> list:
     return rows
 
 
-def build_truss_domain(model, block, fields, device) -> TrussDomain:
+#: How the trusses of an input are run (build_system, `trusses`).
+#:
+#:   "febio"         as the input says, the default: FEBio's "linear truss"
+#:                   carries compression.
+#:   "tension-only"  every "linear truss" part as the "tension-only linear
+#:                   truss": the same law with nothing below a stretch of
+#:                   1. For chordae, which carry no compression. Not FEBio's
+#:                   model: the two agree while every truss is stretched.
+#:   "smooth"        every "linear truss" part as the "smooth tension-only
+#:                   linear truss", with the smoothing strain given. For
+#:                   optimization over chord lengths. Not FEBio's model:
+#:                   within the smoothing strain of a stretch of 1 the
+#:                   stress differs from the tension-only law by at most
+#:                   E w / 4.
+#:
+#: A part whose material is already one of the two FEBio-Warp laws is left
+#: as the input has it.
+TRUSS_MODES = ("febio", "tension-only", "smooth")
+
+
+def truss_form(law, values, trusses: str = "febio", smoothing_strain: float = 0.0):
+    """The law and parameter values a truss material is run with under
+    `trusses` (one of TRUSS_MODES)."""
+    if law is LINEAR_TRUSS and trusses == "tension-only":
+        return TENSION_ONLY_LINEAR_TRUSS, list(values)
+    if law is LINEAR_TRUSS and trusses == "smooth":
+        return SMOOTH_TENSION_ONLY_LINEAR_TRUSS, [values[0], values[1], smoothing_strain]
+    return law, list(values)
+
+
+def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> list:
+    """Coverage rows for a `trusses` other than "febio": which truss parts
+    are run with another law than the input's, and what that changes."""
+    rows = []
+    if trusses == "febio":
+        return rows
+    for block in model.mesh.blocks:
+        dom = model.domain_of(block.name)
+        if not is_truss(block, dom):
+            continue
+        law, values, _, _ = resolve_truss_material(model.material(dom.material))
+        if law is None:
+            continue
+        where = f"part {block.name}"
+        if law is not LINEAR_TRUSS:
+            note = f'trusses="{trusses}": not a "linear truss", run as the input has it'
+        elif trusses == "tension-only":
+            note = (
+                'trusses="tension-only": run as "tension-only linear truss" (not a FEBio material: FEBio-Warp '
+                "only), which carries nothing below a stretch of 1, where FEBio's linear truss carries "
+                "compression. The same as the input's law while the truss is stretched"
+            )
+        else:
+            E, area = values[0], float(dom.params.get("cross_sectional_area"))
+            note = (
+                'trusses="smooth": run as "smooth tension-only linear truss" (not a FEBio material: FEBio-Warp '
+                f"only) with smoothing_strain {smoothing_strain:g}; nothing is carried below a stretch of "
+                f"{np.exp(-smoothing_strain):.6g}, and within the smoothing strain of a stretch of 1 the stress "
+                f"differs from the tension-only law by at most {E * smoothing_strain / 4.0:g} "
+                f"(a force of about {E * area * smoothing_strain / 4.0:g})"
+            )
+        rows.append(("material", law.febio_type, IMPLEMENTED, where, note))
+    return rows
+
+
+def build_truss_domain(model, block, fields, device, trusses: str = "febio", smoothing_strain: float = 0.0):
+    """The TrussDomain of one part. `trusses` is one of TRUSS_MODES."""
     dom = model.domain_of(block.name)
     law, values, density, _ = resolve_truss_material(model.material(dom.material))
+    law, values = truss_form(law, values, trusses, smoothing_strain)
     conn = block.connectivity
     return TrussDomain(
         block.name,
