@@ -25,7 +25,8 @@ Each is a short note with a flow diagram, the FEBio source it follows, the appro
 
 | Area | Note | Decision points | Needed by |
 |---|---|---|---|
-| Dynamics, mass damping, steps (template code for one dynamic step with mass damping; several steps design only) | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Valve and device |
+| Dynamics, mass damping (template code for a dynamic step series with mass damping; several steps are in their own note) | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Valve and device |
+| Several analysis steps, with activation by step (template code: the steps of a model run in sequence with one system, a mask and acting terms per step; the suite's two-step problems take FEBio's time steps and iterations; gradients across a step boundary) | [steps.md](steps.md) | [ST1 to ST6](steps.md#7-decision-points) | Valve and device |
 | Trusses and springs, with chordae as the first application (template code, static and dynamic) | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve |
 | Contact in the run (template code: FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings; the open mitral input closes) | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Valve and device |
 | Linear solve, nonlinear strategy, first GPU runs (FEBio's line search; a sparse solve on the host and cuDSS on the device, also with a pattern that only grows and reused factors; measurements). What a valve closure asks of cuDSS is in [cudss_needs.md](cudss_needs.md) | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Valve and device |
