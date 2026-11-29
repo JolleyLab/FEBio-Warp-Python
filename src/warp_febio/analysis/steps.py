@@ -261,7 +261,8 @@ def build_system(
     material_tangent: "exact" (the default: the derivative of the stress in
     the tangent of the iteration) or "febio" (FEBio's tangent, which adds
     the term of a material's `tangent_scale`, isotropic Lee-Sacks; without
-    such a material the two are one). BrickDomain.apply_tangent_scale. The
+    such a material the two are one). It is independent of `nonlinear`:
+    any strategy runs with either tangent. BrickDomain.apply_tangent_scale. The
     converged states agree within the convergence tolerances, and the
     adjoint always has the exact tangent. Solids through warp.fem (tet4,
     and hex8 with solids="warp.fem") have the exact tangent only; the

@@ -189,6 +189,32 @@ class Solve(unittest.TestCase):
             np.testing.assert_allclose(x.numpy().reshape(-1), H @ probe, rtol=1e-9, atol=1e-12)
         self.assertEqual(strategy.nups, 6)
 
+    def test_the_inner_products_of_a_solve_are_kept_on_the_device(self):
+        """A solve writes each inner product into the strategy's device
+        array and reads it there. After a solve the array holds, pair by
+        pair, the numbers of FEBio's two loops: (w . tmp) on the way in,
+        (v . x) on the way out."""
+        strategy, reference = self.strategy()
+        for _ in iterate(strategy, reference, self.K_true, self.b, 5):
+            pass
+        self.assertEqual(strategy.coefficients.device, wp.get_device(DEVICE))
+        x, _ = strategy.solve(vec(self.b))
+        V, W = strategy.V.numpy().reshape(strategy.buffer, -1), strategy.W.numpy().reshape(strategy.buffer, -1)
+        pairs, expected, tmp = strategy._pairs(), [], self.b.copy()
+        for k in reversed(pairs):
+            expected.append(W[k] @ tmp)
+            tmp = tmp + expected[-1] * V[k]
+        y = np.linalg.solve(self.K, tmp)
+        for k in pairs:
+            expected.append(V[k] @ y)
+            y = y + expected[-1] * W[k]
+        self.assertEqual(len(pairs), 5)
+        scale = abs(np.array(expected)).max()
+        np.testing.assert_allclose(
+            strategy.coefficients.numpy()[: len(expected)], expected, rtol=1e-9, atol=1e-12 * scale
+        )
+        np.testing.assert_allclose(x.numpy().reshape(-1), y, rtol=1e-9, atol=1e-12 * abs(y).max())
+
     def test_without_updates_it_is_the_back_substitution(self):
         strategy, _ = self.strategy()
         x, iterations = strategy.solve(vec(self.b))
@@ -303,6 +329,26 @@ class AcrossSteps(unittest.TestCase):
         strategy = ModifiedNewton("direct")
         self.assertTrue(strategy.update(1.0, None, None, None))
         self.assertTrue(strategy.begin_step(settings(reform_each_time_step=False)))  # max_ups 0
+
+    def test_full_newton_factors_and_back_solves_with_a_direct_method(self):
+        """The default strategy solves through `factor` and `back_solve`
+        where the method has factors, so the two are counted apart; an
+        iterative method and "cudss-reuse" go through `solve` in one call."""
+        from warp_febio.solvers.linear import warp_linear
+
+        A, K = spd_matrix()
+        b = np.random.default_rng(3).normal(size=3 * N)
+        expected = np.linalg.solve(K, b)
+        for method, factored in (("sparse", True), ("direct", True), ("cg", False)):
+            with self.subTest(method=method):
+                strategy = FullNewton(method)
+                before = dict(warp_linear.STATS)
+                strategy._take(A)
+                x, _ = strategy.solve(vec(b))
+                np.testing.assert_allclose(x.numpy().reshape(-1), expected, rtol=1e-9, atol=1e-12)
+                self.assertEqual(warp_linear.STATS["factorizations"] - before["factorizations"], int(factored))
+                self.assertEqual(warp_linear.STATS["back_solves"] - before["back_solves"], int(factored))
+        self.assertNotIn("cudss-reuse", FullNewton.FACTORED)
 
     def test_the_default_strategy_is_not_febios_loop(self):
         self.assertFalse(FullNewton("direct").febio_rules)
@@ -540,6 +586,31 @@ class Limits(unittest.TestCase):
         # The default strategy keeps the check it had before: no such limit.
         _, iterations = self.step(strategy_of=lambda s: FullNewton("direct"), max_residual=1e-30)
         self.assertGreater(iterations, 0)
+
+
+class CurrentDevice(unittest.TestCase):
+    def test_a_run_does_not_depend_on_the_current_device(self):
+        """The reductions of the strategy and of the convergence norms take
+        no device argument. A run on the test device with another device
+        current takes the same iterations to the same state."""
+        others = [str(d) for d in wp.get_devices() if d != wp.get_device(DEVICE)]
+        if not others:
+            self.skipTest("one device only: needs the test device and another one")
+        ref = json.loads((CASES / "febio" / "ch_truss_chords.json").read_text())
+        results = []
+        for current in (DEVICE, *others):
+            model = read_feb(CASES / ref["input"])
+            control = model.steps[0].control
+            control.set("time_steps", 3)
+            control.child("solver").child("qn_method").set("max_ups", 10)
+            system = build_system(model, device=DEVICE, **FEBIO)
+            with wp.ScopedDevice(current):
+                out = run(system)
+            results.append(([s.iterations for s in out.states[1:]], out.states[-1].displacement))
+        scale = abs(results[0][1]).max()
+        for iterations, displacement in results[1:]:
+            self.assertEqual(iterations, results[0][0])
+            np.testing.assert_allclose(displacement, results[0][1], rtol=0, atol=1e-10 * scale)
 
 
 if __name__ == "__main__":

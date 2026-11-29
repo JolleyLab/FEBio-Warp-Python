@@ -36,7 +36,8 @@ Different, and why
     The loop holds the solution, the residual, the matrix and the update
     pairs on the device. What crosses to the host each iteration is a few
     scalars: the worst status code, the norms for the convergence tests and
-    the inner products of the updates.
+    the two inner products that decide whether an update is taken. The
+    inner products of a quasi-Newton solve stay on the device.
     Each iterate is evaluated once: `update` and `residual` after the
     increment give the convergence norms, and a reformation takes its
     tangent from the same point data.
@@ -233,6 +234,7 @@ STATS = {
     "seconds_assembly": 0.0,  # tangent and matrix, without the factorization
     "seconds_residual": 0.0,  # update of the terms and residual
     "seconds_update": 0.0,  # the quasi-Newton update and its pair loops
+    "seconds_linear": 0.0,  # the linear solve of a strategy that does not factor apart (solve())
 }
 TIMING = False
 
@@ -262,10 +264,10 @@ class _Timer:
 
 
 @wp.kernel
-def _axpy(x: wp.array(dtype=vec3d), a: wp.float64, y: wp.array(dtype=vec3d)):
-    """y += a x."""
+def _axpy_by(x: wp.array(dtype=vec3d), a: wp.array(dtype=wp.float64), k: int, y: wp.array(dtype=vec3d)):
+    """y += a[k] x, with the coefficient read on the device."""
     i = wp.tid()
-    y[i] = y[i] + a * x[i]
+    y[i] = y[i] + a[k] * x[i]
 
 
 @wp.kernel
@@ -395,15 +397,24 @@ class FullNewton(Strategy):
 
     name = "newton"
     febio_rules = False
+    #: The methods solved by `factor` and then `back_solve`: the same
+    #: operations as `solve`, counted and timed apart. The others go through
+    #: `solve` in one call: an iterative method would copy its matrix to
+    #: keep it, and "cudss-reuse" decides there whether older factors serve
+    #: as a preconditioner (cudss_reuse.py).
+    FACTORED = ("direct", "sparse", "cudss", "cudss-padded")
 
     def _take(self, A) -> None:
-        self.A = A
+        if self.linear_solver in self.FACTORED:
+            self.factors = factor(A, self.linear_solver)
+        else:
+            self.A = A
 
     def solve(self, rhs):
-        # One call, so that "cudss-reuse" can use older factors as a
-        # preconditioner (cudss_reuse.py), which factor-then-back_solve
-        # cannot.
-        return solve(self.A, rhs, self.linear_solver)
+        if self.linear_solver in self.FACTORED:
+            return super().solve(rhs)
+        with _Timer("seconds_linear", rhs.device):
+            return solve(self.A, rhs, self.linear_solver)
 
 
 class ModifiedNewton(Strategy):
@@ -445,6 +456,15 @@ class BFGS(Strategy):
     cycle_buffer the oldest pair is overwritten once the buffer is full;
     without it, later updates are counted but not stored.
 
+    A solve is a fixed sequence of launches with nothing read back: each
+    inner product is written into a one-entry slice of a device array
+    (`wp.utils.array_inner(..., out=)`, a reduction and not an atomic sum,
+    so the same from run to run) and the vector update that follows reads
+    it there. The iterative solvers of warp.optim.linear keep their scalars
+    in device arrays in the same way, as read in Warp 1.19.0. Only the two
+    inner products of an update come to the host, where the decision on
+    cmax is made.
+
     Args:
         settings: max_ups, max_buffer_size, cycle_buffer and cmax.
         linear_solver: The method of solvers/linear/warp_linear.py.
@@ -467,6 +487,10 @@ class BFGS(Strategy):
             self.W = wp.zeros((self.buffer, n), dtype=vec3d, device=device)
             self.G = wp.zeros(n, dtype=vec3d, device=device)
             self.H = wp.zeros(n, dtype=vec3d, device=device)
+            # The inner products of one solve, two per pair, and the two of
+            # an update.
+            self.coefficients = wp.zeros(2 * self.buffer, dtype=wp.float64, device=device)
+            self.dg_dh = wp.zeros(2, dtype=wp.float64, device=device)
 
     def update(self, s, D, R0, R1) -> bool:
         if self.max_ups == 0:
@@ -477,8 +501,10 @@ class BFGS(Strategy):
         n, device = D.shape[0], D.device
         with _Timer("seconds_update", device):
             wp.launch(_bfgs_g_and_h, dim=n, inputs=[R0, R1, s], outputs=[self.G, self.H], device=device)
-            dg = wp.utils.array_inner(D, self.G)
-            dh = wp.utils.array_inner(D, self.H)
+            # Both inner products in one read.
+            wp.utils.array_inner(D, self.G, out=self.dg_dh[0:1])
+            wp.utils.array_inner(D, self.H, out=self.dg_dh[1:2])
+            dg, dh = (float(v) for v in self.dg_dh.numpy())
             with np.errstate(divide="ignore", invalid="ignore"):
                 c = float(np.sqrt(np.abs(np.float64(dg) / np.float64(dh))))
             # FEBio refuses c > cmax. Refused here too, where FEBio would
@@ -511,17 +537,21 @@ class BFGS(Strategy):
         if not pairs:
             return super().solve(rhs)
         n, device = rhs.shape[0], rhs.device
-        inner = wp.utils.array_inner
+        inner, coefficients, count = wp.utils.array_inner, self.coefficients, len(pairs)
+
+        def add(a, b, x, y, slot):
+            """y += (a . b) x, with the inner product kept on the device."""
+            inner(a, b, out=coefficients[slot : slot + 1])
+            wp.launch(_axpy_by, dim=n, inputs=[x, coefficients, slot], outputs=[y], device=device)
+
         with _Timer("seconds_update", device):
             tmp = wp.clone(rhs)
-            for k in reversed(pairs):
-                wr = inner(self.W[k], tmp)
-                wp.launch(_axpy, dim=n, inputs=[self.V[k], wr], outputs=[tmp], device=device)
+            for j, k in enumerate(reversed(pairs)):
+                add(self.W[k], tmp, self.V[k], tmp, j)  # tmp += (w . tmp) v
         x, iterations = super().solve(tmp)
         with _Timer("seconds_update", device):
-            for k in pairs:
-                vr = inner(self.V[k], x)
-                wp.launch(_axpy, dim=n, inputs=[self.W[k], vr], outputs=[x], device=device)
+            for j, k in enumerate(pairs):
+                add(self.V[k], x, self.W[k], x, count + j)  # x += (v . x) w
         return x, iterations
 
 
@@ -562,9 +592,19 @@ def solve_step(
     Returns (state, iterations). Raises SolveError if the step fails; the
     caller keeps `state0`, so nothing has to be undone.
     """
-    say = say or (lambda *_: None)
     if strategy is None:
         strategy = FullNewton(linear_solver)
+    # The system's device is made current for the step, so that nothing in
+    # it depends on which device happens to be current: the reductions of
+    # the strategy and of the convergence norms take no device argument.
+    # (A probe with Warp 1.19.0 gave the right values with another device
+    # current, so this is a precaution and not a known need;
+    # tests/test_quasi_newton.py, CurrentDevice, checks the property.)
+    with wp.ScopedDevice(system.device):
+        return _solve_step(system, state0, time, settings, say or (lambda *_: None), strategy)
+
+
+def _solve_step(system: System, state0: State, time: float, settings: NewtonSettings, say, strategy: Strategy):
     device, n, fields = system.device, system.n, system.fields
     inner = wp.utils.array_inner
     dynamic = system.time_integration is not None and state0.v is not None

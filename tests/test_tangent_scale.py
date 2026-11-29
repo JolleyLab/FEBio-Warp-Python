@@ -187,6 +187,18 @@ class Domain(unittest.TestCase):
         self.assertEqual(applied.choices["material_tangent"], "febio")
         self.assertFalse([e for e in applied.report.entries if e.febio_name == "tangent_scale"])
 
+    def test_the_tangent_is_chosen_apart_from_the_strategy(self):
+        """Either Newton strategy runs with either tangent."""
+        for nonlinear in ("newton", "input"):
+            for tangent in ("exact", "febio"):
+                with self.subTest(nonlinear=nonlinear, material_tangent=tangent):
+                    system = build_system(
+                        patch(tangent_scale=10), device=DEVICE, nonlinear=nonlinear, material_tangent=tangent
+                    )
+                    (shell,) = [t for t in system.terms if hasattr(t, "apply_tangent_scale")]
+                    self.assertEqual(shell.apply_tangent_scale, tangent == "febio")
+                    self.assertEqual((system.nonlinear, system.choices["material_tangent"]), (nonlinear, tangent))
+
     def test_a_domain_that_cannot_apply_it_says_so(self):
         """hex8 through warp.fem has the exact tangent only: with FEBio's
         tangent asked for, the report says the setting has no effect in that
@@ -264,6 +276,30 @@ class Run(unittest.TestCase):
         applied, _ = self.iterations(build_system(patch(2), device=DEVICE, **FEBIO))
         self.assertEqual(len(applied), 100)
         self.assertAlmostEqual(sum(applied), self.FEBIO_ALL, delta=20)
+
+    # The same input with FEBio's default strategy, BFGS with max_ups 10, and
+    # tangent_scale 10 as the open mitral input has it: FEBio's iterations
+    # and reformations (the same build). Without tangent_scale: 779 and 107.
+    FEBIO_BFGS_FIRST_TEN = [31, 29, 27, 28, 31, 31, 29, 28, 27, 30]
+    FEBIO_BFGS_ALL = (3029, 356)
+
+    def bfgs_patch(self, steps=None):
+        model = patch(10, steps=steps)
+        model.steps[0].control.child("solver").child("qn_method").set("max_ups", 10)
+        return build_system(model, device=DEVICE, **FEBIO)
+
+    def test_febio_iterations_with_bfgs_and_tangent_scale_ten(self):
+        applied, _ = self.iterations(self.bfgs_patch(steps=10))
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(applied, self.FEBIO_BFGS_FIRST_TEN)), 1)
+
+    @full_tier("all 100 steps with BFGS and tangent_scale 10, 3,000 iterations; about a minute on CPU")
+    def test_febio_iterations_and_reformations_with_bfgs_over_the_whole_run(self):
+        from warp_febio.solvers.nonlinear import newton
+
+        newton.reset_stats()
+        applied, _ = self.iterations(self.bfgs_patch())
+        self.assertAlmostEqual(sum(applied), self.FEBIO_BFGS_ALL[0], delta=30)
+        self.assertAlmostEqual(newton.STATS["reformations"], self.FEBIO_BFGS_ALL[1], delta=6)
 
 
 if __name__ == "__main__":

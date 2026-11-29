@@ -55,6 +55,7 @@ import time
 import numpy as np
 import warp as wp
 
+from . import cudss
 from .cudss import CudssNumericalError, CudssUnavailable, _modules
 
 #: Relative residual at which the preconditioned Krylov solve stops.
@@ -185,6 +186,8 @@ class PaddedCudssSolver:
             multithreading_lib=_threading_layer(),
         )
         self.solver = nsa.DirectSolver(self.factored_matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
+        if cudss.DETERMINISTIC:
+            cudss.set_deterministic(self.solver)
         if REORDERING is not None or HOST_THREADS is not None:
             import nvmath.bindings.cudss as bindings
 

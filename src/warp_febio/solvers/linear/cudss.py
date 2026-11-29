@@ -34,7 +34,35 @@ the hybrid-memory or multi-GPU modes.
 
 from __future__ import annotations
 
+import time
+
+import numpy as np
 import warp as wp
+
+#: cuDSS's deterministic mode (CUDSS_CONFIG_DETERMINISTIC_MODE, cuDSS 0.7.0
+#: and later) for solvers made from here on, in this module and in
+#: cudss_reuse.py. Off, cuDSS's default: a factorization and solve of the
+#: same matrix can then differ in the last digits from one call to the next.
+#: nvmath-python 1.0.1 has no option for it; it is set through its bindings.
+DETERMINISTIC = False
+
+#: Counters, for measurements: analyses (reordering and symbolic
+#: factorization) by CudssSolver, and the seconds in them.
+STATS = {"analyses": 0, "seconds_analysis": 0.0}
+
+
+def reset_stats() -> None:
+    STATS["analyses"], STATS["seconds_analysis"] = 0, 0.0
+
+
+def set_deterministic(solver) -> None:
+    """Switch an nvmath DirectSolver to cuDSS's deterministic mode, before
+    its analysis. Uses the solver's configuration pointer, which
+    nvmath-python keeps as a plain attribute (1.0.1; not documented)."""
+    import nvmath.bindings.cudss as bindings
+
+    value = np.array([1], dtype=np.int32)
+    bindings.config_set(solver.config_ptr, bindings.ConfigParam.DETERMINISTIC_MODE, value.ctypes.data, value.nbytes)
 
 
 class CudssUnavailable(RuntimeError):
@@ -130,7 +158,13 @@ class CudssSolver:
                 multithreading_lib=_threading_layer(),
             )
             self.solver = nsa.DirectSolver(self.matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
+            if DETERMINISTIC:
+                set_deterministic(self.solver)
+            t = time.perf_counter()
             self.solver.plan()
+            cp.cuda.Stream.null.synchronize()
+            STATS["analyses"] += 1
+            STATS["seconds_analysis"] += time.perf_counter() - t
         #: Counts the factorizations: what tells one set of factors from the next.
         self.generation = 0
 
@@ -199,6 +233,15 @@ def solver_for(A) -> CudssSolver:
             solver.close()
         solver = _SOLVERS[key] = CudssSolver(A)
     return solver
+
+
+def reset() -> None:
+    """Forget every solver and zero the counters (for tests and measurements)."""
+    for solver in _SOLVERS.values():
+        solver.generation = -1  # factors handed out are no longer valid
+        solver.close()
+    _SOLVERS.clear()
+    reset_stats()
 
 
 def solve(A, b: wp.array) -> wp.array:

@@ -13,6 +13,8 @@ skipped otherwise.
     factor   `factor` and then `back_solve` for several right-hand sides,
              with "cudss" and on the padded pattern; factors replaced by a
              later factorization are refused
+    deterministic   with cuDSS's deterministic mode, repeated factorizations
+             of one matrix give the same numbers to the last bit
     non-symmetric   `se_patch_to_target`, whose tangent is not symmetric
              (sliding-elastic against a fixed target), with each method
              against FEBio 4.13.0, as tightly as with the host direct solve
@@ -139,6 +141,47 @@ class SolverTests(unittest.TestCase):
                 x, _ = solve(B, R, "sparse")
                 got = later.back_solve(R).numpy()
                 self.assertLess(abs(got - x.numpy()).max(), 1e-8 * abs(x.numpy()).max())
+
+    def test_deterministic_mode_is_set_and_solves(self):
+        """cuDSS's deterministic mode (cudss.DETERMINISTIC, off by default)
+        reaches the solver's configuration, and the solve with it agrees
+        with the host solve. What the mode buys, the same numbers from one
+        factorization to the next, was measured (docs/design/linear_solve.md,
+        "Repeatability from run to run") and is not asserted: no test here
+        rests on two computed results agreeing bit for bit."""
+        import nvmath.bindings.cudss as bindings
+
+        from warp_febio.solvers.linear import cudss
+
+        def mode(solver):
+            value, written = np.zeros(1, dtype=np.int32), np.zeros(1, dtype=np.uint64)
+            bindings.config_get(
+                solver.config_ptr,
+                bindings.ConfigParam.DETERMINISTIC_MODE,
+                value.ctypes.data,
+                value.nbytes,
+                written.ctypes.data,
+            )
+            return int(value[0])
+
+        A, R = tangent_at(self.system, 0.5, 0.002, seed=0)
+        want, _ = solve(A, R, "sparse")
+        cudss.DETERMINISTIC = True
+        try:
+            for method in ("cudss", "cudss-padded"):
+                with self.subTest(method=method):
+                    self.module.reset()
+                    cudss.reset()  # so that the solver is made with the mode on
+                    factors = factor(A, method)
+                    self.assertEqual(mode(factors.solver.solver), 1)
+                    # A direct solve in double precision against another:
+                    # 1e-8 of the largest entry, as in the tests above.
+                    x = factors.back_solve(R).numpy()
+                    self.assertLess(abs(x - want.numpy()).max(), 1e-8 * abs(want.numpy()).max())
+        finally:
+            cudss.DETERMINISTIC = False
+            self.module.reset()
+            cudss.reset()
 
 
 @needs_cudss
