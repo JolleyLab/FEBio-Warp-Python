@@ -53,11 +53,11 @@ from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
 from .model.model import EXTEND_MODES
+from .output.registry import plot_variable
 
 # Degrees of freedom per node, FEBio names
 # (FEBioMech::InitModule: "displacement" x, y, z; "shell displacement" sx, sy, sz).
 DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
-PLOT_VARIABLES = {"displacement", "stress", "Lagrange strain"}
 
 
 # Contact interfaces that are built for a start at time zero only: declared in
@@ -400,12 +400,15 @@ def inspect(
         for sec in model.output.children:
             if sec.tag == "plotfile":
                 for v in sec.all("var"):
+                    # A name with a producer in the output registry is
+                    # written; any other is not, and the run proceeds.
                     name = v.attrs.get("type")
-                    rep.add(
-                        "plot variable",
-                        name,
-                        IMPLEMENTED if name in PLOT_VARIABLES else NOT_WRITTEN,
-                    )
+                    variable = plot_variable(name)
+                    if variable is None:
+                        rep.add("plot variable", name, NOT_WRITTEN)
+                    else:
+                        note = variable.note(model) if variable.note else ""
+                        rep.add("plot variable", name, IMPLEMENTED, note=note)
             else:
                 for c in sec.children or [sec]:
                     rep.add(
