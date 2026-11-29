@@ -6,7 +6,7 @@ added or updated in the same pull request as the code it describes, or ahead of 
 
 Start with the [design overview](overview.md): one page on how the pieces fit, what state each is in, and what is only a first template. [deviations.md](deviations.md) lists where the code differs from FEBio, why, and how to get FEBio's behavior back.
 
-The first open question for reviewers is how a new term enters the system: [decision P1 of the work plan](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system).
+What is open, and who is asked, is on one page that is kept current: [open questions and decisions](open_questions.md). The first open question for reviewers is how a new term enters the system: [decision P1 of the work plan](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system).
 
 | Area | Note | Status |
 |---|---|---|

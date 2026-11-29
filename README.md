@@ -89,6 +89,8 @@ points that are still open.
 > FEBio registers each class under its type string and creates it through a factory. Whether a registry of
 > that kind is the structure to choose here is [decision P1 of the work plan](docs/design/work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system).
 > Work continues the current way in the meantime.
+>
+> Every open question and decision, with who is asked, is listed on one page that is kept current: [open questions and decisions](docs/design/open_questions.md).
 
 | Area | Package | Works today | Still to do | Design notes and diagrams |
 |---|---|---|---|---|
