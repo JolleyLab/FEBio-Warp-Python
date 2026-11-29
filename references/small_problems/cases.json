@@ -265,6 +265,17 @@
   ]
  },
  {
+  "case": "vo_fold_with_chords",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "discrete",
+   "plot variables",
+   "logfile"
+  ]
+ },
+ {
   "case": "bk_ring_in_tube",
   "tier": 3,
   "tags": [

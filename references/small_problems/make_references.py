@@ -17,6 +17,12 @@ against these files (see docs/design/verification.md).
 
 FEBio writes log data with 12 significant digits, so a comparison against a
 reference can be no tighter than about 1e-11 relative.
+
+``--only CASE ...`` makes the references of the cases named and leaves the
+others as they are. For a case in ``KEEP_FILES``, whose subject is the output
+itself, FEBio's plot file (single precision) and the data files its log
+records name with ``file=`` are stored beside the reference, as
+``febio/<case>.xplt`` and ``febio/<case>.files/``.
 """
 
 from __future__ import annotations
@@ -33,6 +39,9 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 
+#: Cases whose plot file and log data files are kept (see the docstring).
+KEEP_FILES = ("vo_fold_with_chords",)
+
 RECORD = re.compile(
     r"Data Record #(\d+)\n=+\nStep = \d+\nTime = ([^\n]+)\nData = ([^\n]+)\n((?:[^\n]+\n)*)"
 )
@@ -46,6 +55,10 @@ def read_log(text: str) -> list[dict]:
     """
     records: dict[int, dict] = {}
     for m in RECORD.finditer(text):
+        if m.group(4).startswith("File = "):
+            # A record with file="...": its rows are in that file, not in
+            # the log (kept for the cases in KEEP_FILES).
+            continue
         rows = [
             [float(x) for x in re.split(r"[,\s]+", line.strip())]
             for line in m.group(4).splitlines()
@@ -77,6 +90,12 @@ def make_reference(febio: str, deck: Path, work: Path, build: str) -> dict | Non
     if "N O R M A L   T E R M I N A T I O N" not in text:
         return None
     version = re.search(r"version (\d+\.\d+\.\d+)", text)
+    if deck.stem in KEEP_FILES:
+        shutil.copy(local.with_suffix(".xplt"), HERE / "febio" / f"{deck.stem}.xplt")
+        files = HERE / "febio" / f"{deck.stem}.files"
+        files.mkdir(exist_ok=True)
+        for name in re.findall(r'file\s*=\s*"([^"]+)"', deck.read_text()):
+            shutil.copy(work / name, files / name)
     return {
         "case": deck.stem,
         "input": f"inputs/{deck.name}",
@@ -90,6 +109,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--build", required=True, help="description of the FEBio build")
     parser.add_argument("--work", type=Path, default=HERE / "outputs")
+    parser.add_argument("--only", nargs="+", default=None, help="make the references of these cases only")
     args = parser.parse_args()
     febio = os.environ.get("FEBIO_BIN")
     if not febio:
@@ -98,6 +118,8 @@ def main() -> None:
     out = HERE / "febio"
     out.mkdir(exist_ok=True)
     for deck in sorted((HERE / "inputs").glob("*.feb")):
+        if args.only and deck.stem not in args.only:
+            continue
         ref = make_reference(febio, deck, args.work, args.build)
         if ref is None:
             print(

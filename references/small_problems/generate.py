@@ -1528,7 +1528,7 @@ def shell_patch_to_rigid_target(flip=0, facets="tri3"):
     )
 
 
-def shell_self_contact():
+def shell_self_contact(doc=None, extra=None):
     """Self-contact of one shell surface under the contact potential.
 
     One strip of quad4 shells folded into a U: two flat flaps 2 mm apart
@@ -1564,8 +1564,11 @@ def shell_self_contact():
     upper_edge = sheet.edge(lambda i, j: i == 0)
     lower_edge = sheet.edge(lambda i, j: i == nu)
     domain, data = sheet.domain_xml("Part1", "m")
+    # `extra(sheet, n_flap, nu)` gives a variant its own mesh items, sections
+    # after the contact and output records: (mesh, sections, output section).
+    extra_mesh, extra_sections, out = extra(sheet, n_flap, nu) if extra else ((), (), None)
     return deck(
-        shell_self_contact.__doc__,
+        doc or shell_self_contact.__doc__,
         [
             control(
                 steps=30,
@@ -1581,6 +1584,7 @@ def shell_self_contact():
                 surface("leaflet", list(sheet.elems.values())),
                 '\t\t<SurfacePair name="self">\n\t\t\t<primary>leaflet</primary>\n'
                 "\t\t\t<secondary>leaflet</secondary>\n\t\t</SurfacePair>",
+                *extra_mesh,
             ),
             domain,
             data,
@@ -1601,13 +1605,94 @@ def shell_self_contact():
                 "\t\t\t<R_out>0.5</R_out>\n\t\t\t<R0_min>0</R0_min>\n"
                 "\t\t\t<w_tol>0.6</w_tol>\n\t\t</contact>",
             ),
+            *extra_sections,
             section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
-            output(
+            out
+            or output(
                 f'<node_data data="uz;Rz" delim=",">{",".join(map(str, upper_edge))}</node_data>',
                 f'<node_data data="ux;uy;uz" delim=",">{sheet.nid(n_flap // 2, 1)},{sheet.nid(nu - n_flap // 2, 1)}</node_data>',
             ),
         ],
     )
+
+
+def valve_outputs_fold():
+    """The outputs the open mitral closure input asks for, on a small case.
+
+    The folded strip of sh_self_contact_fold (one quad4 shell surface in
+    contact with itself under the contact potential), with three springs
+    between the flaps in two discrete sets, as the chords of the mitral
+    model are attached to its leaflet. The Output section is that of
+    P2Prolapse_Mitral.feb (FEBio model repository, project 134): the same
+    eight plot variables, and log data written to files of their own:
+    `element_data` of `Ux;Uy;Uz;s1;E1` for two element sets, `face_data` of
+    `contact gap` and `surface_data` of `contact area`. Added to it: the plot
+    variable `reaction forces` (which the TPVR input of the repository
+    requests), `contact pressure` beside the gap, the spring forces, and a
+    few records with the `format` attribute and with no file, which go to
+    the log file itself.
+    """
+
+    def extra(sheet, n_flap, nu):
+        nv = sheet.n[1]
+        # Springs from the upper flap straight down to the lower flap: they
+        # are compressed as the flaps close. One in the first set, two in the
+        # second, so the order of the sets in the plot file can be seen.
+        pairs = [(sheet.nid(i, j), sheet.nid(nu - i, j)) for i, j in ((2, 1), (3, 2), (4, 1))]
+
+        def dset(name, rows):
+            body = "\n".join(f"\t\t\t<delem>{a},{b}</delem>" for a, b in rows)
+            return f'\t\t<DiscreteSet name="{name}">\n{body}\n\t\t</DiscreteSet>'
+
+        def eset(name, ids):
+            return f'\t\t<ElementSet name="{name}">{",".join(map(str, ids))}</ElementSet>'
+
+        # Element sets, as the leaflet regions of the mitral model: the upper
+        # flap and the lower flap (elements are numbered along the strip).
+        upper = [e for e in sheet.elems if (e - 1) % nu < n_flap]
+        lower = [e for e in sheet.elems if (e - 1) % nu >= nu - n_flap]
+        mesh = [dset("chord_a", pairs[:1]), dset("chord_b", pairs[1:]), eset("upper", upper), eset("lower", lower)]
+        discrete = section(
+            "Discrete",
+            '\t\t<discrete_material id="1" name="chord_a" type="linear spring">\n\t\t\t<E>0.02</E>\n'
+            "\t\t</discrete_material>",
+            '\t\t<discrete_material id="2" name="chord_b" type="linear spring">\n\t\t\t<E>0.01</E>\n'
+            "\t\t</discrete_material>",
+            '\t\t<discrete dmat="1" discrete_set="chord_a"/>',
+            '\t\t<discrete dmat="2" discrete_set="chord_b"/>',
+        )
+        plot = (
+            '\t\t<plotfile type="febio">\n'
+            + "".join(
+                f'\t\t\t<var type="{v}"/>\n'
+                for v in (
+                    "displacement", "stress", "relative volume", "contact gap", "discrete element force",
+                    "shell thickness", "Lagrange strain", "contact pressure", "reaction forces",
+                )  # fmt: skip
+            )
+            + "\t\t</plotfile>"
+        )
+        records = [
+            '<element_data data="Ux;Uy;Uz;s1;E1" file="vo_upper.csv" elem_set="upper"/>',
+            '<element_data data="Ux;Uy;Uz;s1;E1" file="vo_lower.csv" elem_set="lower"/>',
+            '<face_data data="contact gap" file = "vo_contact.csv" surface="leaflet"/>',
+            '<surface_data data="contact area" file="vo_contactarea.csv" surface="leaflet"/>',
+            # In the log file itself, where make_references.py reads them.
+            '<element_data data="Ux;Uy;Uz;s1;E1" delim="," elem_set="upper"/>',
+            '<element_data data="Ux;Uy;Uz;s1;E1" delim="," elem_set="lower"/>',
+            '<face_data data="contact gap;contact pressure" delim="," surface="leaflet"/>',
+            '<surface_data data="contact area" delim="," surface="leaflet"/>',
+            '<element_data data="J;s1;s2;s3;E1;E2;E3;sx;sy;sz;sxy;syz;sxz;Ex;Ey;Ez;Exy;Eyz;Exz" delim=","/>',
+            '<node_data data="ux;uy;uz;Rx;Ry;Rz" delim=","/>',
+            '<element_data data="discrete element force" delim="," elem_set="chord_a"/>',
+            '<element_data data="discrete element force" delim="," elem_set="chord_b"/>',
+            # The `format` attribute, to a file.
+            f'<node_data data="ux;uy;uz" format="node %i: %g %g %g" file="vo_format.txt">{sheet.nid(0, 0)},{sheet.nid(0, nv)}</node_data>',
+        ]
+        log = "\t\t<logfile>\n" + "\n".join(f"\t\t\t{r}" for r in records) + "\n\t\t</logfile>"
+        return mesh, [discrete], section("Output", plot, log)
+
+    return shell_self_contact(inspect.cleandoc(valve_outputs_fold.__doc__), extra)
 
 
 def ring_in_tube():
@@ -1936,6 +2021,8 @@ def main() -> None:
         shell_patch_to_rigid_target(facets="quad4"), 2, ["sliding-elastic", "tension", "quad4 target"])  # fmt: skip
     cases["sh_self_contact_fold"] = (
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
+    cases["vo_fold_with_chords"] = (
+        valve_outputs_fold(), 2, ["contact potential", "self-contact", "discrete", "plot variables", "logfile"])  # fmt: skip
     cases["bk_ring_in_tube"] = (
         ring_in_tube(), 3, ["contact potential", "material load curve", "prescribed deformation"])  # fmt: skip
     cases["sh_two_step_pressure"] = (
