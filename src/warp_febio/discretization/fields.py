@@ -24,6 +24,13 @@ Different, and why
     components stay in the system and are masked, so the sparsity pattern
     depends on the mesh only.
 
+Several steps
+    The state of a component can change from one analysis step to the next
+    (model/activity.py follows FEBio's order of activation). The table holds
+    one `StepFields` per step, and `bc` and `prescribed` are those of the
+    current step, which `set_step` changes. With one step there is one, and
+    nothing else differs. docs/design/steps.md.
+
 Reserved, not implemented
     "rotation" (beams) and rigid-body variables fit the same table. Their
     update is not additive, which is why `UPDATE_RULE` exists.
@@ -37,6 +44,7 @@ import numpy as np
 
 from ..constraints.prescribed import nodal_scale
 from ..constraints.rigid_parts import fixed_rigid_materials, fixed_rigid_nodes
+from ..model import activity as model_activity
 
 # FEBio variable names, and the component tags FEBio uses for them in input
 # files (x_dof, sx_dof, <dof>z</dof>, ...).
@@ -56,12 +64,8 @@ UPDATE_RULE = {"displacement": "add", "shell displacement": "add"}
 
 FREE, FIXED, PRESCRIBED = 0, 1, 2
 
-# Boundary conditions read by this template (the same four as the fixture of
-# pull request 5).
-_FIXED_BC = {
-    "zero displacement": ("x", "y", "z"),
-    "zero shell displacement": ("sx", "sy", "sz"),
-}
+# Prescribed conditions read by this template. Which conditions the replay of
+# activation reads, fixed and prescribed, is in model/activity.py.
 _PRESCRIBED_BC = ("prescribed displacement", "prescribed shell displacement")
 
 
@@ -81,14 +85,64 @@ class Prescribed:
 
 
 @dataclass
+class StepFields:
+    """The state of every component while one analysis step runs.
+
+    FEBio counterpart: the kinds FENode holds after FEAnalysis::Activate of
+    the step, from which FESolver::InitEquations numbers the equations.
+    """
+
+    bc: np.ndarray  # (count, 3) FREE, FIXED or PRESCRIBED
+    prescribed: list = field(default_factory=list)  # Prescribed, those acting in the step
+    # (count, 3) bool: components a fixed condition of the step sets to zero
+    # when the step starts (FEFixedBC::Activate). It matters from the second
+    # step on, where a component may have moved.
+    zeroed: np.ndarray | None = None
+    # (count, 3) bool: components constrained in the previous step and free
+    # in this one. They keep their values and become unknowns.
+    released: np.ndarray | None = None
+    # The same step during its first time step, when it has components to
+    # bring to zero: those are prescribed, with the value zero, for that one
+    # time step. None otherwise. See FieldTable.set_step.
+    first: StepFields | None = None
+
+
+@dataclass
 class FieldTable:
-    """Which (node, variable) pairs exist, and the state of each component."""
+    """Which (node, variable) pairs exist, and the state of each component.
+
+    `bc` and `prescribed` are those of the current analysis step (`step`),
+    taken from `steps`; `set_step` moves to another.
+    """
 
     variables: tuple
     entry: np.ndarray  # (N, n_variables) entry index, or -1
     count: int  # number of entries
-    bc: np.ndarray  # (count, 3) FREE, FIXED or PRESCRIBED
+    bc: np.ndarray  # (count, 3) FREE, FIXED or PRESCRIBED, in the current step
     prescribed: list = field(default_factory=list)
+    steps: list = field(default_factory=list)  # StepFields, one per analysis step
+    step: int = 0  # index of the current step
+
+    def set_step(self, step: int, first_time_step: bool = False) -> None:
+        """Make `step` the current analysis step: `bc`, `free`, `prescribed`
+        and `prescribed_values` are then those of that step.
+
+        With first_time_step=True, and if a fixed condition of the step takes
+        components that may have moved, those components are prescribed to
+        zero instead of fixed. FEBio sets their value to zero when the step
+        is activated (FEFixedBC::Activate) and the nodes move there in the
+        first update of the first time step, so that time step sees them
+        move from where they were: its velocity and acceleration (and
+        through the mass those of their neighbors) include the move. A
+        prescribed value of zero over the first time step gives the same
+        converged state. The set of free components is the same either way.
+        """
+        fields = self.steps[step]
+        if first_time_step and fields.first is not None:
+            fields = fields.first
+        self.bc = fields.bc
+        self.prescribed = fields.prescribed
+        self.step = step
 
     def entries_of(self, variable: str, nodes=None) -> np.ndarray:
         """Entry index of `variable` at `nodes` (all nodes if None)."""
@@ -162,22 +216,61 @@ def build_field_table(model) -> FieldTable:
     rigid_nodes = fixed_rigid_nodes(model)
     if len(rigid_nodes):
         table.bc[table.entries_of("displacement", rigid_nodes)] = FIXED
-    # Global conditions and those of each step. Per-step activation belongs to
-    # the step driver; with one step, as here, the two are the same.
-    for r in model.boundary + [b for s in model.steps for b in s.boundary]:
-        nodes = mesh.node_set_indices(r.attrs["node_set"])
-        if r.type in _FIXED_BC:
-            for tag in _FIXED_BC[r.type]:
-                if r.get(tag + "_dof", 0):
-                    variable, comp = COMPONENT[tag]
-                    e = table.entries_of(variable, nodes)
-                    table.bc[e[e >= 0], comp] = FIXED
-        elif r.type in _PRESCRIBED_BC:
-            variable, comp = COMPONENT[r.get("dof")]
+    # The boundary conditions, step by step. Which condition holds which
+    # component in which step is FEBio's order of activation, replayed once
+    # in model/activity.py; here its result is laid on the entries. With one
+    # step, the conditions of the model and those of the step act together.
+    base = table.bc
+    activity = model_activity.build_activity(model)
+    for s in range(len(activity.spans)):
+        table.steps.append(
+            StepFields(
+                bc=base.copy(),
+                zeroed=_on_entries(table, activity.zeroed[s]),
+                released=_on_entries(table, activity.released[s]),
+            )
+        )
+        _on_entries(table, activity.kind[s] == model_activity.FIXED, table.steps[s].bc, FIXED)
+        for index, a in enumerate(activity.records):
+            r = a.record
+            if a.named is None or s not in a.steps or r.type not in _PRESCRIBED_BC:
+                continue
+            nodes = mesh.node_set_indices(r.attrs["node_set"])
+            dof = r.get("dof")
+            variable, comp = COMPONENT[dof]
             e = table.entries_of(variable, nodes)
-            scale = nodal_scale(model, r)[e >= 0]
-            e = e[e >= 0]
+            # The components this condition holds in the step: those it names,
+            # less any a later prescribed condition took over.
+            held = (e >= 0) & (activity.holder[s][nodes, model_activity.COMPONENTS.index(dof)] == index)
+            scale = nodal_scale(model, r)[held]
+            e = e[held]
             lc = r.child("value").attrs.get("lc")
-            table.bc[e, comp] = PRESCRIBED
-            table.prescribed.append(Prescribed(e, comp, scale, int(lc) if lc else None))
+            table.steps[s].bc[e, comp] = PRESCRIBED
+            table.steps[s].prescribed.append(Prescribed(e, comp, scale, int(lc) if lc else None))
+        zeroed = table.steps[s].zeroed
+        if s > 0 and zeroed.any():
+            # The first time step of the step: see FieldTable.set_step.
+            first = StepFields(bc=table.steps[s].bc.copy(), prescribed=list(table.steps[s].prescribed))
+            first.bc[zeroed] = PRESCRIBED
+            for comp in range(3):
+                e = np.flatnonzero(zeroed[:, comp])
+                if len(e):
+                    first.prescribed.append(Prescribed(e, comp, np.zeros(len(e)), None))
+            table.steps[s].first = first
+    table.set_step(0)
     return table
+
+
+def _on_entries(table: FieldTable, per_node: np.ndarray, bc: np.ndarray | None = None, value: int = 0):
+    """Lay a (nodes, 6) boolean array of model/activity.py (x, y, z, sx, sy,
+    sz at every node) on the entries: a (count, 3) boolean array. With `bc`,
+    also write `value` there. A component of a variable a node does not have
+    (the shell displacement away from shells) is dropped."""
+    out = np.zeros((table.count, 3), dtype=bool)
+    for v in range(len(table.variables)):
+        e = table.entry[:, v]
+        has = e >= 0
+        out[e[has]] = per_node[has, 3 * v : 3 * v + 3]
+    if bc is not None:
+        bc[out] = value
+    return out
