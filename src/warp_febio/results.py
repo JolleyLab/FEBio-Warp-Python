@@ -28,6 +28,12 @@ class StateResult:
     principal_strain    part name -> (E, 3) mean over the integration points
                         of the principal Lagrange strains, descending:
                         FEBio's log variables E1, E2, E3
+    relative_volume     part name -> (E,) mean over the integration points
+                        of J = det F: FEBio's plot variable "relative
+                        volume" and log variable J
+    shell_thickness     shell part name -> (E, 4) current thickness at the
+                        nodes of each element, the length of the current
+                        director: FEBio's plot variable "shell thickness"
     truss_stretch       truss part name -> (E,) FEBio's "truss stretch"
     axial_force         truss part name -> (E,) axial force, tension positive.
                         Not a FEBio plot variable; it is the chord tension
@@ -50,6 +56,8 @@ class StateResult:
     stress_points: dict = field(default_factory=dict)
     lagrange_strain: dict = field(default_factory=dict)
     principal_strain: dict = field(default_factory=dict)
+    relative_volume: dict = field(default_factory=dict)
+    shell_thickness: dict = field(default_factory=dict)
     iterations: int = 0
     #: FEBio's nodal reaction forces (N, 3); set by the run path template.
     reaction_force: np.ndarray | None = None

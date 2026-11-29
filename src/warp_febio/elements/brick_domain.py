@@ -101,6 +101,47 @@ def _lagrange_strain(
     principal[e, q] = _principal_values(E)
 
 
+@wp.kernel
+def _relative_volume(
+    X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+    emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
+    u: wp.array(dtype=vec3d),
+    dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3)
+    J: wp.array2d(dtype=wp.float64),  # (E, Q)
+):
+    """J = det F at every integration point, with F as the domain's update
+    kernel forms it. FEBio: FEElasticMaterialPoint::m_J, which the plot
+    variable "relative volume" and the log variable J average over the
+    points of an element. A kernel on the State, as `_lagrange_strain`."""
+    e, q = wp.tid()
+    J0 = mat33d()
+    Jt = mat33d()
+    for i in range(8):
+        dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+        Xi = X[e, i]
+        J0 = J0 + wp.outer(Xi, dn)
+        Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+    J[e, q] = wp.determinant(Jt) / wp.determinant(J0)
+
+
+@wp.kernel
+def _shell_thickness(
+    X: wp.array2d(dtype=vec3d),  # (E, 8): nodes 0..3 the back face, 4..7 the front face
+    emap: wp.array2d(dtype=wp.int32),
+    u: wp.array(dtype=vec3d),
+    thickness: wp.array2d(dtype=wp.float64),  # (E, 4)
+):
+    """Current thickness of a shell element at each of its nodes: the length
+    of the current director, front face position minus back face position.
+    FEBio: FESSIShellDomain::Update sets FEShellElement::m_ht[j] to the norm
+    of the director FENode::m_dt of node j, and FEPlotShellThickness writes
+    m_ht per element and node."""
+    e, j = wp.tid()
+    front = X[e, j + 4] + u[emap[e, j + 4]]
+    back = X[e, j] + u[emap[e, j]]
+    thickness[e, j] = wp.length(front - back)
+
+
 def _make_kernels(bound):
     """The three kernels of a brick domain for one material tree."""
     key = bound.model.name
@@ -422,12 +463,47 @@ class BrickDomain(Term):
         )
         return strain, principal
 
+    def relative_volume(self, state: State):
+        """J = det F at every integration point of `state`, on the device:
+        (E, Q). An array that can sit on a tape."""
+        Q = len(GAUSS_WEIGHTS)
+        J = wp.zeros((self.count, Q), dtype=wp.float64, device=self.device, requires_grad=True)
+        wp.launch(
+            _relative_volume,
+            dim=(self.count, Q),
+            inputs=[self.X, self.emap, state.u, self.dN],
+            outputs=[J],
+            device=self.device,
+        )
+        return J
+
+    def shell_thickness(self, state: State):
+        """Current thickness at the four nodes of every shell element of
+        `state`, on the device: (E, 4). Shell parts only."""
+        if self.febio_type != "elastic-shell":
+            raise KeyError("shell thickness: not a shell part")
+        thickness = wp.zeros((self.count, 4), dtype=wp.float64, device=self.device, requires_grad=True)
+        wp.launch(
+            _shell_thickness,
+            dim=(self.count, 4),
+            inputs=[self.X, self.emap, state.u],
+            outputs=[thickness],
+            device=self.device,
+        )
+        return thickness
+
     def plot(self, variable: str, state: State | None = None) -> np.ndarray:
         """Host copy of a plot variable, FEBio's name: "stress" at the last
         update, (E, Q, 3, 3); "Lagrange strain", (E, Q, 3, 3), and
-        "principal Lagrange strain", (E, Q, 3) in descending order, at `state`."""
+        "principal Lagrange strain", (E, Q, 3) in descending order, at
+        `state`; "relative volume", (E, Q), and for a shell part "shell
+        thickness", (E, 4), at `state`."""
         if variable == "stress":
             return self.sigma.numpy()
+        if variable == "relative volume":
+            return self.relative_volume(state).numpy()
+        if variable == "shell thickness":
+            return self.shell_thickness(state).numpy()
         if variable in ("Lagrange strain", "principal Lagrange strain"):
             strain, principal = self.lagrange_strain(state)
             return (strain if variable == "Lagrange strain" else principal).numpy()

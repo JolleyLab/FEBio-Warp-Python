@@ -152,6 +152,14 @@ def _discrete(variable: str):
     return values
 
 
+def _relative_volume(model, state):
+    return {name: values[:, None] for name, values in state.relative_volume.items()}
+
+
+def _shell_thickness(model, state):
+    return dict(state.shell_thickness)
+
+
 # FEPlotNodeDisplacement(PLT_VEC3F, FMT_NODE).
 register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC3F, FMT_NODE, _displacement))
 # FEPlotElementStress(PLT_MAT3FS, FMT_ITEM): the mean over the integration
@@ -191,3 +199,12 @@ register(
         _discrete("discrete element force"),
     )
 )
+# FEPlotRelativeVolume(PLT_FLOAT, FMT_ITEM): the mean over the integration
+# points of J = det F (FEElasticMaterialPoint::m_J), for solid and shell
+# domains. Save returns false for any other domain (a truss, a spring).
+register(PlotVariable("relative volume", "FEPlotRelativeVolume", "domain", PLT_FLOAT, FMT_ITEM, _relative_volume))
+# FEPlotShellThickness(PLT_FLOAT, FMT_MULT): for shell domains, the current
+# thickness FEShellElement::m_ht at each node of each element, which
+# FESSIShellDomain::Update sets to the length of the node's current
+# director. One value per element and node, not per element.
+register(PlotVariable("shell thickness", "FEPlotShellThickness", "domain", PLT_FLOAT, FMT_MULT, _shell_thickness))

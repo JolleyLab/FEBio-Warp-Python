@@ -43,7 +43,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import SolveError, State, System
-from ..compiled import inspect, shell_directors
+from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
 from ..contact import sliding_elastic
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -569,6 +569,15 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             [mean[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
             axis=1,
         )
+        # FEBio's "relative volume" (FEPlotRelativeVolume) and log variable
+        # J: the mean of det F over the integration points.
+        if hasattr(term, "relative_volume"):  # the brick domain: a kernel on the State
+            out.relative_volume[term.name] = np.array(term.plot("relative volume", state)).mean(axis=1)
+        elif hasattr(term, "detF"):  # solids through warp.fem: det F of the last update
+            out.relative_volume[term.name] = term.plot("relative volume").mean(axis=1)
+        if getattr(term, "febio_type", "") == "elastic-shell":
+            # FEBio's "shell thickness": per element and node.
+            out.shell_thickness[term.name] = np.array(term.plot("shell thickness", state))
         if hasattr(term, "lagrange_strain"):
             # FEBio's "Lagrange strain" (FEPlotLagrangeStrain, and the log
             # variables Ex ... Exz): the mean over the integration points.
@@ -665,6 +674,14 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             states.append(state)
             system.update(state)  # stresses of the reference state (zero)
             results.states.append(collect(system, state))
+            # In the state at time zero FEBio's "shell thickness" is the
+            # thickness of the input (FEShellElement::m_ht starts as m_h0),
+            # not the length of the director: FESSIShellDomain::Update,
+            # which sets it from the director, has not run yet. The two
+            # differ where the nodal director is an average over elements
+            # that meet at an angle. Seen in a FEBio 4.13.0 plot file.
+            for name in results.states[-1].shell_thickness:
+                results.states[-1].shell_thickness[name] = shell_thickness(system.model, system.model.mesh.block(name))
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)
