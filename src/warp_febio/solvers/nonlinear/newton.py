@@ -1,43 +1,66 @@
-"""Newton iteration for one time step.
+"""Newton and quasi-Newton iteration for one time step.
 
 TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 
 FEBio counterpart
     FENewtonSolver::SolveStep and FESolidSolver2::Quasin: the iteration, the
     handling of prescribed degrees of freedom, and the convergence tests.
+    FENewtonStrategy and its classes (BFGSSolver, FEFullNewtonStrategy,
+    FEModifiedNewtonStrategy): what is solved with between reformations of
+    the stiffness, and when it is reformed.
     https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENewtonSolver.cpp
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/BFGSSolver.cpp
 
 Same as FEBio
     R = F_external - F_internal. In the first iteration the increment of the
     prescribed components enters the right-hand side through the stiffness
     and is then applied. Convergence on dtol, etol, rtol with min_residual,
-    within max_refs reformations.
+    within max_refs reformations. FEBio's line search (line_search below).
+    With a strategy made by `strategy_from_settings` (the run's choice
+    nonlinear="input"): the strategy the input asks for in `qn_method`, as
+    FEBio runs it. The stiffness is reformed at the start of a step and then
+    only when FEBio would (the update count reaches max_ups, an update is
+    refused on cmax, the line search step falls below lsmin, the energy norm
+    grows); between reformations the factors at hand are used, with BFGS
+    update pairs around them. Iteration and reformation counts are then
+    FEBio's, and so are the step sizes of the automatic time stepper, which
+    follow the iteration count.
 
 Different, and why
-    Full Newton: the tangent is reformed every iteration (FEBio defaults to
-    BFGS updates between reformations). FEBio's line search is applied as
-    FEBio applies it (line_search below). The converged solution of a step
-    agrees within the tolerances; iteration counts can differ where FEBio
-    used BFGS.
-    The loop holds the solution, the residual and the matrix on the device.
-    What crosses to the host each iteration is a few scalars: the worst
-    status code and the norms for the convergence tests.
+    The default strategy is full Newton (`FullNewton`): the tangent is
+    reformed every iteration, whatever the input asks (the choice
+    nonlinear="newton" of analysis/choices.py; which is the default is an
+    open decision). The converged solution of a step agrees within the
+    tolerances; iteration counts differ where FEBio used BFGS.
+    The loop holds the solution, the residual, the matrix and the update
+    pairs on the device. What crosses to the host each iteration is a few
+    scalars: the worst status code, the norms for the convergence tests and
+    the inner products of the updates.
     Each iterate is evaluated once: `update` and `residual` after the
-    increment give the convergence norms, and the next iteration takes its
+    increment give the convergence norms, and a reformation takes its
     tangent from the same point data.
+
+Differentiation
+    Nothing of the strategy enters a gradient. The adjoint is solved with
+    the transpose of the exact tangent of each converged state, whatever
+    path the forward solve took (sensitivity/). With a quasi-Newton strategy
+    the factors at convergence are not those of that tangent, so the reverse
+    sweep keeps its own factorization.
 """
 
 from __future__ import annotations
 
+import time as clock
 from dataclasses import dataclass
 
 import numpy as np
 import warp as wp
 
 from ...assembly.system import SolveError, State, System
+from ...coverage import QN_METHODS
 from ...discretization.fields import PRESCRIBED, UPDATE_RULE
-from ..linear.warp_linear import solve
+from ..linear.warp_linear import factor, solve
 
 vec3d = wp.vec3d
 
@@ -56,6 +79,17 @@ class NewtonSettings:
     lsmin: float = 0.01
     lsiter: int = 5
     ls_check_jacobians: bool = False
+    # The strategy between reformations (FENewtonSolver, FENewtonStrategy).
+    # Read from the input always; followed only by a strategy made with
+    # `strategy_from_settings` (nonlinear="input").
+    qn_method: str = "BFGS"
+    max_ups: int = 10
+    max_buffer_size: int = 0  # 0: max_ups
+    cycle_buffer: bool = True
+    cmax: float = 1e5
+    reform_each_time_step: bool = True
+    diverge_reform: bool = True
+    max_residual: float = 0.0  # 0: not checked
 
     @classmethod
     def from_record(cls, solver):
@@ -70,6 +104,19 @@ class NewtonSettings:
             s.lsmin = float(solver.get("lsmin", s.lsmin))
             s.lsiter = int(solver.get("lsiter", s.lsiter))
             s.ls_check_jacobians = bool(int(solver.get("ls_check_jacobians", s.ls_check_jacobians)))
+            s.reform_each_time_step = bool(int(solver.get("reform_each_time_step", s.reform_each_time_step)))
+            s.diverge_reform = bool(int(solver.get("diverge_reform", s.diverge_reform)))
+            s.max_residual = float(solver.get("max_residual", s.max_residual))
+            qn = solver.child("qn_method")
+            if qn is not None:
+                # <qn_method type="BFGS"> with its settings as children.
+                s.qn_method = str(qn.type or qn.value or s.qn_method)
+                if s.qn_method in ("full Newton", "modified Newton"):
+                    s.max_ups = 0  # the constructors of FEBio's two classes
+                s.max_ups = int(qn.get("max_ups", s.max_ups))
+                s.max_buffer_size = int(qn.get("max_buffer_size", s.max_buffer_size))
+                s.cycle_buffer = bool(int(qn.get("cycle_buffer", s.cycle_buffer)))
+                s.cmax = float(qn.get("cmax", s.cmax))
         return s
 
 
@@ -175,6 +222,328 @@ def _apply_increment(system: System, u: wp.array, du: wp.array) -> None:
     wp.launch(_add, dim=system.n, inputs=[u, du], device=system.device)
 
 
+#: Counters of the Newton loop, for measurements. The seconds are measured
+#: only with TIMING set, since on a CUDA device each reading waits for the
+#: device, which a run otherwise does not.
+STATS = {
+    "iterations": 0,
+    "residual_evaluations": 0,
+    "reformations": 0,
+    "updates": 0,
+    "seconds_assembly": 0.0,  # tangent and matrix, without the factorization
+    "seconds_residual": 0.0,  # update of the terms and residual
+    "seconds_update": 0.0,  # the quasi-Newton update and its pair loops
+}
+TIMING = False
+
+
+def reset_stats() -> None:
+    for k, value in STATS.items():
+        STATS[k] = 0 if isinstance(value, int) else 0.0
+
+
+class _Timer:
+    """Adds the seconds of a block to STATS[key], if TIMING is set."""
+
+    def __init__(self, key: str, device):
+        self.key, self.device = key, device
+
+    def __enter__(self):
+        if TIMING:
+            if self.device.is_cuda:
+                wp.synchronize_device(self.device)
+            self.t = clock.perf_counter()
+
+    def __exit__(self, *_):
+        if TIMING:
+            if self.device.is_cuda:
+                wp.synchronize_device(self.device)
+            STATS[self.key] += clock.perf_counter() - self.t
+
+
+@wp.kernel
+def _axpy(x: wp.array(dtype=vec3d), a: wp.float64, y: wp.array(dtype=vec3d)):
+    """y += a x."""
+    i = wp.tid()
+    y[i] = y[i] + a * x[i]
+
+
+@wp.kernel
+def _bfgs_g_and_h(
+    R0: wp.array(dtype=vec3d),
+    R1: wp.array(dtype=vec3d),
+    s: wp.float64,
+    G: wp.array(dtype=vec3d),
+    H: wp.array(dtype=vec3d),
+):
+    """G = R0 - R1 and H = s R0 (BFGSSolver::Update)."""
+    i = wp.tid()
+    G[i] = R0[i] - R1[i]
+    H[i] = s * R0[i]
+
+
+@wp.kernel
+def _bfgs_pair(
+    D: wp.array(dtype=vec3d),
+    G: wp.array(dtype=vec3d),
+    H: wp.array(dtype=vec3d),
+    c: wp.float64,
+    dgi: wp.float64,
+    v: wp.array(dtype=vec3d),
+    w: wp.array(dtype=vec3d),
+):
+    """v = -c H - G and w = D / (D . G) (BFGSSolver::Update)."""
+    i = wp.tid()
+    v[i] = -c * H[i] - G[i]
+    w[i] = dgi * D[i]
+
+
+class Strategy:
+    """What a step solves with between reformations of the stiffness, and
+    when it reforms. One object serves a whole run: the factors, and the
+    request for a reformation after a failed step, outlive a time step.
+
+    FEBio counterpart: FENewtonStrategy, with the part of FENewtonSolver
+    that decides on reformations (QNInit, QNUpdate, ReformStiffness,
+    m_bforceReform). `solve_step` keeps the line search, the convergence
+    check and the contact step rule.
+
+    Args:
+        linear_solver: The method of solvers/linear/warp_linear.py.
+    """
+
+    name = ""
+    #: FEBio's loop wholly: a step below lsmin or a growing energy norm is
+    #: not converged and forces a reformation (with the reference norms
+    #: reset), and max_residual is checked. False for the default full
+    #: Newton, which keeps the convergence check it had before strategies.
+    febio_rules = True
+    #: Updates allowed between reformations; 0 reforms at every step start.
+    max_ups = 0
+
+    def __init__(self, linear_solver: str = "direct"):
+        self.linear_solver = linear_solver
+        self.factors = None
+        self.nups = 0  # updates since the last reformation (m_nups)
+        self.nref = 0  # reformations in this time step (m_nref)
+        # FEBio's m_bforceReform: set at the start of a run and after a
+        # failed step (FENewtonSolver::Rewind).
+        self.force_reform = True
+        self._in_step = False
+        # K times the prescribed increment as of the last reformation
+        # (FEBio's m_Fd), which FEBio adds to the first right-hand side of a
+        # step also when that step does not start with a reformation.
+        self.Fd = None
+
+    def begin_step(self, settings: NewtonSettings) -> bool:
+        """Start a time step (the head of Quasin, and QNInit). Returns
+        whether the stiffness is reformed before the first solve."""
+        if self._in_step:
+            # The step before did not converge: FEBio rewinds and reforms.
+            self.force_reform = True
+        self._in_step = True
+        # The update count is not zeroed here: FESolidSolver2::Quasin leaves
+        # m_nups alone, and only a reformation zeroes it. A step that keeps
+        # the factors of the step before also keeps its updates and their
+        # count, so the reformation at max_ups can fall inside it.
+        self.nref = 0
+        reform = settings.reform_each_time_step or self.max_ups == 0 or self.force_reform
+        self.force_reform = False
+        return reform
+
+    def end_step(self) -> None:
+        """The step converged."""
+        self._in_step = False
+
+    def reform(self, system: System, state: State) -> None:
+        """Build the tangent at the current state and factor it
+        (FENewtonSolver::ReformStiffness). The caller has checked max_refs."""
+        with _Timer("seconds_assembly", system.device):
+            system.tangent(state)
+            A = system.constrained_matrix()
+        self._take(A)
+        self.nref += 1
+        self.nups = 0
+        self.Fd = None
+        STATS["reformations"] += 1
+
+    def _take(self, A) -> None:
+        self.factors = factor(A, self.linear_solver)
+
+    def solve(self, rhs: wp.array):
+        """The increment for the right-hand side `rhs`
+        (FENewtonStrategy::SolveEquations). Returns (du, linear iterations)."""
+        return self.factors.back_solve(rhs), self.factors.iterations
+
+    def update(self, s: float, D: wp.array, R0: wp.array, R1: wp.array) -> bool:
+        """After an iteration that did not converge: take a quasi-Newton
+        update from the step taken D = s du, the right-hand side R0 it was
+        solved for and the residual R1 after it (FENewtonStrategy::Update).
+        Returns False if the stiffness is to be reformed instead."""
+        return False
+
+
+class FullNewton(Strategy):
+    """The tangent reformed in every iteration, and solved with by `solve`
+    of the linear solvers. The default of a run, and what this code did
+    before it had strategies: the same calls in the same order, so results
+    are unchanged to the last bit. Not FEBio's loop in two details, which
+    full Newton rarely meets: a step below lsmin and a growing energy norm
+    do not hold back convergence, and the reference norms are never reset.
+    For FEBio's full Newton, use `strategy_from_settings` on an input with
+    max_ups 0."""
+
+    name = "newton"
+    febio_rules = False
+
+    def _take(self, A) -> None:
+        self.A = A
+
+    def solve(self, rhs):
+        # One call, so that "cudss-reuse" can use older factors as a
+        # preconditioner (cudss_reuse.py), which factor-then-back_solve
+        # cannot.
+        return solve(self.A, rhs, self.linear_solver)
+
+
+class ModifiedNewton(Strategy):
+    """FEBio's FEModifiedNewtonStrategy: the stiffness of the start of the
+    step for the whole step, with no update. It is reformed within a step
+    only where the loop forces it (lsmin, a growing energy norm). Checked
+    against FEBio step by step on the shell patch (tests/test_quasi_newton.py,
+    AgainstFebio)."""
+
+    name = "modified Newton"
+
+    def update(self, s, D, R0, R1) -> bool:
+        return True
+
+
+class BFGS(Strategy):
+    """FEBio's BFGS strategy (BFGSSolver.cpp), which goes back to NIKE3D
+    and to Matthies and Strang, "The solution of nonlinear finite element
+    equations", Int. J. Numer. Meth. Engng 14 (1979).
+
+    Between reformations the inverse of the stiffness is updated in product
+    form. With the factors of K at hand and the pairs (v_i, w_i) of the
+    updates since, a solve is
+
+        x = (I + w_n v_n^T) ... (I + w_1 v_1^T) K^-1 (I + v_1 w_1^T) ... (I + v_n w_n^T) b
+
+    so the pairs are applied to the right-hand side newest first, then one
+    back substitution, then the pairs oldest first (SolveEquations). An
+    update from the step D = s du, with G = R0 - R1 and H = s R0, stores
+
+        v = -c H - G,    w = D / (D . G),    c = sqrt(|D . G / D . H|)
+
+    and is refused, so that the stiffness is reformed, when max_ups is 0,
+    when the update count has reached max_ups - 1, or when c exceeds cmax.
+    As in FEBio, c uses the absolute value and there is no test that the
+    update is positive definite (FEBio's is commented out).
+
+    The pairs are two device arrays of shape (max_buffer_size, n). With
+    cycle_buffer the oldest pair is overwritten once the buffer is full;
+    without it, later updates are counted but not stored.
+
+    Args:
+        settings: max_ups, max_buffer_size, cycle_buffer and cmax.
+        linear_solver: The method of solvers/linear/warp_linear.py.
+    """
+
+    name = "BFGS"
+
+    def __init__(self, settings: NewtonSettings, linear_solver: str = "direct"):
+        super().__init__(linear_solver)
+        self.max_ups = settings.max_ups
+        self.buffer = settings.max_buffer_size if settings.max_buffer_size > 0 else settings.max_ups
+        self.cycle = settings.cycle_buffer
+        self.cmax = settings.cmax
+        self.V = self.W = self.G = self.H = None
+
+    def _allocate(self, like: wp.array) -> None:
+        n, device = like.shape[0], like.device
+        if self.V is None or self.V.shape[1] != n or self.V.device != device:
+            self.V = wp.zeros((self.buffer, n), dtype=vec3d, device=device)
+            self.W = wp.zeros((self.buffer, n), dtype=vec3d, device=device)
+            self.G = wp.zeros(n, dtype=vec3d, device=device)
+            self.H = wp.zeros(n, dtype=vec3d, device=device)
+
+    def update(self, s, D, R0, R1) -> bool:
+        if self.max_ups == 0:
+            return False  # full Newton
+        if self.nups >= self.max_ups - 1:
+            return False
+        self._allocate(D)
+        n, device = D.shape[0], D.device
+        with _Timer("seconds_update", device):
+            wp.launch(_bfgs_g_and_h, dim=n, inputs=[R0, R1, s], outputs=[self.G, self.H], device=device)
+            dg = wp.utils.array_inner(D, self.G)
+            dh = wp.utils.array_inner(D, self.H)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                c = float(np.sqrt(np.abs(np.float64(dg) / np.float64(dh))))
+            # FEBio refuses c > cmax. Refused here too, where FEBio would
+            # store a pair that is not a number: a c that is not a number
+            # (D . G and D . H both zero), and D . G zero, which w = D / (D . G)
+            # divides by.
+            if not c <= self.cmax or dg == 0.0:
+                return False
+            if self.nups < self.buffer or self.cycle:
+                k = self.nups % self.buffer
+                wp.launch(
+                    _bfgs_pair,
+                    dim=n,
+                    inputs=[D, self.G, self.H, c, 1.0 / dg],
+                    outputs=[self.V[k], self.W[k]],
+                    device=device,
+                )
+            self.nups += 1
+        STATS["updates"] += 1
+        return True
+
+    def _pairs(self):
+        """Buffer rows of the pairs in use, oldest first (SolveEquations)."""
+        count = min(self.nups, self.buffer)
+        first = self.nups % self.buffer if (self.nups > self.buffer and self.cycle) else 0
+        return [(first + i) % self.buffer for i in range(count)]
+
+    def solve(self, rhs):
+        pairs = self._pairs()
+        if not pairs:
+            return super().solve(rhs)
+        n, device = rhs.shape[0], rhs.device
+        inner = wp.utils.array_inner
+        with _Timer("seconds_update", device):
+            tmp = wp.clone(rhs)
+            for k in reversed(pairs):
+                wr = inner(self.W[k], tmp)
+                wp.launch(_axpy, dim=n, inputs=[self.V[k], wr], outputs=[tmp], device=device)
+        x, iterations = super().solve(tmp)
+        with _Timer("seconds_update", device):
+            for k in pairs:
+                vr = inner(self.V[k], x)
+                wp.launch(_axpy, dim=n, inputs=[self.W[k], vr], outputs=[x], device=device)
+        return x, iterations
+
+
+def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "direct") -> Strategy:
+    """The strategy the input asks for in `qn_method`, as FEBio runs it
+    (the run's choice nonlinear="input")."""
+    method = settings.qn_method
+    if method == "BFGS":
+        return BFGS(settings, linear_solver)
+    if method == "full Newton":
+        # FEFullNewtonStrategy: every update refused. BFGS with max_ups 0.
+        full = BFGS(settings, linear_solver)
+        full.max_ups, full.name = 0, method
+        return full
+    if method == "modified Newton":
+        return ModifiedNewton(linear_solver)
+    raise NotImplementedError(
+        f'qn_method "{method}" is not built; nonlinear="input" follows {", ".join(QN_METHODS)}. '
+        'With nonlinear="newton" (the default) the input runs with full Newton'
+    )
+
+
 def solve_step(
     system: System,
     state0: State,
@@ -182,13 +551,20 @@ def solve_step(
     settings: NewtonSettings,
     linear_solver: str = "direct",
     say=None,
+    strategy: Strategy | None = None,
 ):
     """One time step from the converged `state0` to `time`.
+
+    `strategy` is the run's Strategy object, which keeps factors and its
+    request for a reformation from one step to the next; without one, the
+    step is solved by full Newton with `linear_solver`.
 
     Returns (state, iterations). Raises SolveError if the step fails; the
     caller keeps `state0`, so nothing has to be undone.
     """
     say = say or (lambda *_: None)
+    if strategy is None:
+        strategy = FullNewton(linear_solver)
     device, n, fields = system.device, system.n, system.fields
     inner = wp.utils.array_inner
     dynamic = system.time_integration is not None and state0.v is not None
@@ -222,19 +598,46 @@ def solve_step(
     Ui = wp.zeros(n, dtype=vec3d, device=device)  # total increment of this step
     moves = [t.max_move for t in system.terms if hasattr(t, "max_move")]
     max_move = min(moves) if moves else None
-    kinematics()
-    system.update(state)
-    R = system.residual(state)
-    normRi = normEi = 0.0
-    for it in range(settings.max_refs):
-        system.tangent(state)
-        rhs = R
-        if it == 0 and any_prescribed:
+
+    def reform():
+        # FENewtonSolver::ReformStiffness: at most max_refs in one time step.
+        if strategy.nref >= settings.max_refs:
+            for term in system.terms:
+                term.rollback()
+            raise SolveError(f"no convergence at time {time:g} in {settings.max_refs} reformations")
+        strategy.reform(system, state)
+
+    def evaluate_residual():
+        with _Timer("seconds_residual", device):
+            kinematics()
+            system.update(state)
+            STATS["residual_evaluations"] += 1
+            return system.residual(state)
+
+    # QNInit: the stiffness if this step starts with a reformation, and the
+    # first residual. (FEBio forms the stiffness first; both are taken at
+    # the same state, so the order does not matter here.)
+    reform_first = strategy.begin_step(settings)
+    R = evaluate_residual()
+    if reform_first:
+        reform()
+        if any_prescribed:
             # FEBio moves K * (prescribed increment) to the right-hand side.
-            system.apply_tangent(du_p, rhs, alpha=-1.0)
-        system.mask(rhs)
-        A = system.constrained_matrix()
-        du, linear_iterations = solve(A, rhs, linear_solver)
+            system.apply_tangent(du_p, R, alpha=-1.0)
+            if not (settings.reform_each_time_step or strategy.max_ups == 0):
+                # Kept for a later step that does not start with a
+                # reformation: FEBio's m_Fd stays as the last reformation
+                # left it and is added to that step's first right-hand side.
+                strategy.Fd = wp.zeros(n, dtype=vec3d, device=device)
+                system.apply_tangent(du_p, strategy.Fd, alpha=-1.0)
+    elif any_prescribed and strategy.Fd is not None:
+        wp.launch(_add, dim=n, inputs=[R, strategy.Fd], device=device)
+    system.mask(R)
+    normRi = normEi = normEm = 0.0
+    it = 0
+    while True:
+        rhs = R  # the right-hand side of this iteration: FEBio's R0
+        du, linear_iterations = strategy.solve(rhs)
         system.mask(du)
         if max_move is not None:
             # A rule of the contact potential made a rule of the step: no
@@ -248,6 +651,7 @@ def solve_step(
                 raise SolveError(f"a node moved {largest:.3g} in one iterate, more than R_out {max_move:g}")
         if it == 0:
             normRi, normEi = inner(rhs, rhs), abs(inner(du, rhs))
+            normEm = normEi
             _apply_increment(system, u, du_p)
 
         # The step along du: FEBio's line search, or the full step with
@@ -258,10 +662,7 @@ def solve_step(
 
         def evaluate(s, u_base=u_base, du=du, trial=trial):
             wp.launch(_set_scaled_sum, dim=n, inputs=[u_base, du, s], outputs=[u], device=device)
-            kinematics()
-            system.update(state)
-            trial["R"] = system.residual(state)
-            trial["R1"] = wp.clone(trial["R"])
+            trial["R1"] = evaluate_residual()
             system.mask(trial["R1"])
             return inner(du, trial["R1"])
 
@@ -270,12 +671,12 @@ def solve_step(
         else:
             step = 1.0
             evaluate(step)
-        R, R1 = trial["R"], trial["R1"]
+        R1 = trial["R1"]
         if step != 1.0:
             wp.launch(_scale, dim=n, inputs=[du, step], device=device)  # du is now the step taken
         _apply_increment(system, Ui, du)
-        # FENewtonSolver::CheckConvergence: the solution norm of the scaled
-        # increment, the energy norm |ls (ui . R1)|.
+        # FESolidSolver2::Quasin: the solution norm of the scaled increment,
+        # the energy norm |ls (ui . R1)|.
         normR1, normu, normU = inner(R1, R1), inner(du, du), inner(Ui, Ui)
         normE1 = abs(inner(du, R1))
         if not (np.isfinite(normR1) and np.isfinite(normu)):
@@ -287,16 +688,42 @@ def solve_step(
             ok = False
         if settings.etol > 0 and normE1 > settings.etol * normEi:
             ok = False
+        if strategy.febio_rules:
+            # Also not converged: a line search step below lsmin, and an
+            # energy norm above its largest value so far.
+            if settings.lstol > 0 and step < settings.lsmin:
+                ok = False
+            if settings.diverge_reform and normE1 > normEm:
+                ok = False
         if not ok and normR1 < settings.min_residual:
             ok = True
+        STATS["iterations"] += 1
         say(
-            f"  time {time:.6g} iteration {it + 1}: R {normR1:.3e} E {normE1:.3e} "
-            f"u {normu:.3e} linear {linear_iterations} step {step:.3g}"
+            f"  time {time:.6g} iteration {it + 1}: R {normR1:.6e} E {normE1:.6e} "
+            f"u {normu:.6e} linear {linear_iterations} step {step:.6f}"
+            + (f" updates {strategy.nups} reformations {strategy.nref}" if strategy.febio_rules else "")
         )
         if ok:
             for term in system.terms:
                 term.commit(None)
+            strategy.end_step()
             return state, it + 1
-    for term in system.terms:
-        term.rollback()
-    raise SolveError(f"no convergence at time {time:g} in {settings.max_refs} reformations")
+        if strategy.febio_rules and settings.max_residual > 0 and normR1 >= settings.max_residual:
+            raise SolveError(f"the residual norm {normR1:.3e} exceeds max_residual {settings.max_residual:g}")
+        # Not converged: an update of the strategy, or a reformation
+        # (the end of the loop of Quasin, and QNUpdate).
+        force = False
+        if strategy.febio_rules:
+            if step < settings.lsmin:
+                say("  zero linestep size: the stiffness is reformed")
+                force = True
+            elif settings.diverge_reform and normE1 > normEm:
+                # The reference norms restart from this iterate.
+                say("  the energy norm grows: the stiffness is reformed")
+                normEm = normEi = normE1
+                normRi = normR1
+                force = True
+        if force or not strategy.update(step, du, rhs, R1):
+            reform()
+        R = R1
+        it += 1

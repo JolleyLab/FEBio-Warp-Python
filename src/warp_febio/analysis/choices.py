@@ -94,6 +94,27 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="nonlinear strategy",
+        argument="nonlinear",
+        default="newton",
+        febio="input",
+        values={
+            "newton": "full Newton: the tangent reformed and factored in every iteration, whatever the input asks",
+            "input": (
+                "what the input asks in qn_method, as FEBio runs it: BFGS updates between reformations, "
+                "FEBio's reformation rules"
+            ),
+            "reuse": (
+                "full Newton with the factors of an earlier tangent as the preconditioner of a Krylov solve "
+                'with the current one (the linear solver "cudss-reuse"; a CUDA device with cuDSS)'
+            ),
+        },
+        why=(
+            "what the code did before it had FEBio's strategy; which of the three is the default is an open "
+            "decision, to be taken from measurements (docs/design/linear_solve.md, decision L6)"
+        ),
+    ),
+    Choice(
         area="tension-only springs",
         argument="springs",
         default="febio",

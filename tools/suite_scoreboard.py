@@ -23,7 +23,7 @@ tests were written against commit 986005f; nothing of it is copied here):
        counts    steps and iterations equal FEBio's in this run, and the norm
                  agrees (a count is a sum of decisions at thresholds, so it
                  can move by a few with round-off: sh58 does on CUDA)
-       norm      the norm agrees; the path differs (FEBio ran BFGS, say)
+       norm      the norm agrees; the path differs (round-off on a long run, say)
        differs   the norm does not agree
        failed    the run raised, or passed the time limit
        unstored  the suite stores no values for the input (the oi problems)

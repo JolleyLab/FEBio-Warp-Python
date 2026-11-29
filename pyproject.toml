@@ -88,7 +88,9 @@ docstring-code-format = true
 files.extend-exclude = ["pilots", "references", "*.feb", "*.xplt", "*.json", "*.csv"]
 
 [tool.typos.default.extend-words]
-# Variable names and journal abbreviations, not misspellings.
+# Variable names, surnames and journal abbreviations, not misspellings.
 Comput = "Comput"
+Numer = "Numer"
+Strang = "Strang"
 Nd = "Nd"
 pn = "pn"

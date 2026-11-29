@@ -56,7 +56,7 @@ from ..elements.line_builders import (
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..results import Results, StateResult
-from ..solvers.nonlinear.newton import NewtonSettings, solve_step
+from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
@@ -217,6 +217,7 @@ def build_system(
     spring_smoothing_length: float | None = None,
     damping_tangent: str = DEFAULTS["damping_tangent"],
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
+    nonlinear: str = DEFAULTS["nonlinear"],
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
@@ -248,6 +249,14 @@ def build_system(
     slide_line_tangent: "exact" (the default: the second derivative of the
     energy of a slide-line constraint) or "febio" (FEBio's stiffness for
     it); SlideLine.tangent. The adjoint always has the exact one.
+    nonlinear: the strategy of the Newton loop, which `run` follows.
+    "newton" (the default: full Newton, the tangent reformed in every
+    iteration), "input" (what the input asks in `qn_method`, as FEBio runs
+    it: BFGS updates between reformations with FEBio's reformation rules,
+    which gives FEBio's iteration counts and so the step sizes of its
+    automatic time stepper) or "reuse" (full Newton with the linear solver
+    "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree
+    within the convergence tolerances, and the adjoint is the same for all.
 
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
@@ -258,6 +267,7 @@ def build_system(
         springs=springs,
         damping_tangent=damping_tangent,
         slide_line_tangent=slide_line_tangent,
+        nonlinear=nonlinear,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -301,6 +311,27 @@ def build_system(
             + (" (the default)" if damping_tangent == DEFAULTS["damping_tangent"] else "")
             + ": the same solution as FEBio's in fewer iterations. For FEBio's iteration path: "
             'build_system(model, damping_tangent="febio")',
+        )
+    settings = NewtonSettings.from_record(model.steps[0].control.child("solver"))
+    if nonlinear == "input" and settings.qn_method not in QN_METHODS:
+        raise NotImplementedError(
+            f'nonlinear="input": qn_method "{settings.qn_method}" is not built (built: {", ".join(QN_METHODS)})'
+        )
+    if nonlinear != FEBIO["nonlinear"] and (settings.max_ups > 0 or settings.qn_method == "modified Newton"):
+        # The input asks for updates between reformations, and this run
+        # reforms in every iteration.
+        report.add(
+            "solver setting",
+            "qn_method",
+            IMPLEMENTED,
+            "Newton strategy",
+            f'nonlinear="{nonlinear}"'
+            + (" (the default)" if nonlinear == DEFAULTS["nonlinear"] else "")
+            + f": full Newton, where the input asks for {settings.qn_method}"
+            + (f" with max_ups {settings.max_ups}" if settings.max_ups > 0 else "")
+            + ". "
+            "The same solution within the convergence tolerances; iteration counts and automatic step sizes "
+            'can differ. For FEBio\'s iteration path: build_system(model, nonlinear="input")',
         )
     device = wp.get_device(device)
     fields = build_field_table(model)
@@ -366,6 +397,7 @@ def build_system(
     system.springs = springs
     system.choices = chosen
     system.damping_tangent = damping_tangent
+    system.nonlinear = nonlinear
     if is_dynamic(model):
         # The mass of every term and the mass damping coefficients, once
         # (analysis/dynamics.py).
@@ -465,15 +497,34 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     return out
 
 
+def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
+    """The Strategy object of a run, from the system's choice `nonlinear`
+    (analysis/choices.py), and the linear solver it runs with."""
+    nonlinear = getattr(system, "nonlinear", DEFAULTS["nonlinear"])
+    if nonlinear == "input":
+        return strategy_from_settings(settings, linear_solver), linear_solver
+    if nonlinear == "reuse":
+        # Full Newton whose linear solve reuses older factors.
+        return FullNewton("cudss-reuse"), "cudss-reuse"
+    return FullNewton(linear_solver), linear_solver
+
+
 def run(system: System, log=None, linear_solver: str = "direct", keep_states: bool = False):
     """Run the model's step. Returns Results (the states FEBio would plot);
-    with keep_states=True, also the list of converged device States."""
+    with keep_states=True, also the list of converged device States.
+
+    The Newton strategy is the system's choice `nonlinear` (build_system).
+    With nonlinear="reuse" the linear solver is "cudss-reuse", whatever
+    `linear_solver` says."""
     say = log or (lambda *_: None)
     model = system.model
     # One step, as the coverage report enforces today. With several, this
     # body becomes a loop that activates each step's terms and conditions.
     control = model.steps[0].control
     settings = NewtonSettings.from_record(control.child("solver"))
+    # One strategy object for the run: it keeps factors, and its request
+    # for a reformation after a failed step, from one time step to the next.
+    strategy, linear_solver = newton_strategy(system, settings, linear_solver)
     nsteps = int(control.get("time_steps", 10))
     dt0 = float(control.get("step_size", 0.1))
     tend = nsteps * dt0
@@ -498,7 +549,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     while tend - time > eps:
         new_time = min(time + dt, tend)
         try:
-            new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say)
+            new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say, strategy)
         except SolveError as err:
             if controller is not None and controller.retries < controller.max_retries:
                 dt = controller.retry(dt)

@@ -106,10 +106,10 @@ One point on which guidance would help. The adjoint needs the transpose of the e
 
 | Setting | FEBio | Here | Proposal |
 | --- | --- | --- | --- |
-| `qn_method` BFGS, Broyden | Keeps the factored matrix and applies quasi-Newton updates for up to `max_ups` iterations, then reforms | Full Newton, tangent reformed every iteration | Implement after the linear solve is settled. With an iterative solver, reusing a matrix saves assembly but not the solve, so the benefit is smaller than in FEBio |
+| `qn_method` BFGS, Broyden | Keeps the factored matrix and applies quasi-Newton updates for up to `max_ups` iterations, then reforms | Full Newton by default, the tangent reformed every iteration. With `nonlinear="input"`: FEBio's BFGS, full Newton and modified Newton with FEBio's reformation rules | BFGS built November 28 (section 6, "FEBio's quasi-Newton strategy"). With an iterative solver, reusing a matrix saves assembly but not the solve, so the benefit is smaller than in FEBio |
 | `lstol`, `lsmin`, `lsiter`, `ls_check_jacobians` | Line search on the increment | FEBio's line search, as written in `FELineSearch::DoLineSearch` (`solvers/nonlinear/newton.py`, `line_search`), on by default with FEBio's defaults | Built November 28. One `update` and `residual` per trial. Suite `sh56` and `sh58` take FEBio's iteration counts exactly with it, and `di03` and `sh06` run only with it |
 
-Until then, results agree with FEBio's but step sequences under the automatic time stepper can differ, as the run path note recorded.
+With the default strategy, results agree with FEBio's but step sequences under the automatic time stepper can differ, as the run path note recorded; with `nonlinear="input"` the step sequence is FEBio's.
 
 ## 6. Initial explorations
 
@@ -239,6 +239,40 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 
 A cuDSS solver holds the factors of one matrix at a time, per device and size of system. Factors that a later factorization on the same solver has replaced refuse a `back_solve`, so a caller cannot use them by mistake. `warp_linear.STATS` counts factorizations and back-solves and the seconds in each (on CUDA after a wait for the device).
 
+### FEBio's quasi-Newton strategy
+
+Built November 28 in `solvers/nonlinear/newton.py`: a `Strategy` object beside `solve_step`, which keeps the line search, the convergence check and the contact step rule. A run chooses it through `build_system(model, nonlinear=...)` ([deviations.md](deviations.md), table of defaults):
+
+| `nonlinear` | Strategy | What it does |
+| --- | --- | --- |
+| `"newton"` (the default) | `FullNewton` | The tangent reformed and factored in every iteration, whatever the input asks. Unchanged from before |
+| `"input"` | `BFGS`, `ModifiedNewton` | What the input asks in `qn_method`, as FEBio runs it (`FESolidSolver2::Quasin`, `FENewtonSolver::QNInit`, `QNUpdate` and `ReformStiffness`, `BFGSSolver`). Broyden and JFNK are not built and are refused |
+| `"reuse"` | `FullNewton` with `"cudss-reuse"` | The exact tangent every iteration, solved with older factors as a preconditioner (above) |
+
+What FEBio's loop does, as read from its source at `e4df3f8` and built here:
+
+- **Start of a step.** The stiffness is reformed if `reform_each_time_step` is set, if `max_ups` is 0, or if a reformation is forced (the first step of a run; the step before failed). The update count is not zeroed at a step start (`FESolidSolver2::Quasin` leaves `m_nups` alone; only a reformation zeroes it), so a step that keeps the old factors also keeps the update pairs and their count, and the reformation at `max_ups` can fall inside it.
+- **Solve.** The stored pairs are applied to the right-hand side newest first, then one back substitution with the factors at hand, then the pairs oldest first. No tangent is built.
+- **After an iteration that did not converge.** A line search step below `lsmin` forces a reformation. So does an energy norm above its largest value so far, with `diverge_reform`, and the reference norms of the convergence test then restart from that iterate. Both also hold back convergence in that iteration. Otherwise an update is tried; it is refused, and the stiffness reformed, when `max_ups` is 0, when the update count has reached `max_ups` - 1 (so at most 9 updates with the default 10), or when `c = sqrt(|D.G / D.H|)` exceeds `cmax`.
+- **An update** stores `v = -c H - G` and `w = D / (D.G)`, with `D` the step taken, `G = R0 - R1` and `H = s R0`. FEBio's test that the update is positive definite is commented out in its source and `c` uses the absolute value; the same here.
+- **A reformation** builds and factors the tangent at the current state, zeroes the update count and counts toward `max_refs`; one more than `max_refs` fails the step.
+- The pairs are two device arrays of shape (`max_buffer_size`, n). The inner products are `wp.utils.array_inner`, which on CUDA is a reduction and not an atomic sum.
+
+Two things carried over from FEBio that are easy to miss. The right-hand side of a step's first iteration includes K times the prescribed increment as of the last reformation (FEBio's `m_Fd`), also in a step that does not start with one. And the strategy the default run uses, `FullNewton`, is not FEBio's loop in the two rules on `lsmin` and on a growing energy norm, which it does not have; an input with `max_ups` 0 run with `nonlinear="input"` has them.
+
+**Against FEBio's counts** (FEBio 4.13.0 at `e4df3f8`; `tests/test_febio_suite.py`, `tests/test_quasi_newton.py`). CPU and one Quadro RTX 8000.
+
+| Problems | With `nonlinear="input"` |
+| --- | --- |
+| Suite, FEBio ran BFGS: `mi02`, `mi25`, `sh02` to `sh06`, `sh11`, `sh10`, `di01`, `di02`, `bt01`, `dy02`, `dy07`, `dy16`, `dy17` (16 problems), with FEBio's value in every area | FEBio's stored steps and iterations on CPU (observed equal on one machine; the test requires it there and says what would justify an allowance); the solution norm to 1e-10 (1.8e-8 on `sh06`), where full Newton agrees to 1e-5. On CUDA within 2 iterations (`sh05`: 126 against 125) |
+| Suite `di03`, `mi31` | Sensitive to round-off, in FEBio as here: nine updates in a row on a poorly conditioned first step amplify the last digits to the fourth within two iterations. `di03`: stored 252 iterations, FEBio with its skyline solver 218, with MKL Pardiso 213, here 215 on CPU and 213 on CUDA. `mi31`: stored 61 steps and 748 iterations, FEBio with Pardiso 61 and 730, here 62 and 745. All agree to seven digits up to the iteration where they part |
+| Suite, FEBio ran full Newton: `co62`, `mi06`, `mi24`, `sh54`, `sh56`, `sh58` | As with the default strategy: exact, `sh58` within its known slack |
+| The rules of the loop, each on a small input with one more setting changed so that the rule acts (stored tests, `FEBIO_RULES`) | FEBio's iterations and reformations in every step: `lstol` 0, where the energy norm grows on the Lee-Sacks patch and forces a third reformation in two steps, and the same with `diverge_reform` 0; `lsmin` 0.9, where a short line search step forces a reformation and holds back convergence; `reform_each_time_step` 0 on `ch_spring_chords`, `ch_truss_chords` and `bk_mass_damping`, where the factors, the update vectors and their count pass from step to step and, with prescribed displacements, FEBio's `m_Fd` of the last reformation enters the next step. On the Lee-Sacks patch with `reform_each_time_step` 0 the first four steps agree and the residuals to five digits; from step 5 the counts differ by one, the round-off sensitivity of `di03` again |
+| `sh_lee_sacks_pressure` set to modified Newton | FEBio's iterations in every step, 1,569 over 100 steps with one reformation each (stored test) |
+| Small problems with `max_ups` set to 10 and FEBio's value in every area: `sh_lee_sacks_pressure`, `sh_self_contact_fold`, `ch_spring_chords`, `ch_truss_chords`, `ch_chord_slack_tension`, `bk_mass_damping` | FEBio's iterations and reformations in every step (the Lee-Sacks patch: 779 and 107 over 100 steps). On the fold FEBio stops at step 27 on negative Jacobians, and this code stops at the same step on its contact step rule. `bk_contact_potential_patch` differs by one iteration in one step, below a residual of 1e-14. Stored as tests for the two chord inputs and the Lee-Sacks patch, with FEBio's counts in the test (`tests/test_quasi_newton.py`); the stored inputs themselves ask for `max_ups` 0 |
+
+Gradients: the adjoint uses the transpose of the exact tangent of each converged state, so it does not see the strategy. With the forward solve by BFGS the gradient check passes as before and the gradients are those of the full Newton run to 1e-6 (`tests/test_sensitivity_over_steps.py`).
+
 ## 7. Decision points
 
 | ID | Decision | Options | Proposed | For |
@@ -248,7 +282,7 @@ A cuDSS solver holds the factors of one matrix at a time, per device and size of
 | L3 | Symmetry | (a) Follow the solver's `symmetric_stiffness` setting. (b) Always general | (a) for Newton. The adjoint solve is general in either case (L5) | Steve |
 | L4 | Indefinite tangents | (a) Rely on mass and damping. (b) Use methods that do not need a positive definite matrix. (c) A tension-only chord (decision C1) | Measure on a leaflet patch with slack trusses | Steve, Warp team |
 | L5 | The adjoint solve | It uses the transpose of the exact tangent. With a follower pressure on a surface with free edges that matrix is not expected to be symmetric, even where Newton's is | With an iterative solver: GMRES or BiCGSTAB, with the preconditioner built from Newton's matrix. With cuDSS: its transpose solve on the factors of the exact tangent, or Newton's factors as the preconditioner where the two tangents differ (section 4). To measure | Warp team |
-| L6 | Quasi-Newton | (a) Implement BFGS as FEBio. (b) Stay with full Newton | (a) later. The open mitral input uses BFGS with 10 updates, so its step sequence cannot be matched without it; the TPVR input and 167 suite problems run full Newton. Its saving is smaller with an iterative solver | Steve |
+| L6 | Quasi-Newton | (a) Implement BFGS as FEBio. (b) Stay with full Newton | (a) is built as the choice `nonlinear="input"` (section 6). Open: which of `"input"`, `"newton"` (today's default) and `"reuse"` is the default, to be decided from the measurements on a GPU | Steve, MJ |
 
 ## 8. Measurements to make
 

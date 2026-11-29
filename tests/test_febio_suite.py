@@ -12,24 +12,40 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 33 of those. They fall into three groups.
+and the coverage report accepts 33 of those. Of these, 27 are compared with
+FEBio: the 21 of the two groups below here with the default strategy, five in
+other test modules, and dy02 with FEBio's strategy only. The 18 that FEBio
+ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
+`nonlinear`).
 
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
 happened to take the same iterations. This code takes FEBio's steps and
-iterations exactly and reproduces the norm. Two of them, sh56 and sh58, do so
+iterations (observed equal) and reproduces the norm, with the default
+strategy and with FEBio's (sh58 within the allowance of ITERATION_SLACK
+below, where the reason is given). Two of them, sh56 and sh58, do so
 only with FEBio's line search (solvers/nonlinear/newton.py): without it sh58
 left FEBio's path at step 15, where FEBio's line search first shortens a step,
 and ended 2 percent away.
 
-NORM: FEBio ran these with BFGS (max_ups 10), so iteration counts and
-automatic step sizes differ. The solution norm at the end still agrees, to
-FEBio's convergence tolerance. Two of them, di03 and sh06, need the line
-search to run at all: without it they stop on a negative Jacobian.
+NORM: FEBio ran these with BFGS (max_ups 10). With the default strategy,
+full Newton, iteration counts and automatic step sizes differ, and the
+solution norm at the end agrees to FEBio's convergence tolerance. Two of
+them, di03 and sh06, need the line search to run at all: without it they
+stop on a negative Jacobian.
 
-Not here, with the reason:
-    bt01, di01, di02   in test_truss_and_spring_elements.py (bt01 needs an iterative
-                       solve: its first tangent is singular)
-    dy07, dy16         in test_dynamics.py
+FEBIO_STRATEGY: the 18 problems FEBio ran with BFGS, with FEBio's value in
+every area (`**FEBIO`: its strategy, and its tangents, which dy17 needs for
+its mass damping): the twelve of NORM, dy02, and the five that the default
+strategy has in other modules (bt01, di01, di02, dy07, dy16). On CPU 16 take
+FEBio's steps and iterations (observed equal), and the norm then agrees to
+1e-10 (sh06: 1e-7), not only to the convergence tolerance. The other two,
+mi31 and di03, are sensitive to round-off in a way FEBio itself shows: see
+ROUND_OFF below.
+
+Not in EXACT or NORM, with the reason:
+    bt01, di01, di02   with full Newton in test_truss_and_spring_elements.py (bt01
+                       needs an iterative solve: its first tangent is singular)
+    dy07, dy16         with full Newton in test_dynamics.py
     sh52, mi16         the solution at the end is zero, so the stored norm is
                        what the iteration leaves at its tolerance and not a
                        value to compare. In mi16 a pressure follows a load
@@ -51,6 +67,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+from warp_febio.analysis.choices import FEBIO
 from warp_febio.analysis.steps import build_system, inspect_model, run
 from warp_febio.discretization.fields import FREE
 from warp_febio.io import read_feb
@@ -70,18 +87,25 @@ EXACT = {
     "sh34": (1e-9, "40 quad4 shells, dynamic, 200 steps, under a constant body force"),
 }
 # sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
-# most of them. On CPU the count is FEBio's 435 exactly; on CUDA, where sums
-# are rounded in another order, it was 432 when this was written. The order
-# also varies from one CUDA run to the next (sums accumulated by many threads),
-# so the path does too: the norm is within 3e-7 of FEBio's on CPU, and on a
-# Quadro RTX 8000 it was 1.1e-5 to 1.2e-5 away in about one run in five and
-# closer in the others (ten runs, November 28, 2026). Hence the limit 5e-5 for
-# this problem, where the others of the group have 1e-9.
+# most of them, so the last digits of a sum can move an iteration. FEBio's
+# stored count is 435. On CPU this code takes 434 or 435, depending on the
+# machine (434 on an Intel Core i9-9940X, the same in every run). On CUDA the
+# sums of many threads are rounded in an order that varies from run to run,
+# and the path with it: 30 runs on a Quadro RTX 8000 on November 29, 2026 took
+# 430 to 435 iterations (20 runs the day before, 430 to 437), always in 105
+# steps, with the norm up to 1.3e-5 from FEBio's; on CPU it is 1.5e-6 away.
+# With Warp's deterministic mode the same device takes 435 in every run
+# (docs/design/linear_solve.md, "Repeatability"); the mode is set before any
+# kernel is compiled, so it is not something one test of a module can turn on.
+# Hence, for this problem alone: the allowance on iterations, 2 on CPU and
+# 10 on CUDA (twice the spread seen below FEBio's count), and the limit 5e-5
+# on the norm, where the others of the group have 1e-9.
 # sh34 (596 iterations over 200 steps, no line search acting) is compared
 # exactly: 15 runs on cuda:0 gave 596 every time and norms within 6e-13 of
 # each other (November 29, 2026). If its count is ever seen to move, it gets
 # an allowance here like sh58.
-ITERATION_SLACK = {"sh58": 5}
+# problem: (iterations allowed on CPU, on CUDA).
+ITERATION_SLACK = {"sh58": (2, 10)}
 NORM = {
     "mi02": (1e-5, "FEBio: BFGS"),
     "mi25": (1e-5, "FEBio: BFGS"),
@@ -95,14 +119,69 @@ NORM = {
     "sh06": (1e-5, "quad4 shells; FEBio: BFGS. Needs the line search"),
     "sh10": (1e-5, "quad4 shells, static, under a constant body force; FEBio: BFGS, 11 steps there and 10 here"),
     "dy17": (1e-5, "trusses, dynamic, 1000 steps, constant `body force` and mass damping; FEBio: BFGS"),
-    "dy02": (5e-3, "hex8 beam swinging under a constant body force, 168 dynamic steps; FEBio: BFGS. See below"),
 }
-# dy02: an undamped beam followed over 168 steps at dtol 1e-3, so what each
-# step leaves at its tolerance stays in the motion, and FEBio's BFGS path and
-# the Newton path here end 1.5e-3 apart in the norm. With both run by full
-# Newton at dtol 1e-9 (max_ups 0), the nodal displacements at the end agree
-# to 2e-11 of the largest (checked once against FEBio 4.13.0 at e4df3f8,
-# November 28, 2026). Hence 5e-3 for this problem.
+# With FEBio's value in every area (`**FEBIO`): problem: (linear solver,
+# tolerance on the solution norm). The norm within its tolerance is the check
+# of the result; the counts are the evidence that the path is FEBio's. On CPU
+# the counts are required equal, except for the two of ROUND_OFF: these runs
+# are 20 to 160 iterations on the host, the same in every run, and they were
+# observed equal to FEBio's on an Intel Core i9-9940X. If another machine
+# gives a count one off with the norm still inside its tolerance, that is a
+# decision at a threshold moved by round-off (as sh58 shows between machines
+# with full Newton), and the allowance of CUDA below is then right for CPU too.
+FEBIO_STRATEGY = {
+    "mi02": ("direct", 1e-10),
+    "sh03": ("direct", 1e-10),
+    "mi25": ("direct", 1e-10),
+    "sh02": ("direct", 1e-10),
+    "sh04": ("direct", 1e-10),
+    "sh05": ("direct", 1e-10),
+    "sh06": ("direct", 1e-7),
+    "sh11": ("direct", 1e-10),
+    "di01": ("direct", 1e-10),
+    "di02": ("direct", 1e-10),
+    "bt01": ("cg", 1e-10),  # its first tangent is singular; CG solves it
+    "dy07": ("direct", 1e-10),
+    "dy16": ("direct", 1e-10),
+    "mi31": ("direct", 1e-5),
+    "di03": ("direct", 1e-10),
+    "sh10": ("direct", 1e-10),
+    "dy17": ("direct", 1e-10),
+    "dy02": ("direct", 1e-10),
+}
+# dy02 is here only: an undamped beam swinging under a constant body force,
+# followed over 168 dynamic steps at dtol 1e-3, so what each step leaves at
+# its tolerance stays in the motion. On FEBio's path it takes FEBio's 168
+# steps and 491 iterations and ends within 3e-12 of FEBio's norm; with full
+# Newton it ends 1.5e-3 away, which says nothing either way and is no longer
+# compared. dy17 (1000 steps, 3,208 iterations) and dy02 were observed equal
+# to FEBio's counts on CPU and in three runs on a Quadro RTX 8000 (November
+# 29, 2026).
+QUICK = ("mi02", "sh03", "dy16")  # the quick tier's share of FEBIO_STRATEGY
+# On CUDA, sums are rounded in another order, which can move a threshold
+# decision of the line search or of the strategy by an iteration (sh05: 126
+# against 125 on a Quadro RTX 8000) and the norm with it, within FEBio's
+# convergence tolerance.
+CUDA_ITERATION_SLACK = 2
+CUDA_NORM_TOLERANCE = 1e-6
+# Two problems whose path depends on round-off, in FEBio as here. Both make
+# nine BFGS updates in a row on a poorly conditioned first step, and whatever
+# differs in the last digits is amplified to the fourth digit within one or
+# two iterations; from there the paths part. Measured on November 28, 2026,
+# with FEBio 4.13.0 (commit e4df3f8) and the same input:
+#
+#   di03   suite's stored value 252 iterations; FEBio with its skyline solver
+#          218, with MKL Pardiso 213; here 215 on CPU and 213 on CUDA. All
+#          agree to seven digits through iteration 8 of step 1, and from
+#          step 3 on take the same iterations per step. 50 steps in all.
+#   mi31   stored 61 steps and 748 iterations; FEBio with MKL Pardiso 61 and
+#          730; here 62 and 745 on CPU, 62 and 744 on CUDA. FEBio with
+#          Pardiso and this code agree to seven digits through iteration 7
+#          of step 1; FEBio's two solvers differ from each other at
+#          iteration 1 in the sixth digit.
+#
+# problem: (slack on steps, slack on iterations).
+ROUND_OFF = {"di03": (0, 45), "mi31": (1, 25)}
 
 
 def stored_values():
@@ -120,35 +199,72 @@ def stored_values():
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class SuiteProblems(unittest.TestCase):
-    def solve(self, name):
+    def solve(self, name, nonlinear="newton", linear_solver="direct"):
         model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
         self.assertTrue(inspect_model(model).runnable)
-        # FEBio's contact potential, since the comparison is with FEBio (the
-        # default of a run is the smooth form; analysis/choices.py).
-        system = build_system(model, device=DEVICE, contact="febio")
-        results, states = run(system, keep_states=True)
+        # With the default strategy: FEBio's contact potential, since the
+        # comparison is with FEBio (the default of a run is the smooth form),
+        # and the default in the other areas. With FEBio's strategy: FEBio's
+        # value in every area, so that the path can be FEBio's
+        # (analysis/choices.py).
+        chosen = dict(FEBIO) if nonlinear == "input" else dict(contact="febio")
+        system = build_system(model, device=DEVICE, **chosen)
+        results, states = run(system, keep_states=True, linear_solver=linear_solver)
         norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))
         return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
 
-    def test_steps_iterations_and_norm(self):
+    def exact(self, nonlinear):
         stored = stored_values()
         for name, (tolerance, _) in EXACT.items():
-            with self.subTest(problem=name):
+            with self.subTest(problem=name, nonlinear=nonlinear):
                 steps, iterations, norm = stored[name]
-                mine = self.solve(name)
+                mine = self.solve(name, nonlinear)
                 self.assertEqual(mine[0], steps)
                 # Exact, except where a long run with the line search active
                 # is sensitive to round-off (ITERATION_SLACK).
-                self.assertLessEqual(abs(mine[1] - iterations), ITERATION_SLACK.get(name, 0))
+                slack = ITERATION_SLACK.get(name, (0, 0))[DEVICE.startswith("cuda")]
+                self.assertLessEqual(abs(mine[1] - iterations), slack)
                 self.assertLess(abs(mine[2] - norm) / norm, tolerance)
 
-    @full_tier("thirteen more suite problems compared on the solution norm; about 35 s on CPU")
+    def test_steps_iterations_and_norm(self):
+        self.exact("newton")
+
+    @full_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
+    def test_steps_iterations_and_norm_with_febio_strategy(self):
+        """max_ups 0 in the input, or steps so short that no update is
+        made: FEBio's loop takes the same path as the default strategy."""
+        self.exact("input")
+
+    @full_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")
     def test_norm_where_febio_takes_another_path(self):
         stored = stored_values()
         for name, (tolerance, _) in NORM.items():
             with self.subTest(problem=name):
                 _, _, norm = stored[name]
                 self.assertLess(abs(self.solve(name)[2] - norm) / norm, tolerance)
+
+    def febio_strategy(self, names):
+        stored = stored_values()
+        cuda = DEVICE.startswith("cuda")
+        for name in names:
+            linear_solver, tolerance = FEBIO_STRATEGY[name]
+            with self.subTest(problem=name):
+                steps, iterations, norm = stored[name]
+                mine = self.solve(name, "input", linear_solver)
+                step_slack, iteration_slack = ROUND_OFF.get(name, (0, CUDA_ITERATION_SLACK if cuda else 0))
+                self.assertLessEqual(abs(mine[0] - steps), step_slack)
+                self.assertLessEqual(abs(mine[1] - iterations), iteration_slack)
+                self.assertLess(abs(mine[2] - norm) / norm, max(tolerance, CUDA_NORM_TOLERANCE if cuda else 0.0))
+
+    def test_febio_strategy_steps_iterations_and_norm(self):
+        """Three of the problems FEBio ran with BFGS, with FEBio's strategy:
+        its steps and iterations, and the norm far inside the convergence
+        tolerance, since the path is the same."""
+        self.febio_strategy(QUICK)
+
+    @full_tier("the other fifteen problems FEBio ran with BFGS, with FEBio's strategy; about 25 s on CPU")
+    def test_febio_strategy_on_every_bfgs_problem(self):
+        self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 
 
 if __name__ == "__main__":

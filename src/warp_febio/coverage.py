@@ -100,10 +100,7 @@ SOLVER_NO_EFFECT = {
     "check_zero_diagonal": "not checked",
     "zero_diagonal_tol": "not checked",
     "force_partition": "single partition",
-    "reform_each_time_step": "the stiffness is reformed every iteration",
     "reform_augment": "no augmentations",
-    "diverge_reform": "the stiffness is reformed every iteration",
-    "max_residual": "not checked",
     "rhoi": "static analysis",
     "alpha": "static analysis",
     "beta": "static analysis",
@@ -111,5 +108,19 @@ SOLVER_NO_EFFECT = {
     "logSolve": "not used",
     "arc_length": "0 only",
     "arc_length_scale": "arc length is off",
-    "qn_method": "full Newton every iteration; same converged solution within the tolerances, iteration counts can differ",
+}
+# Settings of FEBio's quasi-Newton strategy. They are followed by a run built
+# with nonlinear="input" (analysis/choices.py; solvers/nonlinear/newton.py).
+# Any other run is full Newton, which reforms the stiffness in every
+# iteration and so has no use for them.
+_WITH_INPUT = 'followed by a run built with nonlinear="input"; a run is full Newton otherwise'
+#: The values of `qn_method` that are built (solvers/nonlinear/newton.py).
+#: The one list of them: the coverage report, `build_system` and the
+#: strategy factory all read it.
+QN_METHODS = ("BFGS", "full Newton", "modified Newton")
+SOLVER_WITH_INPUT = {
+    "qn_method": ", ".join(QN_METHODS) + ", with max_ups, max_buffer_size, cycle_buffer and cmax; " + _WITH_INPUT,
+    "reform_each_time_step": _WITH_INPUT,
+    "diverge_reform": _WITH_INPUT,
+    "max_residual": _WITH_INPUT,
 }
