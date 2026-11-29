@@ -31,7 +31,7 @@ Two details of the template that follow FEBio: the initial accelerations of a dy
 
 ## 1. Summary
 
-- **Four connections were missing when this was written, and no new mechanics.** Three are built since (activation by step is not, though an interface declared in the only step of an input is read). Points from the model's surfaces, the interface as a term, its blocks in a matrix of their own, and activation by step.
+- **Four connections were missing when this was written, and no new mechanics.** All four are built since (activation by step on November 28: [steps.md](steps.md), with `bk_two_step_contact` against FEBio). Points from the model's surfaces, the interface as a term, its blocks in a matrix of their own, and activation by step.
 - **One change is asked of the contact draft**: its residual sign becomes FEBio's, as in every other term.
 - **The structural pattern never changes.** The contact pattern changes with the pairs and is confined to a second matrix.
 - **Two rules of the contact draft become rules of the Newton step**: no nodal move larger than `R_out`, and the projected tangent as a fallback.

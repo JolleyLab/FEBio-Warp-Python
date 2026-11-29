@@ -1702,6 +1702,195 @@ def ring_in_tube():
     )
 
 
+# --------------------------------------------------------------------------
+# Several analysis steps (docs/design/steps.md)
+# --------------------------------------------------------------------------
+def step_xml(sid, name, control_xml, *sections):
+    """One <step> of a <Step> section: its Control and the sections whose
+    features act only while the step runs."""
+    body = "\n".join(s for s in (control_xml, *sections) if s)
+    return f'\t\t<step id="{sid}" name="{name}">\n{body}\n\t\t</step>'
+
+
+def two_step_shell_patch():
+    """A Lee-Sacks shell patch in two steps: activation and release on shells.
+
+    The 10 mm patch of `sh_lee_sacks_pressure` (6x6 quad4 shells, mass damping
+    C = 3000). Three edges are pinned for the whole run. Step 1 is static: the
+    pressure of 13.3 kPa is ramped on over five time steps while a condition
+    declared in the step pins the fourth edge (x = 10) too. Step 2 is dynamic:
+    the fourth edge is released, since its condition ended with step 1, and a
+    nodal force declared in step 2 is ramped onto the center node. The
+    pressure and the mass damping are declared at the top level and act in
+    both steps; the damping has no effect in the static one. The dynamic step
+    starts from rest, as FEBio starts a dynamic step that is not at time
+    zero. The suite's two-step problems (ms01 to ms05) are solids and switch
+    one feature each.
+    """
+    n = 6
+    sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
+    three = sheet.edge(lambda i, j: i == 0 or j in (0, n))
+    fourth = [sheet.nid(n, j) for j in range(1, n)]
+    center = sheet.nid(n // 2, n // 2)
+    domain, data = sheet.domain_xml("Part1", "m")
+    pin = "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n"
+    return deck(
+        inspect.cleandoc(two_step_shell_patch.__doc__),
+        [
+            section("Material", material_xml(1, "m", "lee_sacks")),
+            section(
+                "Mesh",
+                sheet.mesh_xml("Part1"),
+                nodeset("three_edges", three),
+                nodeset("fourth_edge", fourth),
+                nodeset("center", [center]),
+                surface("face", list(sheet.elems.values())),
+            ),
+            domain,
+            data,
+            section(
+                "Boundary",
+                f'\t\t<bc name="pin" node_set="three_edges" type="zero displacement">\n{pin}\t\t</bc>',
+            ),
+            section(
+                "Loads",
+                '\t\t<surface_load name="p" surface="face" type="pressure">\n'
+                '\t\t\t<pressure lc="1">-13.3</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<linear>0</linear>\n\t\t\t<shell_bottom>0</shell_bottom>\n"
+                "\t\t</surface_load>",
+                '\t\t<body_load elem_set="Part1" type="mass damping">\n'
+                "\t\t\t<C>3000</C>\n\t\t</body_load>",
+            ),
+            section(
+                "Step",
+                step_xml(
+                    1, "inflate", control("STATIC", steps=5, dt=1e-3),
+                    section(
+                        "Boundary",
+                        f'\t\t<bc name="hold" node_set="fourth_edge" type="zero displacement">\n{pin}\t\t</bc>',
+                    ),
+                ),
+                step_xml(
+                    2, "release", _dynamic_control(steps=20, dt=2e-4),
+                    section(
+                        "Loads",
+                        '\t\t<nodal_load name="poke" node_set="center" type="nodal_force">\n'
+                        "\t\t\t<relative>0</relative>\n"
+                        '\t\t\t<value lc="2">0,0,20</value>\n'
+                        "\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</nodal_load>",
+                    ),
+                ),
+            ),  # fmt: skip
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (0.005, 1), (0.02, 1)]),
+                load_curve(2, [(0.005, 0), (0.009, 1)]),
+            ),
+            output(
+                f'<node_data data="ux;uy;uz" delim=",">{center},{fourth[len(fourth) // 2]}</node_data>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def two_step_block_fix():
+    """Conditions that overlap, and a fixed condition that starts in step 2.
+
+    One neo-Hookean hex8 with symmetry planes. At the top level the z
+    displacement of the top face is also named by a fixed condition. Step 1
+    is static: a prescribed displacement declared in the step pulls the top
+    face up by 0.2, which overrides the fixed condition on the same
+    components (FEPrescribedNodeSet::Activate), and the free side faces draw
+    in. Step 2 is dynamic. The prescribed condition ended with step 1 and
+    left the top face open, although the top-level fixed condition still
+    names it (FEPrescribedNodeSet::Deactivate), so the top face is free and
+    the block rings. A fixed condition declared in step 2 takes the x
+    displacement of the face x = 1, which had drawn in: FEBio returns it to
+    zero in the first time step of step 2 (FEFixedBC::Activate) and does not
+    hold it where it was. The dynamic step starts from rest. Logged at the
+    node (1, 1, 1): x and z displacement and velocity. The velocity in x is
+    that of a fixed component, which FEBio goes on updating.
+    """
+    grid = Grid((1, 1, 1), (1, 1, 1))
+    sets, bcs = _block_bcs(grid)
+    return deck(
+        inspect.cleandoc(two_step_block_fix.__doc__),
+        [
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                *sets,
+                nodeset("top", grid.face_nodes(2, 1)),
+                nodeset("x1", grid.face_nodes(0, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                *bcs,
+                '\t\t<bc name="alsofixed" node_set="top" type="zero displacement">\n'
+                "\t\t\t<x_dof>0</x_dof><y_dof>0</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Step",
+                step_xml(
+                    1, "pull", control("STATIC", steps=5, dt=0.2),
+                    section(
+                        "Boundary",
+                        '\t\t<bc name="pull" node_set="top" type="prescribed displacement">\n'
+                        '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">0.2</value>\n'
+                        "\t\t\t<relative>0</relative>\n\t\t</bc>",
+                    ),
+                ),
+                step_xml(
+                    2, "ring", control("DYNAMIC", steps=20, dt=0.1),
+                    section(
+                        "Boundary",
+                        '\t\t<bc name="clamp" node_set="x1" type="zero displacement">\n'
+                        "\t\t\t<x_dof>1</x_dof><y_dof>0</y_dof><z_dof>0</z_dof>\n\t\t</bc>",
+                    ),
+                ),
+            ),  # fmt: skip
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                f'<node_data data="ux;uz;vx;vz" delim=",">{grid.nid(1, 1, 1)}</node_data>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def two_step_contact_potential():
+    """A contact potential declared in the second step.
+
+    The two blocks of `bk_contact_potential_patch`, with the same motion of
+    the upper block, in two static steps. In step 1 (to t = 0.4) no interface
+    is declared, and the upper block comes within R_out of the lower one with
+    no force between them. Step 2 (to t = 1) declares the contact potential,
+    which acts from its first time step on. The reaction on the driven face
+    is zero through step 1 and jumps when the interface is activated.
+    """
+    text = contact_potential_patch(inspect.cleandoc(two_step_contact_potential.__doc__))
+    head, rest = text.split("\t<Control>", 1)
+    control_body, rest = rest.split("\t</Control>\n", 1)
+    before, rest = rest.split("\t<Contact>\n", 1)
+    contact_body, after = rest.split("\t</Contact>\n", 1)
+    one = "\t<Control>" + control_body + "\t</Control>"
+    steps = section(
+        "Step",
+        step_xml(1, "approach", one.replace("<time_steps>20<", "<time_steps>8<")),
+        step_xml(
+            2, "contact", one.replace("<time_steps>20<", "<time_steps>12<"),
+            "\t<Contact>\n" + contact_body + "\t</Contact>",
+        ),
+    )  # fmt: skip
+    load_data = after.index("\t<LoadData>")
+    return head + before + after[:load_data] + steps + "\n" + after[load_data:]
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -1749,6 +1938,12 @@ def main() -> None:
         shell_self_contact(), 2, ["contact potential", "self-contact", "elastic-shell"])  # fmt: skip
     cases["bk_ring_in_tube"] = (
         ring_in_tube(), 3, ["contact potential", "material load curve", "prescribed deformation"])  # fmt: skip
+    cases["sh_two_step_pressure"] = (
+        two_step_shell_patch(), 2, ["several steps", "elastic-shell", "pressure", "nodal_force", "release"])  # fmt: skip
+    cases["bk_two_step_fix"] = (
+        two_step_block_fix(), 2, ["several steps", "zero displacement", "prescribed displacement", "overlap"])  # fmt: skip
+    cases["bk_two_step_contact"] = (
+        two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():

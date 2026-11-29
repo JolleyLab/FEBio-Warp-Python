@@ -13,6 +13,16 @@ DRAFT (several steps, November 2026).
         tolerance; with full Newton, the default, the time steps are FEBio's
         and the norm agrees to that tolerance (dtol 1e-3, over a free
         vibration that keeps what each time step leaves).
+    Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built on
+    WS02 without MKL; references/small_problems, with the hash of each input)
+        sh_two_step_pressure  a Lee-Sacks shell patch: an edge released and a
+                              nodal force declared in step 2
+        bk_two_step_fix       one hex8: conditions that overlap, and a fixed
+                              condition that starts in step 2 and returns
+                              its face to zero
+        bk_two_step_contact   a contact potential declared in step 2
+        FEBio writes its log with 12 digits; where a comparison is to FEBio's
+        convergence tolerance and not to round-off, the test says so.
     One step split into two
         No FEBio reference is needed: the result must equal the one-step
         run.
@@ -29,8 +39,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, collect, inspect_model, run
-from warp_febio.discretization.fields import FREE
+from warp_febio.analysis.steps import build_system, collect, enter_step, inspect_model, run
+from warp_febio.contact.objectives import coaptation_measures
+from warp_febio.coverage import NO_EFFECT
+from warp_febio.discretization.fields import FIXED, FREE
 from warp_febio.io import read_feb
 from warp_febio.model import Record
 from warp_febio.solvers.linear.warp_linear import dense
@@ -205,7 +217,185 @@ class SuiteTwoStepProblems(unittest.TestCase):
                 self.assertLess(abs(mine[2] - norm) / norm, tolerance)
 
 
+class AgainstFebio(unittest.TestCase):
+    """The generated two-step inputs against their FEBio references."""
+
+    def test_overlapping_conditions_and_a_fixed_condition_from_step_2(self):
+        """bk_two_step_fix. Three of FEBio's rules in one input, each seen
+        in the reference: the prescribed condition of step 1 overrides the
+        top-level fixed one and leaves the top face open when it ends; the
+        dynamic step starts from rest; the face a fixed condition of step 2
+        takes returns to zero in the first time step, and its velocity,
+        which FEBio goes on updating at a fixed component, alternates."""
+        ref, model = load("bk_two_step_fix")
+        system = build_system(model, device=DEVICE)
+        results = run(system)
+        items, logged, names = record(ref, "ux")
+        node = model.mesh.node_index(items)[0]
+        self.assertEqual(len(results.states), len(logged))
+        zero = np.zeros(3)
+        mine = np.array(
+            [
+                [
+                    s.displacement[node, 0],
+                    s.displacement[node, 2],
+                    (zero if s.velocity is None else s.velocity[node])[0],
+                    (zero if s.velocity is None else s.velocity[node])[2],
+                ]
+                for s in results.states
+            ]
+        )
+        logged = logged[:, 0, :]
+        self.assertEqual(names, ["ux", "uz", "vx", "vz"])
+        # What the stored reference shows (times 0, 0.2 ... 1, then 1.1 ...
+        # 3). These read numbers stored in the repository (FEBio's log: a
+        # prescribed value, a value FEBio sets, a velocity); nothing here is
+        # computed, so they are sharp.
+        self.assertAlmostEqual(logged[5, 1], 0.2, places=12)  # pulled, though also fixed at the top level
+        self.assertLess(logged[5, 0], -0.05)  # the side face has drawn in
+        self.assertEqual(logged[6, 0], 0.0)  # and is at zero one time step into step 2
+        self.assertLess(logged[6, 1], 0.2)  # the top face is free and moves
+        self.assertAlmostEqual(logged[6, 2], -logged[7, 2], places=10)  # vx alternates
+        # The primary check: displacement, velocity and stress against
+        # FEBio, each relative to its largest logged value.
+        scale = abs(logged).max(axis=0)
+        np.testing.assert_allclose(mine / scale, logged / scale, rtol=0.0, atol=AGAINST_FEBIO)
+        _, logged, _ = record(ref, "sx")
+        stress = np.stack([s.stress["Part1"] for s in results.states])
+        # (Stress on CUDA: observed up to 1e-9, so one decade more there.)
+        self.assertLess(abs(stress - logged).max() / abs(logged).max(), 10 * AGAINST_FEBIO if CUDA else AGAINST_FEBIO)
+        # FEBio takes 15 + 41 iterations, and this run the same in every
+        # time step but one: the first of step 2, which returns the face to
+        # zero, takes 2 where FEBio takes 3. FEBio sets the value when the
+        # step is activated and the nodes move at the first update, so its
+        # first iteration is solved before the move and without it; here
+        # the move is a prescribed increment of the first iteration, with
+        # its part of the tangent on the right-hand side. Not round-off: the
+        # same on CPU and on CUDA. The converged state is FEBio's (above).
+        # A short run, about 3 iterations per time step: exact on CPU
+        # (SHORT_RUN_COUNT).
+        iterations = [s.iterations for s in results.states[1:]]
+        self.assertLessEqual(abs(sum(iterations[:5]) - 15), SHORT_RUN_COUNT)
+        self.assertLessEqual(abs(iterations[5] - 2), SHORT_RUN_COUNT)
+        self.assertLessEqual(abs(sum(iterations[6:]) - (41 - 3)), SHORT_RUN_COUNT)
+
+    def test_shell_patch_with_release_and_a_load_from_step_2(self):
+        """sh_two_step_pressure, with FEBio's damping stiffness. FEBio's
+        iterations in every time step, 48 in the static step and 318 in the
+        dynamic one, so the path is FEBio's and the agreement is far inside
+        the convergence tolerance of the input (dtol 1e-7).
+
+        The static step is where the count is sensitive: FEBio adds the
+        stiffness of the mass damping load to its tangent in a static step
+        too, where the damping force is zero (System.tangent). Without that
+        the static step takes 33 iterations, here and in FEBio 4.13.0 when
+        the damping is declared in step 2 only (checked once; not a stored
+        reference)."""
+        ref, model = load("sh_two_step_pressure")
+        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        results, states = run(system, keep_states=True)
+        self.assertEqual([s.step for s in states], [0] * 6 + [1] * 20)
+        self.assertIsNone(states[5].v)  # the static step has no velocity
+        self.assertIsNotNone(states[6].v)
+        items, logged, _ = record(ref, "uz")
+        nodes = model.mesh.node_index(items)
+        u = np.stack([s.displacement[nodes] for s in results.states])
+        self.assertEqual(len(u), len(logged))
+        # The second logged node is on the edge held in step 1 only.
+        self.assertEqual(float(abs(logged[:6, 1]).max()), 0.0)  # a stored number: a fixed component in FEBio's log
+        self.assertGreater(float(abs(logged[-1, 1]).max()), 0.1)
+        self.assertLess(abs(u - logged).max() / abs(logged).max(), SHELL_AGAINST_FEBIO)
+        _, logged, _ = record(ref, "sx")
+        stress = np.stack([s.stress["Part1"] for s in results.states])
+        self.assertLess(abs(stress - logged).max() / abs(logged).max(), SHELL_AGAINST_FEBIO)
+        # The static step, 5 time steps: exact on CPU, and this count is
+        # what shows the damping stiffness (48 with it, 33 without). The
+        # dynamic step, 318 iterations over 20 time steps: a long run.
+        iterations = [s.iterations for s in results.states[1:]]
+        self.assertLessEqual(abs(sum(iterations[:5]) - 48), 2 * SHORT_RUN_COUNT)
+        self.assertLessEqual(abs(sum(iterations[5:]) - 318), LONG_RUN_COUNT)
+        # With the default tangent of the damping the static step has none
+        # of it, and takes fewer iterations to the same state.
+        default = run(build_system(model, device=DEVICE))
+        # (33 against 48 observed: far outside the allowance on a count.)
+        self.assertLess(sum(s.iterations for s in default.states[1:6]), 48 - 10)
+        # Two iteration paths to the same state: within the convergence
+        # tolerance, dtol 1e-7, of the largest displacement.
+        scale = abs(results.states[5].displacement).max()
+        np.testing.assert_allclose(
+            default.states[5].displacement, results.states[5].displacement, rtol=0.0, atol=OTHER_PATH * scale
+        )
+
+    def test_contact_potential_declared_in_step_2(self):
+        """bk_two_step_contact: no force between the blocks through step 1,
+        though they come within R_out; the interface acts from the first
+        time step of step 2. FEBio's 80 iterations."""
+        ref, model = load("bk_two_step_contact")
+        system = build_system(model, device=DEVICE, contact="febio")
+        self.assertEqual([t.steps for t in system.all_terms if t.steps is not None], [(1,)])
+        results = run(system)
+        items, logged, names = record(ref, "Rz")
+        nodes = model.mesh.node_index(items)
+        rz = np.stack([s.reaction_force[nodes, 2] for s in results.states])
+        logged = logged[:, :, names.index("Rz")]
+        self.assertEqual(len(rz), len(logged))
+        # No force through step 1. In FEBio's log, a stored number, sharp.
+        # Here the reaction is a sum of internal forces of a block that
+        # moves rigidly, zero to round-off (observed below 1e-13 of the
+        # force once the interface acts).
+        force = abs(logged).max()
+        self.assertGreater(abs(logged[9]).max(), 1e-3)
+        self.assertLess(abs(logged[:9]).max(), 1e-15)
+        self.assertLess(abs(rz[:9]).max(), 1e-10 * force)
+        self.assertLess(abs(rz - logged).max() / force, AGAINST_FEBIO)
+        _, logged, _ = record(ref, "sx")
+        stress = np.stack([s.stress["PartUpper"] for s in results.states])
+        self.assertLess(abs(stress - logged).max() / abs(logged).max(), AGAINST_FEBIO)
+        # 80 iterations over 20 time steps: a short run.
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 80), SHORT_RUN_COUNT)
+        # In step 1 the results carry no entry for the interface.
+        self.assertEqual(results.states[8].contact, {})
+        self.assertEqual(len(results.states[9].contact), 1)
+
+    def test_measures_of_an_interface_declared_in_step_2(self):
+        """The contact measures find an interface whatever step the system
+        is at: it is a term of the system from the start, though it acts in
+        step 2 only (contact/objectives.py, coaptation_measures)."""
+        _, model = load("bk_two_step_contact")
+        system = build_system(model, device=DEVICE)
+        self.assertEqual(system.step, 0)
+        self.assertFalse(any(getattr(t, "element_type", "") == "contact" for t in system.terms))
+        measures = coaptation_measures(system, traction_scale=1.0)
+        self.assertEqual(measures.term.steps, (1,))
+        system.set_step(1)
+        self.assertIs(coaptation_measures(system, traction_scale=1.0).term, measures.term)
+
+
 class TheSystemPerStep(unittest.TestCase):
+    def test_set_step_switches_mask_terms_and_time_integration(self):
+        _, model = load("sh_two_step_pressure")
+        system = build_system(model, device=DEVICE)
+        self.assertEqual(system.step, 0)
+        names = lambda: [t.name for t in system.terms]
+        every = [t.name for t in system.all_terms]
+        self.assertEqual(len(every), len(names()) + 1)  # the nodal force of step 2
+        self.assertIsNone(system.time_integration)  # step 1 is static
+        self.assertEqual(system.damping_loads, system.all_damping_loads)
+        free_first = system.free.numpy().copy()
+        np.testing.assert_array_equal(free_first, system.fields.steps[0].bc == FREE)
+        system.set_step(1)
+        self.assertEqual(names(), every)
+        self.assertIsNotNone(system.time_integration)
+        free_second = system.free.numpy()
+        np.testing.assert_array_equal(free_second, system.fields.steps[1].bc == FREE)
+        # The fourth edge: the displacement of its 5 inner nodes.
+        self.assertEqual(int(free_second.sum() - free_first.sum()), 5 * 3)
+        # The parameters are those of every term, whatever the step.
+        self.assertEqual(sum(key.startswith("poke.") for key in system.parameters()), 1)
+        system.set_step(0)
+        self.assertEqual(sum(key.startswith("poke.") for key in system.parameters()), 1)
+        np.testing.assert_array_equal(system.free.numpy(), free_first)
+
     def test_a_term_that_does_not_act_holds_zeros_in_the_pattern(self):
         """One matrix pattern for the whole run: that of all terms. A load
         with a stiffness that acts in step 2 only has its blocks in the
@@ -238,6 +428,27 @@ class TheSystemPerStep(unittest.TestCase):
         # A true zero: no load acts, the residual of the zero state is
         # zero and Newton has nothing to do. Asserted to 1e-12 of step 2.
         self.assertLess(float(abs(results.states[1].displacement).max()), 1e-12 * inflated)
+
+    def test_a_fixed_condition_from_step_2_is_prescribed_to_zero_for_one_time_step(self):
+        _, model = load("bk_two_step_fix")
+        system = build_system(model, device=DEVICE)
+        fields = system.fields
+        taken = fields.steps[1].zeroed
+        self.assertEqual(int(taken.sum()), 4)
+        self.assertTrue((fields.steps[1].bc[taken] == FIXED).all())
+        self.assertIsNotNone(fields.steps[1].first)
+        system.set_step(1, first_time_step=True)
+        self.assertFalse((fields.bc[taken] == FIXED).any())
+        self.assertFalse(fields.prescribed_values(model, 1.1)[taken].any())
+        free = system.free.numpy().copy()
+        system.set_step(1)
+        np.testing.assert_array_equal(system.free.numpy(), free)  # the same unknowns either way
+        self.assertTrue((fields.bc[taken] == FIXED).all())
+        # The report says which components move.
+        row = next(e for e in system.report.entries if e.febio_name == "fixed from a later step")
+        self.assertIn("4 components of clamp", row.note)
+        overlap = next(e for e in system.report.entries if e.febio_name == "overlapping conditions")
+        self.assertEqual(overlap.where, "step 2")
 
     def test_a_term_that_does_not_act_adds_nothing(self):
         """Residual, tangent and reaction forces in step 1 of a model whose
@@ -347,6 +558,44 @@ class TheSystemPerStep(unittest.TestCase):
         build_system(model, device=DEVICE)  # full Newton does not read it
         with self.assertRaises(NotImplementedError):
             build_system(model, device=DEVICE, nonlinear="input")
+
+    def test_the_state_handed_to_a_step(self):
+        """enter_step: a dynamic step after a static one starts from rest
+        (decision ST4), on the displacement the static step ended with; a
+        State that has a velocity is handed on as it is."""
+        _, model = load("sh_two_step_pressure")
+        system = build_system(model, device=DEVICE)
+        static = system.state()
+        static.time, static.step = 0.005, 0
+        static.u.assign(1e-3 * np.ones((system.n, 3)))
+        self.assertIsNone(static.v)
+        self.assertIs(enter_step(system, static), static)  # still in the static step
+        system.set_step(1)
+        entered = enter_step(system, static)
+        self.assertIsNone(static.v)  # the last State of step 1 is not changed
+        self.assertIs(entered.u, static.u)
+        self.assertEqual(entered.time, static.time)
+        for array in (entered.v, entered.a, entered.a_mass):
+            self.assertEqual(float(abs(array.numpy()).max()), 0.0)
+        self.assertIs(enter_step(system, entered), entered)
+
+    def test_damping_stiffness_without_a_dynamic_step_is_said_in_the_report(self):
+        """A model whose steps are all static has no mass here, so FEBio's
+        mass damping stiffness of a static step is not in its tangent. The
+        report says so when FEBio's damping tangent is asked for."""
+        _, model = load("bk_mass_damping")
+        model.steps[0].control.set("analysis", "STATIC")
+        model.steps[0].control.set("time_steps", 2)
+        row = lambda system: [
+            e for e in system.report.entries if e.where == "Newton tangent" and "without a dynamic step" in e.note
+        ]
+        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        self.assertEqual([e.status for e in row(system)], [NO_EFFECT])
+        self.assertIsNone(system.mass)
+        self.assertEqual(row(build_system(model, device=DEVICE)), [])
+        # With a dynamic step the system has the mass, and no such row.
+        _, model = load("sh_two_step_pressure")
+        self.assertEqual(row(build_system(model, device=DEVICE, damping_tangent="febio")), [])
 
     def test_mass_damping_declared_in_a_step_acts_in_that_step(self):
         """Mass damping is not a term: the system applies it through the

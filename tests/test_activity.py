@@ -360,6 +360,9 @@ class CoverageReportPerStep(unittest.TestCase):
         with self.assertRaises(CoverageError):
             build_system(with_interface_in(1), device=DEVICE)
         self.assertTrue(inspect_model(with_interface_in(0)).runnable)
+        # A contact potential of a later step is built (tests/test_steps.py).
+        two = read_feb(ROOT / "references" / "small_problems" / "inputs" / "bk_two_step_contact.feb")
+        self.assertTrue(inspect_model(two).runnable)
 
     def test_one_step_reports_as_before(self):
         model = read_feb(SMALL_MESHES / "hex_block.feb")
