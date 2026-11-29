@@ -1,0 +1,74 @@
+# Open questions and decisions
+
+One page that lists what is open and who is asked. It is an index: each question is stated once, in the note that has its evidence, and this page links there. The page is kept current with the code, so a link to it stays valid: a pull request that raises, answers or settles a question updates its row here in the same change.
+
+**How to answer.** Comment on the pinned issue "Open questions and decisions" of the repository, or open an issue or a pull request against the note a row links to. An answer is recorded in the note, and the row here moves to "answered" with the date and the outcome.
+
+**How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
+
+Status of every row on November 29, 2026: open.
+
+## 1. For the FEBio team
+
+The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence.
+
+| # | Question | Kind | Status |
+| --- | --- | --- | --- |
+| 1 | The sign of the body force stiffness in the shell domain is opposite to the solid and truss domains. Is it intended? | Possibly unintended | Open |
+| 7 | A body load with an element set acts on the whole of every domain the set touches. Is it meant for the named elements only? | Possibly unintended | Open |
+| 8 | In a static step the tangent has the stiffness of a `mass damping` load, though the damping force is zero there. Is it intended? | Possibly unintended | Open |
+| 9 | A `zero displacement` that starts in a later step returns its components to zero, and overlapping conditions follow the order of activation. Are both intended? | Possibly unintended | Open |
+| 10 | With `reform_each_time_step` 0 the solid solver keeps the quasi-Newton update vectors and their count from one time step to the next, where the base solver zeroes the count. Which is intended? | Possibly unintended | Open |
+| 11 | In a time step that does not start with a reformation, the prescribed-displacement term of the first right-hand side is the one of the last reformation. Is it intended? | Possibly unintended | Open |
+| 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
+| 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
+| 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
+| 2 | Would the derivative of the mass damping force be welcome as FEBio's stiffness for it? | Welcome in FEBio? | Open |
+| 3 | Would a tension-only truss, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
+
+One practical question, stated here since it belongs to no note: FEBio's test suite repository (`febiosoftware/TestSuite`) shows no license. This project's tests read its inputs and stored values from a checkout at commit `986005f`, and CI fetches it at that commit for each run; no file of the suite is copied into this repository. Is that use acceptable? Status: open.
+
+## 2. For the cuDSS and nvmath-python teams
+
+The requests are numbered as in [cudss_needs.md, section 3](cudss_needs.md#3-what-would-help-in-the-order-it-would-help-us), a note written to be read on its own, with the workload, the measurements and the commands to repeat them.
+
+| # | Request or question | Status |
+| --- | --- | --- |
+| 1 | Reuse of an analysis when the pattern changes by a few blocks: can the symbolic analysis be updated, or the reordering skipped with the previous permutation? The user permutation alone was tried and was not faster; reading the partition tree through the bindings did not work at a first attempt ([linear_solve.md](linear_solve.md#what-warp-and-cudss-offer-for-this-as-surveyed)) | Open |
+| 2 | The solve with the transpose on existing factors, through nvmath-python (cuDSS 1.0 has it; nvmath-python 1.0.1 does not load cuDSS 1.0) | Open |
+| 3 | Refactorization: does `DirectSolver.factorize()` on new values use it, and is there a faster path? | Open |
+| 4 | The symmetric matrix type: the gain to expect, and how indefinite matrices are handled | Open |
+| 5 | Block (BSR) input in place of scalar CSR | Open |
+| 6 | Memory shared with the pools of CuPy and Warp, after `ALLOC_FAILED` on a nearly empty GPU | Open |
+| 7 | The cost of a solve on existing factors, and several right-hand sides per call | Open |
+| 8 | The deterministic mode of cuDSS is reachable only through `nvmath.bindings.cudss`. Could `DirectSolver` expose it? ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run)) | Open |
+| 9 | Factors stored in single precision (cuDSS 1.0): with a quasi-Newton strategy the factors are an approximation, so cheaper ones may do. Not tried, for the reason of request 2 ([linear_solve.md](linear_solve.md#what-warp-and-cudss-offer-for-this-as-surveyed)) | Open |
+
+Requests 8 and 9 came up after `cudss_needs.md` was written and are not yet in it.
+
+## 3. For the Warp team
+
+| # | Question | Where | Status |
+| --- | --- | --- | --- |
+| 1 | How should a new term enter the system: is a registry keyed by FEBio's type names the structure to choose, and is there a Warp or Newton convention it should follow? | [work_plan.md, P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) | Open |
+| 2 | Incremental assembly: adding or removing a few blocks of a `BsrMatrix` without sorting all triplets, or summing two block matrices of fixed patterns through a map | [linear_solve.md, item (a)](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves) | Open |
+| 3 | Double precision in `wp.Mesh` and `wp.Bvh` queries | The same place, item (d) | Open |
+| 4 | A step bound that prevents pass-through, or a continuous collision query, in a form another solver could call | The same place, item (e) | Open |
+| 5 | The deterministic mode refused one kernel that adds into its own block slots, and needed a record bound for another. Is a gather over a node-to-element list the form to prefer for repeatable sums? | [linear_solve.md](linear_solve.md#repeatability-from-run-to-run) | Open |
+
+## 4. Decisions for reviewers
+
+Each note ends with its decision points; these are the ones the work of November 2026 touched. "Today" is what the code does while the decision is open.
+
+| Decision | Options | Today | For | Where |
+| --- | --- | --- | --- | --- |
+| P1 (also ST1). How a new term enters the system | Edit shared functions per term; or a registry | Shared functions | Steve, Jeff, Warp team | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system), [steps.md](steps.md#8-what-a-later-move-to-a-registry-would-touch) |
+| L6. The default nonlinear strategy | What the input asks, as FEBio; full Newton; reused factors | Full Newton. On the mitral closure BFGS with the exact tangent was the fastest measured | Steve, MJ | [linear_solve.md](linear_solve.md#strategies-measured-on-a-gpu), [decisions](linear_solve.md#7-decision-points) |
+| L6, T14. Whether `tangent_scale` is applied by default | Applied, as FEBio; or not | Not applied; `material_tangent="febio"` applies it | Steve, MJ | [deviations.md](deviations.md#0-defaults-and-febios-value-for-each), [materials.md](materials.md#decision-points) |
+| ST2. One system with active flags, or a system rebuilt per step | Flags; rebuild | Flags | Warp team, MJ | [steps.md](steps.md#7-decision-points) |
+| ST3 to ST6. A later fixed condition, static then dynamic, overlapping conditions, dynamic then static | As FEBio behaves; or otherwise | As FEBio was measured to behave; a static step after a dynamic one is refused | Steve, Jeff | [steps.md](steps.md#7-decision-points) |
+| The contact step rule (K8) when FEBio's contact form runs with a quasi-Newton strategy | Keep rejecting an attempt in which a node moves farther than `R_out`; or leave it to the line search there, as FEBio does | Kept. Not yet a row of a note | Steve | [linear_solve.md](linear_solve.md#febios-quasi-newton-strategy), [contact_in_run.md, K8](contact_in_run.md#7-decision-points) |
+| Whether the reference tier runs in Warp's deterministic mode | Always; in tests only; not at all | Not at all; nothing is verified by bitwise agreement. Not yet a row of a note | Warp team, MJ | [linear_solve.md](linear_solve.md#repeatability-from-run-to-run) |
+| Whether a run may override a solver setting of the input, such as `reform_each_time_step` | The input only; or an argument of the run | The input only. Not yet a row of a note | Steve, MJ | [linear_solve.md](linear_solve.md#strategies-measured-on-a-gpu) |
+
+Decided, for the record: a body load with an element set keeps FEBio's meaning (question 7 above asks whether FEBio intends it); a load on some elements only would come as one value per element ([dynamics.md, section 4](dynamics.md#4-proposed)).
