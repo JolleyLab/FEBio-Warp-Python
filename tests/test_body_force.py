@@ -224,7 +224,7 @@ class Coverage(unittest.TestCase):
         record.attrs["elem_set"] = "some_elements"
         status, note = body_force.inspect_load(record, model)
         self.assertEqual(status, "not yet supported")
-        self.assertIn("not a whole part", note)
+        self.assertIn("not in the model", note)
         with self.assertRaises(CoverageError):
             build_system(model, device=DEVICE)
 

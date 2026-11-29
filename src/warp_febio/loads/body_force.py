@@ -42,10 +42,13 @@ Different, and why
     The vector is a device array, so it can carry a gradient; the load curve
     values enter as a factor per component at each time.
 
+    With an element set the load acts on the whole of every part the set
+    touches, as in FEBio (loads/body_load.py has the source and the check).
+
 Not implemented
     A force that varies in space (`force` given as a math expression or a
-    map; FEBio's "non-const"); an element set that is not a whole part; a
-    part whose mass is not built (tet4, and hex8 through warp.fem).
+    map; FEBio's "non-const"); a part whose mass is not built (tet4, and
+    hex8 through warp.fem).
     FEElasticTrussDomain ("elastic-truss", which this code does not run)
     integrates a body force differently from FEBio's other domains (no
     density, the opposite sign; its source marks it as to be implemented).
@@ -60,6 +63,7 @@ import warp as wp
 
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from .body_load import element_set_note, parts_of
 
 vec3d = wp.vec3d
 
@@ -82,17 +86,6 @@ def _add_body_force(
     wp.atomic_sub(residual, entries[i], lumped_mass[i] * wp.cw_mul(factor, force[0]))
 
 
-def parts_of(record, model) -> list | None:
-    """Names of the parts the load acts on: every part without an element
-    set (FEBodyLoad::Init), the named part otherwise. None if the element
-    set is not a whole part."""
-    names = [b.name for b in model.mesh.blocks]
-    part = record.attrs.get("elem_set")
-    if part is None:
-        return names
-    return [part] if part in names else None
-
-
 def inspect_load(record, model):
     """Coverage of one `const` or `body force` record: (status, note)."""
     if record.type == TYPE:
@@ -108,11 +101,13 @@ def inspect_load(record, model):
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     parts = parts_of(record, model)
     if parts is None:
-        return NOT_SUPPORTED, f"element set {record.attrs.get('elem_set')!r} is not a whole part"
+        return NOT_SUPPORTED, f"element set {record.attrs.get('elem_set')!r} is not in the model"
     for block in model.mesh.blocks:
         if block.name in parts and block.febio_type == "tet4":
             return NOT_SUPPORTED, f"part {block.name}: mass of tet4"
-    return IMPLEMENTED, "through the mass of the part" + ("" if record.attrs.get("elem_set") else "s (all parts)")
+    note = "through the mass of the part" + ("" if record.attrs.get("elem_set") else "s (all parts)")
+    partial = element_set_note(record, model)
+    return IMPLEMENTED, note + ("; " + partial if partial else "")
 
 
 def lumped_mass(term) -> tuple:

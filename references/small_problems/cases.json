@@ -142,6 +142,16 @@
   ]
  },
  {
+  "case": "bk_element_set_loads",
+  "tier": 2,
+  "tags": [
+   "mass damping",
+   "const",
+   "element set",
+   "dynamic"
+  ]
+ },
+ {
   "case": "bk_modulus_load_curve",
   "tier": 2,
   "tags": [

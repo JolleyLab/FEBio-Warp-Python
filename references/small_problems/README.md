@@ -30,6 +30,8 @@ the constant body force, `bk_body_force` (`tests/test_body_force.py`; its refere
 is from the build at `e4df3f8` on the GPU workstation, GCC 11.5);
 load curves on mass damping `C` and on contact `kc`, `bk_mass_damping_ramped` and
 `bk_contact_potential_ramped_kc` (`tests/test_parameter_load_curves.py`, same build);
+body loads on an element set, `bk_element_set_loads`
+(`tests/test_body_load_element_sets.py`, same build);
 and two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`). The others wait on the features they need:
 `bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on a

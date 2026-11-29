@@ -817,6 +817,55 @@ def body_force_block():
     )
 
 
+def element_set_loads():
+    """Body loads on element sets that are half of a part.
+
+    Two neo-Hookean hex8 (density 1.5) stacked in z as ONE part, with
+    symmetry planes and a tension stepped onto the top face, dynamic. Mass
+    damping C = 2 names an element set that holds only the lower element,
+    and a body force of type "const", ramped to (0, 0, 0.1), one that holds
+    only the upper. FEBio keeps the domains of an element set, not its
+    elements (FEBodyLoad::SetDomainList), so both loads act on the whole
+    part: this input gives what the same loads on Part1 give.
+    """
+    grid = Grid((1, 1, 2), (1, 1, 2))
+    sets, bcs = _block_bcs(grid)
+    return deck(
+        inspect.cleandoc(element_set_loads.__doc__),
+        [
+            control("DYNAMIC", steps=40, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 1.5})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                *sets,
+                surface("top", grid.face_quads(2, 1)),
+                '\t\t<ElementSet name="lower">1</ElementSet>',
+                '\t\t<ElementSet name="upper">2</ElementSet>',
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section("Boundary", *bcs),
+            section(
+                "Loads",
+                '\t\t<surface_load name="pull" surface="top" type="pressure">\n'
+                '\t\t\t<pressure lc="1">-0.05</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<linear>0</linear>\n\t\t</surface_load>",
+                '\t\t<body_load name="damping" elem_set="lower" type="mass damping">\n'
+                "\t\t\t<C>2</C>\n\t\t</body_load>",
+                '\t\t<body_load name="weight" elem_set="upper" type="const">\n'
+                '\t\t\t<x>0</x>\n\t\t\t<y>0</y>\n\t\t\t<z lc="2">0.1</z>\n\t\t</body_load>',
+            ),
+            section("LoadData", load_curve(1, [(0, 1), (20, 1)]), load_curve(2, [(0, 0), (2, 1), (20, 1)])),
+            output(
+                '<node_data data="uz;vz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def modulus_step_block():
     """A material parameter on a load curve: the effective-modulus device law.
 
@@ -1606,6 +1655,8 @@ def main() -> None:
     cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
     cases["bk_mass_damping_ramped"] = (
         damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
+    cases["bk_element_set_loads"] = (
+        element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (

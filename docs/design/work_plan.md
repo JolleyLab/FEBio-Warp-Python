@@ -111,7 +111,7 @@ First templates of seven packages were written in two days by one lane, ahead of
 | --- | --- | --- | --- |
 | W1 | `nodal_load`, `nodal_force`, constant body force (`const`, `body force`) | Used by `bt01`, `di03`, `dy16`; `dy01`, `dy02`, `dy17`, `sh10`, `sh32`, `sh34` | A body force that varies in space |
 | W2 | Truss domain, regular and tension-only, with mass | `bt01`, `dy16`, `dy17` | |
-| W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping on a whole part | `dy07`, `sh58`, `bk_mass_damping`, `dy01`, `sh32`, `sh34` | tet4 mass; alpha_f below 1 |
+| W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping | `dy07`, `sh58`, `bk_mass_damping`, `dy01`, `sh32`, `sh34` | tet4 mass; alpha_f below 1 |
 | W4 | Spring domain | `di01` to `di03`, `ch_chord_slack_tension` | `di04` |
 | W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol`; activation by step |
 | W6 | Sparse LU on the host, cuDSS on the device (optional), also with a pattern that only grows and factors reused across solves | Measured on plates, on the mitral closure and on the public FINESSE inputs | The measurements on `sh11` as listed; preconditioners; the transpose solve and a symmetric factorization |
