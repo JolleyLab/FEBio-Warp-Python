@@ -32,6 +32,7 @@ FEBio input format: https://help.febio.org/docs/FEBioUser-4-7/UM47-Chapter-3.htm
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import json
 import math
@@ -739,6 +740,60 @@ def damped_block():
             section("LoadData", load_curve(1, [(0, 1), (20, 1)])),
             output(
                 f'<node_data data="uz;vz" delim=",">{grid.nid(1, 1, 1)}</node_data>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def body_force_block():
+    """A constant body force on a solid, static, with a prescribed face.
+
+    Two neo-Hookean hex8 (E = 1, v = 0.3, density = 2) stacked in z, with
+    symmetry planes. The top face is moved in z by a prescribed displacement
+    that ramps to 0.05, and a body force of type "const" ramps to (0.03, 0,
+    0.08) per unit mass, its x and z components on load curves of their own.
+    FEBio applies a body force f as -density f, so the column is pushed
+    towards -x and -z. The log has the displacement and the reaction force of
+    every node: at the prescribed components the reaction counts the body
+    force, at the fixed ones FEBio reports zero.
+    """
+    grid = Grid((1, 1, 2), (1, 1, 2))
+    sets, bcs = _block_bcs(grid)
+    return deck(
+        inspect.cleandoc(body_force_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                *sets,
+                nodeset("top", grid.face_nodes(2, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                *bcs,
+                '\t\t<bc name="move" node_set="top" type="prescribed displacement">\n'
+                '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">0.05</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<body_load name="weight" type="const">\n'
+                '\t\t\t<x lc="2">0.03</x>\n\t\t\t<y>0</y>\n\t\t\t<z lc="1">0.08</z>\n'
+                "\t\t</body_load>",
+            ),
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 1)]),
+                load_curve(2, [(0, 0), (0.5, 1), (1, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim=","/>',
                 f'<element_data data="{S_VARS}" delim=","/>',
             ),
         ],
@@ -1514,6 +1569,7 @@ def main() -> None:
     cases["bk_hgo_three_field"] = (
         hgo_three_field_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
     cases["bk_mass_damping"] = (damped_block(), 2, ["mass damping", "dynamic"])
+    cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (

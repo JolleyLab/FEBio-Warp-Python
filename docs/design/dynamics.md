@@ -47,6 +47,7 @@ From `FEBioMech/FESolidSolver2.cpp`, `FEElasticSolidDomain.cpp`, `FEElasticShell
 | Mass in the stiffness | The mass matrix scaled by alpha_m / (beta dt^2) |
 | Where stress is evaluated | At the deformation alpha_f F + (1 - alpha_f) F_n |
 | `mass damping` | A body force C v per unit mass on an element set. Its stiffness is C/dt per unit mass |
+| `const`, `body force` | A constant vector f per unit mass, each component of `const` on a load curve of its own. The domains add minus rho f to the residual (`FEElasticSolidDomain::BodyForce`, `FEElasticShellDomain::ElementBodyForce`, `FELinearTrussDomain::BodyForce`), so the load acts along minus f. No stiffness. It acts in a static analysis too |
 | Steps | Each `FEAnalysis` activates its own boundary conditions, loads and contact on top of the global ones when it starts, and deactivates them when it ends |
 
 Two consequences for the first targets.
@@ -61,6 +62,7 @@ Two consequences for the first targets.
 | --- | --- | --- |
 | State | `State` holds `u`, `v`, `a`, each one 3-vector per entry | Same layout as the unknowns; the update of v and a is one kernel over entries with no host round trip |
 | Mass | Each domain computes its consistent mass once when the system is built, in the (row, column) order of its stiffness blocks, as one number per block (`Term.mass_coefficients`). The system keeps them beside its block buffer (`System.set_dynamics`). Built: hex8, quad4 shell (as the brick it is run as), truss. Springs have none, as in FEBio. Not built: tet4, so a dynamic model with tet4 is refused | The pattern is unchanged and the mass is constant. Adding it to the tangent is one scaled add into the domain's slice of the block buffer |
+| Constant body force | A term (`loads/body_force.py`) that holds, for every entry of the parts it acts on, the row sum of the consistent mass, taken once on the host when the system is built. Its residual is one launch: minus that number times the vector times the load curve value of each component. The vector is a device array and a parameter of the system. Limited to a whole part and to parts whose mass is built | For a constant force the row sum is FEBio's integral exactly, since the shape functions sum to one at every integration point; for the shell, run as a brick, it covers FEBio's split between the two faces. No element code, and nothing through the block buffer, so a static model needs no mass blocks |
 | Inertial force | The mass blocks applied to alpha_m a + (1 - alpha_m) a_n | One block product, the same kernel the tangent product already uses |
 | Mass damping | Not a term of its own in the template: its C is given to the system, which applies it through the mass blocks of the part. An element set that is not a whole part, and a load curve on C, are refused. Force C M_set v; Newton tangent (C/dt) M_set as FEBio; exact tangent C gamma/(beta dt) M_set | FEBio integrates density times shape function times C v, with v interpolated from the nodes, which is C M v. No new element code. Confirmed on `bk_mass_damping` and `sh_lee_sacks_pressure` (section 6) |
 | Time integration | A small settings object read from the solver record, giving alpha_f, alpha_m, beta, gamma by FEBio's rules | One place for the rules above |
@@ -90,6 +92,11 @@ In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`), against FE
 | The three damping stiffnesses Newton can use, same two cases, total iterations | Shell case: FEBio's form 1400, the sign of the solid for all domains 744, the derivative 325. Solid case: 902, 902, 416. The solutions agree within the tolerance of the input | Same |
 | Gradient through one dynamic step: a displacement of the shell patch with respect to every parameter of the system, adjoint against central differences | Agree to 1e-4 relative, the test tolerance. The step starts from rest with no load at time zero, so the start does not depend on the parameters | Same |
 | Suite `dy16` (trusses with mass) and `dy07` (40 hex8), against the suite's stored values | FEBio's 100 steps and its 276 and 200 iterations exactly; solution norm to 1.4e-5 and 4e-7 (FEBio ran them with BFGS at `dtol` 1e-3) | Same, with `FEBIO_TEST_SUITE` set |
+| Constant body force, suite `dy01` (one hex8), `sh32` (one quad4 shell) and `sh34` (40 quad4 shells, 200 steps), all dynamic with `max_ups` 0 | FEBio's steps and iterations exactly (10 and 10, 10 and 10, 200 and 596), solution norm to 2e-12, on CPU and on `cuda:0`. `dy01` also settles the sign: FEBio 4.13.0 ends with every node at uz = -0.5 for `z` = 1 | `tests/test_febio_suite.py`, with `FEBIO_TEST_SUITE` set |
+| Constant body force where FEBio ran BFGS: suite `sh10` (shells, static), `dy17` (trusses, 1000 steps, with mass damping) and `dy02` (a hex8 beam, 168 steps) | Solution norm to 2e-9, 2e-8 and 1.5e-3. The last is what `dtol` 1e-3 leaves in an undamped motion on two iteration paths: with both codes on full Newton at `dtol` 1e-9, the nodal displacements at the end agree to 2e-11 | Same; the tight comparison was run once (FEBio 4.13.0 at `e4df3f8`) |
+| `bk_body_force`: two hex8, static, a ramped `const` body force with components on two load curves and a prescribed face | Displacement, reaction force and stress of every state agree with FEBio to 1e-10 in the test (1e-12 was observed, the last digit of FEBio's log), and the 30 iterations are FEBio's. At a prescribed component the reaction counts the body force, as FEBio's does | `tests/test_body_force.py` |
+| A free body under a constant body force, on a solid, on shells, and on shells with trusses | u = -f t^2/2 and v = -f t at every step, to 1e-10 | Same |
+| Gradient of a displacement with respect to the three components of the force, adjoint against central differences: static, and through three dynamic steps that start from FEBio's initial accelerations | Agree to 1e-6 relative | Same |
 | Suite `sh58` (40 quad4 shells, nodal force on at time zero, automatic time stepping) | Without a line search: the first 14 steps have FEBio's step sizes and iteration counts, and displacements equal to the precision of the plot file; from step 15 FEBio's line search shortens steps, and the paths part (final norm 2 percent away). With FEBio's line search, built since: FEBio's 105 steps and 435 iterations, final norm to 3e-7 | `tests/test_febio_suite.py` |
 | Initial accelerations on shells (`sh58`: a load on at time zero, both faces of the shell in M a = F) | Step 1 agrees with FEBio to 1e-8 | Same check |
 | The kinematic update against FEBio's formulas; the parameter rules for `rhoi` -1, 0, 1 and the defaults | Agree | Same |
@@ -115,18 +122,18 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 
 | Input | Source | What it exercises | Time integration |
 | --- | --- | --- | --- |
-| `dy01` | Suite | One hex8, neo-Hookean, constant body force | Default |
+| `dy01`, `dy02` | Suite | One hex8, and a hex8 beam, neo-Hookean, constant body force. Both pass (section 6) | Default |
 | `dy07` | Suite | 40 hex8, prescribed displacement. Passes (section 6) | Default |
-| `sh32` | Suite | One quad4 shell, constant body force | Default |
-| `sh34`, `sh58` | Suite | 40 quad4 shells, body force or nodal force. `sh58` passes with the line search (section 6); `sh34` needs the constant body force | Default |
-| `dy16`, `dy17` | Suite | Trusses; `dy17` has mass damping ([trusses_and_springs.md](trusses_and_springs.md)). `dy16` passes (section 6); `dy17` needs the constant body force | Default |
+| `sh32` | Suite | One quad4 shell, constant body force. Passes (section 6) | Default |
+| `sh34`, `sh58` | Suite | 40 quad4 shells, body force or nodal force. Both pass, `sh58` with the line search (section 6) | Default |
+| `dy16`, `dy17` | Suite | Trusses; `dy17` has mass damping ([trusses_and_springs.md](trusses_and_springs.md)). Both pass (section 6), `dy17` on the solution norm, since FEBio ran it with BFGS | Default |
 | `ms01`, `ms02`, `ms03`, `ms05` | Suite | Two steps, one static and one dynamic | Default |
 | `dy10`, `dy11`, `dy13`, `dy14` | Suite | One hex8 or one quad4 shell | `rhoi` 1 (needs D3) |
 | `bk_mass_damping`, `sh_lee_sacks_pressure` | `references/small_problems` | Mass damping on a solid and on Lee-Sacks shells with pressure. The suite has mass damping only on trusses | Default |
 | A copy of `bk_mass_damping` with `rhoi` 0 | To add | The setting both application inputs use. No simple suite problem has it | `rhoi` 0 |
 | A two-step input that switches a load or contact on in step 2 | To add | Activation by step, which `ms` problems exercise only through the analysis type | |
 
-Of the three small load terms the suite problems above need, `nodal_load` and `nodal_force` exist; the constant `body force` does not. Suite inputs with `max_ups` 0 can be compared on iteration counts; those with `max_ups` 10 (BFGS) on results only, until quasi-Newton exists.
+The three small load terms the suite problems above need, `nodal_load`, `nodal_force` and the constant body force, exist. Suite inputs with `max_ups` 0 can be compared on iteration counts; those with `max_ups` 10 (BFGS) on results only, until quasi-Newton exists.
 
 ## 9. Gradients
 

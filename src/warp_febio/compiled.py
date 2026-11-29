@@ -183,12 +183,18 @@ def inspect(
             dynamic = dynamic_support is not None and any(
                 str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps
             )
+            # A constant body force is density times the force per unit mass,
+            # in a static analysis too (loads/body_force.py). The report does
+            # not look at which parts the load acts on: with such a load in
+            # the model, a density is reported as read.
+            body_force = any(r.type in ("const", "body force") for r in model.loads)
+            used = dynamic or body_force
             rep.add(
                 "material parameter",
                 "density",
-                IMPLEMENTED if dynamic else NO_EFFECT,
+                IMPLEMENTED if used else NO_EFFECT,
                 f"material {mat.name}",
-                "" if dynamic else "static analysis",
+                ("" if dynamic else "through the body force") if used else "static analysis",
             )
 
     # Shells that share nodes with solid elements. FEBio then ties the solid to

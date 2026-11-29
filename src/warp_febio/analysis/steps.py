@@ -53,7 +53,7 @@ from ..elements.line_builders import (
     smooth_spring_report,
     truss_coverage,
 )
-from ..loads import mass_damping, nodal_load, pressure
+from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
@@ -183,6 +183,8 @@ LOADS = {
     nodal_load.TYPE: nodal_load,
     nodal_load.FORCE_TYPE: nodal_load,
     mass_damping.TYPE: mass_damping,
+    body_force.TYPE: body_force,
+    body_force.GENERIC_TYPE: body_force,
 }
 
 
@@ -194,8 +196,13 @@ def load_support(record, model):
     return module.inspect_load(record, model) if module is not None else None
 
 
-def select_load(record, model, fields, directors, device):
-    """The term for one load record (FEBio: the FEModelLoad class by type)."""
+def select_load(record, model, fields, directors, device, domains=None):
+    """The term for one load record (FEBio: the FEModelLoad class by type).
+    domains: the domain term of each part by name, for a body load."""
+    if record.type in (body_force.TYPE, body_force.GENERIC_TYPE):
+        if domains is None:
+            raise ValueError(f"load {record.type!r}: a body load needs the domain terms of the parts (domains)")
+        return body_force.BodyForce(record, model, fields, domains, device)
     if record.type in (nodal_load.TYPE, nodal_load.FORCE_TYPE):
         return nodal_load.NodalLoad(record, model, fields, directors, device)
     return pressure.PressureLoad(record, model, fields, directors, device)
@@ -301,11 +308,21 @@ def build_system(
     terms = [select_domain(model, b, fields, directors, device, solids) for b in model.mesh.blocks]
     # Springs of the Discrete section: one term per spring law in use.
     terms += build_discrete_domains(model, fields, device, springs, float(spring_smoothing_length or 0.0))
+    # Reference density of each part (FEBio: FEElasticMaterial::Density, 1
+    # unless the input gives it): for the mass of a dynamic step and for a
+    # body force, which acts in a static step too.
+    domains = {}
+    for term, block in zip(terms, model.mesh.blocks):
+        if isinstance(term, rigid.FixedRigidPart):
+            continue  # no mass: the body does not move
+        material = model.material(model.domain_of(block.name).material)
+        term.density = float(material.params.get("density", 1.0))
+        domains[block.name] = term
     # The loads of the model and, with one step, those of the step.
     for record in model.loads + (model.steps[0].loads if len(model.steps) == 1 else []):
         if record.type == mass_damping.TYPE:
             continue  # not a term: applied through the mass blocks, below
-        terms.append(select_load(record, model, fields, directors, device))
+        terms.append(select_load(record, model, fields, directors, device, domains))
     # Contact interfaces, after the domains and loads as in FEBio's solver.
     for record in contact_records(model):
         if record.type == sliding_elastic.TYPE:
@@ -350,13 +367,8 @@ def build_system(
     system.choices = chosen
     system.damping_tangent = damping_tangent
     if is_dynamic(model):
-        # Reference density of each part, then the mass of every term and
-        # the mass damping coefficients, once (analysis/dynamics.py).
-        for term, block in zip(terms, model.mesh.blocks):
-            if isinstance(term, rigid.FixedRigidPart):
-                continue  # no mass: the body does not move
-            material = model.material(model.domain_of(block.name).material)
-            term.density = float(material.params.get("density", 1.0))
+        # The mass of every term and the mass damping coefficients, once
+        # (analysis/dynamics.py).
         for term, block in zip(terms, model.mesh.blocks):
             if term.mass_coefficients() is None:
                 # hex8 through warp.fem (solids="warp.fem") and tet4: no mass yet.
@@ -387,6 +399,15 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             term.residual(state, None, internal)  # adds minus the internal force
     reaction = internal.numpy() * (fields.bc != FIXED)
     prescribed = fields.bc == PRESCRIBED
+    if prescribed.any():
+        # A body force is assembled element by element in FEBio, so at a
+        # prescribed component it counts too (loads/body_force.py), in a
+        # static step as in a dynamic one.
+        body = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
+        for term in system.terms:
+            if getattr(term, "counts_in_reaction", False):
+                term.residual(state, None, body)
+        reaction[prescribed] += body.numpy()[prescribed]
     if system.time_integration is not None and state.a_mass is not None and prescribed.any():
         # At a prescribed component FEBio also counts what its domains
         # assemble element by element after the internal forces: the inertial

@@ -125,6 +125,14 @@
   ]
  },
  {
+  "case": "bk_body_force",
+  "tier": 2,
+  "tags": [
+   "const",
+   "body force"
+  ]
+ },
+ {
   "case": "bk_modulus_load_curve",
   "tier": 2,
   "tags": [
