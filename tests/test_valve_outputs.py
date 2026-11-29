@@ -181,6 +181,56 @@ class ValveOutputTests(unittest.TestCase):
         self.assertGreater(logged[-1], 1.0)
         np.testing.assert_allclose(ours, logged, rtol=1e-6, atol=1e-9)
 
+    def test_vtkhdf_holds_the_variables_of_the_plot_file(self):
+        """D7: the VTKHDF writer takes its variables from the registry. Read
+        back with VTK's vtkHDFReader and compared with the results, which
+        the tests above compare with FEBio. Double precision: exact."""
+        import vtk
+        from vtk.util import numpy_support as ns
+
+        from warp_febio.io import write_vtkhdf
+
+        path = pathlib.Path(self.tmp.name) / "out.vtkhdf"
+        write_vtkhdf(self.model, self.results, path)
+        reader = vtk.vtkHDFReader()
+        reader.SetFileName(str(path))
+        reader.Update()
+        self.assertEqual(reader.GetNumberOfSteps(), len(self.results.states))
+        reader.SetStep(len(self.results.states) - 1)
+        reader.Update()
+        grid = reader.GetOutput()
+        state = self.results.states[-1]
+        # 54 shells, then the three springs as line cells, numbered as FEBio
+        # numbers the elements of its discrete domains.
+        self.assertEqual(grid.GetNumberOfCells(), 57)
+        np.testing.assert_array_equal(ns.vtk_to_numpy(grid.GetCellData().GetArray("element_id")), np.arange(1, 58))
+        self.assertEqual([grid.GetCellType(c) for c in (0, 54, 56)], [vtk.VTK_QUAD, vtk.VTK_LINE, vtk.VTK_LINE])
+        point = lambda name: ns.vtk_to_numpy(grid.GetPointData().GetArray(name))
+        cell = lambda name: ns.vtk_to_numpy(grid.GetCellData().GetArray(name))
+        # Every plot variable the input requests is in the file.
+        names = {grid.GetPointData().GetArrayName(k) for k in range(grid.GetPointData().GetNumberOfArrays())}
+        names |= {grid.GetCellData().GetArrayName(k) for k in range(grid.GetCellData().GetNumberOfArrays())}
+        self.assertLessEqual(set(self.model.plot_variables()), names)
+        np.testing.assert_array_equal(point("displacement"), state.displacement)
+        np.testing.assert_array_equal(point("reaction forces"), state.reaction_force)
+        np.testing.assert_array_equal(cell("stress")[:54], state.stress["Part1"])
+        np.testing.assert_array_equal(cell("stress")[54:], 0.0)  # a spring has no stress
+        np.testing.assert_array_equal(cell("Lagrange strain")[:54], state.lagrange_strain["Part1"])
+        np.testing.assert_array_equal(cell("relative volume")[:54], state.relative_volume["Part1"])
+        # Per element and node in the plot file; per cell, the mean here.
+        np.testing.assert_allclose(
+            cell("shell thickness")[:54], state.shell_thickness["Part1"].mean(axis=1), rtol=1e-15
+        )
+        force = cell("discrete element force")
+        np.testing.assert_array_equal(force[:54], 0.0)
+        np.testing.assert_array_equal(force[54:55], state.discrete["chord_a"]["discrete element force"])
+        np.testing.assert_array_equal(force[55:], state.discrete["chord_b"]["discrete element force"])
+        # A facet of the leaflet surface is a shell element: its values are
+        # on that cell.
+        np.testing.assert_array_equal(cell("contact gap")[:54], state.surface["leaflet"]["contact gap"])
+        np.testing.assert_array_equal(cell("contact pressure")[:54], state.surface["leaflet"]["contact pressure"])
+        self.assertGreater(float(cell("contact pressure").max()), 1.0)
+
 
 class SlidingElasticSurfaceTests(unittest.TestCase):
     """`contact gap` and `contact pressure` of a sliding-elastic interface in
@@ -209,6 +259,53 @@ class SlidingElasticSurfaceTests(unittest.TestCase):
             np.testing.assert_allclose(
                 values["leaflet"][1:, :, 0], logged[1:, :, k], rtol=0.0, atol=PLOT_RTOL * scale, err_msg=name
             )
+
+
+class SolidFacetCellTests(unittest.TestCase):
+    """VTKHDF: a surface value on a facet of a solid is written on the
+    element the facet is a face of (`bk_contact_potential_patch`, two hex8
+    blocks under the contact potential)."""
+
+    def test_contact_pressure_is_on_the_elements_under_the_facets(self):
+        import vtk
+        from vtk.util import numpy_support as ns
+
+        from warp_febio.io import write_vtkhdf
+
+        model = read_feb(CASES / "inputs" / "bk_contact_potential_patch.feb")
+        model.output.child("plotfile").children.append(Record("var", {"type": "contact pressure"}))
+        results = run(build_system(model, device=DEVICE, contact="febio"))
+        state = results.states[-1]
+        with tempfile.TemporaryDirectory() as tmp:
+            write_vtkhdf(model, results, pathlib.Path(tmp) / "out.vtkhdf")
+            reader = vtk.vtkHDFReader()
+            reader.SetFileName(str(pathlib.Path(tmp) / "out.vtkhdf"))
+            reader.Update()
+            reader.SetStep(len(results.states) - 1)
+            reader.Update()
+            written = ns.vtk_to_numpy(reader.GetOutput().GetCellData().GetArray("contact pressure")).copy()
+        ids = np.concatenate([b.ids for b in model.mesh.blocks])
+        expected = np.zeros(len(ids))
+        total = 0
+        for name, kept in state.surface.items():
+            surface = model.mesh.surfaces[name]
+            for facet, value in zip(surface.facets, kept["contact pressure"]):
+                # The one element that has all four nodes of the facet.
+                owners = [
+                    (b, k)
+                    for b in model.mesh.blocks
+                    for k, row in enumerate(b.connectivity)
+                    if {int(n) for n in facet} <= {int(n) for n in row}
+                ]
+                self.assertEqual(len(owners), 1)
+                block, k = owners[0]
+                cell = int(np.flatnonzero(ids == block.ids[k])[0])
+                expected[cell] += value
+                total += 1
+        self.assertGreater(total, 0)
+        self.assertGreater(float(expected.max()), 0.0)
+        # Each element has one facet of the interface here, so no mean.
+        np.testing.assert_allclose(written, expected, rtol=1e-15)
 
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")

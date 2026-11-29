@@ -22,9 +22,13 @@ FEBIO_TYPE = {v: k for k, v in VTK_CELL.items()}
 STRESS_COMPONENTS = ("xx", "yy", "zz", "xy", "yz", "xz")
 
 
-def flat_cells(model: Model):
+def flat_cells(model: Model, springs: bool = False):
     """Cells of all parts as flat arrays: (types, offsets, connectivity,
-    element ids, part index). Shared by this module and the VTKHDF writer."""
+    element ids, part index). Shared by this module and the VTKHDF writer.
+
+    With `springs`, the springs of each discrete set follow as line cells,
+    with the element IDs FEBio gives the elements of its discrete domains
+    (on from the largest element ID) and a part index of their own."""
     types, sizes, conn, ids, part = [], [], [], [], []
     for p, b in enumerate(model.mesh.blocks):
         types.append(np.full(b.count, VTK_CELL[b.febio_type], dtype=np.uint8))
@@ -32,6 +36,15 @@ def flat_cells(model: Model):
         conn.append(b.connectivity.ravel())
         ids.append(b.ids)
         part.append(np.full(b.count, p, dtype=np.int32))
+    if springs:
+        next_id = max((int(b.ids.max()) for b in model.mesh.blocks if b.count), default=0) + 1
+        for k, (_, pairs, *_) in enumerate(model.discrete_sets()):
+            types.append(np.full(len(pairs), VTK_CELL["line2"], dtype=np.uint8))
+            sizes.append(np.full(len(pairs), 2, dtype=np.int64))
+            conn.append(np.asarray(pairs).ravel())
+            ids.append(np.arange(next_id, next_id + len(pairs)))
+            part.append(np.full(len(pairs), len(model.mesh.blocks) + k, dtype=np.int32))
+            next_id += len(pairs)
     if not types:
         return (
             np.zeros(0, np.uint8),
