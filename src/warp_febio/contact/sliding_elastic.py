@@ -509,7 +509,9 @@ class SlidingElastic(Term):
         self.model = model
         self.device = device
         self.n = fields.count
-        primary, secondary = (model.mesh.surfaces[n] for n in _surface_pair(record, model))
+        self.surface_names = _surface_pair(record, model)
+        primary, secondary = (model.mesh.surfaces[n] for n in self.surface_names)
+        self._secondary_facets = len(secondary.facets)
         entry = fields.entries_of("displacement")
         X = np.zeros((self.n, 3))
         X[entry] = model.mesh.nodes
@@ -631,6 +633,18 @@ class SlidingElastic(Term):
         return {"penalty": self.penalty}
 
     # -- beyond Term ---------------------------------------------------------
+
+    def surface_data(self) -> dict:
+        """FEBio's surface outputs by surface name: the gap and the pressure
+        of `results` on the primary surface, and zeros on the secondary,
+        which is what FEBio writes for it in a single pass (seen in a FEBio
+        4.13.0 plot file of se_patch_to_target)."""
+        mine = self.results()
+        zeros = np.zeros(self._secondary_facets)
+        return {
+            self.surface_names[0]: {k: mine[k] for k in ("contact gap", "contact pressure")},
+            self.surface_names[1]: {"contact gap": zeros, "contact pressure": zeros.copy()},
+        }
 
     def results(self) -> dict:
         """Per primary facet, as FEBio writes them for a surface: the mean

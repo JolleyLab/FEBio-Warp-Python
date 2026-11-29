@@ -118,25 +118,22 @@ def _displacement(model, state):
     return state.displacement
 
 
-def _by_part(field: str, zeros_where_absent: bool):
-    """Producer for element values kept by part name in `state.<field>`."""
+def _by_part(field: str):
+    """Producer for element values kept by part name in `state.<field>`. A
+    part without the variable is left out: a rigid part has no stress and no
+    strain in FEBio's plot file either (FEPlotElementStress::Save and
+    FEPlotLagrangeStrain::Save return false for a rigid material)."""
 
     def values(model, state):
         kept = getattr(state, field)
-        out = {}
-        for block in model.mesh.blocks:
-            if block.name in kept:
-                out[block.name] = kept[block.name]
-            elif zeros_where_absent:
-                out[block.name] = np.zeros((block.count, 6))
-        return out
+        return {block.name: kept[block.name] for block in model.mesh.blocks if block.name in kept}
 
     return values
 
 
 def _strain_note(model) -> str:
     missing = [b.name for b in model.mesh.blocks if b.febio_type == "tet4"]
-    return f"zeros for tet4 part(s) {', '.join(missing)}: not produced for tet4" if missing else ""
+    return f"not for tet4 part(s) {', '.join(missing)}: not produced for tet4 yet" if missing else ""
 
 
 def _reaction_forces(model, state):
@@ -160,15 +157,25 @@ def _shell_thickness(model, state):
     return dict(state.shell_thickness)
 
 
+def _surface(variable: str):
+    """Producer for a surface variable kept by surface name."""
+
+    def values(model, state):
+        return {
+            name: np.asarray(kept[variable]).reshape(-1, 1) for name, kept in state.surface.items() if variable in kept
+        }
+
+    return values
+
+
 # FEPlotNodeDisplacement(PLT_VEC3F, FMT_NODE).
 register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC3F, FMT_NODE, _displacement))
 # FEPlotElementStress(PLT_MAT3FS, FMT_ITEM): the mean over the integration
-# points (writeAverageElementValue). A part without it (a fixed rigid part)
-# is written as zeros, as FEBio writes a rigid domain.
-register(PlotVariable("stress", "FEPlotElementStress", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("stress", True)))
+# points (writeAverageElementValue). Not written for a rigid part.
+register(PlotVariable("stress", "FEPlotElementStress", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("stress")))
 # FEPlotLagrangeStrain(PLT_MAT3FS, FMT_ITEM): the mean over the integration
 # points of E = (F^T F - 1) / 2. Produced by the brick domain (hex8 and quad4
-# shells); other parts are written as zeros.
+# shells); other parts are left out.
 register(
     PlotVariable(
         "Lagrange strain",
@@ -176,7 +183,7 @@ register(
         "domain",
         PLT_MAT3FS,
         FMT_ITEM,
-        _by_part("lagrange_strain", True),
+        _by_part("lagrange_strain"),
         note=_strain_note,
     )
 )
@@ -208,3 +215,14 @@ register(PlotVariable("relative volume", "FEPlotRelativeVolume", "domain", PLT_F
 # FESSIShellDomain::Update sets to the length of the node's current
 # director. One value per element and node, not per element.
 register(PlotVariable("shell thickness", "FEPlotShellThickness", "domain", PLT_FLOAT, FMT_MULT, _shell_thickness))
+# FEPlotContactGap and FEPlotContactPressure (PLT_FLOAT, FMT_ITEM): one value
+# per facet of every surface of a contact interface, the mean over its
+# integration points of FEContactMaterialPoint::m_gap and m_Ln. What the
+# point values are is the interface's business: contact/gap.py for a contact
+# potential, contact/sliding_elastic.py for sliding-elastic.
+register(PlotVariable("contact gap", "FEPlotContactGap", "surface", PLT_FLOAT, FMT_ITEM, _surface("contact gap")))
+register(
+    PlotVariable(
+        "contact pressure", "FEPlotContactPressure", "surface", PLT_FLOAT, FMT_ITEM, _surface("contact pressure")
+    )
+)

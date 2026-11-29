@@ -47,6 +47,10 @@ class StateResult:
                         facet pairs"}. For a sliding-elastic interface: FEBio's
                         "contact gap" and "contact pressure" per primary facet,
                         and "active points"
+    surface             surface name -> {FEBio variable name: values} for
+                        the surfaces of contact interfaces: "contact gap"
+                        and "contact pressure", (facets,), and "contact
+                        area", one number
     """
 
     time: float
@@ -67,6 +71,7 @@ class StateResult:
     axial_force: dict = field(default_factory=dict)
     discrete: dict = field(default_factory=dict)
     contact: dict = field(default_factory=dict)
+    surface: dict = field(default_factory=dict)
 
 
 @dataclass

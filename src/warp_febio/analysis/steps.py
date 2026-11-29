@@ -545,6 +545,25 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
             out.contact[term.name] = term.results()
+            # FEBio's surface outputs of the interface, by surface name.
+            if hasattr(term, "surface_data"):
+                for name, values in term.surface_data().items():
+                    out.surface.setdefault(name, {}).update(values)
+            continue
+        if isinstance(term, rigid.FixedRigidPart):
+            # A rigid part has no stress or strain in FEBio's plot file
+            # (FEPlotElementStress::Save returns false for a rigid
+            # material). It does have a relative volume, 1, and, if it is a
+            # shell part, the thickness of the input (zero where the input
+            # gives none): seen in a FEBio 4.13.0 plot file of
+            # se_patch_to_target.
+            block = system.model.mesh.block(term.name)
+            out.relative_volume[term.name] = np.ones(block.count)
+            if system.model.domain_of(block.name).kind == "ShellDomain":
+                try:
+                    out.shell_thickness[term.name] = shell_thickness(system.model, block)
+                except ValueError:
+                    out.shell_thickness[term.name] = np.zeros(block.connectivity.shape)
             continue
         if not hasattr(term, "plot"):
             continue
@@ -680,8 +699,11 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             # which sets it from the director, has not run yet. The two
             # differ where the nodal director is an average over elements
             # that meet at an angle. Seen in a FEBio 4.13.0 plot file.
+            rigid_parts = {t.name for t in system.terms if isinstance(t, rigid.FixedRigidPart)}
             for name in results.states[-1].shell_thickness:
-                results.states[-1].shell_thickness[name] = shell_thickness(system.model, system.model.mesh.block(name))
+                if name not in rigid_parts:
+                    block = system.model.mesh.block(name)
+                    results.states[-1].shell_thickness[name] = shell_thickness(system.model, block)
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)

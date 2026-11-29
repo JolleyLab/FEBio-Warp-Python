@@ -19,6 +19,14 @@ What is covered, each on the device of the run (CPU and CUDA)
                 FEBio's file
     D2          `reaction forces` (nodal) and `discrete element force` (on
                 the discrete domains only)
+    D3          `relative volume` and `shell thickness` (per element and
+                node; the input's thickness at time zero), and J of a tet4
+                part against its closed form
+    D4          `contact gap` and `contact pressure` of the contact
+                potential, facet by facet, and FEBio's contact area against
+                its log; the same two of a `sliding-elastic` interface on
+                `se_patch_to_target`; and suite problem co62 (two hex8
+                blocks) against values of FEBio's plot file
 
 Tolerances. FEBio's plot file is single precision, and the two solutions
 agree to the convergence tolerance of the Newton iterations, not to
@@ -30,6 +38,7 @@ same numbers to single precision.
 
 import hashlib
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -37,12 +46,15 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
+from warp_febio.analysis.steps import build_system, inspect_model, run
+from warp_febio.coverage import IMPLEMENTED
 from warp_febio.io import read_feb, read_xplt, write_xplt
+from warp_febio.model import Record
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 CASE = "vo_fold_with_chords"
+SUITE = os.environ.get("FEBIO_TEST_SUITE")
 #: Plot values: single precision, and two solutions converged separately.
 PLOT_RTOL = 1e-6
 
@@ -90,6 +102,18 @@ class ValveOutputTests(unittest.TestCase):
         np.testing.assert_array_equal(ours.states[-1].element_state, febio.states[-1].element_state)
         np.testing.assert_allclose(ours.times, febio.times, rtol=1e-6)
 
+    def test_dictionary_is_febio_dictionary(self):
+        # Every variable the input requests is written, in FEBio's order.
+        for category, items in self.febio.dictionary.items():
+            self.assertEqual(
+                [(i.name, i.type, i.fmt) for i in self.ours.dictionary[category]],
+                [(i.name, i.type, i.fmt) for i in items],
+            )
+        rows = [e for e in inspect_model(self.model).entries if e.category == "plot variable"]
+        self.assertTrue(rows)
+        for e in rows:
+            self.assertEqual(e.status, IMPLEMENTED, e.febio_name)
+
     def test_reaction_forces_against_febio(self):
         assert_plot_values(
             self, self.ours.variable("reaction forces"), self.febio.variable("reaction forces"), "reaction forces"
@@ -129,6 +153,99 @@ class ValveOutputTests(unittest.TestCase):
         # every node, and not the length of the nodal director, which is
         # shorter on the fold.
         np.testing.assert_allclose(ours[0][0], 0.396, rtol=1e-7)
+
+    def test_contact_gap_and_pressure_against_febio(self):
+        # Facet by facet: the gap follows FEBio's rule for a contact
+        # potential (contact/gap.py), which is not the smallest distance.
+        for name in ("contact gap", "contact pressure"):
+            ours, febio = (f.variable(name) for f in (self.ours, self.febio))
+            self.assertEqual(list(ours), ["leaflet"])
+            assert_plot_values(self, ours["leaflet"], febio["leaflet"], name)
+        gap = self.febio.variable("contact gap")["leaflet"][-1, :, 0]
+        # Six of the 54 facets have a gap at the end, the same six here, and
+        # no facet value reaches R_out / 2 = 0.25: with FEBio's rule most
+        # points of a facet in contact keep a gap of zero.
+        mine = self.ours.variable("contact gap")["leaflet"][-1, :, 0]
+        np.testing.assert_array_equal(gap > 0, mine > 0)
+        self.assertEqual(int((gap > 0).sum()), 6)
+        self.assertLess(float(gap.max()), 0.25)
+
+    def test_contact_area_in_the_results_is_febio_contact_area(self):
+        # FEBio's log, 12 digits. The area is a sum over the points whose
+        # traction is not zero, so it moves in steps; the two runs have the
+        # same points in contact, and the area agrees to the convergence
+        # tolerance of the solution.
+        rec = next(r for r in self.ref["records"] if r["data"] == ["contact area"])
+        logged = np.array(rec["values"])[:, 0, 0]
+        ours = np.array([s.surface["leaflet"]["contact area"] for s in self.results.states])
+        self.assertGreater(logged[-1], 1.0)
+        np.testing.assert_allclose(ours, logged, rtol=1e-6, atol=1e-9)
+
+
+class SlidingElasticSurfaceTests(unittest.TestCase):
+    """`contact gap` and `contact pressure` of a sliding-elastic interface in
+    the plot file: `se_patch_to_target`, whose FEBio reference logs both per
+    facet of the primary surface."""
+
+    def test_plot_file_holds_gap_and_pressure_of_both_surfaces(self):
+        ref = json.loads((CASES / "febio" / "se_patch_to_target.json").read_text())
+        model = read_feb(CASES / ref["input"])
+        plot = model.output.child("plotfile")
+        for name in ("contact gap", "contact pressure"):
+            plot.children.append(Record("var", {"type": name}))
+        results = run(build_system(model, device=DEVICE))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_xplt(model, results, pathlib.Path(tmp) / "out.xplt")
+            written = read_xplt(pathlib.Path(tmp) / "out.xplt")
+        rec = next(r for r in ref["records"] if r["data"] == ["contact gap", "contact pressure"])
+        logged = np.array(rec["values"])  # (states, facets, 2)
+        for k, name in enumerate(("contact gap", "contact pressure")):
+            values = written.variable(name)
+            # The primary surface, and the secondary with zeros, as in a
+            # FEBio 4.13.0 plot file of this input with the two names added.
+            self.assertEqual(sorted(values), ["leaflet", "target"])
+            self.assertEqual(float(np.abs(values["target"]).max()), 0.0)
+            scale = float(np.abs(logged[..., k]).max())
+            np.testing.assert_allclose(
+                values["leaflet"][1:, :, 0], logged[1:, :, k], rtol=0.0, atol=PLOT_RTOL * scale, err_msg=name
+            )
+
+
+@unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
+class SuiteContactOutputTests(unittest.TestCase):
+    """Suite problem co62 (two hex8 blocks under the contact potential),
+    which requests `relative volume`, `contact pressure` and `contact gap`.
+    The values are those of the last state of the plot file FEBio 4.13.0
+    (source build at e4df3f8, no MKL) wrote for the unmodified input, typed
+    in here in single precision: the suite stores no plot file."""
+
+    FEBIO = {
+        "relative volume": {"Part1": 0.9042559266090393, "Part2": 0.7005499005317688},
+        "contact pressure": {
+            "ContactPotential1Secondary": 0.12720386683940887,
+            "ContactPotential1Primary": 0.817936360836029,
+        },
+        # The gap is set on the primary surface only.
+        "contact gap": {"ContactPotential1Secondary": 0.0, "ContactPotential1Primary": 0.02956881746649742},
+    }
+
+    def test_co62_against_febio_plot_file(self):
+        model = read_feb(pathlib.Path(SUITE) / "Verify" / "co62.feb")
+        results = run(build_system(model, device=DEVICE, contact="febio"))
+        with tempfile.TemporaryDirectory() as tmp:
+            write_xplt(model, results, pathlib.Path(tmp) / "out.xplt")
+            written = read_xplt(pathlib.Path(tmp) / "out.xplt")
+        volume = written.variable("relative volume")
+        parts = [b.name for b in model.mesh.blocks]
+        self.assertEqual(len(volume), len(parts))
+        for values, febio in zip(volume, self.FEBIO["relative volume"].values()):
+            # One element per block. 1e-6 relative: single precision.
+            np.testing.assert_allclose(values[-1, 0, 0], febio, rtol=1e-6)
+        for name in ("contact pressure", "contact gap"):
+            values = written.variable(name)
+            self.assertEqual(sorted(values), sorted(self.FEBIO[name]))
+            for surface, febio in self.FEBIO[name].items():
+                np.testing.assert_allclose(values[surface][-1, 0, 0], febio, rtol=2e-6, atol=1e-12, err_msg=name)
 
 
 class RelativeVolumeOfSolidsTests(unittest.TestCase):
