@@ -25,7 +25,8 @@ DRAFT (several steps, November 2026).
         convergence tolerance and not to round-off, the test says so.
     One step split into two
         No FEBio reference is needed: the result must equal the one-step
-        run.
+        run, and the gradient the one-step gradient.
+    Gradients across a step boundary, against central differences.
 """
 
 import copy
@@ -45,6 +46,7 @@ from warp_febio.coverage import NO_EFFECT
 from warp_febio.discretization.fields import FIXED, FREE
 from warp_febio.io import read_feb
 from warp_febio.model import Record
+from warp_febio.sensitivity.check import check_parameter_gradients
 from warp_febio.solvers.linear.warp_linear import dense
 
 SUITE = os.environ.get("FEBIO_TEST_SUITE")
@@ -659,6 +661,89 @@ class OneStepSplitInTwo(unittest.TestCase):
         # Step 2 is dynamic and starts where a dynamic step ended, so it
         # takes that step's velocity and acceleration: the same run.
         self.compare(dynamic=True)
+
+    def test_gradient_across_the_step_boundary(self):
+        one, two = self.both(dynamic=True)
+        _, states = run(two, keep_states=True)
+        u = states[-1].u.numpy()
+        k = np.unravel_index(np.argmax(abs(u) * two.fields.free), u.shape)
+
+        def output(u, k=k):
+            dJ = np.zeros_like(u)
+            dJ[k] = 1.0
+            return float(u[k]), dJ
+
+        rows_two = check_parameter_gradients(two, output, rel_step=1e-4)
+        rows_one = check_parameter_gradients(one, output, rel_step=1e-4)
+        self.assertEqual(len(rows_one), len(rows_two))
+        for a, b in zip(rows_one, rows_two):
+            # Against central differences of the two-step run, and equal to
+            # the gradient of the one-step run.
+            self.assertLess(b.relative_error, 1e-6, msg=f"{b.parameter} {b.index}")
+            # The same sweep in another grouping, on runs converged to dtol
+            # 1e-11, through linear solves: observed 1e-10 or better.
+            np.testing.assert_allclose(b.adjoint, a.adjoint, rtol=1e-8)
+
+
+class GradientsAcrossAStepBoundary(unittest.TestCase):
+    """The reverse sweep with the mask, the terms and the time integration
+    of the step each state belongs to (sensitivity/over_steps.py), against
+    central differences of the whole run."""
+
+    def check(self, system, tolerance=1e-6):
+        _, states = run(system, keep_states=True)
+        u = states[-1].u.numpy()
+        k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+        def output(u, k=k):
+            dJ = np.zeros_like(u)
+            dJ[k] = 1.0
+            return float(u[k]), dJ
+
+        rows = check_parameter_gradients(system, output, rel_step=1e-4)
+        self.assertGreater(max(abs(r.finite_difference) for r in rows), 0.0)
+        for r in rows:
+            scale = max(abs(x.finite_difference) for x in rows if x.parameter == r.parameter)
+            self.assertLess(abs(r.adjoint - r.finite_difference), tolerance * scale, msg=f"{r.parameter} {r.index}")
+        return rows
+
+    def test_static_then_dynamic_with_overlap_and_a_late_fixed_condition(self):
+        """bk_two_step_fix: the output is a displacement at the end of the
+        dynamic step, and the material acts through the static step, the
+        release, the face returned to zero and every time step after."""
+        _, model = load("bk_two_step_fix")
+        for step in model.steps:
+            step.control.child("solver").set("dtol", 1e-11)
+        model.steps[1].control.set("time_steps", 6)
+        rows = self.check(build_system(model, device=DEVICE))
+        self.assertEqual({r.parameter for r in rows}, {"Part1.material"})
+
+    def test_static_then_static_with_contact_from_step_2(self):
+        """bk_two_step_contact with the smooth contact law: both steps are
+        static, and the interface, which acts in step 2 only, has parameters
+        that are differentiated through that step."""
+        _, model = load("bk_two_step_contact")
+        for step in model.steps:
+            step.control.child("solver").set("dtol", 1e-11)
+        system = build_system(model, device=DEVICE)
+        self.assertEqual({step.control.get("analysis") for step in model.steps}, {"STATIC"})
+        rows = self.check(system)
+        contact = [r for r in rows if r.parameter.startswith("potential.")]
+        self.assertGreater(max(abs(r.finite_difference) for r in contact), 0.0)
+
+    @full_tier("a shell patch, static then dynamic, twice per parameter; about 10 s on CPU")
+    def test_shell_patch_static_then_dynamic(self):
+        """sh_two_step_pressure, shortened: an edge released and a load that
+        acts in step 2 only. The parameters of that load are differentiated
+        through the steps it acts in."""
+        _, model = load("sh_two_step_pressure")
+        for step in model.steps:
+            step.control.child("solver").set("dtol", 1e-11)
+        model.steps[0].control.set("time_steps", 3)
+        model.steps[0].control.set("step_size", 0.005 / 3)
+        model.steps[1].control.set("time_steps", 6)
+        rows = self.check(build_system(model, device=DEVICE))
+        self.assertTrue({"Part1.material", "p.pressure"} <= {r.parameter for r in rows})
 
 
 if __name__ == "__main__":

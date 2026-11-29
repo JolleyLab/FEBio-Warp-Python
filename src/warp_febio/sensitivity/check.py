@@ -57,8 +57,9 @@ def check_parameter_gradients(system, output, rel_step: float = 1e-5, linear_sol
     kept = states()
     state = kept[-1]
     _, dJ_du = output(state.u.numpy())
-    if state.v is not None:
-        # A dynamic run: the reverse sweep over its steps (over_steps.py).
+    if any(s.v is not None for s in kept):
+        # A run with a dynamic step: the reverse sweep over its time steps
+        # (over_steps.py).
         gradients = run_gradient(system, kept, {-1: dJ_du}, linear_solver)
     else:
         gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
