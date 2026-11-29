@@ -194,7 +194,7 @@ flowchart LR
 
 FEBio's default pressure stiffness (`symmetric_stiffness = 1`) is a symmetrized form. On a facet with free edges it is not the derivative of the load vector. Newton only needs a direction, so that is acceptable there. The adjoint formula holds only for the true derivative.
 
-So `linearize` takes an `exact` flag. Newton calls it as the input file asks. The adjoint calls it with `exact=True`. The same flag is where `tangent_scale` on the leaflet material will be handled.
+So `linearize` takes an `exact` flag. Newton calls it as the input file asks. The adjoint calls it with `exact=True`. The same flag is where `tangent_scale` on the leaflet material is handled ([materials.md](materials.md), T14 as built).
 
 Measured on the single-element pressure case:
 

@@ -19,10 +19,14 @@ Parameter vector p, in this order (same names as the FEBio XML tags):
     p[2] = c2   exponential coefficient               [none]
     p[3] = k    bulk modulus, penalty on volume change [pressure]
 
-Not carried over: FEBio's `tangent_scale`. In FEBio it multiplies c0 in the
-tangent only (not in the stress) to make Newton more robust, following Remark 6
-of Kamensky et al. It does not change the converged answer. Here the tangent is
-exact, i.e. tangent_scale = 1.
+FEBio's `tangent_scale` (default 1) multiplies c0 in the tangent only, not in
+the stress, to make Newton more robust, following Remark 6 of Kamensky et al.
+It does not change the converged answer. It is not a parameter of p, since it
+is no part of the material's response: `stress_and_tangent` and
+`spatial_tangent_action` are the exact tangent, tangent_scale = 1, which is
+what the adjoint needs. What the setting adds to it for Newton is a function
+of its own, `newton_tangent_correction`, which an element may add to the
+tangent it gives Newton (elements/brick_domain.py).
 
 The geometry vector g is accepted for a uniform signature and ignored, because
 the model is isotropic.
@@ -132,6 +136,21 @@ def stress_and_tangent(F: Any, g: Any, p: Any):
     return sigma, tangent
 
 
+@wp.func
+def newton_tangent_correction(F: Any, g: Any, p: Any, tangent_scale: Any):
+    """What FEBio's `tangent_scale` adds to the exact spatial tangent.
+
+    FEIsotropicLeeSacks::Tangent uses c0 * tangent_scale in place of c0, and
+    c0 enters the tangent in one term only, dyad4s(I) * (2 c0 / J - 2 p). So
+
+        c_Newton = c + dyad4s(I) * 2 c0 (tangent_scale - 1) / J
+
+    with c the derivative of the stress. Zero for tangent_scale = 1.
+    """
+    J = wp.determinant(F)
+    return add_identity4s(zeros66(F), F.dtype(2.0) * p[0] * (tangent_scale - F.dtype(1.0)) / J)
+
+
 # Registered under the FEBio type string so a .feb reader can look it up.
 LEE_SACKS_ISOTROPIC = register(
     from_spatial(
@@ -142,6 +161,7 @@ LEE_SACKS_ISOTROPIC = register(
         cauchy=cauchy,
         spatial_tangent_action=spatial_tangent_action,
         stress_and_tangent=stress_and_tangent,
+        newton_tangent_correction=newton_tangent_correction,
         # FEBio declares no ranges for this material. The ones here are the
         # conditions for the energy to be bounded below and are stricter than
         # FEBio: flagged as a deliberate difference.

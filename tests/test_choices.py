@@ -42,13 +42,15 @@ class ChoiceTests(unittest.TestCase):
                 self.assertIn(c.febio, c.values)
 
     def test_where_the_defaults_are_not_febio(self):
-        """Contact, the mass damping tangent and the slide-line tangent, each
-        measured and written down (docs/design/deviations.md), and the
-        nonlinear strategy, where full Newton is what the code did before it
-        had FEBio's and the default is an open decision. Anything added here
-        needs the same."""
+        """Contact, the mass damping tangent, the slide-line tangent and the
+        material tangent, each measured and written down
+        (docs/design/deviations.md), and the nonlinear strategy, where full
+        Newton is what the code did before it had FEBio's and the default is
+        an open decision. Anything added here needs the same."""
         differing = {c.argument for c in CHOICES if c.default != c.febio}
-        self.assertEqual(differing, {"contact", "damping_tangent", "slide_line_tangent", "nonlinear"})
+        self.assertEqual(
+            differing, {"contact", "damping_tangent", "slide_line_tangent", "nonlinear", "material_tangent"}
+        )
 
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)

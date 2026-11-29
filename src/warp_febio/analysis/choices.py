@@ -115,6 +115,24 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="material tangent",
+        argument="material_tangent",
+        default="exact",
+        febio="febio",
+        values={
+            "exact": "the derivative of the stress: a material's tangent_scale is not applied",
+            "febio": (
+                "FEBio's tangent: the exact one, and for a material with tangent_scale (isotropic Lee-Sacks) "
+                "FEBio's scaled term in the tangent of the iteration; the adjoint keeps the exact one"
+            ),
+        },
+        why=(
+            "one tangent for the iteration and for the adjoint, and fewer iterations where it was measured: the "
+            "shell patch takes 1,397 iterations with the exact tangent and 1,702 with tangent_scale 2 "
+            "(docs/design/materials.md, T14 as built)"
+        ),
+    ),
+    Choice(
         area="tension-only springs",
         argument="springs",
         default="febio",

@@ -105,7 +105,7 @@ In the order of the path. Each note's decision points are linked.
 
 Not given a note of their own:
 
-- **Material items.** `tangent_scale`, per-element `mat_axis` and a mixture's own `mat_axis` (open items 3 and 6 of [integration.md](integration.md)) belong to the material layer and are not built. Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
+- **Material items.** Per-element `mat_axis` and a mixture's own `mat_axis` (open item 6 of [integration.md](integration.md)) belong to the material layer and are not built. `tangent_scale` (open item 3) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
 - **Assembly.** Decided on November 24 (full assembly). The record is [assembly.md](assembly.md).
 - **Beams, sliding contact with friction, the superelastic nitinol law.** Design shells (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
 
@@ -220,7 +220,7 @@ What that means for each area:
 | Area | What gradients require of it | State |
 | --- | --- | --- |
 | Every term | `update` and `residual` written as kernels the tape can differentiate, with inputs and outputs declared; `linearize(exact=True)` returning the true derivative | In the run path template |
-| Materials | Parameters as device arrays; the unscaled tangent beside `tangent_scale` | Parameters done; the exact tangent is what is used, and `tangent_scale` is not built |
+| Materials | Parameters as device arrays; the unscaled tangent beside `tangent_scale` | Parameters done. The exact tangent is what is used by default; the term `tangent_scale` adds is built beside it, for Newton only ([materials.md](materials.md), T14 as built) |
 | Pressure | The exact follower-load tangent beside FEBio's symmetrized one | Done in the template, with a measured wrong-sign gradient when the symmetrized one is used |
 | Dynamics | Velocity and acceleration in the State; the exact damping tangent | Built; the exact tangent is the default |
 | Trusses | Nothing extra: FEBio's truss tangent is exact and the law is smooth. Area, modulus and rest length as arrays | Built |

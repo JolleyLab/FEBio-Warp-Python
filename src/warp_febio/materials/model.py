@@ -139,6 +139,12 @@ class MaterialModel:
     # is built from six tangent actions. The two must agree, and the
     # conformance checks compare them.
     stress_and_tangent: Callable | None = None
+    # Optional: newton_tangent_correction(F, g, p, tangent_scale), the 6x6
+    # that FEBio's material setting `tangent_scale` adds to the spatial
+    # tangent it gives Newton. The functions above are always the exact
+    # tangent, the derivative of the stress, which the adjoint needs; a model
+    # whose FEBio counterpart has the setting says here what it changes.
+    newton_tangent_correction: Callable | None = None
 
     @property
     def geometry_size(self):

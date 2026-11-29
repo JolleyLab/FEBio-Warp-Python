@@ -120,7 +120,7 @@ First templates of seven packages were written in two days by one lane, ahead of
 | W9 | Nothing | | All of it |
 | W10 | Nothing | | All of it |
 | W11 | Nothing | | All of it |
-| W12 | `tangent_scale` reported as having no effect on the solution | | `tangent_scale` as a Newton tangent; per-element axes |
+| W12 | `tangent_scale` as the Newton tangent of isotropic Lee-Sacks, beside the exact tangent ([materials.md](materials.md), T14 as built) | The shell patch with `tangent_scale` 2 takes FEBio's iterations step by step | Per-element axes |
 | W13 | FEBio's line search; FEBio's BFGS strategy as the option `nonlinear="input"` | Exact iteration counts on the suite problems that use full Newton and, with the option, on 16 of the 18 that FEBio ran with BFGS ([linear_solve.md](linear_solve.md), section 6) | Broyden updates; the choice of the default strategy |
 | (none) | Shape enforcement: `sliding-elastic` with tension against a fixed rigid target, `slide-line`, prescribed values per node from a map, a fixed rigid body as geometry | Seven small FEBio references; the three public FINESSE inputs against FEBio | Friction, two passes, augmented Lagrangian; the failed steps on the largest input (decision F7) |
 | C | 23 suite problems against the suite's stored step count, iteration count and solution norm | | Fields against the plot file of a pinned FEBio build |

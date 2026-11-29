@@ -43,6 +43,7 @@ mat33d = wp.mat33d
 mat66d = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
 
 _KERNELS = {}
+_NEWTON_KERNELS = {}
 
 
 @wp.func
@@ -206,6 +207,49 @@ def _make_kernels(bound):
     return kernels
 
 
+def _make_newton_tangent_kernel(bound):
+    """The kernel that adds a material's `tangent_scale` term to the exact
+    spatial tangent, for a material model that has one."""
+    key = bound.model.name
+    if key in _NEWTON_KERNELS:
+        return _NEWTON_KERNELS[key]
+    correction = bound.model.newton_tangent_correction
+    pvec = bound.model.param_vector(wp.float64)
+    gvec = bound.model.geometry_vector(wp.float64)
+
+    def newton_tangent(
+        X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+        emap: wp.array2d(dtype=wp.int32),
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),
+        params: wp.array(dtype=pvec),
+        geom: wp.array(dtype=gvec),
+        tangent_scale: wp.float64,
+        status: wp.array2d(dtype=wp.int32),
+        c: wp.array2d(dtype=mat66d),  # (E, Q) exact spatial tangent
+        c_newton: wp.array2d(dtype=mat66d),  # (E, Q) the tangent FEBio gives Newton
+    ):
+        """c_newton = c + the material's tangent_scale term, at the
+        deformation gradient of `update`. Not taped: Newton only."""
+        e, q = wp.tid()
+        if status[e, q] != wp.static(OK):
+            c_newton[e, q] = c[e, q]
+            return
+        J0 = mat33d()
+        Jt = mat33d()
+        for i in range(8):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+        F = Jt * wp.inverse(J0)
+        c_newton[e, q] = c[e, q] + correction(F, geom[e], params[0], tangent_scale)
+
+    kernel = wp.kernel(newton_tangent, module="unique")
+    _NEWTON_KERNELS[key] = kernel
+    return kernel
+
+
 class BrickDomain(Term):
     """One element block with one material: FEBio "elastic-solid" on hex8, or
     "elastic-shell" on quad4 (front and back face as the brick's two faces)."""
@@ -266,6 +310,17 @@ class BrickDomain(Term):
         # bk_mass_damping; 1400 against 1397 on sh_lee_sacks_pressure, where
         # +C/dt would take 744). Decision D4 of docs/design/dynamics.md.
         self.body_force_stiffness_sign = -1.0 if febio_type == "elastic-shell" else 1.0
+        # FEBio's material setting `tangent_scale` (isotropic Lee-Sacks): a
+        # tangent for Newton that is not the derivative of the stress.
+        # `tangent_scale` is the input's value. It is applied to the tangent
+        # Newton gets only with `apply_tangent_scale`, which the builder of
+        # the system sets where a run follows FEBio's iteration path; the
+        # tangent of `linearize(exact=True)`, the adjoint's, never has it.
+        has_term = bound.model.newton_tangent_correction is not None
+        self.tangent_scale = float(getattr(bound, "tangent_scale", 1.0)) if has_term else 1.0
+        self.apply_tangent_scale = False
+        self._newton_tangent = _make_newton_tangent_kernel(bound) if self.tangent_scale != 1.0 else None
+        self.c_newton = None
 
     def mass_coefficients(self) -> np.ndarray:
         """Consistent mass, one number per stiffness block, in the order of
@@ -305,11 +360,34 @@ class BrickDomain(Term):
         )
 
     def linearize(self, state: State, history: Any, exact: bool = False) -> BlockTangent:
-        # Always the exact derivative of the internal force.
+        # The exact derivative of the internal force, except where FEBio's
+        # `tangent_scale` is applied to the tangent Newton gets.
+        c = self.c
+        if self.apply_tangent_scale and self._newton_tangent is not None and not exact:
+            if self.c_newton is None:
+                self.c_newton = wp.zeros_like(self.c, requires_grad=False)
+            wp.launch(
+                self._newton_tangent,
+                dim=(self.count, len(GAUSS_WEIGHTS)),
+                inputs=[
+                    self.X,
+                    self.emap,
+                    state.u,
+                    self.dN,
+                    self.params,
+                    self.geom,
+                    self.tangent_scale,
+                    self.status,
+                    self.c,
+                ],
+                outputs=[self.c_newton],
+                device=self.device,
+            )
+            c = self.c_newton
         wp.launch(
             self._stiffness,
             dim=(self.count, 8, 8),
-            inputs=[self.emap, self.sigma, self.c, self.grad, self.w],
+            inputs=[self.emap, self.sigma, c, self.grad, self.w],
             outputs=[self.rows, self.cols, self.vals],
             device=self.device,
         )

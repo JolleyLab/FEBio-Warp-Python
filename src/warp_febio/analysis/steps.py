@@ -218,6 +218,7 @@ def build_system(
     damping_tangent: str = DEFAULTS["damping_tangent"],
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
     nonlinear: str = DEFAULTS["nonlinear"],
+    material_tangent: str = DEFAULTS["material_tangent"],
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
@@ -257,6 +258,14 @@ def build_system(
     automatic time stepper) or "reuse" (full Newton with the linear solver
     "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree
     within the convergence tolerances, and the adjoint is the same for all.
+    material_tangent: "exact" (the default: the derivative of the stress in
+    the tangent of the iteration) or "febio" (FEBio's tangent, which adds
+    the term of a material's `tangent_scale`, isotropic Lee-Sacks; without
+    such a material the two are one). BrickDomain.apply_tangent_scale. The
+    converged states agree within the convergence tolerances, and the
+    adjoint always has the exact tangent. Solids through warp.fem (tet4,
+    and hex8 with solids="warp.fem") have the exact tangent only; the
+    coverage report says so where a material sets `tangent_scale`.
 
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
@@ -268,6 +277,7 @@ def build_system(
         damping_tangent=damping_tangent,
         slide_line_tangent=slide_line_tangent,
         nonlinear=nonlinear,
+        material_tangent=material_tangent,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -398,6 +408,37 @@ def build_system(
     system.choices = chosen
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
+    # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
+    # gets and not what Newton converges to. It is applied with
+    # material_tangent="febio" and not otherwise (docs/design/deviations.md,
+    # row 3). Where a model has the setting and a part does not get it, the
+    # report says so: by choice, or because the domain cannot apply it.
+    for term in terms:
+        scale = float(getattr(getattr(term, "material", None), "tangent_scale", 1.0))
+        if hasattr(term, "apply_tangent_scale"):
+            term.apply_tangent_scale = material_tangent == "febio"
+            if not term.apply_tangent_scale and term.tangent_scale != 1.0:
+                report.add(
+                    "material parameter",
+                    "tangent_scale",
+                    IMPLEMENTED,
+                    term.name,
+                    f'material_tangent="{material_tangent}"'
+                    + (" (the default)" if material_tangent == DEFAULTS["material_tangent"] else "")
+                    + f": tangent_scale {term.tangent_scale:g} is not applied; the exact tangent is used. The same "
+                    "solution within the convergence tolerances; iteration counts and automatic step sizes can "
+                    'differ. For FEBio\'s iteration path: build_system(model, material_tangent="febio")',
+                )
+        elif scale != 1.0:
+            report.add(
+                "material parameter",
+                "tangent_scale",
+                NO_EFFECT,
+                term.name,
+                f"tangent_scale {scale:g} is not applied in this part, whatever material_tangent is: solids through "
+                'warp.fem (tet4, and hex8 with solids="warp.fem") have the exact tangent only. The same solution '
+                "within the convergence tolerances; iteration counts and automatic step sizes can differ from FEBio's",
+            )
     if is_dynamic(model):
         # The mass of every term and the mass damping coefficients, once
         # (analysis/dynamics.py).
