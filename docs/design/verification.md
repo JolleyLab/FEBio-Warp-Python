@@ -66,6 +66,19 @@ With the models in the materials draft (#2), all twelve material-point cases agr
 
 **The FEBio test suite** (https://github.com/febiosoftware/TestSuite, commit `986005f`), 549 input files. `references/febio_suite/survey.py` lists the materials, elements, contact types and loads each one needs, so that at any time we can say which suite inputs FEBio-Warp should be able to run. By material alone today: 156 use only materials FEBio-Warp has, 194 need a missing material, 35 are rigid only, and 164 are fluid, mixture or FSI and set aside.
 
+**The suite scoreboard.** `tools/suite_scoreboard.py` runs the coverage report of the run path (`inspect_model`) over every solid-module input of the suite, runs the runnable ones with FEBio's value in every area, and compares steps, iterations and the solution norm with the values the suite stores. It prints the totals, the missing features by the number of inputs each is the sole blocker of, and one row per runnable input; `--json` and `--compare` list what a change moved. It replaces `tools/survey_inputs.py`, which called the older coverage report. On `main` at `572e3bf` (November 28, 2026, Quadro RTX 8000 for the GPU column), with the norm compared at 1e-4:
+
+| | CPU | `cuda:0` |
+| --- | --- | --- |
+| Solid-module inputs | 374 | 374 |
+| Runnable | 27 | 27 |
+| Steps, iterations and norm are FEBio's (`counts`) | 10 | 10 |
+| The norm agrees on another path (`norm`) | 11 | 11 |
+| The norm differs (`sh52`, `mi16`: the solution at the end is zero) | 2 | 2 |
+| No stored values (`oi06`, `oi08`, `oi10`, `oi11`) | 4 | 4 |
+
+`sh58` (105 dynamic steps with the line search at its threshold) took 434 iterations on CPU and 432 to 434 on `cuda:0` (it varies from run to run there) where FEBio took 435, so it is in the `norm` row on both; `tests/test_febio_suite.py` allows it 5. The scoreboard is a tool for the working loop; the lists in the tests, with their tolerances and reasons, stay the record of what is verified.
+
 How far the suite covers what the valve and device models use (problems in scope):
 
 | Feature | Used by | Suite problems | Examples |

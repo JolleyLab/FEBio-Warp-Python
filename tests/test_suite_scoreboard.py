@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The suite scoreboard (tools/suite_scoreboard.py): how it classifies a row.
+
+DRAFT (verification, November 2026).
+
+Without the suite: the five results of a row from made-up numbers, the reading
+of the suite's file of stored values from a file of the same shape, and the
+list of changes between two runs.
+
+With a checkout of the FEBio test suite (FEBIO_TEST_SUITE; written against
+commit 986005f, values of FEBio 4.13.0 as stored there): three fast inputs
+through the whole path, one of each kind that does not depend on the solver
+strategy. di01 is run by full Newton in FEBio and must come out as "counts";
+oi06 has no stored values; ar01 needs mesh adaptation and is not runnable.
+"""
+
+import contextlib
+import importlib.util
+import io
+import os
+import pathlib
+import tempfile
+import unittest
+
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SUITE = os.environ.get("FEBIO_TEST_SUITE")
+
+# tools/ is not a package: load the script as a module.
+_spec = importlib.util.spec_from_file_location("suite_scoreboard", ROOT / "tools" / "suite_scoreboard.py")
+scoreboard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(scoreboard)
+
+STORED = {"aa01": (10, 30, 2.0)}
+
+
+def ran(name="aa01", steps=10, iterations=30, norm=2.0, **more):
+    return {"name": name, "runnable": True, "steps": steps, "iterations": iterations, "norm": norm, **more}
+
+
+class Classification(unittest.TestCase):
+    def result(self, row, tolerance=1e-4):
+        scoreboard.classify(row, STORED, tolerance)
+        return row["result"]
+
+    def test_counts_needs_steps_iterations_and_norm(self):
+        self.assertEqual(self.result(ran()), "counts")
+        self.assertEqual(self.result(ran(norm=2.0 * (1 + 5e-5))), "counts")
+
+    def test_norm_when_the_path_differs(self):
+        self.assertEqual(self.result(ran(iterations=31)), "norm")
+        self.assertEqual(self.result(ran(steps=11)), "norm")
+
+    def test_differs_when_the_norm_is_off_whatever_the_counts(self):
+        row = ran(norm=2.0 * (1 + 2e-4))
+        self.assertEqual(self.result(row), "differs")
+        self.assertAlmostEqual(row["norm_error"], 2e-4, places=12)
+        self.assertEqual(row["febio"], [10, 30, 2.0])
+        self.assertEqual(self.result(ran(norm=2.0 * (1 + 2e-4), iterations=31)), "differs")
+        # The tolerance is the option --norm-tolerance.
+        self.assertEqual(self.result(ran(norm=2.0 * (1 + 2e-4)), tolerance=1e-3), "counts")
+
+    def test_failed_and_unstored(self):
+        self.assertEqual(self.result({"name": "aa01", "runnable": True, "error": "RuntimeError: x"}), "failed")
+        self.assertEqual(self.result(ran(name="zz99")), "unstored")
+
+    def test_a_stored_norm_of_zero_does_not_divide_by_zero(self):
+        row = ran(name="bb01", norm=0.0)
+        scoreboard.classify(row, {"bb01": (10, 30, 0.0)}, 1e-4)
+        self.assertEqual(row["result"], "counts")
+
+
+class StoredValues(unittest.TestCase):
+    def test_reads_steps_iterations_and_norm(self):
+        """The shape of code/linuxGoldStandards.py: the second, third and
+        seventh entries of each list. Entries of another shape are left out."""
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "code").mkdir()
+            (pathlib.Path(tmp) / "code" / "linuxGoldStandards.py").write_text(
+                "stds = {\n"
+                " 'aa01': ['Normal', 10, 30, 30, 0, 0, 1.5e-2],\n"
+                " 'bb02': ['Normal', 5, 12, 12, 0, 0, 7],\n"
+                " 'cc03': ['Normal', 'x'],\n"
+                "}\n"
+            )
+            self.assertEqual(scoreboard.stored_values(tmp), {"aa01": (10, 30, 0.015), "bb02": (5, 12, 7.0)})
+
+
+class Changes(unittest.TestCase):
+    def changes(self, rows, before):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            scoreboard.print_changes(rows, {"rows": before})
+        return out.getvalue()
+
+    def test_lists_what_moved(self):
+        before = [{"name": "aa01", "runnable": False}, {**ran("bb02"), "result": "norm"}]
+        now = [{**ran("aa01"), "result": "counts"}, {**ran("bb02"), "result": "norm"}]
+        text = self.changes(now, before)
+        self.assertIn("aa01    not runnable -> counts", text)
+        self.assertNotIn("bb02", text)
+
+    def test_a_coverage_only_run_compares_what_both_have(self):
+        """--no-run rows have no result: against a full run only the change
+        of runnable is listed, not every row."""
+        before = [{**ran("aa01"), "result": "counts"}, {"name": "bb02", "runnable": False}]
+        now = [{"name": "aa01", "runnable": True}, {"name": "bb02", "runnable": True}]
+        text = self.changes(now, before)
+        self.assertNotIn("aa01", text)
+        self.assertIn("bb02    not runnable -> runnable", text)
+
+
+@unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
+class OnTheSuite(unittest.TestCase):
+    def test_three_fast_inputs(self):
+        verify = pathlib.Path(SUITE) / "Verify"
+        paths = [verify / f"{name}.feb" for name in ("ar01", "di01", "oi06")]
+        rows, others = scoreboard.inspect_inputs(paths, "solid")
+        self.assertFalse(others)
+        rows = {r["name"]: r for r in rows}
+        self.assertFalse(rows["ar01"]["runnable"])
+        self.assertTrue(rows["ar01"]["missing"])
+        stored = scoreboard.stored_values(SUITE)
+        # FEBio 4.13.0, as the suite stores it: 10 steps, 30 iterations.
+        self.assertEqual(stored["di01"][:2], (10, 30))
+        for name in ("di01", "oi06"):
+            self.assertTrue(rows[name]["runnable"], msg=name)
+            self.assertEqual(rows[name]["missing"], [])
+            scoreboard.run_input(rows[name], verify / f"{name}.feb", stored, DEVICE, 1e-4, 600)
+        # Three iterations in each of ten steps, none near a tolerance: the
+        # counts are compared exactly, on either device.
+        self.assertEqual(rows["di01"]["result"], "counts")
+        self.assertEqual((rows["di01"]["steps"], rows["di01"]["iterations"]), (10, 30))
+        # The suite stores the norm of this problem to 8 digits (measured 3e-8).
+        self.assertLess(rows["di01"]["norm_error"], 1e-6)
+        self.assertEqual(rows["oi06"]["result"], "unstored")
+
+    def test_module_filter(self):
+        """An input of another module is left out and counted."""
+        verify = pathlib.Path(SUITE) / "Verify"
+        rows, others = scoreboard.inspect_inputs([verify / "di01.feb"], "biphasic")
+        self.assertEqual(rows, [])
+        self.assertEqual(dict(others), {"module solid": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

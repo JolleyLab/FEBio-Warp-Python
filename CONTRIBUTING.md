@@ -153,6 +153,12 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v
 FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
 ```
 
+- `tools/suite_scoreboard.py` is the loop to work in when adding a feature the suite exercises: it runs the coverage report over every solid-module input of the suite, runs the runnable ones on the device named, and compares steps, iterations and the solution norm with the suite's stored values. `--only dy01 sh10` runs a few, `--no-run` gives the coverage alone in seconds, and `--json after.json --compare before.json` lists what a change moved. It is a tool, not a test: the lists in the tests stay the record of what is verified. Its own logic (how a row is classified) is tested in `tests/test_suite_scoreboard.py`.
+
+  ```bash
+  FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/suite_scoreboard.py --device cpu
+  ```
+
 - Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it); the large shell patches run on a GPU only.
 - On a machine with many cores, set `OMP_NUM_THREADS` to a small number (4, say) for CPU runs. The small host solves of the tests are slowed down, not sped up, by a library that starts a thread per core.
 - A FEBio reference is made with FEBio built by `tools/build_febio.sh` (see the script for its options). State the FEBio version and commit with every reference, and where a comparison is to FEBio's convergence tolerance and not to round-off, say so in the test.
