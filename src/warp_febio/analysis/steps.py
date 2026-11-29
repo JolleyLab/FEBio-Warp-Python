@@ -58,6 +58,8 @@ from ..elements.line_builders import (
     build_truss_domain,
     discrete_coverage,
     is_truss,
+    rest_length_rows,
+    set_rest_lengths,
     smooth_spring_report,
     truss_coverage,
 )
@@ -228,6 +230,7 @@ def build_system(
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
     nonlinear: str = DEFAULTS["nonlinear"],
     material_tangent: str = DEFAULTS["material_tangent"],
+    rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
@@ -276,6 +279,14 @@ def build_system(
     adjoint always has the exact tangent. Solids through warp.fem (tet4,
     and hex8 with solids="warp.fem") have the exact tangent only; the
     coverage report says so where a material sets `tangent_scale`.
+
+    rest_length: rest lengths of trusses and springs other than their node
+    distances, as {truss part name or discrete set name: one length per
+    element, or one number}. Not a FEBio input (FEBio takes the length from
+    the reference node positions); for a chord made longer or shorter
+    without moving a node. The coverage report has a row for each part or
+    set it changes, and says what the outputs then mean
+    (elements/line_builders.py, set_rest_lengths).
 
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
@@ -441,6 +452,10 @@ def build_system(
                             + ": the same solution as with FEBio's stiffness, in fewer iterations. For FEBio's "
                             'iteration path: build_system(model, slide_line_tangent="febio")',
                         )
+    if rest_length:
+        set_rest_lengths(terms, rest_length)
+        for row in rest_length_rows(terms):
+            report.add(*row)
     system = System(model, fields, terms, device)
     system.report = report
     system.springs = springs
@@ -683,6 +698,13 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     `linear_solver` says."""
     say = log or (lambda *_: None)
     model = system.model
+    # Rest lengths can also be changed on the parameter arrays after the
+    # system is built (a design variable). The report of the run says so.
+    report = getattr(system, "report", None)
+    if report is not None:
+        report.entries = [e for e in report.entries if e.febio_name != "rest length"]
+        for row in rest_length_rows(system.all_terms):
+            report.add(*row)
     asked_solver = linear_solver
     results = Results()
     states = []

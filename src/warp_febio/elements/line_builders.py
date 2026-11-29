@@ -225,3 +225,76 @@ def build_discrete_domains(model, fields, device, springs: str = "febio", smooth
             )
         )
     return terms
+
+
+# ---------------------------------------------------------------------------
+# rest lengths that are not the node distance
+
+
+def _line_groups(terms):
+    """(name, where, term, first, end) for every truss part and every
+    discrete set among `terms`: the elements [first, end) of the term."""
+    for term in terms:
+        if isinstance(term, TrussDomain):
+            yield term.name, f"part {term.name}", term, 0, term.count
+        elif isinstance(term, DiscreteDomain):
+            for name, (_, first, end) in term.set_slices.items():
+                yield name, f"discrete set {name}", term, first, end
+
+
+def set_rest_lengths(terms, rest_length: dict) -> None:
+    """Give trusses and springs rest lengths other than their node distances.
+
+    Not a FEBio feature: FEBio takes the length of a truss or a spring from
+    its reference node positions (FETrussElement::m_L0,
+    FEDiscreteElasticDomain). Here the rest length is a parameter array that
+    defaults to that distance (decision C3 of
+    docs/design/trusses_and_springs.md), so a chord can be made longer or
+    shorter without moving a node.
+
+    Args:
+        terms: The terms of a system.
+        rest_length: {truss part name or discrete set name: lengths}, one
+            positive length per element of the part or set, or one number
+            for all of them.
+    """
+    groups = {name: (term, first, end) for name, _, term, first, end in _line_groups(terms)}
+    for name, values in rest_length.items():
+        if name not in groups:
+            known = ", ".join(sorted(groups)) or "none"
+            raise ValueError(f"rest_length: {name!r} is not a truss part or a discrete set of the model ({known})")
+        term, first, end = groups[name]
+        lengths = np.broadcast_to(np.asarray(values, dtype=np.float64), (end - first,))
+        if not (np.isfinite(lengths).all() and (lengths > 0.0).all()):
+            raise ValueError(f"rest_length of {name!r}: every length must be positive")
+        full = term.rest_length.numpy().copy()
+        full[first:end] = lengths
+        term.rest_length.assign(full)
+
+
+def rest_length_rows(terms) -> list:
+    """Coverage rows for the parts and sets whose rest lengths are not the
+    node distances, from the arrays as they are now. Empty for a model run
+    as its input states it."""
+    rows = []
+    for _, where, term, first, end in _line_groups(terms):
+        rest = term.rest_length.numpy()[first:end]
+        geometric = term.geometric_length[first:end]
+        changed = rest != geometric
+        if not changed.any():
+            continue
+        largest = float(np.abs(rest / geometric - 1.0).max())
+        mass = " The mass keeps the node distance." if isinstance(term, TrussDomain) else ""
+        rows.append(
+            (
+                "domain setting",
+                "rest length",
+                IMPLEMENTED,
+                where,
+                f"{int(changed.sum())} of {end - first} rest lengths differ from the node distance, by up to "
+                f"{100.0 * largest:.3g} percent. Not a FEBio input: FEBio takes the length from the reference "
+                "node positions. Stretch, elongation and stress are measured from the rest length, so they are "
+                f"not what FEBio computes from the nodes of this mesh.{mass}",
+            )
+        )
+    return rows
