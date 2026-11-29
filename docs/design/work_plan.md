@@ -31,7 +31,7 @@ flowchart TB
         dev["<b>Device lane</b><br/>W10 Three-field, wedge,<br/>tri3 shell<br/>W11 Normal displacement"]
         ad["<b>Gradient lane</b><br/>W8 Sensitivity over steps<br/><i>template</i>"]
         valve ~~~ sol ~~~ sup
-        dyn ~~~ con ~~~ dev ~~~ ad
+        dyn ~~~ con ~~~ dev
     end
 
     subgraph s2["Stage 2: milestones (integration)"]

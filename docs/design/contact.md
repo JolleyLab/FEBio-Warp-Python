@@ -31,21 +31,21 @@ One Newton iteration with contact, and what the adjoint reuses.
 
 ```mermaid
 flowchart TB
-    x(["Current positions"]) --> upd["Update point positions<br/>and, in current weight mode, weights"]
-    upd --> pairs["build_pairs<br/>hash grid, exclusions, gates<br/><i>smooth form in a run: list kept with a margin</i>"]
-    pairs --> force["Pair energy and force<br/>scattered to nodes through the point weights"]
+    x(["Current positions"]) --> upd["Update point positions<br/>and, in current weight mode,<br/>weights"]
+    upd --> pairs["build_pairs<br/>hash grid, exclusions, gates<br/><i>smooth form in a run:<br/>list kept with a margin</i>"]
+    pairs --> force["Pair energy and force<br/>scattered to nodes through<br/>the point weights"]
     force --> hess["Pair Hessian blocks<br/>full tangent first"]
     hess --> tang["ContactTangent<br/>matrix-free action or hessian_bsr"]
     tang --> over{"check_overflow<br/>the only host read"}
-    over -- list incomplete --> grow["Rebuild the pair list"] --> pairs
+    over -- list incomplete --> grow["Rebuild the<br/>pair list"] --> pairs
     over -- complete --> solve["Linear solve with the other terms"]
     solve --> desc{"Solver rule:<br/>descent direction ?"}
-    desc -- no --> proj["Use the PSD-projected tangent<br/><i>not yet a rule of the run</i>"] --> solve
-    desc -- yes --> guard{"Solver rule:<br/>no nodal move above R_out<br/><i>(a crossing is counted, not yet acted on)</i>"}
+    desc -- no --> proj["Use the<br/>PSD-projected tangent<br/><i>not yet a rule<br/>of the run</i>"] --> solve
+    desc -- yes --> guard{"Solver rule:<br/>no nodal move<br/>above R_out<br/><i>(a crossing is counted,<br/>not yet acted on)</i>"}
     guard -- no --> cutstep["Cut the step"]
     guard -- yes --> conv{"Converged ?"}
     conv -- no --> x
-    conv -- yes --> adj["Converged state:<br/>pairs frozen for the adjoint"]
+    conv -- yes --> adj["Converged state:<br/>pairs frozen<br/>for the adjoint"]
 ```
 
 ## What is implemented

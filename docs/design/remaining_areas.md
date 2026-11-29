@@ -72,15 +72,13 @@ flowchart TB
     sens["Sensitivity over steps<br/><i>template, with contact;<br/>history not yet</i>"]
 
     have --> dyn --> chd --> con --> valve
-    have ~~~ lin
-    dyn ~~~ out
-    chd ~~~ mat
+    have ~~~ lin ~~~ out ~~~ mat
     lin --> valve
     out --> valve
     mat --> valve
     valve --> steps --> tpvr
     valve ~~~ elem
-    valve ~~~ cons
+    elem ~~~ cons
     valve ~~~ nsym
     elem --> tpvr
     cons --> tpvr

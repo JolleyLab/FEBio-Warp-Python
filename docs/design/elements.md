@@ -38,13 +38,13 @@ flowchart LR
     lk -- "Discrete" --> sp["Spring domain<br/><i>draft</i>"]
 
     kind -- shell --> sshape{"Shape"}
-    sshape -- quad4 --> q4["Brick kernel, 8 points<br/><i>exists; the valve shell</i>"]
-    sshape -- tri3 --> t3["Wedge kernel, 6 points<br/><i>devices only</i>"]:::todo
+    sshape -- quad4 --> q4["Brick kernel,<br/>8 points<br/><i>exists; the<br/>valve shell</i>"]
+    sshape -- tri3 --> t3["Wedge kernel,<br/>6 points<br/><i>devices only</i>"]:::todo
 
-    kind -- solid --> unc{"Uncoupled<br/>material on hex8<br/>or penta6 ?"}
+    kind -- solid --> unc{"Uncoupled<br/>material<br/>on hex8 or<br/>penta6 ?"}
     unc -- yes --> tf["Three-field solid<br/>brick or wedge kernel,<br/>averaged dilatation"]:::todo
     unc -- no --> shape{"Shape"}
-    shape -- hex8 --> h8["Brick kernel (default)<br/>or warp.fem<br/><i>both exist</i>"]
+    shape -- hex8 --> h8["Brick kernel<br/>(default)<br/>or warp.fem<br/><i>both exist</i>"]
     shape -- tet4 --> t4["warp.fem<br/><i>exists</i>"]
     shape -- penta6 --> p6["Wedge kernel,<br/>6 points"]:::todo
 
