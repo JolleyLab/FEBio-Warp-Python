@@ -139,6 +139,19 @@ def _strain_note(model) -> str:
     return f"zeros for tet4 part(s) {', '.join(missing)}: not produced for tet4" if missing else ""
 
 
+def _reaction_forces(model, state):
+    return state.reaction_force
+
+
+def _discrete(variable: str):
+    """Producer for a spring variable kept by discrete set name."""
+
+    def values(model, state):
+        return {name: kept[variable] for name, kept in state.discrete.items() if variable in kept}
+
+    return values
+
+
 # FEPlotNodeDisplacement(PLT_VEC3F, FMT_NODE).
 register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC3F, FMT_NODE, _displacement))
 # FEPlotElementStress(PLT_MAT3FS, FMT_ITEM): the mean over the integration
@@ -157,5 +170,24 @@ register(
         FMT_ITEM,
         _by_part("lagrange_strain", True),
         note=_strain_note,
+    )
+)
+# FEPlotNodeReactionForces(PLT_VEC3F, FMT_NODE): the nodal load of the
+# degrees of freedom x, y, z (FENode::get_load3), which FESolidSolver2 fills
+# with minus the internal force at a prescribed or free component. Kept by
+# the run path for every state (analysis/steps.py, `collect`).
+register(PlotVariable("reaction forces", "FEPlotNodeReactionForces", "nodal", PLT_VEC3F, FMT_NODE, _reaction_forces))
+# FEPlotDiscreteElementForce(PLT_VEC3F, FMT_ITEM): the force vector of each
+# spring, F e (FEDiscreteElasticMaterialPoint::m_Ft), on the discrete
+# domains only; Save returns false for every other domain. The log variable
+# of the same name is the scalar F (output/logdata.py).
+register(
+    PlotVariable(
+        "discrete element force",
+        "FEPlotDiscreteElementForce",
+        "domain",
+        PLT_VEC3F,
+        FMT_ITEM,
+        _discrete("discrete element force"),
     )
 )

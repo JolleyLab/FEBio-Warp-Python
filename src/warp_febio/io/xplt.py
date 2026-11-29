@@ -535,6 +535,27 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
                 faces[i, 1] = len(f)
                 faces[i, 2 : 2 + len(f)] = f
             target.append(PlotSurface(id=k + 1, name=name, max_nodes=width, faces=faces))
+    # Springs: one domain of line2 elements per <discrete> entry, after the
+    # parts, as FEBio adds them to the mesh (FEBioDiscreteSection25::Parse).
+    # Its part ID is the ID FEBio gives the discrete material, which is its
+    # place among all materials (pm->SetID(fem.Materials())); its elements
+    # are numbered on from the largest element ID of the mesh.
+    discrete = model.discrete_sets()
+    next_id = max((int(b.ids.max()) for b in mesh.blocks if b.count), default=0) + 1
+    discrete_ids = {}
+    for name, pairs, _, index in discrete:
+        discrete_ids[name] = np.arange(next_id, next_id + len(pairs), dtype=np.int32)
+        next_id += len(pairs)
+        pf.domains.append(
+            PlotDomain(
+                elem_type=PLT_ELEM["line2"],
+                part_id=len(model.materials) + index,
+                name=None,
+                elem_ids=discrete_ids[name],
+                connectivity=pairs.astype(np.int32),
+                name_in_model=name,
+            )
+        )
     domain_numbers = {d.name_in_model: k + 1 for k, d in enumerate(pf.domains)}
     surface_numbers = {surface.name: surface.id for surface in pf.surfaces}
     # Node sets, in FEBio's order (checked against FEBio 4.9 and 4.13 files):
@@ -551,13 +572,21 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     for k, (name, idx) in enumerate(sets):
         pf.node_sets.append((k + 1, name or "", np.asarray(idx, dtype=np.int32)))
     # Element sets: one per part, then the named element sets; items are element IDs.
+    # FEBio adds one more per discrete domain, named after its discrete set.
     esets = [(b.name, b.ids) for b in mesh.blocks] + list(mesh.element_sets.items())
+    esets += [(name, discrete_ids[name]) for name, *_ in discrete]
     for k, (name, ids) in enumerate(esets):
         pf.element_sets.append((k + 1, name, np.asarray(ids, dtype=np.int32)))
     pf.parts = [(m.id, m.name) for m in model.materials]
+    # The discrete materials follow, in file order (they are materials of
+    # the model in FEBio), whether or not a <discrete> entry uses them.
+    section = next((s for s in model.other_sections if s.tag == "Discrete"), None)
+    if section is not None:
+        for k, material in enumerate(section.all("discrete_material")):
+            pf.parts.append((len(model.materials) + k + 1, material.attrs.get("name") or ""))
 
     # Element status flags: 1 is an active element (FEElement::status).
-    count = sum(b.count for b in mesh.blocks)
+    count = sum(len(d.elem_ids) for d in pf.domains)
     for s in results.states:
         state = PlotState(time=s.time, status=0, element_state=np.ones(count, np.uint32))
         for category, group in variables.items():
