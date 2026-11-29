@@ -10,7 +10,7 @@ Status of every row on November 29, 2026: open.
 
 ## 1. For the FEBio team
 
-The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence.
+The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence. Questions 12 and 13 came with the outputs ([output.md](output.md)) and are not in that list: FEBio's behavior is followed in both, so neither is a deviation.
 
 | # | Question | Kind | Status |
 | --- | --- | --- | --- |
@@ -20,6 +20,8 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 9 | A `zero displacement` that starts in a later step returns its components to zero, and overlapping conditions follow the order of activation. Are both intended? | Possibly unintended | Open |
 | 10 | With `reform_each_time_step` 0 the solid solver keeps the quasi-Newton update vectors and their count from one time step to the next, where the base solver zeroes the count. Which is intended? | Possibly unintended | Open |
 | 11 | In a time step that does not start with a reformation, the prescribed-displacement term of the first right-hand side is the one of the last reformation. Is it intended? | Possibly unintended | Open |
+| 12 | The `contact gap` of a contact potential is, per integration point, the distance to the first passing point of each element that no earlier point of the same facet has found, and zero for a point that finds no new element; so a facet value is near a quarter of a distance. Is that the intended meaning of the variable? ([output.md, section 3.2](output.md#32-gap-pressure-and-area-of-a-contact-potential)) | Possibly unintended | Open |
+| 13 | In a log `format` string, `%n` prints the two characters `%s` and a line break in place of the text before it (`DataRecord::printToFormatString`). Is it intended? Followed here as it is | Possibly unintended | Open |
 | 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
 | 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
@@ -70,5 +72,7 @@ Each note ends with its decision points; these are the ones the work of November
 | The contact step rule (K8) when FEBio's contact form runs with a quasi-Newton strategy | Keep rejecting an attempt in which a node moves farther than `R_out`; or leave it to the line search there, as FEBio does | Kept. Not yet a row of a note | Steve | [linear_solve.md](linear_solve.md#febios-quasi-newton-strategy), [contact_in_run.md, K8](contact_in_run.md#7-decision-points) |
 | Whether the reference tier runs in Warp's deterministic mode | Always; in tests only; not at all | Not at all; nothing is verified by bitwise agreement. Not yet a row of a note | Warp team, MJ | [linear_solve.md](linear_solve.md#repeatability-from-run-to-run) |
 | Whether a run may override a solver setting of the input, such as `reform_each_time_step` | The input only; or an argument of the run | The input only. Not yet a row of a note | Steve, MJ | [linear_solve.md](linear_solve.md#strategies-measured-on-a-gpu) |
+| O1 to O4. How outputs are compared, where derived variables are computed, results in memory, outputs as objectives | See the note | A first registry is built: compared with FEBio's plot file from the unmodified input (O1 a); device kernels for what needs the State, the element mean and two log-only values on the host (O2); every state kept in memory (O3); new domain producers are kernels on the State (O4) | Steve, Warp team | [output.md](output.md#5-decision-points) |
+| Which log data names to write beyond those the open mitral closure input requests | Only the closure's; those the stored logs use; more | The closure's and those the stored logs of the small cases use; the spring elongation and stretch are not written | MJ | [output.md](output.md#7-open-and-reserved) |
 
 Decided, for the record: a body load with an element set keeps FEBio's meaning (question 7 above asks whether FEBio intends it); a load on some elements only would come as one value per element ([dynamics.md, section 4](dynamics.md#4-proposed)).

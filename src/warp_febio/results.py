@@ -48,9 +48,11 @@ class StateResult:
     discrete            discrete set name -> {FEBio plot variable name: array}
                         for the springs of that set
     contact             contact interface name -> the interface's results.
-                        For a contact potential: {"contact area": FEBio's
-                        surface data of that name, the area of the contact points
-                        with a nonzero force; "pairs": active point pairs;
+                        For a contact potential: {"contact area": the
+                        reference area of the contact points with a nonzero
+                        force, over both surfaces (FEBio's value, from
+                        current areas per surface, is in `surface`);
+                        "pairs": active point pairs;
                         "energy": the contact potential energy; "intersecting
                         facet pairs"}. For a sliding-elastic interface: FEBio's
                         "contact gap" and "contact pressure" per primary facet,
