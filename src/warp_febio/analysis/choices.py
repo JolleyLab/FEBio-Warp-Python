@@ -94,6 +94,46 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="nonlinear strategy",
+        argument="nonlinear",
+        default="newton",
+        febio="input",
+        values={
+            "newton": "full Newton: the tangent reformed and factored in every iteration, whatever the input asks",
+            "input": (
+                "what the input asks in qn_method, as FEBio runs it: BFGS or Broyden updates between reformations, "
+                "FEBio's reformation rules"
+            ),
+            "reuse": (
+                "full Newton with the factors of an earlier tangent as the preconditioner of a Krylov solve "
+                'with the current one (the linear solver "cudss-reuse"; a CUDA device with cuDSS)'
+            ),
+        },
+        why=(
+            "what the code did before it had FEBio's strategy; which value is the default is an open decision, "
+            "to be taken from the measurements (docs/design/linear_solve.md, section 6 and decision L6)"
+        ),
+    ),
+    Choice(
+        area="material tangent",
+        argument="material_tangent",
+        default="exact",
+        febio="febio",
+        values={
+            "exact": "the derivative of the stress: a material's tangent_scale is not applied",
+            "febio": (
+                "FEBio's tangent: the exact one, and for a material with tangent_scale (isotropic Lee-Sacks) "
+                "FEBio's scaled term in the tangent of the iteration; the adjoint keeps the exact one"
+            ),
+        },
+        why=(
+            "one tangent for the iteration and for the adjoint, and fewer iterations where it was measured: the "
+            "shell patch takes 1,397 iterations with the exact tangent and 1,702 with tangent_scale 2 "
+            "(docs/design/materials.md, T14 as built), and with tangent_scale 10 the valve closure takes about "
+            "ten iterations a step and nearly twice the time (docs/design/linear_solve.md, section 6)"
+        ),
+    ),
+    Choice(
         area="tension-only springs",
         argument="springs",
         default="febio",

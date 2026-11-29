@@ -96,7 +96,7 @@ One point on which guidance would help. The adjoint needs the transpose of the e
 
 | Topic | Proposal | Why |
 | --- | --- | --- |
-| Interface | `setup(pattern)`, `refit(values)`, `solve(b)` behind one name per method | Separates what is done once per pattern from what is done per iteration. A direct factorization and `FSAI` both have that split |
+| Interface | `setup(pattern)`, `refit(values)`, `solve(b)` behind one name per method. Built so far: `factor(A, method)` and `back_solve(b)`, with the analysis inside `factor` where the pattern is new (section 6) | Separates what is done once per pattern from what is done per iteration. A direct factorization and `FSAI` both have that split |
 | Symmetry | The method is chosen from the solver's `symmetric_stiffness` setting, which today is read and ignored | FEBio uses the setting to choose matrix storage. Here it would choose between CG and GMRES |
 | Contact | Start with the summed matrix. Measure the preconditioner built from the structural matrix alone against one built from the sum | The first is reusable across pair changes; the second is more accurate |
 | Reference tier | Keep the host direct solve for comparisons with FEBio | Removes the linear solver from the list of reasons a result differs |
@@ -106,10 +106,10 @@ One point on which guidance would help. The adjoint needs the transpose of the e
 
 | Setting | FEBio | Here | Proposal |
 | --- | --- | --- | --- |
-| `qn_method` BFGS, Broyden | Keeps the factored matrix and applies quasi-Newton updates for up to `max_ups` iterations, then reforms | Full Newton, tangent reformed every iteration | Implement after the linear solve is settled. With an iterative solver, reusing a matrix saves assembly but not the solve, so the benefit is smaller than in FEBio |
+| `qn_method` BFGS, Broyden | Keeps the factored matrix and applies quasi-Newton updates for up to `max_ups` iterations, then reforms | Full Newton by default, the tangent reformed every iteration. With `nonlinear="input"`: FEBio's BFGS, Broyden, full Newton and modified Newton with FEBio's reformation rules | BFGS and Broyden built November 28 (section 6, "FEBio's quasi-Newton strategy"). With an iterative solver, reusing a matrix saves assembly but not the solve, so the benefit is smaller than in FEBio |
 | `lstol`, `lsmin`, `lsiter`, `ls_check_jacobians` | Line search on the increment | FEBio's line search, as written in `FELineSearch::DoLineSearch` (`solvers/nonlinear/newton.py`, `line_search`), on by default with FEBio's defaults | Built November 28. One `update` and `residual` per trial. Suite `sh56` and `sh58` take FEBio's iteration counts exactly with it, and `di03` and `sh06` run only with it |
 
-Until then, results agree with FEBio's but step sequences under the automatic time stepper can differ, as the run path note recorded.
+With the default strategy, results agree with FEBio's but step sequences under the automatic time stepper can differ, as the run path note recorded; with `nonlinear="input"` the step sequence is FEBio's.
 
 ## 6. Initial explorations
 
@@ -226,6 +226,200 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 - (d) **Warp, double precision in mesh and BVH queries.** `wp.HashGrid` takes `float64`; `wp.Mesh` and `wp.Bvh` take single precision only, as far as we could tell in 1.19.0 and on the development branch. A contact search on facets (point to triangle, edge to edge) in double precision would have to be written here. Is double precision planned for those queries?
 - (e) **Warp or Newton, a step bound that prevents pass-through.** Newton's cloth solver bounds each vertex's displacement per iteration in place of continuous collision detection. Is that, or a continuous collision query, planned in a form another solver could call, in double precision?
 
+### Factor and back-substitute as two calls
+
+`solve(A, b, method)` is now also available in FEBio's two parts (`LinearSolver::Factor` and `BackSolve`): `factor(A, method)` returns an object with `back_solve(b)`, for any number of right-hand sides (`solvers/linear/warp_linear.py`). It is what a quasi-Newton strategy needs, which solves many right-hand sides with the factors of one tangent. Built November 28; tests in `tests/test_linear_solvers.py` and, for cuDSS, `tests/test_cudss_reuse.py`.
+
+| Method | `factor` | `back_solve` |
+| --- | --- | --- |
+| `"direct"`, `"sparse"` | The sparse LU on the host (SciPy). Without SciPy the dense matrix is kept | Forward and back substitution on the host; without SciPy a dense solve per right-hand side |
+| `"cudss"` | The analysis if the pattern differs from the last one, then the numeric factorization (`CudssSolver.factor`) | cuDSS's solve phase on the device (`CudssSolver.back_solve`) |
+| `"cudss-padded"`, `"cudss-reuse"` | The matrix scattered into the union pattern and factored there (`PaddedCudssSolver.factor`). The Krylov reuse of older factors belongs to `solve` and has no part here, where the caller decides when to factor | The same solve phase |
+| `"cg"`, `"bicgstab"`, `"gmres"` | No factors: a copy of the matrix and its diagonal preconditioner are kept | The Krylov solve, as FEBio's iterative solvers do in `BackSolve` |
+
+A cuDSS solver holds the factors of one matrix at a time, per device and size of system. Factors that a later factorization on the same solver has replaced refuse a `back_solve`, so a caller cannot use them by mistake. `warp_linear.STATS` counts factorizations and back-solves and the seconds in each (on CUDA after a wait for the device).
+
+### FEBio's quasi-Newton strategy
+
+Built November 28 in `solvers/nonlinear/newton.py`: a `Strategy` object beside `solve_step`, which keeps the line search, the convergence check and the contact step rule. A run chooses it through `build_system(model, nonlinear=...)` ([deviations.md](deviations.md), table of defaults):
+
+| `nonlinear` | Strategy | What it does |
+| --- | --- | --- |
+| `"newton"` (the default) | `FullNewton` | The tangent reformed and factored in every iteration, whatever the input asks. Unchanged from before |
+| `"input"` | `BFGS`, `Broyden`, `ModifiedNewton` | What the input asks in `qn_method`, as FEBio runs it (`FESolidSolver2::Quasin`, `FENewtonSolver::QNInit`, `QNUpdate` and `ReformStiffness`, `BFGSSolver`, `FEBroydenStrategy`). JFNK is not built and is refused |
+| `"reuse"` | `FullNewton` with `"cudss-reuse"` | The exact tangent every iteration, solved with older factors as a preconditioner (above) |
+
+The tangent the strategy gets is a second choice, independent of the first, `build_system(model, material_tangent=...)`: `"exact"` (the default), the derivative of the stress, or `"febio"`, which adds the term of a material's `tangent_scale` ([materials.md](materials.md), T14 as built). Any strategy runs with either. Without such a material the two are one. FEBio's whole iteration path is `nonlinear="input"` with `material_tangent="febio"`, which `**FEBIO` gives with FEBio's value in every other area. The settings of the input's solver block (`max_ups`, `reform_each_time_step`, `cmax`, `qn_method`) are read as FEBio reads them; a run with other values changes them in the input or on the model record, as `tools/measure_newton.py --solver NAME=VALUE` does.
+
+What FEBio's loop does, as read from its source at `e4df3f8` and built here:
+
+- **Start of a step.** The stiffness is reformed if `reform_each_time_step` is set, if `max_ups` is 0, or if a reformation is forced (the first step of a run; the step before failed). The update count is not zeroed at a step start (`FESolidSolver2::Quasin` leaves `m_nups` alone; only a reformation zeroes it), so a step that keeps the old factors also keeps the update pairs and their count, and the reformation at `max_ups` can fall inside it.
+- **Solve.** The stored pairs are applied to the right-hand side newest first, then one back substitution with the factors at hand, then the pairs oldest first. No tangent is built.
+- **After an iteration that did not converge.** A line search step below `lsmin` forces a reformation. So does an energy norm above its largest value so far, with `diverge_reform`, and the reference norms of the convergence test then restart from that iterate. Both also hold back convergence in that iteration. Otherwise an update is tried; it is refused, and the stiffness reformed, when `max_ups` is 0, when the update count has reached `max_ups` - 1 (so at most 9 updates with the default 10), or when `c = sqrt(|D.G / D.H|)` exceeds `cmax`.
+- **An update** stores `v = -c H - G` and `w = D / (D.G)`, with `D` the step taken, `G = R0 - R1` and `H = s R0`. FEBio's test that the update is positive definite is commented out in its source and `c` uses the absolute value; the same here.
+- **A reformation** builds and factors the tangent at the current state, zeroes the update count and counts toward `max_refs`; one more than `max_refs` fails the step.
+- The pairs are two device arrays of shape (`max_buffer_size`, n). A solve is a fixed sequence of launches with nothing read back: each inner product is written into a one-entry slice of a device array (`wp.utils.array_inner(..., out=)`, which on CUDA is a reduction and not an atomic sum) and the vector update after it reads the number there, as Warp's own CG does. Only the two inner products that decide on `cmax` come to the host, in one read.
+
+**Broyden** (`FEBroydenStrategy`, for a stiffness that is not symmetric). FEBio updates the inverse so that it maps the change of the residual of the last step to that step, `H_new = H + (d - H G) d^T H / (d^T H G)`, and stores per update two vectors and a number (`R = q - du`, `D = -s du`, `rho = 1 / (D.R)`, with `q = H R1`). The solve for the next right-hand side starts from the `q` the update left and applies the newest update only, so an update costs one back substitution and the solve after it none. An update is refused at `max_ups` 0 and at `max_ups` - 1; FEBio's class reads `cmax` and does not use it. Built the same way here, with the same buffer rules.
+
+Two things carried over from FEBio that are easy to miss. The right-hand side of a step's first iteration includes K times the prescribed increment as of the last reformation (FEBio's `m_Fd`), also in a step that does not start with one. And the strategy the default run uses, `FullNewton`, is not FEBio's loop in the two rules on `lsmin` and on a growing energy norm, which it does not have; an input with `max_ups` 0 run with `nonlinear="input"` has them.
+
+**Against FEBio's counts** (FEBio 4.13.0 at `e4df3f8`; `tests/test_febio_suite.py`, `tests/test_quasi_newton.py`). CPU and one Quadro RTX 8000.
+
+| Problems | With `nonlinear="input"` |
+| --- | --- |
+| Suite, FEBio ran BFGS: `mi02`, `mi25`, `sh02` to `sh06`, `sh11`, `sh10`, `di01`, `di02`, `bt01`, `dy02`, `dy07`, `dy16`, `dy17` (16 problems), with FEBio's value in every area | FEBio's stored steps and iterations on CPU (observed equal on one machine; the test requires it there and says what would justify an allowance); the solution norm to 1e-10 (1.8e-8 on `sh06`), where full Newton agrees to 1e-5. On CUDA within 2 iterations (`sh05`: 126 against 125) |
+| Suite `di03`, `mi31` | Sensitive to round-off, in FEBio as here: nine updates in a row on a poorly conditioned first step amplify the last digits to the fourth within two iterations. `di03`: stored 252 iterations, FEBio with its skyline solver 218, with MKL Pardiso 213, here 215 on CPU and 213 on CUDA. `mi31`: stored 61 steps and 748 iterations, FEBio with Pardiso 61 and 730, here 62 and 745. All agree to seven digits up to the iteration where they part |
+| Suite, FEBio ran full Newton: `co62`, `mi06`, `mi24`, `sh54`, `sh56`, `sh58` | As with the default strategy: exact, `sh58` within its known slack |
+| The rules of the loop, each on a small input with one more setting changed so that the rule acts (stored tests, `FEBIO_RULES`) | FEBio's iterations and reformations in every step: `lstol` 0, where the energy norm grows on the Lee-Sacks patch and forces a third reformation in two steps, and the same with `diverge_reform` 0; `lsmin` 0.9, where a short line search step forces a reformation and holds back convergence; `reform_each_time_step` 0 on `ch_spring_chords`, `ch_truss_chords` and `bk_mass_damping`, where the factors, the update vectors and their count pass from step to step and, with prescribed displacements, FEBio's `m_Fd` of the last reformation enters the next step. On the Lee-Sacks patch with `reform_each_time_step` 0 the first four steps agree and the residuals to five digits; from step 5 the counts differ by one, the round-off sensitivity of `di03` again |
+| `sh_lee_sacks_pressure` set to modified Newton | FEBio's iterations in every step, 1,569 over 100 steps with one reformation each (stored test) |
+| Small problems with `max_ups` set to 10 and FEBio's value in every area: `sh_lee_sacks_pressure`, `sh_self_contact_fold`, `ch_spring_chords`, `ch_truss_chords`, `ch_chord_slack_tension`, `bk_mass_damping` | FEBio's iterations and reformations in every step (the Lee-Sacks patch: 779 and 107 over 100 steps). On the fold FEBio stops at step 27 on negative Jacobians, and this code stops at the same step on its contact step rule. `bk_contact_potential_patch` differs by one iteration in one step, below a residual of 1e-14. Stored as tests for the two chord inputs and the Lee-Sacks patch, with FEBio's counts in the test (`tests/test_quasi_newton.py`); the stored inputs themselves ask for `max_ups` 0 |
+
+| The same small problems set to Broyden, `max_ups` 10 | FEBio's iterations and reformations in every step on `sh_lee_sacks_pressure` (762 and 107), `ch_spring_chords`, `ch_truss_chords`, `bk_mass_damping`, `bk_contact_potential_patch` and `sh_annulus_map`. The three `se_patch` inputs, whose tangent is not symmetric, take 104 iterations against FEBio's 105 with the same 14 reformations; their Newton tangent here is not FEBio's ([deviations.md](deviations.md), row 8b). On `sh_self_contact_fold` FEBio completes its 30 steps and this code stops at step 27 on the contact step rule, see below. Stored as tests for the same three inputs, and under the rules of the row above (`lstol` 0, `lsmin` 0.9, `reform_each_time_step` 0), where Broyden also takes FEBio's counts in every step: with the factors kept, its update vectors pass to the next step and the first solve rebuilds `q` from the new right-hand side, as `FEBroydenStrategy` does |
+
+No runnable input asks for Broyden today. Of the 34 solid inputs of the suite that do, none passes the coverage report (they need rigid bodies, sliding-elastic between deformable surfaces, plasticity and other materials); `Dilation_Mitral.feb` asks for it and does not run; the three public FINESSE inputs, whose tangent is not symmetric, ask for BFGS. So Broyden was compared with FEBio on inputs set to it.
+
+**The contact step rule and quasi-Newton directions.** `solve_step` rejects a step in which a node moves farther than `R_out` in one iterate ([contact_in_run.md](contact_in_run.md)). It is this code's rule, not FEBio's, and it acts on the increment before the line search. A quasi-Newton direction can be much longer than a Newton one (13.5 against an `R_out` of 0.5 on the fold with Broyden), where FEBio's line search would shorten it and its loop would reform. With `nonlinear="input"` and `contact="febio"` the rule is therefore one place where a run can leave FEBio's path. It is left as it is; whether FEBio's path should run without it is a question for the contact note.
+
+Gradients: the adjoint uses the transpose of the exact tangent of each converged state, so it does not see the strategy. With the forward solve by BFGS the gradient check passes as before and the gradients are those of the full Newton run to 1e-6 (`tests/test_sensitivity_over_steps.py`).
+
+### Strategies measured on a GPU
+
+November 28, 2026, with `tools/measure_newton.py`. One Quadro RTX 8000 (48 GB, driver 580.82.07) of a workstation with an Intel Core i9-9940X (14 cores) under RHEL 9.8; Python 3.12.16, Warp 1.19.0, NumPy 2.5.5, CuPy 14.2.0, nvmath-python 1.0.1 with cuDSS 0.8.0.10, four host threads; double precision. The linear solver is `"cudss"` except in the rows that say otherwise. Wall times are of the run alone, without building the system, and are the mean of five runs with the smallest and largest in brackets, unless a row gives another count. The machine's other GPU and some of its cores were in use by other work at the time.
+
+The rows give the two choices, `nonlinear` and `material_tangent`. The measurements are why the two are kept apart: the input's quasi-Newton strategy with the exact tangent is the fastest on the closure.
+
+**The closure of the open mitral input** (`P2Prolapse_Mitral.feb`; 44,646 unknowns; smooth contact form; to time 0.02). The input asks for BFGS with `max_ups` 10 and sets `tangent_scale` 10.
+
+| `nonlinear`, `material_tangent` | Wall time, s | Steps | Iterations | Residual evaluations | Factorizations | Analyses |
+| --- | --- | --- | --- | --- | --- | --- |
+| `"newton"`, `"exact"` (the defaults) | 75.1 (72.7 to 77.7) | 245 | 815 | 1,160 | 915 | 166 |
+| `"input"`, `"febio"`: BFGS and `tangent_scale` 10, FEBio's path | 92.6 (90.6 to 95.8) | 469 | 4,663 | 5,169 | 604 | 198 |
+| `"input"`, `"exact"`: BFGS, exact tangent | 52.2 (50.9 to 53.3) | 254 | 1,567 | 1,967 | 315 | 166 |
+| `"input"`, `"exact"` with `reform_each_time_step` 0 in the input (three runs, November 29) | 47.1 (46.9 to 47.3) | 263 or 264 | 1,693 or 1,704 | 2,195 or 2,225 | 192 or 194 | 153 or 154 |
+| `"input"`, `"febio"` with `reform_each_time_step` 0 (one run, November 29) | 75.2 | 408 | 4,165 | 4,611 | 392 | 163 |
+| `"reuse"` (`"cudss-reuse"`) | 80.1 (77.9 to 82.1) | 245 | 815 | 1,160 | 494, and 421 solves with older factors | 162 |
+
+Full Newton factors 915 times for 815 iterations: 100 attempts were rejected by the contact step rule after their solve. Single runs of further variants: `"input"` with the exact tangent and `max_ups` 20, 52.5 s (313 factorizations); with `max_ups` 5, 59.5 s (489); `"newton"` and `"input"`, both with the exact tangent, on the padded pattern (`"cudss-padded"`), 100.7 s and 64.8 s, with 162 analyses each, so the union pattern saves no analysis on this input in the smooth form and its larger pattern costs factorization time.
+
+Where the time goes, from one run of each with synchronized timers (seconds; such a run is a few percent slower than an untimed one):
+
+| `nonlinear` | Assembly of the tangent | Residual evaluations | Analysis | Factorization | Back substitution | Update pairs | Everything else | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `"newton"` | 8.3 | 1.8 | 18.6 | 35.0 | 5.2 | | 8.5 | 77.3 |
+| `"input"`, `"febio"` | 9.5 | 6.6 | 20.8 | 25.0 | 9.9 | 4.1 | 20.7 | 96.6 |
+| `"input"`, `"exact"` | 4.0 | 3.3 | 17.5 | 13.8 | 4.1 | 1.1 | 9.7 | 53.4 |
+| `"reuse"` | 9.5 | 1.8 | 19.6 | 26.6 | 9.8 in the Krylov solves, 4.2 scattering into the union | | 12.4 | 83.9 |
+
+**The public FINESSE HLHS input** (`FINESSE_HLHS.feb`, FEBio model repository project 137; 100 steps of the input, to time 0.01; smooth contact form). It asks for BFGS with `max_ups` 10; its `tangent_scale` is 1, so the two values of `material_tangent` are the same run, and the ten runs of the two are given together. All three FINESSE inputs ask for BFGS, although their tangent is not symmetric.
+
+| `nonlinear` | Wall time, s | Steps | Iterations | Residual evaluations | Factorizations | Analyses |
+| --- | --- | --- | --- | --- | --- | --- |
+| `"newton"` | 31.1 (30.9 to 31.2) | 110 | 416 | 552 | 433 | 108 |
+| `"input"`: BFGS (ten runs) | 27.9 (27.1 to 28.3) | 115 | 730 | 892 | 139 | 88 |
+| `"input"` with `reform_each_time_step` 0 (three runs, November 29) | 30.7 (30.4 to 30.8) | 125 | 967 | 1,211 | 101 | 73 |
+| `"input"` with the input set to Broyden (three runs) | 27.2 (27.0 to 27.5) | 115 | 780 | 943 | 139 | 89 |
+| `"reuse"` | 32.2 (31.7 to 32.7) | 110 | 416 | 552 | 256, and 177 solves with older factors | 104 |
+| FEBio 4.13.0, MKL Pardiso, 8 threads, BFGS (one run) | 80.5 | 110 | 877 | | 135 | |
+| FEBio 4.13.0, the same, input set to Broyden (one run) | 76.2 | 112 | 892 | | 133 | |
+
+| `nonlinear` | Assembly of the tangent | Residual evaluations | Analysis | Factorization | Back substitution | Update pairs | Everything else | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `"newton"` | 2.9 | 7.3 | 7.7 | 8.6 | 1.3 | | 2.8 | 30.6 |
+| `"input"` | 1.0 | 11.1 | 6.8 | 4.2 | 1.0 | 0.5 | 3.0 | 27.7 |
+
+FEBio's runs are of a copy of the input with `<laugon>PENALTY</laugon>` on the contact potential set to 0, which FEBio 4.13.0 does not read. Its counts are not expected to be matched here on this input: the Newton tangent of the sliding-elastic interfaces is not FEBio's ([deviations.md](deviations.md), row 8b), and the run above is in the smooth contact form. With FEBio's value in every area the run takes 117 steps, 822 iterations and 143 factorizations.
+
+**Agreement with FEBio, with the new strategies.** As before the strategies were built:
+
+| Input | Run | Against FEBio |
+| --- | --- | --- |
+| Closure, smooth contact form | `"input"` | First principal stress of the leaflet elements at FEBio's 394 output times up to 0.0135: median difference 0.55 percent (0.49 with full Newton, [contact_in_run.md](contact_in_run.md)). Contact starts at 0.00300 against 0.00304 |
+| Closure, FEBio's contact form | `"input"`: 589 steps and 7,882 iterations to time 0.02, 213 s | Median difference 0.47 percent; contact area at FEBio's last time 90.7 against 89.65 |
+| HLHS | `"newton"`, `"input"`, `"input"` with Broyden, `"input"` with FEBio's value in every area | Leaflet node positions at the end: median difference 0.004 to 0.005 mm, 95th percentile 0.011 to 0.013 mm, where the displacement is 3.6 mm in the median. Median first principal strain 0.2125 to 0.2126 against 0.2124 |
+
+**Counts on the closure against FEBio.** FEBio 4.13.0 with MKL Pardiso on 8 threads, on a copy of the input with `<laugon>PENALTY</laugon>` on the contact potential set to 0 (it does not read the line as published), stops in an error at time 0.0134945, as the stored run of FEBio 4.9.0 does, after the same 394 steps, 6,949 iterations and 839 reformations, with 17 failed steps; it took 1,590 s that night. Runs here to the same time, one each:
+
+| Run | Steps | Iterations of converged steps | Factorizations | Step attempts that failed | Wall time, s |
+| --- | --- | --- | --- | --- | --- |
+| FEBio 4.13.0 | 394 | 6,949 | 839 | 17 | 1,590 |
+| `"input"`, FEBio's value in every area | 353 | 4,139 | 660 | 61 | 126 |
+| `"input"`, FEBio's contact form, other defaults | 371 | 4,333 | 639 | 33 | 122 |
+| `"newton"`, FEBio's contact form | 210 | 936 | 1,822 | 156 | 244 |
+| `"input"`, smooth contact form | 336 | 3,323 | 470 | 35 | 75 |
+
+The counts are of the same order as FEBio's and not the same, where on the small problems they are the same step by step. Three things separate the paths on this input: the contact step rule, which rejects an attempt FEBio would continue (above), and with it a different sequence of step sizes; the contact points and pairs, which agree with FEBio's in their results and were not compared pair by pair; and the sensitivity of a path through 6,949 iterations with contact to the last digits, as on `di03` and `mi31`. The stresses agree as the table before this one says. With FEBio's contact form, FEBio's strategy is twice as fast as full Newton here (122 s against 244 s): that form changes its pattern at almost every reformation, and full Newton reforms 1,822 times.
+
+**What the measurements say.**
+
+- On the closure FEBio's whole path is the slowest of the combinations. `tangent_scale` 10 slows convergence to about ten iterations a step, the automatic time stepper answers with smaller steps, and the run takes 469 steps where the others take about 250. With the exact tangent the same strategy is the fastest: 52 s against 75 s for full Newton, and 47 s when the stiffness is not reformed at the start of every step. A third of the factorizations, twice the iterations, and an iteration without a factorization costs a few milliseconds.
+- On HLHS the gain is smaller, 28 s against 31 s, because half the time there is in residual evaluations (the search of the enforcement targets), which quasi-Newton iterations multiply. Fewer reformations do not pay there.
+- Reusing older factors as a preconditioner of the exact tangent was not faster than factoring every time on either input at this size: the factorizations it saves are replaced by a product and a pair of substitutions per Krylov iteration and by the larger union pattern.
+- The analysis of a changed pattern is now the largest single item of a closure, 18 to 21 s in every row, and the padded pattern does not reduce it in the smooth contact form. It is the next thing worth work (requests 1 and 2 of [cudss_needs.md](cudss_needs.md); the user permutation below).
+- "Everything else" is the host side of the loop: about 28 ms per converged step to copy the outputs of a state to the host (`collect`), and per iteration the reads of status codes and convergence norms, and array copies. It is a fifth of the run on FEBio's path, where iterations are many and cheap. Collecting outputs only at the states that are kept, and reading the norms of an iteration in one transfer, are the two changes it points to; neither is made here.
+- Keeping the inner products of the update pairs on the device took the pair loops from 1.7 s to 1.1 s on the closure with `"input"` and the exact tangent, one percent of the run (measured against the first form, which read each inner product back to the host and is no longer in the code). A CUDA graph over the same loops could save part of the remaining second.
+- Counts did not vary from run to run on these two inputs, with one exception: every repetition of a row took the same steps, iterations and factorizations, and the displacement norm at the end took at most two values, 1e-16 apart. The exception is the closure with `reform_each_time_step` 0, where one run of three took 263 steps and two took 264: update vectors that pass from step to step carry the round-off of a GPU run further.
+- The rows with `reform_each_time_step` 0 were measured again on November 29, after a correction: FEBio keeps the update vectors and their count from step to step when it keeps the factors (`FESolidSolver2::Quasin` does not zero `m_nups`), and the first measurement zeroed them, which is not what FEBio does and happened to be faster on the closure (41.7 s). Every other row was run again on the corrected code and gave the same counts.
+
+**Which to use for what**, as far as two inputs can say. Every strategy stays available with either tangent, so that someone who knows the problem class can pick; the defaults are not changed here, and the table is for review by those who know FEBio's solvers better than this note does.
+
+| Problem | `nonlinear`, `material_tangent` | Why |
+| --- | --- | --- |
+| A comparison with FEBio's iteration counts or step sizes | `"input"`, `"febio"`, with FEBio's value in every other area (`**FEBIO`) | The only one that follows FEBio's path |
+| Closure of a valve under pressure with leaflet contact | `"input"`, `"exact"`, with `reform_each_time_step` 0 if the input may be changed | 52 s and 47 s against 75 s; with the factors kept the counts varied by one step between runs |
+| Shape enforcement (the FINESSE inputs) | `"input"` or `"newton"`; the input has no `tangent_scale` | 28 s against 31 s; the residual dominates |
+| Small problems, gradient checks, tight tolerances | `"newton"`, `"exact"` | Quadratic convergence; the suite and the gradient checks are written against it |
+| A tangent that is not symmetric, where the input asks for it | `"input"` with `qn_method` Broyden | As FEBio; on HLHS it is as fast as BFGS |
+| A closure that does not converge with the exact tangent | either strategy, `"febio"` | What `tangent_scale` is for in FEBio: a stiffer tangent for the iteration. Not needed on the open mitral input, and not measured on a harder one |
+| Models several times larger, where a factorization costs far more than an analysis | `"reuse"`, to be measured again there | Not faster at 45,000 unknowns |
+
+### Repeatability from run to run
+
+Sums by many threads are rounded in an order that can vary on CUDA, so two runs of one input can differ in the last digits, and a decision at a threshold (a line search step, an update against `cmax`, the last iteration of a step) can then fall the other way. That is expected of parallel execution, and nothing here is verified by bitwise agreement: the tests compare results within stated tolerances, and counts with an allowance where a spread was measured. What follows is a measurement of how much runs differ and of two switches that reduce it, each at a cost, both off by default.
+
+| Source | Switch | What it does |
+| --- | --- | --- |
+| Atomic sums in kernels: the residual of every term is scattered to the nodes with `wp.atomic_add` | Warp's deterministic mode, `wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN`, set before the kernels are compiled | The atomic writes are recorded, sorted and summed in a fixed order |
+| The factorization and solve of cuDSS 0.8.0: 30 factorizations of one matrix gave 30 results that differ in the last digits | `cudss.DETERMINISTIC = True`, which sets `CUDSS_CONFIG_DETERMINISTIC_MODE` through nvmath-python's bindings | cuDSS's own deterministic mode |
+
+Not sources: the inner products (`wp.utils.array_inner` is a reduction in a fixed order), the assembly of the structural matrix (a gather through the triplet map), and the host solvers.
+
+| Case | Setting | Result | Cost |
+| --- | --- | --- | --- |
+| Suite `sh58` (105 dynamic steps, host solver), ten runs on CUDA | Neither | 433 to 437 iterations; ten different norms, spread 6.7e-5 | 1.49 s a run |
+| | Warp's mode | 435 iterations in every run, which is FEBio's count; one norm | 2.21 s a run |
+| Closure, `"newton"`, three runs each | Neither (five runs) | Same counts; two values of the final norm, 1e-16 apart | 75.1 s |
+| | cuDSS's mode | Same counts; two values | 89.5 s |
+| | Warp's mode | Same counts; two values | 87.1 s |
+| | Both (four runs) | One value | 100.6 s |
+| Closure, `"input"` with the exact tangent, both (two runs) | | One value | 76.5 s against 52.2 s |
+| HLHS, `"newton"`, cuDSS's mode (three runs) | | Same counts, one value | 34.0 s against 31.1 s |
+
+So in these runs the final norm had a single value with both switches on (four runs and two runs), at a third to a half more time on the closure, and two values with either one alone. That is what was observed on one GPU with cuDSS 0.8.0, not something a test asserts. On these two application inputs the counts were the same from run to run without them, and on `sh58`, where they were not, Warp's mode alone settles them since its solver is on the host. Two things had to be found on the way. Warp's mode needs a bound on the atomic writes of one thread where a kernel writes in a loop it cannot bound when compiling (`scatter_to_nodes` of the contact search, which writes to the nodes of a facet): `wp.config.deterministic_max_records = 8` gives it. And it refuses one kernel as written, the stiffness of the sliding-elastic interface (`contact/sliding_elastic.py`), which adds into its own block slots with `+=`, so HLHS could not be run in Warp's mode; accumulating in a local matrix and writing once would remove that. The cost comes from sorting the records of every scattered sum; a gather over a node-to-element list, as Newton uses for contacts, would give the same repeatability for the residual without it, and is the form to prefer if repeatable runs become the rule.
+
+### What Warp and cuDSS offer for this, as surveyed
+
+A reading of the Warp, Newton, nvmath-python and cuDSS sources, release notes and issue lists on November 28, 2026, for what bears on this solve: what is in the pinned releases (Warp 1.19.0, nvmath-python 1.0.1, cuDSS 0.8.0), what is in the Warp 1.20 release candidate and on its development branch, and what is proposed. It is our reading, with small probes on one GPU, and is open to correction by the people who maintain these libraries.
+
+| What | Where | Use here |
+| --- | --- | --- |
+| `wp.utils.array_inner(a, b, out=)` | Warp 1.19.0 | Used: the inner products of a quasi-Newton solve stay on the device. On CUDA it is a CUB reduction, not an atomic sum: 300 repeats gave one value, where an `atomic_add` dot gave 40 to 115 different ones |
+| `wp.utils.array_inner` on the current device, not that of its arrays | Warp 1.19.0 (listed as corrected in the 1.20 changelog) | Worked around: `solve_step` makes the system's device current |
+| Deterministic execution, `wp.config.deterministic` (since 1.15.0) | Warp 1.19.0 | Tried, off by default: see "Repeatability" below. It covers atomic sums in kernels, which is what the residual assembly uses |
+| `BsrTripletMap` with `bsr_set_from_mapped_values(reduction="gather")` | Warp 1.19.0 | Already used for the structural matrix; the gather is atomic-free and so repeatable |
+| A gather kernel over a node-to-element list in place of atomic sums | Newton (`contact_gather.py`) | Not built. It would make the residual repeatable without the cost of the deterministic mode |
+| CUDA graph capture of a fixed sequence of launches; `capture_while` for a loop on the device | Warp 1.19.0; Newton's Kamino runs a Gauss-Newton loop with line search this way | Not built. The pair loops of a solve are such a sequence, but they are under 5 percent of a closure (below), so the gain would be small. `array_inner` allocates scratch per call and cannot sit inside a conditional body |
+| A user-supplied operator as the preconditioner `M` of Warp's GMRES and CG | Warp 1.19.0 | Not used: `"cudss-reuse"` has its own GMRES around the cuDSS factors. Warp's would be the more maintainable route |
+| cuDSS deterministic mode (`CUDSS_CONFIG_DETERMINISTIC_MODE`) | cuDSS 0.7.0 and later; nvmath-python 1.0.1 reaches it only through `nvmath.bindings.cudss` | Built as an option, off by default (`cudss.DETERMINISTIC`). Without it 30 factorizations and solves of one matrix gave 30 different results in the last digits |
+| A user permutation with the partition tree of an earlier analysis (`CUDSS_DATA_USER_PERM`, `CUDSS_DATA_USER_ND_PARTITION_TREE`) | cuDSS 0.7.1 and later; in nvmath-python 1.0.1 only through the bindings | Tried in part: see below |
+| The transpose solve; factors stored in single precision | cuDSS 1.0.0; nvmath-python 1.0.1 requires cuDSS 0.8 | Not reachable from the installed versions |
+| A cuDSS adapter for Warp | Proposed in the Warp issue list (the request of November 2025 and a proposal of November 26, 2026), not scheduled | Would replace `cudss.py` |
+| `KrylovSolve` for several right-hand sides, in-place Dirichlet projection, `tile_lu` | Warp 1.20 release candidate | None needed; the pin moves as `docs/WARP_ALIGNMENT.md` says |
+| `warp.fem.bind()`: residual and tangent from one energy integrand | Warp development branch | For the `warp.fem` domains, later |
+| A quasi-Newton strategy, a line search, a sparse direct solver, multigrid | Not found in Warp or Newton | Ours to write, as this section does |
+
+**The user permutation, tried.** On eight successive tangent patterns of the mitral closure (44,646 unknowns, 2.36 million nonzeros, each pattern a few hundred nonzeros from the one before), the permutation of the previous analysis was read through the bindings and given to the next as `CUDSS_DATA_USER_PERM`. It was accepted and the solves were right to 5e-15. It did not help by itself: the analysis took about 114 ms against 87 ms without it, the factorization 38 ms against 24 ms, with 4 percent more fill. cuDSS's notes pair the user permutation with a user partition tree, which is what keeps its parallel structure; a first attempt to read the tree of an analysis through the bindings returned an invalid-value status, and it was left there. So what nvmath-python 1.0.1 exposes is enough to try the route, and the part tried is not sufficient.
+
 ## 7. Decision points
 
 | ID | Decision | Options | Proposed | For |
@@ -235,7 +429,7 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 | L3 | Symmetry | (a) Follow the solver's `symmetric_stiffness` setting. (b) Always general | (a) for Newton. The adjoint solve is general in either case (L5) | Steve |
 | L4 | Indefinite tangents | (a) Rely on mass and damping. (b) Use methods that do not need a positive definite matrix. (c) A tension-only chord (decision C1) | Measure on a leaflet patch with slack trusses | Steve, Warp team |
 | L5 | The adjoint solve | It uses the transpose of the exact tangent. With a follower pressure on a surface with free edges that matrix is not expected to be symmetric, even where Newton's is | With an iterative solver: GMRES or BiCGSTAB, with the preconditioner built from Newton's matrix. With cuDSS: its transpose solve on the factors of the exact tangent, or Newton's factors as the preconditioner where the two tangents differ (section 4). To measure | Warp team |
-| L6 | Quasi-Newton | (a) Implement BFGS as FEBio. (b) Stay with full Newton | (a) later. The open mitral input uses BFGS with 10 updates, so its step sequence cannot be matched without it; the TPVR input and 167 suite problems run full Newton. Its saving is smaller with an iterative solver | Steve |
+| L6 | Quasi-Newton | (a) Implement BFGS as FEBio. (b) Stay with full Newton | (a) is built as the choice `nonlinear="input"` (section 6). The material tangent is a choice of its own, `material_tangent`. Open: which value of `nonlinear` (`"newton"` today, `"input"`, `"reuse"`) and of `material_tangent` (`"exact"` today, `"febio"`) is the default. The measurements of section 6 are the evidence: on the valve closure `"input"` with the exact tangent is the fastest and with FEBio's tangent the slowest | Steve, MJ |
 
 ## 8. Measurements to make
 

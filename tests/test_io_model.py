@@ -321,10 +321,11 @@ class Coverage(unittest.TestCase):
         # This is the fixture's report, without what the run path adds
         # (springs, loads, dynamics, contact). FEBio's tangent_scale (10
         # here) multiplies c0 in the tangent only
-        # (FEIsotropicLeeSacks::Tangent), so it is listed as having no effect
-        # on the solution and not as missing.
+        # (FEIsotropicLeeSacks::Tangent), so it is listed as built, with a
+        # note on where it is applied, and not as missing.
         scale = next(e for e in report.entries if e.febio_name == "isotropic Lee-Sacks.tangent_scale")
-        self.assertEqual(scale.status, "no effect here")
+        self.assertEqual(scale.status, "implemented")
+        self.assertIn("Newton tangent only", scale.note)
         for name in (
             "contact potential",
             "nonlinear spring",

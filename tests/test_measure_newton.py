@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""tools/measure_newton.py on a small input: the line of JSON it prints.
+
+The tool is what the measurement tables of docs/design/linear_solve.md were
+made with, on inputs too large for a test. Here it runs the truss chords of
+references/small_problems on the test device with the host sparse solve, so
+that its options and its counters are exercised: the two strategies, the
+material tangent, a solver setting changed, the timing counters and the
+saved file. The numbers of the large runs are not tested.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+
+import numpy as np
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+INPUT = ROOT / "references" / "small_problems" / "inputs" / "ch_truss_chords.feb"
+
+
+def tool():
+    spec = importlib.util.spec_from_file_location("measure_newton", ROOT / "tools" / "measure_newton.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def measure(*options):
+    """The tool's output for the input, as a dict."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        tool().main([str(INPUT), DEVICE, *options])
+    return json.loads(out.getvalue().strip().splitlines()[-1])
+
+
+class MeasureNewton(unittest.TestCase):
+    def tearDown(self):
+        from warp_febio.solvers.nonlinear import newton
+
+        newton.TIMING = False  # the tool sets it for a run with --timing
+
+    def test_full_newton_counts(self):
+        out = measure("newton", "sparse")
+        self.assertEqual(
+            (out["nonlinear"], out["material_tangent"], out["linear_solver"]), ("newton", "exact", "sparse")
+        )
+        self.assertEqual((out["steps"], out["failed_steps"], out["stopped"]), (10, 0, None))
+        # Full Newton: one factorization and one back substitution per iteration.
+        self.assertEqual(out["iterations"], out["converged_iterations"])
+        self.assertEqual(out["reformations"], out["iterations"])
+        self.assertEqual(out["factorizations"], out["iterations"])
+        self.assertEqual(out["back_solves"], out["iterations"])
+        self.assertEqual(out["updates"], 0)
+        self.assertGreater(out["displacement_norm"], 0.0)
+
+    def test_the_input_strategy_with_a_setting_changed(self):
+        """FEBio's counts for this input with BFGS and max_ups 10 (40
+        iterations in 10 steps, one reformation each;
+        tests/test_quasi_newton.py, FEBIO_COUNTS), through the tool."""
+        out = measure("input", "sparse", "--febio", "--solver", "max_ups=10")
+        self.assertEqual((out["nonlinear"], out["material_tangent"], out["contact"]), ("input", "febio", "smooth"))
+        self.assertEqual(out["solver_settings"], ["max_ups=10"])
+        if DEVICE == "cpu":
+            self.assertEqual((out["steps"], out["iterations"], out["reformations"]), (10, 40, 10))
+        self.assertEqual(out["factorizations"], out["reformations"])
+        self.assertEqual(out["updates"], out["iterations"] - out["steps"] - (out["reformations"] - out["steps"]))
+        # The material tangent can be named apart from --febio.
+        exact = measure("input", "sparse", "--febio", "--material-tangent", "exact", "--solver", "max_ups=10")
+        self.assertEqual(exact["material_tangent"], "exact")
+
+    def test_timing_and_the_saved_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved = pathlib.Path(folder) / "run.npz"
+            out = measure(
+                "input", "sparse", "--solver", "max_ups=10", "--timing", "--stop", "0.3", "--save", str(saved)
+            )
+            self.assertEqual(out["steps"], 3)
+            for key in (
+                "seconds_assembly",
+                "seconds_residual",
+                "seconds_update",
+                "seconds_factor",
+                "seconds_back_solve",
+            ):
+                # Present; their size is not asserted (a small input rounds to zero).
+                self.assertGreaterEqual(out[key], 0.0, key)
+            data = np.load(saved)
+            self.assertEqual(len(data["iterations"]), 4)  # the initial state and three steps
+            self.assertAlmostEqual(float(np.linalg.norm(data["displacement"])), out["displacement_norm"], places=12)
+        # Without --timing the counters are not kept, and not printed.
+        self.assertNotIn("seconds_assembly", measure("newton", "sparse", "--stop", "0.1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

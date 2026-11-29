@@ -4,7 +4,12 @@ TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 
 FEBio counterpart: LinearSolver (Pardiso, skyline, FGMRES, ...) in NumCore.
 
-One call, so the choice of solver stays out of the Newton loop. What is here
+Two forms of one call, so the choice of solver stays out of the Newton loop:
+`solve(A, b, method)`, and the same in FEBio's two parts, `factor(A, method)`
+followed by any number of `back_solve(b)` on what it returns (FEBio:
+LinearSolver::Factor and LinearSolver::BackSolve). The second form is what a
+quasi-Newton strategy needs, which solves many right-hand sides with the
+factors of one tangent (solvers/nonlinear/newton.py). What is here
 is what Warp 1.19 provides (warp.optim.linear: CG, BiCGSTAB, GMRES with a
 diagonal preconditioner, all on the device), a direct solve on the host
 ("direct": the sparse LU where SciPy is installed, a dense solve without
@@ -18,6 +23,7 @@ models give a non-symmetric stiffness.
 from __future__ import annotations
 
 import importlib.util
+import time
 
 import numpy as np
 import warp as wp
@@ -35,6 +41,16 @@ METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded
 # without SciPy, and for the checks that ask for it by size.
 DENSE_LIMIT = 0
 
+#: Counters of `factor` and `back_solve`, for measurements: how many of each,
+#: and the seconds spent in them. On a CUDA device the seconds include a wait
+#: for the device, so that they are those of the work and not of its launch.
+STATS = {"factorizations": 0, "back_solves": 0, "seconds_factor": 0.0, "seconds_back_solve": 0.0}
+
+
+def reset_stats() -> None:
+    for k, value in STATS.items():
+        STATS[k] = 0 if isinstance(value, int) else 0.0
+
 
 def dense(A) -> np.ndarray:
     """Host dense copy of a BSR matrix with 3x3 blocks. For checks only."""
@@ -49,9 +65,10 @@ def dense(A) -> np.ndarray:
     return K.reshape(3 * n, 3 * A.ncol)
 
 
-def sparse_host_solve(A, b: wp.array) -> np.ndarray:
-    """A sparse LU on the host (SciPy SuperLU), for models too large for the
-    dense check solve on machines without cuDSS. Returns a host array."""
+def sparse_host_factor(A):
+    """The sparse LU of A on the host (SciPy SuperLU), for models too large
+    for the dense check solve on machines without cuDSS. Returns SciPy's
+    factor object, whose `solve` takes and returns host arrays."""
     try:
         import scipy.sparse
         import scipy.sparse.linalg
@@ -68,7 +85,150 @@ def sparse_host_solve(A, b: wp.array) -> np.ndarray:
     # default, COLAMD, is meant for unsymmetric patterns and gave four times
     # the fill on a valve model: 9.6 s against 0.73 s for one solve of the
     # open mitral input (44,646 unknowns), the same solution to 1e-14.
-    return scipy.sparse.linalg.splu(matrix, permc_spec="MMD_AT_PLUS_A").solve(b.numpy().reshape(-1))
+    return scipy.sparse.linalg.splu(matrix, permc_spec="MMD_AT_PLUS_A")
+
+
+def sparse_host_solve(A, b: wp.array) -> np.ndarray:
+    """A x = b by the sparse LU on the host. Returns a host array."""
+    return sparse_host_factor(A).solve(b.numpy().reshape(-1))
+
+
+# ---------------------------------------------------------------------------
+# factor, then back_solve
+
+
+class Factors:
+    """What `factor` returns: the factors of one matrix, or what stands in
+    for them, with `back_solve(b)` for any number of right-hand sides.
+
+    FEBio counterpart: a LinearSolver between Factor and the next Factor.
+    `iterations` is the count of the last `back_solve`: 1 for a direct
+    method, the Krylov iterations for an iterative one.
+    """
+
+    iterations = 1
+
+    def back_solve(self, b: wp.array) -> wp.array:
+        """x with A x = b, for the A that was factored; x and b are vec3d
+        arrays on the device of A. Raises SolveError where the solve fails
+        numerically."""
+        t = time.perf_counter()
+        x = self._back_solve(b)
+        if b.device.is_cuda:
+            wp.synchronize_device(b.device)
+        STATS["back_solves"] += 1
+        STATS["seconds_back_solve"] += time.perf_counter() - t
+        return x
+
+    def _back_solve(self, b: wp.array) -> wp.array:
+        raise NotImplementedError
+
+
+class _HostFactors(Factors):
+    """The sparse LU on the host (SciPy), or without SciPy the dense matrix
+    itself, which is then solved anew for each right-hand side: NumPy alone
+    has no factor object, and that path is for small checks."""
+
+    def __init__(self, A, method: str):
+        self.method = method
+        try:
+            self.lu = sparse_host_factor(A) if method == "sparse" else None
+        except RuntimeError as err:  # SuperLU: exactly singular
+            raise SolveError(f"the sparse direct solve failed: {err}") from err
+        self.dense = dense(A) if method == "direct" else None
+
+    def _back_solve(self, b):
+        rhs = b.numpy().reshape(-1)
+        if self.lu is not None:
+            x = self.lu.solve(rhs)
+            if not np.isfinite(x).all():
+                raise SolveError("the sparse direct solve returned a non-finite solution")
+        else:
+            try:
+                x = np.linalg.solve(self.dense, rhs)
+            except np.linalg.LinAlgError as err:
+                raise SolveError(f"the dense direct solve failed: {err}") from err
+        return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
+
+
+class _KrylovFactors(Factors):
+    """An iterative method has no factors: it keeps a copy of the matrix and
+    its preconditioner and solves each right-hand side with them, as FEBio's
+    iterative solvers do in BackSolve."""
+
+    def __init__(self, A, method: str, tol: float):
+        # A copy: the system refills its matrix in place at the next tangent.
+        self.A = warp.sparse.bsr_copy(A)
+        self.A.nnz_sync()
+        self.method, self.tol = method, tol
+        self.M = warp.optim.linear.preconditioner(self.A, "diag")
+
+    def _back_solve(self, b):
+        x, self.iterations = _krylov(self.A, b, self.method, self.tol, self.M)
+        return x
+
+
+class _CudssFactors(Factors):
+    """Factors held by one of the cuDSS solvers (cudss.py, cudss_reuse.py).
+    A solver holds the factors of one matrix at a time, per device and size
+    of system, so these are valid until the next factorization there; a
+    `back_solve` after that is refused."""
+
+    def __init__(self, solver, A):
+        from . import cudss
+
+        self.solver, self.errors = solver, cudss.CudssNumericalError
+        try:
+            self.generation = solver.factor(A)
+        except self.errors as err:
+            raise SolveError(str(err)) from err
+
+    def _back_solve(self, b):
+        if self.solver.generation != self.generation:
+            raise RuntimeError(
+                "these cuDSS factors have been replaced by a later factorization on the same device and size of system"
+            )
+        try:
+            return self.solver.back_solve(b)
+        except self.errors as err:
+            raise SolveError(str(err)) from err
+
+
+def factor(A, method: str = "direct", tol: float = 1e-13) -> Factors:
+    """Factor A once, for `back_solve` on what is returned.
+
+    FEBio counterpart: LinearSolver::Factor. The methods are those of
+    `solve`. "cudss" analyses the pattern when it differs from the last one;
+    "cudss-padded" and "cudss-reuse" factor on the pattern that only grows
+    (cudss_reuse.py; the reuse of older factors by a Krylov solve belongs to
+    `solve` and has no part here, where the caller decides when to factor).
+    An iterative method keeps the matrix and solves in `back_solve`.
+
+    Raises SolveError if the factorization fails numerically (a singular
+    matrix), so that the time stepper can cut the step.
+    """
+    if method not in METHODS:
+        raise ValueError(f"linear solver must be one of {METHODS}")
+    t = time.perf_counter()
+    if method in ("direct", "sparse"):
+        if method == "direct" and 3 * A.nrow > DENSE_LIMIT and importlib.util.find_spec("scipy") is not None:
+            method = "sparse"  # as in `solve`; see DENSE_LIMIT
+        factors = _HostFactors(A, method)
+    elif method == "cudss":
+        from . import cudss
+
+        factors = _CudssFactors(cudss.solver_for(A), A)
+    elif method in ("cudss-padded", "cudss-reuse"):
+        from . import cudss_reuse
+
+        factors = _CudssFactors(cudss_reuse.solver_for(A), A)
+    else:
+        factors = _KrylovFactors(A, method, tol)
+    if A.values.device.is_cuda:
+        wp.synchronize_device(A.values.device)
+    STATS["factorizations"] += 1
+    STATS["seconds_factor"] += time.perf_counter() - t
+    return factors
 
 
 def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
@@ -117,12 +277,17 @@ def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
             return cudss.solve(A, b), 1
         except cudss.CudssNumericalError as err:
             raise SolveError(str(err)) from err
+    return _krylov(A, b, method, tol, warp.optim.linear.preconditioner(A, "diag"))
+
+
+def _krylov(A, b: wp.array, method: str, tol: float, M):
+    """A x = b by one of Warp's Krylov solvers with preconditioner M."""
+    n = b.shape[0]
     x = wp.zeros(n, dtype=wp.vec3d, device=b.device)
     bnorm = float(np.sqrt(wp.utils.array_inner(b, b)))
     if bnorm == 0.0:
         return x, 0
     solver = getattr(warp.optim.linear, method)
-    M = warp.optim.linear.preconditioner(A, "diag")
     iterations, error, atol = solver(
         A,
         b,

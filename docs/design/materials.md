@@ -4,7 +4,7 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 
 **Status, November 27, 2026.** The code was merged to `main` (pull request 2) and has been run on CPU and on a GPU. Its evaluation functions now take `device=None`, Warp's current device, instead of `"cpu"`. The text below is the draft as reviewed, updated where the merge changed a fact.
 
-**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and the reporting of `tangent_scale`: the coverage report now lists it as having no effect on the solution, since FEBio applies it to the tangent only, and the exact tangent is used. Decision T14 (how a scaled Newton tangent sits beside the true one) is unchanged and still open; the open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
+**Status, November 28, 2026.** Two small additions touch this layer from the chordae work: the spring law `smooth tension-only linear spring`, which is not a FEBio material and is marked so ([trusses_and_springs.md](trusses_and_springs.md), decision C9), and the reporting of `tangent_scale`: the coverage report now lists it as having no effect on the solution, since FEBio applies it to the tangent only, and the exact tangent is used. Decision T14 (how a scaled Newton tangent sits beside the true one) was built later that day as proposed, option (a), and is not applied by default; see the note under the decision table. The open mitral input reaches closure with the exact tangent and without `tangent_scale` ([deviations.md](deviations.md), row 3), so the scaled tangent is not needed for that input.
 
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
@@ -301,7 +301,21 @@ Each row summarizes a question below, where the full text and what was checked a
 
 For gradients: parameters are device arrays by region, options are fixed when the kernel is built, and the tape differentiates each model as written. What is still open for gradients at this layer is T14.
 
-In the [work plan](work_plan.md) the remaining material items (`tangent_scale`, per-element material axes) are package W12.
+**T14 as built (November 28).** The material model stays the exact tangent, which the adjoint needs. A model whose FEBio counterpart has `tangent_scale` gives one more function, `newton_tangent_correction(F, g, p, tangent_scale)`: what the setting adds to the spatial tangent for Newton. For isotropic Lee-Sacks, where `c0` enters the tangent in one term only (`FEIsotropicLeeSacks::Tangent`), that is `dyad4s(I) * 2 c0 (tangent_scale - 1) / J`. The value of the input is kept on the bound material, and the brick domain (hex8 solids and quad4 shells) adds the term to the tangent it gives Newton when `apply_tangent_scale` is set; `linearize(exact=True)` never has it. `build_system` sets the flag with the choice `material_tangent="febio"` ([deviations.md](deviations.md), table of defaults) and not otherwise, so no default changes; the coverage report says when a model has the setting and it is not applied. Solids through `warp.fem` (tet4, and hex8 with `solids="warp.fem"`) do not apply it under either value, and the report has a row for such a part. Tests: `tests/test_tangent_scale.py`.
+
+What it does to iteration counts, measured with FEBio 4.13.0 (`e4df3f8`) on the dynamic shell patch `sh_lee_sacks_pressure` (100 steps), and reproduced here step by step where FEBio converges (`tests/test_tangent_scale.py`, `tests/test_quasi_newton.py`):
+
+| `tangent_scale` | Strategy | FEBio iterations | FEBio reformations |
+| --- | --- | --- | --- |
+| 1 (the input as stored) | Full Newton | 1,397 | 1,397 |
+| 2 | Full Newton | 1,702 | 1,702 |
+| 3, 10 | Full Newton | Does not converge within `max_refs` in the first step | |
+| 1 | BFGS, `max_ups` 10 | 779 | 107 |
+| 10 | BFGS, `max_ups` 10 | 3,029 | 356 |
+
+So on this patch the setting costs iterations: it trades a slower, steadier approach for robustness that this small problem does not need. Whether it helps a hard closure is a question for the application runs.
+
+In the [work plan](work_plan.md) the remaining material item (per-element material axes) is package W12.
 
 ## Questions for reviewers
 

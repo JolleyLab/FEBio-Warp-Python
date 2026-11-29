@@ -15,14 +15,20 @@ different time steps (FEBio used BFGS, and the step size follows the
 iteration count), so this run is interpolated linearly in time to FEBio's
 output times.
 
-    uv run examples/valve/mitral_closure.py [device] [linear solver] [contact tier]
+    uv run examples/valve/mitral_closure.py [device] [linear solver] [contact tier] [nonlinear] [material tangent]
 
 On a GPU with the "cudss" solver (optional, see solvers/linear/cudss.py) the
 run takes about 8 minutes; with "cg" much longer. The contact tier is "febio"
 (the default: FEBio's form of the law) or "smooth" (the form for gradients:
 no normal test, exclusion by reference distance, reference weights; see
 contact/in_run.py), which takes about 2 minutes. What was measured is in
-docs/design/contact_in_run.md.
+docs/design/contact_in_run.md. The Newton strategy is "newton" (the default
+of a run: full Newton) or "input" (FEBio's: BFGS updates between
+reformations, as the input asks). The material tangent is "exact" (the
+default of a run) or "febio" (the material's tangent_scale applied, as FEBio
+runs the input). "input" with "exact" was the fastest measured, and "input"
+with "febio" is FEBio's iteration path (docs/design/linear_solve.md,
+section 6).
 """
 
 import pathlib
@@ -58,10 +64,12 @@ def first_principal(stress):
     return np.linalg.eigvalsh(m)[..., -1]
 
 
-def closure(device=None, linear_solver="cudss", contact="febio", log=print):
+def closure(
+    device=None, linear_solver="cudss", contact="febio", log=print, nonlinear="newton", material_tangent="exact"
+):
     wp.config.quiet = True
     model = read_feb(CASE / "mitral_p2prolapse.feb")
-    system = build_system(model, device=device, contact=contact)
+    system = build_system(model, device=device, contact=contact, nonlinear=nonlinear, material_tangent=material_tangent)
     start = time.perf_counter()
     results = run(system, linear_solver=linear_solver)
     wall = time.perf_counter() - start
@@ -138,4 +146,6 @@ if __name__ == "__main__":
         device=args[0] if args else None,
         linear_solver=args[1] if len(args) > 1 else "cudss",
         contact=args[2] if len(args) > 2 else "febio",
+        nonlinear=args[3] if len(args) > 3 else "newton",
+        material_tangent=args[4] if len(args) > 4 else "exact",
     )

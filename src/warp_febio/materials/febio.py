@@ -73,6 +73,11 @@ class BoundMaterial:
     febio_type: str
     material: material_model.Material
     geometry: dict = field(default_factory=dict)
+    #: FEBio's material setting `tangent_scale`, for the models that have it
+    #: (isotropic Lee-Sacks). It changes the tangent FEBio gives Newton and
+    #: not the stress; an element applies it only where a run follows FEBio's
+    #: iteration path (BrickDomain.apply_tangent_scale).
+    tangent_scale: float = 1.0
 
     @property
     def model(self) -> material_model.MaterialModel:
@@ -202,14 +207,21 @@ def _resolve(record, issues, path=""):
         elif tag == "tangent_scale":
             # FEBio (FEIsotropicLeeSacks::Tangent) multiplies c0 by it in the
             # tangent only, so it changes how Newton converges and not what
-            # it converges to. The exact tangent is used here.
+            # it converges to. Kept on the bound material (bind_material);
+            # the exact tangent is used unless a run asks for FEBio's
+            # (the choice material_tangent of build_system).
             if float(c.value) != 1.0:
+                built = model.newton_tangent_correction is not None
                 issues.append(
                     MaterialIssue(
                         "material parameter",
                         f"{where}.tangent_scale",
-                        NO_EFFECT,
-                        "scales the Newton tangent only in FEBio; the exact tangent is used here, "
+                        IMPLEMENTED if built else NO_EFFECT,
+                        "scales the Newton tangent only, in FEBio; applied by the brick domain (hex8 solids, quad4 "
+                        'shells) in a run built with material_tangent="febio", and the exact tangent is used '
+                        "otherwise, so iteration counts and step sizes can differ"
+                        if built
+                        else "scales the Newton tangent only in FEBio; the exact tangent is used here, "
                         "so iteration counts and step sizes can differ",
                     )
                 )
@@ -326,6 +338,7 @@ def bind_material(material, model=None):
         febio_type=febio_type,
         material=material_model.Material(model=resolved, params=values, density=density, schedules=schedules),
         geometry=geometry,
+        tangent_scale=float(record.get("tangent_scale", 1.0)) if resolved.newton_tangent_correction else 1.0,
     )
     return bound, issues
 

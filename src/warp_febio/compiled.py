@@ -40,8 +40,10 @@ from .coverage import (
     NO_EFFECT,
     NOT_SUPPORTED,
     NOT_WRITTEN,
+    QN_METHODS,
     SOLVER_IMPLEMENTED,
     SOLVER_NO_EFFECT,
+    SOLVER_WITH_INPUT,
     CoverageError,
     CoverageReport,
 )
@@ -407,6 +409,14 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             for s in c.children:
                 if s.tag in SOLVER_IMPLEMENTED:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where)
+                elif s.tag in SOLVER_WITH_INPUT:
+                    known = s.tag != "qn_method" or (s.type or s.value) in QN_METHODS
+                    note = SOLVER_WITH_INPUT[s.tag]
+                    if not known:
+                        # Not a reason to refuse the model: a run follows
+                        # qn_method only where it is asked to.
+                        note = f'"{s.type or s.value}" is not built: nonlinear="input" refuses it; a run is full Newton otherwise'
+                    rep.add("solver setting", s.tag, IMPLEMENTED if known else NO_EFFECT, where, note)
                 elif dynamic and dynamic_support is not None and s.tag in TIME_INTEGRATION_SETTINGS:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")
                 elif s.tag == "arc_length" and s.value != 0:

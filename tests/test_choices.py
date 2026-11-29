@@ -13,10 +13,18 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from warp_febio.analysis.choices import CHOICES, DEFAULTS, FEBIO, describe
-from warp_febio.analysis.steps import build_system
+from warp_febio.analysis.steps import build_system, inspect_model
 from warp_febio.io import read_feb
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+
+
+def default_row(entry) -> bool:
+    """A report row that says a default is not FEBio's, in an area other
+    than the nonlinear strategy, which has a test of its own below (its row
+    is on every model whose input asks for quasi-Newton updates, and FEBio's
+    default does)."""
+    return "the default" in entry.note and entry.where != "Newton strategy"
 
 
 def model_of(case):
@@ -34,10 +42,15 @@ class ChoiceTests(unittest.TestCase):
                 self.assertIn(c.febio, c.values)
 
     def test_where_the_defaults_are_not_febio(self):
-        """Contact and the mass damping tangent, each measured and written
-        down (docs/design/deviations.md). Anything added here needs the same."""
+        """Contact, the mass damping tangent, the slide-line tangent and the
+        material tangent, each measured and written down
+        (docs/design/deviations.md), and the nonlinear strategy, where full
+        Newton is what the code did before it had FEBio's and the default is
+        an open decision. Anything added here needs the same."""
         differing = {c.argument for c in CHOICES if c.default != c.febio}
-        self.assertEqual(differing, {"contact", "damping_tangent", "slide_line_tangent"})
+        self.assertEqual(
+            differing, {"contact", "damping_tangent", "slide_line_tangent", "nonlinear", "material_tangent"}
+        )
 
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
@@ -50,12 +63,12 @@ class ChoiceTests(unittest.TestCase):
     def test_defaults_and_what_the_report_says(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE)
         self.assertEqual(system.choices, DEFAULTS)
-        notes = [e.note for e in system.report.entries if "the default" in e.note]
+        notes = [e.note for e in system.report.entries if default_row(e)]
         self.assertEqual(len(notes), 1)  # contact; this model has no mass damping
         self.assertIn('build_system(model, contact="febio")', notes[0])
         # A model with mass damping in a dynamic step: the tangent is said too.
         damped = build_system(model_of("bk_mass_damping"), device=DEVICE)
-        notes = [e.note for e in damped.report.entries if "the default" in e.note]
+        notes = [e.note for e in damped.report.entries if default_row(e)]
         self.assertEqual(len(notes), 1)
         self.assertIn('damping_tangent="febio"', notes[0])
         # The contact argument is about the contact potential only: with a
@@ -66,18 +79,18 @@ class ChoiceTests(unittest.TestCase):
         potential.attrs["name"] = "self"
         potential.attrs["surface_pair"] = both.contact[0].attrs["surface_pair"]
         both.contact.append(potential)
-        rows = [e for e in build_system(both, device=DEVICE).report.entries if "the default" in e.note]
+        rows = [e for e in build_system(both, device=DEVICE).report.entries if default_row(e)]
         self.assertEqual([(e.febio_name, e.where) for e in rows], [("contact potential", "self")])
         # A potential declared inside the only step acts in the run, and the
         # report says the same of it.
         in_step = model_of("sh_self_contact_fold")
         in_step.steps[0].contact, in_step.contact = in_step.contact, []
-        notes = [e.note for e in build_system(in_step, device=DEVICE).report.entries if "the default" in e.note]
+        notes = [e.note for e in build_system(in_step, device=DEVICE).report.entries if default_row(e)]
         self.assertEqual(len(notes), 1)
         self.assertIn('build_system(model, contact="febio")', notes[0])
         # A model with neither has nothing to say.
         plain = build_system(model_of("ch_spring_chords"), device=DEVICE)
-        self.assertFalse(any("the default" in e.note for e in plain.report.entries))
+        self.assertFalse(any(default_row(e) for e in plain.report.entries))
 
     def test_slide_line_tangent(self):
         """The argument sets SlideLine.tangent, and the report says when the
@@ -92,6 +105,75 @@ class ChoiceTests(unittest.TestCase):
         (line,) = [t for t in febio.terms if type(t).__name__ == "SlideLine"]
         self.assertEqual(line.tangent, "febio")
         self.assertFalse(any("slide_line_tangent" in e.note for e in febio.report.entries))
+
+    def test_nonlinear_strategy(self):
+        """The argument reaches the run, and the report says when the run is
+        full Newton where the input asks for updates between reformations."""
+        from warp_febio.analysis.steps import newton_strategy
+        from warp_febio.solvers.nonlinear.newton import BFGS, FullNewton, NewtonSettings
+
+        model = model_of("sh_self_contact_fold")
+        solver_record = model.steps[0].control.child("solver")
+        # The stored input asks for full Newton (max_ups 0): the default run
+        # is what the input asks, and the report has nothing to say.
+        self.assertEqual(NewtonSettings.from_record(solver_record).max_ups, 0)
+        asked = build_system(model, device=DEVICE)
+        self.assertEqual([e for e in asked.report.entries if e.where == "Newton strategy"], [])
+        # FEBio's default, ten updates between reformations: the default run
+        # is still full Newton, and the report says so.
+        solver_record.child("qn_method").set("max_ups", 10)
+        settings = NewtonSettings.from_record(solver_record)
+        default = build_system(model, device=DEVICE)
+        self.assertEqual(default.nonlinear, "newton")
+        strategy, solver = newton_strategy(default, settings, "sparse")
+        self.assertIsInstance(strategy, FullNewton)
+        self.assertEqual((strategy.linear_solver, solver), ("sparse", "sparse"))
+        (row,) = [e for e in default.report.entries if e.where == "Newton strategy"]
+        self.assertIn('nonlinear="newton" (the default)', row.note)
+        self.assertIn("BFGS with max_ups 10", row.note)
+        self.assertIn('build_system(model, nonlinear="input")', row.note)
+        febio = build_system(model, device=DEVICE, nonlinear="input")
+        strategy, _ = newton_strategy(febio, settings, "sparse")
+        self.assertIsInstance(strategy, BFGS)
+        self.assertEqual(strategy.max_ups, settings.max_ups)
+        self.assertFalse(any(e.where == "Newton strategy" for e in febio.report.entries))
+        # "reuse" is full Newton with the linear solver that reuses factors.
+        reuse = build_system(model, device=DEVICE, nonlinear="reuse")
+        strategy, solver = newton_strategy(reuse, settings, "sparse")
+        self.assertIsInstance(strategy, FullNewton)
+        self.assertEqual((strategy.linear_solver, solver), ("cudss-reuse", "cudss-reuse"))
+        # A method that is not built is refused where FEBio's path is asked for.
+        solver_record.child("qn_method").attrs["type"] = "JFNK"
+        with self.assertRaises(NotImplementedError):
+            build_system(model, device=DEVICE, nonlinear="input")
+        build_system(model, device=DEVICE)  # the default run does not follow it
+
+    def test_the_report_lists_the_quasi_newton_settings(self):
+        """Every built qn_method and the settings of FEBio's loop are listed
+        as implemented, with the choice that follows them; a method that is
+        not built is listed as having no effect, and the model still runs
+        with the default strategy."""
+        from warp_febio.coverage import QN_METHODS
+
+        for method in (*QN_METHODS, "JFNK"):
+            with self.subTest(qn_method=method):
+                model = model_of("sh_self_contact_fold")
+                record = model.steps[0].control.child("solver")
+                record.child("qn_method").attrs["type"] = method
+                for tag, value in (("reform_each_time_step", 0), ("diverge_reform", 0), ("max_residual", 1e10)):
+                    record.set(tag, value)
+                report = inspect_model(model)
+                self.assertTrue(report.runnable)
+                rows = {e.febio_name: e for e in report.entries if e.category == "solver setting"}
+                for tag in ("reform_each_time_step", "diverge_reform", "max_residual"):
+                    self.assertEqual(rows[tag].status, "implemented")
+                    self.assertIn('nonlinear="input"', rows[tag].note)
+                if method in QN_METHODS:
+                    self.assertEqual(rows["qn_method"].status, "implemented")
+                    self.assertIn(method, rows["qn_method"].note)
+                else:
+                    self.assertEqual(rows["qn_method"].status, "no effect here")
+                    self.assertIn(f'"{method}" is not built', rows["qn_method"].note)
 
     def test_a_value_that_does_not_exist_is_refused_with_the_list(self):
         with self.assertRaises(ValueError) as caught:

@@ -55,6 +55,7 @@ import time
 import numpy as np
 import warp as wp
 
+from . import cudss
 from .cudss import CudssNumericalError, CudssUnavailable, _modules
 
 #: Relative residual at which the preconditioned Krylov solve stops.
@@ -142,6 +143,8 @@ class PaddedCudssSolver:
         self.factored = False
         self.stale = False
         self.structure = None  # block pattern of the first matrix, as a boolean matrix
+        #: Counts the factorizations: what tells one set of factors from the next.
+        self.generation = 0
 
     # -- pattern -------------------------------------------------------------
 
@@ -183,6 +186,8 @@ class PaddedCudssSolver:
             multithreading_lib=_threading_layer(),
         )
         self.solver = nsa.DirectSolver(self.factored_matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
+        if cudss.DETERMINISTIC:
+            cudss.set_deterministic(self.solver)
         if REORDERING is not None or HOST_THREADS is not None:
             import nvmath.bindings.cudss as bindings
 
@@ -244,6 +249,7 @@ class PaddedCudssSolver:
         STATS["seconds_factorization"] += time.perf_counter() - t
         self.factored = True
         self.stale = False
+        self.generation += 1
         STATS["factorizations"] += 1
 
     def _substitute(self, r):
@@ -260,6 +266,26 @@ class PaddedCudssSolver:
         cp.cuda.Stream.null.synchronize()
         STATS["solves"] += 1
         return out
+
+    def factor(self, A) -> int:
+        """Scatter A into the union pattern and factor it there (FEBio:
+        LinearSolver::Factor). The factors stay until the next factorization,
+        by this call or by `solve`. Returns their generation number."""
+        cp = self.cp
+        wp.synchronize_device(self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            t = time.perf_counter()
+            self._load(A)
+            STATS["seconds_load"] += time.perf_counter() - t
+            self._factor()
+        return self.generation
+
+    def back_solve(self, b: wp.array) -> wp.array:
+        """x with A x = b for the A last factored (FEBio: BackSolve)."""
+        cp = self.cp
+        wp.synchronize_device(self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            return self._finish(self._substitute(cp.asarray(b).reshape(-1)))
 
     def solve(self, A, b: wp.array, reuse: bool) -> wp.array:
         cp = self.cp
@@ -331,20 +357,26 @@ class PaddedCudssSolver:
 _SOLVERS: dict = {}
 
 
-def solve(A, b: wp.array, reuse: bool = False) -> wp.array:
-    """Solve A x = b with cuDSS on a grow-only pattern; with reuse=True, by
-    GMRES preconditioned with the factors of an earlier matrix where that
-    converges in a few iterations."""
+def solver_for(A) -> PaddedCudssSolver:
+    """The solver for the device and size of A, made at the first call."""
     key = (A.values.device.alias, A.nrow)
     solver = _SOLVERS.get(key)
     if solver is None:
         solver = _SOLVERS[key] = PaddedCudssSolver(A.nrow, A.values.device)
-    return solver.solve(A, b, reuse)
+    return solver
+
+
+def solve(A, b: wp.array, reuse: bool = False) -> wp.array:
+    """Solve A x = b with cuDSS on a grow-only pattern; with reuse=True, by
+    GMRES preconditioned with the factors of an earlier matrix where that
+    converges in a few iterations."""
+    return solver_for(A).solve(A, b, reuse)
 
 
 def reset() -> None:
     """Forget every solver and zero the counters (for tests and measurements)."""
     for solver in _SOLVERS.values():
+        solver.generation = -1  # factors handed out are no longer valid
         solver.close()
     _SOLVERS.clear()
     for k in STATS:

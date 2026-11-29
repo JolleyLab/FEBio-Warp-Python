@@ -27,11 +27,12 @@ from warp_febio.contact.objectives import coaptation_measures
 from warp_febio.io import read_feb
 from warp_febio.sensitivity.check import check_parameter_gradients
 from warp_febio.sensitivity.over_steps import run_gradient
+from warp_febio.solvers.nonlinear import newton
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 
-def system_of(case, steps, contact="febio", dynamic=False):
+def system_of(case, steps, contact="febio", dynamic=False, nonlinear="newton"):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     model = read_feb(CASES / ref["input"])
     control = model.steps[0].control
@@ -39,7 +40,11 @@ def system_of(case, steps, contact="febio", dynamic=False):
     control.child("solver").set("dtol", 1e-11)
     if dynamic:
         control.set("analysis", "DYNAMIC")
-    return build_system(model, device=DEVICE, contact=contact)
+    if nonlinear == "input":
+        # The stored inputs ask for full Newton (max_ups 0). FEBio's default,
+        # ten updates between reformations, for the strategy to act.
+        control.child("solver").child("qn_method").set("max_ups", 10)
+    return build_system(model, device=DEVICE, contact=contact, nonlinear=nonlinear)
 
 
 def largest_displacement(system, u):
@@ -72,6 +77,37 @@ class RunGradientTests(unittest.TestCase):
         states, rows = self.check(system_of("sh_lee_sacks_pressure", 6))
         self.assertEqual(len(states), 7)
         self.assertEqual({r.parameter for r in rows}, {"Part1.material", "p.pressure", "mass damping.C"})
+
+    def quasi_newton_forward_solve(self, steps, analyses):
+        """The adjoint is the transpose of the exact tangent of each
+        converged state, whatever path the forward solve took: with FEBio's
+        BFGS strategy (nonlinear="input") the gradients pass the same check
+        and are those of the full Newton run. The two runs converge to the
+        same states within the solver's tolerance (dtol 1e-11 here), so the
+        gradients are compared to 1e-6 and not to round-off."""
+        for dynamic in analyses:
+            with self.subTest(dynamic=dynamic):
+                system = system_of("sh_lee_sacks_pressure", steps, dynamic=dynamic, nonlinear="input")
+                self.assertEqual(system.nonlinear, "input")
+                newton.reset_stats()
+                states, rows = self.check(system)
+                self.assertGreater(newton.STATS["updates"], 0)  # the strategy did act
+                self.assertLess(newton.STATS["reformations"], newton.STATS["iterations"])
+                output = largest_displacement(system, states[-1].u.numpy())
+                reference = system_of("sh_lee_sacks_pressure", steps, dynamic=dynamic)
+                run(reference, keep_states=True)
+                want = check_parameter_gradients(reference, output, rel_step=1e-4)
+                for r, w in zip(rows, want):
+                    self.assertEqual((r.parameter, r.index), (w.parameter, w.index))
+                    self.assertLess(abs(r.adjoint - w.adjoint), 1e-6 * max(abs(w.adjoint), 1e-300))
+
+    def test_forward_solve_with_febio_quasi_newton_strategy(self):
+        """Static, three steps: the strategy acts and the gradients hold."""
+        self.quasi_newton_forward_solve(3, (False,))
+
+    @full_tier("six steps, static and dynamic, with FEBio's BFGS strategy; about 6 s on CPU, 16 s on a GPU")
+    def test_forward_solve_with_febio_quasi_newton_strategy_over_six_steps(self):
+        self.quasi_newton_forward_solve(6, (False, True))
 
     def test_load_at_time_zero_and_mass_damping(self):
         """The run starts with FEBio's initial accelerations, M a = F, which
