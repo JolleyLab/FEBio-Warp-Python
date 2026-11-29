@@ -37,7 +37,7 @@ What a term must keep to for differentiation
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -78,6 +78,27 @@ class State:
     a: wp.array | None = None  # acceleration
     a_mass: wp.array | None = None  # alpha_m a + (1 - alpha_m) a_n, what the inertial force acts on
     dt: float = 0.0  # the step that led to this state
+
+
+@dataclass
+class DampingLoad:
+    """One `mass damping` load as the system holds it.
+
+    FEBio counterpart: FEMassDamping, a body force C v per unit mass on the
+    domains of its element set. Its C may follow a load curve, as any FEBio
+    parameter may: the value in use is C times the curve value at the time
+    being solved.
+
+    C is a device array of one number, so it can carry a gradient; the curve
+    value is a factor beside it, set at every `System.update`.
+    """
+
+    name: str
+    C: wp.array  # (1,) the parameter, the value of the input
+    coefficient: wp.array  # (block_count,) the mass on the blocks the load acts on, zero elsewhere
+    newton: wp.array  # the same with FEBio's sign per domain, for the Newton tangent "febio"
+    load_controller: Any = None  # the load curve of C, or None
+    factor: float = field(default=1.0)  # the curve value at the last update
 
 
 class BlockTangent:
@@ -220,14 +241,44 @@ def _apply_scalar_blocks(
 @wp.kernel
 def _add_scalar_blocks(
     mass: wp.array(dtype=wp.float64),
-    damping: wp.array(dtype=wp.float64),
     mass_scale: wp.float64,
-    damping_scale: wp.float64,
     vals: wp.array(dtype=mat33d),
 ):
-    """vals += (mass_scale mass + damping_scale damping) I, block by block."""
+    """vals += mass_scale mass I, block by block."""
     k = wp.tid()
-    c = mass_scale * mass[k] + damping_scale * damping[k]
+    c = mass_scale * mass[k]
+    if c != wp.float64(0.0):
+        vals[k] = vals[k] + wp.diag(vec3d(c, c, c))
+
+
+@wp.kernel
+def _apply_damping(
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    coefficient: wp.array(dtype=wp.float64),
+    C: wp.array(dtype=wp.float64),  # (1,) the parameter
+    factor: wp.float64,  # load curve value of C
+    v: wp.array(dtype=vec3d),
+    y: wp.array(dtype=vec3d),
+):
+    """y -= (C factor) M v over the blocks of one mass damping load. Reads C
+    and v and adds to y only, so a tape passes through it to both."""
+    k = wp.tid()
+    c = coefficient[k]
+    if c != wp.float64(0.0):
+        wp.atomic_sub(y, rows[k], (C[0] * factor * c) * v[cols[k]])
+
+
+@wp.kernel
+def _add_damping_blocks(
+    coefficient: wp.array(dtype=wp.float64),
+    C: wp.array(dtype=wp.float64),
+    scale: wp.float64,
+    vals: wp.array(dtype=mat33d),
+):
+    """vals += (C scale coefficient) I, block by block."""
+    k = wp.tid()
+    c = C[0] * scale * coefficient[k]
     if c != wp.float64(0.0):
         vals[k] = vals[k] + wp.diag(vec3d(c, c, c))
 
@@ -298,37 +349,59 @@ class System:
         #: The adjoint always uses the derivative (exact=True).
         self.damping_tangent = DAMPING_TANGENT
         self.mass = None  # (total,) consistent mass per block
-        self.damping = None  # (total,) C times the mass, on damped parts
-        self.has_damping = False
+        self.damping_loads = []  # one DampingLoad per `mass damping` load
 
-    def set_dynamics(self, time_integration, damping_by_term: dict | None = None) -> None:
+    @property
+    def has_damping(self) -> bool:
+        return bool(self.damping_loads)
+
+    def set_dynamics(self, time_integration, damping=None) -> None:
         """Make the system dynamic: collect every term's mass, one number per
-        block of the buffer, and the mass damping coefficients.
+        block of the buffer, and the mass damping loads.
 
         The mass couples the node pairs the stiffness blocks couple, so it
         needs no pattern of its own and is computed once (decision D1:
-        consistent mass, as FEBio). damping_by_term: {term name: C} for the
-        parts under a `mass damping` load; its force is C M v on those parts.
+        consistent mass, as FEBio).
+
+        Args:
+            time_integration: The TimeIntegration of the step.
+            damping: The `mass damping` loads, as loads/mass_damping.py lists
+                them (`damping_loads`): each with a name, C, the load curve
+                of C or None, and the names of the terms it acts on. The
+                force of each is C M v on those terms.
         """
-        damping_by_term = damping_by_term or {}
         mass = np.zeros(self.block_count)
-        damping = np.zeros(self.block_count)
-        newton = np.zeros(self.block_count)
+        sign = np.zeros(self.block_count)
+        slices = {}
         offset = 0
         for term in self.terms:
             end = offset + term.block_count
             m = term.mass_coefficients()
             if m is not None:
                 mass[offset:end] = m
-                damping[offset:end] = damping_by_term.get(term.name, 0.0) * np.asarray(m)
-                newton[offset:end] = term.body_force_stiffness_sign * damping[offset:end]
+                sign[offset:end] = term.body_force_stiffness_sign
+                slices[term.name] = slice(offset, end)
             offset = end
         self.time_integration = time_integration
         self.mass = wp.array(mass, dtype=wp.float64, device=self.device)
-        self.damping = wp.array(damping, dtype=wp.float64, device=self.device)
-        # The same with FEBio's sign per domain, for the Newton tangent.
-        self.damping_newton = wp.array(newton, dtype=wp.float64, device=self.device)
-        self.has_damping = bool(np.any(damping != 0.0))
+        self.damping_loads = []
+        for name, C, load_controller, term_names in damping or []:
+            coefficient = np.zeros(self.block_count)
+            for term_name in term_names:
+                if term_name in slices:
+                    coefficient[slices[term_name]] = mass[slices[term_name]]
+            if not coefficient.any():
+                continue  # no part with mass under this load
+            self.damping_loads.append(
+                DampingLoad(
+                    name=name,
+                    C=wp.array([float(C)], dtype=wp.float64, device=self.device, requires_grad=True),
+                    coefficient=wp.array(coefficient, dtype=wp.float64, device=self.device),
+                    # The same with FEBio's sign per domain, for the Newton tangent.
+                    newton=wp.array(sign * coefficient, dtype=wp.float64, device=self.device),
+                    load_controller=load_controller,
+                )
+            )
 
     def state(self, requires_grad: bool = False) -> State:
         """A zero state. The call mirrors Newton's `Model.state(requires_grad=...)`."""
@@ -348,6 +421,10 @@ class System:
             if status != OK:
                 kind = "negative Jacobian" if status == NEGATIVE_JACOBIAN else "non-finite stress"
                 raise SolveError(f"{kind} in {term.name!r}")
+        for load in self.damping_loads:
+            # A load curve on C, at the time being solved, as for every load.
+            if load.load_controller is not None:
+                load.factor = float(load.load_controller.value(state.time))
 
     def residual(self, state: State, requires_grad: bool = False) -> wp.array:
         """R = F_external - F_internal at the last `update`."""
@@ -371,8 +448,8 @@ class System:
         args = dict(dim=total, outputs=[R], device=self.device)
         rows, cols = self.rows[:total], self.cols[:total]
         wp.launch(_apply_scalar_blocks, inputs=[rows, cols, self.mass, state.a_mass, -1.0], **args)
-        if self.has_damping:
-            wp.launch(_apply_scalar_blocks, inputs=[rows, cols, self.damping, state.v, -1.0], **args)
+        for load in self.damping_loads:
+            wp.launch(_apply_damping, inputs=[rows, cols, load.coefficient, load.C, load.factor, state.v], **args)
 
     def tangent(self, state: State, exact: bool = False) -> None:
         """Every term writes its blocks of K at the last `update` into the
@@ -392,15 +469,28 @@ class System:
             ti = self.time_integration
             mass_scale = ti.alpha_m / (ti.beta * state.dt**2)
             choice = "exact" if exact else self.damping_tangent
-            damping = self.damping_newton if choice == "febio" else self.damping
             damping_scale = ti.gamma / (ti.beta * state.dt) if choice == "exact" else 1.0 / state.dt
             wp.launch(
                 _add_scalar_blocks,
                 dim=self.block_count,
-                inputs=[self.mass, damping, mass_scale, damping_scale],
+                inputs=[self.mass, mass_scale],
                 outputs=[self.vals],
                 device=self.device,
             )
+            for load in self.damping_loads:
+                # C at this time is the value of the input times its load
+                # curve (FEMassDamping::stiffness reads the current m_C).
+                wp.launch(
+                    _add_damping_blocks,
+                    dim=self.block_count,
+                    inputs=[
+                        load.newton if choice == "febio" else load.coefficient,
+                        load.C,
+                        load.factor * damping_scale,
+                    ],
+                    outputs=[self.vals],
+                    device=self.device,
+                )
 
     # -- matrices ------------------------------------------------------------
 
@@ -500,4 +590,10 @@ class System:
                         f"two parameter arrays are named {name!r}; part and discrete set names must differ"
                     )
                 out[name] = array
+        # The C of each mass damping load, which the system applies itself.
+        for load in self.damping_loads:
+            name = f"{load.name}.C"
+            if name in out:
+                raise ValueError(f"two parameter arrays are named {name!r}; give the mass damping loads names")
+            out[name] = load.C
         return out

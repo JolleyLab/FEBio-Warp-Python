@@ -113,7 +113,7 @@ First templates of seven packages were written in two days by one lane, ahead of
 | W2 | Truss domain, regular and tension-only, with mass | `bt01`, `dy16`, `dy17` | |
 | W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping on a whole part | `dy07`, `sh58`, `bk_mass_damping`, `dy01`, `sh32`, `sh34` | tet4 mass; alpha_f below 1 |
 | W4 | Spring domain | `di01` to `di03`, `ch_chord_slack_tension` | `di04` |
-| W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol`; activation by step; `kc` on a load curve |
+| W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol`; activation by step |
 | W6 | Sparse LU on the host, cuDSS on the device (optional), also with a pattern that only grows and factors reused across solves | Measured on plates, on the mitral closure and on the public FINESSE inputs | The measurements on `sh11` as listed; preconditioners; the transpose solve and a symmetric factorization |
 | W7 | Nothing of the registry; a few values kept in the results, among them Lagrange strain (also in the plot file) and contact gap and pressure | `Lagrange strain` against FEBio's log on a small case | All of the registry |
 | W8 | A reverse sweep over the steps of a dynamic run, with self-contact | Against finite differences on small cases and through the mitral closure | Material history; contact parameters, mass and damping |
@@ -125,7 +125,7 @@ First templates of seven packages were written in two days by one lane, ahead of
 | (none) | Shape enforcement: `sliding-elastic` with tension against a fixed rigid target, `slide-line`, prescribed values per node from a map, a fixed rigid body as geometry | Seven small FEBio references; the three public FINESSE inputs against FEBio | Friction, two passes, augmented Lagrangian; the failed steps on the largest input (decision F7) |
 | C | 23 suite problems against the suite's stored step count, iteration count and solution norm | | Fields against the plot file of a pinned FEBio build |
 
-Packages to add, proposed in [valve_workflow.md](valve_workflow.md) for the open clip input and for a repair, with no ID until they are agreed: parameters on a load curve for contact and mass damping; rigid parts with prescribed motion (a rigid part fixed in all six components is built, as geometry); sticky and tied contact; rigid bodies as unknowns, and joints.
+Packages to add, proposed in [valve_workflow.md](valve_workflow.md) for the open clip input and for a repair, with no ID until they are agreed: rigid parts with prescribed motion (a rigid part fixed in all six components is built, as geometry); sticky and tied contact; rigid bodies as unknowns, and joints.
 
 What can start now, with no dependence on each other: W7, W9, W10, W11, W12, C, and the quasi-Newton half of W13. The templates of W1 to W6, W8 and W13 are open for review and for a second pair of hands; none is settled.
 

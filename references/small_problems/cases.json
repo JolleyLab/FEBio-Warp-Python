@@ -133,6 +133,15 @@
   ]
  },
  {
+  "case": "bk_mass_damping_ramped",
+  "tier": 2,
+  "tags": [
+   "mass damping",
+   "dynamic",
+   "parameter load curve"
+  ]
+ },
+ {
   "case": "bk_modulus_load_curve",
   "tier": 2,
   "tags": [
@@ -144,6 +153,14 @@
   "tier": 2,
   "tags": [
    "contact potential"
+  ]
+ },
+ {
+  "case": "bk_contact_potential_ramped_kc",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "parameter load curve"
   ]
  },
  {

@@ -39,8 +39,25 @@ Gradients
     with the pairs of the converged state (sensitivity/adjoint.py). That is
     exact with the "smooth" tier below and not with FEBio's form. The pair
     search is not differentiated. Smooth measures of contact for objectives
-    are in contact/objectives.py. Gradients with respect to the contact
-    parameters (`kc`, the radii) are not connected in a run.
+    are in contact/objectives.py. `kc` is a parameter of the system (a device
+    array of one number, "interface name.kc"). Its gradient is that of an
+    output of the displacements, through the solution (checked against
+    central differences, tests/test_parameter_load_curves.py). An output
+    that reads the contact tractions (the measures of contact/objectives.py)
+    depends on kc directly as well, and that direct part dJ/d(kc) is NOT in
+    the adjoint: its "interface name.kc" entry is then wrong and is not to
+    be used (the measures warn; their other entries are right). The radii
+    and the exponent are not connected in a run.
+
+A load curve on kc
+    FEBio scales the kc of the input by its load curve at the time being
+    solved and derives the constants of the law from that value at every
+    update (FEContactPotential::Update), so the whole law is proportional to
+    it; at kc <= 0 the interface does nothing (LoadVector and
+    StiffnessMatrix return). Here the kc of the input stays in its device
+    array and the curve value is a factor passed beside it: one small launch
+    per update writes the stiffness table of the law from the two, on the
+    tape when there is one, so the gradient reaches the kc of the input.
 """
 
 from __future__ import annotations
@@ -148,6 +165,20 @@ def _positions(X: wp.array(dtype=wp.vec3d), u: wp.array(dtype=wp.vec3d), x: wp.a
 
 
 @wp.kernel
+def _stiffness_table(
+    kc: wp.array(dtype=wp.float64),  # (1,) the parameter, the value of the input
+    factor: wp.float64,  # load curve value of kc
+    per_kc: wp.array(dtype=wp.float64),  # (classes,) scale / R_out^p
+    kcs: wp.array(dtype=wp.float64),
+):
+    """kcs = max(kc factor, 0) scale / R_out^p for each pair class: the
+    stiffness the pair kernels read (contact/potential.py). FEBio does
+    nothing at kc <= 0."""
+    c = wp.tid()
+    kcs[c] = wp.max(kc[0] * factor, wp.float64(0.0)) * per_kc[c]
+
+
+@wp.kernel
 def _mask_rows_and_columns(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
@@ -233,6 +264,15 @@ class ContactPotentialInRun(Term):
         else:
             self.surfaces_share_nodes = True
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
+        # kc, the parameter, and its load curve. The potential holds
+        # kcs = scale kc / R_out^p per pair class; `update` writes it.
+        kc = record.child("kc")
+        lc = kc.attrs.get("lc")
+        self.model = model
+        self.load_controller = int(lc) if lc else None
+        self.kc = wp.array([float(kc.value)], dtype=wp.float64, device=device, requires_grad=True)
+        self.kc_factor = 1.0
+        self._per_kc = wp.array(params.scale / params.r_out**params.p, dtype=wp.float64, device=device)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
         #: Pairs in the list. With a margin on the list (the smooth tier)
@@ -268,7 +308,17 @@ class ContactPotentialInRun(Term):
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
-        """Current positions, then the pair search (FEContactPotential::Update)."""
+        """The stiffness at this time, current positions, then the pair
+        search (FEContactPotential::Update)."""
+        if self.load_controller is not None:
+            self.kc_factor = float(self.model.load_controller(self.load_controller).value(state.time))
+        wp.launch(
+            _stiffness_table,
+            dim=len(self._per_kc),
+            inputs=[self.kc, self.kc_factor, self._per_kc],
+            outputs=[self.potential.tables[0]],
+            device=self.device,
+        )
         wp.launch(_positions, dim=self.n, inputs=[self.X, state.u], outputs=[self.x], device=self.device)
         self.select(self.x)
         return OK
@@ -279,6 +329,9 @@ class ContactPotentialInRun(Term):
 
     def linearize(self, state: State, history, exact: bool = False):
         return None  # see contact_matrix
+
+    def parameters(self) -> dict:
+        return {"kc": self.kc}
 
     # -- beyond Term ---------------------------------------------------------
 

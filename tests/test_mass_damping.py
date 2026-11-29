@@ -96,9 +96,12 @@ class Coverage(unittest.TestCase):
         status, note = mass_damping.inspect_load(load, model)
         self.assertEqual(status, "not yet supported")
         self.assertIn("not a whole part", note)
+        # A load curve on C is accepted (test_parameter_load_curves.py).
         load.attrs["elem_set"] = "Part1"
         load.child("C").attrs["lc"] = "1"
-        self.assertEqual(mass_damping.inspect_load(load, model)[0], "not yet supported")
+        status, note = mass_damping.inspect_load(load, model)
+        self.assertEqual(status, "implemented")
+        self.assertIn("load curve", note)
 
     def test_no_effect_in_a_static_analysis(self):
         model = read_feb(CASE)

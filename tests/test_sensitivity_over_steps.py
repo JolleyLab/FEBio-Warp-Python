@@ -54,10 +54,15 @@ def largest_displacement(system, u):
 
 
 class RunGradientTests(unittest.TestCase):
-    def check(self, system, output=None):
+    def check(self, system, output=None, skip=()):
+        """skip: endings of parameter names the output depends on directly,
+        not only through the solution. The direct part dJ/dp of an output is
+        not wired in the adjoint (sensitivity/adjoint.py, "Limits of this
+        template"), so the check does not hold for them."""
         _, states = run(system, keep_states=True)
         output = output or largest_displacement(system, states[-1].u.numpy())
         rows = check_parameter_gradients(system, output, rel_step=1e-4)
+        rows = [r for r in rows if not r.parameter.endswith(tuple(skip))] if skip else rows
         self.assertGreater(max(abs(r.finite_difference) for r in rows), 0.0)
         for r in rows:
             self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
@@ -66,7 +71,7 @@ class RunGradientTests(unittest.TestCase):
     def test_shell_under_pressure_over_six_steps(self):
         states, rows = self.check(system_of("sh_lee_sacks_pressure", 6))
         self.assertEqual(len(states), 7)
-        self.assertEqual({r.parameter for r in rows}, {"Part1.material", "p.pressure"})
+        self.assertEqual({r.parameter for r in rows}, {"Part1.material", "p.pressure", "mass damping.C"})
 
     def test_load_at_time_zero_and_mass_damping(self):
         """The run starts with FEBio's initial accelerations, M a = F, which
@@ -113,7 +118,11 @@ class RunGradientTests(unittest.TestCase):
         potential = measures.term.potential
         t = np.linalg.norm(potential.point_forces(), axis=1) / potential.points.weight
         measures.traction_scale = float(np.median(t[t > 0]))
-        self.check(system, measures.output("soft contact area"))
+        # Without kc of the interface: the measure reads the contact
+        # tractions, which are proportional to kc.
+        with self.assertWarnsRegex(UserWarning, "lacks the direct part"):
+            output = measures.output("soft contact area")
+        self.check(system, output, skip=output.direct_parameters)
 
     def test_what_is_refused(self):
         system = system_of("sh_lee_sacks_pressure", 3)

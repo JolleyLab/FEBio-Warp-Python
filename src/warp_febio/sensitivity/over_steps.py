@@ -37,9 +37,9 @@ Held fixed (decision S3 of the note)
     actually taken.
 
 Limits of this template
-    One dynamic step series. The mass and the damping coefficients carry no
-    gradient (they are constants of the system), so a density or a truss
-    area is differentiated through the stiffness only. Materials with
+    One dynamic step series. The mass carries no gradient (it is a constant
+    of the system), so a density or a truss area is differentiated through
+    the stiffness only; the C of a mass damping load does carry one. Materials with
     history are not covered. Contact with FEBio's form of the law gives a
     gradient that is off, as for one solve; use the smooth tier.
 """

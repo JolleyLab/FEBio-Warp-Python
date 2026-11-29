@@ -238,7 +238,7 @@ class GradientThroughContactTests(unittest.TestCase):
             return float(u[k]), dJ
 
         rows = check_parameter_gradients(system, output, rel_step=1e-4)
-        self.assertEqual(len(rows), 4)  # the four material parameters of the shell
+        self.assertEqual(len(rows), 5)  # the four material parameters of the shell, and kc of the interface
         self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
         return max(r.relative_error for r in rows)
 

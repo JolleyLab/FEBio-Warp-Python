@@ -703,7 +703,7 @@ def hgo_three_field_block():
     )
 
 
-def damped_block():
+def damped_block(doc=None, damping="<C>2</C>", curves=(), steps=200):
     """Mass damping on a solid element.
 
     One neo-Hookean hex8 (E = 1, density = 1) with symmetry planes, a pressure
@@ -715,9 +715,9 @@ def damped_block():
     grid = Grid((1, 1, 1), (1, 1, 1))
     sets, bcs = _block_bcs(grid)
     return deck(
-        damped_block.__doc__,
+        doc or damped_block.__doc__,
         [
-            control("DYNAMIC", steps=200, dt=0.1),
+            control("DYNAMIC", steps=steps, dt=0.1),
             section("Material", material_xml(1, "m", "neo_hookean")),
             section(
                 "Mesh",
@@ -735,14 +735,31 @@ def damped_block():
                 "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
                 "\t\t\t<linear>0</linear>\n\t\t</surface_load>",
                 '\t\t<body_load elem_set="Part1" type="mass damping">\n'
-                "\t\t\t<C>2</C>\n\t\t</body_load>",
+                f"\t\t\t{damping}\n\t\t</body_load>",
             ),
-            section("LoadData", load_curve(1, [(0, 1), (20, 1)])),
+            section("LoadData", load_curve(1, [(0, 1), (20, 1)]), *curves),
             output(
                 f'<node_data data="uz;vz" delim=",">{grid.nid(1, 1, 1)}</node_data>',
                 f'<element_data data="{S_VARS}" delim=","/>',
             ),
         ],
+    )
+
+
+def damped_block_ramped():
+    """Mass damping with C on a load curve.
+
+    The block of bk_mass_damping, over 100 steps, with the damping
+    coefficient on a load curve: C = 2 times a factor that rises from 0 at
+    t = 0 to 1 at t = 4 and falls to 0.25 at t = 10. The block rings freely
+    at first, is damped most at t = 4, and less again afterwards. FEBio
+    takes the current value of C in the damping force and in its stiffness.
+    """
+    return damped_block(
+        inspect.cleandoc(damped_block_ramped.__doc__),
+        damping='<C lc="2">2</C>',
+        curves=[load_curve(2, [(0, 0), (4, 1), (10, 0.25)])],
+        steps=100,
     )
 
 
@@ -850,7 +867,7 @@ def modulus_step_block():
     )
 
 
-def contact_potential_patch():
+def contact_potential_patch(doc=None, kc="<kc>1e-2</kc>", curves=()):
     """Two blocks brought together under the contact potential.
 
     The setup of suite problem co62 on a small generated mesh: a fixed lower
@@ -866,7 +883,7 @@ def contact_potential_patch():
         (2, 2, 1), (2, 2, 1), origin=(0.5, 0.5, 1.6), first_node=33, first_elem=10
     )
     return deck(
-        contact_potential_patch.__doc__,
+        doc or contact_potential_patch.__doc__,
         [
             control(
                 steps=20,
@@ -909,16 +926,33 @@ def contact_potential_patch():
             section(
                 "Contact",
                 '\t\t<contact name="potential" surface_pair="pair" type="contact potential">\n'
-                "\t\t\t<kc>1e-2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n"
+                f"\t\t\t{kc}\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n"
                 "\t\t\t<R_out>0.5</R_out>\n\t\t\t<R0_min>0</R0_min>\n"
                 "\t\t\t<w_tol>0</w_tol>\n\t\t</contact>",
             ),
-            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)]), *curves),
             output(
                 '<node_data data="uz;Rz" delim="," node_set="upper_top"/>',
                 f'<element_data data="{S_VARS}" delim="," elem_set="PartUpper"/>',
             ),
         ],
+    )
+
+
+def contact_potential_ramped_kc():
+    """The contact potential with kc on a load curve.
+
+    The two blocks of bk_contact_potential_patch, pressed together in the
+    same way, with the stiffness of the contact potential on a load curve:
+    kc = 0.01 times a factor that rises linearly from 0.5 at t = 0 to 2.5 at
+    t = 1, so it changes all through the time the blocks are in contact.
+    FEBio derives the constants of the law from the current kc at every
+    update, so the whole law scales with the curve.
+    """
+    return contact_potential_patch(
+        inspect.cleandoc(contact_potential_ramped_kc.__doc__),
+        kc='<kc lc="2">1e-2</kc>',
+        curves=[load_curve(2, [(0, 0.5), (1, 2.5)])],
     )
 
 
@@ -1570,11 +1604,15 @@ def main() -> None:
         hgo_three_field_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
     cases["bk_mass_damping"] = (damped_block(), 2, ["mass damping", "dynamic"])
     cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
+    cases["bk_mass_damping_ramped"] = (
+        damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (
         contact_potential_patch(), 2, ["contact potential"])  # fmt: skip
 
+    cases["bk_contact_potential_ramped_kc"] = (
+        contact_potential_ramped_kc(), 2, ["contact potential", "parameter load curve"])  # fmt: skip
     cases["sh_lee_sacks_pressure"] = (
         lee_sacks_shell_patch(), 2, ["isotropic Lee-Sacks", "elastic-shell", "pressure", "mass damping"])  # fmt: skip
     cases["sh_annulus_map"] = (

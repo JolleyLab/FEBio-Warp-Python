@@ -375,7 +375,7 @@ def build_system(
                 raise NotImplementedError(
                     f"part {block.name!r}: the mass of this domain is not built, so it cannot run in a dynamic step"
                 )
-        system.set_dynamics(TimeIntegration.from_control(model.steps[0].control), mass_damping.damping_by_part(model))
+        system.set_dynamics(TimeIntegration.from_control(model.steps[0].control), mass_damping.damping_loads(model))
     return system
 
 
