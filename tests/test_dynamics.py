@@ -187,6 +187,17 @@ class DampingTangentTests(unittest.TestCase):
         system, _, _ = self.run_with("bk_mass_damping", None)
         self.assertEqual(system.damping_tangent, "exact")
 
+    def test_same_solution_on_a_small_block(self):
+        """The quick case: the three choices on bk_mass_damping end at the
+        same state. The iteration counts are compared on the shell patch, in
+        the full tier."""
+        _, febio, _ = self.run_with("bk_mass_damping", "febio")
+        u = febio.states[-1].displacement
+        for choice in ("consistent", "exact"):
+            _, other, _ = self.run_with("bk_mass_damping", choice)
+            self.assertLess(abs(other.states[-1].displacement - u).max() / abs(u).max(), 5e-7)
+
+    @full_tier("three whole runs of the Lee-Sacks shell patch, 100 steps each; about 10 s on CPU")
     def test_same_solution_fewer_iterations(self):
         _, febio, n_febio = self.run_with("sh_lee_sacks_pressure", "febio")
         _, consistent, n_consistent = self.run_with("sh_lee_sacks_pressure", "consistent")

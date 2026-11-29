@@ -35,8 +35,19 @@ jobs:
         # versions from uv.lock. The dev extra carries Warp and the optional
         # file-format dependencies wherever the package makes them optional.
         run: uv sync --locked --extra dev
+      - name: FEBio test suite, at the commit the tests name
+        # The inputs and stored values (steps, iterations, norm) that the
+        # comparisons with FEBio read. Fetched for the run, not copied into
+        # this repository; without it those tests are skipped.
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          repository: febiosoftware/TestSuite
+          ref: 986005fc1865f5de7f2c789b8153d6f8fe2c0acd
+          path: TestSuite
+          persist-credentials: false
       - name: Unit tests, full tier (CPU; tests that need a GPU or a missing optional dependency are skipped)
         # GPU runs are made on a workstation with a GPU, as CONTRIBUTING describes.
         env:
           WARP_FEBIO_TEST_LEVEL: full
+          FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
         run: uv run --no-sync -m unittest discover -s tests -v

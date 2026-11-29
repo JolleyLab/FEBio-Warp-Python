@@ -76,7 +76,7 @@ class RunPath(unittest.TestCase):
 
     def test_agrees_with_febio_using_cg(self):
         """Quick tier: Warp's CG on the device for one case. The full tier runs
-        every iterative solver on every case."""
+        the other iterative solvers and the other cases."""
         from warp_febio.analysis.steps import run
 
         folder, name = CASES[0]
@@ -122,18 +122,23 @@ class RunPath(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, SolveError)
         self.assertRegex(str(caught.exception), "nvmath-python|CUDA device")
 
-    @full_tier("CG, BiCGSTAB and GMRES on every reference case, about 4 minutes on CPU")
+    @full_tier("Warp's iterative solvers through the run path against FEBio")
     def test_agrees_with_febio_using_warp_linear_solvers(self):
+        """CG, BiCGSTAB and GMRES on the two single elements, and CG, the
+        method for a symmetric tangent, on the two small meshes as well. The
+        methods themselves are tested on a matrix in test_linear_solvers.py;
+        this checks that a run with one of them ends where FEBio does."""
         from warp_febio.analysis.steps import run
 
-        for method in ("cg", "bicgstab", "gmres"):
-            for folder, name in CASES:
-                with self.subTest(method=method, name=name):
-                    results = run(build(folder, name), linear_solver=method)
-                    n = len(results.states)
-                    u_ref = febio_log(os.path.join(folder, "febio", name + "_nodes.txt"), n, 3)
-                    u = np.stack([s.displacement for s in results.states])
-                    self.assertLess(abs(u - u_ref).max() / abs(u_ref).max(), 1e-9)
+        pairs = [(method, case) for method in ("cg", "bicgstab", "gmres") for case in CASES[:2]]
+        pairs += [("cg", case) for case in CASES[2:]]
+        for method, (folder, name) in pairs:
+            with self.subTest(method=method, name=name):
+                results = run(build(folder, name), linear_solver=method)
+                n = len(results.states)
+                u_ref = febio_log(os.path.join(folder, "febio", name + "_nodes.txt"), n, 3)
+                u = np.stack([s.displacement for s in results.states])
+                self.assertLess(abs(u - u_ref).max() / abs(u_ref).max(), 1e-9)
 
     def test_same_states_and_iterations_as_the_fixture(self):
         """The template reproduces the fixture of pull request 5."""
@@ -231,8 +236,9 @@ class RunPath(unittest.TestCase):
     def test_open_mitral_input_is_reported_runnable(self):
         """With springs, a pressure in the step, dynamics, mass damping and
         the contact potential templated, the coverage report accepts the open
-        mitral input. That is a statement about features, not about results:
-        the run does not yet get through leaflet closure (work plan)."""
+        mitral input. That is a statement about features; the run itself is
+        examples/valve/mitral_closure.py, and its start, through the first
+        leaflet contact, is tests/test_valve_closure.py."""
         from warp_febio.analysis.steps import inspect_model
 
         path = os.path.join(

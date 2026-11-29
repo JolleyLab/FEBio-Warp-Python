@@ -36,7 +36,9 @@ class GradientRow:
         return abs(self.adjoint - self.finite_difference) / scale
 
 
-def check_parameter_gradients(system, output, rel_step: float = 1e-5, linear_solver: str = "direct") -> list:
+def check_parameter_gradients(
+    system, output, rel_step: float = 1e-5, linear_solver: str = "direct", parameters=None, entries=None
+) -> list:
     """Adjoint against central differences for every parameter of `system`.
 
     output(u) -> (J, dJ_du), with u and dJ_du as (n_entries, 3) host arrays:
@@ -45,7 +47,12 @@ def check_parameter_gradients(system, output, rel_step: float = 1e-5, linear_sol
     The central differences run the model with the steps the automatic time
     stepper chooses, so a dynamic case for this check should have fixed
     steps.
-    Returns one GradientRow per scalar parameter.
+
+    parameters: keys of System.parameters() to check, or None for all of
+    them. entries: how many scalars of each parameter array to check (the
+    first ones), or None for all. Each scalar costs two runs of the model,
+    so a quick test checks a few and the full tier checks every one.
+    Returns one GradientRow per scalar parameter checked.
     """
 
     def states():
@@ -64,10 +71,17 @@ def check_parameter_gradients(system, output, rel_step: float = 1e-5, linear_sol
     else:
         gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
 
+    known = system.parameters()
+    if parameters is not None:
+        unknown = [key for key in parameters if key not in known]
+        if unknown:
+            raise KeyError(f"not parameters of this system: {unknown}; it has {sorted(known)}")
     rows = []
-    for key, array in system.parameters().items():
+    for key, array in known.items():
+        if parameters is not None and key not in parameters:
+            continue
         base = array.numpy().copy()
-        for index in np.ndindex(base.shape):
+        for index in list(np.ndindex(base.shape))[:entries]:
             h = rel_step * max(abs(base[index]), 1e-3)
             values = []
             for sign in (1.0, -1.0):

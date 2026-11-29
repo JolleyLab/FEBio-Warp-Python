@@ -87,6 +87,11 @@ EXACT = {
     "sh32": (1e-9, "one quad4 shell, dynamic, free, under a constant body force"),
     "sh34": (1e-9, "40 quad4 shells, dynamic, 200 steps, under a constant body force"),
 }
+
+# The quick tier's sample of EXACT: one problem of each kind, each well under a
+# second (contact potential, a static solid, static shells, a dynamic solid
+# and a dynamic shell under a body force).
+QUICK_EXACT = ("co62", "mi06", "sh54", "dy01", "sh32")
 # sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
 # most of them, so the last digits of a sum can move an iteration. FEBio's
 # stored count is 435. On CPU this code takes 434 or 435, depending on the
@@ -214,9 +219,11 @@ class SuiteProblems(unittest.TestCase):
         norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))
         return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
 
-    def exact(self, nonlinear):
+    def exact(self, nonlinear, names=None):
         stored = stored_values()
         for name, (tolerance, _) in EXACT.items():
+            if names is not None and name not in names:
+                continue
             with self.subTest(problem=name, nonlinear=nonlinear):
                 steps, iterations, norm = stored[name]
                 mine = self.solve(name, nonlinear)
@@ -228,6 +235,12 @@ class SuiteProblems(unittest.TestCase):
                 self.assertLess(abs(mine[2] - norm) / norm, tolerance)
 
     def test_steps_iterations_and_norm(self):
+        """One problem of each kind (QUICK_EXACT); all of EXACT in the full tier."""
+        self.assertTrue(set(QUICK_EXACT) <= set(EXACT))
+        self.exact("newton", QUICK_EXACT)
+
+    @full_tier("every problem of EXACT with the default strategy; about 9 s on CPU")
+    def test_steps_iterations_and_norm_on_every_problem(self):
         self.exact("newton")
 
     @full_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")

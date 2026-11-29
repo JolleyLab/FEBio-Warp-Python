@@ -154,7 +154,7 @@ class GradientTests(unittest.TestCase):
                         difference = (output(u + h * d)[0] - output(u - h * d)[0]) / (2 * h)
                         self.assertLess(abs((gradient * d).sum() - difference), 1e-6 * abs(difference))
 
-    def gradients_through_the_solve(self, name):
+    def gradients_through_the_solve(self, name, quick=False):
         from warp_febio.sensitivity.check import check_parameter_gradients
 
         system, _, u = solved("sh_self_contact_fold", "smooth", dtol=1e-11)
@@ -172,21 +172,25 @@ class GradientTests(unittest.TestCase):
             output = measures.output(name)
         self.assertEqual(len(output.direct_parameters), 1)
         self.assertIn(output.direct_parameters[0], system.parameters())
-        rows = check_parameter_gradients(system, output, rel_step=1e-4)
-        rows = [r for r in rows if r.parameter not in output.direct_parameters]
-        self.assertEqual(len(rows), 4)  # the four material parameters of the shell
+        names = [n for n in system.parameters() if n not in output.direct_parameters]
+        # Quick: the first material parameter, two runs where all four take eight.
+        rows = check_parameter_gradients(system, output, rel_step=1e-4, parameters=names, entries=1 if quick else None)
+        self.assertEqual(len(rows), 1 if quick else 4)  # the four material parameters of the shell
         self.assertTrue(all(abs(r.finite_difference) > 0 for r in rows))
         return max(r.relative_error for r in rows)
 
     def test_soft_area_through_a_solve_with_self_contact(self):
         """The gradient of the soft contact area with respect to the material
         parameters of the shell, by the adjoint, against central differences
-        of the whole run: what an optimization of coaptation would use."""
-        self.assertLess(self.gradients_through_the_solve("soft contact area"), 1e-6)
+        of the whole run: what an optimization of coaptation would use. One
+        parameter here; all four, and the other measures, in the full tier."""
+        self.assertLess(self.gradients_through_the_solve("soft contact area", quick=True), 1e-6)
 
-    @full_tier("the same check for the contact energy and the contact force; about 20 s on CPU")
-    def test_energy_and_force_through_a_solve_with_self_contact(self):
-        for name in ("contact energy", "contact force"):
+    @full_tier(
+        "every material parameter, for the soft area, the contact energy and the contact force; about 30 s on CPU"
+    )
+    def test_every_measure_through_a_solve_with_self_contact(self):
+        for name in ("soft contact area", "contact energy", "contact force"):
             with self.subTest(measure=name):
                 self.assertLess(self.gradients_through_the_solve(name), 1e-6)
 
