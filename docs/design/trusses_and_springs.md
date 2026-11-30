@@ -365,6 +365,26 @@ Three things met on the way:
 
 **Order recommended.** G1 and G2 first: they are small, and they settle what a chord result means before more results are made. Then G3, since every later item is checked on it. Then G4, G5, G6. G5 can move ahead of G4 if the nonlinear response matters more to the lab than slack chords.
 
+**Extent of the gradients.** What "gradients through trusses" covers, in one place. Each cell is the adjoint against central differences of the run on `ch_truss_rest_length` (three trusses to a free junction), for two outputs: a displacement of the junction, and a weighted sum of the axial forces at the end of the run (`chord_tension_gradient`, which adds the direct dependence on the truss parameters). Agreement is 1.5e-7 of the largest gradient of the parameter array or better, on CPU and on CUDA, and the tests hold it at 1e-6 (`tests/test_truss_gradient_table.py`; a few scalars of each parameter in the quick tier, every scalar in the full tier).
+
+| Law | Parameters | Through a static solve | Through dynamic steps |
+| --- | --- | --- | --- |
+| `linear truss` | E, area, rest length, position of each end, loads | Tested; one truss compressed | Tested |
+| `tension-only linear truss` | The same | Tested from a pretension, all taut. At zero strain: one-sided, see below | Tested; one truss slack at the end |
+| `smooth tension-only linear truss` | The same and the smoothing strain | Tested; two trusses inside the band, one slack | Tested |
+| `Ogden truss` | c1, m1, area, rest length, position of each end, loads | Tested; one truss compressed | Tested |
+| `tension-only Ogden truss` | The same | Tested from a pretension. At zero strain: one-sided | Tested; one truss slack at the end |
+| `smooth tension-only Ogden truss` | The same and the smoothing strain | Tested; two trusses inside the band, one slack | Tested |
+
+- **The corner of a tension-only law.** At zero strain the stiffness jumps, so the gradient there is one-sided: the adjoint gives the taut side. On this network, whose trusses start at zero strain, the static run is solved and its adjoint equals that of the linear truss when all three stay taut. A central difference in a rest length or an anchor position is not available there: the truss made longer starts slack, the junction is left on two unstressed trusses and the step is refused with the node named. Both are tested. The smooth laws exist for this (C9), and for the law alone the two-sided gradient at the rest length is in `tests/test_truss_chordae.py`.
+- **A slack truss.** In a static step its parameters have a gradient of exactly zero. In a dynamic run they do not: it carried load earlier in the run, and its mass follows its area.
+- **v of the linear laws** does not enter the force, so its gradient is zero. It is a parameter only because FEBio's material has it.
+- **An anchor with the rest lengths following** (`anchor_gradient(..., rest_length_follows=True)`) is the chain rule over two of the arrays above and does not depend on the law. Tested on the linear truss through a solve and on the smooth law through the closure (`tests/test_truss_design_gradients.py`).
+- **Other cases of the same gradients:** the chord tension on a block and on a shell patch (`tests/test_truss_and_spring_elements.py`), the mass and a body force that follow the area, and the closure with self-contact (`tests/test_truss_design_gradients.py`).
+- **Not built:** the density of a truss as a parameter (the mass follows the area only).
+- **Refused, with a message that is tested:** `chord_tension_gradient` for a part that is not a truss part (a spring set, for one); `run_gradient` on a static run or with a state missing; `solve_on_tape` inside a tape; a parameter name the system does not have in `check_parameter_gradients`.
+- **Springs** are not in this table. Through a static solve their parameters are tested in `tests/test_truss_and_spring_elements.py`; through dynamic steps they are not tested yet. The position of a spring's end is not a parameter (its rest length is) and is not built.
+
 **What changes without being asked for.** No result of an existing input changes. These do, for a model with a truss part:
 
 - `system.parameters()` has one more array per truss part, `<part>.reference_position`, so a loop over every parameter walks more scalars.
