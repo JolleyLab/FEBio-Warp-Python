@@ -117,7 +117,7 @@ def equilibrate(
     method: str = "auto",
     linear_solver: str = "direct",
     rest_tol: float = 1e-3,
-    max_time_steps: int = 50,
+    max_time_steps: int = 200,
     balanced: float = 1e-12,
     log=None,
 ):
@@ -145,13 +145,21 @@ def equilibrate(
             `state` in time steps of the size that led to it, with the loads
             following their load curves (which hold their last value past
             their last point with FEBio's default `extend`), until
-            `imbalance` of `rest_measures` is below `rest_tol`.
+            `imbalance` of `rest_measures` has fallen to `rest_tol` times
+            its value at the start, which is the unbalanced force the
+            parameter change made (or, with nothing changed, the motion of
+            the state).
             "auto": "static" for a state of a static step, and for a state of
             a dynamic step that is at rest (`motion` of `rest_measures`
             below `rest_tol`); "dynamic" otherwise.
         linear_solver: As for `run`.
-        rest_tol: The tolerance for "at rest": on `motion` of the given
-            state for "auto", and on `imbalance` for the end of "dynamic".
+        rest_tol: The tolerance for "at rest". For "auto": on `motion` of
+            the given state. For the end of "dynamic": the factor by which
+            `imbalance` must have fallen. Not an absolute level there: with
+            mass damping a small unbalanced force moves the model slowly
+            for a long time, and on the open mitral closure a level of 1e-3
+            of the internal forces was met after one time step, 98% of the
+            way from the new equilibrium (docs/design/restart.md, section 9).
         max_time_steps: The most time steps "dynamic" takes.
         balanced: A state whose `imbalance` is below this is returned as it
             is, with no iteration: Newton's relative tests have nothing to
@@ -212,6 +220,11 @@ def equilibrate(
     dt = state.dt if state.dt > 0.0 else float(control.get("step_size", 0.1))
     say(f"equilibrate from time {state.time:.6g}: dynamic, dt {dt:g}, imbalance {before['imbalance']:.3e}")
     new = state
+    target = rest_tol * before["imbalance"]
+    if before["imbalance"] < balanced:
+        return _with_record(
+            system, State(**{f.name: getattr(state, f.name) for f in dataclasses.fields(State)}), state
+        ), info
     for _ in range(max_time_steps):
         new, iterations = solve_step(system, new, new.time + dt, settings, linear_solver, say, strategy)
         new.step = state.step
@@ -219,9 +232,9 @@ def equilibrate(
         info["time_steps"] += 1
         # The terms are at `new` after a converged step, and stay there.
         info["after"] = rest_measures(system, new)
-        if info["after"]["imbalance"] < rest_tol:
+        if info["after"]["imbalance"] < target:
             return _with_record(system, new, state), info
     raise SolveError(
-        f"equilibrate: not at rest after {max_time_steps} time steps of {dt:g} "
-        f"(imbalance {info['after']['imbalance']:.3e}, rest_tol {rest_tol:g})"
+        f"equilibrate: not at rest after {max_time_steps} time steps of {dt:g} (imbalance "
+        f"{info['after']['imbalance']:.3e}, from {before['imbalance']:.3e}; rest_tol {rest_tol:g})"
     )

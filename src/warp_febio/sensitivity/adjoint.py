@@ -118,6 +118,11 @@ def parameter_gradient(
     `system.parameters()`, and the adjoint solution on the host.
     exact=False uses the tangent Newton uses; it exists only so a test can
     show that the gradient is then wrong.
+
+    For a state of a static step. With a state of a dynamic step the tangent
+    is that of the time step (with the mass), which serves one step of the
+    reverse sweep; for the gradient at a dynamic end state that is at rest,
+    see `equilibrium_gradient`.
     """
     params = system.parameters()
     for array in params.values():
@@ -128,6 +133,38 @@ def parameter_gradient(
     for array in params.values():
         array.grad.zero_()
     return gradients, lam.numpy()
+
+
+def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear_solver: str = "direct"):
+    """dJ/dp at a state of a dynamic step that is at rest, as the gradient
+    of the static equilibrium there: one adjoint solve in place of a reverse
+    sweep over the run (`over_steps.run_gradient`).
+
+    `parameter_gradient` linearizes the system as it is set. In a dynamic
+    step its tangent is that of the time step, K + alpha_m M / (beta dt^2)
+    plus the mass damping part, which is the right matrix for one step of
+    the reverse sweep and not for an equilibrium: used at the last state
+    alone it gives a wrong gradient, however settled the state is. Here the
+    system is taken without time integration and the state without velocity
+    and acceleration, so the tangent is the static stiffness and the
+    residual the static one.
+
+    Valid where the run has come to rest at `state` (`rest_measures` of
+    analysis/restart.py) at an equilibrium the parameters move smoothly; the
+    static stiffness must not be singular there (a slack member that holds a
+    node alone, a part that only inertia holds). Mass and mass damping have
+    no gradient at an equilibrium, and get none.
+
+    Returns (gradients, lambda), as `parameter_gradient`.
+    """
+    system.set_step(state.step)
+    time_integration = system.time_integration
+    try:
+        system.time_integration = None
+        at_rest = State(state.time, state.u, step=state.step)
+        return parameter_gradient(system, at_rest, dJ_du, linear_solver)
+    finally:
+        system.time_integration = time_integration
 
 
 def _active_tape():

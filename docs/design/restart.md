@@ -76,8 +76,8 @@ flowchart LR
 3. **Two calls on a term**: `restart_data()` returns what the term must keep with a converged state, or None; `set_restart_data(data, state)` puts it back. Only `sticky` has any today.
 4. **`equilibrate(system, state)`** solves for equilibrium at the time of `state` with the system as it now is, starting from `state`. It returns a State with the same restart record, so a run can continue from it.
     - For a state of a static step: Newton from `u`, with the settings of that step.
-    - For a state of a dynamic step, two methods. `"static"`: Newton on the static equations (no inertia, no mass damping), which returns a state at rest. `"dynamic"`: the step goes on past its end, in time steps of the size that led to the state, with the loads following their load curves beyond the end of the step (FEBio's default `extend` is `CONSTANT`, which holds them), until the state is at rest or a number of time steps is reached.
-    - **At rest** is measured, not assumed: `rest_measures(system, state)` gives the largest velocity and acceleration and the norm of the inertial and damping forces relative to the norm of the internal forces. The last number is how far the state is from static equilibrium, and it decides: `method="auto"` takes `"static"` when it is below `rest_tol` and `"dynamic"` otherwise. A static solve from a state that is not at rest still finds an equilibrium of the changed model; what it then does not stand for is the end state of the full dynamic run, which is not at rest either.
+    - For a state of a dynamic step, two methods. `"static"`: Newton on the static equations (no inertia, no mass damping), which returns a state at rest. `"dynamic"`: the step goes on past its end, in time steps of the size that led to the state, with the loads following their load curves beyond the end of the step (FEBio's default `extend` is `CONSTANT`, which holds them), until the unbalanced force has fallen to `rest_tol` times what it was at the start, or a number of time steps is reached. (As first written the test was an absolute level on the forces of the motion. On the open mitral closure that was met after one time step: with mass damping a small unbalanced force moves the model slowly for a long time. Section 9.)
+    - **At rest** is measured, not assumed: `rest_measures(system, state)` gives the largest velocity and acceleration, the norm of the inertial and damping forces relative to the norm of the internal forces (`motion`), and the norm of the static residual on the same scale (`imbalance`, which after a parameter change also holds the change). `motion` decides: `method="auto"` takes `"static"` when it is below `rest_tol` and `"dynamic"` otherwise. A static solve from a state that is not at rest still finds an equilibrium of the changed model; what it then does not stand for is the end state of the full dynamic run, which is not at rest either.
 5. **A file of this package's own** for one State with its record: a NumPy `.npz` archive with a format name and version, the arrays, and the record. Not FEBio's dump: that is a stream of FEBio's own objects in the order of their classes, with no published layout, and it holds the model, which here stays in the input file. A later process reads the input, builds the system and reads the State.
 6. **What a restart may change.** FEBio's list (section 2), through the model the system holds: the `Control` of a step is read when the step starts or is continued, and a load controller's points when a time is solved. So editing `system.model` between two runs does what a restart input does for `Control` and `LoadData`. One difference: here the end time of a continued step is the one of the record, which is what FEBio keeps too (it does not recompute the end time), so `time_steps` and `step_size` changed at a restart move the step size and not the end of the step. Adding steps needs a new system, since the field table and the activity of the terms are built for the steps of the model; a State of the old system fits the new one when the nodes and their variables are the same. Not built.
 
@@ -85,9 +85,9 @@ flowchart LR
 
 - **The static adjoint needs a converged state and nothing of the path to it.** `parameter_gradient(system, state, dJ_du)` linearizes at the state it is given. A state from `equilibrate` is a converged state of the current system, so the gradient at it is the gradient of the output at that equilibrium, however the state was reached. A fit can therefore go: change the parameters, `equilibrate` from the last state, `parameter_gradient`, repeat. What the gradient does not see is section 6: where the equilibrium reached depends on the path, it is the gradient at the equilibrium that was reached.
 - **The reverse sweep over a dynamic run** (`run_gradient`, [sensitivity.md](sensitivity.md)) goes back through a list of States, each linearized with the State before it. For a continued run the list is the states up to the start followed by the states of the continuation; the sweep does not know the run was interrupted, provided the parameters were the same in both parts. A sweep over the continuation alone gives the gradient with the start state held fixed, which leaves out the dependence of the start state on the parameters. For a start state that is an equilibrium, that part is one static adjoint solve at the start state with the seed the sweep arrives with; joining the two is not built.
-- **After `equilibrate` with the static method of a dynamic end state**, the state is a static equilibrium and the static adjoint applies to it. This replaces the sweep over the closure by one adjoint solve, when the closure ends at rest. With mass damping still acting at the end, the two differ by what the rest measure says.
+- **The gradient at a dynamic end state that is at rest needs the static tangent** (added November 30, after a measurement on a shell valve with truss chords was reported to this thread: at a settled end state the static adjoint and the sweep disagreed, cosine 0.78 and a norm ratio of 0.05). The cause is in this code, not in the idea. `adjoint_solve` linearizes the system as it is set, and in a dynamic step `System.tangent` is the tangent of the time step: K + alpha_m M / (beta dt^2), plus the mass damping part. That is the right matrix for one step of the reverse sweep, which is what it was built for. For an equilibrium it is the wrong one: at rest u_end(p) solves the static equations, so d u_end / dp = K^-1 dR/dp with the static stiffness K, and the mass term, which is large for a small dt, shrinks the gradient. The package can form the static tangent today: with the system's time integration set aside and a State without velocity and acceleration, `System.tangent` adds no mass and `System.residual` no inertial or damping force. `equilibrium_gradient(system, state, dJ_du)` ([sensitivity/adjoint.py](../../src/warp_febio/sensitivity/adjoint.py)) does that around `parameter_gradient`; it is a wrapper, not new gradient code. It replaces the sweep over a closure by one adjoint solve when three things hold: the run is at rest at the state (`rest_measures`; what is left of the motion is the size of the error), the static stiffness is not singular there (a slack chord that alone holds a junction, a part that only inertia holds), and the end state does not depend on the path (section 6: with contact the sweep carries the history of the pairing along the run, and the static adjoint sees only the pairs of the end state; where the equilibrium is the same these agree, where the path chose it they need not). Mass and mass damping have no gradient at an equilibrium. A state returned by `equilibrate` for a dynamic step is used the same way, through `equilibrium_gradient`.
 
-No new gradient code is proposed: one test that `parameter_gradient` at a re-equilibrated static state matches central differences taken through `equilibrate`.
+No other gradient code is proposed. Two tests: `parameter_gradient` at a re-equilibrated static state against central differences taken through `equilibrate`; and, on a small dynamic case that comes to rest, `equilibrium_gradient` against the reverse sweep and against central differences of whole runs, with the adjoint of the time step's tangent shown to be another number.
 
 ## 6. Path dependence
 
@@ -125,4 +125,88 @@ Section 9 has an example found on a small case.
 
 ## 9. What was built and measured
 
-To be filled in with the implementation.
+November 30, 2026, on WS02 (CPU, and a Quadro RTX 8000 that other work shared, so times are for comparison within a row and not benchmarks).
+
+### Built
+
+| Piece | Where | Decision |
+| --- | --- | --- |
+| A restart record on every State a run keeps, and two calls on a term for its history; `sticky` gives its attachments | `RestartRecord`, `State.restart`, `Term.restart_data`, `Term.set_restart_data` ([assembly/system.py](../../src/warp_febio/assembly/system.py)), `Sticky` | RS2 |
+| `run(system, start=state)` | [analysis/steps.py](../../src/warp_febio/analysis/steps.py) | RS1, RS3 (a new strategy), RS7 |
+| `equilibrate`, `rest_measures` | [analysis/restart.py](../../src/warp_febio/analysis/restart.py) | RS4, RS5 |
+| `write_state`, `read_state` | [io/state_file.py](../../src/warp_febio/io/state_file.py) | RS6 |
+| `equilibrium_gradient`: the static adjoint at a dynamic end state that is at rest (a wrapper, section 5) | [sensitivity/adjoint.py](../../src/warp_febio/sensitivity/adjoint.py) | |
+
+One thing found on the way and corrected: a second `run` of a system with sticky contact started with the attachments the first run ended with. A run from the start now returns terms with history to how they were built (`set_restart_data(None, state)`).
+
+### Measured: a continued run
+
+`tests/test_restart.py`: nine generated cases (two and four static steps, one with a contact potential declared in the second step and one with a rigid body the input moves; a static step followed by a dynamic one; a dynamic step with mass damping; self-contact; sticky contact declared in a step; trusses; springs; a dynamic fold with truss chords, contact and pressure), each continued from several kept states, on the system that made the state and through a file on a system that had not run; also with an automatic time stepper whose step sizes follow the iteration counts, and with must points and states kept at must points only.
+
+| | CPU | GPU |
+| --- | --- | --- |
+| Largest difference in displacement between a continued run and the uninterrupted one, relative to the largest displacement, over the nine cases | 0 (the same calls in the same order) | 7e-14 |
+| Newton iterations of the continued part against the same time steps of the run | The same in every case | The same in the cases measured; the tests allow one |
+| Tolerance in the tests | 1e-9 | 1e-9 |
+
+With an automatic time stepper on a device an iteration count can move by one from run to run, and the time steps after it are then other time steps; this holds for two uninterrupted runs as well, so the test follows the path there until a count differs. With `nonlinear="input"` (BFGS) a continued run reforms at its first time step; on `sh_two_step_pressure` its end state is within ten times the input's `dtol` of the run's, which is what the test asks.
+
+Each test was seen to fail with the piece it guards taken out: the term history not put back, the controller's values not restored, the iterations of the last time step not passed to the controller, the reset of term history at a run from the start.
+
+On the open mitral closure (FEBio model repository, project 134; smooth contact tier, full Newton, cuDSS): a run continued from state 184 of 245 took the 61 time steps and 183 iterations the run had taken, and ended 1e-14 mm from it (largest displacement 23 mm). The state file is 1.4 MB.
+
+### Measured: solving again after a parameter change
+
+`tests/test_equilibrate.py`, against a run from the start with the changed parameter:
+
+| Case | Change | `equilibrate` | Run from the start | Difference, of the largest displacement |
+| --- | --- | --- | --- | --- |
+| `ch_truss_rest_length` (three trusses, static) | Rest lengths +3%; areas +20%; load +10% | 4, 3 and 3 iterations | 30 or 31 | 3e-15 to 3e-14 |
+| `vo_fold_with_chords` (folded shell, spring chords, self-contact, static) | Chord rest lengths +2%; contact stiffness +20% | 2 and 4 iterations | 106 | 5e-15 and 2e-14 |
+| `bk_mass_damping` (one hex8, dynamic, at rest at its end: `motion` 2e-9) | Pressure +5% | Static: 6 iterations. Dynamic, to `rest_tol` 1e-3: 69 time steps, 185 iterations | 200 time steps, 419 iterations | 2e-9 and 4e-5 |
+
+Tolerances in the tests: 1e-9 for the static cases, 1e-6 and 1e-3 for the two methods on the dynamic one.
+
+### Measured: the open mitral closure
+
+Change: the rest lengths of chord set `A1` (20 springs) +1%. The run is 245 time steps and 814 iterations (134 s alone on the GPU, 180 to 190 s while it was shared).
+
+1. **The closure is not at rest at its end time.** At time 0.02 the forces of the motion are 9e-5 of the internal forces, which looks settled, but the largest nodal speed is 240 mm/s and letting the step go on moves the valve by a further 0.6 to 0.9 mm before it settles (156 more time steps for the motion to fall by a factor of 100). The 1% change in chord length moves the settled valve by 0.24 mm. So on this input the end of the run is farther from the settled state than the effect being studied, and a comparison of two runs at time 0.02 compares two moving states.
+2. **The static method fails here.** From the end state, with or without a change, the first Newton step of the static equations moves a node by 3.7 mm, and the step is refused by the contact rule (no node may move farther than `R_out`, 0.5, in one iterate). Without the mass the closed valve is soft in some direction at this state (we have not looked for which: slack chords and free leaflet edges are candidates), and the static solve has no step cutting. Not solved in this thread.
+3. **The dynamic method works, from a settled base.** With the base run first brought to rest (156 time steps, 468 iterations, once), and then the change:
+
+| Route to the settled state of the changed valve | Time steps | Newton iterations | Time, shared GPU | Distance from the reference |
+| --- | --- | --- | --- | --- |
+| Reference: a run from the start, then settled until the motion fell by 1000 | 244 + 164 | 822 + 492 | 182 + 75 s | 0 |
+| A run from the start, as it ends at time 0.02 | 244 | 822 | 182 s | 0.61 mm |
+| `equilibrate`, dynamic, from the settled base, `rest_tol` 1e-2 | 20 | 64 | 9.5 s | 0.042 mm (rms 0.006) |
+| The same, `rest_tol` 1e-3 | 43 | 133 | 17.9 s | 0.014 mm (rms 0.002), 6% of the change |
+
+So, for a settled state of the changed valve: 133 iterations in place of 1,314, a factor of ten, and 18 s in place of 257 s. Part of the 0.014 mm is the base, which was settled a factor of ten less far than the reference. The saving is in the dynamic continuation and not, on this input, in a static solve of a few iterations.
+
+4. **The same equilibrium is reached both ways here.** Started from the old end state with the changed chords, and from the end of a run from the start with them, the two trajectories were 0.39 mm apart at first, 0.074 mm after 80 time steps and 0.003 mm after 160. No path dependence was seen for this change on this input.
+5. **The first stop test of the dynamic method was wrong and is corrected.** An absolute level on the forces of the motion (1e-3 of the internal forces) was met after one time step, 98% of the change away from the settled state. The test is now on the unbalanced force relative to its value at the start.
+
+### Measured: path dependence
+
+`st_block_released`: a block pulled off a slab it sticks to, with release above `max_traction`. With half the penalty, a run from the start ends held by another node than the first run did; `equilibrate` from the first run's end state keeps that run's attachment. Both are converged (unbalanced force below 1e-10 of the internal forces), and they are 0.30 apart where the largest displacement is 0.34. Kept as a test. On `st_block_on_slab`, without release, the same change gives two states 2e-3 apart, since the nodes attach at other positions on the way.
+
+### Measured: gradients
+
+- `ch_truss_rest_length`: `parameter_gradient` at a state from `equilibrate`, against central differences taken through `equilibrate`: within 1e-6 of the largest entry (the tolerance of the test).
+- `bk_mass_damping`, at the settled end of 200 dynamic time steps, the gradient of one displacement with respect to the pressure and the two material parameters: `equilibrium_gradient` agrees with the reverse sweep over the run and with central differences of whole runs to 1e-8 of the largest entry (tolerance 1e-5). `parameter_gradient` at the last state alone, with the tangent of the time step, gives 0.006 of the right value for the pressure. This is the cause of the disagreement reported from the valve with truss chords (section 5). Whether `equilibrium_gradient` then agrees with the sweep on that valve was not run here; by point 2 above, the static stiffness may be poorly conditioned at a closed valve, and by point 1 the state must be settled first.
+
+### Tests run
+
+All passed. Full tier on CPU (730 tests, 46 skipped) with `run(system, start=)` and `equilibrate` in place, and on a Quadro RTX 8000 (731 tests, 44 skipped) with `equilibrium_gradient` too; the run path is shared code. After the last change (the stop test of the dynamic method, which only `equilibrate` uses): the quick tier on CPU (731 tests, 76 skipped) and `tests/test_equilibrate.py` on the GPU. The full tier was not repeated after that change. No FEBio executable was run.
+
+### Not built, or not checked
+
+- A FEBio restart was not run; section 2 is a reading of the source. Question 21 of [deviations.md](deviations.md#5-questions-these-raise) asks.
+- Adding steps at a restart (RS8); a command line option (RS9); FEBio's dump as a format (RS6).
+- The Newton strategy is not carried (RS3), so a continued BFGS or Broyden run does not repeat the run's iteration counts.
+- A static re-equilibration of the closed mitral valve (point 2): a step rule or a ramp of the parameter change for the static method, and a look at which directions are soft.
+- A rest test in terms of displacement (how far the state still is from where it will settle) in place of forces.
+- Joining a static adjoint at a start state to a sweep over the continuation (section 5).
+- `equilibrate` does not retry with a smaller time step when a time step of the dynamic method fails.
+- Gradients through `sticky` remain refused (`adjoint_ready`); the restart record now holds the history that refusal names as missing, which is a first step toward lifting it.

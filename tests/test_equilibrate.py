@@ -30,7 +30,8 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 from warp_febio.analysis.restart import equilibrate, rest_measures
 from warp_febio.analysis.steps import build_system, run
 from warp_febio.io import read_feb
-from warp_febio.sensitivity.adjoint import parameter_gradient
+from warp_febio.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
+from warp_febio.sensitivity.over_steps import run_gradient
 
 wp.config.quiet = True
 
@@ -143,7 +144,7 @@ class DynamicStep(unittest.TestCase):
         moving, moving_info = equilibrate(system, end, method="dynamic", rest_tol=1e-3)
         self.assertGreater(moving_info["time_steps"], 1)
         self.assertGreater(moving.time, end.time)
-        _, early = equilibrate(system, states[5], max_time_steps=400)
+        _, early = equilibrate(system, states[5], max_time_steps=600)
         self.assertEqual(early["method"], "dynamic")
         full = run(system)
         restore()
@@ -155,10 +156,13 @@ class DynamicStep(unittest.TestCase):
         # converged to the dtol of the input (1e-3) per time step; measured
         # 2e-9 of the largest displacement.
         np.testing.assert_allclose(at_rest.u.numpy()[entries], expected, atol=1e-6 * scale, rtol=0.0)
-        # Stopped at rest_tol 1e-3: measured 4e-4.
-        np.testing.assert_allclose(moving.u.numpy()[entries], expected, atol=5e-3 * scale, rtol=0.0)
+        # Stopped when the unbalanced force of the change had fallen by
+        # rest_tol 1e-3: measured 4e-5 of the largest displacement, in 69
+        # time steps and 185 iterations against 200 and 419.
+        np.testing.assert_allclose(moving.u.numpy()[entries], expected, atol=1e-3 * scale, rtol=0.0)
+        self.assertLess(moving_info["after"]["imbalance"], 1e-3 * moving_info["before"]["imbalance"])
         self.assertLess(info["iterations"] * 20, iterations(full))
-        self.assertLess(moving_info["iterations"] * 3, iterations(full))
+        self.assertLess(moving_info["iterations"], iterations(full))
 
 
 class PathDependence(unittest.TestCase):
@@ -221,6 +225,51 @@ class Gradient(unittest.TestCase):
         array.assign(base)
         self.assertGreater(np.abs(adjoint).max(), 0.0)
         np.testing.assert_allclose(adjoint, difference, atol=1e-6 * np.abs(difference).max(), rtol=0.0)
+
+    def test_one_adjoint_solve_at_a_settled_dynamic_end_state(self):
+        # A dynamic run that has come to rest: the gradient of its end state
+        # as that of the static equilibrium there, against the reverse sweep
+        # over the 200 time steps and against central differences of whole
+        # runs. The adjoint with the tangent of the time step (the mass in
+        # it), taken at the last state alone, is not that gradient.
+        system = system_of("bk_mass_damping", tight=False)
+        _, states = run(system, keep_states=True)
+        end = states[-1]
+        self.assertLess(rest_measures(system, end)["motion"], 1e-6)
+        u = end.u.numpy()
+        entry = np.unravel_index(np.abs(u).argmax(), u.shape)
+        dJ = np.zeros_like(u)
+        dJ[entry] = 1.0
+        static, _ = equilibrium_gradient(system, end, dJ)
+        sweep = run_gradient(system, states, {-1: dJ})
+        of_the_step, _ = parameter_gradient(system, end, dJ)
+        for key in ("pull.pressure", "Part1.material"):
+            array = system.parameters()[key]
+            base = array.numpy().copy()
+            difference = np.zeros(base.size)
+            for i in range(base.size):
+                h = 1e-4 * abs(base.flat[i])
+                values = []
+                for sign in (1.0, -1.0):
+                    trial = base.copy()
+                    trial.flat[i] += sign * h
+                    array.assign(trial)
+                    values.append(run(system, keep_states=True)[1][-1].u.numpy()[entry])
+                difference[i] = (values[0] - values[1]) / (2 * h)
+            array.assign(base)
+            scale = np.abs(difference).max()
+            self.assertGreater(scale, 0.0)
+            # Measured (CPU): 1e-8 of the largest entry against both.
+            for name, other in (("central differences", difference), ("the reverse sweep", sweep[key].ravel())):
+                np.testing.assert_allclose(
+                    static[key].ravel(), other, atol=1e-5 * scale, rtol=0.0, err_msg=f"{key}: {name}"
+                )
+            # Measured: 0.006 of the norm for the pressure.
+            self.assertLess(np.linalg.norm(of_the_step[key]), 0.2 * np.linalg.norm(difference), msg=key)
+        # Damping has no gradient at an equilibrium; over the run it has
+        # what is left of the motion (measured 8e-10).
+        self.assertEqual(float(np.abs(static["mass damping.C"]).max()), 0.0)
+        self.assertLess(float(np.abs(sweep["mass damping.C"]).max()), 1e-6)
 
 
 class Refused(unittest.TestCase):
