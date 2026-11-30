@@ -21,7 +21,7 @@ What is open, and who is asked, is on one page that is kept current: [open quest
 
 ## Areas after the first drafts
 
-Each is a short note with a flow diagram, the FEBio source it follows, the approach, what was built and measured, the decision points for the team, and the FEBio test suite problems that verify it. Most have a first template on `main` since November 28, 2026; the first column says which. Start with [remaining_areas.md](remaining_areas.md), which says for each area what is built and what is still to do, orders the rest, and lists the decisions by reviewer. [valve_workflow.md](valve_workflow.md) reads the open valve inputs: what runs, and what a repair still needs. [work_plan.md](work_plan.md) holds the work packages with their state, and what can start now.
+Each is a short note with a flow diagram, the FEBio source it follows, the approach, what was built and measured, the decision points for the team, and the FEBio test suite problems that verify it. Most have a first template on `main` since November 28, 2026; the first column says which. Start with [remaining_areas.md](remaining_areas.md), which says for each area what is built and what is still to do, orders the rest, and lists the decisions by reviewer. [valve_workflow.md](valve_workflow.md) reads the open valve inputs: what runs, and what a repair still needs. [work_plan.md](work_plan.md) is a draft that records the work packages and milestones of the first plan, with the state of each and what remains.
 
 | Area | Note | Decision points | Needed by |
 |---|---|---|---|
