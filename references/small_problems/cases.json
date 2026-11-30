@@ -473,5 +473,14 @@
    "Ogden",
    "prescribed displacement"
   ]
+ },
+ {
+  "case": "ch_spring_zero_lengths",
+  "tier": 1,
+  "tags": [
+   "linear spring",
+   "prescribed displacement",
+   "nodal_load"
+  ]
  }
 ]

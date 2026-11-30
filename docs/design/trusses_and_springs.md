@@ -141,7 +141,7 @@ So both FEBio tangents are exact derivatives of their forces (with alpha_f = 1),
 | Rest length on the device | The default rest length is computed by a kernel with the arithmetic of the update kernels (`geometric_length`) | FEBio computes the initial and the current length with one code path, so an undeformed element has a stretch of exactly 1 and a tension-only law is active there | With the rest length from NumPy on the host, the kernel's length on CUDA differed from it in the last bit for about one element in nine, and one undeformed tension-only truss or spring in twenty started slack. On CPU the two agreed |
 | Smooth tension-only spring | Material type `smooth tension-only linear spring`: `E`, `slack_length`, `smoothing_length` w. Zero below slack - w, E (x + w)^2 / (4 w) within w of the slack length, E x above | Not a FEBio material. Names, parameters, measure and the branch at the slack length are those of `tension-only linear spring`, and it is that law outside the band and for w = 0. FEBio's own smooth curve is a `nonlinear spring` with `smooth` interpolation, which is not implemented here and is not tension-only for a three-point chord curve | Force and stiffness are continuous, the tangent is exact, and the kernel has no data-dependent branch. For optimization (decision C9). The coverage report marks an input that uses it as not a FEBio input. `chord_curve_closed_form` gives E and the slack length of a chord curve |
 | Junction nodes | A node used only by trusses or springs has one entry (`displacement`). A node shared with a shell uses the shell node's `displacement` entry, the front face | FEBio's domains use the displacement variable. Its shell-solid tie (`FindSSI`) looks at solid domains only | The coverage rule that refused shells sharing nodes with other parts now applies to solids only |
-| Failure | A truss of zero length writes a status code and the step is rejected. A spring of zero length uses FEBio's guard | FEBio's truss has no guard for zero length; its springs do | A kernel cannot throw |
+| Failure | A truss of zero length writes a status code and the step is rejected. A spring of zero length uses FEBio's guard in its force and stiffness, and not in its outputs, which are FEBio's unguarded values ([output.md](output.md)). A discrete set without springs is refused by the coverage report; FEBio 4.13.0 does not read one either | FEBio's truss has no guard for zero length; its springs do | A kernel cannot throw |
 | Reaction forces | Both terms are marked internal | Both are elastic domains | |
 | Loads added | `nodal_load` and `nodal_force` as one small term, because the suite's truss and spring problems use them | `FENodalDOFLoad`, `FENodalForce` | The scale is a device array with one value per node, so a force per node carries a gradient (section 9). It is also the port decision S9 of [sensitivity.md](sensitivity.md) describes |
 | Mass | `TrussDomain.mass_blocks()` returns FEBio's consistent mass per element, with the geometric length as FEBio (`m_L0`), not the rest length parameter. Springs have none | `ElementMassMatrix`; `FEDiscreteElasticDomain` adds no mass | It enters a dynamic step through the same four block positions ([dynamics.md](dynamics.md)). Computed once when the system is built, so it carries no gradient yet |
@@ -310,6 +310,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | Tension-only truss | No FEBio counterpart | Checked against the linear truss where both apply, against finite differences, and by its own gradients | Passes. A FEBio comparison needs the material in FEBio (decision C1) |
 | `shell_patch_truss_chords` | `references/small_meshes`, new | Trusses sharing nodes with quad4 shells | Passes |
 | `vl_fold_truss_chords` | `references/small_problems`, new November 29 | A folded quad4 leaflet with a branched truss network, a junction node, pressure, mass damping, self-contact and a chord in compression, in a dynamic step | Passes against FEBio (section 13, G3). Milestone M1 of the [work plan](work_plan.md) in small; at full pressure it is still to do |
+| `ch_spring_zero_lengths` | `references/small_problems`, new November 30 | A spring closed to zero length and a spring of zero rest length: FEBio's outputs where a length is zero | Passes: log data to 1e-10, plot variables to 1e-6 (single precision), inf and NaN where FEBio has them (`tests/test_spring_outputs_and_gradients.py`) |
 | `ch_truss_rest_length` | `references/small_problems`, new November 29 | A truss-only network, the FEBio counterpart of changed rest lengths | Passes (section 13, G2) |
 
 The suite inputs are not copied into this repository; the suite has no license file, a question already with Steve in the verification note.
@@ -383,7 +384,17 @@ Three things met on the way:
 - **Other cases of the same gradients:** the chord tension on a block and on a shell patch (`tests/test_truss_and_spring_elements.py`), the mass and a body force that follow the area, and the closure with self-contact (`tests/test_truss_design_gradients.py`).
 - **Not built:** the density of a truss as a parameter (the mass follows the area only).
 - **Refused, with a message that is tested:** `chord_tension_gradient` for a part that is not a truss part (a spring set, for one); `run_gradient` on a static run or with a state missing; `solve_on_tape` inside a tape; a parameter name the system does not have in `check_parameter_gradients`.
-- **Springs** are not in this table. Through a static solve their parameters are tested in `tests/test_truss_and_spring_elements.py`; through dynamic steps they are not tested yet. The position of a spring's end is not a parameter (its rest length is) and is not built.
+- **Springs** (`tests/test_spring_outputs_and_gradients.py`, on `ch_spring_chords`; adjoint against central differences at 1e-5 of the largest gradient of the array, measured 2e-7 or better):
+
+| Law | Parameters | Through a static solve | Through dynamic steps |
+| --- | --- | --- | --- |
+| `linear spring` | E, rest length | Tested (`tests/test_truss_and_spring_elements.py`) | Tested |
+| `tension-only linear spring` | E, slack length, rest length | Tested there; one-sided at the slack length (C9) | Tested, away from the slack length |
+| `nonlinear spring`, measure elongation | scale, every point of the curve, rest length | Tested there | Tested |
+| `nonlinear spring`, measures strain and stretch | The same; the rest length enters the measure | Tested: the rest length, for the law alone and through a solve | Not tested |
+| `smooth tension-only linear spring` (`springs="smooth"`) | E, slack length, smoothing length, rest length | Tested, inside the band | Tested |
+
+- **Not a parameter:** the position of a spring's end. A spring has its rest length as an array, and the reference positions of its nodes are not differentiable; not built.
 
 **What changes without being asked for.** No result of an existing input changes. These do, for a model with a truss part:
 

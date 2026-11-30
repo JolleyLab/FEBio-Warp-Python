@@ -15,7 +15,8 @@ Same as FEBio
     material's function of the elongation dl = L - L0 (or of the strain or
     the stretch, for a nonlinear spring with that `measure`). The stiffness
     block is (E - F / L) e (x) e + (F / L) I with E = dF/dL, and a spring of
-    zero current length gets FEBio's guard (F = 0, L = 1, e = (1, 1, 1)).
+    zero current length gets FEBio's guard (F = 0, L = 1, e = (1, 1, 1)) in
+    the force and the stiffness, and not in the outputs, as in FEBio.
     Springs add no mass. Outputs: "discrete element force" (the vector F e),
     "discrete element signed force" (F), "discrete element stretch",
     "discrete element elongation", "discrete element percent elongation"
@@ -87,7 +88,8 @@ def _make_update(model: UniaxialModel):
         region: wp.array(dtype=wp.int32),  # (E,) discrete set of each spring
         params: wp.array(dtype=pvec),  # one parameter row per discrete set
         length: wp.array(dtype=wp.float64),  # (E,) L, or 1 for a collapsed spring
-        axis: wp.array(dtype=vec3d),  # (E,) e
+        axis: wp.array(dtype=vec3d),  # (E,) e, or (1, 1, 1) for a collapsed spring
+        distance: wp.array(dtype=wp.float64),  # (E,) L as it is, for the outputs
         measure: wp.array(dtype=wp.float64),  # (E,) FEBio's deformation measure s
         axial_force: wp.array(dtype=wp.float64),  # (E,) F, tension positive
         axial_tangent: wp.array(dtype=wp.float64),  # (E,) dF/dL
@@ -110,7 +112,11 @@ def _make_update(model: UniaxialModel):
             s = L / L0
             ds = one / L0
         F, dF, unused = law(s, params[region[i]], wp.vector(zero, length=1))
-        # FEBio: if (Lt == 0) { F = 0; Lt = 1; e = vec3d(1, 1, 1); }
+        # FEBio, in FESpringMaterial::Stiffness and FENonlinearSpringMaterial:
+        # if (Lt == 0) { F = 0; Lt = 1; e = vec3d(1, 1, 1); }
+        # The guard is for the force and the stiffness block only. FEBio's
+        # outputs are computed from the node positions without it, so the
+        # distance between the nodes is kept as it is for them (`plot`).
         collapsed = L == zero
         Lg = wp.where(collapsed, one, L)
         e = wp.where(collapsed, vec3d(one, one, one), r / Lg)
@@ -118,6 +124,7 @@ def _make_update(model: UniaxialModel):
         if wp.isfinite(F) and wp.isfinite(dF):
             length[i] = Lg
             axis[i] = e
+            distance[i] = L
             measure[i] = s
             axial_force[i] = F
             axial_tangent[i] = dF * ds
@@ -184,7 +191,14 @@ class DiscreteDomain(AxialOutputs, Term):
         self.block_count = 4 * E
         # Springs of a set are consecutive when the domain is built from a
         # FEBio input. Then each set has a slice of the arrays, and its
-        # parameters can be named by the set.
+        # parameters can be named by the set. Not so for a set without
+        # springs, which could not be named: say so.
+        empty = [name for k, name in enumerate(self.set_names) if not (self.region.numpy() == k).any()]
+        if empty:
+            raise ValueError(
+                f"discrete set(s) {empty} have no springs: every set named needs at least one spring, "
+                "since its parameters and outputs are a slice of the domain's arrays"
+            )
         self.set_slices = self._slices_by_set(self.region.numpy(), self.set_names)
 
     #: `parameters()` returns full names ("<set name>.material"); the system
@@ -208,6 +222,7 @@ class DiscreteDomain(AxialOutputs, Term):
         return dict(
             length=wp.zeros(E, dtype=wp.float64, **opts),
             axis=wp.zeros(E, dtype=vec3d, **opts),
+            distance=wp.zeros(E, dtype=wp.float64, **opts),
             measure=wp.zeros(E, dtype=wp.float64, **opts),
             axial_force=wp.zeros(E, dtype=wp.float64, **opts),
             axial_tangent=wp.zeros(E, dtype=wp.float64, **opts),
@@ -221,6 +236,7 @@ class DiscreteDomain(AxialOutputs, Term):
             outputs=[
                 data["length"],
                 data["axis"],
+                data["distance"],
                 data["measure"],
                 data["axial_force"],
                 data["axial_tangent"],
@@ -291,22 +307,43 @@ class DiscreteDomain(AxialOutputs, Term):
 
     def plot(self, variable: str) -> np.ndarray:
         """Host copy of a plot variable at the last update, by FEBio's name
-        (FEPlotDiscreteElement* in FEBioMechPlot.cpp)."""
+        (FEPlotDiscreteElement* in FEBioMechPlot.cpp, and FELogDiscreteElement*
+        in FEBioMechData.cpp, which use the same formulas).
+
+        FEBio computes the length, the elongation, the stretch, the percent
+        elongation and the direction from the node positions, with no guard
+        for a spring of zero length (the guard of the force and the stiffness
+        is not applied to them). So these are FEBio's values, on purpose:
+
+            A collapsed spring (current length 0): length 0, elongation -L0,
+            stretch 0, percent elongation -1, direction (0, 0, 0), since
+            vec3d::unit leaves a zero vector as it is.
+
+            A spring of zero rest length (coincident nodes): stretch and
+            percent elongation are L / 0, so inf, and NaN while its length
+            is zero too.
+
+        L0 here is the rest length array, which is the distance between the
+        reference nodes unless it was set.
+        """
         d = self.data
+        L, L0 = d["distance"].numpy(), self.rest_length.numpy()
         if variable == "discrete element signed force":
             return d["axial_force"].numpy().copy()
         if variable == "discrete element force":
             return d["axial_force"].numpy()[:, None] * d["axis"].numpy()
         if variable == "discrete element length":
-            return d["length"].numpy().copy()
+            return L.copy()
         if variable == "discrete element elongation":
-            return d["length"].numpy() - self.rest_length.numpy()
+            return L - L0
         if variable == "discrete element stretch":
-            return d["length"].numpy() / self.rest_length.numpy()
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return L / L0
         if variable == "discrete element percent elongation":
             # (L - L0) / L0, a fraction, not a percentage
             # (FEPlotDiscreteElementPercentElongation).
-            return d["length"].numpy() / self.rest_length.numpy() - 1.0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                return (L - L0) / L0
         if variable == "discrete element direction":
-            return d["axis"].numpy().copy()
+            return np.where(L[:, None] == 0.0, 0.0, d["axis"].numpy())
         raise KeyError(variable)
