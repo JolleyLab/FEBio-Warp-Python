@@ -142,6 +142,39 @@ class SolverTests(unittest.TestCase):
                 got = later.back_solve(R).numpy()
                 self.assertLess(abs(got - x.numpy()).max(), 1e-8 * abs(x.numpy()).max())
 
+    def test_many_right_hand_sides_in_one_call(self):
+        """`back_solve_many` against the host sparse LU, to the 1e-8 of the
+        test above. With `columns` the "cudss" factors are those of a solver
+        set up for a matrix right-hand side: 5 columns per call here, so 12
+        right-hand sides go in three calls, the last one padded. Without it,
+        and on the padded pattern, the rows are solved one after the other."""
+        import warp as wp
+
+        rng = np.random.default_rng(8)
+        A, _ = tangent_at(self.system, 0.5, 0.002, seed=0)
+        B = wp.array(
+            rng.standard_normal((12, self.system.n, 3)) * self.system.fields.free, dtype=wp.vec3d, device=DEVICE
+        )
+        want = factor(A, "sparse").back_solve_many(B).numpy()
+        for method, columns in (("cudss", 5), ("cudss", 16), ("cudss", 0), ("cudss-padded", 0)):
+            with self.subTest(method=method, columns=columns):
+                self.module.reset()
+                factors = factor(A, method, columns=columns)
+                X = factors.back_solve_many(B)
+                self.assertEqual(X.shape, (12, self.system.n))
+                self.assertLess(abs(X.numpy() - want).max(), 1e-8 * abs(want).max())
+                # One vector from the same factors.
+                x = factors.back_solve(B[3].contiguous()).numpy()
+                self.assertLess(abs(x - want[3]).max(), 1e-8 * abs(want).max())
+        # Factors for a matrix right-hand side are replaced by the next
+        # factorization for the same number of columns, and only by that.
+        first = factor(A, "cudss", columns=5)
+        factor(A, "cudss")
+        first.back_solve_many(B)
+        factor(A, "cudss", columns=5)
+        with self.assertRaises(RuntimeError):
+            first.back_solve_many(B)
+
     def test_deterministic_mode_is_set_and_solves(self):
         """cuDSS's deterministic mode (cudss.DETERMINISTIC, off by default)
         reaches the solver's configuration, and the solve with it agrees
