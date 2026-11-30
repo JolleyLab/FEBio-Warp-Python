@@ -1,0 +1,84 @@
+"""The register of what runs here and is not in FEBio is complete.
+
+docs/design/beyond_febio.md lists every addition that FEBio does not have.
+This test reads the code for the three ways an addition can be asked for and
+fails when the page does not name one, so a commit that adds a feature past
+FEBio cannot leave the register behind:
+
+    a value of a `build_system` choice that is not FEBio's value
+    an argument of `build_system` that is not a choice
+    a material type marked FEBio-Warp only
+
+It checks that the name is on the page, not what the row says.
+"""
+
+import inspect
+import pathlib
+import unittest
+
+from warp_febio.analysis.choices import CHOICES
+from warp_febio.analysis.steps import build_system
+from warp_febio.materials.discrete import FEBIO_WARP_ONLY_TYPES, TRUSS_LAWS
+from warp_febio.output.truss_force import AXIAL_FORCE
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+REGISTER = ROOT / "docs" / "design" / "beyond_febio.md"
+
+#: Values of a choice that are not FEBio's and are not additions either:
+#: another form of something FEBio has, listed in docs/design/deviations.md,
+#: section 0. A new entry here needs a row there.
+OTHER_FORMS = {
+    ("damping_tangent", "exact"),
+    ("damping_tangent", "consistent"),
+    ("slide_line_tangent", "exact"),
+    ("nonlinear", "newton"),
+    ("nonlinear", "reuse"),
+    ("material_tangent", "exact"),
+    ("solids", "warp.fem"),
+}
+#: Arguments of `build_system` that are neither a choice nor an addition.
+PLAIN_ARGUMENTS = {"model", "device"}
+MISSING = "not named in docs/design/beyond_febio.md: add its row (AGENTS.md, Mechanics conventions)"
+
+
+class RegisterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = REGISTER.read_text()
+        cls.deviations = (ROOT / "docs" / "design" / "deviations.md").read_text()
+
+    def test_every_choice_value_that_is_not_febio_is_named(self):
+        for c in CHOICES:
+            for value in c.values:
+                if value == c.febio:
+                    continue
+                with self.subTest(argument=c.argument, value=value):
+                    if (c.argument, value) in OTHER_FORMS:
+                        self.assertTrue(f"`{c.argument}`" in self.deviations, "no row in deviations.md, section 0")
+                    else:
+                        self.assertTrue(f'`{c.argument}="{value}"`' in self.text, MISSING)
+
+    def test_every_other_argument_of_build_system_is_named(self):
+        choices = {c.argument for c in CHOICES}
+        for name in inspect.signature(build_system).parameters:
+            if name in choices or name in PLAIN_ARGUMENTS:
+                continue
+            with self.subTest(argument=name):
+                self.assertTrue(f"`{name}`" in self.text, MISSING)
+
+    def test_every_material_type_febio_does_not_have_is_named(self):
+        for febio_type in FEBIO_WARP_ONLY_TYPES:
+            with self.subTest(type=febio_type):
+                self.assertTrue(f"`{febio_type}`" in self.text, MISSING)
+        # Every truss type string but FEBio's own is in that list.
+        self.assertEqual(set(TRUSS_LAWS) - {"linear truss"}, set(FEBIO_WARP_ONLY_TYPES) & set(TRUSS_LAWS))
+
+    def test_the_output_of_our_own_is_named(self):
+        self.assertTrue(f"`{AXIAL_FORCE}`" in self.text, MISSING)
+
+    def test_the_agents_file_points_here(self):
+        self.assertTrue("docs/design/beyond_febio.md" in (ROOT / "AGENTS.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

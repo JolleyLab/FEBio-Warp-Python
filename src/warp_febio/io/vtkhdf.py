@@ -36,6 +36,13 @@ cell array has a value for every cell, so three things are arranged here:
     no data             a requested variable the results do not hold (see
                         `produced` in output/registry.py) is not written
 
+One array is this package's own and not a plot variable of FEBio: the axial
+force of trusses (the chord tension), "axial force", zero on every other cell
+(output/truss_force.py). FEBio has no name for it, so it is in this file and
+not in the plot file, and only when asked for (`axial_force=True`,
+`--axial-force` on the command line): without that the file holds what the
+input requests and nothing else.
+
 Written with h5py, so the solver side does not need VTK. Checked by reading
 the file back with VTK's vtkHDFReader.
 """
@@ -46,6 +53,7 @@ import numpy as np
 
 from ..model import Model
 from ..output.registry import FMT_MULT, FMT_REGION, produced
+from ..output.truss_force import AXIAL_FORCE, truss_parts
 from ..results import Results
 from .vtk_adapter import flat_cells
 
@@ -107,7 +115,7 @@ def _cell_values(variable, values, owners, facets, ncells) -> np.ndarray:
     return out / np.maximum(hits, 1.0)[:, None]
 
 
-def write_vtkhdf(model: Model, results: Results, path) -> None:
+def write_vtkhdf(model: Model, results: Results, path, axial_force: bool = False) -> None:
     import h5py
 
     types, offsets, conn, elem_ids, part = flat_cells(model, springs=True)
@@ -157,6 +165,16 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
                 cell_data[variable.name] = np.concatenate(
                     [_cell_values(variable, v, owners, facets, ncells) for v in per_state]
                 )
+        # Not a FEBio variable, so only on request: the axial force of the
+        # trusses.
+        trusses = truss_parts(model, results) if axial_force else []
+        if trusses:
+            force = np.zeros((nsteps, ncells, 1))
+            for k, s in enumerate(results.states):
+                for name in trusses:
+                    first, count = owners[name]
+                    force[k, first : first + count, 0] = s.axial_force[name]
+            cell_data[AXIAL_FORCE] = force.reshape(nsteps * ncells, 1)
 
         steps = root.create_group("Steps")
         steps.attrs["NSteps"] = np.int64(nsteps)
@@ -177,3 +195,5 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
                 pdo[variable.name] = np.arange(nsteps, dtype=np.int64) * npts
             else:
                 cdo[variable.name] = np.arange(nsteps, dtype=np.int64) * ncells
+        if trusses:
+            cdo[AXIAL_FORCE] = np.arange(nsteps, dtype=np.int64) * ncells

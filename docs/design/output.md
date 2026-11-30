@@ -117,7 +117,7 @@ The closure asks for `Ux;Uy;Uz;s1;E1`, `contact gap` and `contact area`. The oth
 
 ### 3.4 VTKHDF
 
-The VTKHDF writer takes the same variables from the registry, in double precision. A VTK grid has no surfaces, and a cell array covers every cell, so: a part without a variable holds zeros; `shell thickness` is the mean over the nodes of an element; a surface value is on the element its facet belongs to; the springs of a model with discrete sets are line cells after the parts. A file holds the variables the input requests and the results hold; before the registry it held `displacement` and `stress` whatever the input asked. `contact area`, one number per surface, has no cell to be on and is not written to VTKHDF; it is in the plot file and the log data.
+The VTKHDF writer takes the same variables from the registry, in double precision. A VTK grid has no surfaces, and a cell array covers every cell, so: a part without a variable holds zeros; `shell thickness` is the mean over the nodes of an element; a surface value is on the element its facet belongs to; the springs of a model with discrete sets are line cells after the parts. A file holds the variables the input requests and the results hold; before the registry it held `displacement` and `stress` whatever the input asked. `contact area`, one number per surface, has no cell to be on and is not written to VTKHDF; it is in the plot file and the log data. One array is not a plot variable of FEBio and is written only on request (`--axial-force`, or `axial_force=True` of `write_vtkhdf`): `axial force`, the chord tension of the trusses, zero on every other cell (section 3.5).
 
 ### 3.5 Compatibility with FEBio Studio and the FEBio tools
 
@@ -125,7 +125,7 @@ The aim is that a plot file and the log data written here are read by FEBio Stud
 
 - **Every name, type and format is FEBio's**, and a test reads them from the dictionary of a plot file FEBio wrote (`tests/test_output_registry.py`). A new variable is added with a FEBio plot file that holds it.
 - **The mesh section is laid out as FEBio lays it out** (domains, parts, element sets, springs as domains), compared with FEBio's file entry by entry.
-- **No name of our own goes in a FEBio file.** A quantity FEBio does not have (the chord tension of a truss, `axial_force`) stays in the results and is not written under an invented plot name.
+- **No name of our own goes in a FEBio file.** A quantity FEBio does not have (the chord tension of a truss, `axial_force`) is not written under an invented plot or log name. It is written on request to files that are this package's own: with `--axial-force`, a cell array `axial force` of the VTKHDF file (`axial_force=True` of `write_vtkhdf`) and a data file per truss part (`write_axial_force`) in the layout of FEBio's data files (`output/truss_force.py`). From FEBio's own files it follows as N = s A lambda^(-2v), with s the axial `stress`, lambda the `truss stretch`, A the area of the input and v the material's Poisson's ratio (`axial_force_from_febio`; checked against FEBio 4.13.0's plot file of `ch_truss_chords`, `tests/test_truss_force_output.py`).
 
 Beyond what the two valve inputs request, the registry holds the variables a user would add in FEBio Studio for a valve model and that the terms already hold: the other spring variables, `truss stretch`, `right stretch`, `contact area` and `nodal velocity`.
 

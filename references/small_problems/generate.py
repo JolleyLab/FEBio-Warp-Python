@@ -2391,6 +2391,10 @@ def main() -> None:
         rigid_lid(top=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "relative", "several steps"])  # fmt: skip
     cases["bk_rigid_lid_dynamic"] = (
         rigid_lid(dynamic=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "DYNAMIC"])  # fmt: skip
+    # Trusses as chordae, kept in a file of their own (generate_trusses.py).
+    from generate_trusses import cases as truss_cases
+
+    cases.update(truss_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

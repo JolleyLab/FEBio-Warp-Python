@@ -172,7 +172,7 @@ So two forms of option (b) can be told apart, and we do not know which a reviewe
 
 | | Milestone | Needs | Input |
 | --- | --- | --- | --- |
-| M1 | A quad4 leaflet patch with truss chordae, pressure, mass damping and self-contact | W2, W3, W5, W6 | A small input to add. Not made; M2 was reached without it |
+| M1 | A quad4 leaflet patch with truss chordae, pressure, mass damping and self-contact | W2, W3, W5, W6 | Made in small on November 29: `vl_fold_truss_chords`, which agrees with FEBio ([trusses_and_springs.md](trusses_and_springs.md), section 13). The closure is driven by a prescribed motion with 1 kPa of pressure; a patch closed by full pressure is not made |
 | M2 | The open mitral input | M1, W4, W7, W12; W13 to match its step sequence | Project 134, `P2Prolapse_Mitral.feb`. Runs and agrees with FEBio; its requested outputs (W7) are written since November 29 ([output.md](output.md)). W12 (`tangent_scale`) and W13 are built as options since; with them the step and iteration counts of the closure are of the same order as FEBio's and not the same ([linear_solve.md](linear_solve.md), section 6) |
 | M3 | An open TPVR input | W3, W5, W9, W10, W11, W12, a non-symmetric solve | Project 136 |
 | M4 | The gradient of a closure measure with respect to chord cross-sectional area | M1, W8 | The M1 input. Done on the M2 input, with respect to the rest length and force curve of every chord spring |

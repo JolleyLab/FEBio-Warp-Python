@@ -168,6 +168,9 @@ class DiscreteDomain(AxialOutputs, Term):
         grad_on = dict(requires_grad=True, **dev)
         self.X = wp.array(X, dtype=vec3d, **dev)
         geometric = geometric_length(self.X)
+        # FEBio's L0, the distance between the reference nodes, whatever the
+        # rest length is set to.
+        self.geometric_length = np.array(geometric)
         self.emap = wp.array(np.asarray(emap, dtype=np.int32), dtype=wp.int32, **dev)
         self.region = wp.array(
             np.zeros(E, np.int32) if region is None else np.asarray(region, np.int32), dtype=wp.int32, **dev
