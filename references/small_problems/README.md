@@ -23,6 +23,13 @@ source without MKL, not an official release. The two chord networks added on
 November 27 (`ch_truss_chords`, `ch_spring_chords`) come from the build at
 commit `e4df3f8` made by `tools/build_febio.sh`; each reference names its build.
 
+**The pinned build** for new and remade references is the one on the GPU
+workstation: FEBio 4.13.0 from source at commit `e4df3f8`, GCC 11.5, no MKL,
+skyline solver, one thread (MJ, November 29, 2026: the build used so far, to be
+refined as needed). Older references name a GCC 13 build of the same commit or
+of `552138d`; where a case has been remade with the pinned build its values did
+not change (`ch_truss_chords`). They are not remade for the build string alone.
+
 FEBio-Warp is compared with these references in `tests/`. Compared today: the
 material point inputs (`mp_`); the three chord inputs (`ch_`); the two dynamic
 inputs, `bk_mass_damping` and `sh_lee_sacks_pressure` (`tests/test_dynamics.py`);
