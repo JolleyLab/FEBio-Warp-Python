@@ -2395,6 +2395,9 @@ def main() -> None:
     from generate_trusses import cases as truss_cases
 
     cases.update(truss_cases())
+    from generate_springs import cases as spring_cases
+
+    cases.update(spring_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():
