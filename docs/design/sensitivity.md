@@ -2,6 +2,8 @@
 
 First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
+**Also new in v0.5.** A fit with the Jacobian: Levenberg-Marquardt steps with the forward sweep's Jacobian, on a small patch and on the closure of the open mitral input (section 13).
+
 **What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G5.
 
 **What changed from v0.3.** A forward (tangent) sweep is built beside the reverse one: the derivative of every displacement with respect to a set of parameter directions, with the right-hand sides of all directions solved together (`sensitivity/forward.py`). It is section 11, with its equations, what was measured and its decision points F1 to F7. Terms may now state which entries a parameter acts on (`Term.parameter_entries`), which lets directions share residual evaluations. Nothing in the other sections changed but the pointers to it.
@@ -378,3 +380,49 @@ Two things found on the way.
 | G4 | Per-element parameters of shells and solids | They state nothing yet; material arrays are per part | When a per-element material map exists, its domain states the nodes of each element, and the directions share as chord parameters do | MJ |
 
 Does not apply, and is not planned: anything that passes through a solve (differences of whole runs couple everything), and parameters shared by a whole part.
+
+## 13. A fit with the Jacobian
+
+Built December 2026: `sensitivity/fit.py` (`levenberg_marquardt`, a plain implementation on the host, so that examples and tests need no library), `examples/chordae/fit_chord_lengths.py`, `examples/valve/fit_chord_lengths.py`, tests in `tests/test_fit_with_jacobian.py`. This is what the forward sweep of section 11 was built for and had not been used for.
+
+**The method.** For residuals r(x) with Jacobian J, the step solves (J^T J + mu diag(J^T J)) d = -J^T r, is taken if it lowers the misfit, and mu is lowered or raised accordingly (Levenberg 1944, Marquardt 1963). A parameter whose column of J is zero stays where it is. FEBio's optimization module has the same method with a Jacobian from finite differences of whole runs, by our reading of `FEBioOpt`: one more run per parameter and iteration. Here an iteration is one run and one forward sweep, whatever the number of parameters.
+
+### Four chords on a patch
+
+The problem of `recover_chord_lengths.py`: nine quad4 shells held by four truss chords; the target is the model's own shape with the rest lengths changed by 2 to 5 percent; the unknowns are the four lengths. Measured on CPU:
+
+| Way | Runs | Other work | Lengths recovered to |
+| --- | --- | --- | --- |
+| Levenberg-Marquardt with the forward Jacobian | 5 | 4 Jacobians (one factorization and four substitutions each) | 2e-14 |
+| The gradient of the misfit from an adjoint solve, with L-BFGS-B (`recover_chord_lengths.py`) | 11 | 11 adjoint solves | 1e-14 |
+| Levenberg-Marquardt with a Jacobian by finite differences of runs (SciPy `least_squares`, 2-point), which stands in for FEBio's way | 35 | | 2e-16 |
+
+The misfit falls to 1.9e-3 of the start, then 5e-9, 7e-17 and 1e-25: the convergence of a fit with the right Jacobian near its solution. The chord tensions come out to 3e-12. The target is the model's own result, so this is the best case.
+
+### One hundred chords on the mitral closure
+
+`examples/valve/fit_chord_lengths.py`: the closure of the open mitral input (44,646 unknowns, 100 chord springs, smooth contact tier, `dtol` tightened to 1e-6). The target is the closure with every rest length changed by a random amount within 3 percent; the fit starts from the lengths of the input. One run, on one Quadro RTX 8000 that other jobs kept at 100 percent, so the seconds are far above those of section 11 (the target closure took 252 s against 72 s on a quieter day):
+
+| Accepted step | Misfit, of the start | Closures so far | Minutes |
+| --- | --- | --- | --- |
+| 1 | 1.4e-2 | 2 | 12 |
+| 2 | 2.3e-4 | 3 | 19 |
+| 3 | 2.6e-6 | 4 | 25 |
+| 4 | 1.9e-7 | 5 | 31 |
+| 5 | 7.6e-9 | 6 | 37 |
+| 6 | 1.8e-10 | 7 | 43 |
+
+Readings, and what was not obtained.
+
+- **Six steps were taken one after the other, a closure and a sweep each**, with no step refused, and the misfit fell by a factor of 10 to 100 per step: steady, and slower than the quadratic convergence of the patch. Why it is slower was not examined (the candidates: the corner of the chord law and the contact pairs, which the Jacobian holds; the weakly determined directions of section 11).
+- **Then the fit stopped gaining.** The seventh step was refused again and again for forty minutes, a closure each time, and the run was stopped by hand. The likely floor is the solver tolerance of the closures; that was not confirmed.
+- **How well the lengths were recovered is not known.** The run printed the misfit per step and the lengths only at its end, which it did not reach. The example now prints the error of the lengths at every closure and takes a count of closures (`max_evaluations`, 7 by default), so a repeat tells this in about the time above. It was not run again.
+- **Against finite differences of runs**: each of these iterations would take 100 more closures for the Jacobian, about 7 hours each at the 252 s of this day, where the sweep took a few minutes.
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| H1 | Whether the package has a fit of its own | (a) A plain Levenberg-Marquardt here. (b) SciPy's `least_squares` with the Jacobian passed in. (c) None: examples only | (a) for the examples and tests, since SciPy is not a dependency; it is some sixty lines and makes no claim beyond that. A user with SciPy can pass `displacement_jacobian` to `least_squares` as it is | MJ |
+| H2 | An input for a fit | FEBio's optimization input (`op` files: parameters by FEBio's names, an objective, the method) | Not built. Decision S5 (parameter names as FEBio writes them) comes first. With it, the suite's `op` problems could be run with this Jacobian and compared with FEBio's result | Steve, MJ |
+| H3 | Targets that are not the model's own shape | A distance to a surface from an image, as in FINESSE; weights; regularization of the directions the data do not determine | Not built and not examined: with such a target the misfit does not reach zero, and the singular values of section 11 say which combinations would need a prior | MJ |
