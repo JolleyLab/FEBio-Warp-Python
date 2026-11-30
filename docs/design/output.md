@@ -57,8 +57,8 @@ Type and format are FEBio's, read from the constructor of each class in `FEBioMe
 | `contact gap` | yes | yes | `FEPlotContactGap` | scalar, facet | Contact term: contact potential and `sliding-elastic` |
 | `contact pressure` | yes | yes | `FEPlotContactPressure` | scalar, facet | As `contact gap` |
 | `discrete element force` | yes | | `FEPlotDiscreteElementForce` | vector, element | Spring domain, on the discrete domains only |
-| `discrete element signed force`, `stretch`, `elongation`, `percent elongation`, `length` | | | `FEPlotDiscreteElement...` | scalar, element | Spring domain. `percent elongation` is the fraction (L - L0) / L0, as in FEBio |
-| `discrete element direction` | | | `FEPlotDiscreteElementDirection` | vector, element | Spring domain: the unit vector from the first node to the second |
+| `discrete element signed force`, `stretch`, `elongation`, `percent elongation`, `length` | | | `FEPlotDiscreteElement...` | scalar, element | Spring domain. `percent elongation` is the fraction (L - L0) / L0, as in FEBio. Where a length is zero the values are FEBio's, see below |
+| `discrete element direction` | | | `FEPlotDiscreteElementDirection` | vector, element | Spring domain: the unit vector from the first node to the second, and the zero vector for a spring of zero length, as in FEBio |
 | `truss stretch` | | | `FEPlotTrussStretch` | scalar, element | Truss domain, on the truss parts only |
 | `right stretch` | | | `FEPlotRightStretch` | symmetric tensor, element | Mean over the points of U, which the log names `Ux` to `Uxz` use too |
 | `contact area` | | | `FEPlotContactArea` | scalar, surface (`FMT_REGION`) | Contact term: one number per contact surface |
@@ -102,6 +102,7 @@ The log names are FEBio's log data classes (`FEBioMech/FEBioMechData.cpp`), and 
 
 - **`Ux`, `Uy`, `Uz` of `element_data` are components of the right stretch tensor U** (`FELogElemRightStretchX`), not displacements. They are near 1.
 - **`s1` and `E1` are the mean over the integration points of the principal value at each point**, by FEBio's closed form (`mat3ds::exact_eigen`), not the principal value of the mean tensor.
+- **A spring where a length is zero has FEBio's values, inf and NaN included.** FEBio guards a spring of zero current length in its stiffness only; its plot and log variables are computed from the node positions with no guard (`FEBioMechPlot.cpp`, `FEBioMechData.cpp`). So a collapsed spring is written with length 0, elongation -L0, stretch 0, percent elongation -1 and direction (0, 0, 0), and a spring between coincident nodes (rest length 0, as `Spring01` of the suite's `di01`) with a stretch and a percent elongation of inf, and NaN while its length is zero too. The plot file, the log file and the VTKHDF file carry these values, and no warning is raised. FEBio's log prints `-nan` where this code prints `nan`. Compared with FEBio 4.13.0 on `ch_spring_zero_lengths` (`tests/test_spring_outputs_and_gradients.py`). Before November 30 the length of a collapsed spring was written as 1 and its direction as (1, 1, 1), the values of the guard.
 - **`discrete element force` in the log is the signed scalar force**; the plot variable of that name is the force vector. `discrete element signed force` is a plot name only. `effective stress` is the von Mises norm of the mean stress (`mat3ds::effective_norm`), not the mean of the norm.
 
 | Record | Names written |

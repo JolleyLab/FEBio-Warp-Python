@@ -229,6 +229,14 @@ def discrete_coverage(model) -> list:
                 )
             )
             continue
+        if len(pairs) == 0:
+            # FEBio 4.13.0 does not read such an input either: its reader
+            # stops at the tag after an empty DiscreteSet ("unrecognized
+            # tag"). A set without springs would have no slice of a domain,
+            # so its parameters and outputs could not be named.
+            note = "the discrete set has no springs (no delem); FEBio does not read an empty DiscreteSet either"
+            rows.append(("domain", "discrete", NOT_SUPPORTED, f"discrete set {name}", note))
+            continue
         rows.append(("domain", "discrete", IMPLEMENTED, f"discrete set {name}", f"{len(pairs)} spring(s)"))
         _, _, issues = resolve_discrete_material(material)
         for i in issues:
