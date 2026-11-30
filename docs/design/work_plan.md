@@ -104,7 +104,7 @@ First templates of most packages were written in three days by one lane, ahead o
 | (none) | Shape enforcement: `sliding-elastic` with tension against a fixed rigid target, `slide-line`, prescribed values per node from a map, a fixed rigid body as geometry | Seven small FEBio references; the three public FINESSE inputs against FEBio | Friction, two passes, augmented Lagrangian; the failed steps on the largest input (decision F7) |
 | C | 31 suite problems against the suite's stored step count, iteration count and solution norm; `tools/suite_scoreboard.py` runs all 37 that the coverage report accepts | | A general runner for fields against the plot file of a pinned FEBio build (done for suite `co62` and the small output cases) |
 
-Packages to add, proposed in [valve_workflow.md](valve_workflow.md) for the open clip input and for a repair, with no ID until they are agreed: rigid parts with prescribed motion (a rigid part fixed in all six components is built, as geometry); sticky and tied contact; rigid bodies as unknowns, and joints.
+Packages to add, proposed in [valve_workflow.md](valve_workflow.md) for the open clip input and for a repair, with no ID until they are agreed: rigid parts with prescribed motion (built November 29, as geometry); sticky contact (built November 29 in its penalty form, [contact.md](contact.md#sticky-contact-penalty-form)) and tied contact; rigid bodies as unknowns, and joints.
 
 What can start now, with no dependence on each other: W7, W10, W11, the per-element axes of W12, and C. The templates of W1 to W6, W8 and W13 are open for review and for a second pair of hands; none is settled.
 

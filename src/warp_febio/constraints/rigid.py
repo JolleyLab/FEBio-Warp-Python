@@ -20,6 +20,7 @@ from .rigid_parts import (  # noqa: F401  (one place to import from)
     rigid_materials,
     rigid_motions,
     rigid_records,
+    tied_nodes,
 )
 
 

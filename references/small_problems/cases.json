@@ -364,6 +364,88 @@
   ]
  },
  {
+  "case": "st_grasp_tri3",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "rigid_rotation",
+   "gap_offset",
+   "flip_secondary"
+  ]
+ },
+ {
+  "case": "st_grasp_quad4",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "rigid_rotation",
+   "gap_offset"
+  ]
+ },
+ {
+  "case": "st_grasp_in_step",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "several steps",
+   "rigid body",
+   "gap_offset",
+   "flip_secondary"
+  ]
+ },
+ {
+  "case": "st_block_on_slab",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "deformable primary",
+   "solid secondary",
+   "gap_offset"
+  ]
+ },
+ {
+  "case": "st_block_released",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "max_traction",
+   "snap_tol",
+   "deformable primary",
+   "solid secondary"
+  ]
+ },
+ {
+  "case": "st_block_reattached",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "max_traction",
+   "snap_tol",
+   "re-attachment"
+  ]
+ },
+ {
+  "case": "st_block_snap_in_step",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "several steps",
+   "snap_tol"
+  ]
+ },
+ {
+  "case": "bk_rigid_tied_nodes",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [

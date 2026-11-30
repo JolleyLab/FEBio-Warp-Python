@@ -45,7 +45,7 @@ import warp as wp
 from ..assembly.system import SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
-from ..contact import sliding_elastic
+from ..contact import sliding_elastic, sticky
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
@@ -106,8 +106,11 @@ def dynamic_support(control):
 
 def contact_support(record, model):
     """Coverage of one contact record, by its type."""
-    known = sliding_elastic.inspect_contact(record, model)
-    return known if known is not None else inspect_contact(record, model)
+    for module in (sliding_elastic, sticky):
+        known = module.inspect_contact(record, model)
+        if known is not None:
+            return known
+    return inspect_contact(record, model)
 
 
 def contact_records(model) -> list:
@@ -127,6 +130,7 @@ def inspect_model(model):
         contact_support=contact_support,
         constraint_support=slide_line.inspect_constraint,
         several_steps=True,
+        tied_rigid_nodes=True,
     )
     if is_dynamic(model):
         for block in model.mesh.blocks:
@@ -441,6 +445,10 @@ def build_system(
     for record, steps in records_and_steps(model, "contact"):
         if record.type == sliding_elastic.TYPE:
             terms.append(sliding_elastic.SlidingElastic(record, model, fields, device))
+            terms[-1].steps = steps
+            continue
+        if record.type == sticky.TYPE:
+            terms.append(sticky.Sticky(record, model, fields, device))
             terms[-1].steps = steps
             continue
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
@@ -779,6 +787,12 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)
+            # FEAnalysis::Activate activates the components of the step, at
+            # the state the step starts from. A term of the whole model was
+            # activated by the update of the state at time zero, above.
+            for term in system.terms:
+                if term.steps is not None and index in term.steps and index - 1 not in term.steps:
+                    term.activate(state)
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step).
         first_time_step = index > 0 and system.fields.steps[index].first is not None

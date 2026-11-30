@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Twenty-two small FEBio 4.0 input files for features the FEBio test suite
+Fifty-four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -48,8 +48,14 @@ a per-node displacement applied in step 1 and held through step 2,
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
-`bk_rigid_lid_joint`
+`bk_rigid_lid_joint`, and nodes of an elastic block tied to such a body, `bk_rigid_tied_nodes`
 (`tests/test_rigid_moved.py`, same build);
+seven inputs with sticky contact, a rigid arm that turns into a shell patch and holds it
+(`st_grasp_tri3`, `st_grasp_quad4`, and `st_grasp_in_step` with the interface declared in
+a second step) and an elastic block held to an elastic slab, without release (`st_block_on_slab`) and with
+`max_traction` and `snap_tol` (`st_block_released`), with nodes that come off and attach again
+(`st_block_reattached`), and declared in a second step with `snap_tol` (`st_block_snap_in_step`)
+(`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`);
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
