@@ -140,6 +140,28 @@ def inspect(
     rep = CoverageReport()
     for issue in model.issues:
         rep.add("input", issue.where, NOT_SUPPORTED, issue.where, issue.message)
+    # Part lists. A sound list needs no entry: it is read where an input
+    # names it (Mesh.add_part_list). A name in a list that is not a part is
+    # refused, whether or not anything uses the list. FEBio's source asserts
+    # on it (FEBModel::BuildPart, `assert(dom)`) and stops when a surface
+    # pair names the list, but a build without assertions otherwise leaves
+    # the name out without a message: a body load on the list then misses
+    # that part, or acts on every part when no name is left
+    # (FEBodyLoad::Init). Not followed: docs/design/deviations.md, row 8g.
+    # An empty name is no misspelling and is left out as FEBio leaves it
+    # out: a comma followed by a line break at the end of a list gives one
+    # (FEBio's reader does not trim the text of a tag). A list that is left
+    # with no part at all is refused like a wrong name.
+    for name in model.mesh.part_lists:
+        unknown = [u for u in model.mesh.unknown_parts(name) if u != ""]
+        if unknown:
+            note = f"part list {name!r} names {', '.join(repr(u) for u in unknown)}, not a part of the model. "
+        elif not model.mesh.domain_list(name):
+            note = f"part list {name!r} names no part of the model. "
+        else:
+            continue
+        note += "FEBio leaves such a name out without a message; correct the list"
+        rep.add("mesh", "PartList", NOT_SUPPORTED, f"part list {name}", note)
     rep.add(
         "module",
         model.module,

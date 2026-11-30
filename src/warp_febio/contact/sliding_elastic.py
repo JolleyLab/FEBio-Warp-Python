@@ -122,11 +122,9 @@ _NO_EFFECT = ("tolerance", "gaptol", "minaug", "maxaug", "smooth_aug", "knmult",
 
 
 def _surface_pair(record, model):
-    name = record.attrs.get("surface_pair")
-    pair = next((r for r in model.mesh.other if r.tag == "SurfacePair" and r.attrs.get("name") == name), None)
-    if pair is None:
-        return None
-    return str(pair.get("primary")), str(pair.get("secondary"))
+    """Names of the primary and secondary surfaces of the interface, or None
+    (model.Mesh.surface_pair, which also reads a pair of part lists)."""
+    return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
 
 def inspect_contact(record, model):
@@ -135,7 +133,7 @@ def inspect_contact(record, model):
         return None
     names = _surface_pair(record, model)
     if names is None or any(n not in model.mesh.surfaces for n in names):
-        return NOT_SUPPORTED, "surface pair not resolved"
+        return NOT_SUPPORTED, model.mesh.surface_pair_problem(record.attrs.get("surface_pair"))
     primary, secondary = (model.mesh.surfaces[n] for n in names)
     if any(t != "quad4" for t in primary.facet_types):
         return NOT_SUPPORTED, "primary facets other than quad4"

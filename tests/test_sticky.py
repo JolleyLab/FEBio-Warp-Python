@@ -644,12 +644,14 @@ class CoverageTests(unittest.TestCase):
 
         refused(quad8, "primary facets other than tri3 and quad4")
         # A surface pair that is not in the mesh, and one that names a surface that is not.
-        refused(lambda m: m.contact[0].attrs.update(surface_pair="nowhere"), "surface pair not resolved")
+        refused(
+            lambda m: m.contact[0].attrs.update(surface_pair="nowhere"), "surface pair 'nowhere' is not in the model"
+        )
 
         def lost(m):
             next(r for r in m.mesh.other if r.tag == "SurfacePair").child("primary").value = "nowhere"
 
-        refused(lost, "surface pair not resolved")
+        refused(lost, "surface 'nowhere' is not in the model")
         # A setting that is not one of FEBio's for this interface.
         refused(lambda m: m.contact[0].children.append(Record("knee", value=1)), "setting 'knee'")
         # A load curve on a setting other than the penalty: FEBio scales

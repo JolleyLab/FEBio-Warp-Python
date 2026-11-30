@@ -6,7 +6,7 @@ One page that lists what is open and who is asked. It is an index: each question
 
 **How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
 
-Status of every row on November 29, 2026: open.
+Status of every row on November 30, 2026: open.
 
 ## 1. For the FEBio team
 
@@ -27,6 +27,7 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 18 | The `gap_offset` of a sticky interface is along the nodal normal of the primary surface as first computed and does not turn with a primary that rotates (the arms of the open clip input turn by 70 degrees). Is it intended? | Possibly unintended | Open |
 | 19 | The projection of a sticky interface has no search radius: a node behind the secondary surface attaches however far away it is. Is the distance meant to be the user's care? | Possibly unintended | Open |
 | 20 | When the closest point projection ends at the nearest node, the facet coordinates are left at (0, 0) and the sticky interface then holds the node to the center of that facet. Is it intended? | Possibly unintended | Open |
+| 21 | A part list that names a part the model does not have is read without a message and the part left out (an assertion that release builds do not have), so a load on the list acts on the other parts, or on every part when none is left. Would an error be welcome? Not followed here: the input is refused | Possibly unintended | Open |
 | 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
 | 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |

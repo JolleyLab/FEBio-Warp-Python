@@ -36,6 +36,7 @@ from ..model import (
     Step,
     Surface,
 )
+from ..model.model import PART_LIST
 
 SUPPORTED_SPEC = "4.0"
 
@@ -305,7 +306,7 @@ def _read_materials(sec, model):
 def _read_mesh(sec, model):
     mesh = model.mesh
     coords, node_ids = [], []
-    raw_sets, raw_surfaces, raw_blocks = [], [], []
+    raw_sets, raw_surfaces, raw_blocks, raw_part_lists = [], [], [], []
     for item in sec:
         tag = item.tag
         if tag == "Nodes":
@@ -325,8 +326,25 @@ def _read_mesh(sec, model):
         elif tag == "ElementSet":
             _note_set(item, mesh.element_sets, model)
             mesh.element_sets[item.get("name")] = _id_list(item, "e")
+        elif tag == "PartList":
+            _note_attributes(item, ("name",), f"Mesh/PartList {item.get('name')!r}", model)
+            raw_part_lists.append(item)
         else:
-            # Edge, SurfacePair, DiscreteSet, PartList, ...: carried as written.
+            if tag == "SurfacePair":
+                # FEBio resolves the surfaces of a pair as it reads the pair
+                # (FEBioMeshSection4::ParseSurfacePairSection), so a part
+                # list named there must stand before it in the file:
+                # otherwise FEBio stops with "invalid value".
+                before = {p.get("name") for p in raw_part_lists}
+                for entry in item:
+                    text = (entry.text or "").strip()
+                    if text.startswith(PART_LIST) and text[len(PART_LIST) :] not in before:
+                        where = f"Mesh/SurfacePair {item.get('name')!r}"
+                        model.issues.append(
+                            Issue(where, f"part list {text[len(PART_LIST) :]!r} is not defined before the pair")
+                        )
+            # Edge, SurfacePair, DiscreteSet, ...: carried as written and read
+            # from there by the methods of Mesh (edge, surface_pair, ...).
             mesh.other.append(_record(item))
     if coords:
         mesh.nodes = np.vstack(coords)
@@ -379,6 +397,17 @@ def _read_mesh(sec, model):
             facets=np.split(flat, np.cumsum(sizes)[:-1]) if lists else [],
             ids=_ids(facets) if facets else np.zeros(0, np.int32),
         )
+    # Part lists, once the parts are there: FEBio builds its element sets
+    # after the domains (FEBModel::BuildPart). A repeated name and a list
+    # without a name stop FEBio's reader; here they are issues of the model.
+    for item in raw_part_lists:
+        try:
+            mesh.add_part_list(item.get("name"), item.text)
+        except ValueError as err:
+            model.issues.append(Issue(f"Mesh/PartList {item.get('name')!r}", str(err)))
+    # A surface pair may name a part list where a surface is expected; FEBio's
+    # reader then makes the surface (FEBModel::Part::FindSurface).
+    mesh.add_part_list_surfaces()
 
 
 def _node_index(mesh, node_ids, where):
@@ -609,11 +638,20 @@ def _mesh_element(mesh: Mesh):
     for name, idx in mesh.node_sets.items():
         ET.SubElement(sec, "NodeSet", {"name": name}).text = ",".join(str(int(n)) for n in mesh.node_ids[idx])
     for name, s in mesh.surfaces.items():
+        if s.part_list is not None:
+            # Made from a part list that a surface pair names
+            # (Mesh.add_part_list_surfaces): the list is written, below.
+            continue
         e = ET.SubElement(sec, "Surface", {"name": name})
         for fid, ftype, f in zip(s.ids, s.facet_types, s.facets):
             ET.SubElement(e, ftype, {"id": str(int(fid))}).text = ",".join(str(int(n)) for n in mesh.node_ids[f])
     for name, ids in mesh.element_sets.items():
+        if name.startswith(PART_LIST) and name[len(PART_LIST) :] in mesh.part_lists:
+            continue  # the set FEBio makes of a part list: the list is written
         ET.SubElement(sec, "ElementSet", {"name": name}).text = ",".join(str(int(n)) for n in ids)
+    # Part lists stand before the surface pairs, which may name them.
+    for name, parts in mesh.part_lists.items():
+        ET.SubElement(sec, "PartList", {"name": name}).text = ",".join(parts)
     for r in mesh.other:
         if r.tag != "Edge":
             sec.append(_element(r))

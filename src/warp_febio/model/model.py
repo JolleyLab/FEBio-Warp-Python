@@ -54,6 +54,24 @@ ELEMENT_NODES = {
 # Facet type strings used inside <Surface>.
 FACET_NODES = {"quad4": 4, "tri3": 3, "quad8": 8, "quad9": 9, "tri6": 6, "tri7": 7}
 
+# The faces of an element as FEBio numbers them: local node numbers of each
+# face, in FEBio's order of faces and of the nodes of a face
+# (FEElement::GetFace, FECore/FEElement.cpp). A shell has one face, itself
+# (FEShellElementTraits: m_faces = 1); a truss has none. Used for the boundary
+# of a list of parts (Mesh.part_list_boundary).
+ELEMENT_FACES = {
+    "hex8": ((0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (0, 3, 2, 1), (4, 5, 6, 7)),
+    "penta6": ((0, 1, 4, 3), (1, 2, 5, 4), (0, 3, 5, 2), (0, 2, 1), (3, 4, 5)),
+    "tet4": ((0, 1, 3), (1, 2, 3), (2, 0, 3), (2, 1, 0)),
+    "quad4": ((0, 1, 2, 3),),
+    "tri3": ((0, 1, 2),),
+    "line2": (),
+}
+
+# The prefix by which an input names a part list where an element set, a node
+# set or a surface of a surface pair is expected (see Mesh.add_part_list).
+PART_LIST = "@part_list:"
+
 
 @dataclass
 class Record:
@@ -154,6 +172,11 @@ class Surface:
     facet_types: list  # str per facet
     facets: list  # int32 array per facet
     ids: np.ndarray  # (F,) int32
+    # Name of the part list this surface was made from, for a surface that
+    # is the boundary of the parts of a list (Mesh.add_part_list_surfaces).
+    # None for a <Surface> of the input. The writer leaves such a surface
+    # out: the input has the list, not the facets.
+    part_list: str | None = None
 
 
 @dataclass
@@ -169,7 +192,11 @@ class Mesh:
     node_sets: dict = field(default_factory=dict)  # name -> (n,) int32 node indices
     element_sets: dict = field(default_factory=dict)  # name -> (n,) int32 element IDs
     surfaces: dict = field(default_factory=dict)  # name -> Surface
-    # Mesh items not interpreted yet (SurfacePair, DiscreteSet, Edge, ...),
+    # The <PartList> items: name -> the part names as written, in the order
+    # written (FEBio: FEBModel::PartList). Filled by `add_part_list`, which
+    # also makes the element set "@part_list:name" of each.
+    part_lists: dict = field(default_factory=dict)
+    # Other mesh items (SurfacePair, DiscreteSet, Edge, ...),
     # carried as Records.
     other: list = field(default_factory=list)
 
@@ -226,22 +253,262 @@ class Mesh:
                 return self.node_index(ids).astype(np.int32)
         raise KeyError(f"no edge named {name!r}")
 
+    @staticmethod
+    def split_part_list(text) -> list:
+        """The names of a <PartList> from its text, as FEBio cuts it.
+
+        FEBio counterpart: XMLTag::value(std::vector<std::string>&)
+        (FECore/XMLReader.cpp), which FEBioMeshSection4::ParsePartListSection
+        reads the list with: the text is cut at every comma and each piece
+        loses the spaces, tabs and line ends around it. Nothing follows a
+        comma that ends the text, so "A,B," is two names; "A,,B" and
+        "A,B, " hold an empty name.
+        """
+        text = "" if text is None else str(text)
+        if text == "":
+            return []
+        pieces = text.split(",")
+        if pieces[-1] == "":
+            pieces.pop()
+        return [piece.strip(" \t\r\n") for piece in pieces]
+
+    def add_part_list(self, name: str, parts) -> None:
+        """Add a part list, and the element set FEBio makes of it.
+
+        FEBio counterparts, by our reading at e4df3f8:
+
+        FEBioMeshSection4::ParsePartListSection keeps the list as a
+        FEBModel::PartList (a name and the part names as written) and
+        refuses a name already used (FEBioImport::RepeatedPartList) and a
+        list without a name in it (XMLReader::InvalidTag). Both raise
+        ValueError here; the .feb reader turns them into issues of the
+        model, which the coverage report refuses.
+
+        FEBModel::BuildPart ("create domain lists") then makes of every
+        list a FEDomainList called `name` (here `domain_list(name)`) and an
+        element set called "@part_list:" + name, filled by
+        FEElementSet::Create(FEDomainList&) with the elements of the parts
+        in the order of the list. That set is one of the mesh like any
+        other, here an entry of `element_sets` under that full name: an
+        `elem_set` attribute finds it by plain lookup
+        (FEMesh::FindElementSet), and FEBio writes it to the plot file.
+        The prefix is part of the name, not an operator.
+
+        A part named twice is held once (FEDomainList::AddDomain). A name
+        that is not a part is left out of both: BuildPart asserts on it
+        (`assert(dom)`), and a build without assertions goes on without a
+        message. The mesh holds what FEBio would hold, and
+        `unknown_parts` lists the names left out; the coverage report
+        refuses a model that has any, so the silent case does not reach a
+        run (docs/design/deviations.md, row 8g). The parts are those of
+        the mesh at the time of the call, as in FEBio, where the parts are
+        built first.
+
+        Args:
+            name: Name of the list, without the prefix.
+            parts: The part names, a list or the text of a <PartList>.
+        """
+        names = self.split_part_list(parts) if isinstance(parts, str) or parts is None else [str(n) for n in parts]
+        if name in self.part_lists:
+            raise ValueError(f"a part list with name {name!r} was already defined")
+        if not names:
+            raise ValueError(f"part list {name!r} names no part")
+        self.part_lists[name] = names
+        blocks = self.domain_list(name)
+        ids = np.concatenate([b.ids for b in blocks]) if blocks else np.zeros(0, np.int32)
+        self.element_sets[PART_LIST + name] = ids.astype(np.int32)
+
+    def domain_list(self, name: str) -> list:
+        """The parts (ElementBlock) of a part list that the mesh has, in the
+        order of the list, each once. FEBio counterpart: the FEDomainList
+        that FEBModel::BuildPart makes of the list (`add_part_list`).
+        KeyError if there is no list of that name."""
+        if name not in self.part_lists:
+            raise KeyError(f"part list {name!r} is not in the model")
+        blocks = []
+        for part in self.part_lists[name]:
+            block = next((b for b in self.blocks if b.name == part), None)
+            if block is not None and not any(block is b for b in blocks):
+                blocks.append(block)
+        return blocks
+
+    def unknown_parts(self, name: str) -> list:
+        """The names of a part list that are not parts of the mesh, which
+        FEBio leaves out of its domain list and element set (`add_part_list`)."""
+        have = {b.name for b in self.blocks}
+        return [part for part in self.part_lists[name] if part not in have]
+
+    def find_element_set(self, name: str) -> np.ndarray:
+        """Element IDs of what an input names as `elem_set`.
+
+        FEBio counterpart: FEMesh::FindElementSet, a lookup by name among
+        the element sets of the mesh, which are: one per part, under the
+        part's name; the <ElementSet> items; and one per part list, under
+        "@part_list:Name" (`add_part_list`). KeyError if there is none.
+        """
+        for b in self.blocks:
+            if b.name == name:
+                return np.asarray(b.ids, dtype=np.int32)
+        if name in self.element_sets:
+            return np.asarray(self.element_sets[name], dtype=np.int32)
+        raise KeyError(f"element set {name!r} is not in the model")
+
+    def part_list_boundary(self, name: str) -> Surface:
+        """The surface FEBio makes of a part list: the boundary of its parts.
+
+        FEBio counterpart: FEMesh::DomainBoundary(domains) with its default
+        arguments (outside faces only), called by FEBModel::BuildPart for a
+        surface that a <SurfacePair> names as "@part_list:Name"
+        (FECore/FEMesh.cpp, FEBioXML/FEBModel.cpp). Part by part in the
+        order of the list, element by element, face by face in FEBio's
+        numbering (ELEMENT_FACES), a face is taken when
+
+            no other element of the mesh has a face with the same nodes, or
+            the element that has one is in a part that is not in the list.
+
+        The other element is looked for over the whole mesh
+        (FEElemElemList::Create), among faces with the same number of nodes.
+        The nodes of a facet are those of the face, in FEBio's order, so
+        the facets of a solid part point outward.
+
+        For a shell part that means: every element is a facet, with the
+        nodes and the order of the elements, unless a solid or another
+        shell of the list lies on the same nodes. A truss part gives
+        nothing. Not followed in one detail: where three or more elements
+        share a face, FEBio decides by the first it finds at the first node
+        of the face; here by the first in the order of the mesh.
+
+        `name` is the name of the list, without the prefix, and is the name
+        of the surface, as in FEBio. Facet IDs count from 1.
+        """
+        listed = self.domain_list(name)
+        unknown = self.unknown_parts(name)
+        if unknown:
+            # BuildPart: `if (dom == nullptr) return false`, and FEBio stops
+            # with "Failed building parts".
+            raise KeyError(f"part list {name!r} names part {unknown[0]!r}, which is not in the model")
+        # Every face of the mesh by its nodes: (number of nodes, sorted nodes)
+        # -> the (block, element) pairs that have it, in mesh order.
+        owners = {}
+        for k, block in enumerate(self.blocks):
+            for face in ELEMENT_FACES.get(block.febio_type, ()):
+                nodes = np.sort(block.connectivity[:, list(face)], axis=1)
+                for e, row in enumerate(nodes):
+                    owners.setdefault((len(face), *row.tolist()), []).append((k, e))
+        index = {id(b): k for k, b in enumerate(self.blocks)}
+        inside = {index[id(b)] for b in listed}
+        facets, types = [], []
+        for block in listed:
+            if block.febio_type not in ELEMENT_FACES:
+                raise KeyError(f"part list {name!r} as a surface: faces of {block.febio_type} are not known")
+            k = index[id(block)]
+            faces = ELEMENT_FACES[block.febio_type]
+            sorted_faces = [np.sort(block.connectivity[:, list(face)], axis=1) for face in faces]
+            for e in range(block.count):
+                for face, nodes in zip(faces, sorted_faces):
+                    others = [o for o in owners[(len(face), *nodes[e].tolist())] if o != (k, e)]
+                    if not others or others[0][0] not in inside:
+                        facets.append(block.connectivity[e, list(face)].astype(np.int32))
+                        types.append("quad4" if len(face) == 4 else "tri3")
+        return Surface(
+            name=name,
+            facet_types=types,
+            facets=facets,
+            ids=np.arange(1, len(facets) + 1, dtype=np.int32),
+            part_list=name,
+        )
+
+    def surface_pair(self, name: str) -> tuple | None:
+        """Names of the (primary, secondary) surfaces of a <SurfacePair>, or
+        None if there is no pair of that name.
+
+        An entry written as "@part_list:Name" is the surface named Name:
+        FEBio's reader makes a surface of that name from the list and keeps
+        its name in the pair (FEBModel::Part::FindSurface, called by
+        FEBioMeshSection4::ParseSurfacePairSection). The names returned are
+        keys of `surfaces` once `add_part_list_surfaces` has run, which the
+        .feb reader does; a name that is not a key is a surface or a list
+        the model does not have.
+        """
+        pair = next((r for r in self.other if r.tag == "SurfacePair" and r.attrs.get("name") == name), None)
+        if pair is None:
+            return None
+        names = []
+        for key in ("primary", "secondary"):
+            entry = str(pair.get(key))
+            names.append(entry[len(PART_LIST) :] if entry.startswith(PART_LIST) else entry)
+        return tuple(names)
+
+    def surface_pair_problem(self, name: str) -> str:
+        """Why the surfaces of a <SurfacePair> cannot be found, in words for
+        the coverage report: the pair, the surface or the part list that the
+        model does not have. Empty if both surfaces are there."""
+        pair = next((r for r in self.other if r.tag == "SurfacePair" and r.attrs.get("name") == name), None)
+        if pair is None:
+            return f"surface pair {name!r} is not in the model"
+        for key in ("primary", "secondary"):
+            entry = str(pair.get(key))
+            if entry.startswith(PART_LIST):
+                if entry[len(PART_LIST) :] in self.surfaces:
+                    continue
+                try:
+                    self.part_list_boundary(entry[len(PART_LIST) :])
+                except KeyError as err:
+                    return f"surface pair {name!r}: {err.args[0]}"
+                return f"surface pair {name!r}: the surface of part list {entry[len(PART_LIST) :]!r} has not been made"
+            if entry not in self.surfaces:
+                return f"surface pair {name!r}: surface {entry!r} is not in the model"
+        return ""
+
+    def add_part_list_surfaces(self) -> None:
+        """Make the surfaces that the surface pairs name as "@part_list:Name".
+
+        FEBio counterpart: FEBModel::Part::FindSurface. When a <SurfacePair>
+        names "@part_list:Name", FEBio's reader looks for a surface called
+        Name and, finding none, adds one that BuildPart fills with the
+        boundary of the parts of the list (`part_list_boundary`). The
+        surface belongs to the mesh from then on: a log or plot request can
+        name it. A surface of the input that already has the name of the
+        list is used as it is, and the list is not looked at; that is
+        FEBio's behavior and is kept.
+
+        The surfaces are added after those of the input (FEBio adds each
+        where the pair stands in the file). A list that is not in the
+        model, or names a part that is not, adds nothing: the pair then
+        names a surface the model does not have, which the coverage report
+        says. Called by the .feb reader; call it again after adding a part
+        list or a surface pair in code.
+        """
+        for pair in self.other:
+            if pair.tag != "SurfacePair":
+                continue
+            for key in ("primary", "secondary"):
+                entry = str(pair.get(key))
+                if not entry.startswith(PART_LIST) or entry[len(PART_LIST) :] in self.surfaces:
+                    continue
+                try:
+                    self.surfaces[entry[len(PART_LIST) :]] = self.part_list_boundary(entry[len(PART_LIST) :])
+                except KeyError:
+                    pass
+
     def node_set_indices(self, name: str) -> np.ndarray:
         """Node indices of a node set.
 
-        FEBio also accepts "@surface:Name", "@edge:Name", "@elem_set:Name"
-        and "@part_list:Name" where a node set is expected
-        (FEModelBuilder / FEBioMeshSection). The first three are resolved here.
+        FEBio counterpart: FEModelBuilder::FindNodeSet, which also takes
+        "@surface:Name", "@edge:Name", "@elem_set:Name" and
+        "@part_list:Name" where a node set is expected; all four are
+        resolved here, and each gives the nodes of the item, once each. For
+        "@elem_set:Name" FEBio looks up the element set Name, and for
+        "@part_list:Name" the element set of that full name, prefix
+        included (`add_part_list`); both with FEMesh::FindElementSet.
         """
         if name.startswith("@surface:"):
             s = self.surfaces[name[len("@surface:") :]]
             return np.unique(np.concatenate(s.facets)).astype(np.int32)
+        if name.startswith(PART_LIST):
+            return self._nodes_of_elements(self.find_element_set(name))
         if name.startswith("@elem_set:"):
-            key = name[len("@elem_set:") :]
-            for b in self.blocks:
-                if b.name == key:
-                    return np.unique(b.connectivity).astype(np.int32)
-            raise KeyError(f"element set {key!r} as node set: only parts are resolved")
+            return self._nodes_of_elements(self.find_element_set(name[len("@elem_set:") :]))
         if name.startswith("@edge:"):
             key = name[len("@edge:") :]
             for r in self.other:
@@ -250,6 +517,19 @@ class Mesh:
                     return np.unique(self.node_index(ids)).astype(np.int32)
             raise KeyError(f"no edge named {key!r}")
         return self.node_sets[name]
+
+    def _nodes_of_elements(self, element_ids) -> np.ndarray:
+        """Node indices, once each, of the elements with these IDs.
+        KeyError if an ID is not an element of the mesh."""
+        element_ids = np.asarray(element_ids)
+        nodes, found = [], 0
+        for b in self.blocks:
+            inside = np.isin(b.ids, element_ids)
+            found += int(inside.sum())
+            nodes.append(b.connectivity[inside].ravel())
+        if found != len(np.unique(element_ids)):
+            raise KeyError("element ID not present in the mesh")
+        return np.unique(np.concatenate(nodes)).astype(np.int32) if nodes else np.zeros(0, np.int32)
 
 
 @dataclass
@@ -613,6 +893,7 @@ class Model:
             and a.node_sets.keys() == b.node_sets.keys()
             and a.element_sets.keys() == b.element_sets.keys()
             and a.surfaces.keys() == b.surfaces.keys()
+            and a.part_lists == b.part_lists
         ):
             return False
         for x, y in zip(a.blocks, b.blocks):

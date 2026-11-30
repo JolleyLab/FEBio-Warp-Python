@@ -67,7 +67,7 @@ import warp as wp
 
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
-from .body_load import element_set_note, parts_of
+from .body_load import element_set_note, element_set_problem, parts_of
 
 vec3d = wp.vec3d
 
@@ -107,7 +107,7 @@ def inspect_load(record, model):
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     parts = parts_of(record, model)
     if parts is None:
-        return NOT_SUPPORTED, f"element set {record.attrs.get('elem_set')!r} is not in the model"
+        return NOT_SUPPORTED, element_set_problem(record, model)
     for block in model.mesh.blocks:
         if block.name in parts and block.febio_type == "tet4":
             return NOT_SUPPORTED, f"part {block.name}: mass of tet4"

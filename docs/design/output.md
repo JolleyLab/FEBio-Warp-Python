@@ -94,7 +94,7 @@ FEBio's `logfile` section, as `FEBioOutputSection::ParseLogfile` and `DataRecord
 | --- | --- | --- |
 | Where rows go | With `file=`, to that file under `*Step`, `*Time`, `*Data` lines; without, to the log file under `Data Record #n` | The same, in the folder of the log file. A name that would leave that folder (an absolute path, or one with `..`) is reduced to its last part; FEBio follows it |
 | Numbers | Item and values separated by `delim` (a space by default), 12 significant digits. With `format`, the format string with `%i`, `%l`, `%g` (6 digits), `%t`. A `%n` in the format prints the two characters `%s` and a line break in place of the text before it (`DataRecord::printToFormatString`) | The same, `%n` included (`output/logdata.py`); whether FEBio intends it is question 13 of [open_questions.md](open_questions.md) |
-| Items | A node set, an element set (a part and a discrete set are element sets), the facets of a surface from 1, one row for a surface | The same |
+| Items | A node set, an element set (a part, a discrete set and a part list named as `@part_list:Name` are element sets), the facets of a surface from 1, one row for a surface | The same |
 | Step number | Time steps completed in the analysis step; it starts again in each step | The same (seen in a FEBio log of a two-step input) |
 | When | When a step converges, by `output_level` and `output_stride` | After the run, one record per state kept. `output_level` other than `OUTPUT_MAJOR_ITRS` and `output_stride` other than 1 are reported as not followed |
 | Log file | FEBio's log of the solution with the records in it | The records only |
