@@ -61,6 +61,11 @@ AGAINST_FEBIO = 1e-7 if CUDA else 1e-9
 # Another iteration path to the same states: dtol of the input is 1e-7 per
 # time step, over 30 time steps of a damped dynamic run. Observed 1.5e-8.
 OTHER_PATH = 1e-6
+# A prescribed value is the map times the load curve, written to the state
+# and read back: round-off of a product, not of a solve. Compared at 1e-12
+# of the largest displacement of the map (0.4), far above that round-off
+# and far below anything a released or wrongly scaled condition would give.
+ON_THE_MAP = 1e-12
 # Iteration counts of a run of hundreds of iterations: within 2 on every
 # device (tests/test_steps.py, LONG_RUN_COUNT).
 LONG_RUN_COUNT = 2
@@ -127,11 +132,12 @@ class FebioAgreementTests(unittest.TestCase):
         band = model.mesh.node_set_indices("band")
         states = results.states
         # Halfway up the curve in step 1, then held: prescribed values are
-        # written, not solved for, so these are sharp (a product and a sum).
-        np.testing.assert_allclose(states[STEP_1 // 2].displacement[moved], 0.5 * want, rtol=0, atol=1e-14)
+        # written, not solved for.
+        atol = ON_THE_MAP * abs(want).max()
+        np.testing.assert_allclose(states[STEP_1 // 2].displacement[moved], 0.5 * want, rtol=0, atol=atol)
         for state in states[STEP_1:]:
-            np.testing.assert_allclose(state.displacement[moved], want, rtol=0, atol=1e-14)
-            np.testing.assert_allclose(state.shell_displacement[moved], want, rtol=0, atol=1e-14)
+            np.testing.assert_allclose(state.displacement[moved], want, rtol=0, atol=atol)
+            np.testing.assert_allclose(state.shell_displacement[moved], want, rtol=0, atol=atol)
             self.assertEqual(float(abs(state.displacement[band]).max()), 0.0)
             self.assertEqual(float(abs(state.shell_displacement[band]).max()), 0.0)
         # The pressure of step 2 lifts the interior on top of the reduction.
@@ -156,7 +162,8 @@ class ReleasedWhenDeclaredInTheStep(unittest.TestCase):
             model.steps[0].boundary.append(r)
         results = run(build_system(model, device=DEVICE))
         moved, want = the_map(model)
-        np.testing.assert_allclose(results.states[STEP_1].displacement[moved], want, rtol=0, atol=1e-14)
+        atol = ON_THE_MAP * abs(want).max()
+        np.testing.assert_allclose(results.states[STEP_1].displacement[moved], want, rtol=0, atol=atol)
         away = abs(results.states[-1].displacement[moved] - want).max()
         self.assertGreater(away, 0.01 * abs(want).max())
 

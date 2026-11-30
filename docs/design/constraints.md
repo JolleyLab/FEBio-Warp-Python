@@ -79,7 +79,7 @@ Masking keeps every unknown in the system and fixes the matrix pattern. Two cons
 
 | Type | FEBio | Needed by | Route A | Route B |
 | --- | --- | --- | --- | --- |
-| Linear constraints | `FELinearConstraintManager`, which the solver consults when it numbers equations and prepares a step | No open input checked | Eliminate through a sparse transformation u = T q applied to the matrix and residual (`bsr_mm`) | Enforce by penalty or multipliers as a term |
+| Linear constraints | `FELinearConstraintManager`, which the solver consults when it numbers equations and prepares a step | No open input checked. The published suture annuloplasty may: its paper names "a linear constraint boundary condition", and FEBio has three features that could be meant, two of them terms and one not linear ([valve_workflow.md](valve_workflow.md), section 4.2) | Eliminate through a sparse transformation u = T q applied to the matrix and residual (`bsr_mm`) | Enforce by penalty or multipliers as a term |
 | Rigid bodies and joints | `FERigidSolver`: rigid body unknowns replace the nodes' own | The mitral dilation model | The same transformation, with rigid body unknowns as extra entries of the field table and their own update rule | Stiff penalty ties, which is not what FEBio does |
 
 Route A keeps FEBio's formulation and costs a matrix product per iteration with a pattern that is fixed once the constraints are known. No choice is proposed here.
