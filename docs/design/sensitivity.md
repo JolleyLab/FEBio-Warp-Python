@@ -1,6 +1,8 @@
 # Sensitivity over steps
 
-First template for discussion, November 30, 2026 (v0.4). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+
+**What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G4.
 
 **What changed from v0.3.** A forward (tangent) sweep is built beside the reverse one: the derivative of every displacement with respect to a set of parameter directions, with the right-hand sides of all directions solved together (`sensitivity/forward.py`). It is section 11, with its equations, what was measured and its decision points F1 to F7. Terms may now state which entries a parameter acts on (`Term.parameter_entries`), which lets directions share residual evaluations. Nothing in the other sections changed but the pointers to it.
 
@@ -318,3 +320,47 @@ Not measured: a model with truss chords at this size (the public valve inputs wi
 - **Sharing for directions over several arrays, or over arrays that are not per element.** A direction that moves two arrays is differenced on its own, as is a material parameter of a part.
 - **Outputs that read the velocity or the acceleration**, and second derivatives.
 - **Material history, a density as a parameter, sticky contact**: as for the reverse sweep.
+
+## 12. Reach and coloring, as a shared tool
+
+Built December 2026 as a first template: `assembly/coloring.py`, tests in `tests/test_tangent_coloring.py`, a tool in `tools/check_tangent.py`. MJ asked on November 30 whether the sharing of section 11 generalizes; this is the general form and its first other use.
+
+**The idea.** A residual is a sum of local pieces: perturbing one unknown, or one parameter of one element, changes it at a few entries only. Two perturbations that change no entry in common can be made in one evaluation, and the change at the entries of each is its own column. This is the coloring of a sparse Jacobian (Curtis, Powell and Reid, 1974). All it needs is the reach of each perturbation, the entries it can change, and `disjoint_groups(reaches, n)` does the grouping, by a greedy pass.
+
+| Perturbation | Where its reach comes from | Used by |
+| --- | --- | --- |
+| A parameter of one element | The term states it: `Term.parameter_entries` (trusses, springs) | `share` of the forward sensitivities (section 11) |
+| An unknown (the displacement of an entry) | Nothing to state: the column of the pattern of the assembled tangent | `tangent_by_differences`, `check_tangent` |
+
+### The tangent against the derivative of the residual
+
+Decision S2 asks every term for a tangent that is the derivative of its residual, "with a finite-difference test per term". Those tests exist per term on dense matrices of a few elements, with two evaluations per unknown. `check_tangent(system, state, before)` does it for a whole model at any state: the entries are grouped so that no two of a group share a row of the tangent's pattern, each group is moved one component at a time, and -dR/du is read off block by block and compared with the tangent the terms assemble. Six evaluations per group, whatever the size. For a state of a dynamic step the velocity and acceleration follow the displacement by FEBio's update, so the mass and damping parts of the tangent are checked with the rest. FEBio's counterpart, by our reading, is the tangent diagnostic of `FEBioTest`, which works element by element.
+
+Measured on CPU with a step of 1e-6, the largest difference relative to the largest entry of the tangent:
+
+| Case, at the last state of its run | Entries | Groups | Evaluations, grouped and one unknown at a time | Exact tangent | The tangent Newton uses |
+| --- | --- | --- | --- | --- | --- |
+| `ch_truss_rest_length` | 4 | 1 | 6 and 6 | 4e-10 | the same tangent |
+| `hex8_pressure` | 8 | 7 | 42 and 24 | 1e-10 | 12 percent (the symmetrized pressure stiffness, section 4) |
+| `sh_lee_sacks_pressure`, dynamic | 98 | 18 | 108 and 444 | 3e-10 | the same tangent |
+| `bk_mass_damping`, dynamic | 8 | 7 | 42 and 24 | 2e-12 | 5e-4 (FEBio's damping stiffness, section 4) |
+| `sh_self_contact_fold`, dynamic, smooth contact | 152 | 22 | 132 and 864 | 3e-10 | the same tangent |
+| The same with FEBio's form of the contact potential | 152 | 22 | 132 and 864 | 5e-4: not a derivative (section 4; decision K7) | the same |
+| `vl_fold_truss_chords`, dynamic, smooth contact and trusses | 155 | 24 | 144 and 870 | 2e-10 | 4e-5 (damping) |
+
+At size, on the closure of the open mitral input (44,646 unknowns, smooth contact tier, at the last of its 245 states; one Quadro RTX 8000 that other jobs were using, one run, `tools/check_tangent.py` with the `cudss` solve for the run): 84 groups, so 504 evaluations of the residual where one unknown at a time would take 86,400; 3.4 s; the exact tangent is the derivative to 2.8e-9 of its largest entry. Not measured: the tangent Newton uses on this input, other states of the run, CPU at this size.
+
+So the check finds each of the known tangents that are not derivatives (section 4), from the outside and without a line per term. On a model of one element it costs more than one unknown at a time (every node couples to every other); the gain starts at a few dozen entries.
+
+**What it does not show.** A coupling that the terms left out of the pattern is not attributed correctly; its part of the difference lands in another block of the same group and shows as a difference there, so the check fails, though the block it names is then not the cause. The residual is evaluated as `update` gives it at each perturbed state, so a term that makes choices there (contact pairs) is differenced at fixed choices only as far as a step of 1e-6 does not change them.
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| G1 | Where the grouping lives | (a) In `sensitivity/forward.py`, where it was first written. (b) A module of its own that both uses share | (b), as built: `assembly/coloring.py`. The name and the place are for MJ to settle | MJ |
+| G2 | Whether the whole-model tangent check replaces the dense per-term checks in the tests | (a) Keep both. (b) Move the per-term checks to it | (a) for now: the per-term checks compare with closed forms as well. New terms could start with `check_tangent` on a small run | Steve, Jeff, MJ |
+| G3 | Tangents from the residual by the tape with grouped seeds (decision S10, option b) | With the same groups, a reverse pass seeded on one group of rows gives those rows of dR/du exactly: an exact tangent of a new term from its residual, in a fixed number of passes | Not built. The next use, if wanted: it would also make the columns dR/dp of section 11 exact for per-element parameters (decision F3 would go). A question for the Warp team: whether many seeds per pass is the intended way to get a sparse Jacobian from a `wp.Tape` | Warp team, MJ |
+| G4 | Per-element parameters of shells and solids | They state nothing yet; material arrays are per part | When a per-element material map exists, its domain states the nodes of each element, and the directions share as chord parameters do | MJ |
+
+Does not apply, and is not planned: anything that passes through a solve (differences of whole runs couple everything), and parameters shared by a whole part.
