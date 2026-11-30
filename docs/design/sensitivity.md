@@ -54,7 +54,7 @@ The kernels are the forward ones. `linearize` is never taped.
 | Materials with history | Trial and committed history kept apart, so a step can be revisited | In the material layer for uniaxial models; `commit` and `rollback` are called and do nothing in the run path |
 | Contact | Pairs frozen at each converged State and stored with it | Built: done at every converged state of a run (section 5) |
 | Time step controller | Step sizes treated as fixed in the reverse sweep | The run path note states this |
-| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist, as do the `C` of a mass damping load, the vector of a constant body force, the scale of a nodal load, `kc` of a contact potential and the penalties of a `sliding-elastic` interface and a `slide-line` constraint. The mass carries no gradient yet; boundary values are proposed in the constraints note |
+| Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist, as do the `C` of a mass damping load, the vector of a constant body force, the scale of a nodal load, `kc` of a contact potential and the penalties of a `sliding-elastic` interface and a `slide-line` constraint. The mass carries no gradient yet; boundary values are proposed in the constraints note, and the values of a rigid motion the input prescribes are not parameters either ([constraints.md](constraints.md), section 6: gradients with respect to material parameters are checked with such a body in the model) |
 
 ## 4. Tangents that are not derivatives
 
