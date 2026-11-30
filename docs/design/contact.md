@@ -194,7 +194,7 @@ That the time steps and iterations are FEBio's in every step means the releases 
 
 **Gradients: not planned** (decided November 30). The adjoint refuses a system with the term, with the reason, so that a gradient through such a model fails where it would otherwise be wrong: the attachments are kept for the state being solved, not per stored state, and the reverse sweep would need them per state.
 
-**For the FEBio team** ([deviations.md](deviations.md), section 5, questions 15 to 17): the offset normal that does not turn; a projection without a search radius; and the nearest node as the projection, which keeps facet coordinates (0, 0) with the node's position.
+**For the FEBio team** ([deviations.md](deviations.md), section 5, questions 18 to 20): the offset normal that does not turn; a projection without a search radius; and the nearest node as the projection, which keeps facet coordinates (0, 0) with the node's position.
 
 ## Initial explorations
 

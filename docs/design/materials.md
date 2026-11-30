@@ -151,7 +151,7 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Deviatoric part implemented; needs a three-field element to run |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
 | Linear springs | `linear spring`, `tension-only linear spring` | Chordae with the slack length and the stiffness as parameters | Implemented, with a smooth form of the second that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
-| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
+| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material, and a one-term `Ogden truss` law for the nonlinear response of chordae, also not a FEBio material and checked against FEBio's solid `Ogden` in uniaxial stress ([trusses and springs note](trusses_and_springs.md), section 13) |
 
 Deferred until a project needs them: Ogden, anisotropic Lee-Sacks, fiber components and continuous fiber distributions, a three-dimensional superelastic law.
 

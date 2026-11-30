@@ -7,6 +7,11 @@
 data: a log file beside the plot file (the same name with .log) and the data
 files the records name, in that folder.
 
+With `--axial-force`, `run` also writes the axial force of each truss part
+(the chord tension), which FEBio has no output for, to a data file of its own
+beside the plot file, and to a cell array of the VTKHDF file if one is written
+(output/truss_force.py).
+
 `inspect` prints the coverage report: every feature of the file and whether
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
@@ -43,6 +48,12 @@ def main(argv=None):
                 ),
             )
             p.add_argument("--vtkhdf", help="also write results as VTKHDF")
+            p.add_argument(
+                "--axial-force",
+                action="store_true",
+                help="also write the axial force of each truss part (the chord tension) to a data file "
+                "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
+            )
             p.add_argument("--device", default=None)
             # One option per area where this code has a form of its own
             # beside FEBio's (analysis/choices.py). That module does not
@@ -58,6 +69,9 @@ def main(argv=None):
                 )
             p.add_argument(
                 "--spring-smoothing-length", type=float, default=None, help="with --springs smooth: the rounding length"
+            )
+            p.add_argument(
+                "--truss-smoothing-strain", type=float, default=None, help="with --trusses smooth: the rounding strain"
             )
             p.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
     args = parser.parse_args(argv)
@@ -83,6 +97,8 @@ def main(argv=None):
             chosen[c.argument] = getattr(args, c.argument)
     if args.spring_smoothing_length is not None:
         chosen["spring_smoothing_length"] = args.spring_smoothing_length
+    if args.truss_smoothing_strain is not None:
+        chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
     try:
         system = build_system(model, device=args.device, **chosen)
         print(describe(system.choices))
@@ -115,8 +131,13 @@ def main(argv=None):
     if write_log:
         for written in write_logfile(model, results, log_path, overwrite=True):
             print(f"wrote {written}")
+    if args.axial_force:
+        from .output.truss_force import write_axial_force
+
+        for written in write_axial_force(model, results, Path(out).with_suffix("")):
+            print(f"wrote {written}")
     if args.vtkhdf:
-        write_vtkhdf(model, results, args.vtkhdf)
+        write_vtkhdf(model, results, args.vtkhdf, axial_force=args.axial_force)
         print(f"wrote {args.vtkhdf}")
     return 0
 

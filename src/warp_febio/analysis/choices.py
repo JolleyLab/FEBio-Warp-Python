@@ -148,6 +148,27 @@ CHOICES = (
         why="FEBio's law is the default: rounding changes the model by a length only the user can choose",
     ),
     Choice(
+        area="trusses in compression",
+        argument="trusses",
+        default="febio",
+        febio="febio",
+        values={
+            "febio": "the trusses as the input has them: FEBio's linear truss carries compression",
+            "tension-only": (
+                "every linear truss part carries nothing below a stretch of 1, as a chord does; the same "
+                "while it is stretched"
+            ),
+            "smooth": (
+                "tension-only with the corner at a stretch of 1 rounded over truss_smoothing_strain, which "
+                "must be given; for optimization"
+            ),
+        },
+        why=(
+            "FEBio's law is the default: whether a truss is a chord that goes slack, and how far a corner "
+            "may be rounded, are for the user to say (docs/design/trusses_and_springs.md, section 13)"
+        ),
+    ),
+    Choice(
         area="hex8 solids",
         argument="solids",
         default="dedicated",

@@ -988,7 +988,9 @@ class ChordTensionGradientTests(unittest.TestCase):
             term.area.assign(np.array([1.0, 0.7, 1.3, 0.9]))
 
         gradients, checked = self.check_tension("ch_truss_chords", distinct_areas)
-        self.assertEqual(checked, 16)  # 12 chord and block values, and the load on each of 4 nodes
+        # 12 chord and block values, the load on each of 4 nodes, and the
+        # reference position of the two ends of each of 4 trusses.
+        self.assertEqual(checked, 40)
         self.assertEqual(gradients["Chords.material"][0, 1], 0.0)  # v does not enter the force
 
     def test_tension_only_truss_chord_tension_with_a_slack_chord(self):
@@ -1067,7 +1069,7 @@ class ChordTensionGradientTests(unittest.TestCase):
             return float(u[:8, 2].sum()), dJ
 
         rows = check_parameter_gradients(system, output)
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 40)  # 24 of them the reference positions of the truss ends
         for row in rows:
             self.assertLess(row.relative_error, 2e-5, msg=f"{row.parameter}{row.index}")
 

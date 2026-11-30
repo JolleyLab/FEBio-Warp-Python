@@ -67,6 +67,47 @@ def tension_only_linear_truss_update(log_stretch: Any, p: Any, committed: Any):
     return wp.where(active, p[0] * log_stretch, zero), wp.where(active, p[0], zero), committed
 
 
+@wp.func
+def smooth_tension_only_linear_truss_update(log_stretch: Any, p: Any, committed: Any):
+    """The tension-only linear truss with a rounded corner. FEBio-Warp only.
+
+    With x = ln(lambda) and w the smoothing strain (p[2]):
+
+        x <= -w          tau = 0                      d(tau)/dx = 0
+        -w < x < w       tau = E (x + w)^2 / (4 w)    d(tau)/dx = E (x + w) / (2 w)
+        x >= w           tau = E x                    d(tau)/dx = E
+
+    The stress and its slope are both continuous, and the slope is the exact
+    derivative of the stress. Outside the band the law is the tension-only
+    linear truss, so above it FEBio's "linear truss"; with w = 0 it is the
+    tension-only linear truss everywhere, active at lambda = 1. It is the
+    form of the "smooth tension-only linear spring"
+    (materials/models/linear_spring.py), with the logarithmic stretch in the
+    place of the elongation, since that is the strain of FEBio's truss law.
+
+    Why: the tension-only law has a jump in its slope at lambda = 1, where a
+    gradient with respect to the rest length is one-sided and a finite
+    difference misleads. A chord near its rest length is the common case in
+    a valve, so optimization over chord lengths meets that corner.
+
+    What the rounding costs: inside the band the stress differs from the
+    tension-only law by at most E w / 4, reached at lambda = 1, where this
+    truss pulls with E w / 4 and the tension-only one with nothing. So w is
+    chosen small against the strains of interest, and a truss at its rest
+    length carries a small tension.
+
+    Written without a data-dependent branch, as the smooth spring is.
+    """
+    zero = log_stretch.dtype(0.0)
+    w = p[2]
+    w_safe = wp.where(w > zero, w, log_stretch.dtype(1.0))
+    t = wp.clamp(log_stretch + w, zero, log_stretch.dtype(2.0) * w)
+    beyond = log_stretch >= w
+    tau = wp.where(beyond, p[0] * log_stretch, p[0] * t * t / (log_stretch.dtype(4.0) * w_safe))
+    slope = wp.where(beyond, p[0], p[0] * t / (log_stretch.dtype(2.0) * w_safe))
+    return tau, slope, committed
+
+
 LINEAR_TRUSS = UniaxialModel(
     name="linear_truss",
     param_names=("E", "v"),
@@ -89,6 +130,19 @@ TENSION_ONLY_LINEAR_TRUSS = UniaxialModel(
     initial_state=(0.0,),
     source="FEBio-Warp; the tension branch is FEBioMech/FETrussMaterial.cpp",
     febio_type="tension-only linear truss",
+)
+
+
+# FEBio-Warp only, as the tension-only truss is. The third parameter is the
+# half-width of the rounded band, in logarithmic stretch.
+SMOOTH_TENSION_ONLY_LINEAR_TRUSS = UniaxialModel(
+    name="smooth_tension_only_linear_truss",
+    param_names=("E", "v", "smoothing_strain"),
+    state_names=("unused",),
+    update=smooth_tension_only_linear_truss_update,
+    initial_state=(0.0,),
+    source="FEBio-Warp; above the band it is FEBioMech/FETrussMaterial.cpp",
+    febio_type="smooth tension-only linear truss",
 )
 
 

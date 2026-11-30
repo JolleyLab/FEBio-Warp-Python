@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Forty-eight small FEBio 4.0 input files for features the FEBio test suite
+Fifty-one small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -60,7 +60,7 @@ two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
 (`tests/test_valve_outputs.py`, `tests/test_log_data.py`; docs/design/output.md), whose reference also
 holds FEBio's plot file and the data files its log records name (`febio/vo_fold_with_chords.xplt`,
-`febio/vo_fold_with_chords.files/`); the plot file of `ch_truss_chords` is kept too, for `truss stretch`. A note on `generate.py`: the comment at the head of several stored inputs is the
+`febio/vo_fold_with_chords.files/`); the plot file of `ch_truss_chords` is kept too, for `truss stretch`. Two truss inputs for chordae, written by `generate_trusses.py` (which `generate.py` calls): `ch_truss_rest_length`, a truss-only network, and `vl_fold_truss_chords`, a folded leaflet with self-contact, pressure, mass damping and a branched truss network in a dynamic step (`tests/test_truss_chordae.py`; docs/design/trusses_and_springs.md, section 13). From the same file, `ch_ogden_uniaxial`: one hex8 of FEBio's solid `Ogden` in uniaxial stress, FEBio's side of the `Ogden truss` law, which FEBio does not have (`tests/test_ogden_truss.py`). A note on `generate.py`: the comment at the head of several stored inputs is the
 docstring of its function, and Python 3.13 strips the indentation of a docstring
 where 3.12, the version of this project, keeps it. Run under 3.12 the script
 rewrites those inputs with an indented comment, which changes their hashes and
@@ -71,4 +71,4 @@ give the same file under both. The others wait on the features they need:
 prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
-chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs.
+chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs, `vl_` valve-like cases.

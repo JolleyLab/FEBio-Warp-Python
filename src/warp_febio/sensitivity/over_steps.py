@@ -51,9 +51,10 @@ Several analysis steps (docs/design/steps.md)
     through.
 
 Limits of this template
-    The mass carries no gradient (it is a constant
-    of the system), so a density or a truss area is differentiated through
-    the stiffness only; the C of a mass damping load does carry one. Materials with
+    The mass of a truss follows its area and carries a gradient to it
+    (`Term.write_mass`); the mass of the other domains is a constant of the
+    system, and no density is a parameter. The C of a mass damping load
+    does carry a gradient. Materials with
     history are not covered. Contact with FEBio's form of the law gives a
     gradient that is off, as for one solve; use the smooth tier.
 """
@@ -210,6 +211,10 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
                 if not term.internal:
                     term.update(first)
                     term.residual(first, None, F)
+            # M a_0 = F: where the mass follows a parameter (a truss area),
+            # a_0 depends on it through the mass too.
+            system.refresh_mass()
+            system.apply_mass(first.a, F, -1.0)
         tape.backward(grads={F: mu})
         for key, array in params.items():
             totals[key] += array.grad.numpy()

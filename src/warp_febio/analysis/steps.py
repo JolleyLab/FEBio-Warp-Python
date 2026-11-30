@@ -58,8 +58,12 @@ from ..elements.line_builders import (
     build_truss_domain,
     discrete_coverage,
     is_truss,
+    rest_length_rows,
+    set_rest_lengths,
+    slack_junction_note,
     smooth_spring_report,
     truss_coverage,
+    truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
@@ -137,7 +141,9 @@ def inspect_model(model):
     return report
 
 
-def select_domain(model, block, fields, directors, device, solids="dedicated"):
+def select_domain(
+    model, block, fields, directors, device, solids="dedicated", trusses="febio", truss_smoothing_strain=0.0
+):
     """The domain term for one element block.
 
     FEBio counterpart: FESolidDomainFactory, which picks the domain class
@@ -156,7 +162,7 @@ def select_domain(model, block, fields, directors, device, solids="dedicated"):
     if rigid.is_geometry_rigid_part(model, block.name):
         return rigid.RigidGeometryPart(block.name)
     if is_truss(block, dom):
-        return build_truss_domain(model, block, fields, device)
+        return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
     bound, _ = bind_material(model.material(dom.material), model)
     conn = block.connectivity
     nodes = model.mesh.nodes
@@ -229,10 +235,13 @@ def build_system(
     contact: str = DEFAULTS["contact"],
     springs: str = DEFAULTS["springs"],
     spring_smoothing_length: float | None = None,
+    trusses: str = DEFAULTS["trusses"],
+    truss_smoothing_strain: float | None = None,
     damping_tangent: str = DEFAULTS["damping_tangent"],
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
     nonlinear: str = DEFAULTS["nonlinear"],
     material_tangent: str = DEFAULTS["material_tangent"],
+    rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
 
@@ -258,6 +267,13 @@ def build_system(
     input, which must then be given; elements/line_builders.py,
     SPRING_MODES). For optimization. Not FEBio's model: the coverage report
     lists the springs it changes and by how much the force can differ.
+    trusses: "febio" (the trusses as the input has them, the default: FEBio's
+    linear truss carries compression), "tension-only" (every linear truss
+    part carries nothing below a stretch of 1, as a chord does) or "smooth"
+    (the same with the corner rounded over `truss_smoothing_strain`, a
+    logarithmic strain, which must then be given; for optimization);
+    elements/line_builders.py, TRUSS_MODES. Not FEBio's model: the coverage
+    report lists the parts it changes.
     damping_tangent: "exact" (the default: the derivative of the mass
     damping force) or "febio" (FEBio's stiffness for it, which reproduces
     FEBio's iteration counts); System.damping_tangent.
@@ -282,6 +298,14 @@ def build_system(
     and hex8 with solids="warp.fem") have the exact tangent only; the
     coverage report says so where a material sets `tangent_scale`.
 
+    rest_length: rest lengths of trusses and springs other than their node
+    distances, as {truss part name or discrete set name: one length per
+    element, or one number}. Not a FEBio input (FEBio takes the length from
+    the reference node positions); for a chord made longer or shorter
+    without moving a node. The coverage report has a row for each part or
+    set it changes, and says what the outputs then mean
+    (elements/line_builders.py, set_rest_lengths).
+
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
     """
@@ -289,6 +313,7 @@ def build_system(
         solids=solids,
         contact=contact,
         springs=springs,
+        trusses=trusses,
         damping_tangent=damping_tangent,
         slide_line_tangent=slide_line_tangent,
         nonlinear=nonlinear,
@@ -303,9 +328,18 @@ def build_system(
         )
     if springs == "febio" and spring_smoothing_length is not None:
         raise ValueError('spring_smoothing_length has no effect without springs="smooth"')
+    if trusses == "smooth" and (truss_smoothing_strain is None or truss_smoothing_strain < 0.0):
+        raise ValueError(
+            'trusses="smooth" needs truss_smoothing_strain: the logarithmic strain over which the corner of a '
+            "tension-only truss is rounded (0 gives the tension-only law)"
+        )
+    if trusses != "smooth" and truss_smoothing_strain is not None:
+        raise ValueError('truss_smoothing_strain has no effect without trusses="smooth"')
     report = inspect_model(model)
     if not report.runnable:
         raise CoverageError(report)
+    for row in truss_mode_report(model, trusses, float(truss_smoothing_strain or 0.0)):
+        report.add(*row)
     if springs == "smooth":
         for row in smooth_spring_report(model, float(spring_smoothing_length)):
             report.add(*row)
@@ -383,7 +417,10 @@ def build_system(
     device = wp.get_device(device)
     fields = build_field_table(model)
     directors = shell_directors(model)
-    terms = [select_domain(model, b, fields, directors, device, solids) for b in model.mesh.blocks]
+    terms = [
+        select_domain(model, b, fields, directors, device, solids, trusses, float(truss_smoothing_strain or 0.0))
+        for b in model.mesh.blocks
+    ]
     # Springs of the Discrete section: one term per spring law in use.
     terms += build_discrete_domains(model, fields, device, springs, float(spring_smoothing_length or 0.0))
     # Reference density of each part (FEBio: FEElasticMaterial::Density, 1
@@ -450,6 +487,10 @@ def build_system(
                             + ": the same solution as with FEBio's stiffness, in fewer iterations. For FEBio's "
                             'iteration path: build_system(model, slide_line_tangent="febio")',
                         )
+    if rest_length:
+        set_rest_lengths(terms, rest_length)
+        for row in rest_length_rows(terms):
+            report.add(*row)
     system = System(model, fields, terms, device)
     system.report = report
     system.springs = springs
@@ -692,6 +733,13 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     `linear_solver` says."""
     say = log or (lambda *_: None)
     model = system.model
+    # Rest lengths can also be changed on the parameter arrays after the
+    # system is built (a design variable). The report of the run says so.
+    report = getattr(system, "report", None)
+    if report is not None:
+        report.entries = [e for e in report.entries if e.febio_name not in ("rest length", "reference position")]
+        for row in rest_length_rows(system.all_terms):
+            report.add(*row)
     asked_solver = linear_solver
     results = Results()
     states = []
@@ -758,6 +806,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
                     dt = controller.retry(dt)
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
                     continue
+                # Not FEBio's message: a likely cause this package can name.
+                note = slack_junction_note(system, state)
+                if note:
+                    raise SolveError(f"{err}. {note}") from err
                 raise
             if first_time_step:
                 first_time_step = False

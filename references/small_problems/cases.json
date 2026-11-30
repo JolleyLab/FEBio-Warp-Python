@@ -415,5 +415,34 @@
    "deformable primary",
    "solid secondary"
   ]
+ },
+ {
+  "case": "ch_truss_rest_length",
+  "tier": 2,
+  "tags": [
+   "linear truss",
+   "linear-truss",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "vl_fold_truss_chords",
+  "tier": 2,
+  "tags": [
+   "linear truss",
+   "contact potential",
+   "self-contact",
+   "pressure",
+   "mass damping",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "ch_ogden_uniaxial",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "prescribed displacement"
+  ]
  }
 ]

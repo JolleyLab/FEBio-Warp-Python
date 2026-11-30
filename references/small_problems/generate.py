@@ -2675,6 +2675,10 @@ def main() -> None:
     cases["st_block_released"] = (
         sticky_block_on_slab(max_traction=RELEASE[0], snap_tol=RELEASE[1]), 2,
         ["sticky", "max_traction", "snap_tol", "deformable primary", "solid secondary"])  # fmt: skip
+    # Trusses as chordae, kept in a file of their own (generate_trusses.py).
+    from generate_trusses import cases as truss_cases
+
+    cases.update(truss_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():
