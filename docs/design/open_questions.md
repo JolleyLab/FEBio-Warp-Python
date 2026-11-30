@@ -51,7 +51,7 @@ The requests are numbered as in [cudss_needs.md, section 3](cudss_needs.md#3-wha
 | 4 | The symmetric matrix type: the gain to expect, and how indefinite matrices are handled | Open |
 | 5 | Block (BSR) input in place of scalar CSR | Open |
 | 6 | Memory shared with the pools of CuPy and Warp, after `ALLOC_FAILED` on a nearly empty GPU | Open |
-| 7 | The cost of a solve on existing factors, and several right-hand sides per call | Open |
+| 7 | The cost of a solve on existing factors, and several right-hand sides per call. Since November 30 also: could `reset_operands` take a right-hand side with another number of columns, so that factors made for a vector serve a matrix ([linear_solve.md](linear_solve.md#factor-and-back-substitute-as-two-calls))? | Open |
 | 8 | The deterministic mode of cuDSS is reachable only through `nvmath.bindings.cudss`. Could `DirectSolver` expose it? ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run)) | Open |
 | 9 | Factors stored in single precision (cuDSS 1.0): with a quasi-Newton strategy the factors are an approximation, so cheaper ones may do. Not tried, for the reason of request 2 ([linear_solve.md](linear_solve.md#what-warp-and-cudss-offer-for-this-as-surveyed)) | Open |
 

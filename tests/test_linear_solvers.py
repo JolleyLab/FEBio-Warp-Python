@@ -158,6 +158,48 @@ class FactorThenBackSolve(unittest.TestCase):
         with self.assertRaises(SolveError):
             factor(A, "sparse")
 
+    def many_right_hand_sides(self, cases, count=7):
+        """`back_solve_many`: one row per right-hand side, against a dense
+        host solve of each, to 1e-9 of the largest entry (the tolerance of
+        `back_solve` above; the Krylov methods stop at 1e-13 of |b|)."""
+        rng = np.random.default_rng(6)
+        for symmetric, methods in cases:
+            A, K = block_matrix(symmetric=symmetric)
+            B = rng.normal(size=(count, A.nrow, 3))
+            expected = np.linalg.solve(K, B.reshape(count, -1).T).T.reshape(B.shape)
+            for method in methods:
+                with self.subTest(method=method, symmetric=symmetric):
+                    before = dict(warp_linear.STATS)
+                    factors = factor(A, method)
+                    X = factors.back_solve_many(wp.array(B, dtype=wp.vec3d, device=DEVICE))
+                    self.assertEqual(X.shape, (count, A.nrow))
+                    self.assertEqual(str(X.device), str(wp.get_device(DEVICE)))
+                    np.testing.assert_allclose(X.numpy(), expected, rtol=0, atol=1e-9 * abs(expected).max())
+                    self.assertEqual(warp_linear.STATS["factorizations"] - before["factorizations"], 1)
+                    self.assertEqual(warp_linear.STATS["back_solves"] - before["back_solves"], count)
+                    # The same factors still take one vector.
+                    x = factors.back_solve(wp.array(B[2], dtype=wp.vec3d, device=DEVICE))
+                    np.testing.assert_allclose(x.numpy(), expected[2], rtol=0, atol=1e-9 * abs(expected).max())
+
+    def test_many_right_hand_sides_in_one_call(self):
+        """The host LU with a matrix right-hand side, and an iterative
+        method, which solves the rows one after the other."""
+        self.many_right_hand_sides([(True, ("direct", "sparse", "cg"))])
+
+    @full_tier("every method on a symmetric and a non-symmetric matrix, and the dense solve; about 5 s on CPU")
+    def test_many_right_hand_sides_with_every_method(self):
+        self.many_right_hand_sides([(True, ("bicgstab", "gmres")), (False, ("direct", "sparse", "bicgstab", "gmres"))])
+        limit, warp_linear.DENSE_LIMIT = warp_linear.DENSE_LIMIT, 1000
+        try:  # without SciPy: the dense solve takes the matrix right-hand side
+            self.many_right_hand_sides([(False, ("direct",))])
+        finally:
+            warp_linear.DENSE_LIMIT = limit
+
+    def test_many_right_hand_sides_need_one_row_each(self):
+        A, _ = block_matrix()
+        with self.assertRaises(ValueError):
+            factor(A, "sparse").back_solve_many(wp.zeros(A.nrow, dtype=wp.vec3d, device=DEVICE))
+
     def test_unknown_method_is_refused(self):
         A, _ = block_matrix()
         with self.assertRaises(ValueError):

@@ -239,6 +239,17 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 
 A cuDSS solver holds the factors of one matrix at a time, per device and size of system. Factors that a later factorization on the same solver has replaced refuse a `back_solve`, so a caller cannot use them by mistake. `warp_linear.STATS` counts factorizations and back-solves and the seconds in each (on CUDA after a wait for the device).
 
+**Several right-hand sides in one call** (built November 30, for the forward sensitivities of [sensitivity.md](sensitivity.md), section 11). The object `factor` returns also has `back_solve_many(B)`: `B` and the result are two-dimensional `vec3d` arrays on the device, one right-hand side per row. FEBio's `LinearSolver::BackSolve` takes one vector; Pardiso itself takes several.
+
+| Method | `back_solve_many` |
+| --- | --- |
+| `"direct"`, `"sparse"` | SuperLU's solve with a matrix right-hand side, one call; without SciPy, LAPACK's with the dense matrix |
+| `"cudss"` | With `factor(A, "cudss", columns=k)`: cuDSS's solve phase with a right-hand side of k columns, k rows of `B` per call, the last call padded with zero columns. Without `columns`: row by row |
+| `"cudss-padded"`, `"cudss-reuse"` | Row by row |
+| `"cg"`, `"bicgstab"`, `"gmres"` | Row by row: one Krylov solve each |
+
+Why `columns` is an argument of `factor` and not of the solve: nvmath-python 1.0.1 fixes the shape of the right-hand side when a `DirectSolver` is made, and `reset_operands` refuses another shape, by our reading and as tried on November 30 ("The shape of 'b' ((3000, 7)) doesn't match the original one ((3000,))"). So factors made for a vector cannot take a matrix. A matrix right-hand side therefore has a solver of its own per number of columns (`cudss.solver_for(A, columns)`), beside the one Newton uses, with its own analysis and its own factors. It costs one more analysis per pattern and a second set of factors in memory, and it means the forward sensitivities cannot use the factors a Newton iteration left behind even where Newton's tangent is the exact one. Request 7 of [cudss_needs.md](cudss_needs.md) now asks for this. Measured on the same day with nvmath-python 1.0.1 and cuDSS 0.8.0.10 on a Quadro RTX 8000, on a shell-like matrix of 30,000 unknowns: a factorization 10 ms; a solve of 1, 16, 144 and 1,024 right-hand sides 0.9, 2.3, 10.6 and 68 ms. Tests: `tests/test_linear_solvers.py` (host and Krylov), `tests/test_cudss_reuse.py` (cuDSS, with a call that is padded).
+
 ### FEBio's quasi-Newton strategy
 
 Built November 28 in `solvers/nonlinear/newton.py`: a `Strategy` object beside `solve_step`, which keeps the line search, the convergence check and the contact step rule. A run chooses it through `build_system(model, nonlinear=...)`, and `run` makes one strategy object per analysis step, as FEBio has one solver per step ([deviations.md](deviations.md), table of defaults):
