@@ -310,6 +310,15 @@ class TrussDomain(AxialOutputs, Term):
             "reference_position": self.X,
         }
 
+    def parameter_entries(self, key: str) -> np.ndarray | None:
+        """The two end entries of each truss, for its area, rest length and
+        anchor positions: the axial force, the mass and a body force of a
+        truss all act on its own two nodes. None for the material
+        parameters, which every truss of the part shares."""
+        if key in ("area", "rest_length", "reference_position"):
+            return self.emap.numpy()
+        return None
+
     # -- beyond Term ---------------------------------------------------------
 
     @property

@@ -287,6 +287,21 @@ class DiscreteDomain(AxialOutputs, Term):
             out[f"{name}.rest_length"] = self.rest_length[start:end]
         return out
 
+    def parameter_entries(self, key: str) -> np.ndarray | None:
+        """The two end entries of each spring, for the rest lengths of a
+        discrete set (or of the whole domain). None for the material
+        parameters, which the springs of a set share."""
+        if not key.endswith(".rest_length"):
+            return None
+        emap = self.emap.numpy()
+        if not self.set_slices:
+            return emap if key == f"{self.name}.rest_length" else None
+        name = key[: -len(".rest_length")]
+        if name not in self.set_slices:
+            return None
+        _, start, end = self.set_slices[name]
+        return emap[start:end]
+
     # -- beyond Term ---------------------------------------------------------
 
     @property

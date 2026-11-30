@@ -47,6 +47,9 @@ How dR/dp dp is formed
     round-off where the residual is linear in the parameter (a pressure, a
     modulus, an area) and of second order in h otherwise; `stencil=4` uses
     four evaluations and is of fourth order (decision F1 of the note).
+    Directions whose terms state that they act on no free entry in common
+    (`Term.parameter_entries`: the rest lengths of chords with no free node
+    in common) are moved together and share the evaluations (`share`).
 
 Held fixed
     As in the reverse sweep (decision S3): the step sizes, the contact
@@ -86,11 +89,13 @@ BATCH = 256
 #: Seconds spent in the two parts of a sensitivity, for measurements: forming
 #: the columns dR/dp dp, and the tangent with its factorization and
 #: substitutions. On a CUDA device each includes a wait for the device.
-STATS = {"seconds_columns": 0.0, "seconds_solve": 0.0}
+#: `residual_evaluations` counts the evaluations of the residual (or of the
+#: terms of a direction) that the columns took.
+STATS = {"seconds_columns": 0.0, "seconds_solve": 0.0, "residual_evaluations": 0}
 
 
 def reset_stats() -> None:
-    STATS["seconds_columns"], STATS["seconds_solve"] = 0.0, 0.0
+    STATS["seconds_columns"], STATS["seconds_solve"], STATS["residual_evaluations"] = 0.0, 0.0, 0
 
 
 def _timed(system: System, key: str, start: float) -> None:
@@ -124,6 +129,25 @@ def _add_to_row(
     """out[j] += alpha x on the free components."""
     i = wp.tid()
     out[j, i] = out[j, i] + alpha * wp.cw_mul(x[i], free[i])
+
+
+@wp.kernel
+def _add_shared(
+    x: wp.array(dtype=vec3d),
+    weight: wp.float64,
+    scale: wp.array(dtype=wp.float64),
+    member: wp.array(dtype=wp.int32),
+    entry: wp.array(dtype=wp.int32),
+    free: wp.array(dtype=vec3d),
+    out: wp.array2d(dtype=vec3d),
+):
+    """One evaluation shared by several directions: out[member[i],
+    entry[i]] += weight scale[i] x[entry[i]] on the free components, over
+    the (direction, entry) pairs of a group. Each pair occurs once."""
+    i = wp.tid()
+    e = entry[i]
+    j = member[i]
+    out[j, e] = out[j, e] + (weight * scale[i]) * wp.cw_mul(x[e], free[e])
 
 
 @wp.kernel
@@ -224,7 +248,9 @@ class _Directions:
     needs: the base values of the arrays they move, a step per direction and
     the terms each one acts on."""
 
-    def __init__(self, system: System, directions, rel_step: float, stencil: int, local: bool, steps=None):
+    def __init__(
+        self, system: System, directions, rel_step: float, stencil: int, local: bool, steps=None, share: bool = True
+    ):
         if stencil not in STENCILS:
             raise ValueError(f"stencil must be one of {sorted(STENCILS)}")
         self.system, self.stencil, self.local = system, STENCILS[stencil], local
@@ -265,11 +291,33 @@ class _Directions:
             self.steps = [float(h) for h in steps]
         # Which term holds each array (by the names of System.parameters),
         # which terms' mass follows their parameters, and the damping loads.
-        self.owner = {}
+        self.owner, own_key = {}, {}
         for term in system.all_terms:
             qualified = getattr(term, "qualified_parameters", False)
             for key in term.parameters():
-                self.owner[key if qualified else f"{term.name}.{key}"] = term
+                name = key if qualified else f"{term.name}.{key}"
+                self.owner[name], own_key[name] = term, key
+        # For sharing: the entries each direction acts on, where its term
+        # states them (Term.parameter_entries). A direction over one array
+        # with one row per element reaches the entries of the rows it moves.
+        self.share = share
+        self.reach = [None] * len(self.directions)
+        self._groups = {}
+        if share:
+            entries = {}
+            for j, d in enumerate(self.directions):
+                if len(d) != 1:
+                    continue
+                ((key, dp),) = d.items()
+                if key not in self.owner:
+                    continue
+                if key not in entries:
+                    entries[key] = self.owner[key].parameter_entries(own_key[key])
+                if entries[key] is None or len(entries[key]) != self.base[key].shape[0]:
+                    continue
+                dp = np.asarray(dp, dtype=np.float64)
+                moved = np.flatnonzero(dp.reshape(dp.shape[0], -1).any(axis=1))
+                self.reach[j] = np.unique(np.asarray(entries[key])[moved])
         self.mass_writers = {id(term) for term, _ in getattr(system, "_mass_writers", [])}
 
     def __len__(self) -> int:
@@ -283,6 +331,63 @@ class _Directions:
         for key in self.directions[j]:
             self.arrays[key].assign(self.base[key])
 
+    def groups(self) -> tuple:
+        """(alone, shared) for the current analysis step: the directions
+        differenced one at a time, and groups of directions that reach no
+        free entry in common, each a dict with its members, the change of
+        each array per unit offset, and the (direction, entry, 1/h) triples
+        on the device. An entry whose components are all constrained
+        carries no sensitivity and does not count: chords that meet at a
+        fixed papillary tip can share. A direction that reaches no free
+        entry has a zero column and is in neither list."""
+        system = self.system
+        if system.step in self._groups:
+            return self._groups[system.step]
+        free = system.fields.free.any(axis=1)
+        alone, shared, used = [], [], []
+        for j, stated in enumerate(self.reach):
+            if stated is None:
+                alone.append(j)
+                continue
+            reach = stated[free[stated]]
+            if reach.size == 0:
+                continue
+            # The first group none of whose directions reaches these entries.
+            place = next((g for g, taken in enumerate(used) if not taken[reach].any()), len(shared))
+            if place == len(shared):
+                shared.append({"members": [], "pairs": []})
+                used.append(np.zeros(system.n, dtype=bool))
+            used[place][reach] = True
+            shared[place]["members"].append(j)
+            shared[place]["pairs"].append((j, reach))
+        for group in shared:
+            delta = {}
+            for j in group["members"]:
+                for key, dp in self.directions[j].items():
+                    delta[key] = delta.get(key, 0.0) + self.steps[j] * np.asarray(dp, dtype=np.float64)
+            group["delta"] = delta
+            member = np.concatenate([np.full(len(reach), j) for j, reach in group["pairs"]])
+            entry = np.concatenate([reach for _, reach in group["pairs"]])
+            scale = np.concatenate([np.full(len(reach), 1.0 / self.steps[j]) for j, reach in group["pairs"]])
+            dev = dict(device=system.device)
+            group["member"] = wp.array(member, dtype=wp.int32, **dev)
+            group["entry"] = wp.array(entry, dtype=wp.int32, **dev)
+            group["scale"] = wp.array(scale, dtype=wp.float64, **dev)
+        self._groups[system.step] = (alone, shared)
+        return alone, shared
+
+    def _local_call(self, keys, evaluate, local_evaluate, acting):
+        """The evaluation for directions over the arrays `keys`: the whole
+        vector, or with `local` the terms that hold those arrays."""
+        if not (self.local and local_evaluate is not None):
+            return evaluate
+        owners = [self.owner[key] for key in keys if key in self.owner]
+        terms = [t for t in {id(t): t for t in owners}.values() if id(t) in acting]
+        # A key no term holds is the C of a damping load, which acts
+        # through the mass, as a truss area does.
+        with_mass = any(key not in self.owner for key in keys) or any(id(t) in self.mass_writers for t in owners)
+        return lambda: local_evaluate(terms, with_mass)
+
     def derivative(self, evaluate, out: wp.array, local_evaluate=None) -> None:
         """out[j] += d/d(eps) evaluate() at p + eps dp_j, on the free
         components, for every direction j.
@@ -294,19 +399,13 @@ class _Directions:
         """
         system = self.system
         acting = {id(t) for t in system.terms}
-        for j, d in enumerate(self.directions):
-            if self.local and local_evaluate is not None:
-                owners = [self.owner[key] for key in d if key in self.owner]
-                terms = [t for t in {id(t): t for t in owners}.values() if id(t) in acting]
-                # A key no term holds is the C of a damping load, which acts
-                # through the mass, as a truss area does.
-                with_mass = any(key not in self.owner for key in d) or any(id(t) in self.mass_writers for t in owners)
-                call = lambda terms=terms, with_mass=with_mass: local_evaluate(terms, with_mass)
-            else:
-                call = evaluate
+        alone, shared = self.groups()
+        for j in alone:
+            call = self._local_call(self.directions[j], evaluate, local_evaluate, acting)
             h = self.steps[j]
             for offset, weight in self.stencil:
                 self._set(j, offset)
+                STATS["residual_evaluations"] += 1
                 wp.launch(
                     _add_to_row,
                     dim=system.n,
@@ -315,6 +414,23 @@ class _Directions:
                     device=system.device,
                 )
             self._restore(j)
+        for group in shared:
+            # Directions that reach no free entry in common: moved together,
+            # and each takes the entries it reaches from the one evaluation.
+            call = self._local_call(group["delta"], evaluate, local_evaluate, acting)
+            for offset, weight in self.stencil:
+                for key, delta in group["delta"].items():
+                    self.arrays[key].assign(self.base[key] + offset * delta)
+                STATS["residual_evaluations"] += 1
+                wp.launch(
+                    _add_shared,
+                    dim=group["entry"].shape[0],
+                    inputs=[call(), weight, group["scale"], group["member"], group["entry"], system.free],
+                    outputs=[out],
+                    device=system.device,
+                )
+            for key in group["delta"]:
+                self.arrays[key].assign(self.base[key])
 
 
 def _check_terms(system: System) -> None:
@@ -372,6 +488,7 @@ def parameter_sensitivity(
     batch: int = BATCH,
     local: bool = False,
     steps=None,
+    share: bool = True,
 ) -> np.ndarray:
     """du/dp dp for each parameter direction, at a converged static state.
 
@@ -399,6 +516,11 @@ def parameter_sensitivity(
         steps: The step h of each direction, p + h dp, in place of the one
             chosen from `rel_step`: for a parameter whose scale its value
             does not show.
+        share: Difference the residual once for several directions where
+            their terms state that they act on no free entry in common
+            (`Term.parameter_entries`): the rest lengths of chords that
+            share no free node. The columns are the same; False differences
+            one direction at a time.
 
     Returns:
         A host array (n_directions, n_entries, 3).
@@ -406,7 +528,7 @@ def parameter_sensitivity(
     if state.v is not None:
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
-    dirs = _Directions(system, directions, rel_step, stencil, local, steps)
+    dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     B = wp.zeros((len(dirs), system.n), dtype=vec3d, device=system.device)
     _residual_columns(system, state, dirs, B)
     X = _solve_columns(system, state, B, linear_solver, exact, batch)
@@ -424,6 +546,7 @@ def run_sensitivity(
     batch: int = BATCH,
     local: bool = False,
     steps=None,
+    share: bool = True,
     say=None,
 ) -> dict:
     """du/dp dp for each parameter direction, through a dynamic run.
@@ -445,6 +568,7 @@ def run_sensitivity(
         batch: As for `parameter_sensitivity`.
         local: As for `parameter_sensitivity`.
         steps: As for `parameter_sensitivity`.
+        share: As for `parameter_sensitivity`.
         say: Optional callable for one line per step.
 
     Returns:
@@ -463,7 +587,7 @@ def run_sensitivity(
     for a, b in itertools.pairwise(states):
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_sensitivity needs every converged state of the run, in order (a state was not kept)")
-    dirs = _Directions(system, directions, rel_step, stencil, local, steps)
+    dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     k = len(dirs)
     zeros = lambda: wp.zeros((k, n), dtype=vec3d, device=device)
     zero_vector = lambda: wp.zeros(n, dtype=vec3d, device=device)
@@ -620,7 +744,7 @@ def displacement_jacobian(
             `system.fields.entries_of(variable, nodes)`), or None for all.
         at: Index of the state the outputs are read at.
         linear_solver: As for the forward run.
-        **options: `rel_step`, `stencil`, `batch`, `local` and `steps` of
+        **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
             `parameter_sensitivity`.
 
     Returns:
@@ -666,7 +790,7 @@ def output_jacobian(
             acceleration it is given are those of the run, not moved.
         at: Index of the state the outputs are read at.
         linear_solver: As for the forward run.
-        **options: `rel_step`, `stencil`, `batch`, `local` and `steps` of
+        **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
             `parameter_sensitivity`; `rel_step`, `stencil` and `steps` are
             also those of the difference of the output.
 
@@ -675,7 +799,7 @@ def output_jacobian(
     """
     dU = _columns_at(system, states, directions, at, linear_solver, options)
     dirs = _Directions(
-        system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps")
+        system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps"), False
     )
     base = states[at]
     u = base.u.numpy()

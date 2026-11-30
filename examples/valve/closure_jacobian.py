@@ -15,7 +15,8 @@ smooth contact tier. Then:
 2. Forward sweeps (sensitivity/forward.py) for 1, 16 and all of the chord
    rest lengths: the derivative of every displacement at the end of the run
    with respect to each, with the right-hand sides of all directions going
-   to cuDSS together. The chord term alone is differenced (`local=True`).
+   to cuDSS together. The chord term alone is differenced (`local=True`),
+   once for all the chords that share no free node (`share`, the default).
 3. The two are compared (the weight contracted with the forward columns
    against the gradient of the reverse sweep), and the singular values of
    the Jacobian are printed.
@@ -74,7 +75,8 @@ def main(device="cuda:0", most=None, log=print):
         columns = run_sensitivity(system, states, directions[:count], "cudss", local=True)[-1]
         log(
             f"forward sweep, {count} directions: {time.perf_counter() - start:.1f} s "
-            f"(columns {forward.STATS['seconds_columns']:.1f} s; analysis and factorization "
+            f"(columns {forward.STATS['seconds_columns']:.1f} s in {forward.STATS['residual_evaluations']} evaluations "
+            f"of the chord term; analysis and factorization "
             f"{warp_linear.STATS['seconds_factor']:.1f} s, {cudss.STATS['analyses']} analyses; "
             f"substitutions {warp_linear.STATS['seconds_back_solve']:.1f} s)"
         )

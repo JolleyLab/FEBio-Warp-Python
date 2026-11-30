@@ -189,7 +189,7 @@ flowchart LR
 
 - **Cost.** One linear solve and one reverse pass, whatever the number of parameters. The Newton iterations are not recorded.
 - **One implementation of each term.** The reverse pass runs the forward `update` and `residual` kernels under `wp.Tape`. Those are written for reverse mode; `linearize` is separate and never taped.
-- **Parameters are device arrays.** Each term lists its own (`Term.parameters()`), as the material layer already provides.
+- **Parameters are device arrays.** Each term lists its own (`Term.parameters()`), as the material layer already provides. A term may also state which entries an array with one row per element acts on (`Term.parameter_entries`, optional; trusses and springs do): the forward sensitivities use it to difference the residual once for several parameters ([sensitivity.md](sensitivity.md), section 11, decision F7).
 - **Two ways in.** `parameter_gradient` takes dJ/du as an array. `solve_on_tape` registers the solve on a tape as one step, so kernels before and after it are differentiated by Warp as usual.
 
 ### The tangent the adjoint needs

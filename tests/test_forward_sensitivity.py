@@ -56,6 +56,7 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 
 from warp_febio.analysis.steps import build_system, run
 from warp_febio.io import read_feb
+from warp_febio.sensitivity import forward
 from warp_febio.sensitivity.adjoint import parameter_gradient
 from warp_febio.sensitivity.chord_tension import chord_tension_gradient
 from warp_febio.sensitivity.forward import (
@@ -276,6 +277,125 @@ class StaticTests(Checks):
         want = parameter_sensitivity(system, states[-1], directions, "sparse")
         got = parameter_sensitivity(system, states[-1], directions, "cudss", batch=4)
         np.testing.assert_allclose(got, want, rtol=0.0, atol=1e-7 * abs(want).max())
+
+
+class SharedEvaluationTests(Checks):
+    """Directions whose terms state that they act on no free entry in common
+    (`Term.parameter_entries`) are differenced in one evaluation of the
+    residual (`share`, the default)."""
+
+    PATCH = ROOT / "references" / "small_meshes" / "shell_patch_truss_chords.feb"
+
+    def patch(self):
+        """Nine quad4 shells held by four truss chords, each from a fixed
+        anchor to a free node of its own."""
+        system = build_system(read_feb(self.PATCH), device=DEVICE)
+        chords = next(t for t in system.terms if getattr(t, "element_type", "") == "line2")
+        return system, states_of(system), chords
+
+    def evaluations(self, system, states, directions, **options):
+        forward.reset_stats()
+        dU = columns(system, states, directions, **options)
+        return dU, forward.STATS["residual_evaluations"]
+
+    def test_chords_with_no_free_node_in_common_share_an_evaluation(self):
+        """Four rest lengths and four areas: one direction at a time takes
+        16 evaluations of the residual. The four chords share no free node,
+        so the four directions of an array go together, and the two arrays
+        go apart since both reach the same nodes: 4 evaluations. The columns
+        are those of one at a time to 1e-9 of the largest entry (the
+        residual at a node is differenced with other chords moved or not,
+        which changes its round-off and nothing else), and pass the check
+        against the adjoint."""
+        system, states, chords = self.patch()
+        keys = [f"{chords.name}.rest_length", f"{chords.name}.area"]
+        directions, _ = unit_directions(system, keys)
+        self.assertEqual(len(directions), 8)
+        apart, count_apart = self.evaluations(system, states, directions, share=False)
+        shared, count_shared = self.evaluations(system, states, directions)
+        self.assertEqual((count_apart, count_shared), (16, 4))
+        np.testing.assert_allclose(shared, apart, rtol=0.0, atol=1e-9 * abs(apart).max())
+        local, count_local = self.evaluations(system, states, directions, local=True)
+        self.assertEqual(count_local, 4)
+        np.testing.assert_allclose(local, apart, rtol=0.0, atol=1e-9 * abs(apart).max())
+        self.against_the_adjoint(system, states, keys)
+        # Material parameters are shared by the part: one at a time.
+        material, _ = unit_directions(system, [f"{chords.name}.material"])
+        _, count = self.evaluations(system, states, material)
+        self.assertEqual(count, 2 * len(material))
+
+    def test_a_free_node_in_common_keeps_directions_apart(self):
+        """`ch_truss_rest_length`: three trusses from fixed anchors to one
+        free junction. The fixed anchors do not count, the junction does:
+        no two rest lengths share an evaluation."""
+        system = system_of("ch_truss_rest_length")
+        states = states_of(system)
+        directions, _ = unit_directions(system, ["Chords.rest_length"])
+        _, count = self.evaluations(system, states, directions)
+        self.assertEqual(count, 2 * len(directions))
+
+    def test_a_direction_over_several_chords_and_through_dynamic_steps(self):
+        """A direction that moves two chords reaches the nodes of both and
+        shares with what is left. Through dynamic steps, where the mass of a
+        truss follows its area, the shared columns are those of one at a
+        time."""
+        system, states, chords = self.patch()
+        key = f"{chords.name}.rest_length"
+        rest = system.parameters()[key].numpy()
+        pair = np.zeros_like(rest)
+        pair[[0, 1]] = rest[[0, 1]]
+        directions = [{key: pair}] + unit_directions(system, [key])[0]
+        apart, count_apart = self.evaluations(system, states, directions, share=False)
+        shared, count_shared = self.evaluations(system, states, directions)
+        self.assertEqual((count_apart, count_shared), (10, 4))  # {pair, 2, 3} and {0, 1}
+        np.testing.assert_allclose(shared, apart, rtol=0.0, atol=1e-9 * abs(apart).max())
+
+        system = system_of(
+            "vl_fold_truss_chords", steps=4, contact="smooth", trusses="smooth", truss_smoothing_strain=0.02
+        )
+        states = states_of(system)
+        self.assertTrue(is_dynamic(states))
+        directions, _ = unit_directions(system, ["Chords.area", "Chords.rest_length", "FlapChord.rest_length"])
+        apart, count_apart = self.evaluations(system, states, directions, share=False)
+        shared, count_shared = self.evaluations(system, states, directions)
+        self.assertLess(count_shared, count_apart)
+        np.testing.assert_allclose(shared, apart, rtol=0.0, atol=1e-8 * abs(apart).max())
+
+    def test_the_entries_a_term_states_must_be_complete(self):
+        """What sharing rests on, and a check that these tests can fail: a
+        truss that states only its first node loses the part of its column
+        at the other, and the columns are then wrong."""
+        system, states, chords = self.patch()
+        key = f"{chords.name}.rest_length"
+        self.assertEqual(chords.parameter_entries("rest_length").shape, (chords.count, 2))
+        self.assertEqual(chords.parameter_entries("area").shape, (chords.count, 2))
+        self.assertIsNone(chords.parameter_entries("material"))
+        directions, _ = unit_directions(system, [key])
+        right = columns(system, states, directions)
+        stated = chords.parameter_entries
+        fixed = ~system.fields.free.any(axis=1)
+        # Keep, of each truss, only the end that is fixed.
+        chords.parameter_entries = lambda name: np.array([[e for e in row if fixed[e]] for row in stated(name)])
+        try:
+            wrong = columns(system, states, directions)
+        finally:
+            del chords.parameter_entries
+        self.assertEqual(abs(wrong).max(), 0.0)  # no free entry reached: zero columns
+        self.assertGreater(abs(right).max(), 0.0)
+
+    def test_springs_state_the_ends_of_each_set(self):
+        """The rest lengths of a discrete set reach the two ends of its
+        springs; the shared columns pass the check against the adjoint."""
+        system = system_of("ch_spring_chords")
+        states = states_of(system)
+        springs = next(t for t in system.all_terms if getattr(t, "qualified_parameters", False))
+        keys = [key for key in springs.parameters() if key.endswith(".rest_length")]
+        self.assertTrue(keys)
+        for key in keys:
+            reach = springs.parameter_entries(key)
+            self.assertEqual(reach.shape, (system.parameters()[key].shape[0], 2))
+            self.assertIsNone(springs.parameter_entries(key.replace(".rest_length", ".material")))
+        self.against_the_adjoint(system, states, keys)
 
 
 class DynamicTests(Checks):
