@@ -361,7 +361,7 @@ Three things met on the way:
 
 - **A branched network whose force passes through zero does not converge in FEBio**, nor should it: with `linear truss` the trunk and branches go into compression and the junction node, held sideways only by tension, buckles. The first three forms of G3's case failed in FEBio 4.13.0 for this reason. The case as kept has the tip pull the network taut, and the one chord that is compressed runs straight between a fixed tip and a shell node. A tension-only law removes the cause, which is one more reason chords need it.
 - **At 13.3 kPa on a first, more valve-like geometry FEBio stopped** at the reformation limit with a fixed step of 1e-4 or 5e-5. The case as kept closes the fold by a prescribed motion with 1 kPa of pressure. A closure under full pressure with truss chords needs the automatic time stepper, as the open mitral input has, and is still to do (it is G6's case and milestone M1 at full size).
-- **FEBio logs a contact area of zero** when a pressure load names the same surface as the contact interface ([deviations.md](deviations.md), row 8d and question 14).
+- **FEBio logs a contact area of zero** when a pressure load names the same surface as the contact interface ([deviations.md](deviations.md), row 8d and question 17).
 
 **Order recommended.** G1 and G2 first: they are small, and they settle what a chord result means before more results are made. Then G3, since every later item is checked on it. Then G4, G5, G6. G5 can move ahead of G4 if the nonlinear response matters more to the lab than slack chords.
 

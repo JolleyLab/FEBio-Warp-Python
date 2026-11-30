@@ -43,8 +43,9 @@ this folder, then move the outputs into `febio/`.
 ## FEBio-Warp results in `febio_warp/`
 
 `*_warp.xplt`: the plot files FEBio-Warp writes for the same two inputs, kept
-here so they can be opened in FEBio Studio next to FEBio's own. They have not
-been opened in FEBio Studio yet. Read back with `read_xplt`, they match
+here so they can be opened in FEBio Studio next to FEBio's own. FEBio Studio's
+reader loads them as it loads FEBio's (`tests/test_febio_studio_plot_files.py`);
+they have not been opened in the FEBio Studio window yet. Read back with `read_xplt`, they match
 FEBio's files in dictionary, nodes and state times; the files differ in size
 by the length of the software name.
 

@@ -324,6 +324,46 @@
   ]
  },
  {
+  "case": "bk_rigid_lid_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid_displacement",
+   "rigid_rotation",
+   "several steps"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_joint",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid revolute joint",
+   "prescribed rotation"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_top_level",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid_displacement",
+   "rigid_rotation",
+   "relative",
+   "several steps"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid_displacement",
+   "rigid_rotation",
+   "DYNAMIC"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [
