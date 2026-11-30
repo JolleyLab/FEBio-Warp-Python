@@ -509,14 +509,27 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                 ok = str(c.value).upper() == "STATIC"
                 rep.add("analysis", c.value, IMPLEMENTED if ok else NOT_SUPPORTED, where)
         elif c.tag == "plot_range":
-            ok = list(np.atleast_1d(c.value)) == [0, -1]
-            rep.add(
-                "control",
-                "plot_range",
-                NO_EFFECT if ok else NOT_SUPPORTED,
-                where,
-                "0,-1: every state is written",
-            )
+            # FEBioModel::Write (FEBioLib/FEBioModel.cpp). The range is two
+            # step numbers, nmin and nmax, with -1 for nmax meaning no upper
+            # limit. FEBio tests a step against them only when the step has
+            # no time stepper (`m_timeController == nullptr`); with one,
+            # every converged step is in range and the initial state is
+            # written whatever nmin is. Without one, the steps from nmin to
+            # nmax are written and the last step always, and the initial
+            # state only for nmin 0 or plot_zero_state. Seen with FEBio
+            # 4.13.0 (tests/test_plot_range.py). All states are kept here,
+            # so a range FEBio applies is not followed and is refused.
+            everything = list(np.atleast_1d(c.value)) == [0, -1]
+            stepper = control.child("time_stepper") is not None
+            if everything:
+                note = "0,-1: every state is written"
+            elif stepper:
+                note = "FEBio applies the range only without a time stepper: every state is written"
+                if float(control.get("plot_stride", 1)) != 1:
+                    note += "; it moves the steps plot_stride counts from, and plot_stride is not followed"
+            else:
+                note = "without a time stepper FEBio writes only the steps of the range and the last one: not followed"
+            rep.add("control", "plot_range", NO_EFFECT if everything or stepper else NOT_SUPPORTED, where, note)
         elif c.tag in CONTROL_IMPLEMENTED:
             rep.add("control", c.tag, IMPLEMENTED, where)
         elif c.tag in ("output_level", "output_stride"):
