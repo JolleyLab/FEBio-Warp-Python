@@ -12,15 +12,15 @@ The pieces of the module and how they connect to the rest of FEBio-Warp.
 
 ```mermaid
 flowchart TB
-    quad["Quad4 and Tri3 facets<br/>leaflets, vessel, device surface"] --> points
-    seg["2-node segments<br/>chordae, beam centerlines"] --> points
+    quad["Quad4 and Tri3 facets<br/>leaflets, vessel,<br/>device surface"] --> points
+    seg["2-node segments<br/>chordae,<br/>beam centerlines"] --> points
     nodes["Nodes as points"] --> points
-    points["<b>ContactPoints</b><br/>node-weighted points: weight, area, radius, body, source element"]
-    block(["FEBio contact potential block"]) --> params["<b>PotentialParams</b><br/>kc, p, R_in, R_out, scale per pair class<br/>from_febio_block"]
-    points --> search["<b>PairSearch</b><br/>wp.HashGrid, count and fill on the device<br/>exclusions, R0_min, w_tol, pair classes"]
-    search --> pot["<b>ContactPotential</b><br/>pair energy, force, Hessian blocks<br/>full or PSD-projected"]
+    points["<b>ContactPoints</b><br/>node-weighted points: weight, area,<br/>radius, body, source element"]
+    block(["FEBio contact<br/>potential block"]) --> params["<b>PotentialParams</b><br/>kc, p, R_in, R_out,<br/>scale per pair class<br/>from_febio_block"]
+    points --> search["<b>PairSearch</b><br/>wp.HashGrid, count and fill<br/>on the device<br/>exclusions, R0_min, w_tol,<br/>pair classes"]
+    search --> pot["<b>ContactPotential</b><br/>pair energy, force,<br/>Hessian blocks<br/>full or PSD-projected"]
     params --> pot
-    pot --> term["<b>ContactPotentialTerm</b> on its own,<br/><b>ContactPotentialInRun</b> as a term of a run<br/>residual, tangent, results"]
+    pot --> term["<b>ContactPotentialTerm</b> on its own,<br/><b>ContactPotentialInRun</b><br/>as a term of a run<br/>residual, tangent, results"]
     term --> solver["Newton solve<br/>with domains and loads"]
     term --> metrics["Contact area, pairs, energy;<br/>smooth measures for objectives;<br/>count of intersecting facet pairs"]
     term -.-> grad["Gradients<br/>wp.Tape, parameter adjoint,<br/>energy_and_gradient for PyTorch and JAX"]

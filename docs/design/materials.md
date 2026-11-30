@@ -37,18 +37,18 @@ How a FEBio material becomes one Warp kernel, and who uses it.
 
 ```mermaid
 flowchart TB
-    feb(["FEBio material block<br/>type, parameters, mat_axis, fiber, nested solids"])
-    feb --> floats["<b>Float parameters p</b><br/>FEBio tags and ranges<br/>array by region, differentiable"]
-    feb --> options["<b>Options</b><br/>integers, flags, enumerations<br/>for example pressure_model"]
-    feb --> geom["<b>Geometry g</b><br/>material axes and fibers<br/>named fields per point"]
+    feb(["FEBio material block<br/>type, parameters, mat_axis,<br/>fiber, nested solids"])
+    feb --> floats["<b>Float parameters p</b><br/>FEBio tags and ranges<br/>array by region,<br/>differentiable"]
+    feb --> options["<b>Options</b><br/>integers, flags,<br/>enumerations<br/>for example<br/>pressure_model"]
+    feb --> geom["<b>Geometry g</b><br/>material axes<br/>and fibers<br/>named fields<br/>per point"]
     feb --> dens["Density<br/>on the Material, for domains"]
-    options --> compose["<b>Composition in Python, before compilation</b><br/>model functions, solid_mixture, uncoupled split"]
-    compose --> kernel["<b>One compiled kernel per material tree</b><br/>no branch on material type"]
+    options --> compose["<b>Composition in Python,<br/>before compilation</b><br/>model functions, solid_mixture,<br/>uncoupled split"]
+    compose --> kernel["<b>One compiled kernel<br/>per material tree</b><br/>no branch on material type"]
     floats --> kernel
     geom --> kernel
-    kernel --> elem["Element kernels<br/>Cauchy stress and 6x6 tangent"]
-    kernel --> fem["warp.fem integrands<br/>first Piola stress and tangent action"]
-    kernel --> mfem["MFEM exchange<br/>Cauchy stress and tens4ds tangent"]
+    kernel --> elem["Element kernels<br/>Cauchy stress and<br/>6x6 tangent"]
+    kernel --> fem["warp.fem integrands<br/>first Piola stress and<br/>tangent action"]
+    kernel --> mfem["MFEM exchange<br/>Cauchy stress and<br/>tens4ds tangent"]
     kernel -.-> tape["wp.Tape<br/>gradients to p, F and g"]
 ```
 

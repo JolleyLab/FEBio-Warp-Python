@@ -92,7 +92,7 @@ FEBio's `logfile` section, as `FEBioOutputSection::ParseLogfile` and `DataRecord
 | Topic | FEBio | Here |
 | --- | --- | --- |
 | Where rows go | With `file=`, to that file under `*Step`, `*Time`, `*Data` lines; without, to the log file under `Data Record #n` | The same, in the folder of the log file. A name that would leave that folder (an absolute path, or one with `..`) is reduced to its last part; FEBio follows it |
-| Numbers | Item and values separated by `delim` (a space by default), 12 significant digits. With `format`, the format string with `%i`, `%l`, `%g` (6 digits), `%t` | The same |
+| Numbers | Item and values separated by `delim` (a space by default), 12 significant digits. With `format`, the format string with `%i`, `%l`, `%g` (6 digits), `%t`. A `%n` in the format prints the two characters `%s` and a line break in place of the text before it (`DataRecord::printToFormatString`) | The same, `%n` included (`output/logdata.py`); whether FEBio intends it is question 13 of [open_questions.md](open_questions.md) |
 | Items | A node set, an element set (a part and a discrete set are element sets), the facets of a surface from 1, one row for a surface | The same |
 | Step number | Time steps completed in the analysis step; it starts again in each step | The same (seen in a FEBio log of a two-step input) |
 | When | When a step converges, by `output_level` and `output_stride` | After the run, one record per state kept. `output_level` other than `OUTPUT_MAJOR_ITRS` and `output_stride` other than 1 are reported as not followed |
@@ -190,7 +190,7 @@ Contact starts at time 0.00304 in both. The contact area at time 0.0135 is 82.4 
 
 With FEBio's form of the contact potential (`contact="febio"`, 286 steps) the same measures are closer: every mean and 95th percentile of `s1` and `E1` is within 0.6 percent of FEBio's (the largest difference is the 95th percentile of `s1` in P1, 236.7 against 235.3), and the root mean square difference of `s1` over all elements, relative to the root mean square value, has a median of 0.14 percent over FEBio's 394 output times. The contact area at time 0.0135 is 93.9 against FEBio's 89.7, 4.7 percent more.
 
-**A correction to an earlier number.** [contact_in_run.md](contact_in_run.md) reports 90.2 against 89.6 for that area. That value summed the reference areas of the points in contact. FEBio sums current areas (`FEContactPotentialSurface::GetContactArea`), which the small case confirms to 12 digits, and the leaflets are stretched at closure, so the earlier agreement was closer than the like-for-like one. The 4.7 percent is the difference to explain; the points in contact differ between the two codes, and the normal test `w_tol`, applied per point pair here and per element pair in FEBio (decision K3), is the first thing to check. It has not been checked.
+**A correction to an earlier number.** [contact_in_run.md](contact_in_run.md) reports 90.2 against 89.7 for that area. That value summed the reference areas of the points in contact. FEBio sums current areas (`FEContactPotentialSurface::GetContactArea`), which the small case confirms to 12 digits, and the leaflets are stretched at closure, so the earlier agreement was closer than the like-for-like one. The 4.7 percent is the difference to explain; the points in contact differ between the two codes, and the normal test `w_tol`, applied per point pair here and per element pair in FEBio (decision K3), is the first thing to check. It has not been checked.
 
 ## 7. Open and reserved
 

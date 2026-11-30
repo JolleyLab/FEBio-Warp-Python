@@ -30,8 +30,11 @@ flowchart TB
     model --> cov["Coverage report<br/>runnable, or the list of what is missing"]
     cov --> compiled["CompiledModel and State<br/>device, Warp<br/><i>the system of the run path attaches here</i>"]
     compiled --> results["<b>Results</b><br/>host, keyed by FEBio plot-variable names"]
-    results --> xplt([".xplt for FEBio Studio"])
-    results --> hdf(["VTKHDF for Slicer and ParaView"])
+    results --> registry["Output registry<br/>plot variables, log data"]
+    registry --> xplt([".xplt for FEBio Studio"])
+    registry --> hdf(["VTKHDF for Slicer and ParaView"])
+    registry --> log(["Log file and data files"])
+    xplt ~~~ log
     results --> adapter
     later["Later: Newton, OpenUSD"] -.- model
 ```
@@ -138,7 +141,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 - **FEBio's defaults** (question 2).
 - **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
 - **Comments.** XML comments in an input are not kept when it is written back.
-- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable. Since November 29 the plot file writer takes its variables from the output registry, which holds the ten plot variables listed in [output.md](output.md), and FEBio's log data is written.
+- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable. Since November 29 the plot file writer takes its variables from the output registry, which holds the nineteen plot variables listed in [output.md](output.md), and FEBio's log data is written.
 
 ### Newton and OpenUSD
 

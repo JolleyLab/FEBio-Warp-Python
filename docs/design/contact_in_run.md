@@ -1,6 +1,6 @@
 # Contact in the run
 
-Template for discussion, November 28, 2026 (v0.9). Nothing here is settled.
+Template for discussion, November 28 and 29, 2026 (v0.9). Nothing here is settled.
 
 **What changed from v0.8.** The smooth tier is what a run takes unless told otherwise: `build_system(model)` uses it, and `build_system(model, contact="febio")` gives FEBio's contact potential. The choice is per area and is made apparent as [deviations.md](deviations.md), section 0, describes. Every comparison with FEBio in this note was and is made with FEBio's form unless it says "smooth tier".
 
@@ -25,7 +25,7 @@ Template for discussion, November 28, 2026 (v0.9). Nothing here is settled.
 
 FEBio ran the mitral input with BFGS at `dtol` 1e-3 and a material tangent scaled by `tangent_scale` 10; this code ran full Newton with the exact tangent in this comparison (FEBio's strategy and tangent are options since: [linear_solve.md](linear_solve.md), section 6). The step sizes therefore differ, and the comparison interpolates this run in time. Agreement to half a percent is at the level those differences allow, and is not a statement about round-off.
 
-Two details of the template that follow FEBio: the initial accelerations of a dynamic step are solved with the mass alone, without the contact stiffness, and contact forces are not counted in the nodal reaction forces. FEBio's contact area (the area of the contact points with a nonzero force) is kept in the results per state.
+Two details of the template that follow FEBio: the initial accelerations of a dynamic step are solved with the mass alone, without the contact stiffness, and contact forces are not counted in the nodal reaction forces. FEBio's contact area (the current area of the facets with a contact traction, per surface) is kept in the results per state as `results.surface[...]["contact area"]`; the reference area of the contact points with a nonzero force, which the tables of this note report, is `"reference contact area"` in `results.contact` ([output.md](output.md), section 6).
 
 **Scope.** How the contact potential of pull request 1 ([contact.md](contact.md)) joins a run: where its points come from, how it sits among the terms, where its tangent goes, and when it is switched on. The law, the search and the gradients are in the contact note and are not restated. This closes open items 1 and 2 of the [integration note](integration.md).
 
@@ -145,7 +145,7 @@ So the valve closes with what FEBio itself uses: its line search and its exclusi
 
 `w_tol` is the piece of the contact law that is not smooth: it switches a pair on or off by the angle between the pair direction and the surface normal. For gradients through closure a law without such a switch is wanted (decision K4). Three variants of the mitral run, compared with FEBio the same way:
 
-| Variant | Contact starts (FEBio: 0.00304) | Contact area at FEBio's last time (FEBio: 89.6) | Stress difference, median | Steps, iterations, time |
+| Variant | Contact starts (FEBio: 0.00304) | Contact area at FEBio's last time, summed from reference areas (FEBio: 89.7, from current areas) | Stress difference, median | Steps, iterations, time |
 | --- | --- | --- | --- | --- |
 | `w_tol` 0.6, as the input | 0.00304 | 90.2 | 0.49 percent | 286, 1252, 7.8 min |
 | `w_tol` 0, nothing in its place | 0 | 264 | 0.55 percent | 248, 869, 3.0 min |
@@ -160,7 +160,7 @@ Without any test, elements near each other on the same leaflet repel in the plan
 | 0.75 to 3 | 6 | 0.3 |
 | Above 3: points of opposing leaflets | 3,146 | 72.9 |
 
-With the normal test, 268 pairs between nearby points of the same leaflet are active at closure, presumably where the leaflet is creased, and the contact area counts the 17.5 they touch. That is 19 percent of the reported contact area (90.7 here, 89.6 in FEBio) and is not coaptation. The exclusion by reference distance removes exactly those pairs: what remains, 72.9, is the contact area of the smooth variant (73.8), and no pair is active between distances 1 and 3, so the threshold is not delicate on this model. Two consequences. For gradients, the smooth variant loses nothing that belongs to closure (decision K6). And as a measure of coaptation, the contact area that the model reports with `w_tol` is too large by about a fifth on this valve, which is a question for the FEBio team and for anyone who compares contact areas (question 5 of [deviations.md](deviations.md)).
+With the normal test, 268 pairs between nearby points of the same leaflet are active at closure, presumably where the leaflet is creased, and the contact area counts the 17.5 they touch. That is 19 percent of the reported contact area (90.7 here, summed from reference areas; 89.7 in FEBio, from current areas) and is not coaptation. The exclusion by reference distance removes exactly those pairs: what remains, 72.9, is the contact area of the smooth variant (73.8), and no pair is active between distances 1 and 3, so the threshold is not delicate on this model. Two consequences. For gradients, the smooth variant loses nothing that belongs to closure (decision K6). And as a measure of coaptation, the contact area that the model reports with `w_tol` is too large by about a fifth on this valve, which is a question for the FEBio team and for anyone who compares contact areas (question 5 of [deviations.md](deviations.md)).
 
 ### The smooth tier
 
@@ -176,7 +176,7 @@ With the normal test, 268 pairs between nearby points of the same leaflet are ac
 | The open mitral input: steps, iterations, time | 286, 1252, 7.8 min | 248, 857, 2.3 min when first measured; 77 s since the contact matrix follows the pair count and the pair list has a margin ([linear_solve.md](linear_solve.md), section 6) |
 | The same: contact starts (FEBio: 0.00304) | 0.00304 | 0.00304 |
 | The same: leaflet stress against FEBio, median | 0.49 percent | 0.49 percent |
-| The same: contact area at FEBio's last time (FEBio: 89.6), summed from reference areas | 90.2 | 76.5, the part between opposing leaflets |
+| The same: contact area at FEBio's last time (FEBio: 89.7), summed from reference areas | 90.2 | 76.5, the part between opposing leaflets |
 | The same, summed from current areas as FEBio sums it (measured November 29, [output.md](output.md#6-verification)) | 93.9 | 82.4 |
 
 FEBio's form is not the derivative of an energy because its weights follow the current configuration and are not differentiated (decision K7). That costs Newton some iterations and makes no difference to the converged forward result, but an adjoint built on it would be wrong by the amounts in the first two rows. The smooth tier is exact in both, converges in fewer iterations, and gives leaflet stresses as close to FEBio's as FEBio's own form does here. It is the form the adjoint and the objectives of pieces 6 and 7 use: with it, gradients through a solve with self-contact match central differences to 7e-9 (`GradientThroughContactTests`), where FEBio's form gives gradients off by up to 7 percent.

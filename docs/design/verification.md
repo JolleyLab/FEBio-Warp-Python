@@ -53,7 +53,7 @@ Comparisons become possible in this order, each needing more of FEBio-Warp than 
 |---|---|---|
 | Material point: stress and tangent for a given deformation | A material model | Working (below) |
 | Element: nodal forces for a patch with every node prescribed | Reader, material, element | Single elements and small meshes compared through the run path |
-| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 31 suite problems against the suite's stored values on November 29 (23 on November 28; `tests/test_febio_suite.py`, `tests/test_steps.py` and the element and dynamics tests); fields against a plot file not yet |
+| Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 31 suite problems against the suite's stored values on November 29 (23 on November 28; `tests/test_febio_suite.py`, `tests/test_steps.py` and the element and dynamics tests); fields against FEBio's plot file for suite `co62` and the small output cases (`tests/test_valve_outputs.py`); no general runner yet, and the suite stores no plot file |
 | Application: the open valve and device models | Everything | The closure of the open mitral input, as an example (`examples/valve/mitral_closure.py`); the clip and device inputs do not run |
 
 ## What can be compared today
@@ -185,7 +185,7 @@ Pilot-phase examples are not used for testing. The [remaining areas note](remain
 | How far FEBio agrees with itself across platforms | Of 563 suite values, 446 identical on all three platforms |
 | The open application models on current FEBio source | Both valve files stop at `laugon` in the contact potential block |
 | What the suite inputs offer for comparison | One of the 374 solid-module inputs requests log data; the suite's stored results are counts and one value |
-| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; 31 suite problems against the suite's stored step count, iteration count and solution norm (`tests/test_febio_suite.py`; 23 on November 28), not yet against fields of a plot file |
+| A suite problem run in FEBio-Warp and compared | The single-element and small-mesh cases, through the run path and the command line; 31 suite problems against the suite's stored step count, iteration count and solution norm (`tests/test_febio_suite.py`; 23 on November 28), and, for suite `co62` and the small output cases, against the fields of FEBio's plot file (`tests/test_valve_outputs.py`). There is no general runner, and the suite stores no plot file |
 
 ## Decision points
 
@@ -211,5 +211,5 @@ In the [work plan](work_plan.md) the comparison runner is item C of the spine. I
 ## Next steps
 
 1. Input and output: read a FEBio input file into FEBio-Warp (on `main`, pull request 5).
-2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run. Started: 31 suite inputs against the suite's stored values (November 29); fields against a plot file are next.
+2. Then steps 3 and 4 of the harness, starting with the simplest suite inputs FEBio-Warp can run. Started: 31 suite inputs against the suite's stored values (November 29); fields against a plot file are compared for suite `co62` and the small output cases (`tests/test_valve_outputs.py`); a general runner is next.
 3. Regenerate the stored references on an official FEBio release.

@@ -1984,6 +1984,116 @@ def two_step_contact_potential():
     return head + before + after[:load_data] + steps + "\n" + after[load_data:]
 
 
+def two_step_held_map():
+    """A per-node displacement applied in step 1 and held through step 2.
+
+    A 10 mm square patch of 6x6 quad4 Lee-Sacks shells raised into a dome
+    1.5 mm high (a flat sheet would buckle when its boundary is drawn in),
+    with mass damping C = 3000, in two dynamic steps with the solver settings
+    of the mitral model. This is the pattern of a band annuloplasty: the
+    boundary is reduced first and the leaflets are loaded after. The edge y = 0 (the
+    "band") is pinned. Every other boundary node is moved by its own
+    displacement from three scalar NodeData maps, toward the pinned edge by an
+    amount that follows a sine along the boundary, with a small part out of
+    the plane. The conditions are declared at the top level on a load curve
+    that rises over step 1 and is constant after, so the boundary is held
+    where step 1 left it: a condition declared in step 1 would be released
+    when the step ends. The shell displacement (the back face, sx, sy, sz) is
+    prescribed from the same maps, so the director of a moved node is kept as
+    a clamped edge keeps it; left fixed at zero it would be sheared by the
+    whole displacement. Step 2 declares the pressure of 13.3 kPa.
+    """
+    n = 6
+    sheet = Sheet(
+        (n, n),
+        lambda u, v: (10 * u, 10 * v, 1.5 * math.sin(math.pi * u) * math.sin(math.pi * v)),
+    )
+    band = sheet.edge(lambda i, j: j == 0)
+    moved = sheet.edge(lambda i, j: j > 0 and (i in (0, n) or j == n))
+    center = sheet.nid(n // 2, n // 2)
+    domain, data = sheet.domain_xml("Part1", "m")
+
+    def move(x, y, _z):
+        # In the plane toward the point (5, 0) of the pinned edge, by 0.08 of
+        # the distance times the sine of the angle from that edge; out of the
+        # plane a tenth of that.
+        a, b = x - 5.0, y
+        s = 0.08 * b / math.hypot(a, b)
+        return (-s * a, -s * b, 0.1 * s * b)
+
+    maps = []
+    for k, axis in enumerate("xyz"):
+        rows = "\n".join(
+            f'\t\t\t<node lid="{i}">{move(*sheet.nodes[nid])[k]:.17g}</node>'
+            for i, nid in enumerate(moved, start=1)
+        )
+        maps.append(
+            f'\t\t<NodeData name="reduce_d{axis}" data_type="scalar" node_set="moved">\n'
+            f"{rows}\n\t\t</NodeData>"
+        )
+    data = data.replace("\t</MeshData>", "\n".join(maps) + "\n\t</MeshData>")
+    assert "reduce_dz" in data
+    bcs = [
+        '\t\t<bc name="band" node_set="band" type="zero displacement">\n'
+        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+        '\t\t<bc name="band_shell" node_set="band" type="zero shell displacement">\n'
+        "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+    ]
+    for kind, prefix in (("prescribed displacement", ""), ("prescribed shell displacement", "s")):
+        bcs += [
+            f'\t\t<bc name="reduce_{prefix}{axis}" node_set="moved" type="{kind}">\n'
+            f"\t\t\t<dof>{prefix}{axis}</dof>\n"
+            f'\t\t\t<value lc="1" type="map">reduce_d{axis}</value>\n'
+            "\t\t\t<relative>0</relative>\n\t\t</bc>"
+            for axis in "xyz"
+        ]
+    return deck(
+        inspect.cleandoc(two_step_held_map.__doc__),
+        [
+            section("Material", material_xml(1, "m", "lee_sacks")),
+            section(
+                "Mesh",
+                sheet.mesh_xml("Part1"),
+                nodeset("band", band),
+                nodeset("moved", moved),
+                surface("face", list(sheet.elems.values())),
+            ),
+            domain,
+            data,
+            section("Boundary", *bcs),
+            section(
+                "Loads",
+                '\t\t<body_load elem_set="Part1" type="mass damping">\n'
+                "\t\t\t<C>3000</C>\n\t\t</body_load>",
+            ),
+            section(
+                "Step",
+                step_xml(1, "reduce", _dynamic_control(steps=10, dt=2e-4)),
+                step_xml(
+                    2, "pressurize", _dynamic_control(steps=20, dt=2e-4),
+                    section(
+                        "Loads",
+                        '\t\t<surface_load name="p" surface="face" type="pressure">\n'
+                        '\t\t\t<pressure lc="2">-13.3</pressure>\n'
+                        "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                        "\t\t\t<linear>0</linear>\n\t\t\t<shell_bottom>0</shell_bottom>\n"
+                        "\t\t</surface_load>",
+                    ),
+                ),
+            ),  # fmt: skip
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (0.002, 1)]),
+                load_curve(2, [(0.002, 0), (0.005, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -2039,6 +2149,8 @@ def main() -> None:
         two_step_block_fix(), 2, ["several steps", "zero displacement", "prescribed displacement", "overlap"])  # fmt: skip
     cases["bk_two_step_contact"] = (
         two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
+    cases["sh_two_step_held_map"] = (
+        two_step_held_map(), 2, ["several steps", "prescribed displacement", "prescribed shell displacement", "NodeData"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():
