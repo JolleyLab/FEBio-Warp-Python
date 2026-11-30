@@ -108,8 +108,8 @@ class TangentCheck:
     entry, over the free components; `block` is the (row entry, column
     entry) of the block with that difference. `groups` is the number of
     groups of entries, `evaluations` the residual evaluations taken (six
-    per group), and `one_at_a_time` what a difference per unknown would
-    have taken.
+    per group; with the tape, the reverse passes, three per group), and
+    `one_at_a_time` what a difference per unknown would have taken.
     """
 
     difference: float
@@ -212,8 +212,102 @@ def tangent_by_differences(system: System, state: State, before: State | None = 
     return rows, cols, blocks, len(groups)
 
 
+def tangent_by_tape(system: System, state: State, before: State | None = None, pattern=None):
+    """-dR/du on the pattern of the tangent, by reverse passes of a
+    `wp.Tape` over the residual with the rows grouped.
+
+    One reverse pass seeded at a residual component gives that row of
+    dR/du. Rows whose rows of the pattern share no column are seeded
+    together, one component at a time, and each takes its own columns from
+    the result: three reverse passes per group, whatever the size of the
+    model, after one recorded evaluation of the residual. There is no step
+    to choose, and what `update` decides (the contact pairs of the state)
+    is held, since the pass differentiates the kernels at the state and
+    evaluates nothing elsewhere. The kernels are the forward ones, as in
+    the adjoint (sensitivity/adjoint.py); a term whose residual kernels are
+    not differentiable by Warp gives a wrong row here, which
+    `check_tangent` with differences would show.
+
+    Args:
+        system: The system, set to the analysis step of `state`.
+        state: The State to differentiate at.
+        before: For a state of a dynamic step, the state it was stepped
+            from.
+        pattern: As for `tangent_by_differences`.
+
+    Returns:
+        (rows, cols, blocks, groups), as `tangent_by_differences`.
+    """
+    n, device = system.n, system.device
+    free = system.fields.free
+    if state.v is not None and before is None:
+        raise ValueError("a state of a dynamic step needs `before`, the state it was stepped from")
+    if pattern is None:
+        system.update(state)
+        system.tangent(state, exact=True)
+        rows, cols, _ = _pattern(system.constrained_matrix())
+    else:
+        rows, cols = (np.asarray(x, dtype=np.int64) for x in pattern)
+    active = free.any(axis=1)
+    # The reach of a row: the columns of its row of the pattern that have a
+    # free component.
+    order = np.argsort(rows, kind="stable")
+    starts = np.searchsorted(rows[order], np.arange(n + 1))
+    reaches = []
+    for i in range(n):
+        reach = cols[order[starts[i] : starts[i + 1]]]
+        reaches.append(reach[active[reach]] if active[i] else None)
+    groups = disjoint_groups(reaches, n)
+    group_of = np.full(n, -1)
+    for g, members in enumerate(groups):
+        group_of[members] = g
+
+    zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
+    trial = State(state.time, wp.clone(state.u, requires_grad=True), dt=state.dt, step=state.step)
+    tape = wp.Tape()
+    with tape:
+        if state.v is not None:
+            ti = system.time_integration
+            trial.v, trial.a, trial.a_mass = zeros(), zeros(), zeros()
+            wp.launch(
+                _kinematics,
+                dim=n,
+                inputs=[
+                    trial.u,
+                    before.u,
+                    before.v if before.v is not None else zeros(),
+                    before.a if before.a is not None else zeros(),
+                    state.dt,
+                    ti.beta,
+                    ti.gamma,
+                    ti.alpha_m,
+                ],
+                outputs=[trial.v, trial.a, trial.a_mass],
+                device=device,
+            )
+        system.update(trial)
+        R = system.residual(trial, requires_grad=True)
+    blocks = np.zeros((len(rows), 3, 3))
+    for g, members in enumerate(groups):
+        mine = np.flatnonzero(group_of[rows] == g)  # the blocks of this group's rows
+        for c in range(3):
+            seed = np.zeros((n, 3))
+            seed[members, c] = free[members, c]
+            tape.backward(grads={R: wp.array(seed, dtype=vec3d, device=device)})
+            # Each column of the group's blocks belongs to one member only.
+            blocks[mine, c, :] = -trial.u.grad.numpy()[cols[mine]] * free[cols[mine]]
+            tape.zero()
+    system.update(state)  # the terms back at the state
+    return rows, cols, blocks, len(groups)
+
+
 def check_tangent(
-    system: System, state: State, before: State | None = None, exact: bool = True, h: float = 1e-6
+    system: System,
+    state: State,
+    before: State | None = None,
+    exact: bool = True,
+    h: float = 1e-6,
+    method: str = "differences",
 ) -> TangentCheck:
     """Compare the tangent the terms assemble at `state` with the derivative
     of the residual, block by block.
@@ -228,10 +322,15 @@ def check_tangent(
             a look at how far it is.
         h: The step of the differences, a displacement in the units of the
             model.
+        method: "differences" (`tangent_by_differences`) or "tape"
+            (`tangent_by_tape`: no step, the choices of `update` held).
 
     Returns:
-        A TangentCheck.
+        A TangentCheck. With "tape", `evaluations` counts reverse passes,
+        three per group.
     """
+    if method not in ("differences", "tape"):
+        raise ValueError('method must be "differences" or "tape"')
     free = system.fields.free
     if state.v is not None and before is not None:
         # The velocity and acceleration of the state as the run computed
@@ -240,7 +339,10 @@ def check_tangent(
     system.update(state)
     system.tangent(state, exact=exact)
     rows, cols, assembled = _pattern(system.constrained_matrix())
-    _, _, differenced, groups = tangent_by_differences(system, state, before, h, (rows, cols))
+    if method == "tape":
+        _, _, differenced, groups = tangent_by_tape(system, state, before, (rows, cols))
+    else:
+        _, _, differenced, groups = tangent_by_differences(system, state, before, h, (rows, cols))
     # The free components only: constrained rows and columns of the matrix
     # hold the identity, not a derivative.
     on = free[rows][:, :, None] * free[cols][:, None, :]
@@ -251,7 +353,7 @@ def check_tangent(
         scale=float((abs(assembled) * on).max()) if len(rows) else 0.0,
         block=(int(rows[worst]), int(cols[worst])) if len(rows) else (0, 0),
         groups=groups,
-        evaluations=6 * groups,
+        evaluations=(3 if method == "tape" else 6) * groups,
         one_at_a_time=2 * int(free.sum()),
     )
 
