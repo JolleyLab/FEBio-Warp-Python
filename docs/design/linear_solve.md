@@ -335,7 +335,7 @@ FEBio's runs are of a copy of the input with `<laugon>PENALTY</laugon>` on the c
 | Input | Run | Against FEBio |
 | --- | --- | --- |
 | Closure, smooth contact form | `"input"` | First principal stress of the leaflet elements at FEBio's 394 output times up to 0.0135: median difference 0.55 percent (0.49 with full Newton, [contact_in_run.md](contact_in_run.md)). Contact starts at 0.00300 against 0.00304 |
-| Closure, FEBio's contact form | `"input"`: 589 steps and 7,882 iterations to time 0.02, 213 s | Median difference 0.47 percent; contact area at FEBio's last time 90.7 against 89.65 |
+| Closure, FEBio's contact form | `"input"`: 589 steps and 7,882 iterations to time 0.02, 213 s | Median difference 0.47 percent; contact area at FEBio's last time 90.7, summed from reference areas, against FEBio's 89.7 from current areas ([output.md](output.md), section 6) |
 | HLHS | `"newton"`, `"input"`, `"input"` with Broyden, `"input"` with FEBio's value in every area | Leaflet node positions at the end: median difference 0.004 to 0.005 mm, 95th percentile 0.011 to 0.013 mm, where the displacement is 3.6 mm in the median. Median first principal strain 0.2125 to 0.2126 against 0.2124 |
 
 **Counts on the closure against FEBio.** FEBio 4.13.0 with MKL Pardiso on 8 threads, on a copy of the input with `<laugon>PENALTY</laugon>` on the contact potential set to 0 (it does not read the line as published), stops in an error at time 0.0134945, as the stored run of FEBio 4.9.0 does, after the same 394 steps, 6,949 iterations and 839 reformations, with 17 failed steps; it took 1,590 s that night. Runs here to the same time, one each:

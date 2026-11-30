@@ -1,6 +1,6 @@
 # FEBio-Warp design overview
 
-Initial draft, November 26, 2026. This page is the entry point to the design. It shows how the pieces fit, says what state each is in, and links to the note that holds the detail. It is a summary of first drafts, not a specification. Sections 1 to 4 describe pieces that have a design note and code, merged to `main` on November 27, 2026; their open questions are the decision points of each note. Each note opens with its own diagrams. Section 5 holds first templates for the areas after that; nothing in it is settled. Sections 4 to 6 were brought up to date on November 28, 2026, after the open mitral input first ran through closure.
+Initial draft, November 26, 2026; results line brought up to date November 29. This page is the entry point to the design. It shows how the pieces fit, says what state each is in, and links to the note that holds the detail. It is a summary of first drafts, not a specification. Sections 1 to 4 describe pieces that have a design note and code, merged to `main` on November 27, 2026; their open questions are the decision points of each note. Each note opens with its own diagrams. Section 5 holds first templates for the areas after that; nothing in it is settled. Sections 4 to 6 were brought up to date on November 28, 2026, after the open mitral input first ran through closure.
 
 **The rule the design follows.** Follow FEBio where it matters to a user or a reviewer: the same input files, the same names, the same formulations, the same outputs, and FEBio results as the reference. Build the internals for Warp: flat arrays on the device, one kernel per batch, a matrix pattern that is analysed once, state kept apart from the model, and gradients as a design requirement.
 
@@ -31,7 +31,7 @@ flowchart TB
 
     matrix --> run["<b>Run path</b><br/>static and dynamic steps in sequence,<br/>time stepper, Newton or quasi-Newton<br/>with line search, linear solve"]
     run --> state["State<br/>one per converged time"]
-    state --> results(["Results<br/>.xplt for FEBio Studio,<br/>VTKHDF for Slicer and ParaView"])
+    state --> results(["Results<br/>.xplt for FEBio Studio,<br/>FEBio log data files,<br/>VTKHDF for Slicer and ParaView"])
     state -.-> grad["Gradients<br/>adjoint through equilibrium<br/>and over dynamic steps, wp.Tape"]
     febio["FEBio run of the same input<br/><i>verification</i>"] -.->|compared with| results
 ```
@@ -40,7 +40,7 @@ flowchart TB
 
 | Piece | What it is | State | Note | Code |
 | --- | --- | --- | --- | --- |
-| Model and I/O | One `Model` object holding what a FEBio input defines. Reads and writes `.feb`, writes `.xplt` and VTKHDF, exchanges meshes with 3D Slicer. A coverage report says whether an input can run and lists what is missing. | On `main` | [model.md](model.md) | [PR #5](https://github.com/JolleyLab/FEBio-Warp-Python/pull/5) |
+| Model and I/O | One `Model` object holding what a FEBio input defines. Reads and writes `.feb`, writes `.xplt`, FEBio's log data files and VTKHDF, exchanges meshes with 3D Slicer. A coverage report says whether an input can run and lists what is missing. | On `main` | [model.md](model.md) | [PR #5](https://github.com/JolleyLab/FEBio-Warp-Python/pull/5) |
 | Materials | FEBio's material structure (typed parameters with ranges, axes and fibers, mixtures, the uncoupled split, history), composed in Python so that Warp compiles each material tree into one kernel. | On `main` | [materials.md](materials.md) | [PR #2](https://github.com/JolleyLab/FEBio-Warp-Python/pull/2) |
 | Contact | Point-based contact potential after Kamensky et al. and FEBio's `FEContactPotential`: contact points, pair search on the device, force and tangent, gradients. | On `main` | [contact.md](contact.md) | [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) |
 | Verification | FEBio-Warp run on FEBio inputs and compared with pinned FEBio results, at four levels: material point, element, small problem, application. | On `main` | [verification.md](verification.md) | [PR #4](https://github.com/JolleyLab/FEBio-Warp-Python/pull/4) |

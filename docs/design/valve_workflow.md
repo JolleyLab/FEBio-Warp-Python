@@ -44,7 +44,7 @@ Read from `Dilation_Mitral.feb`. One dynamic step of 100 increments of 1e-4 (to 
 | Two `sticky` interfaces, penalty 1000 on a load curve, `gap_offset` 0.2, `flip_secondary` 1; primary is the tri3 surface of an arm (530 and 561 facets), secondary the quad4 leaflet | `FEStickyInterface` | Refused | Section 4. Neither acts in FEBio's run of this file; see below the table |
 | A second `contact potential` (leaflet against the tri3 surface of one arm), declared inside the step, `kc` on a load curve, `w_tol` 0.2 | `FEContactPotential`, `FEAnalysis::Activate` | The interface outside the step runs; the one inside the step is refused, for its surface on a rigid part | Needs: a contact surface on a rigid part (an interface declared in a step, and `kc` times a load curve, are built). Its curve is zero until time 0.0099 and reaches 1 at 0.01, and the arm is farther from the leaflet than `R_out` then, so it adds no force in this file |
 | `mass damping` with a load curve on `C` | `FEMassDamping` | Runs. The curve is 1 at all times in this input | Built: a coefficient times a curve, as `nodal_load` already does ([dynamics.md](dynamics.md)) |
-| Plot variables `reaction forces`, `surface reaction force`, and those of section 2 | `FEBioMechPlot` | Not written | |
+| Plot variables `reaction forces`, `surface reaction force`, and those of section 2 | `FEBioMechPlot` | `reaction forces` and those of section 2 are written since November 29 ([output.md](output.md)); `surface reaction force` is not | |
 
 Three things about the input itself, for whoever knows its history:
 
@@ -178,7 +178,7 @@ Beyond contact. The first column is what a user does; the list is a reading of t
 | Replace, shorten or add a chord | Springs and trusses with rest length, area and force curve as parameters | On `main`, with gradients of the closure with respect to every chord |
 | Sew an edge to an edge, close a cleft, sew in a patch | A tie between two edges or surfaces; a region with its own material and thickness | Tie not built; regions and per-element thickness are read |
 | Remove part of a leaflet | A changed mesh. Nothing in the solver | Through the model and the exchange with 3D Slicer |
-| Report what a surgeon reads | Coaptation area and height per region, chord forces, leaflet stress and strain, a measure of the remaining gap | Contact area and smooth measures exist; the plot and log variables of section 2 and the per-region measures do not |
+| Report what a surgeon reads | Coaptation area and height per region, chord forces, leaflet stress and strain, a measure of the remaining gap | Contact area and smooth measures exist, and the plot and log variables of section 2 are written since November 29 (per-region `s1` and `E1` among the log rows); coaptation height and a measure of the remaining gap do not |
 | Ask what to change | Gradients through the repair: through attachment events, several steps, and with respect to where a clip or a suture is placed | Gradients through a dynamic step series with self-contact exist, also across the boundary between analysis steps. The rest is open, and position of a clip is a design variable no term exposes yet |
 
 ## 6. A proposed order

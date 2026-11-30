@@ -28,7 +28,8 @@ uv run examples/run_path/basic_example.py                                  # the
 ```
 
 `inspect` lists every feature of a FEBio input by its FEBio name and says whether FEBio-Warp
-implements it. `run` solves the input and writes a FEBio plot file (`.xplt`). The example
+implements it. `run` solves the input and writes a FEBio plot file (`.xplt`) and, where the input asks for
+them, FEBio's log data files beside it. The example
 prints each stage, compares the result with FEBio, and ends with adjoint gradients. Add
 `--device cuda:0` to `run`, or `cuda:0` after the example, to use a GPU. [Install](#install) has
 the details.
@@ -68,7 +69,7 @@ flowchart TB
         steps --> newton --> linear
         steps ~~~ pre
     end
-    run --> results([".xplt, VTKHDF"]):::done
+    run --> results([".xplt, log data,<br/>VTKHDF"]):::done
     febio["FEBio, same input"] -.->|verification| results
     run -.-> grad["Gradients through<br/>one equilibrium solve"]:::done
     grad -.-> traj["Gradients over the steps<br/>of a dynamic run"]:::done
@@ -94,7 +95,7 @@ points that are still open.
 
 | Area | Package | Works today | Still to do | Design notes and diagrams |
 |---|---|---|---|---|
-| Model, input and output | `model/`, `io/` | One model object for a FEBio input. Reads and writes `.feb` and `.xplt`; writes VTKHDF; mesh exchange with 3D Slicer. Coverage report (`inspect`). A registry of FEBio's plot variables and FEBio's log data files, with the outputs the open mitral closure input requests | Results streamed to the writer; plot and log variables that need a value not held yet (accelerations, strain energy density) | [Model and I/O](docs/design/model.md) ([diagram](docs/design/model.md#2-big-picture), [decisions](docs/design/model.md#9-decision-points)), [output](docs/design/output.md) ([diagram](docs/design/output.md#2-from-a-state-to-a-file)) |
+| Model, input and output | `model/`, `io/`, `output/` | One model object for a FEBio input. Reads and writes `.feb` and `.xplt`; writes VTKHDF; mesh exchange with 3D Slicer. Coverage report (`inspect`). A registry of FEBio's plot variables and FEBio's log data files, with the outputs the open mitral closure input requests | Results streamed to the writer; plot and log variables that need a value not held yet (accelerations, strain energy density) | [Model and I/O](docs/design/model.md) ([diagram](docs/design/model.md#2-big-picture), [decisions](docs/design/model.md#9-decision-points)), [output](docs/design/output.md) ([diagram](docs/design/output.md#2-from-a-state-to-a-file)) |
 | Materials | `materials/` | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO (unconstrained; the uncoupled form at the material level only, since a run of it needs the three-field solid), solid mixtures; spring and linear truss laws; effective-modulus nitinol ([Zelonis et al.](https://arxiv.org/abs/2507.06337), [Maheshwari et al.](https://doi.org/10.1016/j.jmbbm.2026.107642)). One Warp kernel per material tree, with gradients; `tangent_scale` of isotropic Lee-Sacks as an option for Newton's tangent | Redesign after review; superelastic nitinol; Ogden; per-element material axes | [Materials](docs/design/materials.md) ([diagram](docs/design/materials.md#at-a-glance), [decisions](docs/design/materials.md#decision-points)) |
 | Contact | `contact/` | FEBio's `contact potential`, on its own and in a run: pair search on the device, force, tangent, gradients. FEBio's form and a smooth form. Smooth contact measures for objectives. Count of intersecting facet pairs. FEBio's `sliding-elastic` with tension against a fixed rigid target (shape enforcement) | Element-pair `w_tol`; step cut on a facet crossing; gradients in the radii and the exponent of the potential (`kc` has one); sticky and tied contact; sliding contact with friction; contact against rigid bodies that move; activation by step for `sliding-elastic` (a `contact potential` of a step is built) | [Contact](docs/design/contact.md) ([diagram](docs/design/contact.md#at-a-glance), [decisions](docs/design/contact.md#decision-points)), [contact in a run](docs/design/contact_in_run.md) ([diagram](docs/design/contact_in_run.md#2-where-contact-sits-in-one-iteration)), [shape enforcement](docs/design/shape_enforcement.md) ([diagram](docs/design/shape_enforcement.md#2-from-the-input-to-terms)) |
 | Elements | `elements/` | hex8 and tet4 solids; quad4 shell; two-node trusses (regular and tension-only); springs. Consistent mass for hex8, quad4 shell and truss | tet4 mass; rigid bodies; three-field solid, penta6, tri3 shell; beams | [Trusses and springs](docs/design/trusses_and_springs.md) ([diagram](docs/design/trusses_and_springs.md#2-from-the-input-to-a-term)), [elements](docs/design/elements.md) ([diagram](docs/design/elements.md#3-selection)) |
@@ -129,6 +130,7 @@ The package layout under `src/warp_febio/` follows FEBio's separation of concern
 | `assembly/`, `solvers/` | FECore solver interfaces, NumCore linear solvers |
 | `analysis/` | FECore analysis steps |
 | `io/` | FEBioXML, FEBioPlot |
+| `output/` | FEBioMech plot and log data classes (`FEBioMechPlot`, `FEBioMechData`) |
 | `sensitivity/` | Added here |
 
 ## Contributing

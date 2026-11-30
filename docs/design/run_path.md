@@ -32,8 +32,8 @@ flowchart TB
     model --> build["<b>build_system</b><br/><i>analysis/steps.py</i>"]
 
     subgraph system["System, on the device"]
-        fields["<b>FieldTable</b><br/>entries = (node, variable)<br/>free, fixed, prescribed<br/><i>discretization/fields.py</i>"]
-        terms["<b>Terms</b><br/>domains: Brick, FemSolid, Truss, Discrete<br/>loads: Pressure, NodalLoad, BodyForce<br/>contact and constraints: ContactPotentialInRun,<br/>SlidingElastic, SlideLine<br/><i>assembly/system.py</i>"]
+        fields["<b>FieldTable</b><br/>entries =<br/>(node, variable)<br/>free, fixed,<br/>prescribed<br/><i>discretization/<br/>fields.py</i>"]
+        terms["<b>Terms</b><br/>domains: Brick, FemSolid,<br/>Truss, Discrete<br/>loads: Pressure, NodalLoad,<br/>BodyForce<br/>contact and constraints:<br/>ContactPotentialInRun,<br/>SlidingElastic, SlideLine<br/><i>assembly/system.py</i>"]
         blocks["One block buffer,<br/>one pattern map"]
     end
     build --> fields & terms
@@ -41,12 +41,12 @@ flowchart TB
     mat["Material layer<br/><i>pull request 2</i>"] --> terms
     wfem["warp.fem"] --> terms
 
-    system --> run["<b>run</b>: analysis steps in sequence,<br/>time step controller<br/><i>analysis/steps.py</i>"]
-    run --> newton["<b>solve_step</b>: Newton or a<br/>quasi-Newton strategy, line search<br/><i>solvers/nonlinear/newton.py</i>"]
-    newton --> lin["<b>solve</b>: warp.optim.linear,<br/>sparse LU on the host, cuDSS<br/><i>solvers/linear/</i>"] --> newton
+    system --> run["<b>run</b>: analysis steps<br/>in sequence,<br/>time step controller<br/><i>analysis/steps.py</i>"]
+    run --> newton["<b>solve_step</b>: Newton or a<br/>quasi-Newton strategy,<br/>line search<br/><i>solvers/nonlinear/<br/>newton.py</i>"]
+    newton --> lin["<b>solve</b>:<br/>warp.optim.linear,<br/>sparse LU on the host,<br/>cuDSS<br/><i>solvers/linear/</i>"] --> newton
     newton --> state["<b>State</b><br/>one per converged time"]
-    state --> results(["Results, .xplt<br/><i>pull request 5</i>"])
-    state --> adj["<b>adjoint</b>, on a wp.Tape;<br/>reverse sweep over steps<br/><i>sensitivity/</i>"]
+    state --> results(["Results, .xplt,<br/>log data<br/><i>pull requests<br/>5 and 45</i>"])
+    state --> adj["<b>adjoint</b>,<br/>on a wp.Tape;<br/>reverse sweep<br/>over steps<br/><i>sensitivity/</i>"]
 ```
 
 | Here | FEBio | What is the same | What differs |
