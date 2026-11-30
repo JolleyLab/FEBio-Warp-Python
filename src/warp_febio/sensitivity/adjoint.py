@@ -68,6 +68,14 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
+    for term in system.terms:
+        # A term with state that an update changes (the attachments of sticky
+        # contact) would be brought to this state with the history of
+        # another: refused until the State carries that history.
+        if not getattr(term, "adjoint_ready", True):
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through this term are not built yet (its history is not kept per state)"
+            )
     system.update(state)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()

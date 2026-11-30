@@ -50,6 +50,10 @@ of the model beside those of steps, through a dynamic step, and by a revolute jo
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
 `bk_rigid_lid_joint`
 (`tests/test_rigid_moved.py`, same build);
+four inputs with sticky contact, a rigid arm that turns into a shell patch and holds it
+(`st_grasp_tri3`, `st_grasp_quad4`, and `st_grasp_in_step` with the interface declared in
+a second step) and an elastic block held to an elastic slab (`st_block_on_slab`)
+(`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`);
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`

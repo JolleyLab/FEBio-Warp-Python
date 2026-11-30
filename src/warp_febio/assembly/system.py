@@ -648,7 +648,8 @@ class System:
         return self.constrained_matrix(with_contact=False)
 
     def apply_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
-        """y += alpha K x with the unconstrained K of the last `tangent`."""
+        """y += alpha K x with the unconstrained K of the last `tangent`: the
+        block buffer, and the terms that offer `apply_own_tangent`."""
         total = self.block_count
         wp.launch(
             _apply_blocks,
@@ -657,6 +658,11 @@ class System:
             outputs=[y],
             device=self.device,
         )
+        # A term whose blocks are in a matrix of its own may add its product
+        # itself (sticky contact: an attached node that the input moves).
+        for term in self.terms:
+            if hasattr(term, "apply_own_tangent"):
+                term.apply_own_tangent(x, y, alpha)
 
     def matrix(self):
         """The unconstrained K of the last `tangent` as a matrix of its own.

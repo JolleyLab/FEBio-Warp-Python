@@ -1,0 +1,374 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Sticky contact in its penalty form (contact/sticky.py).
+
+FEBio's `sticky` interface as the published mitral clip repairs use it:
+penalty, a node attaches when it crosses the secondary surface and is not
+released. What is covered:
+
+    grasp       `st_grasp_tri3` and `st_grasp_quad4` of
+                references/small_problems against FEBio 4.13.0: a rigid arm
+                (tet4 with a tri3 face, hex8 with a quad4 face) that the
+                input turns up into a pinned shell patch and back down. 16
+                of the 20 face nodes attach in the seventh time step and
+                the other 4 in the sixteenth, while the arm pulls the patch
+                down; `gap_offset` along a nodal normal that FEBio takes in
+                the reference configuration and does not turn with the arm;
+                `flip_secondary` 1 and 0; the penalty on a load curve.
+                Displacement of the 81 patch nodes and stress of the 64
+                patch elements at all 20 time steps
+    deformable  `st_block_on_slab`: an elastic block pushed into an elastic
+                slab and pulled back. The primary is a face of the block, so
+                the forces on the primary nodes act (in the grasp cases the
+                primary is rigid and they are masked), and the secondary is
+                a face of solid elements. Displacement of all 77 nodes and
+                stress of all 24 elements
+    in a step   `st_grasp_in_step`: the interface declared in the second of
+                two steps, after the arm has passed through the patch; every
+                node beyond the patch attaches at once, up to 0.9 away
+                (FEBio's projection has no search radius)
+    the term    areas and normals per node written out; the stiffness
+                against a difference of the forces; the forces sum to zero;
+                attachments kept on a converged step and restored when a
+                time step is tried again; nothing attaches at penalty zero
+    coverage    the three inputs are runnable; augmented Lagrangian,
+                `max_traction`, `snap_tol` and a tri3 secondary are refused
+                with the reason; the adjoint refuses the term
+
+FEBio's suite has three sticky inputs (co42, sh30, sh31). None can run
+here: each has a rigid body with free components, and each releases by
+`max_traction`. The coverage test names what the report says of them.
+
+Tolerances. FEBio's log has 12 digits. Which point of the patch a node
+attaches to is decided at an iterate of Newton's method, so agreement at
+round-off needs FEBio's iterates, not only its converged states: the inputs
+ask for full Newton (`max_ups` 0), and the first right-hand side of a time
+step takes the increment of the rigid nodes as FEBio does, linear in the
+rotation increment (FieldTable.rigid_first_increments; with the increment
+of the rotation itself the last four nodes attach 1e-4 away from FEBio's
+points). Observed on CPU and on a Quadro RTX 8000: 6.4e-13 of the largest
+displacement and 3.4e-12 of the largest stress for the grasp, 9.1e-13 and
+2.9e-12 in a step, 8.3e-13 and 7.8e-13 for the block on the slab; compared
+at 1e-9. Iterations per time step are FEBio's
+in all but one time step of `st_grasp_in_step` (4 here, 5 in FEBio, at the
+convergence threshold), so a count may differ by 1.
+"""
+
+import copy
+import hashlib
+import json
+import os
+import pathlib
+import unittest
+
+import numpy as np
+import warp as wp
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from warp_febio.analysis.steps import build_system, inspect_model, run
+from warp_febio.assembly.system import State
+from warp_febio.contact import sticky
+from warp_febio.io import read_feb
+from warp_febio.sensitivity.adjoint import adjoint_solve
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+SUITE = os.environ.get("FEBIO_TEST_SUITE")
+
+GRASP = 1e-9
+# Iterations per time step in FEBio 4.13.0's log of each case.
+FEBIO_ITERATIONS = {
+    "st_grasp_tri3": [1] * 6 + [5] * 4 + [4] * 10,
+    "st_grasp_quad4": [1] * 6 + [5] * 4 + [4] * 10,
+    "st_grasp_in_step": [1] * 10 + [7, 4, 4, 4, 4, 4, 4, 4, 5, 4],
+    "st_block_on_slab": [3, 5, 4] + [3] * 17,
+}
+
+
+def load(case):
+    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    deck = CASES / ref["input"]
+    if hashlib.sha256(deck.read_bytes()).hexdigest() != ref["input_sha256"]:
+        raise ValueError(f"{deck.name} is not the input its FEBio reference was made from")
+    return ref, read_feb(deck)
+
+
+def against_febio(case, ref, model, results, parts=("Leaflet",)):
+    """Largest difference from FEBio's log over all states, relative to the
+    largest logged value: (displacement, stress of the elements of `parts`)."""
+    nodes_rec = next(r for r in ref["records"] if "ux" in r["data"])
+    stress_rec = next(r for r in ref["records"] if "sx" in r["data"])
+    logged_u, logged_s = np.array(nodes_rec["values"]), np.array(stress_rec["values"])
+    nodes = model.mesh.node_index(nodes_rec["items"])
+    u = np.stack([s.displacement[nodes] for s in results.states])
+    stress = np.stack([np.concatenate([s.stress[part] for part in parts]) for s in results.states])
+    case.assertEqual(u.shape, logged_u.shape)
+    case.assertEqual(stress.shape, logged_s.shape)
+    return abs(u - logged_u).max() / abs(logged_u).max(), abs(stress - logged_s).max() / abs(logged_s).max()
+
+
+def grasp_term(model):
+    """The system of a grasp case, its sticky term, and a state with the arm
+    where the input puts it at time 1 (turned up through the patch) and the
+    patch at rest."""
+    system = build_system(model, device=DEVICE)
+    term = next(t for t in system.terms if isinstance(t, sticky.Sticky))
+    u = system.fields.prescribed_values(model, 1.0)
+    return system, term, State(1.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+
+
+class FebioAgreementTests(unittest.TestCase):
+    def agree(self, name, attached, parts=("Leaflet",)):
+        ref, model = load(name)
+        results = run(build_system(model, device=DEVICE))
+        du, ds = against_febio(self, ref, model, results, parts)
+        self.assertLess(du, GRASP)
+        self.assertLess(ds, GRASP)
+        ours = np.array([s.iterations for s in results.states[1:]])
+        self.assertLessEqual(int(abs(ours - np.array(FEBIO_ITERATIONS[name])).max()), 1)
+        # Attached nodes per state. FEBio's log does not give them, so these
+        # are this code's own counts, decided at iterates: a node may attach
+        # one time step earlier or later where it meets the surface near the
+        # end of a step. What is asserted: the count at the end, that no
+        # node is released, and the counts in time with one row of the face
+        # (4 nodes here, 3 on the block) of allowance.
+        interface = next(iter(results.states[-1].contact))
+        counts = [s.contact[interface]["attached nodes"] for s in results.states if interface in s.contact]
+        self.assertEqual(counts[-1], attached[-1])
+        self.assertTrue((np.diff(counts) >= 0).all())
+        self.assertLessEqual(int(abs(np.array(counts) - np.array(attached)).max()), 4)
+        return results
+
+    def test_grasp_by_a_tri3_face(self):
+        results = self.agree("st_grasp_tri3", [0] * 7 + [16] * 9 + [20] * 5)
+        # The arm holds the patch: it is pushed up, then pulled below its plane.
+        uz = np.array([s.displacement[:81, 2] for s in results.states])
+        self.assertGreater(uz[10].max(), 0.7)
+        self.assertLess(uz[20].min(), -0.6)
+        # FEBio's surface outputs of a sticky interface are zero.
+        surface = results.states[-1].surface
+        self.assertEqual(surface["arm"]["contact area"], 0.0)
+        self.assertFalse(surface["leaflet"]["contact gap"].any())
+
+    def test_grasp_by_a_quad4_face(self):
+        self.agree("st_grasp_quad4", [0] * 7 + [16] * 9 + [20] * 5)
+
+    def test_deformable_primary_on_a_solid_face(self):
+        """`st_block_on_slab`: the primary is a face of an elastic block, so
+        the forces on the primary nodes act, and the secondary is a face of
+        solid elements. Nodes attach row by row: 3, 6, 9."""
+        results = self.agree("st_block_on_slab", [0, 3, 6] + [9] * 18, parts=("Slab", "Block"))
+        # At the end the block is pulled away from the slab and the nodes
+        # hold: the net force of the interface on the block is toward the
+        # slab (+z), where at the top of the stroke it pushed the block back.
+        force = lambda k: results.states[k].contact["hold"]["force"].sum(axis=0)[2]
+        self.assertLess(force(10), -0.1)
+        self.assertGreater(force(20), 0.1)
+
+    def test_interface_declared_in_a_step(self):
+        # All 20 nodes attach in the first update of step 2, the farthest
+        # 0.9 from the patch. The term does not act in step 1.
+        results = self.agree("st_grasp_in_step", [20] * 10)
+        self.assertNotIn("grasp", results.states[5].contact)
+
+    def test_the_comparison_sees_the_offset(self):
+        """With the offset left out the result is far from FEBio's, so the
+        agreement above does test `gap_offset` and the normal it is along."""
+        ref, model = load("st_grasp_tri3")
+        system = build_system(model, device=DEVICE)
+        next(t for t in system.terms if isinstance(t, sticky.Sticky)).offset.zero_()
+        du, _ = against_febio(self, ref, model, run(system))
+        self.assertGreater(du, 1e-2)
+
+
+class TermTests(unittest.TestCase):
+    def test_areas_and_normals_written_out(self):
+        """A unit square as one quad4 and as two tri3, in the plane z = 0."""
+        X = np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]])
+        nodes, area, normal = sticky.nodal_areas_and_normals(X, [np.array([0, 1, 2, 3])])
+        np.testing.assert_array_equal(nodes, [0, 1, 2, 3])
+        # FE_QUAD4NI: weight 1 at each corner, Jacobian 1/4 for a unit square.
+        np.testing.assert_allclose(area, 0.25, rtol=1e-15)
+        np.testing.assert_allclose(normal, [[0, 0, 1]] * 4, atol=1e-15)
+        # FE_TRI3NI: a third of each triangle to each of its nodes.
+        _, area, normal = sticky.nodal_areas_and_normals(X, [np.array([0, 1, 2]), np.array([0, 2, 3])])
+        np.testing.assert_allclose(area, [1 / 3, 1 / 6, 1 / 3, 1 / 6], rtol=1e-15)
+        np.testing.assert_allclose(normal, [[0, 0, 1]] * 4, atol=1e-15)
+
+    def test_offset_is_along_the_reference_normal(self):
+        """The face of the arm is flat and tilted 20 degrees down about x in
+        the reference configuration: its normal is (0, sin 20, cos 20) at
+        every node, and the offset is 0.2 along it whatever the arm does."""
+        _, model = load("st_grasp_tri3")
+        _, term, state = grasp_term(model)
+        expected = 0.2 * np.array([0.0, np.sin(np.radians(20.0)), np.cos(np.radians(20.0))])
+        np.testing.assert_allclose(term.offset.numpy(), np.tile(expected, (term.count, 1)), atol=1e-14)
+        term.update(state)
+        np.testing.assert_allclose(term.offset.numpy(), np.tile(expected, (term.count, 1)), atol=1e-14)
+        # The face of 3 x 4 quads of 3.7 x 5.1 has that area.
+        np.testing.assert_allclose(term.area.numpy().sum(), 3.7 * 5.1, rtol=1e-13)
+
+    def test_forces_and_stiffness(self):
+        for case in ("st_grasp_tri3", "st_grasp_quad4"):
+            with self.subTest(case):
+                _, model = load(case)
+                system, term, state = grasp_term(model)
+                term.update(state)
+                # At time 1 the arm has turned 30 degrees: all 20 nodes are beyond the patch.
+                self.assertEqual(term.attached, 20)
+                facet, where = term.attachments()
+                self.assertTrue((facet >= 0).all())
+                self.assertLessEqual(abs(where).max(), 1.0 + term.search_tolerance)
+                n = system.n
+                R = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+                term.residual(state, None, R)
+                R = R.numpy()
+                scale = abs(R).max()
+                self.assertGreater(scale, 1.0)
+                # Action and reaction: the forces of each node and its facet sum to zero.
+                np.testing.assert_allclose(R.sum(axis=0), 0.0, atol=1e-12 * scale)
+                # The force on each arm node, as the results give it.
+                out = term.results()
+                entries = term.primary.numpy()
+                np.testing.assert_allclose(R[entries], out["force"], rtol=1e-13, atol=1e-13 * scale)
+                # The force is linear with the attachments held, so
+                # R(u + du) - R(u) = -K du to round-off, with K from the
+                # matrix and from `apply_own_tangent`.
+                rng = np.random.default_rng(3)
+                du = rng.standard_normal((n, 3))
+                moved = State(1.0, wp.array(state.u.numpy() + du, dtype=wp.vec3d, device=DEVICE))
+                R2 = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+                term.residual(moved, None, R2)
+                ones = wp.array(np.ones((n, 3)), dtype=wp.vec3d, device=DEVICE)
+                K = term.contact_matrix(ones)
+                x = wp.array(du, dtype=wp.vec3d, device=DEVICE)
+                Kx = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+                wp.sparse.bsr_mv(K, x, Kx, alpha=1.0, beta=0.0)
+                tol = 1e-12 * abs(Kx.numpy()).max()
+                np.testing.assert_allclose(R2.numpy() - R, -Kx.numpy(), atol=tol)
+                own = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+                term.apply_own_tangent(x, own, 1.0)
+                np.testing.assert_allclose(own.numpy(), Kx.numpy(), atol=tol)
+                # FEBio's stiffness is symmetric.
+                Kt = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+                wp.sparse.bsr_mv(wp.sparse.bsr_transposed(K), x, Kt, alpha=1.0, beta=0.0)
+                np.testing.assert_allclose(Kt.numpy(), Kx.numpy(), atol=tol)
+
+    def test_attachments_are_kept_and_restored(self):
+        _, model = load("st_grasp_tri3")
+        system, term, beyond = grasp_term(model)
+        rest = lambda time: State(time, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+        # Activation with the arm below the patch: nothing attaches.
+        term.update(rest(0.5))
+        self.assertEqual(term.attached, 0)
+        # An iterate of the step to time 1 with the arm beyond the patch.
+        term.update(beyond)
+        self.assertEqual(term.attached, 20)
+        kept = term.attachments()
+        # The step fails and is tried again to another time: the attachments
+        # are those of the last converged state, none.
+        term.update(rest(0.9))
+        self.assertEqual(term.attached, 0)
+        # The step converges: the attachments stay, also with the arm taken
+        # back below the patch (no release), at the points first met.
+        term.update(beyond)
+        term.commit(None)
+        term.update(rest(1.1))
+        self.assertEqual(term.attached, 20)
+        np.testing.assert_array_equal(term.attachments()[0], kept[0])
+        np.testing.assert_allclose(term.attachments()[1], kept[1], rtol=1e-12, atol=1e-12)
+        term.rollback()
+        self.assertEqual(term.attached, 20)
+
+    def test_nothing_attaches_at_penalty_zero(self):
+        """The penalty is also the switch (FEStickyInterface::Update tests
+        attachment only while it is not zero). The curve of the input is
+        zero at time zero."""
+        _, model = load("st_grasp_tri3")
+        system, term, beyond = grasp_term(model)
+        term.update(State(0.0, beyond.u))
+        self.assertEqual(term.attached, 0)
+        self.assertIsNone(term.contact_matrix(system.free))
+        term.update(State(0.05, beyond.u))
+        self.assertEqual(term.attached, 20)
+
+    def test_nodes_beyond_the_patch_at_activation_attach(self):
+        """FEStickyInterface::Activate projects the surface once: with a
+        penalty that is not zero then, what is beyond the surface attaches
+        and the first time step starts from it."""
+        _, model = load("st_grasp_tri3")
+        _, term, beyond = grasp_term(model)
+        term.update(State(0.05, beyond.u))  # the first update of the term
+        term.update(State(0.15, beyond.u))  # a time step starts: the kept state
+        self.assertEqual(term.attached, 20)
+
+
+class CoverageTests(unittest.TestCase):
+    def test_the_cases_are_runnable(self):
+        for case in ("st_block_on_slab", "st_grasp_tri3", "st_grasp_quad4", "st_grasp_in_step"):
+            with self.subTest(case):
+                _, model = load(case)
+                report = inspect_model(model)
+                self.assertTrue(report.runnable, report.table())
+                row = next(e for e in report.entries if e.febio_name == "sticky")
+                self.assertIn("a node attaches when it crosses", row.note)
+        self.assertIn("step 2", row.where)
+
+    def test_penalty_defaults_to_one(self):
+        """FEBio's default (the constructor of FEStickyInterface)."""
+        _, model = load("st_grasp_tri3")
+        changed = copy.deepcopy(model)
+        record = changed.contact[0]
+        record.children = [c for c in record.children if c.tag != "penalty"]
+        self.assertTrue(inspect_model(changed).runnable)
+        _, term, _ = grasp_term(changed)
+        self.assertEqual(float(term.penalty.numpy()[0]), 1.0)
+        self.assertIsNone(term.load_controller)
+
+    def test_what_is_refused(self):
+        _, model = load("st_grasp_tri3")
+        for tag, value, reason in (
+            ("laugon", "AUGLAG", "augmented Lagrangian"),
+            ("max_traction", 0.01, "release by max_traction"),
+            ("snap_tol", 0.01, "snap_tol other than zero"),
+        ):
+            with self.subTest(tag):
+                changed = copy.deepcopy(model)
+                changed.contact[0].child(tag).value = value
+                report = inspect_model(changed)
+                self.assertFalse(report.runnable)
+                row = next(e for e in report.entries if e.febio_name == "sticky")
+                self.assertIn(reason, row.note)
+        # The patch as the primary and the tri3 face of the arm as the secondary.
+        changed = copy.deepcopy(model)
+        pair = next(r for r in changed.mesh.other if r.tag == "SurfacePair")
+        pair.child("primary").value, pair.child("secondary").value = "leaflet", "arm"
+        row = next(e for e in inspect_model(changed).entries if e.febio_name == "sticky")
+        self.assertIn("secondary facets other than quad4", row.note)
+
+    def test_the_adjoint_refuses_the_term(self):
+        _, model = load("st_grasp_tri3")
+        system, _, state = grasp_term(model)
+        with self.assertRaisesRegex(NotImplementedError, "gradients through this term"):
+            adjoint_solve(system, state, np.zeros((system.n, 3)))
+
+    @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
+    def test_suite_sticky_inputs(self):
+        """The three sticky inputs of the FEBio test suite (commit 986005f).
+        Each is refused, for a rigid body with free components and, in the
+        interface itself, for release by `max_traction` (sh31 first for its
+        quad8 facets)."""
+        for name, reason in (
+            ("co42", "release by max_traction"),
+            ("sh30", "release by max_traction"),
+            ("sh31", "primary facets other than tri3 and quad4"),
+        ):
+            with self.subTest(name):
+                report = inspect_model(read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb"))
+                self.assertFalse(report.runnable)
+                row = next(e for e in report.entries if e.febio_name == "sticky")
+                self.assertIn(reason, row.note)
+                self.assertIn("a rigid body that can move", report.table())
+
+
+if __name__ == "__main__":
+    unittest.main()

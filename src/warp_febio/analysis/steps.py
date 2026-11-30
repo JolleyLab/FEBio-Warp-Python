@@ -45,7 +45,7 @@ import warp as wp
 from ..assembly.system import SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
-from ..contact import sliding_elastic
+from ..contact import sliding_elastic, sticky
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
@@ -102,8 +102,11 @@ def dynamic_support(control):
 
 def contact_support(record, model):
     """Coverage of one contact record, by its type."""
-    known = sliding_elastic.inspect_contact(record, model)
-    return known if known is not None else inspect_contact(record, model)
+    for module in (sliding_elastic, sticky):
+        known = module.inspect_contact(record, model)
+        if known is not None:
+            return known
+    return inspect_contact(record, model)
 
 
 def contact_records(model) -> list:
@@ -404,6 +407,10 @@ def build_system(
     for record, steps in records_and_steps(model, "contact"):
         if record.type == sliding_elastic.TYPE:
             terms.append(sliding_elastic.SlidingElastic(record, model, fields, device))
+            terms[-1].steps = steps
+            continue
+        if record.type == sticky.TYPE:
+            terms.append(sticky.Sticky(record, model, fields, device))
             terms[-1].steps = steps
             continue
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))

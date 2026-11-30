@@ -2326,6 +2326,266 @@ def rigid_lid(joint=False, top=False, dynamic=False):
     )
 
 
+def sticky_grasp(primary="tri3"):
+    """A rigid arm that turns up into a shell patch and holds it by sticky contact.
+
+    The grasp of a clip arm in small. A flat 10 mm patch of 8 x 8 quad4
+    Lee-Sacks shells, pinned on its four edges. Below it a rigid plate (the
+    arm), tilted 20 degrees down from a hinge line along x, whose rotation
+    about that line is prescribed ("rigid_rotation" Ru about the
+    center_of_mass the material declares; the other five components are
+    fixed): up by 30 degrees over the first ten time steps, so that the
+    upper face of the arm passes through the patch from the far end inward,
+    then back down by 18 degrees over the next ten, which pulls the patch
+    down with it. A "sticky" interface in its penalty form joins the upper
+    face of the arm (primary) to the patch (secondary): a node of the arm
+    that crosses the patch is attached to the point it meets and stays
+    attached (max_traction 0, snap_tol 0). The penalty is on a load curve
+    that is zero at time zero. gap_offset 0.2 moves each arm node along its
+    nodal normal, which FEBio takes once, in the reference configuration:
+    the arm turns by up to 30 degrees and the offset does not turn with it.
+
+    primary="tri3": the arm is tet4 and its face tri3, as the clip of the
+    open mitral input (FEBio model repository, project 134), and the patch
+    surface has its normal up, so flip_secondary is 1 for an arm that comes
+    from below. primary="quad4": the arm is hex8 and its face quad4, and the
+    patch surface is written with its facets reversed, so flip_secondary is 0.
+
+    FEBio's suite has three sticky inputs (co42, sh30, sh31); each needs a
+    rigid body with free components. Logged: the displacement of the patch
+    nodes and the stress of the patch elements.
+    """
+    n = 8
+    sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
+    edge = sheet.edge(lambda i, j: i in (0, n) or j in (0, n))
+    hinge = (5.0, 1.7, -0.5)
+    tilt = math.radians(-20.0)
+
+    def place(x, s, t):
+        # Plate coordinates (x, distance from the hinge line, height above
+        # it) turned about the hinge line by the tilt.
+        c, si = math.cos(tilt), math.sin(tilt)
+        return (x, hinge[1] + c * s - si * t, hinge[2] + si * s + c * t)
+
+    first_node = (n + 1) ** 2 + 1
+    first_elem = n * n + 1
+    arm = Grid(
+        (3, 4, 1), (3.7, 5.1, 0.5), origin=(3.13, 0.37, -0.2), first_node=first_node, first_elem=first_elem,
+        mapping=place)  # fmt: skip
+    top = arm.face_quads(2, 1)
+    if primary == "tri3":
+        # Six tet4 per hex8 around the diagonal 0-6; the upper face of each
+        # hex8 is then the two triangles 4-5-6 and 4-6-7.
+        tets = []
+        for c in arm.elems.values():
+            tets += [[c[a] for a in t] for t in
+                     ((0, 1, 2, 6), (0, 2, 3, 6), (0, 3, 7, 6), (0, 7, 4, 6), (0, 4, 5, 6), (0, 5, 1, 6))]  # fmt: skip
+        arm_elements = (
+            '\t\t<Elements type="tet4" name="Arm">\n'
+            + "\n".join(
+                f'\t\t\t<elem id="{first_elem + i}">{",".join(map(str, c))}</elem>' for i, c in enumerate(tets)
+            )
+            + "\n\t\t</Elements>"
+        )
+        facets = [f for q in top for f in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))]
+    else:
+        arm_elements = arm.elems_xml("Arm")
+        facets = top
+    arm_surface = (
+        '\t\t<Surface name="arm">\n'
+        + "\n".join(f'\t\t\t<{primary} id="{k}">{",".join(map(str, c))}</{primary}>' for k, c in enumerate(facets, 1))
+        + "\n\t\t</Surface>"
+    )
+    flip = 1 if primary == "tri3" else 0
+    patch = [q if flip else q[::-1] for q in sheet.elems.values()]
+    nodes_xml, elements_xml = sheet.mesh_xml("Leaflet").split("\n\t\t<Elements", 1)
+    t = ",".join([f"{THICKNESS:g}"] * 4)
+    thickness = (
+        '\t\t<ElementData type="shell thickness" elem_set="Leaflet">\n'
+        + "\n".join(f'\t\t\t<e lid="{i}">{t}</e>' for i in sheet.elems)
+        + "\n\t\t</ElementData>"
+    )
+    return deck(
+        inspect.cleandoc(sticky_grasp.__doc__),
+        [
+            control(steps=20, dt=0.1),
+            section(
+                "Material",
+                material_xml(1, "m", "lee_sacks"),
+                '\t\t<material id="2" name="arm" type="rigid body">\n'
+                "\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>\n"
+                f"\t\t\t<center_of_mass>{hinge[0]:g},{hinge[1]:g},{hinge[2]:g}</center_of_mass>\n\t\t</material>",
+            ),
+            section(
+                "Mesh",
+                nodes_xml,
+                arm.nodes_xml("Object2"),
+                "\t\t<Elements" + elements_xml,
+                arm_elements,
+                nodeset("edge", edge),
+                nodeset("leaflet_nodes", list(sheet.nodes)),
+                surface("leaflet", patch),
+                arm_surface,
+                '\t\t<SurfacePair name="grasp">\n\t\t\t<primary>arm</primary>\n'
+                "\t\t\t<secondary>leaflet</secondary>\n\t\t</SurfacePair>",
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Leaflet" mat="m" type="elastic-shell">\n'
+                "\t\t\t<shell_thickness>0</shell_thickness>\n"
+                "\t\t\t<shell_normal_nodal>1</shell_normal_nodal>\n\t\t</ShellDomain>",
+                '\t\t<SolidDomain name="Arm" mat="arm"/>',
+            ),
+            section("MeshData", thickness),
+            section(
+                "Boundary",
+                '\t\t<bc name="pin" node_set="edge" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Rigid",
+                '\t\t<rigid_bc name="hold" type="rigid_fixed">\n\t\t\t<rb>arm</rb>\n'
+                + "".join(f"\t\t\t<R{c}_dof>{int(c != 'u')}</R{c}_dof>\n" for c in "xyzuvw")
+                + "\t\t</rigid_bc>",
+                '\t\t<rigid_bc name="turn" type="rigid_rotation">\n\t\t\t<rb>arm</rb>\n\t\t\t<dof>Ru</dof>\n'
+                '\t\t\t<value lc="1">1</value>\n\t\t\t<relative>0</relative>\n\t\t</rigid_bc>',
+            ),
+            section(
+                "Contact",
+                '\t\t<contact name="grasp" surface_pair="grasp" type="sticky">\n'
+                "\t\t\t<laugon>PENALTY</laugon>\n\t\t\t<tolerance>0.01</tolerance>\n"
+                '\t\t\t<penalty lc="2">100</penalty>\n'
+                "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>10</maxaug>\n"
+                "\t\t\t<search_tolerance>0.02</search_tolerance>\n"
+                "\t\t\t<max_traction>0</max_traction>\n\t\t\t<snap_tol>0</snap_tol>\n"
+                f"\t\t\t<flip_secondary>{flip}</flip_secondary>\n"
+                "\t\t\t<gap_offset>0.2</gap_offset>\n\t\t</contact>",
+            ),
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, math.radians(30.0)), (2, math.radians(12.0))]),
+                load_curve(2, [(0, 0), (0.1, 1), (2, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim="," node_set="leaflet_nodes"/>',
+                f'<element_data data="{S_VARS}" delim="," elem_set="Leaflet"/>',
+            ),
+        ],
+    )
+
+
+def sticky_grasp_in_step():
+    """A sticky interface declared in the second step, after the arm has passed through the patch.
+
+    The arm and the patch of `st_grasp_tri3`, with the same rotation of the
+    arm, in two static steps. In step 1 (to t = 1) no interface is declared
+    and the arm turns up through the patch, which does not move. Step 2 (to
+    t = 2) declares the sticky interface, with a penalty that its load curve
+    raises from zero at t = 1. FEBio's projection has no search radius, so
+    in the first update of step 2 every arm node that is beyond the patch
+    attaches to it at once, up to 0.9 away, and the patch is drawn to the
+    arm as the penalty rises and the arm turns back down.
+    """
+    text = sticky_grasp().replace(inspect.cleandoc(sticky_grasp.__doc__), inspect.cleandoc(sticky_grasp_in_step.__doc__))
+    text = text.replace("<pt>0,0</pt>\n\t\t\t\t<pt>0.1,1</pt>", "<pt>1,0</pt>\n\t\t\t\t<pt>1.5,1</pt>")
+    assert "<pt>1.5,1</pt>" in text
+    head, rest = text.split("\t<Control>", 1)
+    control_body, rest = rest.split("\t</Control>\n", 1)
+    before, rest = rest.split("\t<Contact>\n", 1)
+    contact_body, after = rest.split("\t</Contact>\n", 1)
+    one = ("\t<Control>" + control_body + "\t</Control>").replace("<time_steps>20<", "<time_steps>10<")
+    steps = section(
+        "Step",
+        step_xml(1, "pass", one),
+        step_xml(2, "grasp", one, "\t<Contact>\n" + contact_body + "\t</Contact>"),
+    )
+    load_data = after.index("\t<LoadData>")
+    return head + before + after[:load_data] + steps + "\n" + after[load_data:]
+
+
+def sticky_block_on_slab():
+    """An elastic block pushed into an elastic slab and pulled back, held by sticky contact.
+
+    Both surfaces of the sticky interface are on deformable solids here, so
+    the forces on the primary nodes act (in the `st_grasp` cases the primary
+    is rigid and they do not) and the secondary is a face of solid elements,
+    not a shell. A neo-Hookean slab of 4 x 4 x 1 hex8 with its upper face
+    fixed; below it a neo-Hookean block of 2 x 2 x 2 hex8 whose upper face
+    is tilted, so that its nodes reach the slab one row after another. The
+    lower face of the block is moved up by 0.6 over ten time steps and back
+    down, to 0.3 below where it started, over the next ten. The upper face of the block is the
+    primary (quad4), the lower face of the slab the secondary (quad4,
+    outward normals, flip_secondary 0); gap_offset 0.05; the penalty is on a
+    load curve that is zero at time zero. On the way back the block is
+    stretched by the nodes that hold.
+
+    Logged: the displacement of every node and the stress of every element.
+    """
+    slab = Grid((4, 4, 1), (4.0, 4.0, 0.5))
+    block = Grid(
+        (2, 2, 2), (1.6, 1.7, 1.0), origin=(1.13, 1.21, -1.2), first_node=51, first_elem=17,
+        mapping=lambda x, y, z: (x, y, z + 0.1 * (x - 1.13) * (z + 1.2)))  # fmt: skip
+    pair = (
+        '\t\t<SurfacePair name="hold">\n\t\t\t<primary>block_top</primary>\n'
+        "\t\t\t<secondary>slab_bottom</secondary>\n\t\t</SurfacePair>"
+    )
+    bc = lambda name, nodes: (  # noqa: E731
+        f'\t\t<bc name="{name}" node_set="{nodes}" type="zero displacement">\n'
+        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>{}</z_dof>\n\t\t</bc>"
+    )
+    return deck(
+        inspect.cleandoc(sticky_block_on_slab.__doc__),
+        [
+            control(steps=20, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                slab.nodes_xml("Object1"),
+                block.nodes_xml("Object2"),
+                slab.elems_xml("Slab"),
+                block.elems_xml("Block"),
+                nodeset("slab_top", slab.face_nodes(2, 1)),
+                nodeset("block_bottom", block.face_nodes(2, 0)),
+                surface("block_top", block.face_quads(2, 1)),
+                surface("slab_bottom", slab.face_quads(2, 0)),
+                pair,
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<SolidDomain name="Slab" mat="m"/>',
+                '\t\t<SolidDomain name="Block" mat="m"/>',
+            ),
+            section(
+                "Boundary",
+                bc("hold_slab", "slab_top").format(1),
+                bc("guide_block", "block_bottom").format(0),
+                '\t\t<bc name="move_block" node_set="block_bottom" type="prescribed displacement">\n'
+                '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">1</value>\n\t\t\t<relative>0</relative>\n\t\t</bc>',
+            ),
+            section(
+                "Contact",
+                '\t\t<contact name="hold" surface_pair="hold" type="sticky">\n'
+                "\t\t\t<laugon>PENALTY</laugon>\n\t\t\t<tolerance>0.01</tolerance>\n"
+                '\t\t\t<penalty lc="2">20</penalty>\n'
+                "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>10</maxaug>\n"
+                "\t\t\t<search_tolerance>0.02</search_tolerance>\n"
+                "\t\t\t<max_traction>0</max_traction>\n\t\t\t<snap_tol>0</snap_tol>\n"
+                "\t\t\t<flip_secondary>0</flip_secondary>\n"
+                "\t\t\t<gap_offset>0.05</gap_offset>\n\t\t</contact>",
+            ),
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 0.6), (2, -0.3)]),
+                load_curve(2, [(0, 0), (0.1, 1), (2, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -2391,6 +2651,14 @@ def main() -> None:
         rigid_lid(top=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "relative", "several steps"])  # fmt: skip
     cases["bk_rigid_lid_dynamic"] = (
         rigid_lid(dynamic=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "DYNAMIC"])  # fmt: skip
+    cases["st_grasp_tri3"] = (
+        sticky_grasp(), 2, ["sticky", "rigid body", "rigid_rotation", "gap_offset", "flip_secondary"])  # fmt: skip
+    cases["st_grasp_quad4"] = (
+        sticky_grasp(primary="quad4"), 2, ["sticky", "rigid body", "rigid_rotation", "gap_offset"])  # fmt: skip
+    cases["st_grasp_in_step"] = (
+        sticky_grasp_in_step(), 2, ["sticky", "several steps", "rigid body", "gap_offset", "flip_secondary"])  # fmt: skip
+    cases["st_block_on_slab"] = (
+        sticky_block_on_slab(), 2, ["sticky", "deformable primary", "solid secondary", "gap_offset"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():

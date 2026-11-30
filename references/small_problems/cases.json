@@ -362,5 +362,47 @@
    "rigid_rotation",
    "DYNAMIC"
   ]
+ },
+ {
+  "case": "st_grasp_tri3",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "rigid_rotation",
+   "gap_offset",
+   "flip_secondary"
+  ]
+ },
+ {
+  "case": "st_grasp_quad4",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "rigid_rotation",
+   "gap_offset"
+  ]
+ },
+ {
+  "case": "st_grasp_in_step",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "several steps",
+   "rigid body",
+   "gap_offset",
+   "flip_secondary"
+  ]
+ },
+ {
+  "case": "st_block_on_slab",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "deformable primary",
+   "solid secondary",
+   "gap_offset"
+  ]
  }
 ]
