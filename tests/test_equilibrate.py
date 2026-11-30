@@ -32,6 +32,7 @@ from warp_febio.analysis.steps import build_system, run
 from warp_febio.io import read_feb
 from warp_febio.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
 from warp_febio.sensitivity.over_steps import run_gradient
+from warp_febio.solvers.nonlinear.newton import STATS, reset_stats
 
 wp.config.quiet = True
 
@@ -163,6 +164,31 @@ class DynamicStep(unittest.TestCase):
         self.assertLess(moving_info["after"]["imbalance"], 1e-3 * moving_info["before"]["imbalance"])
         self.assertLess(info["iterations"] * 20, iterations(full))
         self.assertLess(moving_info["iterations"], iterations(full))
+
+    def test_the_strategy_of_the_input_without_a_reformation_each_time_step(self):
+        # The dynamic method takes many small time steps near one state, so
+        # BFGS with `reform_each_time_step` 0 goes several time steps on one
+        # factorization (on the open mitral closure 49 reformations against
+        # 223, and half the time; docs/design/restart.md, section 9). The
+        # state reached is the same within the tolerances.
+        def settle(reform):
+            model = read_feb(CASES / "bk_mass_damping.feb")
+            solver = model.steps[0].control.child("solver")
+            solver.child("qn_method").set("max_ups", 10)  # the input has 0: full Newton
+            system = build_system(model, device=DEVICE, nonlinear="input")
+            _, states = run(system, keep_states=True)
+            solver.set("reform_each_time_step", reform)  # read when a solve starts
+            changed(system, "pull.pressure", 1.05)
+            reset_stats()
+            state, info = equilibrate(system, states[-1], method="dynamic")
+            return state.u.numpy(), info, STATS["reformations"]
+
+        each, info_each, reformations_each = settle(1)
+        kept, info_kept, reformations_kept = settle(0)
+        self.assertEqual(reformations_each, info_each["time_steps"])
+        # Measured: 12 reformations in 69 time steps.
+        self.assertLess(reformations_kept * 2, info_kept["time_steps"])
+        np.testing.assert_allclose(kept, each, atol=1e-3 * np.abs(each).max(), rtol=0.0)
 
 
 class PathDependence(unittest.TestCase):

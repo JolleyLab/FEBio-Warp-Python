@@ -106,7 +106,7 @@ Section 9 has an example found on a small case.
 | --- | --- | --- | --- | --- |
 | RS1 | The interface of a continued run | (a) `run(system, start=state)`. (b) A function of its own (`restart(system, state)`). (c) A system method | (a): a restart is the same loop from another place, as in FEBio, where `Solve` serves both | MJ |
 | RS2 | Where the restart record lives | (a) On the State (`State.restart`). (b) A list beside the States. (c) On the system | (a): a State is then enough to continue, in memory or from a file. The record is small | MJ, Warp team |
-| RS3 | The Newton strategy at a restart | (a) FEBio's by our reading: a new strategy, the first time step reforms. (b) Carry the strategy object in memory, so a continued BFGS run repeats the run's iterations | (a). (b) cannot go to a file without the factors, and the default (full Newton) has nothing to carry | Steve, MJ |
+| RS3 | The Newton strategy at a restart | (a) FEBio's by our reading: a new strategy, the first time step reforms. (b) Carry the strategy object in memory, so a continued BFGS run repeats the run's iterations | (a). (b) cannot go to a file without the factors, and the default (full Newton) has nothing to carry. Measured since (section 9): with `reform_each_time_step` 1 a continued BFGS run repeats the run anyway, and carrying the object between calls of `equilibrate` saves one reformation per call and breaks when anything else factors in between | Steve, MJ |
 | RS4 | Solving again after a parameter change (`equilibrate`) | (a) An addition with a row in [beyond_febio.md](beyond_febio.md). (b) Leave it to the caller | (a) | MJ |
 | RS5 | A dynamic end state after a parameter change | (a) Static if at rest by a measured tolerance, else the dynamic step goes on (`method="auto"`). (b) Always dynamic. (c) Always static | (a), with the measure returned so the caller sees which was taken and why | MJ |
 | RS6 | The file | (a) This package's own `.npz`. (b) FEBio's dump. (c) VTKHDF with the restart data as field data | (a) now. (b) needs FEBio's stream layout, which is not documented, and would be for exchanging a restart with FEBio; worth a question to Steve only if someone wants that | MJ, Steve |
@@ -187,6 +187,22 @@ So, for a settled state of the changed valve: 133 iterations in place of 1,314, 
 4. **The same equilibrium is reached both ways here.** Started from the old end state with the changed chords, and from the end of a run from the start with them, the two trajectories were 0.39 mm apart at first, 0.074 mm after 80 time steps and 0.003 mm after 160. No path dependence was seen for this change on this input.
 5. **The first stop test of the dynamic method was wrong and is corrected.** An absolute level on the forces of the motion (1e-3 of the internal forces) was met after one time step, 98% of the change away from the settled state. The test is now on the unbalanced force relative to its value at the start.
 
+### Measured: the Newton strategy, and whether to carry it (RS3)
+
+On the open mitral closure, on a GPU that other work shared heavily (times compare within the table only). The base run was settled first; then three changes of the rest lengths of chord set `A1` in a row (+1%, +2%, back to +1%), each by `equilibrate` with the dynamic method to `rest_tol` 1e-3.
+
+| Strategy | Time steps | Newton iterations | Reformations | Time for the three |
+| --- | --- | --- | --- | --- |
+| Full Newton (`nonlinear="newton"`, the default) | 128 | 388 | 388 | 73 s |
+| The input's BFGS (`nonlinear="input"`), `reform_each_time_step` 1 as the input has it | 223 | 678 | 223 | 77 s |
+| The same with `reform_each_time_step` 0 | 223 | 686 | 49 | 38 s |
+
+The three end within 3e-4 mm of each other (largest displacement 23 mm).
+
+- **A continued BFGS run repeats the run when the input reforms at every time step**, which is FEBio's default and what the mitral input sets: continued from state 184, the same 70 time steps and 250 iterations, 1e-14 mm from the uninterrupted run. There is nothing to carry in that case: no factor or update outlives a time step.
+- **Not reforming at every time step halves the time of a re-equilibration.** The dynamic method takes many small time steps near one state, which is where old factors serve longest: 49 factorizations in place of 223. It is a setting of the input (`reform_each_time_step`), set here on the model the system holds before the solve; whether a run may override such a setting is an open decision of [linear_solve.md](linear_solve.md#strategies-measured-on-a-gpu).
+- **Carrying the strategy object from one `equilibrate` to the next was tried and taken out again.** It saves the one reformation a new strategy starts with: at most 3 of the 49 above, and 10 against 12 on `bk_mass_damping`. And it is fragile with cuDSS as it is used here: the factors a strategy holds are replaced by any later factorization of a system of the same size on the device, so an adjoint solve between two calls, which a fit makes, leaves the carried strategy with factors that are gone (the solver refuses them with an error, which is how this was seen). So RS3 stays at (a), now with a measurement behind it: the gain is in how often a strategy reforms, not in keeping it between calls.
+
 ### Measured: path dependence
 
 `st_block_released`: a block pulled off a slab it sticks to, with release above `max_traction`. With half the penalty, a run from the start ends held by another node than the first run did; `equilibrate` from the first run's end state keeps that run's attachment. Both are converged (unbalanced force below 1e-10 of the internal forces), and they are 0.30 apart where the largest displacement is 0.34. Kept as a test. On `st_block_on_slab`, without release, the same change gives two states 2e-3 apart, since the nodes attach at other positions on the way.
@@ -198,13 +214,13 @@ So, for a settled state of the changed valve: 133 iterations in place of 1,314, 
 
 ### Tests run
 
-All passed. Full tier on CPU (730 tests, 46 skipped) with `run(system, start=)` and `equilibrate` in place, and on a Quadro RTX 8000 (731 tests, 44 skipped) with `equilibrium_gradient` too; the run path is shared code. After the last change (the stop test of the dynamic method, which only `equilibrate` uses): the quick tier on CPU (731 tests, 76 skipped) and `tests/test_equilibrate.py` on the GPU. The full tier was not repeated after that change. No FEBio executable was run.
+All passed. Full tier on CPU (730 tests, 46 skipped) with `run(system, start=)` and `equilibrate` in place, and on a Quadro RTX 8000 (731 tests, 44 skipped) with `equilibrium_gradient` too; the run path is shared code. After the last change to the code (the stop test of the dynamic method, which only `equilibrate` uses): the quick tier on CPU (731 tests, 76 skipped) and `tests/test_equilibrate.py` on the GPU; that file again on both after a test of BFGS without a reformation each time step was added. The full tier was not repeated after that change. No FEBio executable was run.
 
 ### Not built, or not checked
 
 - A FEBio restart was not run; section 2 is a reading of the source. Question 21 of [deviations.md](deviations.md#5-questions-these-raise) asks.
 - Adding steps at a restart (RS8); a command line option (RS9); FEBio's dump as a format (RS6).
-- The Newton strategy is not carried (RS3), so a continued BFGS or Broyden run does not repeat the run's iteration counts.
+- The Newton strategy is not carried (RS3), so with `reform_each_time_step` 0 a continued BFGS or Broyden run does not repeat the run's iteration counts. With 1 it does (measured on the closure).
 - A static re-equilibration of the closed mitral valve (point 2): a step rule or a ramp of the parameter change for the static method, and a look at which directions are soft.
 - A rest test in terms of displacement (how far the state still is from where it will settle) in place of forces.
 - Joining a static adjoint at a start state to a sweep over the continuation (section 5).
