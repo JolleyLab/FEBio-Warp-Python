@@ -97,7 +97,7 @@ Which condition holds a component of a body in which step is FEBio's order of ac
 
 Not compared with FEBio, and said so by the coverage report where it applies: a contact potential with a surface on a body the input moves (its points follow the body; a case is planned with the sticky contact, which has such cases). A moved rigid part of tet4 in a dynamic step takes the same path as the hex8 part of `bk_rigid_lid_dynamic` (a rigid part has no element mass) and has no case of its own.
 
-The first right-hand side of a time step takes K times the increment of the prescribed components, as FEBio's does. For the nodes of a moved body FEBio takes that increment linear in the rotation increment (`FERigidSolver::RigidStiffnessSolid`), while the nodes themselves move by the rotation; `FieldTable.rigid_first_increments` does the same, and the iteration counts are then FEBio's.
+The first right-hand side of a time step takes K times the increment of the prescribed components, as FEBio's does. For the nodes of a moved body FEBio takes that increment linear in the rotation increment (`FERigidSolver::RigidStiffnessSolid`), while the nodes themselves move by the rotation; `FieldTable.rigid_first_increments` does the same, and the iteration counts are then FEBio's. Sticky contact depends on it for more than counts: the point a node attaches to is decided at an iterate ([contact.md](contact.md#sticky-contact-penalty-form)).
 
 ## 7. What masking reserves
 

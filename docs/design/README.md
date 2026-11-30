@@ -11,7 +11,7 @@ What is open, and who is asked, is on one page that is kept current: [open quest
 | Area | Note | Status |
 |---|---|---|
 | Materials | [materials.md](materials.md) ([decisions](materials.md#decision-points)), with [PR #2](https://github.com/JolleyLab/FEBio-Warp-Python/pull/2) | On `main`, under redesign |
-| Contact | [contact.md](contact.md) ([decisions](contact.md#decision-points)), with [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) | On `main` |
+| Contact | [contact.md](contact.md) ([decisions](contact.md#decision-points)), with [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) | On `main`; sticky contact in its penalty form added November 29 ([section](contact.md#sticky-contact-penalty-form)) |
 | Assembly | [assembly.md](assembly.md) | Decided (full assembly); carried out in the run path template |
 | Run path (unknowns, terms, Newton step, steps, pressure, warp.fem solids, gradients) | [run_path.md](run_path.md) ([decisions](run_path.md#12-decision-points)), with [PR #6](https://github.com/JolleyLab/FEBio-Warp-Python/pull/6) | Template on `main` |
 | Verification | [verification.md](verification.md) ([decisions](verification.md#decision-points)) | On `main`: material points, single elements, small meshes, small problems, 31 suite problems, and the open mitral closure as an example. A runner that compares fields with a pinned FEBio build is not built |
@@ -35,6 +35,6 @@ Each is a short note with a flow diagram, the FEBio source it follows, the appro
 | Constraints: normal displacement (design only). Built: rigid bodies moved by the input, as geometry; the `slide-line` constraint and fixed rigid bodies are in the shape enforcement note | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Device |
 | Sensitivity over steps: adjoints and automatic differentiation (template code: a reverse sweep over the steps of a dynamic run, also with self-contact) | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both |
 | Shape enforcement (template code: `sliding-elastic` with tension against a fixed rigid target, the `slide-line` constraint, prescribed values per node from a map, strain and contact outputs; the public FINESSE inputs run and agree with FEBio) | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Valve |
-| The open valve inputs and what a repair needs: outputs, steps, rigid parts, sticky and tied contact; the published annuloplasties read against FEBio's constraint types (design only) | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve |
+| The open valve inputs and what a repair needs: outputs, steps, rigid parts, sticky and tied contact; the published annuloplasties read against FEBio's constraint types. Built from it: the outputs, the steps, rigid parts moved by the input, and `sticky` in its penalty form; the open clip input runs, first stage | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve |
 
 Notes describing the pilot phase are in [`pilots/docs/`](../../pilots/docs/).

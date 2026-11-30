@@ -42,7 +42,7 @@ What follows from this, with the state on November 28:
 - **The valve path is quad4 shells plus chordae.** Both chord elements exist: trusses (regular and tension-only) and springs. The open mitral input, which uses springs, runs through closure.
 - **What both applications share** is dynamic analysis, mass damping and the contact potential. All three exist as first templates. Pressure is a valve load.
 - **Both inputs set `rhoi` to 0**, which in FEBio gives alpha_f = 1, alpha_m = 2, beta = 1, gamma = 1.5. That case is the one built.
-- **The second open valve input** (`Dilation_Mitral.feb`, a clip) needs rigid bodies, joints, sticky contact and an interface declared in a step. Of these, a `contact potential` declared in a step is built, and a rigid body fixed in all six components is read as geometry; the rest is not built; [valve_workflow.md](valve_workflow.md) has the reading.
+- **The second open valve input** (`Dilation_Mitral.feb`, a clip) needs rigid bodies, joints, sticky contact and an interface declared in a step. All four are built for what its published step uses: a `contact potential` declared in a step, rigid bodies that the input moves read as geometry (the joints as the motion they prescribe), and `sticky` in its penalty form. The input runs and is compared with FEBio's completed run; [valve_workflow.md](valve_workflow.md) has the reading and the numbers. The last step of the published clip procedure needs rigid bodies as unknowns, which are not built.
 - **Device elements** (tri3 shell, penta6, three-field solid), `normal displacement` and per-element material axes are needed by TPVR and are not built. Several steps, which TPVR also needs, are ([steps.md](steps.md)).
 
 ## 2. The path
@@ -105,7 +105,7 @@ In the order of the path. Each note's decision points are linked.
 | 7 | Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Device | Fixed and prescribed displacements, with one value per node from a map; `slide-line`; a fixed rigid body as geometry ([shape_enforcement.md](shape_enforcement.md)) | `normal displacement`; prescribed deformation |
 | 8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both | Adjoint through one solve and a reverse sweep over the steps of a dynamic run, also with self-contact, and across the boundary between analysis steps | Material history; the radii and the exponent of the contact potential; the mass; shape gradients |
 | 9a | Shape enforcement | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Valve | `sliding-elastic` with tension against a fixed rigid target, `slide-line`, the strain and contact outputs; the three public FINESSE inputs run and agree with FEBio | Friction, two passes, augmented Lagrangian; a target that moves; the failed steps on the largest input |
-| 9 | The open valve inputs and a repair | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve | The closure input runs | Outputs; steps; rigid bodies and joints; sticky and tied contact |
+| 9 | The open valve inputs and a repair | [valve_workflow.md](valve_workflow.md) | [W1 to W6](valve_workflow.md#8-decision-points) | Valve | The closure input runs | The clip input runs too, first stage. Rigid bodies as unknowns and joints under load; tied contact; sticky contact with release |
 
 Not given a note of their own:
 
@@ -138,7 +138,7 @@ The pilot-phase examples and data are not used for testing. They were explorator
 | penta6, tri3 shell | `sh25` (mixed, with a rigid wall), `sh65` (23,268 elements) | Single elements | To add | None |
 | `normal displacement` | `ma49` (uses a material that is not planned) | A runnable case | To add | None |
 | Shape enforcement | None: the suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map | All of it | `sh_annulus_map`, `sl_fixed_curve`, `sl_moving_curve`, `sl_smooth_step`, `se_patch_to_target`, `se_patch_to_target_flipped`, `se_patch_to_quad_target` | The seven small inputs; the three public FINESSE inputs against FEBio 4.13.0 (not kept as tests) |
-| Rigid bodies, joints, sticky contact | `rj01` to `rj17`, `co42`, `sh30`, `sh31` | A grasp of a shell | To add ([valve_workflow.md](valve_workflow.md)) | None |
+| Rigid bodies, joints, sticky contact | `rj01` to `rj17`, `co42`, `sh30`, `sh31` (none runs yet: rigid bodies with free components) | A grasp of a shell | `st_grasp_tri3`, `st_grasp_quad4`, `st_grasp_in_step`; `bk_rigid_lid_moved`, `bk_rigid_lid_joint` | None |
 | Gradients | None. FEBio has no gradient of a solution. The `op` problems fit parameters with its optimization module | A reference gradient | Finite differences; see [sensitivity.md](sensitivity.md), decision S6 | Against finite differences and closed forms, through one solve and through the closure of the open mitral input |
 
 The coverage report accepts 37 of the suite's solid-module inputs today; `tests/test_febio_suite.py` lists them with what is compared.

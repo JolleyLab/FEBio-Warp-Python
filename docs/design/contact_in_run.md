@@ -333,7 +333,7 @@ Unchanged from the contact note: the pair list is frozen at the converged state 
 
 ## 10. Reserved
 
-- `sticky` and tied contact, which the dilation model uses.
+- Tied contact. `sticky`, which the dilation model uses, is built since November 29 in its penalty form ([contact.md](contact.md#sticky-contact-penalty-form)), and the dilation model runs ([valve_workflow.md](valve_workflow.md), section 7).
 - Sliding contact with friction for devices.
 - Cutting the step on a facet crossing (`check_intersections`); the count of crossings is built.
 - The pair search captured in a CUDA graph. The contact note records that `hessian_bsr` has not been exercised under capture.

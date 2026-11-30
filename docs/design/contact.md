@@ -61,8 +61,9 @@ flowchart TB
 | `contact/objectives.py` | Added November 28. Smooth measures of contact for objectives: contact energy, contact force, a soft contact area, with gradients. |
 | `contact/intersections.py` | Added November 28. A count of intersecting facet pairs per state, with an exact test. |
 | `contact/sliding_elastic.py` | Added November 28. `SlidingElastic`: FEBio's `sliding-elastic` interface with the tension flag, penalty only and without friction, against a fixed rigid surface, as a term of a run. See [shape enforcement](shape_enforcement.md). |
+| `contact/sticky.py` | Added November 29. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing, no release; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
 | `tests/test_contact_potential.py` | Law continuity; force against finite differences of the energy and tangent action against finite differences of the force, in the blend region, in the stiff core, and with radius offsets; assembled symmetry; PSD projection; tape gradient in both weight modes; parameter adjoint against finite differences; exclusion rules; guards for coincident and overlapping points; pair classes; current weights; pair multiplicity; BSR against the matrix-free action; FEBio block translation; FEBio's contact diagnostic check; metrics. FP64. Run on CPU and on a GPU: `WARP_FEBIO_TEST_DEVICE=cuda:0` runs the same checks on a GPU, and one graph-capture test runs only there. |
-| `tests/test_contact_from_model.py`, `tests/test_contact_in_run.py`, `tests/test_contact_objectives.py`, `tests/test_contact_intersections.py`, `tests/test_sliding_elastic.py` | The tests of the files added November 28: a FEBio record to contact parameters, contact in a run against FEBio, the smooth measures, the intersection test, and the sliding-elastic interface. |
+| `tests/test_contact_from_model.py`, `tests/test_contact_in_run.py`, `tests/test_contact_objectives.py`, `tests/test_contact_intersections.py`, `tests/test_sliding_elastic.py` | The tests of the files added November 28: a FEBio record to contact parameters, contact in a run against FEBio, the smooth measures, the intersection test, and the sliding-elastic interface. `tests/test_sticky.py`: the sticky interface against FEBio on four small cases, its forces, stiffness and attachment state. |
 | `examples/contact/point_spacing.py` | The lattice sums behind the point-spacing rule. |
 
 FEBio's own test suite (`FEBioTest/` on the develop branch) is the reference
@@ -133,6 +134,56 @@ Taken from `FEBioMech/FEContactPotential.cpp` and
   reproduces that; `from_febio_block(..., scale=2)` is the switch. Whether
   this reading is right, and if so whether it is intended, is a question for
   the FEBio team.
+
+## Sticky contact (penalty form)
+
+Added November 29, 2026: `contact/sticky.py`, `tests/test_sticky.py`. FEBio's `sticky` interface as the published mitral clip repairs use it ([valve_workflow.md](valve_workflow.md), sections 4 to 4.2): penalty, attach on crossing, no release. Its augmented Lagrangian form, release by `max_traction` and `snap_tol` other than zero are refused by the coverage report with the reason.
+
+**What FEBio does** (`FEBioMech/FEStickyInterface.cpp`, `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` at `e4df3f8`). Node on facet: the points are the nodes of the primary surface.
+
+| | FEBio | Where |
+| --- | --- | --- |
+| When | `Update` runs in every update of the model (`FEModel::Update`): at the start of a time step, before the first residual, with the positions of the last converged state and the parameters of the new time (`FESolidSolver2::PrepStep`); after every Newton iterate and every trial of the line search; after a rewind | `FEStickyInterface::Update` |
+| The point | The node's position moved by `gap_offset` along its nodal normal. The normal is that of the primary surface: the normalized sum, over the facets at the node, of (y_next - y) x (y_prev - y). It is computed once, when the surface is initialized, and the interface never computes it again: **the offset does not turn with a primary that rotates**. Confirmed by a run: the grasp cases below agree with FEBio to 6e-13 with the reference normal while the arm turns by 30 degrees | `FESurface::Init`, `UpdateNodeNormals` |
+| Projection | Only for a node that is not attached, and only while the penalty is not zero. The secondary node nearest to the point is found over the whole surface (**no search radius**). The point is projected on each facet at that node (a quad4: Newton iterations for the nearest point of the bilinear patch, with a walk from the facet's centroid if they fail); of those whose projection lies inside within `search_tolerance`, in facet coordinates, the nearest is taken. If there is none: the facets at the nodes of those facets, if the projection is nearer than the nearest node; then the projection on an interior edge at the nearest node; then the nearest node itself, unless it is on the boundary of the surface | `FEClosestPointProjection::Project`, `ProjectSpecial`; `FESurface::ProjectToSurface`, `project2quad` |
+| Attachment | With q the projection and nu the normal of the facet there: the node attaches if nu . (q - x) > -`snap_tol`, that is, once the point is behind the surface. The facet and the facet coordinates (r, s) are kept from then on | `Update` |
+| `flip_secondary` | Reverses nu in that test (and in the `max_traction` test). The facets are not inverted and the projection is the same. A node is "behind" the surface on the side its normal points away from, so a primary that comes from the side the normals point away from needs the flag: without it every node attaches at once, however far away | `Update` |
+| Gap | Of an attached node, the vector g = x - q(r, s), with q the point of the kept facet at the kept coordinates in the current configuration. The whole vector, not its normal part | `Update` |
+| Force | t = penalty g. On the node -A t, on node l of the facet +A H_l(r, s) t, with A the reference area of the primary surface that belongs to the node: the facets are integrated at their nodes (a tri3: a third of its area to each node; a quad4: the Jacobian at the corner). The penalty is a stiffness per area, and the result depends on the mesh of the primary | `LoadVector` |
+| Stiffness | A penalty N N^T (x) I with N = (1, -H_0, ..., -H_3). The exact derivative of the force with the attachment held, symmetric | `StiffnessMatrix` |
+| The penalty | May be on a load curve, and is also the switch: at zero nothing attaches and no force acts | `Update`, `ProjectSurface` |
+| Activation | `ProjectSurface`: every attachment is cleared and the test above is made once, without `snap_tol`, if the penalty is not zero then. For an interface declared in a step, when the step starts | `Activate` |
+| A failed time step | The model is rewound to the state the step started from, attachments included | `FEAnalysis::Solve`; `FEStickySurface::Serialize` |
+| Release | With `max_traction` above zero, when nu . t exceeds it. Not built here | `Update`, `LoadVector` |
+| Outputs | `contact gap`, `contact pressure` and `contact area` are zero on the surfaces of a sticky interface whatever it does; `contact traction` is the variable it fills | `FEStickySurface` |
+
+**What is built.** One term per interface (`Sticky`), with the attachment state on the device: per primary node the kept facet (-1 while free) and its two facet coordinates. The attachment test is one kernel over the primary nodes, with FEBio's projection and its special cases written out; forces, stiffness and the product of the stiffness with a vector are kernels over the attached nodes. The state of the last converged step is kept beside the current one, and the first update at a new time starts from it, which is what FEBio's rewind does for a time step that is tried again. The stiffness is FEBio's, which is exact, so there is no second tangent. Its pattern follows the attachments, so it is a matrix of its own that the system adds before the solve, as for the contact potential ([contact_in_run.md](contact_in_run.md)). The outputs are FEBio's: zeros for gap, pressure and area, and the nodal traction in the term's results.
+
+A primary on a rigid body that the input moves ([constraints.md](constraints.md)) needs nothing special: its nodes are prescribed, so their rows are masked and the forces act on the secondary only.
+
+**The attachment point depends on the path of the iterations.** A node attaches in the update after an iterate, at the point of the secondary surface it projects on then, not at the converged state. Two runs that take different iterates therefore hold the tissue at slightly different points, and converge to different states. Two consequences:
+
+- To agree with FEBio at round-off, FEBio's iterates are needed. For that the first right-hand side of a time step takes the increment of the nodes of a moving rigid body as FEBio does, linear in the rotation increment, d + theta x z (`FieldTable.rigid_first_increments`; `FERigidSolver::RigidStiffnessSolid`), while the nodes move by the rotation itself. With the increment of the rotation itself in that term, the last four nodes of the grasp case attach 1e-4 of the patch size from FEBio's points and the stress differs by 1.6e-3. The cases ask for full Newton (`max_ups` 0).
+- A run with another Newton strategy than FEBio's (the default here is full Newton where an input asks for BFGS or Broyden, [deviations.md](deviations.md), row 2) attaches at the points its own iterates give. The difference is of the size of what one iterate moves the surfaces, and it is a difference in the converged result, not only in the path ([deviations.md](deviations.md), row 8e).
+
+**Checked against FEBio 4.13.0** (`references/small_problems`, `tests/test_sticky.py`; CPU and a Quadro RTX 8000):
+
+| Case | What it is | Displacement | Stress | Iterations |
+| --- | --- | --- | --- | --- |
+| `st_grasp_tri3` | A rigid tet4 arm with a tri3 face turns up by 30 degrees into a pinned 8 x 8 shell patch and back down by 18. 16 of 20 face nodes attach in time step 7 and 4 more in time step 16, while the arm pulls the patch below its plane. `gap_offset` 0.2, `flip_secondary` 1, penalty on a load curve | 6.4e-13 | 3.4e-12 | FEBio's in all 20 time steps |
+| `st_grasp_quad4` | The same with a hex8 arm, a quad4 face, the patch surface written with reversed facets and `flip_secondary` 0 | 6.4e-13 | 3.0e-12 | FEBio's in all 20 |
+| `st_block_on_slab` | An elastic hex8 block pushed into an elastic hex8 slab and pulled away again. The primary is a face of the block, so the forces on the primary nodes act (with a rigid primary they are masked), and the secondary is a face of solid elements. Nodes attach row by row; at the end they hold the block in tension | 8.3e-13 | 7.8e-13 | FEBio's in all 20 |
+| `st_grasp_in_step` | The interface declared in the second of two steps, after the arm has passed through the patch: all 20 nodes attach in the first update of step 2, up to 0.9 from the patch | 9.1e-13 | 2.9e-12 | FEBio's in 19 of 20 (4 against 5 in one) |
+
+Largest difference over all states relative to the largest value; FEBio's log has 12 digits. With the offset left out the first case differs from FEBio by more than 1e-2, so the comparison does test the offset and its normal.
+
+A missing `penalty` is 1, as in FEBio. FEBio's suite has three sticky inputs, `co42`, `sh30` and `sh31`. None can run here yet: each has a rigid body with free components (and `sh30`, `sh31` a shell on solid elements), and each releases by `max_traction`.
+
+**Not compared with FEBio.** A time step that fails and is tried again while nodes are attached: the attachments of the last converged state are restored, which is tested on the term alone, and no case makes FEBio rewind such a step. The special cases of the projection (a point that projects on no facet at its nearest node), which the four cases do not reach. A tri3 primary on a deformable body (tri3 is compared on a rigid arm, a deformable primary with quad4). Two corners where this code differs from FEBio by intent are row 8f of [deviations.md](deviations.md).
+
+**Not built.** Augmented Lagrangian; release; `snap_tol`; a tri3 secondary; gradients (the adjoint refuses a system with the term: the attachments are kept for the state being solved, not per stored state, and the reverse sweep needs them per state; piece 9 of the valve workflow note); a search structure for the nearest node (a loop over the secondary nodes on the device, for the primary nodes that are not attached, and only while the penalty is not zero).
+
+**For the FEBio team** ([deviations.md](deviations.md), section 5, questions 15 to 17): the offset normal that does not turn; a projection without a search radius; and the nearest node as the projection, which keeps facet coordinates (0, 0) with the node's position.
 
 ## Initial explorations
 
@@ -278,8 +329,11 @@ first two derivatives vanish at `R_out`.
 * Element-pair activation for `w_tol` and `R0_min`, and `check_intersections`,
   from `FEContactPotential` (reference tier only).
 * `SlidingContact` (penalty and augmented Lagrangian with Coulomb friction,
-  `wp.Mesh` closest-point queries), `StickyContact` and `TiedContact`, behind
-  `ContactInterface`. One case of sliding contact is built since, as a term
+  `wp.Mesh` closest-point queries) and `TiedContact`, behind
+  `ContactInterface`. Sticky contact is built in its penalty form, as a term
+  of a run (`contact/sticky.py`, "Sticky contact" above); its augmented
+  Lagrangian form, release by `max_traction`, a tri3 secondary and its
+  gradients are not. One case of sliding contact is built since, as a term
   of a run and not behind this seam: FEBio's `sliding-elastic` with the
   tension flag, penalty only and without friction, against a fixed rigid
   surface (`contact/sliding_elastic.py`,
