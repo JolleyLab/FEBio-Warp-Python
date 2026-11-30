@@ -15,10 +15,10 @@ from .feb import FebFormatError, read_feb, read_feb_string, write_feb
 from .xplt import PlotFile, read_xplt, write_xplt
 
 
-def write_vtkhdf(model, results, path):
+def write_vtkhdf(model, results, path, axial_force=False):
     from .vtkhdf import write_vtkhdf as _write
 
-    _write(model, results, path)
+    _write(model, results, path, axial_force=axial_force)
 
 
 __all__ = [

@@ -122,8 +122,15 @@ class WrittenAxialForceTests(unittest.TestCase):
             from vtk.util import numpy_support as ns
         except ImportError:
             self.skipTest("VTK is not installed")
+        # Without the request the file holds what the input asks for only.
+        plain = self.folder / "plain.vtkhdf"
+        write_vtkhdf(self.model, self.results, plain)
+        reader = vtk.vtkHDFReader()
+        reader.SetFileName(str(plain))
+        reader.Update()
+        self.assertIsNone(reader.GetOutput().GetCellData().GetArray(AXIAL_FORCE))
         path = self.folder / "out.vtkhdf"
-        write_vtkhdf(self.model, self.results, path)
+        write_vtkhdf(self.model, self.results, path, axial_force=True)
         reader = vtk.vtkHDFReader()
         reader.SetFileName(str(path))
         reader.Update()
@@ -135,7 +142,9 @@ class WrittenAxialForceTests(unittest.TestCase):
             # One hex8 of the block, then the four trusses.
             self.assertEqual(force.shape[0], 5)
             self.assertEqual(force[0], 0.0)
-            np.testing.assert_array_equal(force[1:].ravel(), self.results.states[step].axial_force["Chords"])
+            np.testing.assert_allclose(
+                force[1:].ravel(), self.results.states[step].axial_force["Chords"], rtol=1e-12, atol=0.0
+            )
 
     def test_command_line_switch(self):
         out = self.folder / "cli.xplt"

@@ -14,7 +14,7 @@ Different, and why
     that are this package's own:
 
         VTKHDF      a cell array AXIAL_FORCE, zero on cells that are not
-                    trusses (io/vtkhdf.py)
+                    trusses (io/vtkhdf.py), with `axial_force=True`
         data files  one per truss part, in the layout of a FEBio data file
                     (`*Step`, `*Time`, `*Data`, then "element ID, value"
                     rows with 12 significant digits), so a script that
