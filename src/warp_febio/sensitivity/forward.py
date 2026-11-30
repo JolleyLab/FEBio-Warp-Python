@@ -76,6 +76,7 @@ import numpy as np
 import warp as wp
 
 from ..analysis.dynamics import _kinematics
+from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.warp_linear import factor
 
@@ -344,22 +345,15 @@ class _Directions:
         if system.step in self._groups:
             return self._groups[system.step]
         free = system.fields.free.any(axis=1)
-        alone, shared, used = [], [], []
-        for j, stated in enumerate(self.reach):
-            if stated is None:
-                alone.append(j)
-                continue
-            reach = stated[free[stated]]
-            if reach.size == 0:
-                continue
-            # The first group none of whose directions reaches these entries.
-            place = next((g for g, taken in enumerate(used) if not taken[reach].any()), len(shared))
-            if place == len(shared):
-                shared.append({"members": [], "pairs": []})
-                used.append(np.zeros(system.n, dtype=bool))
-            used[place][reach] = True
-            shared[place]["members"].append(j)
-            shared[place]["pairs"].append((j, reach))
+        # A direction whose term states no reach is differenced alone. The
+        # others are grouped by the free entries they reach
+        # (assembly/coloring.py); one that reaches none is in no group.
+        alone = [j for j, stated in enumerate(self.reach) if stated is None]
+        reaches = [None if stated is None else stated[free[stated]] for stated in self.reach]
+        shared = [
+            {"members": members, "pairs": [(j, reaches[j]) for j in members]}
+            for members in disjoint_groups(reaches, system.n)
+        ]
         for group in shared:
             delta = {}
             for j in group["members"]:
