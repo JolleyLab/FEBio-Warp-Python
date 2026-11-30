@@ -163,7 +163,10 @@ Questions were kept to those we could not settle ourselves. Each was checked aga
 1. **Records or typed features.** FEBio builds a typed object per feature with declared parameters. The draft stores features as generic records under FEBio's names and interprets them at compile. With records, all 538 suite inputs and the open application inputs read and write back equal, including modules we do not implement. Would you keep records as the stored form and add typed access where a feature is implemented, or declare typed features in the model from the start, as FEBio does?
 2. **Parameter defaults.** An input need not list every parameter; FEBio fills the rest from its constructors. Our plan is to generate a table of defaults from FEBio itself, with a small program that walks `FECoreKernel`'s factory list and each class's parameter list, rather than transcribe constructors by hand. Is there already an export of that registry we should use instead? We found none among the command-line options in `FEBioApp.cpp`.
 
-One request: we could not open results in FEBio Studio from this environment. If the two files in `references/single_element/febio_warp/` (`hex8_neo_hookean_warp.xplt`, `quad4_shell_neo_hookean_warp.xplt`) open and display as FEBio's own in `references/single_element/febio/` do, that closes the last check on the writer.
+One request, restated (November 29, 2026). FEBio Studio's own reader now loads our plot files and sees in them what it sees in FEBio's (section 7, "Results in FEBio Studio"), so the reader-level check is done. What remains is the window: if `hex8_neo_hookean_warp.xplt` and `quad4_shell_neo_hookean_warp.xplt` in `references/single_element/febio_warp/` display as FEBio's own in `references/single_element/febio/` do, that closes the last check on the writer. Two points came up with the `fbs` module that may be of use to you; both are our reading of FEBio Studio at `6838094` and may be wrong:
+
+- In `xpltFileReader::Load` (`XPLTLib/xpltFileReader.cpp`), the local `FileStream fs(m_fp, false)` of line 75 is still alive when `Close()` on line 117 closes the same `FILE`, and its destructor then flushes it. valgrind reports reads and writes inside the freed block from that call, on every plot file, FEBio's included. In the `fbs` module this ended the Python process on some files, depending on what had been allocated before. Ending the scope of `fs` before `Close()` would be the smallest change we can see; we have not made it.
+- `post.ReadPlotFile` (`PyLib/PyFBSPost.cpp`) does not look at what `Load` returns, so a file that is cut short gives a model with fewer states and no error. A field's class, type and format are not exposed either. Neither blocks us.
 
 **For the Warp team (Warp and Newton)**
 
@@ -231,9 +234,29 @@ First on CPU; on November 27 the tests were also run on a GPU (a workstation wit
 
 **Automated tests.** The tests of `tests/test_io_model.py` cover the above. On `main`, with the material layer present, all run; the two that need VTK run where the dev extra is installed. They do not need FEBio, since its outputs are stored under `references/`.
 
+**Results in FEBio Studio.** FEBio Studio has a Python module, `fbs`, whose `post.ReadPlotFile` uses the reader of the FEBio Studio window (`xpltFileReader`). `tests/test_febio_studio_plot_files.py` runs each input below, writes its plot file, loads it and FEBio's file for the same input with that reader, and compares what the reader reports: node and element IDs, connectivity, the part of each element, faces, material and part names, surfaces, node and element sets, the states and their times, the data fields with their components, and every component of every field at every state as `Evaluate` returns it, at nodes, elements and faces. The class, type and format of each variable, which `fbs` does not expose, are compared through our own reader.
+
+| Input | Adds | Result (CPU and GPU, November 29, 2026) |
+| --- | --- | --- |
+| `single_element/hex8_neo_hookean` (also the stored `febio_warp` file) | One hex8, one material | Same |
+| `single_element/quad4_shell_neo_hookean` (also the stored file) | One quad4 shell | Same |
+| `single_element/hex8_pressure` | A surface | Same |
+| `single_element/hex8_pressure_autostep` | States at the automatic time stepper's times | Same |
+| `small_meshes/tet4_block` | tet4 | Same |
+| `small_meshes/hex_block`, `shell_patch` | Several elements | Same |
+| `small_meshes/two_material_pressure` | Two parts and materials, named sets | Same |
+| `small_problems/vo_fold_with_chords`, on FEBio's path | Springs as discrete domains, a contact surface with gap, pressure and area, shell thickness, reaction forces: 21 fields | Same |
+| `small_problems/ch_truss_chords`, on FEBio's path | Truss elements, `truss stretch` | Same |
+
+- "Same" is exact for structure. Values are compared at rtol 1e-5 and atol 1e-7, since a plot file is single precision; on CPU every value was equal bit for bit except stress in the initial state, where FEBio writes 0 and we write round-off near 1e-16.
+- The module is not available as a package. `tools/build_fbs.sh` builds it from source beside the repository (FEBio Studio `6838094`, `master`, with FEBio `32ae206`, `master`; FEBio Studio's `master` does not build against the FEBio `develop` commit of our references), and the tests find it through `WARP_FEBIO_FBS_MODULE` and are skipped without it. CI does not have it, so these tests run on a workstation. The FEBio team has said it will look into publishing the module as a package. The tests already look for an installed `fbs` when the variable is not set, so once a package exists they run wherever it is installed, CI included, and the build script can go.
+- A failed load does not raise in `fbs`, so the compare checks counts against FEBio's file and against our own reader. Tests of the compare itself show that a truncated file, a wrong chunk size, a wrong variable type, a changed value and a missing variable each fail with a message that names the difference.
+- The reader has a fault that can end the process (see the request to the FEBio team in section 6). The load therefore runs in a child process, with an allocator setting that kept it from failing on all thirteen FEBio plot files under `references/`. That setting is a stopgap.
+- Not covered yet: several steps, dynamics with many states, rigid parts, and the valve closure. Each is a row to add to the test once FEBio's plot file for the input is stored. `.feb` files written by `write_feb` are not covered: `fbs` has no model reader outside the FEBio Studio program at this commit.
+
 **Not checked**
 
-- Nothing was opened in FEBio Studio or in 3D Slicer.
+- Nothing was opened in the FEBio Studio window or in 3D Slicer. FEBio Studio's reader was run on the plot files (above); that does not show how the window draws them.
 - The tests have been run on a GPU; no timing has been taken there.
 - The FEBio references are from a source build without MKL.
 
@@ -249,7 +272,8 @@ A summary of section 7, in the form used across the design notes.
 | Plot files: FEBio 4.9 files read and written again | Identical byte for byte | Section 7 |
 | A minimal run behind the model (hex8, quad4 shell, static) against FEBio | 2e-12 to 4e-12 from log data; six suite inputs through the plot file | Section 7 |
 | Building Newton models and OpenUSD meshes from the model | Earlier trials, section 5 | I/O proposal |
-| Opening results in FEBio Studio or 3D Slicer | Not explored | |
+| Plot files loaded by FEBio Studio's reader (`fbs`, FEBio Studio `6838094`) | Ten inputs, among them springs, trusses and contact output: same mesh, parts, sets, states and values as FEBio's files | Section 7 |
+| Opening results in the FEBio Studio window or 3D Slicer | Not explored | |
 | A GPU run | The tests pass on a GPU (November 27); no timing | |
 
 ## 9. Decision points
