@@ -35,7 +35,7 @@ from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
 from .constraints.rigid_parts import REVOLUTE as RIGID_REVOLUTE
 from .constraints.rigid_parts import ROTATION as RIGID_ROTATION
-from .constraints.rigid_parts import fixed_rigid_materials, rigid_materials, rigid_motions
+from .constraints.rigid_parts import fixed_rigid_materials, rigid_materials, rigid_motions, rotations_returned_to_zero
 from .coverage import (
     CONTROL_IMPLEMENTED,
     CONTROL_NO_EFFECT,
@@ -377,6 +377,17 @@ def inspect(
                     rep.add("Rigid", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
                 continue
             rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
+    for name, step_id, lost in rotations_returned_to_zero(model):
+        # FEBio's rule, followed; said out loud because it moves the body.
+        rep.add(
+            "Rigid",
+            "rigid_rotation",
+            IMPLEMENTED,
+            f"step {step_id}: body {name}",
+            f"this step prescribes a rotation, so the fixed rotation component(s) {', '.join(lost)} return to zero "
+            "from the value the body had, as in FEBio. To keep them, prescribe all three rotation components "
+            "with relative 1 (zero for those to keep)",
+        )
     for r in model.boundary:
         _inspect_bc(r, model, rep)
     for step in model.steps:

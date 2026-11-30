@@ -2110,6 +2110,9 @@ def rigid_lid(joint=False):
                 the rotation vector of such a step from the prescribed
                 values alone, so the rotation about z of steps 1 and 2 is
                 gone in the first time step of step 3
+        step 4  all three rotations prescribed with `relative`: Ru and Rv
+                by zero, which keeps them (FEBio's way to hold a rotation
+                while another is prescribed), Rw by 0.1 on a curve
 
     With joint=True, one static step: a second rigid body ("base", one hex8
     of its own, fixed in all six components), the lid fixed in everything
@@ -2191,12 +2194,23 @@ def rigid_lid(joint=False):
                             moved("tilt", "rigid_rotation", "Ru", 0.1, 3),
                         ),
                     ),
+                    step_xml(
+                        4, "keep and twist", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f4", ("Rx", "Ry", "Rz")),
+                            moved("keep u", "rigid_rotation", "Ru", 0.0, 4, relative=1),
+                            moved("keep v", "rigid_rotation", "Rv", 0.0, 4, relative=1),
+                            moved("twist again", "rigid_rotation", "Rw", 0.1, 4, relative=1),
+                        ),
+                    ),
                 ),  # fmt: skip
                 section(
                     "LoadData",
                     load_curve(1, [(0, 0), (1, 1)]),
                     load_curve(2, [(1, 0), (2, 1)]),
                     load_curve(3, [(2, 0), (3, 1)]),
+                    load_curve(4, [(3, 0), (4, 1)]),
                 ),
                 out,
             ],

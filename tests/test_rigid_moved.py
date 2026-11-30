@@ -8,20 +8,24 @@ them (decision W1 (a) of docs/design/valve_workflow.md). What is covered:
 
     moved       `bk_rigid_lid_moved` of references/small_problems against
                 FEBio 4.13.0: a rigid lid on an elastic block, moved through
-                three static steps by `rigid_displacement` and
+                four static steps by `rigid_displacement` and
                 `rigid_rotation` declared in the steps, with `relative`, a
                 fixed component that holds, FEBio's rule for the rotation
-                vector of a step that prescribes a rotation, and a center of
-                mass FEBio computes from the mesh. Displacement of all 48
-                nodes and stress of the 8 elastic elements at all 15 time
-                steps
+                vector of a step that prescribes a rotation (a fixed
+                rotation component returns to zero), FEBio's way to keep a
+                rotation instead (all three prescribed with `relative`), and
+                a center of mass FEBio computes from the mesh. Displacement
+                of all 48 nodes and stress of the 8 elastic elements at all
+                20 time steps
     joint       `bk_rigid_lid_joint`: the lid turned by a rigid revolute
                 joint with a prescribed rotation. FEBio enforces the angle
                 by a penalty with augmentations; here the body is placed at
                 the angle
     reading     the motion read from an input, the rotation and the centroid
-                written out, and what is refused: a body with a component
-                the input leaves open, a joint away from the center of mass
+                written out, a fixed component that a joint does not turn,
+                and what is refused: a body with a component the input
+                leaves open, a joint away from the center of mass, `relative`
+                on some rotations only (an error in FEBio)
     coverage    the report gives both inputs as runnable and names a body
                 that can move as not supported
 
@@ -79,10 +83,10 @@ def against_febio(case, ref, model, results):
 
 
 class FebioAgreementTests(unittest.TestCase):
-    def test_moved_through_three_steps(self):
+    def test_moved_through_four_steps(self):
         ref, model = load("bk_rigid_lid_moved")
         results = run(build_system(model, device=DEVICE))
-        self.assertEqual(len(results.states), 16)
+        self.assertEqual(len(results.states), 21)
         du, ds = against_febio(self, ref, model, results)
         self.assertLess(du, MOVED)
         self.assertLess(ds, MOVED)
@@ -92,7 +96,8 @@ class FebioAgreementTests(unittest.TestCase):
     def test_the_steps_do_what_the_note_says(self):
         """Read from the result, so that the comparison above is known to
         cover each rule: the lid's rotation about z is held through step 2
-        and gone after the first time step of step 3."""
+        and gone after the first time step of step 3; in step 4 the
+        rotation about x is kept, by `relative`, while z is turned again."""
         _, model = load("bk_rigid_lid_moved")
         table = build_field_table(model)
         motion = table.rigid_motions["lid"]
@@ -103,6 +108,8 @@ class FebioAgreementTests(unittest.TestCase):
         np.testing.assert_allclose(at(0, 1.0), [0.1, 0, 0, 0, 0, 0.15], atol=1e-15)
         np.testing.assert_allclose(at(1, 1.5), [0.1, 0, -0.025, 0, 0, 0.15], atol=1e-15)  # held, and relative
         np.testing.assert_allclose(at(2, 2.2), [0.1, 0, -0.05, 0.02, 0, 0], atol=1e-15)  # Rw is zero again
+        np.testing.assert_allclose(at(3, 3.5), [0.1, 0, -0.05, 0.1, 0, 0.05], atol=1e-15)  # Ru kept
+        self.assertEqual(rigid_parts.rotations_returned_to_zero(model), [("lid", 3, ["Rw"])])
         # The center of mass is the centroid of the skewed lid, not of its nodes.
         lid = np.unique(model.mesh.block("Part2").connectivity)
         self.assertGreater(float(np.linalg.norm(motion.center - model.mesh.nodes[lid].mean(axis=0))), 1e-3)
@@ -134,7 +141,7 @@ class ReadingTests(unittest.TestCase):
         _, model = load("bk_rigid_lid_moved")
         table = build_field_table(model)
         lid = np.unique(model.mesh.block("Part2").connectivity)
-        self.assertEqual(len(table.steps), 3)
+        self.assertEqual(len(table.steps), 4)
         for step in table.steps:
             self.assertTrue((step.bc[table.entries_of("displacement", lid)] == PRESCRIBED).all())
         # At the end of step 1 every node of the lid is where the rigid motion puts it.
@@ -166,6 +173,27 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn("lid", motions)
         self.assertIn("not the center of mass", problems["lid"])
         self.assertIn("base", motions)
+        # `relative` on one prescribed rotation and not on all three
+        # components: FEBio stops with "All or none rigid rotations must
+        # have relative flag set" (seen in FEBio 4.13.0 on this change).
+        mixed = copy.deepcopy(model)
+        section = next(r for r in mixed.steps[3].other if r.tag == "Rigid")
+        next(c for c in section.children if c.name == "keep v").set("relative", 0)
+        motions, problems = rigid_parts.rigid_motions(mixed)
+        self.assertNotIn("lid", motions)
+        self.assertIn("FEBio stops with an error", problems["lid"])
+
+    def test_a_joint_does_not_turn_a_fixed_component(self):
+        """The joint input with Ru of the lid fixed as well. In FEBio the
+        component has no equation and the joint stays 0.2 rad from its
+        angle to the end (seen in FEBio 4.13.0); here the lid is fixed."""
+        _, hinged = load("bk_rigid_lid_joint")
+        hinged = copy.deepcopy(hinged)
+        fixed = next(c for r in hinged.other_sections if r.tag == "Rigid" for c in r.children if c.name == "lid fixed")
+        fixed.set("Ru_dof", 1)
+        motions, problems = rigid_parts.rigid_motions(hinged)
+        self.assertEqual(problems, {})
+        self.assertFalse(motions["lid"].moves)
 
 
 class CoverageTests(unittest.TestCase):
@@ -177,6 +205,9 @@ class CoverageTests(unittest.TestCase):
             table = report.table()
             self.assertIn("rigid body moved by the input", table)
             self.assertGreaterEqual(table.count("the body is moved by the input: no unknowns"), rows)
+            # The report says where FEBio's rule moves the body: step 3 of
+            # the first input, and nowhere in the second.
+            self.assertEqual(table.count("return to zero"), 1 if case == "bk_rigid_lid_moved" else 0)
         self.assertIn("body_a is placed at the angle", table)
         self.assertIn("the body is fixed in all six components", table)
 

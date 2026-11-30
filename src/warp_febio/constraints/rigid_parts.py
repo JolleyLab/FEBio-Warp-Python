@@ -52,9 +52,21 @@ Same as FEBio
     prescribed values alone and a fixed component of it is zero, whatever
     the body's rotation was before (FERigidSolverNew::UpdateRigidBodies,
     `m_bpofr`): a rotation prescribed in one step and fixed in the next,
-    beside another that is then prescribed, returns to zero. A component
-    named by no condition in a step is an unknown in FEBio, and the body is
-    refused here.
+    beside another that is then prescribed, returns to zero. FEBio's way
+    to keep it is in the input: prescribe all three rotation components
+    with `relative` (a value of zero for those to keep); each then starts
+    from the body's rotation vector when the step starts, and the
+    increments add to that vector component by component. `relative` on
+    some prescribed rotations and not on all three components is an error
+    in FEBio ("All or none rigid rotations must have relative flag set"),
+    and is refused here. A fixed component is not moved by a joint. A
+    component named by no condition in a step is an unknown in FEBio, and
+    the body is refused here. `bk_rigid_lid_moved` runs each of these
+    against FEBio.
+
+    The clip of the open mitral dilation input does not meet the rule
+    about fixed rotations: its arms are turned by joints, whose rotation
+    FEBio composes with the body's rotation so far.
 
 Different, and why
     The revolute joint. FEBio enforces the prescribed angle by a penalty
@@ -290,6 +302,7 @@ def rigid_motions(model) -> tuple:
         return {}, {}
     ends = [span.end for span in step_spans(model)]
     plans = {name: [[None] * 6 for _ in ends] for name in names}
+    joints = [[] for _ in ends]
     problems: dict = {}
 
     def problem(name, text):
@@ -337,14 +350,37 @@ def rigid_motions(model) -> tuple:
                     problem(a, f"joint {r.name or ''}: the rotation axis is not a coordinate axis")
                     continue
                 lc = rotation.attrs.get("lc")
-                if plans[a][s][3 + axis] is None:
-                    plans[a][s][3 + axis] = _Component(
-                        "joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or ""
+                joints[s].append(
+                    (
+                        a,
+                        3 + axis,
+                        _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or ""),
                     )
-                    plans[a][s][3 + axis].origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
+                )
+                joints[s][-1][2].origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
             else:
                 for name in names:
                     problem(name, f"Rigid entry <{r.tag}> is not read")
+
+    # A joint places a component only where no condition of the step holds
+    # it: a fixed component has no equation in FEBio, so the joint's penalty
+    # cannot turn it.
+    for s, found in enumerate(joints):
+        for name, c, how in found:
+            if plans[name][s][c] is None:
+                plans[name][s][c] = how
+    # FEBio's check on the rotations of a step (FERigidSolver::InitTimeStep
+    # of the rigid bodies): with any rotation prescribed, `relative` is set
+    # on all three components or on none, a fixed one counting as not set.
+    for name in names:
+        for s, step in enumerate(plans[name]):
+            relative = [how is not None and how.kind == "prescribed" and how.relative for how in step[3:]]
+            if any(how is not None and how.kind == "prescribed" for how in step[3:]) and len(set(relative)) > 1:
+                problem(
+                    name,
+                    f"step {model.steps[s].id}: `relative` is set on some rotation components and not on all three; "
+                    "FEBio stops with an error on this",
+                )
 
     motions: dict = {}
     for name in names:
@@ -436,3 +472,21 @@ def is_geometry_rigid_part(model, block_name: str) -> bool:
     except KeyError:
         return False
     return material in geometry_rigid_materials(model)
+
+
+def rotations_returned_to_zero(model) -> list:
+    """(material, step id, components) for every step in which FEBio's rule
+    takes a rotation the body has back to zero: the step prescribes a
+    rotation, and a fixed rotation component was not zero when it started."""
+    motions, _ = rigid_motions(model)
+    out = []
+    for name, motion in motions.items():
+        for s in range(1, len(motion.steps)):
+            step = motion.steps[s]
+            if not any(how.kind == "prescribed" for how in step[3:]):
+                continue
+            start = motion.components(model, motions, s - 1, motion.ends[s - 1])
+            lost = [_COMPONENTS[c][:2] for c in range(3, 6) if step[c].kind == "fixed" and start[c] != 0.0]
+            if lost:
+                out.append((name, model.steps[s].id, lost))
+    return out
