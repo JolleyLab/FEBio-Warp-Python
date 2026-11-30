@@ -2094,6 +2094,153 @@ def two_step_held_map():
     )
 
 
+def rigid_lid(joint=False):
+    """A rigid body that the input moves, on top of an elastic block.
+
+    A skewed block of 2 x 2 x 3 hex8: the lower two layers are neo-Hookean,
+    the top layer is a rigid body ("lid") that shares its lower nodes with
+    them, and the bottom face is fixed. The lid has no center_of_mass, so
+    FEBio computes it from the mesh. Every component of the lid is fixed or
+    prescribed in every step, by conditions declared in the steps:
+
+        step 1  x displacement 0.1 and rotation Rw 0.15, on a curve
+        step 2  all rotations fixed (the body keeps its rotation), x fixed
+                (kept), z displacement -0.05 relative to where it is
+        step 3  rotation Ru 0.1 on a curve, Rv and Rw fixed. FEBio builds
+                the rotation vector of such a step from the prescribed
+                values alone, so the rotation about z of steps 1 and 2 is
+                gone in the first time step of step 3
+
+    With joint=True, one static step: a second rigid body ("base", one hex8
+    of its own, fixed in all six components), the lid fixed in everything
+    but Ru, and a rigid revolute joint about x between the two, at the
+    center_of_mass the lid's material declares, with a prescribed rotation
+    of 0.2 on a curve. FEBio enforces the angle by a penalty with
+    augmentations; the lid (body_a) turns by minus the rotation.
+
+    Logged: the displacement of every node and the stress of the elastic
+    elements.
+    """
+    grid = Grid((2, 2, 3), (1, 1, 1.5), mapping=lambda x, y, z: (x + 0.1 * z, y, z * (1 + 0.1 * x)))
+    soft = {e: c for e, c in grid.elems.items() if e <= 8}
+    lid = {e: c for e, c in grid.elems.items() if e > 8}
+
+    def elems(name, items):
+        rows = "\n".join(f'\t\t\t<elem id="{i}">{",".join(map(str, c))}</elem>' for i, c in items.items())
+        return f'\t\t<Elements type="hex8" name="{name}">\n{rows}\n\t\t</Elements>'
+
+    def fixed(name, flags, rb="lid"):
+        rows = "".join(f"\n\t\t\t<{d}_dof>{int(d in flags)}</{d}_dof>" for d in ("Rx", "Ry", "Rz", "Ru", "Rv", "Rw"))
+        return f'\t\t<rigid_bc name="{name}" type="rigid_fixed">\n\t\t\t<rb>{rb}</rb>{rows}\n\t\t</rigid_bc>'
+
+    def moved(name, kind, dof, value, lc, relative=0):
+        return (
+            f'\t\t<rigid_bc name="{name}" type="{kind}">\n\t\t\t<rb>lid</rb>\n\t\t\t<dof>{dof}</dof>\n'
+            f'\t\t\t<value lc="{lc}">{value:g}</value>\n\t\t\t<relative>{relative}</relative>\n\t\t</rigid_bc>'
+        )
+
+    rigid_material = '\t\t<material id="2" name="lid" type="rigid body">\n\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>{}\n\t\t</material>'
+    mesh = [grid.nodes_xml("Object1"), elems("Part1", soft), elems("Part2", lid)]
+    domains = ['\t\t<SolidDomain name="Part1" mat="m"/>', '\t\t<SolidDomain name="Part2" mat="lid"/>']
+    boundary = section(
+        "Boundary",
+        '\t\t<bc name="bottom" node_set="bottom" type="zero displacement">\n'
+        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+    )
+    sets = [
+        nodeset("bottom", grid.face_nodes(2, 0)),
+        nodeset("block", list(grid.nodes)),
+        f'\t\t<ElementSet name="soft">{",".join(map(str, soft))}</ElementSet>',
+    ]
+    out = output(
+        '<node_data data="ux;uy;uz" delim="," node_set="block"/>',
+        f'<element_data data="{S_VARS}" delim="," elem_set="soft"/>',
+    )
+    if not joint:
+        return deck(
+            inspect.cleandoc(rigid_lid.__doc__),
+            [
+                section("Material", material_xml(1, "m", "neo_hookean"), rigid_material.format("")),
+                section("Mesh", *mesh, *sets),
+                section("MeshDomains", *domains),
+                boundary,
+                section(
+                    "Step",
+                    step_xml(
+                        1, "move", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f1", ("Ry", "Rz", "Ru", "Rv")),
+                            moved("x", "rigid_displacement", "x", 0.1, 1),
+                            moved("twist", "rigid_rotation", "Rw", 0.15, 1),
+                        ),
+                    ),
+                    step_xml(
+                        2, "press", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f2", ("Rx", "Ry", "Ru", "Rv", "Rw")),
+                            moved("down", "rigid_displacement", "z", -0.05, 2, relative=1),
+                        ),
+                    ),
+                    step_xml(
+                        3, "tilt", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f3", ("Rx", "Ry", "Rz", "Rv", "Rw")),
+                            moved("tilt", "rigid_rotation", "Ru", 0.1, 3),
+                        ),
+                    ),
+                ),  # fmt: skip
+                section(
+                    "LoadData",
+                    load_curve(1, [(0, 0), (1, 1)]),
+                    load_curve(2, [(1, 0), (2, 1)]),
+                    load_curve(3, [(2, 0), (3, 1)]),
+                ),
+                out,
+            ],
+        )
+    base = Grid((1, 1, 1), (0.5, 0.5, 0.5), origin=(3.0, 0.0, 0.0), first_node=101, first_elem=101)
+    base_nodes = base.nodes_xml("Object2")
+    joint_xml = (
+        '\t\t<rigid_connector name="hinge" type="rigid revolute joint">\n'
+        "\t\t\t<body_a>lid</body_a>\n\t\t\t<body_b>base</body_b>\n"
+        "\t\t\t<laugon>1</laugon>\n\t\t\t<tolerance>0</tolerance>\n"
+        "\t\t\t<gaptol>1e-8</gaptol>\n\t\t\t<angtol>1e-8</angtol>\n"
+        "\t\t\t<force_penalty>10</force_penalty>\n\t\t\t<moment_penalty>10</moment_penalty>\n"
+        "\t\t\t<joint_origin>0.6,0.5,1.3</joint_origin>\n"
+        "\t\t\t<rotation_axis>1,0,0</rotation_axis>\n\t\t\t<transverse_axis>0,1,0</transverse_axis>\n"
+        "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>50</maxaug>\n"
+        "\t\t\t<prescribed_rotation>1</prescribed_rotation>\n"
+        '\t\t\t<rotation lc="1">0.2</rotation>\n\t\t\t<moment>0</moment>\n'
+        "\t\t\t<auto_penalty>1</auto_penalty>\n\t\t</rigid_connector>"
+    )
+    return deck(
+        inspect.cleandoc(rigid_lid.__doc__),
+        [
+            section(
+                "Material",
+                material_xml(1, "m", "neo_hookean"),
+                rigid_material.format("\n\t\t\t<center_of_mass>0.6,0.5,1.3</center_of_mass>"),
+                rigid_material.format("").replace('id="2" name="lid"', 'id="3" name="base"'),
+            ),
+            section("Mesh", mesh[0], base_nodes, mesh[1], mesh[2], base.elems_xml("Part3"), *sets),
+            section("MeshDomains", *domains, '\t\t<SolidDomain name="Part3" mat="base"/>'),
+            boundary,
+            section(
+                "Rigid",
+                fixed("lid fixed", ("Rx", "Ry", "Rz", "Rv", "Rw")),
+                fixed("base fixed", ("Rx", "Ry", "Rz", "Ru", "Rv", "Rw"), rb="base"),
+                joint_xml,
+            ),
+            control("STATIC", steps=5, dt=0.2),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            out,
+        ],
+    )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -2151,6 +2298,10 @@ def main() -> None:
         two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
     cases["sh_two_step_held_map"] = (
         two_step_held_map(), 2, ["several steps", "prescribed displacement", "prescribed shell displacement", "NodeData"])  # fmt: skip
+    cases["bk_rigid_lid_moved"] = (
+        rigid_lid(), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "several steps"])  # fmt: skip
+    cases["bk_rigid_lid_joint"] = (
+        rigid_lid(joint=True), 2, ["rigid body", "rigid revolute joint", "prescribed rotation"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():

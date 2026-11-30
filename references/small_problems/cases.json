@@ -322,5 +322,24 @@
    "prescribed shell displacement",
    "NodeData"
   ]
+ },
+ {
+  "case": "bk_rigid_lid_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid_displacement",
+   "rigid_rotation",
+   "several steps"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_joint",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid revolute joint",
+   "prescribed rotation"
+  ]
  }
 ]
