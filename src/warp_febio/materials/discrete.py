@@ -8,6 +8,8 @@ two-node elements. FEBio reads these from two places:
     <Material>   type "linear truss"                      (FETrussMaterial)
                  type "tension-only linear truss"         (FEBio-Warp only)
                  type "smooth tension-only linear truss"  (FEBio-Warp only)
+                 type "Ogden truss", "tension-only Ogden truss",
+                 "smooth tension-only Ogden truss"        (FEBio-Warp only)
     <Discrete>   <discrete_material> of type "linear spring",
                  "tension-only linear spring", "nonlinear spring"
                                                           (FEDiscreteElasticMaterial)
@@ -31,6 +33,7 @@ from .febio import IMPLEMENTED, NOT_SUPPORTED, MaterialIssue
 from .models.linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .models.linear_truss import LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
 from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring
+from .models.ogden_truss import OGDEN_TRUSS, SMOOTH_TENSION_ONLY_OGDEN_TRUSS, TENSION_ONLY_OGDEN_TRUSS
 
 
 def _unknown_children(record, known, febio_type, issues):
@@ -51,12 +54,18 @@ def _failed(issues) -> bool:
 # not a FEBio type: it has the parameters of "linear truss" and no stress in
 # compression. "smooth tension-only linear truss" is not one either: the
 # same with the corner at a stretch of 1 rounded over `smoothing_strain`
-# (materials/models/linear_truss.py).
+# (materials/models/linear_truss.py). The three Ogden types are not FEBio
+# types: the uniaxial stress of FEBio's solid "Ogden" with one term, and its
+# tension-only forms (materials/models/ogden_truss.py).
 TRUSS_LAWS = {
     "linear truss": LINEAR_TRUSS,
     "tension-only linear truss": TENSION_ONLY_LINEAR_TRUSS,
     "smooth tension-only linear truss": SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
+    "Ogden truss": OGDEN_TRUSS,
+    "tension-only Ogden truss": TENSION_ONLY_OGDEN_TRUSS,
+    "smooth tension-only Ogden truss": SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
 }
+OGDEN_TRUSS_TYPES = ("Ogden truss", "tension-only Ogden truss", "smooth tension-only Ogden truss")
 FEBIO_WARP_ONLY = "not a FEBio material: FEBio-Warp only, FEBio will not read this input"
 #: The material types of two-node elements that FEBio does not have. Each
 #: has a row in docs/design/beyond_febio.md (tests/test_beyond_febio.py).
@@ -64,25 +73,44 @@ FEBIO_WARP_ONLY_TYPES = (
     "tension-only linear truss",
     "smooth tension-only linear truss",
     "smooth tension-only linear spring",
+    *OGDEN_TRUSS_TYPES,
 )
 
 
 def resolve_truss_material(material):
-    """A truss material -> (law, [E, v], density, issues); for the smooth
-    tension-only truss the values are [E, v, smoothing_strain]."""
+    """A truss material -> (law, values, density, issues).
+
+    The values are [E, v] for the linear laws and [c1, m1] for the Ogden
+    ones, in both cases followed by smoothing_strain for a smooth law."""
     record = getattr(material, "params", material)
     febio_type = record.attrs.get("type")
     issues = []
     if febio_type not in TRUSS_LAWS:
         issues.append(MaterialIssue("material", str(febio_type), NOT_SUPPORTED, "not a truss material"))
         return None, None, None, issues
-    smooth = febio_type == "smooth tension-only linear truss"
-    _unknown_children(record, ("E", "v", "density") + (("smoothing_strain",) if smooth else ()), febio_type, issues)
+    smooth = febio_type.startswith("smooth ")
+    ogden = febio_type in OGDEN_TRUSS_TYPES
+    names = ("c1", "m1", "density") if ogden else ("E", "v", "density")
+    _unknown_children(record, names + (("smoothing_strain",) if smooth else ()), febio_type, issues)
     w = float(record.get("smoothing_strain", 0.0)) if smooth else 0.0
     if w < 0.0:
         issues.append(
             MaterialIssue("material parameter", f"{febio_type}.smoothing_strain", NOT_SUPPORTED, "must not be negative")
         )
+    if ogden:
+        # FEBio's names for the first Ogden term. FEBio's defaults are c1 = 0
+        # and m1 = 1 (FEOgdenMaterial); a truss with c1 = 0 carries nothing,
+        # so c1 must be given, and FEBio refuses m1 = 0 as well.
+        c1, m1 = record.get("c1"), float(record.get("m1", 1.0))
+        if c1 is None or not float(c1) > 0.0:
+            issues.append(MaterialIssue("material parameter", f"{febio_type}.c1", NOT_SUPPORTED, "c1 must be positive"))
+        if m1 == 0.0:
+            issues.append(MaterialIssue("material parameter", f"{febio_type}.m1", NOT_SUPPORTED, "m1 must not be 0"))
+        if _failed(issues):
+            return None, None, None, issues
+        issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, FEBIO_WARP_ONLY))
+        values = [float(c1), m1, w] if smooth else [float(c1), m1]
+        return TRUSS_LAWS[febio_type], values, float(record.get("density", 1.0)), issues
     E = record.get("E")
     v = float(record.get("v", 0.5))
     if E is None or not float(E) > 0.0:

@@ -26,6 +26,12 @@ from ..materials.models.linear_truss import (
     SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
     TENSION_ONLY_LINEAR_TRUSS,
 )
+from ..materials.models.ogden_truss import (
+    OGDEN_TRUSS,
+    SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
+    TENSION_ONLY_OGDEN_TRUSS,
+    ogden_stress,
+)
 from .discrete_domain import DiscreteDomain
 from .truss_domain import TrussDomain
 
@@ -89,18 +95,25 @@ def truss_coverage(model, block, dom) -> list:
 #:                   stress differs from the tension-only law by at most
 #:                   E w / 4.
 #:
-#: A part whose material is already one of the two FEBio-Warp laws is left
-#: as the input has it.
+#: An "Ogden truss" part (FEBio-Warp only) is run as its tension-only form
+#: in the same two modes. A part whose material is already a tension-only
+#: law is left as the input has it.
 TRUSS_MODES = ("febio", "tension-only", "smooth")
+
+# The law that carries compression -> its (tension-only, smooth) forms.
+_TENSION_FORMS = {
+    LINEAR_TRUSS: (TENSION_ONLY_LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS),
+    OGDEN_TRUSS: (TENSION_ONLY_OGDEN_TRUSS, SMOOTH_TENSION_ONLY_OGDEN_TRUSS),
+}
 
 
 def truss_form(law, values, trusses: str = "febio", smoothing_strain: float = 0.0):
     """The law and parameter values a truss material is run with under
     `trusses` (one of TRUSS_MODES)."""
-    if law is LINEAR_TRUSS and trusses == "tension-only":
-        return TENSION_ONLY_LINEAR_TRUSS, list(values)
-    if law is LINEAR_TRUSS and trusses == "smooth":
-        return SMOOTH_TENSION_ONLY_LINEAR_TRUSS, [values[0], values[1], smoothing_strain]
+    if law in _TENSION_FORMS and trusses == "tension-only":
+        return _TENSION_FORMS[law][0], list(values)
+    if law in _TENSION_FORMS and trusses == "smooth":
+        return _TENSION_FORMS[law][1], [values[0], values[1], smoothing_strain]
     return law, list(values)
 
 
@@ -118,22 +131,29 @@ def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> lis
         if law is None:
             continue
         where = f"part {block.name}"
-        if law is not LINEAR_TRUSS:
-            note = f'trusses="{trusses}": not a "linear truss", run as the input has it'
+        if law not in _TENSION_FORMS:
+            note = f'trusses="{trusses}": already a tension-only law, run as the input has it'
         elif trusses == "tension-only":
+            carries = "FEBio's linear truss carries" if law is LINEAR_TRUSS else "the input's law carries"
             note = (
-                'trusses="tension-only": run as "tension-only linear truss" (not a FEBio material: FEBio-Warp '
-                "only), which carries nothing below a stretch of 1, where FEBio's linear truss carries "
+                f'trusses="tension-only": run as "{_TENSION_FORMS[law][0].febio_type}" (not a FEBio material: '
+                f"FEBio-Warp only), which carries nothing below a stretch of 1, where {carries} "
                 "compression. The same as the input's law while the truss is stretched"
             )
         else:
-            E, area = values[0], float(dom.params.get("cross_sectional_area"))
+            area = float(dom.params.get("cross_sectional_area"))
+            # The largest difference from the tension-only law: the law at
+            # a quarter of the smoothing strain, reached at a stretch of 1.
+            if law is LINEAR_TRUSS:
+                bound = values[0] * smoothing_strain / 4.0
+            else:
+                bound = float(ogden_stress(smoothing_strain / 4.0, values[0], values[1]))
             note = (
-                'trusses="smooth": run as "smooth tension-only linear truss" (not a FEBio material: FEBio-Warp '
+                f'trusses="smooth": run as "{_TENSION_FORMS[law][1].febio_type}" (not a FEBio material: FEBio-Warp '
                 f"only) with smoothing_strain {smoothing_strain:g}; nothing is carried below a stretch of "
                 f"{np.exp(-smoothing_strain):.6g}, and within the smoothing strain of a stretch of 1 the stress "
-                f"differs from the tension-only law by at most {E * smoothing_strain / 4.0:g} "
-                f"(a force of about {E * area * smoothing_strain / 4.0:g})"
+                f"differs from the tension-only law by at most {bound:g} "
+                f"(a force of about {bound * area:g})"
             )
         rows.append(("material", law.febio_type, IMPLEMENTED, where, note))
     return rows
@@ -154,7 +174,9 @@ def build_truss_domain(model, block, fields, device, trusses: str = "febio", smo
         fields.count,
         device,
         model=law,
-        poisson_ratio=values[1],
+        # The Ogden laws are incompressible and have no v: the volume ratio
+        # is 1 and the reported Cauchy stress is the Kirchhoff stress.
+        poisson_ratio=values[1] if "v" in law.param_names else 0.5,
         density=density,
     )
 

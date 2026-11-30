@@ -9,6 +9,8 @@ from there (`generate.py` writes every input and the index). Cases:
     vl_fold_truss_chords    a valve-like case: a folded leaflet under
                             pressure with self-contact, mass damping and a
                             branched truss network, in a dynamic step (G3)
+    ch_ogden_uniaxial       one hex8 of FEBio's solid "Ogden" in uniaxial
+                            stress: FEBio's side of the "Ogden truss" (G5)
 """
 
 from __future__ import annotations
@@ -258,6 +260,76 @@ def fold_truss_chords():
     return feb.replace(last, last + '\t\t\t<var type="truss stretch"/>\n')
 
 
+#: ch_ogden_uniaxial: the first Ogden term (kPa, and its exponent), the
+#: bulk modulus that holds the volume, and the stretches at the two ends of
+#: the path.
+OGDEN_C1 = 1000.0
+OGDEN_M1 = 20.0
+OGDEN_K = 1.0e8
+OGDEN_STRETCHES = (0.95, 1.15)
+
+
+def ogden_uniaxial():
+    """One hex8 of FEBio's "Ogden" pulled and pushed along x with free sides.
+
+    FEBio's side of the "Ogden truss" of FEBio-Warp, a truss law FEBio does
+    not have: a unit cube of the solid material "Ogden" with one term
+    (c1 = 1000 kPa, m1 = 20, a toe and then stiffening, as chordae have) and
+    a bulk modulus of 1e8 kPa, so that it is incompressible to about 1e-5.
+    Three faces are held in their planes and the face x = 1 is moved, first
+    to a stretch of 0.95 and then to 1.15, in 20 steps; the two other faces
+    are free, so the stress is uniaxial. The reaction on the moved face is
+    the axial force of a truss of unit length and unit area with the same
+    law, N = tau / lambda, and sx is its Cauchy stress.
+    """
+    corners = [(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)]
+    order = (1, 2, 4, 3, 5, 6, 8, 7)  # FEBio's hex8 node order on this numbering
+    nodes = "\n".join(f'\t\t\t<node id="{k + 1}">{x},{y},{z}</node>' for k, (x, y, z) in enumerate(corners))
+    face = lambda axis, value: [k + 1 for k, c in enumerate(corners) if c[axis] == value]
+    fix = lambda dof, ids: (
+        f'\t\t<bc name="fix_{dof}" node_set="{ids}" type="zero displacement">\n'
+        f"\t\t\t<{dof}_dof>1</{dof}_dof>\n\t\t</bc>"
+    )
+    low, high = (stretch - 1.0 for stretch in OGDEN_STRETCHES)
+    feb = deck(
+        inspect.cleandoc(ogden_uniaxial.__doc__),
+        [
+            control(steps=20, dt=0.05),
+            section(
+                "Material",
+                '\t\t<material id="1" name="ogden" type="Ogden">\n\t\t\t<density>1</density>\n'
+                f"\t\t\t<k>{OGDEN_K:g}</k>\n\t\t\t<c1>{OGDEN_C1:g}</c1>\n\t\t\t<m1>{OGDEN_M1:g}</m1>\n"
+                "\t\t</material>",
+            ),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Cube">\n{nodes}\n\t\t</Nodes>',
+                '\t\t<Elements type="hex8" name="Cube">\n'
+                f'\t\t\t<elem id="1">{",".join(str(i) for i in order)}</elem>\n\t\t</Elements>',
+                nodeset("x0", face(0, 0)),
+                nodeset("y0", face(1, 0)),
+                nodeset("z0", face(2, 0)),
+                nodeset("x1", face(0, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Cube" mat="ogden"/>'),
+            section(
+                "Boundary",
+                fix("x", "x0"),
+                fix("y", "y0"),
+                fix("z", "z0"),
+                '\t\t<bc name="pull" node_set="x1" type="prescribed displacement">\n'
+                '\t\t\t<dof>x</dof>\n\t\t\t<value lc="1">1</value>\n\t\t\t<relative>0</relative>\n\t\t</bc>',
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (0.25, low), (1, high)])),
+            output(
+                '<node_data data="ux;uy;uz;Rx" delim=",">' + ",".join(str(i) for i in face(0, 1)) + "</node_data>",
+                '<element_data data="sx;sy;sz;J" delim="," elem_set="Cube"/>',
+            ),
+        ],
+    )
+    return feb
+
+
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     return {
@@ -267,4 +339,5 @@ def cases() -> dict:
             2,
             ["linear truss", "contact potential", "self-contact", "pressure", "mass damping", "dynamic"],
         ),
+        "ch_ogden_uniaxial": (ogden_uniaxial(), 2, ["Ogden", "prescribed displacement"]),
     }

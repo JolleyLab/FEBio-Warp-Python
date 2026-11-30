@@ -343,5 +343,13 @@
    "mass damping",
    "dynamic"
   ]
+ },
+ {
+  "case": "ch_ogden_uniaxial",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "prescribed displacement"
+  ]
  }
 ]
