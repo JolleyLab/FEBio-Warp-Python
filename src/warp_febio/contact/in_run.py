@@ -318,7 +318,10 @@ class ContactPotentialInRun(Term):
         self.kc_factor = 1.0
         self._per_kc = wp.array(params.scale / params.r_out**params.p, dtype=wp.float64, device=device)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
-        self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
+        # With a gradient, so that a tape over `update` and `residual` carries
+        # the dependence of the contact force on the displacements
+        # (assembly/coloring.py, tangent_by_tape).
+        self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device, requires_grad=True)
         #: Pairs in the list. With a margin on the list (the smooth tier)
         #: some are beyond R_out; `pairs` counts those within.
         self.intersections = FacetIntersections(np.concatenate(triangles), device) if COUNT_INTERSECTIONS else None
