@@ -60,6 +60,7 @@ from ..elements.line_builders import (
     is_truss,
     rest_length_rows,
     set_rest_lengths,
+    slack_junction_note,
     smooth_spring_report,
     truss_coverage,
     truss_mode_report,
@@ -796,6 +797,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
                     dt = controller.retry(dt)
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
                     continue
+                # Not FEBio's message: a likely cause this package can name.
+                note = slack_junction_note(system, state)
+                if note:
+                    raise SolveError(f"{err}. {note}") from err
                 raise
             if first_time_step:
                 first_time_step = False

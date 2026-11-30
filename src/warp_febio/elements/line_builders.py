@@ -139,7 +139,8 @@ def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> lis
             note = (
                 f'trusses="tension-only": run as "{_TENSION_FORMS[law][0].febio_type}" (not a FEBio material: '
                 f"FEBio-Warp only), which carries nothing below a stretch of 1, where {carries} "
-                "compression. The same as the input's law while the truss is stretched"
+                "compression. The same as the input's law while the truss is stretched. A free node that only "
+                "slack trusses hold has no stiffness: a static step is singular there"
             )
         else:
             area = float(dom.params.get("cross_sectional_area"))
@@ -154,7 +155,8 @@ def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> lis
                 f"only) with smoothing_strain {smoothing_strain:g}; nothing is carried below a stretch of "
                 f"{np.exp(-smoothing_strain):.6g}, and within the smoothing strain of a stretch of 1 the stress "
                 f"differs from the tension-only law by at most {bound:g} "
-                f"(a force of about {bound * area:g})"
+                f"(a force of about {bound * area:g}). A free node that only trusses below that stretch hold has no "
+                "stiffness: a static step is singular there"
             )
         rows.append(("material", law.febio_type, IMPLEMENTED, where, note))
     return rows
@@ -416,6 +418,63 @@ def rest_length_rows(terms) -> list:
 
 # ---------------------------------------------------------------------------
 # where a chord is anchored
+
+
+def slack_junctions(system, state) -> list:
+    """Ids of the free nodes that only slack tension-only trusses hold at
+    `state`: nodes with no stiffness.
+
+    Not a FEBio feature: FEBio's `linear truss` carries compression, so a
+    node of a FEBio truss always has stiffness along the truss. A truss of a
+    tension-only law (the material type, or `trusses="tension-only"` and
+    `"smooth"`) has none while it is slack. A node that no other element
+    uses, with every truss at it slack, then leaves the matrix of a static
+    step singular. Nothing is added to hold such a node (no regularization);
+    `run` names the nodes when a step fails, with this function.
+    """
+    model = system.model
+    count = len(model.mesh.nodes)
+    entries = np.asarray(system.fields.entries_of("displacement", np.arange(count)))
+    held = np.zeros(int(entries.max()) + 1, dtype=bool)  # by a truss that carries load
+    slack = np.zeros_like(held)  # at an end of a slack tension-only truss
+    names = set()
+    for term in system.all_terms:
+        if not isinstance(term, TrussDomain):
+            continue
+        names.add(term.name)
+        emap = term.emap.numpy()
+        if term.law in _TENSION_FORMS:  # carries compression: always stiff
+            held[emap] = True
+            continue
+        carries = term.axial_force(state).numpy() != 0.0
+        held[emap[carries]] = True
+        slack[emap[~carries]] = True
+    if not slack.any():
+        return []
+    other = np.zeros(count, dtype=bool)
+    for block in model.mesh.blocks:
+        if block.name not in names:
+            other[np.unique(block.connectivity)] = True
+    for _, pairs, _ in _discrete_entries(model):
+        if pairs is not None:
+            other[np.unique(pairs)] = True
+    free = np.asarray(system.fields.free).reshape(len(held), -1).any(axis=1)
+    loose = slack[entries] & ~held[entries] & ~other & free[entries]
+    return [int(i) for i in model.mesh.node_ids[loose]]
+
+
+def slack_junction_note(system, state) -> str:
+    """What to add to the message of a failed step when `slack_junctions`
+    finds nodes, or ""."""
+    nodes = slack_junctions(system, state)
+    if not nodes:
+        return ""
+    shown = ", ".join(str(n) for n in nodes[:8]) + (", ..." if len(nodes) > 8 else "")
+    return (
+        f"At the last converged state {len(nodes)} free node(s) are held only by slack tension-only trusses "
+        f"(node {shown}): such a node has no stiffness, and a static step is singular there. "
+        "Give those chords a rest length that keeps one of them taut, hold the node, or run the step as dynamic"
+    )
 
 
 def truss_ends_at(system, node: int) -> list:

@@ -51,7 +51,8 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 
 from warp_febio.analysis.choices import FEBIO
 from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import State
+from warp_febio.assembly.system import SolveError, State
+from warp_febio.elements.line_builders import slack_junctions
 from warp_febio.elements.truss_domain import TrussDomain
 from warp_febio.io import read_feb
 from warp_febio.materials.models.linear_truss import SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
@@ -188,6 +189,7 @@ class SpringRestLengthTests(unittest.TestCase):
         self.assertNotIn("mass", row.note)  # springs have none
 
 
+@full_tier("the valve-like case against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
 class ValveLikeTrussCaseTests(unittest.TestCase):
     """`vl_fold_truss_chords` against FEBio, with FEBio's value in every area
     of choice (FEBio's contact potential, damping tangent and strategy)."""
@@ -281,8 +283,13 @@ class SmoothTensionOnlyTrussTests(unittest.TestCase):
                 self.force(sharp, [self.E, 0.5], stretch),
                 atol=1e-13,
             )
+        # Two kernels, so equal to round-off and not bit for bit; a slack
+        # truss carries exactly nothing in both.
         for stretch in (0.9, 0.999, 1.0, 1.001, 1.2):
-            self.assertEqual(self.force(smooth, [self.E, 0.5, 0.0], stretch), self.force(sharp, [self.E, 0.5], stretch))
+            at_zero_width = self.force(smooth, [self.E, 0.5, 0.0], stretch)
+            np.testing.assert_allclose(at_zero_width, self.force(sharp, [self.E, 0.5], stretch), rtol=1e-13, atol=0.0)
+            if stretch < 1.0:
+                self.assertEqual(at_zero_width, (0.0, 0.0))
         # Above the band both are FEBio's linear truss: N = E ln(lambda) L A / l.
         N, _ = self.force(smooth, [self.E, 0.5, self.W], 1.1)
         self.assertAlmostEqual(N, self.E * np.log(1.1) * self.AREA / 1.1, delta=1e-12)
@@ -367,6 +374,32 @@ class TrussChoiceTests(unittest.TestCase):
         self.assertEqual((row.febio_name, row.where), ("linear truss", "part Chords"))
         self.assertIn("not a FEBio material", row.note)
 
+    def test_a_shortened_chord_carries_nothing(self):
+        """The quick case, `ch_truss_rest_length`: FEBio's linear truss holds
+        the chord that ends shorter in compression. As a tension-only truss
+        it carries exactly zero and the two others hold the junction."""
+        ref, model = load("ch_truss_rest_length")
+        febio = records(ref, "sx")[0][1][-1, :, :3].sum(axis=1)
+        self.assertEqual(sorted(np.sign(febio)), [-1.0, 1.0, 1.0])
+        results = run(build_system(model, device=DEVICE, trusses="tension-only"))
+        stress = self.chord_stress(results, "Chords")[-1]
+        np.testing.assert_array_equal(stress[febio < 0.0], 0.0)
+        self.assertGreater(stress[febio > 0.0].min(), 0.0)
+        np.testing.assert_array_equal(results.states[-1].axial_force["Chords"][febio < 0.0], 0.0)
+
+    def test_a_junction_that_only_slack_chords_hold_is_named(self):
+        """Not regularized: with every chord at a free junction slack, a
+        static step is singular, and the error says which node and why."""
+        _, model = load("ch_truss_rest_length")
+        system = build_system(model, device=DEVICE, trusses="tension-only", rest_length={"Chords": 100.0})
+        (row,) = [e for e in system.report.entries if "trusses=" in e.note]
+        self.assertIn("has no stiffness", row.note)
+        with self.assertRaisesRegex(SolveError, "node 4.*held only by slack tension-only trusses|held only by.*node 4"):
+            run(system)
+        # With FEBio's law the same lengths are a model that runs.
+        self.assertEqual(slack_junctions(build_system(model, device=DEVICE), State(0.0, None)), [])
+
+    @full_tier("the valve-like case once more, 7 s on CPU")
     def test_a_chord_that_febio_compresses_carries_nothing(self):
         """`vl_fold_truss_chords`: in FEBio the flap chord is in compression
         from the first step. As a tension-only truss it carries exactly
