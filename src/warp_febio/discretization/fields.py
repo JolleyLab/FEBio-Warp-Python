@@ -188,6 +188,43 @@ class FieldTable:
             target[body.entries] = motion.displacement(model, self.rigid_motions, self.step, time, body.reference)
         return target
 
+    def rigid_first_increments(self, model, step_before: int, time_before: float, time: float) -> list:
+        """What FEBio's first right-hand side of a time step takes as the
+        increment of the nodes of each rigid body the input moves:
+        [(entries, (n, 3) increment)].
+
+        FEBio moves K times the prescribed increment to the right-hand side
+        in the first iteration. For a rigid body the increment is that of
+        its six components, each the new value less the old
+        (FERigidPrescribedBC::InitTimeStep), and a node at z from the center
+        of mass takes d + theta x z from it, linear in the rotation
+        increment (FERigidSolver::RigidStiffnessSolid). The node itself
+        then moves to where the rotation puts it (`prescribed_values`). The
+        two differ at second order in the rotation increment; the converged
+        state does not depend on it, the first iterate does, and with it
+        whatever is decided at an iterate (a node that attaches to a sticky
+        surface).
+
+        Args:
+            model: The Model.
+            step_before: Index of the analysis step of the last converged state.
+            time_before: Its time.
+            time: The time being solved, in the current step.
+        """
+        from ..constraints.rigid_parts import rotation_matrix
+
+        out = []
+        for body in self.rigid:
+            motion = self.rigid_motions[body.material]
+            before = motion.components(model, self.rigid_motions, step_before, time_before)
+            delta = motion.components(model, self.rigid_motions, self.step, time) - before
+            increment = np.broadcast_to(delta[:3], body.reference.shape).copy()
+            if np.any(delta[3:] != 0.0):
+                z = (body.reference - motion.center) @ rotation_matrix(before[3:]).T
+                increment += np.cross(delta[3:], z)
+            out.append((body.entries, increment))
+        return out
+
 
 def isolated_nodes(model) -> np.ndarray:
     """Indices of the nodes that belong to no element block and to no

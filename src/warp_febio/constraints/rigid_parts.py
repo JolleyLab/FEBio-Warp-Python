@@ -64,6 +64,13 @@ Same as FEBio
     the body is refused here. `bk_rigid_lid_moved` runs each of these
     against FEBio.
 
+    Which condition holds a component in which step is FEBio's order of
+    activation, replayed in `rigid_motions`. Two consequences that are easy
+    to miss: a `relative` condition of the model takes its reference once,
+    at the start of the run, not at every step; and when a condition
+    declared in a step ends, its component is open from then on, even if a
+    `rigid_fixed` of the model names it (the body is then refused here).
+
     The clip of the open mitral dilation input does not meet the rule
     about fixed rotations: its arms are turned by joints, whose rotation
     FEBio composes with the body's rotation so far.
@@ -178,6 +185,10 @@ class _Component:
     relative: bool = False
     other: str | None = None  # joint: the body whose angle this one follows
     name: str = ""
+    # prescribed with `relative`: the step at whose start the condition was
+    # activated, where FEBio takes its reference (FERigidPrescribedBC::Activate).
+    # 0 for a condition of the model as for one of the first step.
+    reference_step: int = 0
     origin: np.ndarray = field(default_factory=lambda: np.zeros(3))  # joint: its origin
 
 
@@ -208,7 +219,11 @@ class RigidMotion:
                 continue
             f = 1.0 if how.load_controller is None else model.load_controller(how.load_controller).value(time)
             if how.kind == "prescribed":
-                out[c] = how.value * f + (start[c] if how.relative else 0.0)
+                reference = 0.0
+                if how.relative and how.reference_step > 0:
+                    k = how.reference_step - 1
+                    reference = start[c] if k == step - 1 else self.components(model, motions, k, self.ends[k])[c]
+                out[c] = how.value * f + reference
             else:  # joint: the angle of body_b less the joint's rotation
                 out[c] = motions[how.other].components(model, motions, step, time)[c] - how.value * f
         return out
@@ -308,16 +323,18 @@ def rigid_motions(model) -> tuple:
     def problem(name, text):
         problems.setdefault(name, text)
 
-    for s in range(len(ends)):
-        for r in step_rigid_records(model, s):
+    def read(records) -> list:
+        """The records as (kind, body, ...) items, in file order."""
+        items = []
+        for r in records:
             if r.tag == "rigid_bc":
                 name = _body_name(model, r.get("rb"))
                 if name is None:
                     continue
                 if r.type == FIXED:
-                    for c, tag in enumerate(_COMPONENTS):
-                        if r.get(tag, 0) and plans[name][s][c] is None:
-                            plans[name][s][c] = _Component("fixed", name=r.name or "")
+                    items.append(
+                        ("fixed", name, [c for c, tag in enumerate(_COMPONENTS) if r.get(tag, 0)], r.name or "")
+                    )
                 elif r.type in _PRESCRIBED_DOF:
                     c = _PRESCRIBED_DOF[r.type].get(str(r.get("dof")))
                     value = r.child("value")
@@ -325,7 +342,7 @@ def rigid_motions(model) -> tuple:
                         problem(name, f"{r.type} {r.name or ''}: dof or value not read")
                         continue
                     lc = value.attrs.get("lc")
-                    plans[name][s][c] = _Component(
+                    how = _Component(
                         "prescribed",
                         float(value.value),
                         int(lc) if lc else None,
@@ -333,6 +350,7 @@ def rigid_motions(model) -> tuple:
                         None,
                         r.name or "",
                     )
+                    items.append(("prescribed", name, c, how))
                 else:
                     problem(name, f"rigid condition {r.type!r} is not read")
             elif r.tag == "rigid_connector":
@@ -350,17 +368,70 @@ def rigid_motions(model) -> tuple:
                     problem(a, f"joint {r.name or ''}: the rotation axis is not a coordinate axis")
                     continue
                 lc = rotation.attrs.get("lc")
-                joints[s].append(
-                    (
-                        a,
-                        3 + axis,
-                        _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or ""),
-                    )
-                )
-                joints[s][-1][2].origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
+                how = _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or "")
+                how.origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
+                items.append(("joint", a, 3 + axis, how))
             else:
                 for name in names:
                     problem(name, f"Rigid entry <{r.tag}> is not read")
+        return items
+
+    # FEBio's order of activation, replayed (RigidBC.cpp). The conditions of
+    # the model are activated once, before the first step; those of a step
+    # when it starts, and deactivated when it ends.
+    #   rigid_fixed, Activate       fixes the components it names that are open
+    #   rigid_fixed, Deactivate     opens those of its components that are fixed
+    #   prescribed, Activate        takes its component, fixed or not, and with
+    #                               `relative` takes its reference there and then
+    #   prescribed, Deactivate      opens its component
+    # So a component is open after a step-declared condition on it ends,
+    # whatever a condition of the model says of it, and a `relative`
+    # condition of the model is relative to the start of the run, not of
+    # each step.
+    state = {name: [None] * 6 for name in names}
+    opened = {name: [""] * 6 for name in names}
+    opened_at_start = {name: [""] * 6 for name in names}
+    opened_before = {name: [[""] * 6 for _ in ends] for name in names}
+
+    def activate(items, first_step):
+        for kind, name, *rest in items:
+            if kind == "fixed":
+                for c in rest[0]:
+                    if state[name][c] is None:
+                        state[name][c] = _Component("fixed", name=rest[1])
+            elif kind == "prescribed":
+                c, how = rest
+                how.reference_step = first_step
+                state[name][c] = how
+
+    def deactivate(items, step_id):
+        for kind, name, *rest in items:
+            if kind == "fixed":
+                for c in rest[0]:
+                    if state[name][c] is not None and state[name][c].kind == "fixed":
+                        state[name][c] = None
+                        opened[name][c] = f"open since rigid_fixed {rest[1]!r} of step {step_id} ended"
+            elif kind == "prescribed":
+                c, how = rest
+                state[name][c] = None
+                opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
+
+    top = read(rigid_records(model))
+    activate(top, 0)
+    for s in range(len(ends)):
+        own = read([c for r in model.steps[s].other if r.tag == "Rigid" for c in r.children])
+        activate(own, s)
+        for name in names:
+            plans[name][s] = list(state[name])
+        joints[s] = [(name, c, how) for kind, name, c, how in top + own if kind == "joint"]
+        deactivate(own, model.steps[s].id)
+        for name in names:
+            for c in range(6):
+                if plans[name][s][c] is not None:
+                    opened_before[name][s][c] = ""
+                else:
+                    opened_before[name][s][c] = opened_at_start[name][c]
+            opened_at_start[name] = list(opened[name])
 
     # A joint places a component only where no condition of the step holds
     # it: a fixed component has no equation in FEBio, so the joint's penalty
@@ -390,9 +461,11 @@ def rigid_motions(model) -> tuple:
         open_ = [(s, c) for s in range(len(ends)) for c in range(6) if plan[s][c] is None]
         if open_:
             s, c = open_[0]
+            why = opened_before[name][s][c]
             problems[name] = (
-                f"component {_COMPONENTS[c][:2]} is neither fixed nor prescribed in step {model.steps[s].id}: "
-                "the body would move under the loads"
+                f"component {_COMPONENTS[c][:2]} is neither fixed nor prescribed in step {model.steps[s].id}"
+                + (f" ({why}; FEBio leaves it open whatever a condition of the model says)" if why else "")
+                + ": the body would move under the loads"
             )
             continue
         turns = any(how.kind != "fixed" for step in plan for how in step[3:])
@@ -489,4 +562,20 @@ def rotations_returned_to_zero(model) -> list:
             lost = [_COMPONENTS[c][:2] for c in range(3, 6) if step[c].kind == "fixed" and start[c] != 0.0]
             if lost:
                 out.append((name, model.steps[s].id, lost))
+    return out
+
+
+def rigid_part_nodes(model) -> dict:
+    """Material name -> indices of the nodes of the parts of every rigid body,
+    whether or not the body is read."""
+    out = {}
+    names = set(rigid_materials(model))
+    for b in model.mesh.blocks:
+        try:
+            material = model.domain_of(b.name).material
+        except KeyError:
+            continue
+        if material in names:
+            nodes = np.unique(b.connectivity).astype(np.int32)
+            out[material] = np.union1d(out[material], nodes) if material in out else nodes
     return out

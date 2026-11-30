@@ -26,6 +26,21 @@ center_of_mass the lid's material declares, with a prescribed rotation
 of 0.2 on a curve. FEBio enforces the angle by a penalty with
 augmentations; the lid (body_a) turns by minus the rotation.
 
+With top=True, conditions of the model beside conditions of two steps,
+for FEBio's order of activation: at the top level a rigid_fixed on all
+six components and an x displacement of 0.1 with `relative` on a curve
+that runs through both steps (its reference is taken once, at the start
+of the run, so the lid is at 0.05 and 0.1 at the step ends, not 0.05
+and 0.15). Step 1 prescribes Rw 0.15, which takes the component from
+the fixed condition; when step 1 ends the component is open, whatever
+the fixed condition of the model says, and step 2 fixes it again with
+a condition of its own, which keeps the rotation. Step 2 also moves z
+by -0.05 with `relative`.
+
+With dynamic=True, the first step of the default input alone as an
+implicit dynamic step of 10 time steps of 0.1: the elastic block has
+mass, the lid none of its own.
+
 Logged: the displacement of every node and the stress of the elastic
 elements.
 

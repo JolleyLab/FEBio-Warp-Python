@@ -74,6 +74,31 @@ FEBio test suite first (commit `986005f`).
 | `ma49` | Suite | The only suite problem with `normal displacement`. It uses the `Shenoy` material, which is not planned, so it cannot be run as is |
 | A small tube of quad4 or tri3 shells with `normal displacement` on a load curve and `relative` 1 | To add | The normals, the values and `relative` |
 
+**Rigid bodies moved by the input (built November 29).** Four generated cases against FEBio 4.13.0 (`tests/test_rigid_moved.py`): `bk_rigid_lid_moved` (four static steps), `bk_rigid_lid_top_level` (conditions of the model beside those of two steps), `bk_rigid_lid_dynamic` (an implicit dynamic step) and `bk_rigid_lid_joint` (a revolute joint with a prescribed rotation). Displacement of every node and stress of the elastic elements agree to 1.0e-10, 2.3e-12, 2.6e-12 and 4.7e-8 (the joint's tolerance), with FEBio's iterations per step to within one.
+
+Which condition holds a component of a body in which step is FEBio's order of activation (`RigidBC.cpp`), replayed in `rigid_motions`. The combinations across a step boundary, each run in FEBio 4.13.0 on November 29 for a translation (x) and for a rotation (Rw), every other component fixed by a condition of the model. "Runs" means the lid's motion here is FEBio's to round-off in that run; the runs that are not stored cases were made once and are not kept.
+
+| Conditions on the component | FEBio | Here | Backed by |
+| --- | --- | --- | --- |
+| Prescribed by the model, through both steps | Follows the curve | Runs | The run; `bk_rigid_lid_moved` for conditions of steps |
+| Prescribed by the model with `relative` | Translation: the reference is taken once, at the start of the run. Rotation: an error unless all three rotations are `relative` | Runs; the rotation is refused with FEBio's reason | `bk_rigid_lid_top_level`; the run |
+| Prescribed in step 1, fixed by a condition of step 2 | Kept | Runs | `bk_rigid_lid_moved` (steps 1 and 2), `bk_rigid_lid_top_level` |
+| Prescribed in step 1, prescribed with `relative` in step 2 | Translation: continues from where it is. Rotation: an error unless all three are `relative`, and then the increments add to the rotation vector | Runs; refused in the error case | `bk_rigid_lid_moved` (steps 2 and 4) |
+| Prescribed in step 1, prescribed without `relative` in step 2 | The value of the second curve, from zero | Runs | The run; `bk_rigid_lid_moved` (step 3) for a rotation |
+| Fixed by the model, prescribed in step 1, nothing in step 2 | Open in step 2: the lid springs back to zero | Refused: the component is open | The run; the refusal is tested |
+| Fixed by the model, prescribed in step 1, fixed by a condition of step 2 | Kept | Runs | `bk_rigid_lid_top_level` |
+| Prescribed by the model, and fixed by a condition of step 1 | The fixed condition does nothing; the model's condition goes on | Runs | The run |
+| Prescribed by the model, and prescribed by a condition of step 1 | The step's value in step 1; open in step 2 | Refused: the component is open in step 2 | The run; the refusal is tested |
+| Fixed by the model, and fixed by a condition of step 1 | By the source, open in step 2 (`FERigidFixedBCNew::Deactivate` opens a fixed component). The run cannot tell: nothing loads the lid there | Refused: the component is open in step 2 | FEBio's source only |
+| A step that prescribes one rotation and fixes another | The fixed one is zero in that step, whatever it was | Runs; the coverage report names the step | `bk_rigid_lid_moved` (step 3) |
+| A revolute joint with a prescribed rotation on a component that is also fixed | The joint does not turn it and stays away from its angle | Runs: the body is fixed | The run; tested |
+| A fixed nodal condition on nodes of the body | No effect: the same result with and without it | Runs; the coverage report says so | The run; tested |
+| A prescribed nodal condition on nodes of the body | An error at initialization ("Rigid nodes cannot be prescribed") | Refused with that reason | The run; tested |
+
+Not compared with FEBio, and said so by the coverage report where it applies: a contact potential with a surface on a body the input moves (its points follow the body; a case is planned with the sticky contact, which has such cases). A moved rigid part of tet4 in a dynamic step takes the same path as the hex8 part of `bk_rigid_lid_dynamic` (a rigid part has no element mass) and has no case of its own.
+
+The first right-hand side of a time step takes K times the increment of the prescribed components, as FEBio's does. For the nodes of a moved body FEBio takes that increment linear in the rotation increment (`FERigidSolver::RigidStiffnessSolid`), while the nodes themselves move by the rotation; `FieldTable.rigid_first_increments` does the same, and the iteration counts are then FEBio's.
+
 ## 7. What masking reserves
 
 Masking keeps every unknown in the system and fixes the matrix pattern. Two constraint types need more than a mask.

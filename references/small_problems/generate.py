@@ -2094,7 +2094,7 @@ def two_step_held_map():
     )
 
 
-def rigid_lid(joint=False):
+def rigid_lid(joint=False, top=False, dynamic=False):
     """A rigid body that the input moves, on top of an elastic block.
 
     A skewed block of 2 x 2 x 3 hex8: the lower two layers are neo-Hookean,
@@ -2120,6 +2120,21 @@ def rigid_lid(joint=False):
     center_of_mass the lid's material declares, with a prescribed rotation
     of 0.2 on a curve. FEBio enforces the angle by a penalty with
     augmentations; the lid (body_a) turns by minus the rotation.
+
+    With top=True, conditions of the model beside conditions of two steps,
+    for FEBio's order of activation: at the top level a rigid_fixed on all
+    six components and an x displacement of 0.1 with `relative` on a curve
+    that runs through both steps (its reference is taken once, at the start
+    of the run, so the lid is at 0.05 and 0.1 at the step ends, not 0.05
+    and 0.15). Step 1 prescribes Rw 0.15, which takes the component from
+    the fixed condition; when step 1 ends the component is open, whatever
+    the fixed condition of the model says, and step 2 fixes it again with
+    a condition of its own, which keeps the rotation. Step 2 also moves z
+    by -0.05 with `relative`.
+
+    With dynamic=True, the first step of the default input alone as an
+    implicit dynamic step of 10 time steps of 0.1: the elastic block has
+    mass, the lid none of its own.
 
     Logged: the displacement of every node and the stress of the elastic
     elements.
@@ -2159,6 +2174,62 @@ def rigid_lid(joint=False):
         '<node_data data="ux;uy;uz" delim="," node_set="block"/>',
         f'<element_data data="{S_VARS}" delim="," elem_set="soft"/>',
     )
+    if dynamic:
+        return deck(
+            inspect.cleandoc(rigid_lid.__doc__),
+            [
+                section("Material", material_xml(1, "m", "neo_hookean"), rigid_material.format("")),
+                section("Mesh", *mesh, *sets),
+                section("MeshDomains", *domains),
+                boundary,
+                section(
+                    "Rigid",
+                    fixed("f1", ("Ry", "Rz", "Ru", "Rv")),
+                    moved("x", "rigid_displacement", "x", 0.1, 1),
+                    moved("twist", "rigid_rotation", "Rw", 0.15, 1),
+                ),
+                control("DYNAMIC", steps=10, dt=0.1),
+                section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+                out,
+            ],
+        )
+    if top:
+        return deck(
+            inspect.cleandoc(rigid_lid.__doc__),
+            [
+                section("Material", material_xml(1, "m", "neo_hookean"), rigid_material.format("")),
+                section("Mesh", *mesh, *sets),
+                section("MeshDomains", *domains),
+                boundary,
+                section(
+                    "Rigid",
+                    fixed("all", ("Rx", "Ry", "Rz", "Ru", "Rv", "Rw")),
+                    moved("x of the model", "rigid_displacement", "x", 0.1, 3, relative=1),
+                ),
+                section(
+                    "Step",
+                    step_xml(
+                        1, "twist", control("STATIC", steps=5, dt=0.2),
+                        section("Rigid", moved("twist", "rigid_rotation", "Rw", 0.15, 1)),
+                    ),
+                    step_xml(
+                        2, "press", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("again", ("Rw",)),
+                            moved("down", "rigid_displacement", "z", -0.05, 2, relative=1),
+                        ),
+                    ),
+                ),  # fmt: skip
+                section(
+                    "LoadData",
+                    load_curve(1, [(0, 0), (1, 1)]),
+                    load_curve(2, [(1, 0), (2, 1)]),
+                    load_curve(3, [(0, 0), (2, 1)]),
+                ),
+                out,
+            ],
+        )
     if not joint:
         return deck(
             inspect.cleandoc(rigid_lid.__doc__),
@@ -2316,6 +2387,10 @@ def main() -> None:
         rigid_lid(), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "several steps"])  # fmt: skip
     cases["bk_rigid_lid_joint"] = (
         rigid_lid(joint=True), 2, ["rigid body", "rigid revolute joint", "prescribed rotation"])  # fmt: skip
+    cases["bk_rigid_lid_top_level"] = (
+        rigid_lid(top=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "relative", "several steps"])  # fmt: skip
+    cases["bk_rigid_lid_dynamic"] = (
+        rigid_lid(dynamic=True), 2, ["rigid body", "rigid_displacement", "rigid_rotation", "DYNAMIC"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():

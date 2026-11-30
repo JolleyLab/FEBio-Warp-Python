@@ -17,6 +17,14 @@ them (decision W1 (a) of docs/design/valve_workflow.md). What is covered:
                 a center of mass FEBio computes from the mesh. Displacement
                 of all 48 nodes and stress of the 8 elastic elements at all
                 20 time steps
+    top level   `bk_rigid_lid_top_level`: conditions of the model beside
+                conditions of two steps, for FEBio's order of activation. A
+                `relative` displacement of the model takes its reference
+                once, at the start of the run. A rotation prescribed in
+                step 1 over a fixed condition of the model, and fixed again
+                by a condition of step 2, which keeps it
+    dynamic     `bk_rigid_lid_dynamic`: the lid moved through an implicit
+                dynamic step; the elastic block has mass, the lid none
     joint       `bk_rigid_lid_joint`: the lid turned by a rigid revolute
                 joint with a prescribed rotation. FEBio enforces the angle
                 by a penalty with augmentations; here the body is placed at
@@ -24,20 +32,35 @@ them (decision W1 (a) of docs/design/valve_workflow.md). What is covered:
     reading     the motion read from an input, the rotation and the centroid
                 written out, a fixed component that a joint does not turn,
                 and what is refused: a body with a component the input
-                leaves open, a joint away from the center of mass, `relative`
-                on some rotations only (an error in FEBio)
-    coverage    the report gives both inputs as runnable and names a body
-                that can move as not supported
+                leaves open, among them one that FEBio opens when a
+                condition declared in a step ends although a fixed
+                condition of the model names it; a joint away from the
+                center of mass; `relative` on some rotations only (an error
+                in FEBio); a prescribed nodal condition on a rigid node (an
+                error in FEBio)
+    coverage    the report gives the inputs as runnable, names a body that
+                can move as not supported, and says where a fixed nodal
+                condition has no effect on rigid nodes
 
-Tolerances. FEBio's log has 12 digits. `moved`: prescribed values are a
-closed form of the load curve, and the elastic block converges in 4
-iterations per time step with full Newton in both codes (FEBio's input
-asks for `max_ups` 0), so the difference is round-off and the digits of the
-log: observed 1.6e-11 of the largest displacement and 1.9e-11 of the
-largest stress on CPU and on a Quadro RTX 8000, compared at 1e-9. `joint`:
-FEBio's angle is within the joint's `angtol`, 1e-8 rad, of the prescribed
-one, on a lever of about 1 and a largest displacement of 0.2: observed
-4.7e-8 relative, compared at 1e-6.
+Which combinations of conditions of the model and of a step, fixed and
+prescribed, relative or not, were run in FEBio is in
+docs/design/constraints.md, section 6.
+
+Tolerances. FEBio's log has 12 digits. Prescribed values are a closed form
+of the load curve, and the elastic block converges in 3 iterations per time
+step in FEBio and here, 4 in one time step of FEBio (the first of step 3 of
+`moved`, where a rotation returns to zero), with full Newton in both codes
+(the inputs ask for `max_ups` 0). The difference is round-off and the
+digits of the log, and 1e-10 where that one time step takes another
+iterate: observed on CPU and on a Quadro RTX 8000, relative to the largest
+value, 1.0e-10 and 1.7e-10 (`moved`), 2.3e-12 and 5.7e-13 (`top level`),
+2.6e-12 and 6.3e-13 (`dynamic`); compared at 1e-9. Iterations per analysis
+step are compared with FEBio's within 2: FEBio's are 15, 15, 16, 15
+(`moved`), 15, 10 (`top level`) and 30 (`dynamic`). `joint`: FEBio's angle
+is within the joint's `angtol`, 1e-8 rad, of the prescribed one, on a lever
+of about 1 and a largest displacement of 0.2: observed 4.7e-8 relative,
+compared at 1e-6. Its iterations are not compared: FEBio's 21 include those
+of its augmentations, which have no counterpart here.
 """
 
 import copy
@@ -53,11 +76,15 @@ from warp_febio.analysis.steps import build_system, inspect_model, run
 from warp_febio.constraints import rigid_parts
 from warp_febio.discretization.fields import PRESCRIBED, build_field_table
 from warp_febio.io import read_feb
+from warp_febio.model import Record
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 MOVED = 1e-9
 JOINT = 1e-6
+# Iterations of an analysis step against FEBio's: a count is a sum of
+# decisions at thresholds; one time step of `moved` differs by one.
+COUNT = 2
 
 
 def load(case):
@@ -90,6 +117,9 @@ class FebioAgreementTests(unittest.TestCase):
         du, ds = against_febio(self, ref, model, results)
         self.assertLess(du, MOVED)
         self.assertLess(ds, MOVED)
+        iterations = [s.iterations for s in results.states[1:]]
+        for step, febio in enumerate((15, 15, 16, 15)):
+            self.assertLessEqual(abs(sum(iterations[5 * step : 5 * step + 5]) - febio), COUNT)
         # The rigid part has no stress, as in FEBio's plot file.
         self.assertNotIn("Part2", results.states[-1].stress)
 
@@ -113,6 +143,36 @@ class FebioAgreementTests(unittest.TestCase):
         # The center of mass is the centroid of the skewed lid, not of its nodes.
         lid = np.unique(model.mesh.block("Part2").connectivity)
         self.assertGreater(float(np.linalg.norm(motion.center - model.mesh.nodes[lid].mean(axis=0))), 1e-3)
+
+    def test_conditions_of_the_model_beside_those_of_steps(self):
+        ref, model = load("bk_rigid_lid_top_level")
+        results = run(build_system(model, device=DEVICE))
+        du, ds = against_febio(self, ref, model, results)
+        self.assertLess(du, MOVED)
+        self.assertLess(ds, MOVED)
+        iterations = [s.iterations for s in results.states[1:]]
+        self.assertLessEqual(abs(sum(iterations[:5]) - 15), COUNT)
+        self.assertLessEqual(abs(sum(iterations[5:]) - 10), COUNT)
+        # What the comparison covers: the `relative` x of the model is
+        # relative to the start of the run (0.05 and 0.1 at the step ends,
+        # not 0.05 and 0.15), and the rotation of step 1 is kept by the
+        # fixed condition of step 2.
+        table = build_field_table(model)
+        motion = table.rigid_motions["lid"]
+        np.testing.assert_allclose(
+            motion.components(model, table.rigid_motions, 0, 1.0), [0.05, 0, 0, 0, 0, 0.15], atol=1e-15
+        )
+        np.testing.assert_allclose(
+            motion.components(model, table.rigid_motions, 1, 2.0), [0.1, 0, -0.05, 0, 0, 0.15], atol=1e-15
+        )
+
+    def test_moved_through_a_dynamic_step(self):
+        ref, model = load("bk_rigid_lid_dynamic")
+        results = run(build_system(model, device=DEVICE))
+        du, ds = against_febio(self, ref, model, results)
+        self.assertLess(du, MOVED)
+        self.assertLess(ds, MOVED)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 30), COUNT)
 
     def test_revolute_joint_with_a_prescribed_rotation(self):
         ref, model = load("bk_rigid_lid_joint")
@@ -183,6 +243,80 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn("lid", motions)
         self.assertIn("FEBio stops with an error", problems["lid"])
 
+    def test_a_component_opened_when_a_step_condition_ends(self):
+        """FEBio opens a component when a condition declared in a step ends,
+        whatever a condition of the model says of it
+        (FERigidPrescribedBC::Deactivate, FERigidFixedBCNew::Deactivate).
+        Seen in FEBio 4.13.0: with a rigid_fixed of the model on all six
+        components and a displacement prescribed in step 1 only, the lid is
+        back at zero at the end of step 2. Free rigid motion is not built,
+        so such a body is refused."""
+        _, model = load("bk_rigid_lid_top_level")
+        # Without the fixed condition of step 2, Rw is open there.
+        freed = copy.deepcopy(model)
+        section = next(r for r in freed.steps[1].other if r.tag == "Rigid")
+        section.children = [c for c in section.children if c.name != "again"]
+        motions, problems = rigid_parts.rigid_motions(freed)
+        self.assertNotIn("lid", motions)
+        self.assertIn("Rw is neither fixed nor prescribed in step 2", problems["lid"])
+        self.assertIn("open since 'twist' of step 1 ended", problems["lid"])
+        report = inspect_model(freed)
+        self.assertFalse(report.runnable)
+        self.assertIn("FEBio leaves it open whatever a condition of the model says", report.table())
+        # A condition of step 1 on a component that a prescribed condition
+        # of the model holds: when step 1 ends, FEBio opens it as well.
+        twice = copy.deepcopy(model)
+        section = next(r for r in twice.steps[0].other if r.tag == "Rigid")
+        section.children.append(
+            Record(
+                "rigid_bc",
+                {"name": "x of step 1", "type": "rigid_displacement"},
+                None,
+                [
+                    Record("rb", {}, "lid"),
+                    Record("dof", {}, "x"),
+                    Record("value", {"lc": "1"}, 0.2),
+                    Record("relative", {}, 0),
+                ],
+            )
+        )
+        motions, problems = rigid_parts.rigid_motions(twice)
+        self.assertNotIn("lid", motions)
+        self.assertIn("open since 'x of step 1' of step 1 ended", problems["lid"])
+
+    def test_nodal_conditions_on_rigid_nodes(self):
+        """Seen in FEBio 4.13.0 on this input: a fixed nodal condition on
+        nodes of the lid changes nothing, and a prescribed one stops the
+        run at initialization ("Rigid nodes cannot be prescribed")."""
+        _, model = load("bk_rigid_lid_dynamic")
+        lid = np.unique(model.mesh.block("Part2").connectivity)
+        fixed = copy.deepcopy(model)
+        fixed.boundary.append(
+            Record(
+                "bc",
+                {"name": "on the block", "node_set": "block", "type": "zero displacement"},
+                None,
+                [Record("x_dof", {}, 0), Record("y_dof", {}, 1), Record("z_dof", {}, 0)],
+            )
+        )
+        report = inspect_model(fixed)
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn(f"no effect on {len(lid)} node(s) of rigid body 'lid'", report.table())
+        table = build_field_table(fixed)
+        self.assertTrue((table.bc[table.entries_of("displacement", lid)] == PRESCRIBED).all())
+        prescribed = copy.deepcopy(model)
+        prescribed.boundary.append(
+            Record(
+                "bc",
+                {"name": "push", "node_set": "block", "type": "prescribed displacement"},
+                None,
+                [Record("dof", {}, "z"), Record("value", {"lc": "1"}, 0.3), Record("relative", {}, 0)],
+            )
+        )
+        report = inspect_model(prescribed)
+        self.assertFalse(report.runnable)
+        self.assertIn("Rigid nodes cannot be prescribed", report.table())
+
     def test_a_joint_does_not_turn_a_fixed_component(self):
         """The joint input with Ru of the lid fixed as well. In FEBio the
         component has no equation and the joint stays 0.2 rad from its
@@ -198,7 +332,12 @@ class ReadingTests(unittest.TestCase):
 
 class CoverageTests(unittest.TestCase):
     def test_reports(self):
-        for case, rows in (("bk_rigid_lid_moved", 3), ("bk_rigid_lid_joint", 1)):
+        for case, rows in (
+            ("bk_rigid_lid_moved", 3),
+            ("bk_rigid_lid_top_level", 3),
+            ("bk_rigid_lid_dynamic", 3),
+            ("bk_rigid_lid_joint", 1),
+        ):
             _, model = load(case)
             report = inspect_model(model)
             self.assertTrue(report.runnable, report.table())

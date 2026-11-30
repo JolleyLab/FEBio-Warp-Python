@@ -35,7 +35,13 @@ from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
 from .constraints.rigid_parts import REVOLUTE as RIGID_REVOLUTE
 from .constraints.rigid_parts import ROTATION as RIGID_ROTATION
-from .constraints.rigid_parts import fixed_rigid_materials, rigid_materials, rigid_motions, rotations_returned_to_zero
+from .constraints.rigid_parts import (
+    fixed_rigid_materials,
+    rigid_materials,
+    rigid_motions,
+    rigid_part_nodes,
+    rotations_returned_to_zero,
+)
 from .coverage import (
     CONTROL_IMPLEMENTED,
     CONTROL_NO_EFFECT,
@@ -618,6 +624,25 @@ def _inspect_bc(r, model, rep, prefix=""):
         else:
             if status == IMPLEMENTED and r.child("value").attrs.get("type") in ("map", "math"):
                 note = "one value per node, from a NodeData map"
+    # A node of a rigid body follows the body. FEBio 4.13.0: a fixed
+    # condition on such a node changes nothing (the same result with and
+    # without it), and a prescribed one stops the run at initialization
+    # with "Rigid nodes cannot be prescribed."
+    nodes = model.mesh.node_set_indices(r.attrs["node_set"])
+    for material, rigid_nodes in rigid_part_nodes(model).items():
+        shared = int(np.isin(nodes, rigid_nodes).sum())
+        if not shared:
+            continue
+        if r.type in _BC_PRESCRIBED:
+            status = NOT_SUPPORTED
+            note = (
+                f"{shared} of its nodes belong to rigid body {material!r}: FEBio stops with "
+                '"Rigid nodes cannot be prescribed"'
+            )
+        elif status == IMPLEMENTED:
+            note = (note + "; " if note else "") + (
+                f"no effect on {shared} node(s) of rigid body {material!r}, which follow the body, as in FEBio"
+            )
     rep.add("boundary condition", r.type, status, where, note)
 
 

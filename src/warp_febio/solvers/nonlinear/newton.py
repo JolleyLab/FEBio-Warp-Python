@@ -818,7 +818,17 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         outputs=[du_p],
         device=device,
     )
-    any_prescribed = bool(fields.prescribed)
+    # Nodes of a rigid body that the input moves are prescribed too.
+    any_prescribed = bool(fields.prescribed) or bool(fields.rigid)
+    # The increment the first right-hand side takes, K du. For the nodes of
+    # a rigid body FEBio takes it linear in the rotation increment, while
+    # the nodes move by the rotation itself (FieldTable.rigid_first_increments).
+    du_first = du_p
+    if fields.rigid:
+        host = du_p.numpy().copy()
+        for entries, increment in fields.rigid_first_increments(system.model, state0.step, state0.time, time):
+            host[entries] = increment
+        du_first = wp.array(host, dtype=vec3d, device=device)
 
     Ui = wp.zeros(n, dtype=vec3d, device=device)  # total increment of this step
     moves = [t.max_move for t in system.terms if hasattr(t, "max_move")]
@@ -848,13 +858,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         reform()
         if any_prescribed:
             # FEBio moves K * (prescribed increment) to the right-hand side.
-            system.apply_tangent(du_p, R, alpha=-1.0)
+            system.apply_tangent(du_first, R, alpha=-1.0)
             if not (settings.reform_each_time_step or strategy.max_ups == 0):
                 # Kept for a later step that does not start with a
                 # reformation: FEBio's m_Fd stays as the last reformation
                 # left it and is added to that step's first right-hand side.
                 strategy.Fd = wp.zeros(n, dtype=vec3d, device=device)
-                system.apply_tangent(du_p, strategy.Fd, alpha=-1.0)
+                system.apply_tangent(du_first, strategy.Fd, alpha=-1.0)
     elif any_prescribed and strategy.Fd is not None:
         wp.launch(_add, dim=n, inputs=[R, strategy.Fd], device=device)
     system.mask(R)
