@@ -76,6 +76,11 @@ class RegisterTests(unittest.TestCase):
     def test_the_output_of_our_own_is_named(self):
         self.assertTrue(f"`{AXIAL_FORCE}`" in self.text, MISSING)
 
+    def test_solving_again_from_a_state_is_named(self):
+        from warp_febio.analysis import restart
+
+        self.assertTrue(f"`{restart.equilibrate.__name__}(system, state)`" in self.text, MISSING)
+
     def test_the_agents_file_points_here(self):
         self.assertTrue("docs/design/beyond_febio.md" in (ROOT / "AGENTS.md").read_text())
 

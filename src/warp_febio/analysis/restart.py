@@ -1,0 +1,227 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Starting from a given state: solving again after a parameter change.
+
+TEMPLATE (restart draft, November 2026). Structure for discussion, not final.
+Design note: docs/design/restart.md.
+
+FEBio counterpart
+    A restart (FEBioLib/FEBioRestart.cpp; the dump file of
+    FEBioModel::DumpData) continues a run. That part is `run(system,
+    start=state)` in analysis/steps.py, with the restart record `run` puts
+    on every State it keeps.
+
+Not in FEBio
+    `equilibrate`: after a parameter array of the system was changed, the
+    equilibrium of the changed model at the time of a converged state, found
+    from that state. FEBio's restart continues the same model; its restart
+    input changes controls and load curves, not a material or a geometry.
+    Row A13 of docs/design/beyond_febio.md.
+    `rest_measures`: how far a state of a dynamic step is from rest.
+
+Path dependence
+    `equilibrate` and a run from the start agree where the changed model has
+    one equilibrium at that load. With sticky contact, members that go
+    slack, or surfaces that may or may not touch, they can converge to
+    different states (docs/design/restart.md, section 6).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import warp as wp
+
+from ..assembly.system import SolveError, State, System
+from ..solvers.nonlinear.newton import NewtonSettings, solve_step
+from .steps import newton_strategy
+
+vec3d = wp.vec3d
+
+
+def _norm(x: wp.array) -> float:
+    return float(np.sqrt(wp.utils.array_inner(x, x)))
+
+
+def rest_measures(system: System, state: State) -> dict:
+    """How far `state` is from static equilibrium of the system as it now
+    is, and how fast it moves.
+
+    Returns a dict with
+
+        imbalance         the norm of the static residual (loads less internal
+                          forces, on the free components) over the norm of
+                          the internal forces. For a converged static state
+                          it is the convergence error, until a parameter is
+                          changed; then it is the size of the change in
+                          terms of force
+        motion            the norm of the inertial and mass damping forces
+                          (on the free components) over the norm of the
+                          internal forces: how far a state of a dynamic step
+                          is from rest. 0 for a static state. For a
+                          converged state of a dynamic step whose parameters
+                          were not changed since, the same as `imbalance`
+        internal_force    the norm of the internal forces
+        max_velocity      the largest nodal velocity, 0 for a static state
+        max_acceleration  the largest nodal acceleration, likewise
+
+    The system is set to the step of the state and its terms are brought to
+    the state.
+    """
+    zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
+    system.set_step(state.step)
+    system.update(state)
+    internal, R = zeros(), zeros()
+    for term in system.terms:
+        if term.internal:
+            term.residual(state, None, internal)
+        term.residual(state, None, R)
+    system.mask(R)
+    scale = _norm(internal)
+    relative = lambda x: _norm(x) / scale if scale > 0.0 else _norm(x)
+    motion = 0.0
+    if system.time_integration is not None and state.a_mass is not None:
+        moving = zeros()
+        system._dynamic_residual(state, moving)
+        system.mask(moving)
+        motion = relative(moving)
+    largest = lambda x: 0.0 if x is None else float(np.sqrt((x.numpy() ** 2).sum(axis=1).max()))
+    return {
+        "imbalance": relative(R),
+        "motion": motion,
+        "internal_force": scale,
+        "max_velocity": largest(state.v),
+        "max_acceleration": largest(state.a),
+    }
+
+
+def _restore_terms(system: System, state: State) -> None:
+    if state.restart is not None:
+        for term in system.all_terms:
+            term.set_restart_data(state.restart.terms.get(term.name), state)
+
+
+def _with_record(system: System, state: State, source: State) -> State:
+    """Give `state` the restart record of `source`, with the history of the
+    terms as they now are, so a run can continue from it."""
+    if source.restart is not None:
+        terms = {t.name: d for t in system.terms if (d := t.restart_data()) is not None}
+        state.restart = dataclasses.replace(source.restart, terms=terms)
+    return state
+
+
+def equilibrate(
+    system: System,
+    state: State,
+    method: str = "auto",
+    linear_solver: str = "direct",
+    rest_tol: float = 1e-3,
+    max_time_steps: int = 50,
+    balanced: float = 1e-12,
+    log=None,
+):
+    """The equilibrium of the system as it now is, at the time of a converged
+    `state`, found from that state. For solving again after a parameter
+    array was changed (a rest length, an area, a material row, a load
+    value), in place of a run from the start.
+
+    Not a FEBio feature (docs/design/restart.md, section 4; row A13 of
+    docs/design/beyond_febio.md). Where the changed model has one
+    equilibrium the result is the end state of a run from the start, within
+    the convergence tolerances; where it has several (sticky contact, slack
+    members, surfaces that may or may not touch) the result is the one
+    Newton reaches from `state`, which can be another.
+
+    Args:
+        system: The system, with its parameter arrays as they now are.
+        state: A converged State of this system: kept by `run`, from an
+            earlier `equilibrate`, or read by `read_state` (io/state_file.py). It is not changed.
+        method: "static": Newton on the static equations at the time of
+            `state`, with the solver settings of its step. For a state of a
+            dynamic step, inertia and mass damping are left out and the
+            result is at rest (zero velocity and acceleration).
+            "dynamic": for a state of a dynamic step. The step goes on from
+            `state` in time steps of the size that led to it, with the loads
+            following their load curves (which hold their last value past
+            their last point with FEBio's default `extend`), until
+            `imbalance` of `rest_measures` is below `rest_tol`.
+            "auto": "static" for a state of a static step, and for a state of
+            a dynamic step that is at rest (`motion` of `rest_measures`
+            below `rest_tol`); "dynamic" otherwise.
+        linear_solver: As for `run`.
+        rest_tol: The tolerance for "at rest": on `motion` of the given
+            state for "auto", and on `imbalance` for the end of "dynamic".
+        max_time_steps: The most time steps "dynamic" takes.
+        balanced: A state whose `imbalance` is below this is returned as it
+            is, with no iteration: Newton's relative tests have nothing to
+            measure against at a state that is already in balance.
+        log: A function for messages, as for `run`.
+
+    Returns:
+        (state, info). The State has the restart record of `state`, so
+        `run(system, start=...)` can continue from it; with "dynamic" its
+        time is the time reached. `info` has the method taken, `iterations`
+        (Newton iterations in all), `time_steps`, and the rest measures
+        `before` and `after`.
+
+    Raises:
+        SolveError: If Newton fails, or "dynamic" is not at rest after
+            `max_time_steps`.
+    """
+    if method not in ("auto", "static", "dynamic"):
+        raise ValueError(f'method "{method}": one of "auto", "static", "dynamic"')
+    say = log or (lambda *_: None)
+    system.set_step(state.step)
+    time_integration = system.time_integration
+    dynamic_state = time_integration is not None and state.v is not None
+    if method == "dynamic" and not dynamic_state:
+        raise ValueError('method "dynamic": the state is of a static step')
+    _restore_terms(system, state)
+    before = rest_measures(system, state)
+    if method == "auto":
+        method = "dynamic" if dynamic_state and before["motion"] > rest_tol else "static"
+    info = {"method": method, "iterations": 0, "time_steps": 0, "before": before, "after": before}
+    control = system.model.steps[state.step].control
+    settings = NewtonSettings.from_record(control.child("solver"))
+    strategy, linear_solver = newton_strategy(system, settings, linear_solver)
+    zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
+
+    if method == "static":
+        say(
+            f"equilibrate at time {state.time:.6g}: static, imbalance {before['imbalance']:.3e}, "
+            f"motion {before['motion']:.3e}"
+        )
+        if before["imbalance"] < balanced:
+            new = State(state.time, wp.clone(state.u), dt=state.dt, step=state.step)
+        else:
+            try:
+                # Without time integration the system is that of a static
+                # step: no mass in the residual or the tangent.
+                system.time_integration = None
+                start = State(state.time, state.u, step=state.step)
+                new, info["iterations"] = solve_step(system, start, state.time, settings, linear_solver, say, strategy)
+            finally:
+                system.time_integration = time_integration
+            new.dt, new.step = state.dt, state.step
+        if dynamic_state:
+            new.v, new.a, new.a_mass = zeros(), zeros(), zeros()
+        info["after"] = rest_measures(system, new)
+        return _with_record(system, new, state), info
+
+    dt = state.dt if state.dt > 0.0 else float(control.get("step_size", 0.1))
+    say(f"equilibrate from time {state.time:.6g}: dynamic, dt {dt:g}, imbalance {before['imbalance']:.3e}")
+    new = state
+    for _ in range(max_time_steps):
+        new, iterations = solve_step(system, new, new.time + dt, settings, linear_solver, say, strategy)
+        new.step = state.step
+        info["iterations"] += iterations
+        info["time_steps"] += 1
+        # The terms are at `new` after a converged step, and stay there.
+        info["after"] = rest_measures(system, new)
+        if info["after"]["imbalance"] < rest_tol:
+            return _with_record(system, new, state), info
+    raise SolveError(
+        f"equilibrate: not at rest after {max_time_steps} time steps of {dt:g} "
+        f"(imbalance {info['after']['imbalance']:.3e}, rest_tol {rest_tol:g})"
+    )
