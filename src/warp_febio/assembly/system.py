@@ -272,6 +272,26 @@ class Term:
         """Device arrays that hold differentiable parameters, by name."""
         return {}
 
+    def parameter_entries(self, key: str) -> np.ndarray | None:
+        """Which entries of the field table a parameter acts on, for an
+        array of `parameters()` with one row per element.
+
+        Returns an integer array (rows of the parameter array, m): row e
+        lists every entry whose residual changes when row e of the array
+        `key` changes, at fixed displacements, through this term or any
+        other that reads the array (the mass, a body force). For a truss,
+        its two nodes. None, the default, for an array that is not per
+        element (material parameters shared by a part) or whose reach the
+        term does not state.
+
+        The forward sensitivities use it to difference the residual for
+        several directions in one evaluation (sensitivity/forward.py,
+        `share`): two parameters that act on no entry in common can be moved
+        together. So the list must be complete; an entry too many only
+        costs sharing.
+        """
+        return None
+
 
 # ---------------------------------------------------------------------------
 # constraints: kept in the system and masked

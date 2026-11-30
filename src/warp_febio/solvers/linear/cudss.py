@@ -134,9 +134,21 @@ def _csr_pattern(cp, A):
 class CudssSolver:
     """Analysis once for one BSR matrix whose pattern does not change, then
     `factor(A)` for new values and `back_solve(b)` for each right-hand side
-    (FEBio: LinearSolver::Factor and BackSolve); `solve` is the two in one."""
+    (FEBio: LinearSolver::Factor and BackSolve); `solve` is the two in one.
 
-    def __init__(self, A):
+    With `columns` above zero the solver is set up for a matrix right-hand
+    side of that many columns, and `back_solve_many` does that many
+    substitutions in one call of cuDSS (fewer are padded with zero columns,
+    more go in several calls). nvmath-python 1.0.1 fixes the shape of the
+    right-hand side when a DirectSolver is made, so this is a solver of its
+    own beside the one Newton uses, with its own analysis and factors.
+
+    Args:
+        A: The BSR matrix whose pattern is analysed.
+        columns: Right-hand sides per call, or 0 for one vector.
+    """
+
+    def __init__(self, A, columns: int = 0):
         cp, csp, nsa = _modules()
         if not A.values.device.is_cuda:
             raise CudssUnavailable('the "cudss" linear solver runs on a CUDA device')
@@ -151,7 +163,10 @@ class CudssSolver:
             self.columns = cp.asarray(A.columns)[: self.nnz].copy()
             data = cp.asarray(A.values).reshape(-1)[self.gather]
             self.matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
-            self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
+            self.rhs_columns = int(columns)
+            # A matrix right-hand side is column-major, as cuDSS takes it.
+            shape = (3 * self.n, self.rhs_columns) if self.rhs_columns else 3 * self.n
+            self.rhs = cp.zeros(shape, dtype=cp.float64, order="F")
             options = nsa.DirectSolverOptions(
                 sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
                 blocking=True,
@@ -194,6 +209,9 @@ class CudssSolver:
     def back_solve(self, b: wp.array) -> wp.array:
         """x with A x = b for the A last factored."""
         cp = self.cp
+        if self.rhs_columns:
+            # A solver for a matrix right-hand side: the vector as one row.
+            return self.back_solve_many(b.reshape((1, self.n)))[0].contiguous()
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal):
             self.rhs[...] = cp.asarray(b).reshape(-1)
@@ -202,6 +220,33 @@ class CudssSolver:
                 raise CudssNumericalError("cuDSS returned a non-finite solution")
             out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
             cp.asarray(out).reshape(-1)[...] = x
+            cp.cuda.Stream.null.synchronize()
+        return out
+
+    def back_solve_many(self, B: wp.array) -> wp.array:
+        """X with A X = B for the A last factored; B and X of shape
+        (k, n) vec3d, one right-hand side per row. `columns` of them per
+        call of cuDSS, the last call padded with zero columns."""
+        cp = self.cp
+        k = B.shape[0]
+        if not self.rhs_columns:
+            out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
+            for j in range(k):
+                wp.copy(out[j], self.back_solve(B[j].contiguous()))
+            return out
+        wp.synchronize_device(self.device)
+        out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            rows_in = cp.asarray(B).reshape(k, 3 * self.n)
+            rows_out = cp.asarray(out).reshape(k, 3 * self.n)
+            for start in range(0, k, self.rhs_columns):
+                m = min(self.rhs_columns, k - start)
+                self.rhs[:, :m] = rows_in[start : start + m].T
+                self.rhs[:, m:] = 0.0
+                X = self.solver.solve()
+                if not bool(cp.isfinite(X).all()):
+                    raise CudssNumericalError("cuDSS returned a non-finite solution")
+                rows_out[start : start + m] = X[:, :m].T
             cp.cuda.Stream.null.synchronize()
         return out
 
@@ -220,10 +265,11 @@ class CudssSolver:
 _SOLVERS: dict = {}
 
 
-def solver_for(A) -> CudssSolver:
+def solver_for(A, columns: int = 0) -> CudssSolver:
     """The solver for the device and size of A, with an analysis of A's
-    pattern: the one at hand while the pattern stays, a new one otherwise."""
-    key = (A.values.device.alias, A.nrow)
+    pattern: the one at hand while the pattern stays, a new one otherwise.
+    One per number of right-hand side columns (0: a vector)."""
+    key = (A.values.device.alias, A.nrow, int(columns))
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
         if solver is not None:
@@ -231,7 +277,7 @@ def solver_for(A) -> CudssSolver:
             # Factors handed out from the old solver are no longer valid.
             solver.generation = -1
             solver.close()
-        solver = _SOLVERS[key] = CudssSolver(A)
+        solver = _SOLVERS[key] = CudssSolver(A, columns)
     return solver
 
 

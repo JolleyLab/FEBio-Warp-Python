@@ -2,7 +2,7 @@
 
 GPU-accelerated, differentiable finite element mechanics for cardiovascular simulation,
 written in Python on [Warp](https://github.com/NVIDIA/warp) and built in concert with the
-[FEBio](https://febio.org) team to support the [P3 CHD](https://mussallemchdalliance.org/news/the-mussallem-chd-alliance-introduces-p3-chd-a-new-precision-procedural-planning-collaborative-with-leading-academic-centers-in-chd/) project. The formulations follow FEBio, but deviate where it makes sense for warp. The architecture is designed
+[FEBio](https://febio.org) team to support the [P3 CHD](https://mussallemchdalliance.org/news/the-mussallem-chd-alliance-introduces-p3-chd-a-new-precision-procedural-planning-collaborative-with-leading-academic-centers-in-chd/) project. The formulations follow FEBio, and differ where another form suits a GPU and gradients better. The architecture is designed
 for the GPU and for differentiation, follows the development conventions of Warp, and is
 meant to work with [Newton](https://github.com/newton-physics/newton),
 [3D Slicer](https://www.slicer.org), [SlicerHeart](https://github.com/SlicerHeart/SlicerHeart) and
@@ -16,7 +16,8 @@ applications where speed and gradients matter.
 
 Early stage, nothing released. First implementations of the areas in the
 [table below](#design-and-status) are on `main`. They agree with FEBio on single elements, small
-meshes and problems of the FEBio test suite, on CPU and on a GPU. Interfaces will change.
+meshes and problems of the FEBio test suite, on CPU and on a GPU, and an open mitral valve model
+runs through closure. Interfaces will change.
 
 ## Try it
 
@@ -82,16 +83,8 @@ Green boxes work today, as first templates. Dashed boxes have no code yet; most 
 
 The table gives the same picture by area. "Works today" means code on `main`, tested on CPU and
 on a GPU, and compared with FEBio where a counterpart exists. It is a first implementation, not a
-settled design: the run path in particular is a template, and each design note ends with decision
-points that are still open.
-
-> **Open question for the FEBio and Warp teams: how should a new term enter the system?** Today each new
-> domain, load, interface or constraint is added by editing shared functions in `analysis/steps.py`, where
-> FEBio registers each class under its type string and creates it through a factory. Whether a registry of
-> that kind is the structure to choose here is [decision P1 of the work plan](docs/design/work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system).
-> Work continues the current way in the meantime.
->
-> Every open question and decision, with who is asked, is listed on one page that is kept current: [open questions and decisions](docs/design/open_questions.md). What runs here and is not in FEBio, and how each such addition is kept equivalent to FEBio, is in [ahead of FEBio](docs/design/beyond_febio.md).
+settled design. What is still open, and who is asked, is on one page:
+[open questions and decisions](docs/design/open_questions.md).
 
 | Area | Package | Works today | Still to do | Design notes and diagrams |
 |---|---|---|---|---|
@@ -99,18 +92,19 @@ points that are still open.
 | Materials | `materials/` | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO (unconstrained; the uncoupled form at the material level only, since a run of it needs the three-field solid), solid mixtures; spring and linear truss laws, and a one-term Ogden truss law for chordae (not in FEBio); effective-modulus nitinol ([Zelonis et al.](https://arxiv.org/abs/2507.06337), [Maheshwari et al.](https://doi.org/10.1016/j.jmbbm.2026.107642)). One Warp kernel per material tree, with gradients; `tangent_scale` of isotropic Lee-Sacks as an option for Newton's tangent | Redesign after review; superelastic nitinol; Ogden; per-element material axes | [Materials](docs/design/materials.md) ([diagram](docs/design/materials.md#at-a-glance), [decisions](docs/design/materials.md#decision-points)) |
 | Contact | `contact/` | FEBio's `contact potential`, on its own and in a run: pair search on the device, force, tangent, gradients. FEBio's form and a smooth form. Smooth contact measures for objectives. Count of intersecting facet pairs. FEBio's `sliding-elastic` with tension against a fixed rigid target (shape enforcement). FEBio's `sticky` in its penalty form, with `snap_tol` and release by `max_traction`, with its primary on a deformable body or on a rigid body the input moves (a clip arm on a leaflet) | Element-pair `w_tol`; step cut on a facet crossing; gradients in the radii and the exponent of the potential (`kc` has one); sticky contact in augmented Lagrangian form, and its gradients (not planned); tied contact; sliding contact with friction; a contact potential against a moving rigid body compared with FEBio; activation by step for `sliding-elastic` (a `contact potential` of a step is built) | [Contact](docs/design/contact.md) ([diagram](docs/design/contact.md#at-a-glance), [decisions](docs/design/contact.md#decision-points)), [contact in a run](docs/design/contact_in_run.md) ([diagram](docs/design/contact_in_run.md#2-where-contact-sits-in-one-iteration)), [shape enforcement](docs/design/shape_enforcement.md) ([diagram](docs/design/shape_enforcement.md#2-from-the-input-to-terms)) |
 | Elements | `elements/` | hex8 and tet4 solids; quad4 shell; two-node trusses (regular, tension-only and smooth tension-only); springs. Consistent mass for hex8, quad4 shell and truss | tet4 mass; rigid bodies with unknowns; three-field solid, penta6, tri3 shell; beams | [Trusses and springs](docs/design/trusses_and_springs.md) ([diagram](docs/design/trusses_and_springs.md#2-from-the-input-to-a-term)), [elements](docs/design/elements.md) ([diagram](docs/design/elements.md#3-selection)) |
-| Unknowns and assembly | `discretization/`, `assembly/` | Unknowns by (node, variable); full assembly of residual and tangent into a block sparse matrix with a fixed pattern | How a new term enters the system ([open question P1](docs/design/work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system)); timing on a GPU at application size | [Run path](docs/design/run_path.md) ([diagram](docs/design/run_path.md#2-the-path), [decisions](docs/design/run_path.md#12-decision-points)), [assembly](docs/design/assembly.md) |
+| Unknowns and assembly | `discretization/`, `assembly/` | Unknowns by (node, variable); full assembly of residual and tangent into a block sparse matrix with a fixed pattern | How a new term enters the system ([open question](docs/design/open_questions.md#4-decisions-for-reviewers)); timing on a GPU at application size | [Run path](docs/design/run_path.md) ([diagram](docs/design/run_path.md#2-the-path), [decisions](docs/design/run_path.md#12-decision-points)), [assembly](docs/design/assembly.md) |
 | Loads and constraints | `loads/`, `constraints/` | Follower pressure; nodal loads; mass damping; a constant body force (`const`, `body force`); load curves on mass damping `C` and on contact `kc`; FEBio's four extend modes of a load curve; body loads on an element set, applied as FEBio applies them; fixed and prescribed displacements, also one value per node from a map; the `slide-line` constraint; a rigid body that is fixed or moved by the input (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`, a revolute joint with a prescribed rotation), as geometry | A body force that varies in space; rigid bodies that respond to load, their loads and other connectors; normal-displacement and multipoint constraints | [Dynamics](docs/design/dynamics.md), [constraints](docs/design/constraints.md) ([diagram](docs/design/constraints.md#2-how-a-constrained-component-is-handled)) |
 | Solvers | `solvers/` | Full Newton with FEBio's line search, and FEBio's quasi-Newton strategies (BFGS, Broyden) with `tangent_scale` as an option; CG, BiCGSTAB and GMRES on the device; sparse LU on the host; optional cuDSS on the device, also with a pattern that only grows and factors reused across solves | Preconditioning for shells; transpose solve from cuDSS factors | [Run path](docs/design/run_path.md) ([one Newton iteration](docs/design/run_path.md#3-one-newton-iteration)), [linear solve](docs/design/linear_solve.md) ([diagram](docs/design/linear_solve.md#2-choosing-a-method)) |
 | Analysis | `analysis/` | Static and implicit dynamic steps (alpha_f = 1) with FEBio's automatic time stepper. Several steps in sequence, as FEBio runs them: each with its own `Control`, and with the conditions, loads and interfaces declared in it acting while it runs. `inspect` reports which records act in which step | alpha_f below 1; a static step after a dynamic one; rigid and initial conditions by step | [Run path](docs/design/run_path.md), [dynamics](docs/design/dynamics.md) ([one dynamic step](docs/design/dynamics.md#2-one-dynamic-step)), [several steps](docs/design/steps.md) ([diagram](docs/design/steps.md#2-a-run-over-steps), [decisions](docs/design/steps.md#7-decision-points)) |
-| Sensitivity | `sensitivity/` | Adjoint gradients through one equilibrium solve and through the steps of a dynamic run, also with self-contact and across the boundary between analysis steps | Material history; the radii and the exponent of the contact potential; the mass; transpose solve on cuDSS factors | [Sensitivity](docs/design/sensitivity.md) ([diagram](docs/design/sensitivity.md#2-forward-run-and-reverse-sweep)) |
+| Sensitivity | `sensitivity/` | Adjoint gradients through one equilibrium solve and through the steps of a dynamic run, also with self-contact and across the boundary between analysis steps; forward sensitivities of every displacement to chosen parameter directions, with the right-hand sides of all directions solved together | Material history; the radii and the exponent of the contact potential; the mass; transpose solve on cuDSS factors | [Sensitivity](docs/design/sensitivity.md) ([diagram](docs/design/sensitivity.md#2-forward-run-and-reverse-sweep)) |
 | Verification | `tests/`, `references/` | FEBio references for material points, single elements, small meshes and small problems; FEBio test suite problems; closure of an open mitral valve model. Quick and full test tiers, CPU and GPU | Field comparison against a pinned FEBio build; the remaining application inputs | [Verification](docs/design/verification.md) ([diagram](docs/design/verification.md#at-a-glance), [decisions](docs/design/verification.md#decision-points)) |
 
 Where to read more:
 
 - [Design overview](docs/design/overview.md): how the pieces fit ([the whole path](docs/design/overview.md#1-the-whole-path), [one run](docs/design/overview.md#3-one-run)), and where the design follows FEBio and where it differs. Start here.
+- [Open questions and decisions](docs/design/open_questions.md): what is open and who is asked (the FEBio, cuDSS and nvmath-python, and Warp teams), kept current with the code.
+- [Ahead of FEBio](docs/design/beyond_febio.md): what runs here and is not in FEBio, and how each addition is kept equivalent to FEBio.
 - [Remaining areas](docs/design/remaining_areas.md) ([diagram](docs/design/remaining_areas.md#2-the-path)): for each area, what is built and what still stands between the code and the applications, in order, with the open decisions listed by who is best placed to make them.
-- [Work plan](docs/design/work_plan.md): the work packages, their state, and what can start now.
 - [All design notes](docs/design/README.md), each with a flow diagram and its decision points.
 
 Testing uses the [FEBio test suite](https://github.com/febiosoftware/TestSuite) first, then the

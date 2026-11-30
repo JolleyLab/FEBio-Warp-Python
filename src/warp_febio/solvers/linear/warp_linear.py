@@ -123,6 +123,36 @@ class Factors:
     def _back_solve(self, b: wp.array) -> wp.array:
         raise NotImplementedError
 
+    def back_solve_many(self, B: wp.array) -> wp.array:
+        """X with A X = B for several right-hand sides at once.
+
+        B and X are two-dimensional vec3d arrays on the device of A, one
+        right-hand side per row: shape (k, n_entries). A direct method does
+        the k substitutions in one call where its library takes a matrix
+        right-hand side (SciPy's SuperLU on the host; cuDSS when the factors
+        were made with `factor(..., columns=...)`); the other methods solve
+        the rows one after the other, which gives the same answer.
+
+        FEBio counterpart: none in LinearSolver, whose BackSolve takes one
+        vector; Pardiso itself takes several (its `nrhs`).
+        """
+        if B.ndim != 2:
+            raise ValueError("back_solve_many takes a two-dimensional array, one right-hand side per row")
+        t = time.perf_counter()
+        X = self._back_solve_many(B)
+        if B.device.is_cuda:
+            wp.synchronize_device(B.device)
+        STATS["back_solves"] += B.shape[0]
+        STATS["seconds_back_solve"] += time.perf_counter() - t
+        return X
+
+    def _back_solve_many(self, B: wp.array) -> wp.array:
+        # Row by row: what a method without a matrix right-hand side does.
+        X = wp.empty(B.shape, dtype=wp.vec3d, device=B.device)
+        for j in range(B.shape[0]):
+            wp.copy(X[j], self._back_solve(B[j].contiguous()))
+        return X
+
 
 class _HostFactors(Factors):
     """The sparse LU on the host (SciPy), or without SciPy the dense matrix
@@ -149,6 +179,21 @@ class _HostFactors(Factors):
             except np.linalg.LinAlgError as err:
                 raise SolveError(f"the dense direct solve failed: {err}") from err
         return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
+
+    def _back_solve_many(self, B):
+        # SuperLU and LAPACK take a matrix right-hand side, one column each.
+        k = B.shape[0]
+        rhs = B.numpy().reshape(k, -1).T
+        if self.lu is not None:
+            X = self.lu.solve(np.asfortranarray(rhs))
+            if not np.isfinite(X).all():
+                raise SolveError("the sparse direct solve returned a non-finite solution")
+        else:
+            try:
+                X = np.linalg.solve(self.dense, rhs)
+            except np.linalg.LinAlgError as err:
+                raise SolveError(f"the dense direct solve failed: {err}") from err
+        return wp.array(np.ascontiguousarray(X.T).reshape(k, -1, 3), dtype=wp.vec3d, device=B.device)
 
 
 class _KrylovFactors(Factors):
@@ -193,8 +238,20 @@ class _CudssFactors(Factors):
         except self.errors as err:
             raise SolveError(str(err)) from err
 
+    def _back_solve_many(self, B):
+        if not hasattr(self.solver, "back_solve_many"):
+            return super()._back_solve_many(B)  # the padded solvers: row by row
+        if self.solver.generation != self.generation:
+            raise RuntimeError(
+                "these cuDSS factors have been replaced by a later factorization on the same device and size of system"
+            )
+        try:
+            return self.solver.back_solve_many(B)
+        except self.errors as err:
+            raise SolveError(str(err)) from err
 
-def factor(A, method: str = "direct", tol: float = 1e-13) -> Factors:
+
+def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> Factors:
     """Factor A once, for `back_solve` on what is returned.
 
     FEBio counterpart: LinearSolver::Factor. The methods are those of
@@ -203,6 +260,14 @@ def factor(A, method: str = "direct", tol: float = 1e-13) -> Factors:
     (cudss_reuse.py; the reuse of older factors by a Krylov solve belongs to
     `solve` and has no part here, where the caller decides when to factor).
     An iterative method keeps the matrix and solves in `back_solve`.
+
+    columns: how many right-hand sides `back_solve_many` will be given at a
+    time, or 0 for factors that are used one right-hand side at a time. Only
+    "cudss" reads it: a cuDSS solver is set up for one shape of right-hand
+    side (by our reading of nvmath-python 1.0.1, whose `reset_operands`
+    refuses another shape), so factors for a matrix right-hand side are
+    those of a solver of their own, with its own analysis. The other
+    methods take any number of rows whatever was said here.
 
     Raises SolveError if the factorization fails numerically (a singular
     matrix), so that the time stepper can cut the step.
@@ -217,7 +282,7 @@ def factor(A, method: str = "direct", tol: float = 1e-13) -> Factors:
     elif method == "cudss":
         from . import cudss
 
-        factors = _CudssFactors(cudss.solver_for(A), A)
+        factors = _CudssFactors(cudss.solver_for(A, columns), A)
     elif method in ("cudss-padded", "cudss-reuse"):
         from . import cudss_reuse
 

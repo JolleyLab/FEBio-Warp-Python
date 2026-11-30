@@ -1,6 +1,10 @@
 # Sensitivity over steps
 
-First template for discussion, November 28, 2026 (v0.3). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+
+**What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G4.
+
+**What changed from v0.3.** A forward (tangent) sweep is built beside the reverse one: the derivative of every displacement with respect to a set of parameter directions, with the right-hand sides of all directions solved together (`sensitivity/forward.py`). It is section 11, with its equations, what was measured and its decision points F1 to F7. Terms may now state which entries a parameter acts on (`Term.parameter_entries`), which lets directions share residual evaluations. Nothing in the other sections changed but the pointers to it.
 
 **What changed from v0.2.** That version was design only. The reverse sweep over the steps of a dynamic run is now built as a first template (`sensitivity/over_steps.py`) and checked against central differences, also through the closure of the open mitral input. What was built and measured is in section 5 under "The reverse sweep, as built". The design of the other sections is as it was. Also built since v0.2, and recorded where they belong: gradients of chord tension and of the chord force on a node set ([trusses_and_springs.md](trusses_and_springs.md)); contact in the adjoint with the smooth contact tier, and smooth measures of contact for objectives ([contact_in_run.md](contact_in_run.md), pieces 6 and 7).
 
@@ -16,6 +20,7 @@ First template for discussion, November 28, 2026 (v0.3). Nothing here is settled
 - **The transpose solve is likely the main added cost of a gradient.** With an iterative solver it is a second Krylov solve. With a direct solver that can solve with the transpose from existing factors, as cuDSS is documented to, it would be two substitutions where Newton's tangent is the exact one ([linear_solve.md](linear_solve.md), section 4 and decision L5).
 - **Every term must be able to give its exact tangent.** Section 4 lists the known places where FEBio's Newton tangent is not the derivative of the residual: three when this was written, six now.
 - **Memory is modest for the first targets** if only converged States are stored.
+- **For many outputs and few parameters there is a forward sweep** (section 11): one factorization per state and one substitution per parameter direction, all directions in one call of the solver. It gives the Jacobian of the displacements, which a Gauss-Newton or Levenberg-Marquardt fit needs and one adjoint does not give.
 
 ## 2. Forward run and reverse sweep
 
@@ -82,6 +87,7 @@ Point 4 of the run path note asks Steve and Jeff whether there are others. The t
 | Gradients of the contact potential with pairs frozen | Tested | Contact draft |
 | Gradients of material stress with respect to parameters | Tested | Materials draft |
 | A gradient through the steps of a dynamic run, also with contact | Built and checked; below | `sensitivity/over_steps.py` |
+| Forward sensitivities: every displacement with respect to a set of parameter directions, static and through dynamic steps | Built and checked against the adjoint and against differences of runs; section 11 | `sensitivity/forward.py` |
 | A gradient through material history | Not explored | |
 
 ### The reverse sweep, as built
@@ -176,3 +182,185 @@ Listed to show which parameters must be device arrays. Built since: chord rest l
 ## 10. Depends on
 
 State apart from the model, and one implementation of each term for forward and reverse (run path, sections 4 and 7).
+
+## 11. Forward sensitivities
+
+Built November 30, 2026, as a first template: `sensitivity/forward.py`, tests in `tests/test_forward_sensitivity.py`, an example in `examples/chordae/chord_parameter_jacobian.py`.
+
+**Why.** The adjoint gives the derivative of one scalar output with respect to every parameter. Some questions run the other way: the sensitivity of many outputs (every node position of a surface, thousands) to a modest number of parameters (the rest lengths or areas of the chords of a valve, tens to hundreds). That matrix is the Jacobian of a Gauss-Newton or Levenberg-Marquardt fit of a shape, and its singular values say which combinations of the parameters the outputs determine. FEBio's optimization module is Levenberg-Marquardt with a Jacobian from finite differences of whole runs, by our reading of `FEBioOpt`. One adjoint per output row would cost thousands of sweeps. In the forward direction the cost follows the number of parameters, and the right-hand sides of all of them share one factorization.
+
+### Equations
+
+At a converged static state, R(u, p) = 0 with K = -dR/du the exact tangent. For a parameter direction dp:
+
+    K du = dR/dp dp
+
+One column per direction, all with the same K. Constrained components carry no sensitivity: their rows of K are identity and the right-hand side is masked, as in the adjoint.
+
+Through a dynamic run, step n solves R_n(u_n; s_{n-1}, p) = 0, where s = (u, v, a) and v_n, a_n follow from u_n and s_{n-1} by FEBio's update (`FESolidSolver2::UpdateKinematics`; `analysis/dynamics.py`, `_kinematics`):
+
+    a_n = (u_n - u_{n-1}) / (beta dt^2) - v_{n-1} / (beta dt) + (1 - 1/(2 beta)) a_{n-1}
+    v_n = v_{n-1} + ((1 - gamma) a_{n-1} + gamma a_n) dt
+
+The residual reads them through the inertial and damping forces, R_n = (terms at u_n) - M (alpha_m a_n + (1 - alpha_m) a_{n-1}) - C M v_n. The update is linear and these forces are linear in v and a, so the linearization of the step is
+
+    K_n du_n = dR_n/dp dp - M dam0 - C M dv0
+    (dv_n, da_n) = the update applied to (du_n, du_{n-1}, dv_{n-1}, da_{n-1})
+
+where dv0 and dam0 are what the update gives from ds_{n-1} with du_n = 0, and K_n is the exact tangent of the step, with alpha_m M / (beta dt^2) and C gamma M / (beta dt) in it. dR_n/dp includes the inertial and damping forces where the mass or C follow the direction (the area of a truss; the C of a mass damping load). The sweep carries (du, dv, da) from the first state to the last. It is the same linearization the reverse sweep of section 5 carries backward: there one transposed solve per state and output, here one solve per state with a right-hand side per direction.
+
+At the ends: a run from rest starts with du = dv = 0; where a load acts at time zero, FEBio's initial accelerations M a_0 = F(0, p) give M da_0 = d(F - M a_0)/dp dp, one solve with the mass matrix. A state of a static step reads nothing of the state before it, so it is the static equation alone; a dynamic step after a static one starts with dv = da = 0 and du passed on (`enter_step`).
+
+### What is held fixed
+
+What the reverse sweep holds (decision S3): the step sizes, whatever chose them; the contact pairs of each converged state; the side of a corner each element is on; the path of the line search and of a quasi-Newton strategy, which leave no trace in a converged state. The sensitivity is that of the steps actually taken.
+
+### Which parameters
+
+Every array of `System.parameters()`, as for the adjoint (decision S4): material parameters, pressure, `kc`, truss area, modulus, rest length and anchor position, spring parameters, the scale of a nodal load, the vector of a body force, the `C` of a mass damping load. A direction is a dict from the names of those arrays to arrays of their shape; `unit_directions` makes one per scalar. Not parameters, as for the adjoint: prescribed values, a density, node coordinates of solids and shells.
+
+### As built
+
+| Function | What it returns |
+| --- | --- |
+| `parameter_sensitivity(system, state, directions, linear_solver)` | du/dp dp at a converged static state, (directions, entries, 3). The counterpart of `parameter_gradient` |
+| `run_sensitivity(system, states, directions, linear_solver, at=(-1,))` | The same through a run with a dynamic step, at the states named. The counterpart of `run_gradient` |
+| `displacement_jacobian(system, states, directions, entries, at=-1)` | The Jacobian of the displacements of chosen entries at one state, (3 x entries, directions); static or dynamic |
+| `output_jacobian(system, states, directions, output, at=-1)` | The Jacobian of any outputs of one state, (outputs, directions): `output` is a callable of a State that returns an array (chord tensions, a contact measure). The output is differenced along the direction and its forward column together, df = df/du du + df/dp dp, so an output that reads the parameters directly has its direct part in the result. Two evaluations of the output per direction; nothing is solved again |
+| `unit_directions(system, parameters, entries)` | One direction per scalar of the arrays named, with labels |
+
+The right-hand sides go to the linear solver together: `Factors.back_solve_many` ([linear_solve.md](linear_solve.md), "Several right-hand sides in one call"). The host sparse LU takes them as one matrix; cuDSS takes `batch` columns per call (256 at most by default), through a solver set up for a matrix right-hand side; the Krylov solvers take them one after the other.
+
+### Directions that share an evaluation
+
+The residual differences are the part of the cost that grows with the number of directions. Two parameters that act on no entry in common can be moved in one evaluation: the difference at the entries of each is its own column, as in the coloring of a sparse Jacobian (Curtis, Powell and Reid, 1974). For that the sweep has to know which entries a parameter acts on, and only the term can say. `Term.parameter_entries(key)` is that statement, optional: for an array with one row per element, the entries whose residual changes with each row, through this term or any other that reads the array. A truss states its two ends for its area, rest length and anchor positions (its force, its mass and a body force on it all act there); a spring domain states the two ends for the rest lengths of each discrete set. Material arrays shared by a part state nothing and are differenced one direction at a time, as before.
+
+With `share=True`, the default, directions over one such array are put into groups by a greedy pass, a direction joining the first group in which nothing reaches its entries. Entries whose components are all constrained in the analysis step do not count, since their rows are masked: chords that meet at a fixed papillary tip can share, chords that meet at a free junction cannot. A direction that reaches no free entry has a zero column and is not evaluated. The columns are those of one direction at a time, to round-off.
+
+
+Two references, both of this code, since FEBio has no sensitivities of a solution.
+
+- **The adjoint, contracted both ways.** For a random weight w on every displacement component, w . (du/dp dp_j) from the forward columns against the gradient of J = w . u from `parameter_gradient` or `run_gradient`. The two share the exact tangent and nothing else.
+- **Central differences of whole runs** at two steps, extrapolated to step zero (Richardson), which share nothing with either.
+- **For `output_jacobian`**: the axial forces of the trusses of `ch_truss_rest_length`, static and through dynamic steps, against `chord_tension_gradient` (the adjoint with the direct part added) for random weights on the trusses, held at 1e-6 of the largest gradient entry of each array.
+
+Measured on CPU with the default difference of the residual (central, relative step 1e-5), inputs converged to `dtol` 1e-11; "against the adjoint" is the largest difference over the scalars of a parameter array, relative to the largest gradient entry of that array:
+
+| Case | Directions | Against the adjoint |
+| --- | --- | --- |
+| `ch_truss_rest_length`, static: modulus, areas, rest lengths, anchor positions, nodal loads | 29 | 3e-10 |
+| `hex8_pressure`, static: material, follower pressure | all | below 1e-6 (the test's bound) |
+| `sh_lee_sacks_pressure`, 6 dynamic steps: material, pressure, mass damping `C` | 6 | 9e-10 |
+| `bk_mass_damping`, 5 dynamic steps from initial accelerations | 4 | 3e-10 |
+| `sh_self_contact_fold`, 30 dynamic steps, smooth contact tier; contact starts on the way | 5 | 1.2e-7 |
+| `vl_fold_truss_chords`, dynamic closure with truss chords, smooth contact and smooth tension-only trusses | 35 of 73 | 1.4e-7 (an anchor position); 3e-9 or better for the others |
+
+The tests hold these at 1e-6, and the differences of runs at 1e-5 of the largest entry of a column. With the tangent Newton uses in place of the exact one (FEBio's symmetrized pressure stiffness) the columns are off by more than a percent, which a test asserts; with the inertial term left out of the sweep four dynamic tests fail (tried once, by hand).
+
+### Cost against the reverse sweep
+
+Per state of the run, with T_f a factorization (with the analysis where the pattern changed), T_s(k) a substitution with k right-hand sides, T_tape one reverse pass of the residual and T_R one evaluation of the residual, or of the part of it a direction acts on:
+
+| | Linear algebra | Residual work | Gives |
+| --- | --- | --- | --- |
+| Reverse sweep, one output | T_f + T_s(1), with the transposed matrix | T_tape | One row of the Jacobian: one output, all parameters |
+| Forward sweep, k directions | T_f + T_s(k) | 2 k T_R | k columns of the Jacobian: all displacements, k directions |
+
+So for a Jacobian of m outputs by k parameters the reverse way costs m sweeps and the forward way one sweep whose cost grows with k through T_s(k) and 2 k T_R. The forward way is the cheaper one when k is well below m; for one scalar objective (m = 1) the reverse sweep is, and it stays the way to get a gradient. T_s(k) grows far slower than k (0.9 ms for one right-hand side and 10.6 ms for 144 on a matrix of 30,000 unknowns, [linear_solve.md](linear_solve.md)), so past a few directions the residual work decides, which is what decision F1 and `local` are about.
+
+**Measured** on November 30, 2026, on one Quadro RTX 8000 that another job was also using, with the `cudss` solve (nvmath-python 1.0.1, cuDSS 0.8.0.10): the closure of the open mitral input of section 5 (FEBio model repository, project 134: 7,200 quad4 shells, 100 chord springs, self-contact with the smooth tier; 44,646 unknowns, 245 dynamic steps, converged as the input asks). The directions are the rest lengths of the 100 chords, one each; the outputs are all 44,646 displacement components at the end of the run. Each number is one run, not a mean. `examples/valve/closure_jacobian.py` repeats the measurement.
+
+| Measured | Seconds | Of which |
+| --- | --- | --- |
+| The forward run | 72 | |
+| One reverse sweep: one output, all 161 parameters | 29.3 (twice) | 148 analyses of the pattern, 14 s |
+| Forward sweep, 1 direction (`local=True`) | 27.9 | Analysis and factorization 24.2 s, substitutions 0.5 s, columns 0.6 s |
+| Forward sweep, 16 directions (`local=True`) | 32.1 | Analysis and factorization 25.1 s, substitutions 1.1 s, columns 2.5 s |
+| Forward sweep, 100 directions (`local=True`) | 48.0 and 48.4 | Analysis and factorization 23.7 s, substitutions 3.6 s, columns 13.1 s |
+| Forward sweep, 16 directions, the whole residual differenced | 38.5 | Columns 10.3 s |
+
+Readings.
+
+- **A forward sweep costs a fixed 28 s and about 0.2 s per direction** on this model: 0.13 s per direction in the residual differences of the 245 states and 0.04 s in substitutions. The fixed part is that of a reverse sweep: the tangent of each state, the analysis where the contact pattern changed and the factorization.
+- **Against one reverse sweep** (29.3 s): the forward sweep costs the same for a handful of directions (about 8) and more beyond, 1.6 times as much for 100. For one scalar output the reverse sweep stays the cheaper one, and its cost does not grow with the number of parameters.
+- **Against k reverse sweeps, or a Jacobian by rows.** The 44,646 by 100 Jacobian took 48 s. By rows it would take one reverse sweep per output component, 44,646 of them; even a hundred chosen outputs would take 100 sweeps, about 49 minutes. By finite differences of runs, as FEBio's optimization does by our reading, it would take 100 more closures at 72 s, two hours. With m outputs and k directions the forward sweep is the cheaper one here when 28 + 0.2 k is below 29 m: from the second output on for any k below about 150, and from the third for any k below about 300.
+- **The whole residual costs four times the chord term alone** per direction (0.64 s against 0.16 s), which is why `local` exists (decision F2). These figures are for one direction at a time; see "With shared evaluations" below.
+- **The two sweeps agree.** For a random weight on every displacement component, the forward columns of the 100 rest lengths against the gradient of the reverse sweep: within 5e-12 of the largest gradient entry. (The chord law of this input is linear in the rest length on each side of its corner, so the difference of the residual is exact to round-off here.)
+- **Singular values of that Jacobian**, without scaling of the columns: the largest 61, then 10.2, 9.7, 7.8, 6.9; 34 of the 100 above a hundredth of the largest, 94 above 1e-8 of it, and six at round-off. Which chords the six belong to was not examined (chords that are slack at every state would give zero columns). No clinical conclusion is drawn from one model.
+
+**With shared evaluations** (built after the table above; same day, same GPU, which was busier: the closure took 114 s against 72 s, so these seconds compare with each other and not with the table). The 100 chord rest lengths fall into two groups, so the residual work no longer grows with their number:
+
+| Measured | Seconds | Residual differences |
+| --- | --- | --- |
+| One reverse sweep | 47.0 | |
+| Forward sweep, 1 direction | 44.6 | 2.0 s in 490 evaluations of the chord term |
+| Forward sweep, 16 directions | 47.6 | 1.6 s in 980 |
+| Forward sweep, 100 directions | 55.9 | 1.8 s in 980; one direction at a time took 49,000 evaluations and 13.1 s in the table above |
+
+The forward sweep for 100 directions is then 1.19 times one reverse sweep in the same session (1.64 times before), and what still grows with the number of directions is the substitutions (5.8 s for 100) and the copies of the columns. The columns agree with the reverse sweep to 6e-12 and the singular values are those above. The whole-residual figure and the crossover of the readings above were not measured again; with shared evaluations the crossover moves in favor of the forward sweep.
+
+Not measured: a model with truss chords at this size (the public valve inputs with trusses are not read yet); the host sparse LU at this size; more than 100 directions; a GPU with nothing else on it; the memory in use. On the small cases of the tests the sweep was not timed.
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| F1 | How the columns dR/dp dp are formed | (a) Forward-mode differentiation of the kernels. (b) The tape, one reverse pass per row of the residual. (c) A central difference of the residual in the direction, at the converged state | (c), as built. Warp 1.19 differentiates kernels in reverse mode only, by our reading, so (a) is not there to use; one reverse pass gives lambda . dR/dp for one lambda, so (b) costs a pass per residual component. (c) is a difference of one residual evaluation with nothing solved again: exact to round-off where the residual is linear in the parameter (pressure, modulus, area, `kc`), second order in the step otherwise (measured: 1e-9 of the adjoint or better with a relative step of 1e-5), fourth order with `stencil=4` (1e-11 on the same cases). Its cost is two residual evaluations per direction and state, or per group of directions where they share (F7). If Warp gains a forward mode, (a) replaces it without a change of interface. A question for the Warp team | Warp team |
+| F2 | Which terms are differenced | (a) The whole residual. (b) Only the term that holds the arrays of the direction, with the mass where it follows them (`local=True`) | (a) is the default because it assumes nothing; (b) is what makes a parameter of a small part cheap (the chords of a valve) and is right when no other term reads the array. One case is known where it is not: the area of a truss under a body force, which reads it. Open: whether terms should declare which arrays of other terms they read, so that (b) can be the default | MJ, Warp team |
+| F3 | The step of the difference | Relative to the values the direction moves (`rel_step`, 1e-5), or given by the caller (`steps`) | Relative, with the largest value of the array standing in for a value that is zero or below 1e-9 of it (a coordinate at the origin). A step that carries a parameter across a corner of a law within h differences across it: the smooth laws are the answer, as for the differences of section 5. Found while building: a floor of a thousandth of the array's largest value gave a wrong column for a smoothing strain of 0.02 beside a modulus of 1.5e5 in one array, so the floor is far lower | MJ |
+| F4 | Columns per call of the solver, and memory | All directions at once; or in batches | Batches of at most 256 columns for the direct solve (`batch`). The sweep holds seven arrays of directions x entries x 3 doubles on the device: 0.25 GB for 100 directions at 44,646 unknowns. Past that, run the directions in groups: the sweeps are independent | Warp team |
+| F5 | Where the solve with several right-hand sides lives | (a) `back_solve_many` on the factors `factor` returns, beside `back_solve`. (b) `solve` and `back_solve` accepting a matrix | (a), as built: one new method and one new argument (`columns`, read by cuDSS only), with every existing call unchanged. The names are for MJ to settle | MJ |
+| F7 | Whether terms state which entries a parameter acts on | (a) No statement: one direction per evaluation. (b) An optional `Term.parameter_entries(key)`, which trusses and springs implement, and directions that reach no free entry in common share an evaluation (`share`) | (b), built on MJ's word of November 30 ("Yes, build it"), with sharing on by default: the columns are the same and the residual work for per-element parameters stops growing with their number. The statement must be complete, including what other terms do with the array; a test shows that an incomplete one gives wrong columns. Open: the name; whether shells and solids should state it for per-element parameters when they have some; whether the same statement should drive `local` (F2) | MJ, Warp team |
+| F6 | Names and shape of the interface | `parameter_sensitivity`, `run_sensitivity`, `displacement_jacobian`, `output_jacobian`, `unit_directions`; directions as a list of dicts keyed like `System.parameters()`; results as host arrays, as `run_gradient` returns | As built, parallel to `parameter_gradient` and `run_gradient`. Outputs other than displacements go through `output_jacobian`, by a difference of the output (the choice of F1, for the same reason). Open: the name; and whether an output should be able to read the velocity and acceleration of the state, whose columns the sweep has and does not hand out | MJ |
+
+### Not built
+
+- **The factors of the Newton solve are not reused.** The sweep runs after the run, on the stored states, and factors the exact tangent of each once more, as the reverse sweep does. A sweep carried along with the run would save that factorization where Newton's tangent is the exact one; with cuDSS it would also need factors that serve a vector and a matrix right-hand side ([linear_solve.md](linear_solve.md); request 7 of [cudss_needs.md](cudss_needs.md)).
+- **The transposed solve of cuDSS 1.0** would help the reverse sweep, not this one, and is not built on: nvmath-python 1.0.1 does not load cuDSS 1.0.
+- **Sharing for directions over several arrays, or over arrays that are not per element.** A direction that moves two arrays is differenced on its own, as is a material parameter of a part.
+- **Outputs that read the velocity or the acceleration**, and second derivatives.
+- **Material history, a density as a parameter, sticky contact**: as for the reverse sweep.
+
+## 12. Reach and coloring, as a shared tool
+
+Built December 2026 as a first template: `assembly/coloring.py`, tests in `tests/test_tangent_coloring.py`, a tool in `tools/check_tangent.py`. MJ asked on November 30 whether the sharing of section 11 generalizes; this is the general form and its first other use.
+
+**The idea.** A residual is a sum of local pieces: perturbing one unknown, or one parameter of one element, changes it at a few entries only. Two perturbations that change no entry in common can be made in one evaluation, and the change at the entries of each is its own column. This is the coloring of a sparse Jacobian (Curtis, Powell and Reid, 1974). All it needs is the reach of each perturbation, the entries it can change, and `disjoint_groups(reaches, n)` does the grouping, by a greedy pass.
+
+| Perturbation | Where its reach comes from | Used by |
+| --- | --- | --- |
+| A parameter of one element | The term states it: `Term.parameter_entries` (trusses, springs) | `share` of the forward sensitivities (section 11) |
+| An unknown (the displacement of an entry) | Nothing to state: the column of the pattern of the assembled tangent | `tangent_by_differences`, `check_tangent` |
+
+### The tangent against the derivative of the residual
+
+Decision S2 asks every term for a tangent that is the derivative of its residual, "with a finite-difference test per term". Those tests exist per term on dense matrices of a few elements, with two evaluations per unknown. `check_tangent(system, state, before)` does it for a whole model at any state: the entries are grouped so that no two of a group share a row of the tangent's pattern, each group is moved one component at a time, and -dR/du is read off block by block and compared with the tangent the terms assemble. Six evaluations per group, whatever the size. For a state of a dynamic step the velocity and acceleration follow the displacement by FEBio's update, so the mass and damping parts of the tangent are checked with the rest. FEBio's counterpart, by our reading, is the tangent diagnostic of `FEBioTest`, which works element by element.
+
+Measured on CPU with a step of 1e-6, the largest difference relative to the largest entry of the tangent:
+
+| Case, at the last state of its run | Entries | Groups | Evaluations, grouped and one unknown at a time | Exact tangent | The tangent Newton uses |
+| --- | --- | --- | --- | --- | --- |
+| `ch_truss_rest_length` | 4 | 1 | 6 and 6 | 4e-10 | the same tangent |
+| `hex8_pressure` | 8 | 7 | 42 and 24 | 1e-10 | 12 percent (the symmetrized pressure stiffness, section 4) |
+| `sh_lee_sacks_pressure`, dynamic | 98 | 18 | 108 and 444 | 3e-10 | the same tangent |
+| `bk_mass_damping`, dynamic | 8 | 7 | 42 and 24 | 2e-12 | 5e-4 (FEBio's damping stiffness, section 4) |
+| `sh_self_contact_fold`, dynamic, smooth contact | 152 | 22 | 132 and 864 | 3e-10 | the same tangent |
+| The same with FEBio's form of the contact potential | 152 | 22 | 132 and 864 | 5e-4: not a derivative (section 4; decision K7) | the same |
+| `vl_fold_truss_chords`, dynamic, smooth contact and trusses | 155 | 24 | 144 and 870 | 2e-10 | 4e-5 (damping) |
+
+At size, on the closure of the open mitral input (44,646 unknowns, smooth contact tier, at the last of its 245 states; one Quadro RTX 8000 that other jobs were using, one run, `tools/check_tangent.py` with the `cudss` solve for the run): 84 groups, so 504 evaluations of the residual where one unknown at a time would take 86,400; 3.4 s; the exact tangent is the derivative to 2.8e-9 of its largest entry. Not measured: the tangent Newton uses on this input, other states of the run, CPU at this size.
+
+So the check finds each of the known tangents that are not derivatives (section 4), from the outside and without a line per term. On a model of one element it costs more than one unknown at a time (every node couples to every other); the gain starts at a few dozen entries.
+
+**What it does not show.** A coupling that the terms left out of the pattern is not attributed correctly; its part of the difference lands in another block of the same group and shows as a difference there, so the check fails, though the block it names is then not the cause. The residual is evaluated as `update` gives it at each perturbed state, so a term that makes choices there (contact pairs) is differenced at fixed choices only as far as a step of 1e-6 does not change them.
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| G1 | Where the grouping lives | (a) In `sensitivity/forward.py`, where it was first written. (b) A module of its own that both uses share | (b), as built: `assembly/coloring.py`. The name and the place are for MJ to settle | MJ |
+| G2 | Whether the whole-model tangent check replaces the dense per-term checks in the tests | (a) Keep both. (b) Move the per-term checks to it | (a) for now: the per-term checks compare with closed forms as well. New terms could start with `check_tangent` on a small run | Steve, Jeff, MJ |
+| G3 | Tangents from the residual by the tape with grouped seeds (decision S10, option b) | With the same groups, a reverse pass seeded on one group of rows gives those rows of dR/du exactly: an exact tangent of a new term from its residual, in a fixed number of passes | Not built. The next use, if wanted: it would also make the columns dR/dp of section 11 exact for per-element parameters (decision F3 would go). A question for the Warp team: whether many seeds per pass is the intended way to get a sparse Jacobian from a `wp.Tape` | Warp team, MJ |
+| G4 | Per-element parameters of shells and solids | They state nothing yet; material arrays are per part | When a per-element material map exists, its domain states the nodes of each element, and the directions share as chord parameters do | MJ |
+
+Does not apply, and is not planned: anything that passes through a solve (differences of whole runs couple everything), and parameters shared by a whole part.
