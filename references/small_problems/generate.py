@@ -2599,6 +2599,152 @@ def sticky_block_on_slab(max_traction=0.0, snap_tol=0.0):
     )
 
 
+REATTACH = (0.2, 0.02)  # max_traction and snap_tol of `st_block_reattached`
+
+
+def sticky_block_reattached():
+    """The block of `st_block_released`, taken off the slab and pushed back on.
+
+    Thirty time steps: the lower face of the block goes up by 0.6, down to
+    0.4 below where it started, which releases every node (max_traction
+    {tmax}), and up again by 0.5, where the nodes attach a second time, each
+    to the point it now meets. snap_tol is {snap}, larger than max_traction
+    over the penalty (0.01): a node that has just been released with a
+    normal gap between the two is within snap_tol and attaches again in the
+    next update, to its projection, which keeps the normal part of its gap
+    and drops the part along the slab.
+
+    Logged: the displacement of every node and the stress of every element.
+    """
+    text = sticky_block_on_slab(max_traction=REATTACH[0], snap_tol=REATTACH[1])
+    doc = inspect.cleandoc(sticky_block_reattached.__doc__).format(tmax=REATTACH[0], snap=REATTACH[1])
+    text = deck(doc, []).split("-->", 1)[0] + "-->" + text.split("-->", 1)[1]
+    for old, new in (
+        ("<time_steps>20<", "<time_steps>30<"),
+        ("<pt>2,-0.3</pt>", "<pt>2,-0.4</pt>\n\t\t\t\t<pt>3,0.5</pt>"),
+        ("<pt>2,1</pt>", "<pt>3,1</pt>"),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return text
+
+
+SNAP_IN_STEP = 0.03  # snap_tol of `st_block_snap_in_step`
+
+
+def sticky_block_snap_in_step():
+    """A sticky interface declared in the second step, with nodes within snap_tol when the step starts.
+
+    The block and the slab of `st_block_on_slab` in two static steps of ten
+    time steps. Step 1 declares no interface and moves the lower face of the
+    block down by 0.03, which leaves the highest row of its upper face 0.02
+    short of the slab (with gap_offset 0.05). Step 2 declares the sticky
+    interface with snap_tol {snap} and a constant penalty, and moves the
+    block down to 0.3 below where it started. FEBio activates the interface
+    when step 2 starts (a projection without snap_tol: nothing is behind the
+    slab) and updates it before the first residual of the step's first time
+    step, with snap_tol, at the positions of the end of step 1: the highest
+    row attaches there and is held as the block moves away. Tested first
+    after the first increment, those nodes would be beyond snap_tol and
+    nothing would attach.
+
+    Logged: the displacement of every node and the stress of every element.
+    """
+    text = sticky_block_on_slab(snap_tol=SNAP_IN_STEP)
+    doc = inspect.cleandoc(sticky_block_snap_in_step.__doc__).format(snap=SNAP_IN_STEP)
+    text = deck(doc, []).split("-->", 1)[0] + "-->" + text.split("-->", 1)[1]
+    for old, new in (
+        ("<pt>1,0.6</pt>", "<pt>1,-0.03</pt>"),
+        ("<pt>0,0</pt>\n\t\t\t\t<pt>0.1,1</pt>", "<pt>0,1</pt>\n\t\t\t\t<pt>1,1</pt>"),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    head, rest = text.split("\t<Control>", 1)
+    control_body, rest = rest.split("\t</Control>\n", 1)
+    before, rest = rest.split("\t<Contact>\n", 1)
+    contact_body, after = rest.split("\t</Contact>\n", 1)
+    one = ("\t<Control>" + control_body + "\t</Control>").replace("<time_steps>20<", "<time_steps>10<")
+    steps = section(
+        "Step",
+        step_xml(1, "approach", one),
+        step_xml(2, "hold", one, "\t<Contact>\n" + contact_body + "\t</Contact>"),
+    )
+    load_data = after.index("\t<LoadData>")
+    return head + before + after[:load_data] + steps + "\n" + after[load_data:]
+
+
+def rigid_tied_nodes():
+    """Nodes of an elastic block tied to a rigid body that the input moves.
+
+    The boundary condition "rigid" (FERigidNodeSet) makes the nodes of a
+    node set nodes of a rigid body. A skewed neo-Hookean block of 2 x 2 x 2
+    hex8 with its bottom face fixed; beside it, sharing no node with it, a
+    rigid body of one hex8 ("lid") with no center_of_mass, so FEBio computes
+    it from the body's own element. The nine nodes of the block's upper face
+    are tied to the lid, which is fixed in Ry, Rz, Ru and Rv and moved in x
+    (0.1) and about z (Rw 0.15) on a curve over five time steps: the tied
+    nodes turn about the lid's center, which is not above the block, and
+    the block follows.
+
+    Logged: the displacement of every node and the stress of the block.
+    """
+    grid = Grid((2, 2, 2), (1, 1, 1), mapping=lambda x, y, z: (x + 0.1 * z, y, z * (1 + 0.1 * x)))
+    # Node ids run on from the block's: FEBio's log writes zeros for a node
+    # of a node set whose id is not its position in the mesh plus one.
+    lid = Grid((1, 1, 1), (0.5, 0.5, 0.5), origin=(1.6, 0.2, 1.3), first_node=28, first_elem=9)
+    dofs = "".join(
+        f"\n\t\t\t<{d}_dof>{int(d in ('Ry', 'Rz', 'Ru', 'Rv'))}</{d}_dof>" for d in ("Rx", "Ry", "Rz", "Ru", "Rv", "Rw")
+    )
+    moved = lambda name, kind, dof, value: (  # noqa: E731
+        f'\t\t<rigid_bc name="{name}" type="{kind}">\n\t\t\t<rb>lid</rb>\n\t\t\t<dof>{dof}</dof>\n'
+        f'\t\t\t<value lc="1">{value:g}</value>\n\t\t\t<relative>0</relative>\n\t\t</rigid_bc>'
+    )
+    return deck(
+        inspect.cleandoc(rigid_tied_nodes.__doc__),
+        [
+            section(
+                "Material",
+                material_xml(1, "m", "neo_hookean"),
+                '\t\t<material id="2" name="lid" type="rigid body">\n'
+                "\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>\n\t\t</material>",
+            ),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                lid.nodes_xml("Object2"),
+                grid.elems_xml("Part1"),
+                lid.elems_xml("Part2"),
+                nodeset("bottom", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+                nodeset("all", list(grid.nodes) + list(lid.nodes)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<SolidDomain name="Part1" mat="m"/>',
+                '\t\t<SolidDomain name="Part2" mat="lid"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="bottom" node_set="bottom" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="tie" node_set="top" type="rigid">\n\t\t\t<rb>lid</rb>\n\t\t</bc>',
+            ),
+            section(
+                "Rigid",
+                f'\t\t<rigid_bc name="f1" type="rigid_fixed">\n\t\t\t<rb>lid</rb>{dofs}\n\t\t</rigid_bc>',
+                moved("x", "rigid_displacement", "x", 0.1),
+                moved("twist", "rigid_rotation", "Rw", 0.15),
+            ),
+            control("STATIC", steps=5, dt=0.2),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim="," node_set="all"/>',
+                f'<element_data data="{S_VARS}" delim="," elem_set="Part1"/>',
+            ),
+        ],
+    )
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -2675,6 +2821,12 @@ def main() -> None:
     cases["st_block_released"] = (
         sticky_block_on_slab(max_traction=RELEASE[0], snap_tol=RELEASE[1]), 2,
         ["sticky", "max_traction", "snap_tol", "deformable primary", "solid secondary"])  # fmt: skip
+    cases["st_block_reattached"] = (
+        sticky_block_reattached(), 2, ["sticky", "max_traction", "snap_tol", "re-attachment"])  # fmt: skip
+    cases["st_block_snap_in_step"] = (
+        sticky_block_snap_in_step(), 2, ["sticky", "several steps", "snap_tol"])  # fmt: skip
+    cases["bk_rigid_tied_nodes"] = (
+        rigid_tied_nodes(), 2, ["rigid body", "rigid node set", "rigid_displacement", "rigid_rotation"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).
     from generate_trusses import cases as truss_cases
 

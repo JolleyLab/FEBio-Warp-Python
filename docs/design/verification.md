@@ -54,7 +54,7 @@ Comparisons become possible in this order, each needing more of FEBio-Warp than 
 | Material point: stress and tangent for a given deformation | A material model | Working (below) |
 | Element: nodal forces for a patch with every node prescribed | Reader, material, element | Single elements and small meshes compared through the run path |
 | Suite problem: displacements, stresses, reactions, contact | Reader, elements, loads, contact, solver | 31 suite problems against the suite's stored values on November 29 (23 on November 28; `tests/test_febio_suite.py`, `tests/test_steps.py` and the element and dynamics tests); fields against FEBio's plot file for suite `co62` and the small output cases (`tests/test_valve_outputs.py`); no general runner yet, and the suite stores no plot file |
-| Application: the open valve and device models | Everything | The closure of the open mitral input, as an example (`examples/valve/mitral_closure.py`); the open clip input is read and runs ([valve_workflow.md](valve_workflow.md), section 7), with no example or comparison kept here; the device inputs do not run |
+| Application: the open valve and device models | Everything | The closure of the open mitral input, as an example (`examples/valve/mitral_closure.py`); the open clip input is read by the coverage report ([valve_workflow.md](valve_workflow.md), section 7), with no run, example or comparison kept here; the device inputs do not run |
 
 ## What can be compared today
 

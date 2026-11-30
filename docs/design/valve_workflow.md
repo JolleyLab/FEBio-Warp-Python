@@ -64,7 +64,7 @@ What the two open inputs and the published setups use, against what exists.
 | --- | --- | --- | --- | --- |
 | Leaflet against leaflet | `contact potential` | Coaptation | On `main`, FEBio's form and the smooth form | Element-pair `w_tol`; cutting the step on a crossing; gradients in the radii and the exponent (`kc` has one) |
 | Leaflet against a device or a rigid part | `contact potential` with one surface on another part | Clip arm against leaflet; later a ring or a device | Two bodies work on `bk_contact_potential_patch` and suite `co62` (hex8 against hex8); not with a rigid part, and not yet tried with shells against tri3 facets of a solid. `bk_ring_in_tube` does not run yet | Contact points on a rigid surface that follow the body (`kc` on a load curve and a `contact potential` declared in a step are built) |
-| Grasp | `sticky` | Clip arm holding a leaflet | Built November 29 in its penalty form: attach on crossing, `gap_offset`, `flip_secondary`, a penalty on a load curve, also declared in a step; `snap_tol` and release by `max_traction` since November 30. Agrees with FEBio on five small cases (a rigid arm on a shell patch; an elastic block on an elastic slab, with and without release) to 9e-13, and on the suite's peel input `co42` with its pulling body held ([contact.md](contact.md#sticky-contact-penalty-form)) | Augmented Lagrangian; gradients (not planned) |
+| Grasp | `sticky` | Clip arm holding a leaflet | Built November 29 in its penalty form: attach on crossing, `gap_offset`, `flip_secondary`, a penalty on a load curve, also declared in a step; `snap_tol` and release by `max_traction` since November 30. Agrees with FEBio on seven small cases (a rigid arm on a shell patch; an elastic block on an elastic slab, without release, with it, with re-attachment, and declared in a step with `snap_tol`) to 4e-12, and on the suite's peel input `co42` with its pulling body held ([contact.md](contact.md#sticky-contact-penalty-form)) | Augmented Lagrangian; gradients (not planned) |
 | Tie | `tied-node-on-facet`, `tied-elastic` | A suture line, an edge-to-edge stitch, a patch sewn in, a closed cleft | Not built | The sticky interface with the attachment made in the reference state and never released; or a linear constraint between nodes |
 | Pull to a surface | `sliding-elastic` with `tension` | Leaflet to an imaged surface | On `main`, against a fixed rigid surface, with candidates from a `wp.Mesh` of the target ([shape_enforcement.md](shape_enforcement.md)) | A moving target |
 | Frictional sliding | `sliding-elastic` with friction | Device against tissue | Not built; reserved in the contact note | After the above |
@@ -212,23 +212,7 @@ Each row is one package with its own tests and note entry, in the manner of the 
 | Time | 196 s, of which 80 s in the model update, 40 s in the linear solver and 29 s in the stiffness |
 | Contact area on the leaflet surface at the end (`surface_data`) | 94.0 |
 
-What the plot file says about the clip (a rigid motion fitted to the nodes of each part in each of the 119 states; the file is in single precision):
-
-| | Base | Posterior arm | Anterior arm |
-| --- | --- | --- | --- |
-| Largest distance of a node from the fitted rigid motion | 2e-15 | 8e-7 | 8e-7 |
-| Displacement in x of the pivot against 2 times the curve | within 1.2e-7 | within 1.2e-7 | within 1.2e-7 |
-| Displacement in y and z of the pivot, (0, ±1.55, 0) for the arms | 0 | below 1e-8 | below 1e-8 |
-| Rotation | none | about x, +1.22173 at the end | about x, −1.22173 at the end |
-| Largest difference from the prescribed angle | | 4.4e-5 rad in the first step, 6.9e-6 in the second, 4.2e-7 or less from the third on | the same |
-
-The log file agrees: the joint reports an angle error of 0.0122 (a whole increment) at the first augmentation of the first step, raises its moment penalty from 5 to 7.6e4, and from the third step on reports about 4e-7 at the first check of every step; the gap of both joints is zero throughout, since the translations are fixed or prescribed. Nearest distances between the arm surfaces and the leaflet are in section 3.
-
-The motion read here from the input, against that plot file (November 29, 2026; no run, the prescribed displacement of every node of the three parts at FEBio's 119 output times): the base agrees to 1.2e-7, the precision of the file, at every state; the two arms to 3.9e-4 in the first state, 6.2e-5 in the second and 3.8e-6 or less after, on displacements up to 8.2. That is the joint's angle error above on a lever of about 9. With the rigid parts read, the coverage report refused this input only for its two `sticky` interfaces; with those built it gives the input as runnable.
-
-So, unlike the closure input, this one has a completed FEBio run to compare with: the plot file and the log files of the seven leaflet regions are kept on the workstation where it was run and are not copied here.
-
-**The input here.** With the rigid parts and the sticky interfaces read, the coverage report gives the input as runnable, and a run reached its end time on November 29, 2026 with no node attached by either sticky interface, as in FEBio's run. That run is not part of the tests (the input is not stored here) and no comparison of the valve result with FEBio's is claimed in this repository; what the tiers hold are the small cases and the suite case of the pieces ([contact.md](contact.md#sticky-contact-penalty-form), [constraints.md](constraints.md)).
+**The input here.** With the rigid parts and the sticky interfaces read, the coverage report gives the input as runnable (checked by hand on November 29, 2026; the input is not stored here, so no test holds it). No run of it is part of the tests and no comparison of a valve result with FEBio's is claimed in this repository; what the tiers hold are the small cases and the suite case of the pieces ([contact.md](contact.md#sticky-contact-penalty-form), [constraints.md](constraints.md)).
 
 ## 8. Decision points
 

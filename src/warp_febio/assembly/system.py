@@ -179,6 +179,13 @@ class Term:
         Returns a status code from materials/status.py."""
         return OK
 
+    def activate(self, state: State) -> None:
+        """Called once when an analysis step in which the term starts to act
+        begins, with the State the step starts from (the end of the step
+        before), before the first time step is prepared. FEBio counterpart:
+        FEStepComponent::Activate, called from FEAnalysis::Activate. Nothing
+        for most terms; sticky contact projects its surface here."""
+
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         raise NotImplementedError
 

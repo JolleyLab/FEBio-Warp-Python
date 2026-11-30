@@ -417,6 +417,35 @@
   ]
  },
  {
+  "case": "st_block_reattached",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "max_traction",
+   "snap_tol",
+   "re-attachment"
+  ]
+ },
+ {
+  "case": "st_block_snap_in_step",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "several steps",
+   "snap_tol"
+  ]
+ },
+ {
+  "case": "bk_rigid_tied_nodes",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [

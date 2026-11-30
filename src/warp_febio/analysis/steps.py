@@ -787,6 +787,12 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)
+            # FEAnalysis::Activate activates the components of the step, at
+            # the state the step starts from. A term of the whole model was
+            # activated by the update of the state at time zero, above.
+            for term in system.terms:
+                if term.steps is not None and index in term.steps and index - 1 not in term.steps:
+                    term.activate(state)
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step).
         first_time_step = index > 0 and system.fields.steps[index].first is not None

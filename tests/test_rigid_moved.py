@@ -174,6 +174,31 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertLess(ds, MOVED)
         self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 30), COUNT)
 
+    def test_nodes_tied_to_a_moved_body(self):
+        """`bk_rigid_tied_nodes`: the upper face of an elastic block tied
+        (boundary condition "rigid", FERigidNodeSet) to a rigid body that
+        shares no node with it and is moved in x and turned about z. The
+        tied nodes turn about the body's center, which is beside the block.
+        Displacement of all 35 nodes and stress of the 8 elastic elements
+        against FEBio 4.13.0 at the 5 time steps; observed 1.8e-12 and
+        6.4e-13, with FEBio's 3 iterations in every time step."""
+        ref, model = load("bk_rigid_tied_nodes")
+        report = inspect_model(model)
+        self.assertTrue(report.runnable, report.table())
+        results = run(build_system(model, device=DEVICE))
+        du, ds = against_febio(self, ref, model, results)
+        self.assertLess(du, MOVED)
+        self.assertLess(ds, MOVED)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 15), COUNT)
+        # The comparison covers the tie: the tied nodes move, and by the
+        # body's rotation about its own center (0.15 about z, 0.1 in x).
+        top = model.mesh.node_set_indices("top")
+        r = model.mesh.nodes[top] - build_field_table(model).rigid_motions["lid"].center
+        c, s = np.cos(0.15), np.sin(0.15)
+        turned = r @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T
+        np.testing.assert_allclose(results.states[-1].displacement[top], turned - r + [0.1, 0.0, 0.0], atol=1e-12)
+        self.assertGreater(abs(results.states[-1].displacement[top]).min(axis=0)[1], 0.05)
+
     def test_revolute_joint_with_a_prescribed_rotation(self):
         ref, model = load("bk_rigid_lid_joint")
         results = run(build_system(model, device=DEVICE))
@@ -218,7 +243,8 @@ class ReadingTests(unittest.TestCase):
         a node set nodes of a rigid body. Here a row of nodes of the elastic
         block is tied to the lid: they are prescribed in every step and
         move with the lid's rotation and translation about its center.
-        Compared with FEBio in tests/test_sticky.py (co42 of the suite)."""
+        Compared with FEBio in `test_nodes_tied_to_a_moved_body` above, and
+        in tests/test_sticky.py (co42 of the suite)."""
         _, model = load("bk_rigid_lid_moved")
         lid = np.unique(model.mesh.block("Part2").connectivity)
         row = np.setdiff1d(model.mesh.node_set_indices("block"), lid)[9:12]
@@ -255,10 +281,13 @@ class ReadingTests(unittest.TestCase):
             {"name": "tie", "node_set": "row", "type": "rigid"},
             children=[Record("rb", value=more.pop("rb", "lid"))] + [Record(k, value=v) for k, v in more.items()],
         )
+        elsewhere = record()
+        elsewhere.attrs["node_set"] = "nowhere"
         for tie, in_step, reason in (
             (record(rb="m"), False, "rigid body 'm' not found"),
             (record(clamp_shells=0), False, "setting 'clamp_shells'"),
             (record(), True, "declared in a step"),
+            (elsewhere, False, "node set 'nowhere' not resolved"),
         ):
             with self.subTest(reason):
                 changed = copy.deepcopy(model)
@@ -267,6 +296,26 @@ class ReadingTests(unittest.TestCase):
                 self.assertFalse(report.runnable)
                 entry = next(e for e in report.entries if e.where.endswith("tie"))
                 self.assertIn(reason, entry.note)
+        # Nodes of a shell part: FEBio also clamps their shell displacements
+        # to the body (`clamp_shells`), which is not built. The pinned edge
+        # of the shell patch of `st_grasp_tri3`, tied to its rigid arm.
+        _, grasp = load("st_grasp_tri3")
+        grasp.boundary.append(
+            Record("bc", {"name": "tie", "node_set": "edge", "type": "rigid"}, children=[Record("rb", value="arm")])
+        )
+        report = inspect_model(grasp)
+        self.assertFalse(report.runnable)
+        entry = next(e for e in report.entries if e.where == "tie")
+        self.assertIn("nodes of shell part 'Leaflet'", entry.note)
+        # A body with a component the input leaves open: an unknown in FEBio.
+        _, tied = load("bk_rigid_tied_nodes")
+        self.assertTrue(inspect_model(tied).runnable)
+        section = next(r for r in tied.other_sections if r.tag == "Rigid")
+        section.children = [c for c in section.children if c.name != "twist"]
+        report = inspect_model(tied)
+        self.assertFalse(report.runnable)
+        entry = next(e for e in report.entries if e.where == "tie")
+        self.assertIn("rigid body 'lid' can move under the loads", entry.note)
 
     def test_what_is_refused(self):
         _, model = load("bk_rigid_lid_moved")
