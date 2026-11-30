@@ -63,18 +63,19 @@ class ValueTests(unittest.TestCase):
                 kept = results.states[-1].contact[measures.term.name]
                 values = measures.values(u)
                 self.assertAlmostEqual(values["contact energy"], kept["energy"], delta=1e-12 * kept["energy"])
-                self.assertEqual(values["contact area"], kept["contact area"])
+                self.assertEqual(values["reference contact area"], kept["reference contact area"])
                 self.assertEqual(values["pairs"], kept["pairs"])
 
-    def test_soft_area_tends_to_febio_contact_area(self):
-        """The soft contact area is below FEBio's contact area, grows as the
-        traction scale shrinks, and reaches it in the limit. With FEBio's
-        form of the law, so that the comparison is with FEBio's quantity."""
+    def test_soft_area_tends_to_the_reference_contact_area(self):
+        """The soft contact area is below the reference contact area (FEBio's
+        rule for the contact area, with the reference areas of the points
+        and over both surfaces), grows as the traction scale shrinks, and
+        reaches it in the limit. With FEBio's form of the law."""
         for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
             with self.subTest(case=case):
                 system, _, u = solved(case, "febio")
                 measures = coaptation_measures(system, 1.0)
-                area = measures.values(u)["contact area"]
+                area = measures.values(u)["reference contact area"]
                 self.assertGreater(area, 0.0)
                 largest = tractions(measures).max()
                 soft = []

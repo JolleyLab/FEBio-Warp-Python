@@ -39,8 +39,8 @@ TIME_STEPS = 45
 STORED = dict(
     states=(66, 3),  # time steps taken by the automatic time stepper; allowance
     iterations=(211, 12),  # Newton iterations in all; allowance
-    onset=(0.00304, 2e-4),  # time of the first state with contact area; allowance
-    area=(71.0591, 0.02),  # contact area at the end; relative tolerance
+    onset=(0.00304, 2e-4),  # time of the first state with a contact area; allowance
+    area=(71.0591, 0.02),  # reference contact area at the end (reference areas, both surfaces); relative tolerance
     norm=(762.546941386, 1e-4),  # norm of the displacements at the end; relative tolerance
 )
 
@@ -60,7 +60,7 @@ class FirstContactOfTheOpenMitralInput(unittest.TestCase):
         times = np.asarray(results.times)
         self.assertAlmostEqual(times[-1], TIME_STEPS * 1e-4, delta=1e-9)
         (interface,) = results.states[-1].contact
-        area = np.array([s.contact[interface]["contact area"] for s in results.states])
+        area = np.array([s.contact[interface]["reference contact area"] for s in results.states])
         self.assertEqual(area[0], 0.0)  # the leaflets start apart
         self.assertGreater(area[-1], 0.0)
 

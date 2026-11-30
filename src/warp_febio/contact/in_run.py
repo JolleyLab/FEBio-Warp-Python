@@ -408,6 +408,12 @@ class ContactPotentialInRun(Term):
         traction is not zero. A secondary surface that is not the primary
         has pressure and area and a gap of zero, as in FEBio, which sets
         the gap on the primary only.
+
+        Args:
+            state: Not read. It is in the signature every contact term
+                shares (`sliding-elastic` evaluates at it); here the values
+                are those of the last `update`, which in a run is the
+                converged state the outputs are collected at.
         """
         s = self.potential.search
         n = s.n_pts
@@ -457,16 +463,16 @@ class ContactPotentialInRun(Term):
         return out
 
     def results(self) -> dict:
-        """Outputs at the last residual. "contact area" is the area of the
-        integration points with a nonzero traction (the rule of Wu et al.
-        2022), summed over both surfaces from the reference areas of the
-        points. FEBio's surface data of that name sums current areas per
-        surface (FEContactPotentialSurface::GetContactArea); that value is
-        in `surface_data`, and is the one written to a log file. Either is
+        """Outputs at the last residual. "reference contact area" is the
+        area of the integration points with a nonzero traction (the rule of
+        Wu et al. 2022), summed over both surfaces from the reference areas
+        of the points. It is not FEBio's "contact area", which sums current
+        areas per surface (FEContactPotentialSurface::GetContactArea); that
+        value is in `surface_data`, and is the one written to a file. Either is
         a sum of step functions of the state, so it is an output and not
         an objective: its gradient is zero almost everywhere."""
         out = {
-            "contact area": self.potential.contact_area() if self.pairs else 0.0,
+            "reference contact area": self.potential.contact_area() if self.pairs else 0.0,
             "pairs": self.pairs,
             "energy": self.potential.energy_value() if self.pairs else 0.0,
         }

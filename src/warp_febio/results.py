@@ -48,7 +48,7 @@ class StateResult:
     discrete            discrete set name -> {FEBio plot variable name: array}
                         for the springs of that set
     contact             contact interface name -> the interface's results.
-                        For a contact potential: {"contact area": the
+                        For a contact potential: {"reference contact area": the
                         reference area of the contact points with a nonzero
                         force, over both surfaces (FEBio's value, from
                         current areas per surface, is in `surface`);

@@ -103,6 +103,7 @@ def closure(
         t_mine, mine, items = in_time(read_data_file(folder / f"{region}_p2Prolapse.csv"))
         t_febio, theirs, febio_items = in_time(read_data_file(febio / f"{region}_p2Prolapse.csv"))
         assert np.array_equal(items, febio_items)
+        last = None
         for k, t in enumerate(t_febio):
             if t == 0.0 or t > t_mine[-1]:
                 continue
@@ -113,6 +114,8 @@ def closure(
             reference[t] = reference.get(t, 0.0) + float((theirs[k][:, 3] ** 2).sum())
             largest = max(largest, float(abs(theirs[k][:, 3]).max()))
             last = (here, theirs[k], t)
+        if last is None:
+            raise ValueError(f"{region}: this run and FEBio's stored results share no time after zero")
         # The papers' measures at FEBio's last time: mean and 95th
         # percentile of s1 and of E1 over the elements of the region.
         here, there, t_last = last

@@ -50,7 +50,7 @@ from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
-from ..elements.brick_domain import BrickDomain
+from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
 from ..elements.line_builders import (
@@ -64,7 +64,7 @@ from ..elements.line_builders import (
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..model.activity import records_and_steps
-from ..output.logdata import exact_eigen, right_stretch, symmetric_components
+from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
@@ -600,11 +600,14 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         )
         # FEBio's log variables s1, s2, s3 (FELogElemStress1 ...): the mean
         # of the principal values at the points, by FEBio's closed form.
-        out.principal_stress[term.name] = exact_eigen(s).mean(axis=1)
+        if hasattr(term, "principal_stress"):  # the brick domain: on the device
+            out.principal_stress[term.name] = point_mean(term.principal_stress())
+        else:
+            out.principal_stress[term.name] = exact_eigen(s).mean(axis=1)
         # FEBio's "relative volume" (FEPlotRelativeVolume) and log variable
         # J: the mean of det F over the integration points.
         if hasattr(term, "relative_volume"):  # the brick domain: a kernel on the State
-            out.relative_volume[term.name] = np.array(term.plot("relative volume", state)).mean(axis=1)
+            out.relative_volume[term.name] = point_mean(term.relative_volume(state))
         elif hasattr(term, "detF"):  # solids through warp.fem: det F of the last update
             out.relative_volume[term.name] = term.plot("relative volume").mean(axis=1)
         if getattr(term, "febio_type", "") == "elastic-shell":
@@ -614,16 +617,19 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             # FEBio's "Lagrange strain" (FEPlotLagrangeStrain, and the log
             # variables Ex ... Exz): the mean over the integration points.
             # E1, E2, E3 of the log: the mean of each principal value.
-            at_points = np.array(term.plot("Lagrange strain", state))
-            strain = at_points.mean(axis=1)
-            # FEBio's log variables Ux ... Uxz (FELogElemRightStretchX ...):
-            # the mean over the points of U = sqrt(1 + 2 E).
-            out.right_stretch[term.name] = symmetric_components(right_stretch(at_points)).mean(axis=1)
+            # One launch of the strain kernel serves the three.
+            at_points, principal = term.lagrange_strain(state)
+            strain = point_mean(at_points)
+            # FEBio's log variables Ux ... Uxz (FELogElemRightStretchX ...)
+            # and plot variable "right stretch": the mean over the points of
+            # U = sqrt(1 + 2 E), taken on the device (it was a host
+            # eigenvalue problem per point, a quarter of the closure's run).
+            out.right_stretch[term.name] = symmetric_components(point_mean(term.right_stretch_of(at_points)))
             out.lagrange_strain[term.name] = np.stack(
                 [strain[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
                 axis=1,
             )
-            out.principal_strain[term.name] = np.array(term.plot("principal Lagrange strain", state)).mean(axis=1)
+            out.principal_strain[term.name] = point_mean(principal)
     return out
 
 

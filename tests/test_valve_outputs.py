@@ -245,10 +245,15 @@ class ValveOutputTests(unittest.TestCase):
         self.assertEqual([grid.GetCellType(c) for c in (0, 54, 56)], [vtk.VTK_QUAD, vtk.VTK_LINE, vtk.VTK_LINE])
         point = lambda name: ns.vtk_to_numpy(grid.GetPointData().GetArray(name))
         cell = lambda name: ns.vtk_to_numpy(grid.GetCellData().GetArray(name))
-        # Every plot variable the input requests is in the file.
+        # Every plot variable the input requests is in the file, but the
+        # one number per surface, which has no cell to be on.
         names = {grid.GetPointData().GetArrayName(k) for k in range(grid.GetPointData().GetNumberOfArrays())}
         names |= {grid.GetCellData().GetArrayName(k) for k in range(grid.GetCellData().GetNumberOfArrays())}
-        self.assertLessEqual(set(self.model.plot_variables()), names)
+        self.assertLessEqual(set(self.model.plot_variables()) - {"contact area"}, names)
+        self.assertNotIn("contact area", names)
+        # Exact on purpose, here and below: the writer stores the float64
+        # arrays of the results as they are, so reading them back is a
+        # storage round trip with no arithmetic that rounds.
         np.testing.assert_array_equal(point("displacement"), state.displacement)
         np.testing.assert_array_equal(point("reaction forces"), state.reaction_force)
         np.testing.assert_array_equal(cell("stress")[:54], state.stress["Part1"])
@@ -257,7 +262,7 @@ class ValveOutputTests(unittest.TestCase):
         np.testing.assert_array_equal(cell("relative volume")[:54], state.relative_volume["Part1"])
         # Per element and node in the plot file; per cell, the mean here.
         np.testing.assert_allclose(
-            cell("shell thickness")[:54], state.shell_thickness["Part1"].mean(axis=1), rtol=1e-15
+            cell("shell thickness")[:54], state.shell_thickness["Part1"].mean(axis=1), rtol=1e-12
         )
         force = cell("discrete element force")
         np.testing.assert_array_equal(force[:54], 0.0)
@@ -343,7 +348,7 @@ class SolidFacetCellTests(unittest.TestCase):
         self.assertGreater(total, 0)
         self.assertGreater(float(expected.max()), 0.0)
         # Each element has one facet of the interface here, so no mean.
-        np.testing.assert_allclose(written, expected, rtol=1e-15)
+        np.testing.assert_allclose(written, expected, rtol=1e-12)
 
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")

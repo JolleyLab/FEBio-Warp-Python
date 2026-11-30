@@ -40,7 +40,7 @@ from ..output.registry import (  # noqa: F401  (the constants are part of this m
     PLT_TENS4FS,
     PLT_VEC3F,
     VAR_SIZE,
-    requested,
+    produced,
 )
 from ..results import Results
 
@@ -503,8 +503,10 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     # The requested variables that have a producer (output/registry.py), in
     # the order of the input within each dictionary section. Any other name
     # is reported as "not written" by the coverage report.
-    variables = {}
-    for variable in requested(model):
+    # A variable the results hold no data for is not listed.
+    variables, kept = {}, {}
+    for variable, per_state in produced(model, results):
+        kept[variable.name] = per_state
         variables.setdefault(variable.category, []).append(variable)
         pf.dictionary.setdefault(variable.category, []).append(
             DictionaryItem(variable.name, variable.type, variable.fmt)
@@ -556,7 +558,13 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
                 name_in_model=name,
             )
         )
-    domain_numbers = {d.name_in_model: k + 1 for k, d in enumerate(pf.domains)}
+    # Values come keyed by part or discrete set name. If a discrete set has
+    # the name of a part, the part keeps it: a producer's values for that
+    # name are the part's (their shapes would not fit the springs), and the
+    # set's springs are in the file without values.
+    domain_numbers = {}
+    for k, d in enumerate(pf.domains):
+        domain_numbers.setdefault(d.name_in_model, k + 1)
     surface_numbers = {surface.name: surface.id for surface in pf.surfaces}
     # Node sets, in FEBio's order (checked against FEBio 4.9 and 4.13 files):
     # one per <Nodes> block, then the named node sets, then one per edge that
@@ -587,7 +595,7 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
 
     # Element status flags: 1 is an active element (FEElement::status).
     count = sum(len(d.elem_ids) for d in pf.domains)
-    for s in results.states:
+    for index, s in enumerate(results.states):
         state = PlotState(time=s.time, status=0, element_state=np.ones(count, np.uint32))
         for category, group in variables.items():
             # The item number of a value is 0 for the node set of all nodes,
@@ -598,7 +606,10 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
             numbers = {"nodal": None, "domain": domain_numbers, "surface": surface_numbers}[category]
             per_var = []
             for variable in group:
-                values = variable.values(model, s)
+                values = kept[variable.name][index]
+                if values is None and numbers is None:
+                    # A nodal variable some states hold and this one does not.
+                    values = np.zeros((len(mesh.nodes), variable.size))
                 if values is None:
                     per_var.append({})
                 elif numbers is None:

@@ -30,6 +30,11 @@ cell array has a value for every cell, so three things are arranged here:
                         line cell after the cells of the parts, numbered as
                         FEBio numbers the elements of its discrete domains,
                         so that `discrete element force` has cells to be on
+    one number per      not written: `contact area` (FEBio's format
+    surface             FMT_REGION) has no cell to sit on. It is in the plot
+                        file and in the log data
+    no data             a requested variable the results do not hold (see
+                        `produced` in output/registry.py) is not written
 
 Written with h5py, so the solver side does not need VTK. Checked by reading
 the file back with VTK's vtkHDFReader.
@@ -40,7 +45,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..model import Model
-from ..output.registry import FMT_MULT, FMT_REGION, requested
+from ..output.registry import FMT_MULT, FMT_REGION, produced
 from ..results import Results
 from .vtk_adapter import flat_cells
 
@@ -93,7 +98,7 @@ def _cell_values(variable, values, owners, facets, ncells) -> np.ndarray:
     hits = np.zeros(ncells)
     for name, kept in values.items():
         cell = facets.get(name)
-        if cell is None or variable.fmt == FMT_REGION:
+        if cell is None:
             continue
         v = np.asarray(kept, dtype=np.float64).reshape(len(cell), variable.size)
         on = cell >= 0
@@ -107,7 +112,10 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
 
     types, offsets, conn, elem_ids, part = flat_cells(model, springs=True)
     owners, facets, _ = _cell_layout(model)
-    variables = requested(model)
+    # A variable the results hold no data for is not written, and neither is
+    # one with a single number per surface (FMT_REGION, `contact area`): it
+    # has no cell to sit on. That number is in the plot file and the log.
+    variables = [(v, per_state) for v, per_state in produced(model, results) if v.fmt != FMT_REGION]
     points = np.ascontiguousarray(model.mesh.nodes, dtype=np.float64)
     nsteps, npts, ncells = len(results.states), len(points), len(types)
 
@@ -138,17 +146,16 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
         cell_data["part"] = part
         # The requested plot variables, per step one after the other.
         on_points = []
-        for variable in variables:
+        for variable, per_state in variables:
             if variable.category == "nodal":
-                per_state = []
-                for s in results.states:
-                    values = variable.values(model, s)
-                    per_state.append(np.zeros((npts, variable.size)) if values is None else values)
-                point_data[variable.name] = np.concatenate(per_state).astype(np.float64)
+                empty = np.zeros((npts, variable.size))
+                point_data[variable.name] = np.concatenate([empty if v is None else v for v in per_state]).astype(
+                    np.float64
+                )
                 on_points.append(variable.name)
             else:
                 cell_data[variable.name] = np.concatenate(
-                    [_cell_values(variable, variable.values(model, s), owners, facets, ncells) for s in results.states]
+                    [_cell_values(variable, v, owners, facets, ncells) for v in per_state]
                 )
 
         steps = root.create_group("Steps")
@@ -165,7 +172,7 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
         pdo["node_id"] = zeros
         cdo["element_id"] = zeros
         cdo["part"] = zeros
-        for variable in variables:
+        for variable, _ in variables:
             if variable.name in on_points:
                 pdo[variable.name] = np.arange(nsteps, dtype=np.int64) * npts
             else:

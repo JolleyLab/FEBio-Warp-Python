@@ -110,6 +110,25 @@ def requested(model) -> list:
     return [PLOT_VARIABLES[n] for n in model.plot_variables() if n in PLOT_VARIABLES]
 
 
+def produced(model, results) -> list:
+    """The requested variables that the results hold, each with its values
+    per state: [(PlotVariable, [values of state 0, ...])].
+
+    A variable whose producer returns None for every state is left out: the
+    results do not hold it (the reaction forces of a `Results` built by hand
+    or by the older path analysis/static.py). A file then does not list a
+    variable it has no data for. An empty dictionary is not None: FEBio also
+    lists a domain variable that no domain of the model has.
+    """
+    out = []
+    for variable in requested(model):
+        values = [variable.values(model, state) for state in results.states]
+        if values and all(v is None for v in values):
+            continue
+        out.append((variable, values))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # producers
 

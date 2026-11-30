@@ -7,13 +7,14 @@ Design note: docs/design/output.md.
 """
 
 from .logdata import log_records, read_data_file, write_logfile
-from .registry import PLOT_VARIABLES, PlotVariable, plot_variable, register, requested
+from .registry import PLOT_VARIABLES, PlotVariable, plot_variable, produced, register, requested
 
 __all__ = [
     "PLOT_VARIABLES",
     "PlotVariable",
     "log_records",
     "plot_variable",
+    "produced",
     "read_data_file",
     "register",
     "requested",

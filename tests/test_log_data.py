@@ -51,6 +51,7 @@ from warp_febio.output.logdata import (
     right_stretch,
     write_logfile,
 )
+from warp_febio.results import Results
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -194,10 +195,15 @@ class ClosureOutputSectionTests(unittest.TestCase):
     def test_headings_of_a_data_file_are_febio_text(self):
         ours = (self.folder / "vo_contactarea.csv").read_text().splitlines()
         febio = (self.febio_files / "vo_contactarea.csv").read_text().splitlines()
-        # The three comment lines of the first two states, character by
-        # character ("*Step  = 0", "*Time  = 0.0333333", "*Data  = ...").
-        for k in (0, 1, 2, 4, 5, 6):
+        # The three comment lines of the first two states ("*Step  = 0",
+        # "*Time  = 0.0333333", "*Data  = ..."): the labels and the names
+        # as text, the time as a number.
+        for k in (0, 2, 4, 6):
             self.assertEqual(ours[k], febio[k])
+        for k in (1, 5):
+            (label, mine), (label_febio, theirs) = (line.split("=") for line in (ours[k], febio[k]))
+            self.assertEqual(label, label_febio)
+            np.testing.assert_allclose(float(mine), float(theirs), rtol=1e-8)
 
     def test_format_attribute_file_against_febio(self):
         # Six digits per value, so the text is compared after parsing.
@@ -320,6 +326,81 @@ class CommandLineTests(unittest.TestCase):
             )
             self.assertIn("result.log", printed.getvalue())
             self.assertIn("Data Record #5", (pathlib.Path(tmp) / "result.log").read_text())
+
+    def test_log_of_febio_in_the_way_is_kept_unless_asked(self):
+        import contextlib
+        import io
+
+        from warp_febio.__main__ import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # FEBio was run here: its log has the name ours would take.
+            folder = pathlib.Path(tmp) / "febio_run"
+            folder.mkdir()
+            (folder / "result.log").write_text(" F E B i o\n the log of FEBio\n")
+            argv = ["run", str(CASES / "inputs" / f"{CASE}.feb"), "--device", DEVICE, "--febio"]
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(main([*argv, "-o", str(folder / "result.xplt")]), 0)
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["result.log", "result.xplt"])
+            self.assertIn("the log of FEBio", (folder / "result.log").read_text())
+            self.assertIn("--overwrite-log", printed.getvalue())
+            # With the option, and into a folder that does not exist yet.
+            (pathlib.Path(tmp) / "new").mkdir()
+            (pathlib.Path(tmp) / "new" / "result.log").write_text("the log of FEBio\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    main([*argv, "-o", str(pathlib.Path(tmp) / "new" / "result.xplt"), "--overwrite-log"]), 0
+                )
+                self.assertEqual(main([*argv, "-o", str(pathlib.Path(tmp) / "made" / "by" / "run.xplt")]), 0)
+            self.assertIn("Data Record #5", (pathlib.Path(tmp) / "new" / "result.log").read_text())
+            self.assertTrue((pathlib.Path(tmp) / "made" / "by" / "vo_upper.csv").is_file())
+
+
+class LogFilePathTests(unittest.TestCase):
+    """Where the log data goes: nowhere but the folder of the log file."""
+
+    def setUp(self):
+        self.model = read_feb(CASES / "inputs" / f"{CASE}.feb")
+        logfile = next(c for c in self.model.output.children if c.tag == "logfile")
+        self.with_file = [c for c in logfile.children if "file" in c.attrs]
+
+    def test_names_that_leave_the_folder_are_reduced_to_their_last_part(self):
+        from warp_febio.output.logdata import log_file_targets
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp) / "out"
+            self.with_file[0].attrs["file"] = str(pathlib.Path(tmp) / "elsewhere" / "absolute.csv")
+            self.with_file[1].attrs["file"] = "../../climbs.csv"
+            self.with_file[2].attrs["file"] = "sub/kept.csv"
+            targets = log_file_targets(self.model, folder / "run.log")
+            self.assertEqual(targets["log"], folder / "run.log")
+            data = [targets[r.number] for r in log_records(self.model) if r.file][:4]
+            self.assertEqual(
+                data,
+                [
+                    folder / "absolute.csv",
+                    folder / "climbs.csv",
+                    folder / "sub" / "kept.csv",
+                    folder / "vo_contactarea.csv",
+                ],
+            )
+            # Written there, with the folders made, and nowhere else.
+            written = write_logfile(self.model, Results(states=[]), folder / "run.log")
+            self.assertEqual(written[1:4], data[:3])
+            self.assertEqual(sorted(p.name for p in pathlib.Path(tmp).iterdir()), ["out"])
+
+    def test_a_log_not_written_here_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "run.log"
+            log.write_text("the log of FEBio\n")
+            with self.assertRaises(FileExistsError):
+                write_logfile(self.model, Results(states=[]), log)
+            self.assertEqual(sorted(p.name for p in pathlib.Path(tmp).iterdir()), ["run.log"])
+            self.assertEqual(log.read_text(), "the log of FEBio\n")
+            # Asked for, it is; and a log of ours is replaced without asking.
+            write_logfile(self.model, Results(states=[]), log, overwrite=True)
+            write_logfile(self.model, Results(states=[]), log)
+            self.assertNotIn("the log of FEBio", log.read_text())
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@ Template for discussion, November 29, 2026 (v0.3). v0.3 has a first registry in 
 ## 1. Summary
 
 - **One table says what is written.** `output/registry.py` maps FEBio's plot variable name to its dictionary section, type, storage format and producer. The plot file writer, the VTKHDF writer and the coverage report read it.
-- **Ten plot variables are written**: the eight the open mitral closure input requests, `reaction forces`, and `Lagrange strain` from before. Section 3 lists them.
-- **Log data is written as FEBio writes it** (`output/logdata.py`): `node_data`, `element_data`, `face_data` and `surface_data`, to the files the records name or to the log file.
+- **Nineteen plot variables are written**: the eight the open mitral closure input requests, `reaction forces`, and ten more that a user of FEBio Studio would add to a valve model. Section 3 lists them. A variable the results hold no data for is not listed in a file.
+- **Log data is written as FEBio writes it** (`output/logdata.py`): `node_data`, `element_data`, `face_data` and `surface_data`, to the files the records name or to the log file. The command line `run` writes them beside the plot file, which it did not do before (section 3.3).
 - **The closure input reports no output as "not written"**, and its written files agree with FEBio's within about 1 percent in the published measures (section 6).
 - **Outputs follow FEBio's definitions**, also where they surprise: the gap of a contact potential is not the smallest distance (section 3.2), and the element log names `Ux`, `Uy`, `Uz` are stretches, not displacements (section 3.3).
 - **Still open**: O1 to O4, streaming to the writer, and the names in section 7.
@@ -91,7 +91,7 @@ FEBio's `logfile` section, as `FEBioOutputSection::ParseLogfile` and `DataRecord
 
 | Topic | FEBio | Here |
 | --- | --- | --- |
-| Where rows go | With `file=`, to that file under `*Step`, `*Time`, `*Data` lines; without, to the log file under `Data Record #n` | The same. The data files are written beside the log file |
+| Where rows go | With `file=`, to that file under `*Step`, `*Time`, `*Data` lines; without, to the log file under `Data Record #n` | The same, in the folder of the log file. A name that would leave that folder (an absolute path, or one with `..`) is reduced to its last part; FEBio follows it |
 | Numbers | Item and values separated by `delim` (a space by default), 12 significant digits. With `format`, the format string with `%i`, `%l`, `%g` (6 digits), `%t` | The same |
 | Items | A node set, an element set (a part and a discrete set are element sets), the facets of a surface from 1, one row for a surface | The same |
 | Step number | Time steps completed in the analysis step; it starts again in each step | The same (seen in a FEBio log of a two-step input) |
@@ -111,11 +111,13 @@ The log names are FEBio's log data classes (`FEBioMech/FEBioMechData.cpp`), and 
 | `face_data` | `contact gap`, `contact pressure` |
 | `surface_data` | `contact area` |
 
-The closure asks for `Ux;Uy;Uz;s1;E1`, `contact gap` and `contact area`. The others are the names the logs stored under `references/small_problems` use, which is how the writer is checked; whether to add more is a decision for MJ (section 7). A record with a name that has no producer is left out whole and reported as "not written".
+The closure asks for `Ux;Uy;Uz;s1;E1`, `contact gap` and `contact area`. The others are the names the logs stored under `references/small_problems` use, which is how the writer is checked, and those MJ asked for on November 29 (section 3.5). A record with a name that has no producer is left out whole and reported as "not written".
+
+**Which files `run` writes, and where.** `python -m warp_febio run input.feb -o folder/name.xplt` writes `folder/name.xplt`, and, where the input has a `<logfile>` with a record that can be written, `folder/name.log` and the data files its records name with `file=`, all in `folder` (made before the run if it is missing). Without `-o` the folder is the input's. That is a changed default of the command line: before the registry it wrote the plot file only. FEBio run in the same folder writes a log of the same name, so a log that this program did not write is kept: the run goes ahead, the plot file is written, the log data is not, and a line says so. `--overwrite-log` writes it anyway, and `write_logfile(..., overwrite=True)` is the same choice for a caller. The data files carry no mark of who wrote them, so the test is on the log alone. The plot file is overwritten without a test, as it was before.
 
 ### 3.4 VTKHDF
 
-The VTKHDF writer takes the same variables from the registry, in double precision. A VTK grid has no surfaces, and a cell array covers every cell, so: a part without a variable holds zeros; `shell thickness` is the mean over the nodes of an element; a surface value is on the element its facet belongs to; the springs of a model with discrete sets are line cells after the parts.
+The VTKHDF writer takes the same variables from the registry, in double precision. A VTK grid has no surfaces, and a cell array covers every cell, so: a part without a variable holds zeros; `shell thickness` is the mean over the nodes of an element; a surface value is on the element its facet belongs to; the springs of a model with discrete sets are line cells after the parts. A file holds the variables the input requests and the results hold; before the registry it held `displacement` and `stress` whatever the input asked. `contact area`, one number per surface, has no cell to be on and is not written to VTKHDF; it is in the plot file and the log data.
 
 ### 3.5 Compatibility with FEBio Studio and the FEBio tools
 
@@ -135,8 +137,9 @@ Not done: no file written here has been opened in FEBio Studio itself. The check
 | --- | --- | --- |
 | Registry | A table from FEBio's name to a producer, with the data class the writer needs | `output/registry.py`: name, FEBio class, dictionary section, type, format, producer. No change to how terms enter the system |
 | Producers | Each term offers the variables it owns through one call | A term computes on the device (`plot`, `surface_data`); the run path copies once per output state into the results; the registry's producer reads the results. The new device code is kernels on the State (relative volume, shell thickness) or over the contact points (gap, pressure) |
+| Cost of collecting | Not a concern in FEBio, which writes from the material points | Every kept state collects every output the terms hold, asked for or not, since the cost is small: 1.4 s more than before the registry on the closure (section 6). If a later variable is costly, it is to be computed only when the input or the caller asks |
 | Element values from point values | FEBio's rule for each variable | The mean over the integration points, as FEBio's `writeAverageElementValue` |
-| Log data | The same producers, with FEBio's log names mapped to components and principal values | `output/logdata.py`. Principal stresses and the right stretch are taken on the host from the point values |
+| Log data | The same producers, with FEBio's log names mapped to components and principal values | `output/logdata.py`. Principal stresses and the right stretch are kernels of the brick domain; for solids through `warp.fem` the principal stresses are taken on the host |
 | Timing | Producers run at output steps; one copy per variable | As proposed, for every state kept |
 | Memory | Results streamed to the writer per output step | Not built. Every state is kept (decision O3); the closure with all variables fits (section 6) |
 | Unknown names | Listed by the coverage report; the run proceeds | As proposed, for plot variables and for log records |
@@ -150,7 +153,7 @@ All four are open. "Built as" is what the code does while they are.
 | ID | Decision | Options | Proposed | Built as, and what was measured | For |
 | --- | --- | --- | --- | --- | --- |
 | O1 | How suite problems are compared. Of 374 suite inputs in the solid module, one requests log data | (a) Read FEBio's plot file from a pinned build run on the unmodified input (single precision). (b) Run FEBio on a copy with a log section added (12 digits) | (a) first; (b) where 1e-7 is not enough | (a). On `co62`, `mi06`, `di03` and `sh54`, every plot variable written here agreed with FEBio's file to the last digit of single precision or within 4e-7 relative, so single precision was enough to tell a right producer from a wrong one. The suite stores no plot file: `co62` is kept as a test with FEBio's values typed in. Log data (b) was used on generated small cases, not on suite inputs | Steve |
-| O2 | Where derived variables are computed | (a) On the device by the term that owns them. (b) On the host after the run | (a) | (a) for what needs the State or the contact points. The element mean, the order of components, and the two log-only quantities (principal stress, right stretch) are taken on the host from the point values | Warp team |
+| O2 | Where derived variables are computed | (a) On the device by the term that owns them. (b) On the host after the run | (a) | (a) for what needs the State or the contact points. For the brick domain the element mean, the principal stresses and the right stretch are taken on the device too (they cost a quarter of the closure's run on the host); the order of components is set on the host | Warp team |
 | O3 | Results in memory | (a) Stream each output step to the writer. (b) Keep all states | (a) for output | (b). The closure with all variables keeps 246 states; the process peaked at 3.0 GB of host memory (run and writing, 132 s in all), and the written files are 166 MB (plot) and 180 MB (log data) | Steve |
 | O4 | Outputs as objectives | An output used in a gradient must be a kernel on the State | Producers are kernels with `inputs` and `outputs` declared | The new domain producers are such kernels. The gap of a contact potential is a kernel but not differentiable in a useful way (a minimum over a selection); the smooth contact measures of [contact_in_run.md](contact_in_run.md) are the objectives | Warp team |
 
@@ -172,7 +175,7 @@ All four are open. "Built as" is what the code does while they are.
 
 All on CPU and on CUDA. `vo_fold_with_chords` is a new small case: the folded shell strip of `sh_self_contact_fold` with three springs in two discrete sets and the Output section of the closure input. Its reference is FEBio 4.13.0 (source build at `e4df3f8`, no MKL): the log records, the plot file and the data files. Tolerances are those of single precision (plot) and of two Newton solutions converged separately (log), not of round-off.
 
-**The closure.** `P2Prolapse_Mitral.feb` on one Quadro RTX 8000 with the `cudss` solve and the default (smooth) contact form: 245 steps, 107 s for the run and 132 s with the files written, and `inspect` lists no output as "not written". `examples/valve/mitral_closure.py` writes the plot file and the nine log data files and compares them with the files FEBio 4.9.0 wrote, which end at time 0.0135 where FEBio's run stops. At that time, here against FEBio:
+**The closure.** `P2Prolapse_Mitral.feb` on one Quadro RTX 8000 with the `cudss` solve and the default (smooth) contact form: 245 steps, and `inspect` lists no output as "not written". The run takes 79 s, of which 9.0 s is collecting the outputs of the 246 states; on `main`, before the registry, the same run takes 78 s with 7.6 s of collecting. (As first built the collecting took 43 s of a 112 s run: the right stretch was a host eigenvalue problem per integration point. It and the principal stresses are kernels now, and element means are taken on the device before the copy.) Writing the files adds about 25 s, measured before that change. `examples/valve/mitral_closure.py` writes the plot file and the nine log data files and compares them with the files FEBio 4.9.0 wrote, which end at time 0.0135 where FEBio's run stops. At that time, here against FEBio:
 
 | Region | `s1` mean (kPa) | `s1` 95th percentile | `E1` mean | `E1` 95th percentile |
 | --- | --- | --- | --- | --- |
@@ -197,7 +200,7 @@ With FEBio's form of the contact potential (`contact="febio"`, 286 steps) the sa
 - **Streaming** results to the writer (O3).
 - `beam stress` and other beam variables; variables of sticky contact; `rigid_body_data` and the other record kinds.
 - Output to OpenUSD, which the model note mentions.
-- The contact area kept under the interface's name in the results (`results.contact`) sums reference areas over both surfaces and is the older value; FEBio's, from current areas per surface, is the one written. One of the two should go.
+- Two areas are kept. `results.surface[surface]["contact area"]` is FEBio's (current areas, per surface) and is the one written. `results.contact[interface]["reference contact area"]` sums reference areas over both surfaces; it is the limit of the soft contact area of `contact/objectives.py` and the value `tests/test_valve_closure.py` pins. It had the name `contact area` until November 29. Whether to keep it is open.
 
 ## 8. Depends on
 

@@ -84,6 +84,41 @@ class RegistryTests(unittest.TestCase):
         finally:
             del registry.PLOT_VARIABLES["node number"]
 
+    def test_variable_without_data_is_not_listed(self):
+        # A Results built by hand holds no reaction forces, which the input
+        # requests. The file must not list a variable it has no data for: it
+        # did, and reading it back raised KeyError.
+        import tempfile
+
+        from warp_febio.io import write_vtkhdf, write_xplt
+
+        model = read_feb(CASES / "inputs" / f"{CASE}.feb")
+        results = one_state(model)
+        self.assertIn("reaction forces", model.plot_variables())
+        self.assertIsNone(results.states[0].reaction_force)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "out.xplt"
+            write_xplt(model, results, path)
+            written = read_xplt(path)
+            names = [i.name for i in written.dictionary["nodal"]]
+            self.assertEqual(names, ["displacement", "nodal velocity"])
+            for name in names:
+                self.assertEqual(written.variable(name).shape, (1, len(model.mesh.nodes), 3))
+            try:
+                import h5py
+            except ImportError:
+                self.skipTest("h5py is not installed")
+            write_vtkhdf(model, results, pathlib.Path(tmp) / "out.vtkhdf")
+            with h5py.File(pathlib.Path(tmp) / "out.vtkhdf") as f:
+                held = set(f["VTKHDF/PointData"]) | set(f["VTKHDF/CellData"])
+                self.assertEqual(set(f["VTKHDF/Steps/PointDataOffsets"]), set(f["VTKHDF/PointData"]))
+                self.assertEqual(set(f["VTKHDF/Steps/CellDataOffsets"]), set(f["VTKHDF/CellData"]))
+        self.assertIn("displacement", held)
+        self.assertNotIn("reaction forces", held)
+        # One number per surface has no cell to be on.
+        self.assertIn("contact area", model.plot_variables())
+        self.assertNotIn("contact area", held)
+
     def test_unknown_name_is_reported_and_the_model_stays_runnable(self):
         model = read_feb(CASES / "inputs" / f"{CASE}.feb")
         plot = next(c for c in model.output.children if c.tag == "plotfile")
