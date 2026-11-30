@@ -1,4 +1,4 @@
-"""Fixed rigid bodies, kept as geometry: what the model says about them.
+"""Rigid bodies whose motion the input gives, kept as geometry: what the model says about them.
 
 No Warp here, so the field table can use it; the term is in rigid.py.
 
@@ -14,27 +14,108 @@ FEBio counterpart
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidBC.cpp
 
 What is read here
-    Only the case in which a rigid body is fixed in all six components. It
-    then never moves, so it needs no unknowns, no mass and no rigid solver:
-    its part is geometry that other terms may query (a contact target). The
-    nodes stay in the field table, with every component fixed, so the
-    matrix pattern is untouched. This is how the image-derived target
-    surfaces of the FEBio FINESSE inputs are written (FEBio model
-    repository, project 137).
+    A rigid body none of whose six components is an unknown. It needs no
+    unknowns, no mass and no rigid solver: its part is geometry that other
+    terms may query (a contact target), and its nodes stay in the field
+    table so that the matrix pattern is untouched.
+
+    Fixed in all six components: the nodes are fixed. This is how the
+    image-derived target surfaces of the FEBio FINESSE inputs are written
+    (FEBio model repository, project 137).
+
+    Moved by the input (decision W1 (a) of docs/design/valve_workflow.md):
+    in every analysis step each of the six components is fixed
+    ("rigid_fixed"), prescribed ("rigid_displacement" for x, y, z,
+    "rigid_rotation" for Ru, Rv, Rw: value times load curve, plus the
+    value at the start of the step with `relative`), or, for one rotation
+    component, set by a "rigid revolute joint" with `prescribed_rotation`
+    to a body whose rotation is known. The nodes are then prescribed, each
+    to
+
+        u(X, t) = d(t) + Q(t) (X - c) - (X - c)
+
+    with d the three translations, Q the rotation of the rotation vector
+    (Ru, Rv, Rw) (FERigidSolverNew::UpdateRigidBodies, the branch for a body
+    whose rotations are all known), and c the center of mass: the
+    `center_of_mass` of the material if given, otherwise the centroid of
+    the part's volume (FERigidBody::UpdateCOM), computed here for tet4 and
+    hex8 parts. This is how the clip of the open mitral dilation input moves
+    in its published step (FEBio model repository, project 134).
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/RigidBC.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidRevoluteJoint.cpp
+
+Same as FEBio
+    A fixed translation keeps the value it has when its step starts. So do
+    the rotations of a step in which none is prescribed. In a step that
+    prescribes any rotation component, the rotation vector is made of the
+    prescribed values alone and a fixed component of it is zero, whatever
+    the body's rotation was before (FERigidSolverNew::UpdateRigidBodies,
+    `m_bpofr`): a rotation prescribed in one step and fixed in the next,
+    beside another that is then prescribed, returns to zero. FEBio's way
+    to keep it is in the input: prescribe all three rotation components
+    with `relative` (a value of zero for those to keep); each then starts
+    from the body's rotation vector when the step starts, and the
+    increments add to that vector component by component. `relative` on
+    some prescribed rotations and not on all three components is an error
+    in FEBio ("All or none rigid rotations must have relative flag set"),
+    and is refused here. A fixed component is not moved by a joint. A
+    component named by no condition in a step is an unknown in FEBio, and
+    the body is refused here. `bk_rigid_lid_moved` runs each of these
+    against FEBio.
+
+    Which condition holds a component in which step is FEBio's order of
+    activation, replayed in `rigid_motions`. Two consequences that are easy
+    to miss: a `relative` condition of the model takes its reference once,
+    at the start of the run, not at every step; and when a condition
+    declared in a step ends, its component is open from then on, even if a
+    `rigid_fixed` of the model names it (the body is then refused here).
+
+    The clip of the open mitral dilation input does not meet the rule
+    about fixed rotations: its arms are turned by joints, whose rotation
+    FEBio composes with the body's rotation so far.
+
+Different, and why
+    The revolute joint. FEBio enforces the prescribed angle by a penalty
+    with augmentations (FERigidRevoluteJoint), so its body follows the
+    angle to the joint's tolerance and carries inertia while it does. Here
+    the body is placed at the angle. Read only where that is all the joint
+    can do: the rotation axis is a coordinate axis, the joint origin is the
+    center of mass of the body that turns, every other component of both
+    bodies is fixed or prescribed. The sign follows FEBio: the joint's
+    `rotation` is the angle of `body_b` relative to `body_a`, so with
+    `body_b` known `body_a` turns by the angle of `body_b` minus `rotation`
+    (measured on FEBio's run of the dilation input, valve_workflow.md,
+    section 7: 4.4e-5 rad apart in the first time step, 4.2e-7 from the
+    third on).
 
 Reserved, not implemented
-    A rigid body with any free or prescribed component, rigid loads,
-    joints and connectors (decision B1 of docs/design/constraints.md), and
-    dropping the nodes of a fixed body from the field table.
+    A rigid body with an unknown component, rigid loads, initial
+    conditions, other connectors (decision W1 (b), B1 of
+    docs/design/constraints.md), a moving rigid shell part, and dropping the
+    nodes of a rigid body from the field table.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass, field
 
 import numpy as np
 
 MATERIAL = "rigid body"
 FIXED = "rigid_fixed"
+DISPLACEMENT = "rigid_displacement"
+ROTATION = "rigid_rotation"
+REVOLUTE = "rigid revolute joint"
 _COMPONENTS = ("Rx_dof", "Ry_dof", "Rz_dof", "Ru_dof", "Rv_dof", "Rw_dof")
+# The `dof` of a prescribed rigid condition -> index among the six components.
+_PRESCRIBED_DOF = {DISPLACEMENT: {"x": 0, "y": 1, "z": 2}, ROTATION: {"Ru": 3, "Rv": 4, "Rw": 5}}
+# Element types whose volume centroid is computed here.
+_CENTROID_TYPES = ("tet4", "hex8")
+
+
+class RigidMotionError(ValueError):
+    """A rigid body this draft cannot move. The message says why."""
 
 
 def rigid_materials(model) -> list:
@@ -48,21 +129,13 @@ def rigid_records(model) -> list:
 
 
 def fixed_rigid_materials(model) -> set:
-    """Names of the rigid materials whose body is fixed in all six components.
+    """Names of the rigid materials whose body is fixed in all six components
+    in every step.
 
     A "rigid_fixed" entry names its body by the material name in `rb`
     (FEBio also accepts the material ID). Several entries for one body add up.
     """
-    by_id = {str(m.id): m.name for m in model.materials}
-    fixed = {name: set() for name in rigid_materials(model)}
-    for r in rigid_records(model):
-        if r.tag != "rigid_bc" or r.type != FIXED:
-            continue
-        rb = str(r.get("rb"))
-        name = rb if rb in fixed else by_id.get(rb.split(".", maxsplit=1)[0])
-        if name in fixed:
-            fixed[name] |= {c for c in _COMPONENTS if r.get(c, 0)}
-    return {name for name, components in fixed.items() if len(components) == len(_COMPONENTS)}
+    return {name for name, motion in rigid_motions(model)[0].items() if not motion.moves}
 
 
 def is_fixed_rigid_part(model, block_name: str) -> bool:
@@ -81,3 +154,428 @@ def fixed_rigid_nodes(model) -> np.ndarray:
         np.unique(b.connectivity) for b in model.mesh.blocks if fixed and model.domain_of(b.name).material in fixed
     ]
     return np.unique(np.concatenate(nodes)).astype(np.int32) if nodes else np.zeros(0, np.int32)
+
+
+def _body_name(model, rb) -> str | None:
+    """Material name of the body a record names by name or by material ID."""
+    names = rigid_materials(model)
+    rb = str(rb)
+    if rb in names:
+        return rb
+    by_id = {str(m.id): m.name for m in model.materials}
+    name = by_id.get(rb.split(".", maxsplit=1)[0])
+    return name if name in names else None
+
+
+def step_rigid_records(model, step: int) -> list:
+    """The Rigid entries that act in analysis step `step`: those of the model
+    and those declared in the step (FEBio activates a step's own conditions
+    with the step and deactivates them when it ends)."""
+    own = [c for r in model.steps[step].other if r.tag == "Rigid" for c in r.children]
+    return rigid_records(model) + own
+
+
+@dataclass
+class _Component:
+    """How one of the six components of a body is set in one step."""
+
+    kind: str  # "fixed", "prescribed" or "joint"
+    value: float = 0.0
+    load_controller: int | None = None
+    relative: bool = False
+    other: str | None = None  # joint: the body whose angle this one follows
+    name: str = ""
+    # prescribed with `relative`: the step at whose start the condition was
+    # activated, where FEBio takes its reference (FERigidPrescribedBC::Activate).
+    # 0 for a condition of the model as for one of the first step.
+    reference_step: int = 0
+    origin: np.ndarray = field(default_factory=lambda: np.zeros(3))  # joint: its origin
+
+
+@dataclass
+class RigidMotion:
+    """The motion of one rigid body that the input sets completely.
+
+    `steps[s][c]` says how component c (x, y, z, Ru, Rv, Rw) is set while
+    analysis step s runs; `ends[s]` is the end time of step s.
+    """
+
+    material: str
+    center: np.ndarray | None  # (3,), or None when the body never turns
+    steps: list
+    ends: list
+    moves: bool = False
+
+    def components(self, model, motions: dict, step: int, time: float) -> np.ndarray:
+        """(6,) translations and rotation vector at `time` of step `step`."""
+        out = np.zeros(6)
+        start = self.components(model, motions, step - 1, self.ends[step - 1]) if step > 0 else np.zeros(6)
+        # FEBio: with any rotation prescribed, the rotation vector is the
+        # prescribed values and its fixed components are zero.
+        reset = any(how.kind == "prescribed" for how in self.steps[step][3:])
+        for c, how in enumerate(self.steps[step]):
+            if how.kind == "fixed":
+                out[c] = 0.0 if (c >= 3 and reset) else start[c]
+                continue
+            f = 1.0 if how.load_controller is None else model.load_controller(how.load_controller).value(time)
+            if how.kind == "prescribed":
+                reference = 0.0
+                if how.relative and how.reference_step > 0:
+                    k = how.reference_step - 1
+                    reference = start[c] if k == step - 1 else self.components(model, motions, k, self.ends[k])[c]
+                out[c] = how.value * f + reference
+            else:  # joint: the angle of body_b less the joint's rotation
+                out[c] = motions[how.other].components(model, motions, step, time)[c] - how.value * f
+        return out
+
+    def displacement(self, model, motions: dict, step: int, time: float, X: np.ndarray) -> np.ndarray:
+        """(n, 3) displacement of the points `X` (n, 3) of the body."""
+        q = self.components(model, motions, step, time)
+        u = np.broadcast_to(q[:3], X.shape).copy()
+        angle = float(np.linalg.norm(q[3:]))
+        if angle > 0.0:
+            r = X - self.center
+            u += r @ rotation_matrix(q[3:]).T - r
+        return u
+
+
+def rotation_matrix(vector: np.ndarray) -> np.ndarray:
+    """Rotation by the rotation vector `vector` (axis times angle), as
+    FEBio's quatd(vec3d) and quatd::RotateVector give it (Rodrigues)."""
+    angle = float(np.linalg.norm(vector))
+    if angle == 0.0:
+        return np.eye(3)
+    k = np.asarray(vector, dtype=np.float64) / angle
+    K = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    return np.eye(3) + np.sin(angle) * K + (1.0 - np.cos(angle)) * (K @ K)
+
+
+def volume_centroid(model, material: str) -> np.ndarray:
+    """Centroid of the volume of the parts of a rigid material.
+
+    FEBio integrates the density over the elements (FERigidBody::UpdateCOM);
+    with one density per body that is the volume centroid. tet4 exactly;
+    hex8 with the 2x2x2 Gauss rule, as FEBio's element.
+    """
+    volume, moment = 0.0, np.zeros(3)
+    for b in model.mesh.blocks:
+        if model.domain_of(b.name).material != material:
+            continue
+        x = model.mesh.nodes[b.connectivity]
+        if b.febio_type == "tet4":
+            v = np.einsum("ei,ei->e", x[:, 1] - x[:, 0], np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0])) / 6.0
+            volume += v.sum()
+            moment += (v[:, None] * x.mean(axis=1)).sum(axis=0)
+        elif b.febio_type == "hex8":
+            g = 1.0 / np.sqrt(3.0)
+            signs = np.array(
+                [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
+                dtype=np.float64,
+            )
+            for point in signs * g:
+                N = 0.125 * np.prod(1.0 + signs * point, axis=1)
+                dN = 0.125 * np.stack(
+                    [signs[:, a] * np.prod(np.delete(1.0 + signs * point, a, axis=1), axis=1) for a in range(3)], axis=1
+                )
+                J = np.einsum("na,eni->eia", dN, x)
+                w = np.linalg.det(J)
+                volume += w.sum()
+                moment += (w[:, None] * np.einsum("n,eni->ei", N, x)).sum(axis=0)
+        else:
+            raise RigidMotionError(
+                f"rigid body {material!r} turns and has no center_of_mass; the centroid of a "
+                f"{b.febio_type} part is not computed here"
+            )
+    if volume <= 0.0:
+        raise RigidMotionError(f"rigid body {material!r} has no volume")
+    return moment / volume
+
+
+def _axis_index(axis) -> int | None:
+    """0, 1 or 2 if `axis` is along a coordinate axis in the positive sense."""
+    a = np.asarray(axis, dtype=np.float64).ravel()
+    if a.shape != (3,) or np.linalg.norm(a) == 0.0:
+        return None
+    a = a / np.linalg.norm(a)
+    k = int(np.argmax(abs(a)))
+    return k if a[k] > 1.0 - 1e-12 else None
+
+
+def rigid_motions(model) -> tuple:
+    """The rigid bodies the input moves, and the ones it does not settle.
+
+    Returns:
+        (motions, problems): `motions` maps the material name of every rigid
+        body whose six components are set in every step to its RigidMotion
+        (a body fixed throughout included, with `moves` False); `problems`
+        maps the name of every other rigid body to the reason.
+    """
+    from ..model.activity import step_spans
+
+    names = rigid_materials(model)
+    if not names:
+        return {}, {}
+    ends = [span.end for span in step_spans(model)]
+    plans = {name: [[None] * 6 for _ in ends] for name in names}
+    joints = [[] for _ in ends]
+    problems: dict = {}
+
+    def problem(name, text):
+        problems.setdefault(name, text)
+
+    def read(records) -> list:
+        """The records as (kind, body, ...) items, in file order."""
+        items = []
+        for r in records:
+            if r.tag == "rigid_bc":
+                name = _body_name(model, r.get("rb"))
+                if name is None:
+                    continue
+                if r.type == FIXED:
+                    items.append(
+                        ("fixed", name, [c for c, tag in enumerate(_COMPONENTS) if r.get(tag, 0)], r.name or "")
+                    )
+                elif r.type in _PRESCRIBED_DOF:
+                    c = _PRESCRIBED_DOF[r.type].get(str(r.get("dof")))
+                    value = r.child("value")
+                    if c is None or value is None or not isinstance(value.value, (int, float)):
+                        problem(name, f"{r.type} {r.name or ''}: dof or value not read")
+                        continue
+                    lc = value.attrs.get("lc")
+                    how = _Component(
+                        "prescribed",
+                        float(value.value),
+                        int(lc) if lc else None,
+                        bool(r.get("relative", 0)),
+                        None,
+                        r.name or "",
+                    )
+                    items.append(("prescribed", name, c, how))
+                else:
+                    problem(name, f"rigid condition {r.type!r} is not read")
+            elif r.tag == "rigid_connector":
+                a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
+                for name in (a, b):
+                    if name is not None and (r.type != REVOLUTE or not r.get("prescribed_rotation", 0)):
+                        problem(
+                            name, f"connector {r.type!r} without a prescribed rotation leaves the body to the loads"
+                        )
+                if r.type != REVOLUTE or not r.get("prescribed_rotation", 0) or a is None or b is None:
+                    continue
+                axis = _axis_index(r.get("rotation_axis"))
+                rotation = r.child("rotation")
+                if axis is None or rotation is None:
+                    problem(a, f"joint {r.name or ''}: the rotation axis is not a coordinate axis")
+                    continue
+                lc = rotation.attrs.get("lc")
+                how = _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or "")
+                how.origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
+                items.append(("joint", a, 3 + axis, how))
+            else:
+                for name in names:
+                    problem(name, f"Rigid entry <{r.tag}> is not read")
+        return items
+
+    # FEBio's order of activation, replayed (RigidBC.cpp). The conditions of
+    # the model are activated once, before the first step; those of a step
+    # when it starts, and deactivated when it ends.
+    #   rigid_fixed, Activate       fixes the components it names that are open
+    #   rigid_fixed, Deactivate     opens those of its components that are fixed
+    #   prescribed, Activate        takes its component, fixed or not, and with
+    #                               `relative` takes its reference there and then
+    #   prescribed, Deactivate      opens its component
+    # So a component is open after a step-declared condition on it ends,
+    # whatever a condition of the model says of it, and a `relative`
+    # condition of the model is relative to the start of the run, not of
+    # each step.
+    state = {name: [None] * 6 for name in names}
+    opened = {name: [""] * 6 for name in names}
+    opened_at_start = {name: [""] * 6 for name in names}
+    opened_before = {name: [[""] * 6 for _ in ends] for name in names}
+
+    def activate(items, first_step):
+        for kind, name, *rest in items:
+            if kind == "fixed":
+                for c in rest[0]:
+                    if state[name][c] is None:
+                        state[name][c] = _Component("fixed", name=rest[1])
+            elif kind == "prescribed":
+                c, how = rest
+                how.reference_step = first_step
+                state[name][c] = how
+
+    def deactivate(items, step_id):
+        for kind, name, *rest in items:
+            if kind == "fixed":
+                for c in rest[0]:
+                    if state[name][c] is not None and state[name][c].kind == "fixed":
+                        state[name][c] = None
+                        opened[name][c] = f"open since rigid_fixed {rest[1]!r} of step {step_id} ended"
+            elif kind == "prescribed":
+                c, how = rest
+                state[name][c] = None
+                opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
+
+    top = read(rigid_records(model))
+    activate(top, 0)
+    for s in range(len(ends)):
+        own = read([c for r in model.steps[s].other if r.tag == "Rigid" for c in r.children])
+        activate(own, s)
+        for name in names:
+            plans[name][s] = list(state[name])
+        joints[s] = [(name, c, how) for kind, name, c, how in top + own if kind == "joint"]
+        deactivate(own, model.steps[s].id)
+        for name in names:
+            for c in range(6):
+                if plans[name][s][c] is not None:
+                    opened_before[name][s][c] = ""
+                else:
+                    opened_before[name][s][c] = opened_at_start[name][c]
+            opened_at_start[name] = list(opened[name])
+
+    # A joint places a component only where no condition of the step holds
+    # it: a fixed component has no equation in FEBio, so the joint's penalty
+    # cannot turn it.
+    for s, found in enumerate(joints):
+        for name, c, how in found:
+            if plans[name][s][c] is None:
+                plans[name][s][c] = how
+    # FEBio's check on the rotations of a step (FERigidSolver::InitTimeStep
+    # of the rigid bodies): with any rotation prescribed, `relative` is set
+    # on all three components or on none, a fixed one counting as not set.
+    for name in names:
+        for s, step in enumerate(plans[name]):
+            relative = [how is not None and how.kind == "prescribed" and how.relative for how in step[3:]]
+            if any(how is not None and how.kind == "prescribed" for how in step[3:]) and len(set(relative)) > 1:
+                problem(
+                    name,
+                    f"step {model.steps[s].id}: `relative` is set on some rotation components and not on all three; "
+                    "FEBio stops with an error on this",
+                )
+
+    motions: dict = {}
+    for name in names:
+        if name in problems:
+            continue
+        plan = plans[name]
+        open_ = [(s, c) for s in range(len(ends)) for c in range(6) if plan[s][c] is None]
+        if open_:
+            s, c = open_[0]
+            why = opened_before[name][s][c]
+            problems[name] = (
+                f"component {_COMPONENTS[c][:2]} is neither fixed nor prescribed in step {model.steps[s].id}"
+                + (f" ({why}; FEBio leaves it open whatever a condition of the model says)" if why else "")
+                + ": the body would move under the loads"
+            )
+            continue
+        turns = any(how.kind != "fixed" for step in plan for how in step[3:])
+        moves = any(how.kind != "fixed" for step in plan for how in step)
+        shells = [
+            b.name
+            for b in model.mesh.blocks
+            if model.domain_of(b.name).material == name and model.domain_of(b.name).kind == "ShellDomain"
+        ]
+        if moves and shells:
+            problems[name] = f"a rigid shell part that moves ({shells[0]}) is not read"
+            continue
+        center = None
+        if turns:
+            declared = model.material(name).value("center_of_mass")
+            try:
+                center = (
+                    np.asarray(declared, dtype=np.float64).ravel()
+                    if declared is not None
+                    else volume_centroid(model, name)
+                )
+            except RigidMotionError as err:
+                problems[name] = str(err)
+                continue
+        motions[name] = RigidMotion(name, center, plan, ends, moves)
+    # A joint needs the other body's angle, and can only place its own body.
+    changed = True
+    while changed:
+        changed = False
+        for name, motion in list(motions.items()):
+            for step in motion.steps:
+                for c, how in enumerate(step):
+                    if how.kind != "joint":
+                        continue
+                    other = motions.get(how.other)
+                    reason = None
+                    if other is None:
+                        reason = f"joint {how.name}: the motion of {how.other!r} is not set by the input"
+                    elif any(h.kind == "joint" for st in other.steps for h in st):
+                        reason = f"joint {how.name}: {how.other!r} is itself placed by a joint"
+                    elif np.linalg.norm(how.origin - motion.center) > 1e-9 * max(1.0, np.linalg.norm(motion.center)):
+                        reason = f"joint {how.name}: its origin is not the center of mass of {name!r}"
+                    elif any(
+                        h.kind != "fixed" for st in motion.steps for k, h in enumerate(st[3:]) if 3 + k != c
+                    ) or any(h.kind != "fixed" for st in other.steps for k, h in enumerate(st[3:]) if 3 + k != c):
+                        reason = f"joint {how.name}: a rotation about another axis is prescribed"
+                    if reason is not None and name in motions:
+                        problems[name] = reason
+                        del motions[name]
+                        changed = True
+    return motions, problems
+
+
+def geometry_rigid_materials(model) -> set:
+    """Names of the rigid materials kept as geometry: fixed, or moved by the input."""
+    return set(rigid_motions(model)[0])
+
+
+def moving_rigid_nodes(model) -> dict:
+    """Material name -> indices of the nodes of the parts of each rigid body
+    that the input moves (not the bodies fixed throughout)."""
+    motions, _ = rigid_motions(model)
+    out = {}
+    for name, motion in motions.items():
+        if not motion.moves:
+            continue
+        nodes = [np.unique(b.connectivity) for b in model.mesh.blocks if model.domain_of(b.name).material == name]
+        if nodes:
+            out[name] = np.unique(np.concatenate(nodes)).astype(np.int32)
+    return out
+
+
+def is_geometry_rigid_part(model, block_name: str) -> bool:
+    """True if the part's material is a rigid body kept as geometry."""
+    try:
+        material = model.domain_of(block_name).material
+    except KeyError:
+        return False
+    return material in geometry_rigid_materials(model)
+
+
+def rotations_returned_to_zero(model) -> list:
+    """(material, step id, components) for every step in which FEBio's rule
+    takes a rotation the body has back to zero: the step prescribes a
+    rotation, and a fixed rotation component was not zero when it started."""
+    motions, _ = rigid_motions(model)
+    out = []
+    for name, motion in motions.items():
+        for s in range(1, len(motion.steps)):
+            step = motion.steps[s]
+            if not any(how.kind == "prescribed" for how in step[3:]):
+                continue
+            start = motion.components(model, motions, s - 1, motion.ends[s - 1])
+            lost = [_COMPONENTS[c][:2] for c in range(3, 6) if step[c].kind == "fixed" and start[c] != 0.0]
+            if lost:
+                out.append((name, model.steps[s].id, lost))
+    return out
+
+
+def rigid_part_nodes(model) -> dict:
+    """Material name -> indices of the nodes of the parts of every rigid body,
+    whether or not the body is read."""
+    out = {}
+    names = set(rigid_materials(model))
+    for b in model.mesh.blocks:
+        try:
+            material = model.domain_of(b.name).material
+        except KeyError:
+            continue
+        if material in names:
+            nodes = np.unique(b.connectivity).astype(np.int32)
+            out[material] = np.union1d(out[material], nodes) if material in out else nodes
+    return out

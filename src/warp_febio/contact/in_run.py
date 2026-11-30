@@ -66,6 +66,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import State, Term
+from ..constraints.rigid_parts import moving_rigid_nodes
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
 from .gap import febio_point_gap, point_pressure
@@ -156,6 +157,15 @@ def inspect_contact(record, model):
     note = "pairs found at every iterate; tangent in a matrix of its own"
     if float(record.get("w_tol", 0.0)) > 0.0:
         note += "; w_tol is applied per point pair here and per element pair in FEBio, so results differ from FEBio's"
+    # A surface on a rigid body that the input moves: its points follow the
+    # body and the force on them is not used. That runs, and no case
+    # compares it with FEBio yet.
+    moved = moving_rigid_nodes(model)
+    if moved:
+        on_surfaces = np.unique(np.concatenate([np.concatenate(model.mesh.surfaces[n].facets) for n in names]))
+        for material, nodes in moved.items():
+            if np.isin(on_surfaces, nodes).any():
+                note += f"; a surface is on rigid body {material!r}, which the input moves: runs, not yet compared with FEBio"
     return IMPLEMENTED, note
 
 

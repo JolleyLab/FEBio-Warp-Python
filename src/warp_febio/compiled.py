@@ -31,8 +31,17 @@ except ImportError as err:  # the model and I/O layers work without Warp
     ) from err
 
 from .constraints.prescribed import PrescribedValueError, nodal_scale
+from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
-from .constraints.rigid_parts import fixed_rigid_materials, rigid_materials
+from .constraints.rigid_parts import REVOLUTE as RIGID_REVOLUTE
+from .constraints.rigid_parts import ROTATION as RIGID_ROTATION
+from .constraints.rigid_parts import (
+    fixed_rigid_materials,
+    rigid_materials,
+    rigid_motions,
+    rigid_part_nodes,
+    rotations_returned_to_zero,
+)
 from .coverage import (
     CONTROL_IMPLEMENTED,
     CONTROL_NO_EFFECT,
@@ -64,6 +73,31 @@ DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
 # Contact interfaces that are built for a start at time zero only: declared in
 # a step after the first, they are refused (docs/design/steps.md, section 9).
 ACTIVATED_AT_TIME_ZERO_ONLY = ("sliding-elastic",)
+
+
+def _rigid_support(record, model, moved: dict, fixed: set) -> tuple:
+    """(status, note) of one entry of a Rigid section: read when every body
+    it names is kept as geometry (constraints/rigid_parts.py)."""
+    by_id = {str(m.id): m.name for m in model.materials}
+
+    def body(tag):
+        rb = str(record.get(tag))
+        return rb if rb in moved else by_id.get(rb.split(".", maxsplit=1)[0])
+
+    if record.tag == "rigid_bc" and record.type in (RIGID_FIXED, RIGID_DISPLACEMENT, RIGID_ROTATION):
+        name = body("rb")
+        if name in fixed:
+            return IMPLEMENTED, "the body is fixed in all six components"
+        if name in moved:
+            return IMPLEMENTED, "the body is moved by the input: no unknowns"
+        return NOT_SUPPORTED, ""
+    if record.tag == "rigid_connector" and record.type == RIGID_REVOLUTE:
+        if body("body_a") in moved and body("body_b") in moved:
+            return (
+                IMPLEMENTED,
+                "prescribed rotation: body_a is placed at the angle; FEBio follows it by a penalty with augmentations",
+            )
+    return NOT_SUPPORTED, ""
 
 
 def inspect(
@@ -115,6 +149,7 @@ def inspect(
 
     # Domains, elements and materials.
     fixed_rigid = fixed_rigid_materials(model)
+    rigid_moved, rigid_problems = rigid_motions(model)
     for block in model.mesh.blocks:
         try:
             dom = model.domain_of(block.name)
@@ -129,22 +164,32 @@ def inspect(
         dtype = dom.params.attrs.get("type")
         where = f"part {block.name}"
         if dom.material in rigid_materials(model):
-            # A rigid body: read only when it is fixed in all six components,
-            # as geometry (constraints/rigid_parts.py).
+            # A rigid body: read as geometry when it is fixed in all six
+            # components, or when the input sets all six in every step
+            # (constraints/rigid_parts.py).
             fixed = dom.material in fixed_rigid
+            moved = dom.material in rigid_moved and not fixed
             rep.add(
                 "domain",
                 f"rigid, {block.febio_type}",
-                IMPLEMENTED if fixed else NOT_SUPPORTED,
+                IMPLEMENTED if fixed or moved else NOT_SUPPORTED,
                 where,
-                "fixed rigid body: geometry only, nodes fixed" if fixed else "a rigid body that can move",
+                "fixed rigid body: geometry only, nodes fixed"
+                if fixed
+                else "rigid body moved by the input: geometry only, nodes prescribed"
+                if moved
+                else "a rigid body that can move: " + rigid_problems.get(dom.material, ""),
             )
             rep.add(
                 "material",
                 "rigid body",
-                IMPLEMENTED if fixed else NOT_SUPPORTED,
+                IMPLEMENTED if fixed or moved else NOT_SUPPORTED,
                 f"material {dom.material}",
-                "its parameters have no effect on a fixed body" if fixed else "",
+                "its parameters have no effect on a fixed body"
+                if fixed
+                else "only center_of_mass is used: the body has no unknowns, so no mass"
+                if moved
+                else "",
             )
             continue
         rows = line_support(model, block, dom) if line_support is not None else None
@@ -175,6 +220,14 @@ def inspect(
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
             elif dom.kind == "ShellDomain" and c.tag == "shell_normal_nodal" and c.value == 1:
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
+            elif c.tag in ("secant_stress", "secant_tangent") and c.value == 0:
+                # FEBio's default (FEElasticShellDomain, FEElasticSolidDomain):
+                # the stress and the tangent of the material, which is what
+                # is computed here. With 1 FEBio takes the material's secant
+                # forms, which are not built.
+                rep.add(
+                    "domain setting", c.tag, IMPLEMENTED, where, "0, FEBio's default: the material's stress and tangent"
+                )
             else:
                 rep.add("domain setting", c.tag, NOT_SUPPORTED, where)
         try:
@@ -324,7 +377,23 @@ def inspect(
                 )
             rep.add("contact", r.type or r.tag, status, f"step {step.id}: {r.name or ''}", note)
         for r in step.other:
+            if r.tag == "Rigid":
+                for c in r.children:
+                    status, note = _rigid_support(c, model, rigid_moved, fixed_rigid)
+                    rep.add("Rigid", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
+                continue
             rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
+    for name, step_id, lost in rotations_returned_to_zero(model):
+        # FEBio's rule, followed; said out loud because it moves the body.
+        rep.add(
+            "Rigid",
+            "rigid_rotation",
+            IMPLEMENTED,
+            f"step {step_id}: body {name}",
+            f"this step prescribes a rotation, so the fixed rotation component(s) {', '.join(lost)} return to zero "
+            "from the value the body had, as in FEBio. To keep them, prescribe all three rotation components "
+            "with relative 1 (zero for those to keep)",
+        )
     for r in model.boundary:
         _inspect_bc(r, model, rep)
     for step in model.steps:
@@ -346,18 +415,8 @@ def inspect(
             continue
         if r.tag == "Rigid":
             for c in r.children:
-                ok = (
-                    c.tag == "rigid_bc"
-                    and c.type == RIGID_FIXED
-                    and (str(c.get("rb")) in fixed_rigid or not rigid_materials(model))
-                )
-                rep.add(
-                    "Rigid",
-                    c.type or c.tag,
-                    IMPLEMENTED if ok and fixed_rigid else NOT_SUPPORTED,
-                    c.name or "",
-                    "the body is fixed in all six components" if ok and fixed_rigid else "",
-                )
+                status, note = _rigid_support(c, model, rigid_moved, fixed_rigid)
+                rep.add("Rigid", c.type or c.tag, status, c.name or "", note)
             continue
         if r.children:
             for c in r.children:
@@ -565,6 +624,25 @@ def _inspect_bc(r, model, rep, prefix=""):
         else:
             if status == IMPLEMENTED and r.child("value").attrs.get("type") in ("map", "math"):
                 note = "one value per node, from a NodeData map"
+    # A node of a rigid body follows the body. FEBio 4.13.0: a fixed
+    # condition on such a node changes nothing (the same result with and
+    # without it), and a prescribed one stops the run at initialization
+    # with "Rigid nodes cannot be prescribed."
+    nodes = model.mesh.node_set_indices(r.attrs["node_set"])
+    for material, rigid_nodes in rigid_part_nodes(model).items():
+        shared = int(np.isin(nodes, rigid_nodes).sum())
+        if not shared:
+            continue
+        if r.type in _BC_PRESCRIBED:
+            status = NOT_SUPPORTED
+            note = (
+                f"{shared} of its nodes belong to rigid body {material!r}: FEBio stops with "
+                '"Rigid nodes cannot be prescribed"'
+            )
+        elif status == IMPLEMENTED:
+            note = (note + "; " if note else "") + (
+                f"no effect on {shared} node(s) of rigid body {material!r}, which follow the body, as in FEBio"
+            )
     rep.add("boundary condition", r.type, status, where, note)
 
 

@@ -4,7 +4,7 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 
 **Status, November 28, 2026.** Still design only for constraints. On the loads side, `nodal_load`, `nodal_force` and `mass damping` now exist as templates ([trusses_and_springs.md](trusses_and_springs.md), [dynamics.md](dynamics.md)), and a load written inside the single step of a model is built as a load of the model. The constant body force (`const`, `body force`) exists too ([dynamics.md](dynamics.md)); suite problems `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` run with it.
 
-**Status, November 29, 2026.** `normal displacement`, linear constraints and rigid bodies that move are still design only, and the coverage report refuses them. Three things of this area were built since, with shape enforcement and with the analysis steps, and the `constraints/` package now holds them. A prescribed displacement can take one value per node from a scalar `NodeData` map (`constraints/prescribed.py`). FEBio's `slide-line` constraint is a term of a run (`constraints/slide_line.py`; [shape_enforcement.md](shape_enforcement.md)). A rigid body that is fixed in all six components is read as geometry, with its nodes fixed in the field table (`constraints/rigid_parts.py`, `constraints/rigid.py`). With several analysis steps, the conditions of a step act while it runs, and the field table holds one mask per step with the matrix pattern unchanged ([steps.md](steps.md)), which is option (a) of decision B3.
+**Status, November 29, 2026.** `normal displacement`, linear constraints and rigid bodies that respond to load are still design only, and the coverage report refuses them. A rigid body whose six components the input fixes or prescribes in every step is moved as geometry since November 29 (`constraints/rigid_parts.py`; [valve_workflow.md](valve_workflow.md), decision W1 (a)): `rigid_displacement`, `rigid_rotation`, and a `rigid revolute joint` with a prescribed rotation where it leaves no other freedom, against FEBio on two small cases (`tests/test_rigid_moved.py`). FEBio's rules for the rotation of such a body across steps are followed, and the coverage report says where they move a body (a rotation fixed in a step that prescribes another returns to zero; to keep it, all three components are prescribed with `relative`). Three other things of this area were built since the first draft, with shape enforcement and with the analysis steps, and the `constraints/` package now holds them. A prescribed displacement can take one value per node from a scalar `NodeData` map (`constraints/prescribed.py`). FEBio's `slide-line` constraint is a term of a run (`constraints/slide_line.py`; [shape_enforcement.md](shape_enforcement.md)). A rigid body that is fixed in all six components is read as geometry, with its nodes fixed in the field table (`constraints/rigid_parts.py`, `constraints/rigid.py`). With several analysis steps, the conditions of a step act while it runs, and the field table holds one mask per step with the matrix pattern unchanged ([steps.md](steps.md)), which is option (a) of decision B3.
 
 **Scope.** The one boundary condition the open TPVR input needs that the run path does not have, `normal displacement`, and a statement of how the masking approach would extend to the constraint types that are reserved.
 
@@ -62,6 +62,7 @@ In TPVR file 3599 there are two, one on each crimping tube, each with `scale` 22
 | B1 | Linear constraints and rigid bodies with masking | Routes A and B of section 7 | None yet. Point 1 of the run path note asks Steve whether numbering by (node, variable) loses anything these need | Steve |
 | B2 | Prescribed values as parameters | (a) Constants from load curves. (b) Device arrays that carry gradients | (b). The adjoint solution already gives the sensitivity to a prescribed displacement, so the crimp depth and similar values become design variables at no extra solve | Warp team |
 | B3 | When boundary conditions change between steps | (a) Rebuild the masks, keep the matrix pattern. (b) Renumber | (a), which is why masking was chosen. Built as (a) ([steps.md](steps.md)); still open | Steve |
+| B4 | The rotation of a rigid body across steps | FEBio's rules as they are (a fixed rotation is zero in a step that prescribes another; `relative` on all three keeps the vector and adds to it). Or, in addition, an argument of a run that composes a step's prescribed rotation with the body's orientation when the step starts, which FEBio's prescribed rotations cannot express | FEBio's rules, built. No addition for now: the published clip turns its arms by joints, whose rotation FEBio composes already, so nothing in hand needs it. Question 14 of [open_questions.md](open_questions.md) asks whether the return to zero is intended | Steve, MJ |
 
 ## 6. Verification
 
@@ -73,6 +74,31 @@ FEBio test suite first (commit `986005f`).
 | `ma49` | Suite | The only suite problem with `normal displacement`. It uses the `Shenoy` material, which is not planned, so it cannot be run as is |
 | A small tube of quad4 or tri3 shells with `normal displacement` on a load curve and `relative` 1 | To add | The normals, the values and `relative` |
 
+**Rigid bodies moved by the input (built November 29).** Four generated cases against FEBio 4.13.0 (`tests/test_rigid_moved.py`): `bk_rigid_lid_moved` (four static steps), `bk_rigid_lid_top_level` (conditions of the model beside those of two steps), `bk_rigid_lid_dynamic` (an implicit dynamic step) and `bk_rigid_lid_joint` (a revolute joint with a prescribed rotation). Displacement of every node and stress of the elastic elements agree to 1.0e-10, 2.3e-12, 2.6e-12 and 4.7e-8 (the joint's tolerance), with FEBio's iterations per step to within one.
+
+Which condition holds a component of a body in which step is FEBio's order of activation (`RigidBC.cpp`), replayed in `rigid_motions`. The combinations across a step boundary, each run in FEBio 4.13.0 on November 29 for a translation (x) and for a rotation (Rw), every other component fixed by a condition of the model. "Runs" means the lid's motion here is FEBio's to round-off in that run; the runs that are not stored cases were made once and are not kept.
+
+| Conditions on the component | FEBio | Here | Backed by |
+| --- | --- | --- | --- |
+| Prescribed by the model, through both steps | Follows the curve | Runs | The run; `bk_rigid_lid_moved` for conditions of steps |
+| Prescribed by the model with `relative` | Translation: the reference is taken once, at the start of the run. Rotation: an error unless all three rotations are `relative` | Runs; the rotation is refused with FEBio's reason | `bk_rigid_lid_top_level`; the run |
+| Prescribed in step 1, fixed by a condition of step 2 | Kept | Runs | `bk_rigid_lid_moved` (steps 1 and 2), `bk_rigid_lid_top_level` |
+| Prescribed in step 1, prescribed with `relative` in step 2 | Translation: continues from where it is. Rotation: an error unless all three are `relative`, and then the increments add to the rotation vector | Runs; refused in the error case | `bk_rigid_lid_moved` (steps 2 and 4) |
+| Prescribed in step 1, prescribed without `relative` in step 2 | The value of the second curve, from zero | Runs | The run; `bk_rigid_lid_moved` (step 3) for a rotation |
+| Fixed by the model, prescribed in step 1, nothing in step 2 | Open in step 2: the lid springs back to zero | Refused: the component is open | The run; the refusal is tested |
+| Fixed by the model, prescribed in step 1, fixed by a condition of step 2 | Kept | Runs | `bk_rigid_lid_top_level` |
+| Prescribed by the model, and fixed by a condition of step 1 | The fixed condition does nothing; the model's condition goes on | Runs | The run |
+| Prescribed by the model, and prescribed by a condition of step 1 | The step's value in step 1; open in step 2 | Refused: the component is open in step 2 | The run; the refusal is tested |
+| Fixed by the model, and fixed by a condition of step 1 | By the source, open in step 2 (`FERigidFixedBCNew::Deactivate` opens a fixed component). The run cannot tell: nothing loads the lid there | Refused: the component is open in step 2 | FEBio's source only |
+| A step that prescribes one rotation and fixes another | The fixed one is zero in that step, whatever it was | Runs; the coverage report names the step | `bk_rigid_lid_moved` (step 3) |
+| A revolute joint with a prescribed rotation on a component that is also fixed | The joint does not turn it and stays away from its angle | Runs: the body is fixed | The run; tested |
+| A fixed nodal condition on nodes of the body | No effect: the same result with and without it | Runs; the coverage report says so | The run; tested |
+| A prescribed nodal condition on nodes of the body | An error at initialization ("Rigid nodes cannot be prescribed") | Refused with that reason | The run; tested |
+
+Not compared with FEBio, and said so by the coverage report where it applies: a contact potential with a surface on a body the input moves (its points follow the body; a case is planned with the sticky contact, which has such cases). A moved rigid part of tet4 in a dynamic step takes the same path as the hex8 part of `bk_rigid_lid_dynamic` (a rigid part has no element mass) and has no case of its own.
+
+The first right-hand side of a time step takes K times the increment of the prescribed components, as FEBio's does. For the nodes of a moved body FEBio takes that increment linear in the rotation increment (`FERigidSolver::RigidStiffnessSolid`), while the nodes themselves move by the rotation; `FieldTable.rigid_first_increments` does the same, and the iteration counts are then FEBio's.
+
 ## 7. What masking reserves
 
 Masking keeps every unknown in the system and fixes the matrix pattern. Two constraint types need more than a mask.
@@ -80,7 +106,7 @@ Masking keeps every unknown in the system and fixes the matrix pattern. Two cons
 | Type | FEBio | Needed by | Route A | Route B |
 | --- | --- | --- | --- | --- |
 | Linear constraints | `FELinearConstraintManager`, which the solver consults when it numbers equations and prepares a step | No open input checked. The published suture annuloplasty may: its paper names "a linear constraint boundary condition", and FEBio has three features that could be meant, two of them terms and one not linear ([valve_workflow.md](valve_workflow.md), section 4.2) | Eliminate through a sparse transformation u = T q applied to the matrix and residual (`bsr_mm`) | Enforce by penalty or multipliers as a term |
-| Rigid bodies and joints | `FERigidSolver`: rigid body unknowns replace the nodes' own | The mitral dilation model | The same transformation, with rigid body unknowns as extra entries of the field table and their own update rule | Stiff penalty ties, which is not what FEBio does |
+| Rigid bodies and joints | `FERigidSolver`: rigid body unknowns replace the nodes' own | A body that responds to load: the last step of the published clip procedure. The published step of the mitral dilation model does not need them: its bodies are moved by the input, and that is built without unknowns | The same transformation, with rigid body unknowns as extra entries of the field table and their own update rule | Stiff penalty ties, which is not what FEBio does |
 
 Route A keeps FEBio's formulation and costs a matrix product per iteration with a pattern that is fixed once the constraints are known. No choice is proposed here.
 

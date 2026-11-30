@@ -126,8 +126,9 @@ def inspect_model(model):
     )
     if is_dynamic(model):
         for block in model.mesh.blocks:
-            if block.febio_type == "tet4":
+            if block.febio_type == "tet4" and not rigid.is_geometry_rigid_part(model, block.name):
                 # tet4 runs through warp.fem here; its mass is not built yet.
+                # A rigid part kept as geometry has no mass to build.
                 report.add("analysis", "DYNAMIC with tet4", NOT_SUPPORTED, f"part {block.name}", "mass of tet4")
     return report
 
@@ -148,8 +149,8 @@ def select_domain(model, block, fields, directors, device, solids="dedicated"):
     Discrete section.
     """
     dom = model.domain_of(block.name)
-    if rigid.is_fixed_rigid_part(model, block.name):
-        return rigid.FixedRigidPart(block.name)
+    if rigid.is_geometry_rigid_part(model, block.name):
+        return rigid.RigidGeometryPart(block.name)
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device)
     bound, _ = bind_material(model.material(dom.material), model)
@@ -387,7 +388,7 @@ def build_system(
     domains = {}
     for term, block in zip(terms, model.mesh.blocks):
         if isinstance(term, rigid.FixedRigidPart):
-            continue  # no mass: the body does not move
+            continue  # no mass: the body is fixed, or placed by the input
         material = model.material(model.domain_of(block.name).material)
         term.density = float(material.params.get("density", 1.0))
         domains[block.name] = term

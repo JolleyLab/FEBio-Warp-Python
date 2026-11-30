@@ -25,7 +25,7 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 | 4 | Three-field solid on hex8 | Device (vessel) | Uncoupled HGO exists at a material point; no element | Section 5 |
 | 5 | penta6 solid and three-field penta6 | Device (vessel) | None | Section 5 |
 | 6 | tri3 shell | Device (crimping tubes) | None | Section 5 |
-| Later | Beam, rigid parts | Devices as beams; dilation model | Design shells; a fixed rigid body is read as geometry | Section 9 |
+| Later | Beam, rigid parts | Devices as beams; dilation model | Design shells; a rigid body that is fixed, or moved by the input, is read as geometry | Section 9 |
 
 ## 3. Selection
 
