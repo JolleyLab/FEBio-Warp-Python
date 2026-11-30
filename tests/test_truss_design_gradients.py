@@ -27,15 +27,21 @@ gradients are taken on are compared with FEBio 4.13.0 elsewhere
 Tolerances. The solver tolerance of the inputs is tightened to dtol 1e-11.
 On the truss-only network adjoint and central difference are compared at
 1e-5 of the larger, and at 1e-6 through its dynamic steps. In the closure
-case they are compared at 1e-4, and the step of the difference matters: the
+case they are compared at 1e-4, and how the difference is taken matters: the
 chords sit inside the smoothing band of their law, where the tension at the
-end of a vibrating run is strongly curved in a rest length. With a relative
-step of 1e-5 the difference for the trunk's rest length is off by 17
-percent over 20 steps, with 1e-6 by 0.3 percent, and it converges to the
-adjoint at second order (60 steps: 3e-3, 3e-4, 3e-5 and 3e-6 of the
-gradient at steps of 1e-6, 3e-7, 1e-7 and 3e-8). So lengths and anchor
-positions are stepped by 3e-8; the modulus and the areas, in which the
-outputs are close to linear, by 1e-5 of their value.
+end of a vibrating run is strongly curved in a rest length. A plain central
+difference in the trunk's rest length is off by 17 percent at a step of
+1e-5 over 20 steps and converges at second order (3e-4 of the gradient at a
+step of 1e-6, 1e-6 at 6e-8), so it meets 1e-4 only at steps so small that
+the round-off of two runs is not far below (measured on the flap chord:
+5e-7 at 6e-8). That would hold on one machine and not be sure on another.
+Lengths and anchor positions are therefore differenced at two steps, 1e-6
+and 5e-7, and extrapolated to step zero (Richardson: (4 D(h/2) - D(h)) / 3),
+which removes the second-order term. Measured on CPU for three rest lengths
+at 10 and 20 steps: 2e-7 of the gradient or better at those steps, and
+within 5e-5 for every first step from 4e-6 down to 6e-8, so the result does
+not hang on the step. The modulus and the areas, in which the outputs are
+close to linear, take one central difference at 1e-5 of their value.
 """
 
 import json
@@ -49,10 +55,13 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 
 from warp_febio.analysis.dynamics import lumped_mass
 from warp_febio.analysis.steps import build_system, run
+from warp_febio.assembly.system import State
 from warp_febio.contact.objectives import coaptation_measures
 from warp_febio.elements.line_builders import anchor_gradient, move_anchor, truss_ends_at
 from warp_febio.elements.truss_domain import TrussDomain
 from warp_febio.io import read_feb
+from warp_febio.loads import body_force
+from warp_febio.model import Record
 from warp_febio.sensitivity.adjoint import parameter_gradient
 from warp_febio.sensitivity.check import check_parameter_gradients
 from warp_febio.sensitivity.chord_tension import chord_tension, chord_tension_gradient
@@ -160,8 +169,9 @@ class AnchorTests(unittest.TestCase):
         move_anchor(system, 4, system.model.mesh.nodes[index] + shift, rest_length_follows=True)
         (term,) = [t for t in system.all_terms if isinstance(t, TrussDomain)]
         self.assertGreater(np.abs(term.rest_length.numpy() - term.geometric_length).min(), 0.05)
-        np.testing.assert_array_equal(
-            term.geometric_length, np.linalg.norm(np.diff(term.built_X, axis=1)[:, 0], axis=1)
+        # A kernel's length against NumPy's: two routes to one number.
+        np.testing.assert_allclose(
+            term.geometric_length, np.linalg.norm(np.diff(term.built_X, axis=1)[:, 0], axis=1), rtol=1e-13
         )
         # Back at the node, with the lengths following: the input again.
         move_anchor(system, 4, system.model.mesh.nodes[index], rest_length_follows=True)
@@ -229,9 +239,9 @@ class MassFollowsAreaTests(unittest.TestCase):
         term.area.assign(np.ones(3))
         self.assertGreater(np.abs(heavier.states[-1].displacement - base.states[-1].displacement).max(), 1e-3)
 
-    def check(self, system):
+    def check(self, system, parameters=None):
         output = junction_output(system)
-        rows = check_parameter_gradients(system, output, rel_step=1e-5)
+        rows = check_parameter_gradients(system, output, rel_step=1e-5, parameters=parameters)
         self.assertEqual(sum(r.parameter == "Chords.area" for r in rows), 3)
         for r in rows:
             self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
@@ -248,8 +258,46 @@ class MassFollowsAreaTests(unittest.TestCase):
         heavy = np.array([r.adjoint for r in rows if r.parameter == "Chords.area"])
         self.assertGreater(np.abs(heavy - without).max(), 0.05 * np.abs(without).max())
 
+    def with_body_force(self, **kwargs):
+        model = read("ch_truss_rest_length", density=self.DENSITY, **kwargs)
+        load = Record("body_load", {"type": body_force.TYPE})
+        load.children.append(Record("z", {}, value=5.0))
+        model.loads.append(load)
+        return build_system(model, device=DEVICE)
+
+    def test_a_body_force_follows_the_area(self):
+        """A body force acts through the mass of the part (rho A L / 2 at
+        each end of a truss), so it follows the area array too, in a run
+        and in the gradient, in a static and in a dynamic step."""
+        for dynamic in (False, True):
+            system = self.with_body_force(dynamic=dynamic)
+            (term,) = [t for t in system.all_terms if isinstance(t, TrussDomain)]
+            (load,) = [t for t in system.all_terms if isinstance(t, body_force.BodyForce)]
+            self.assertEqual(load.followers, [term])
+            # It matters here: without it the junction ends elsewhere.
+            plain = run(
+                build_system(read("ch_truss_rest_length", density=self.DENSITY, dynamic=dynamic), device=DEVICE)
+            )
+            index = int(system.model.mesh.node_index([4])[0])
+            base = run(system).states[-1].displacement[index]
+            self.assertGreater(np.abs(base - plain.states[-1].displacement[index]).max(), 1e-3)
+            # The load on the nodes is that of the areas on the array.
+            areas = np.array([2.0, 0.5, 1.5])
+            term.area.assign(areas)
+            state = State(0.0, wp.zeros(system.fields.count, dtype=wp.vec3d, device=DEVICE))
+            load.update(state)
+            R = wp.zeros(system.fields.count, dtype=wp.vec3d, device=DEVICE)
+            load.residual(state, None, R)
+            np.testing.assert_allclose(
+                R.numpy()[:, 2].sum(), -5.0 * self.DENSITY * (areas * term.geometric_length).sum(), rtol=1e-12
+            )
+            term.area.assign(np.ones(3))
+            self.check(system, parameters=["Chords.area"])
+
     def test_with_a_load_at_time_zero(self):
-        """The run starts with M a = F, and a depends on the area through M."""
+        """The run starts with M a = F, and a depends on the area through M.
+        Four steps with an acceleration from the first: each tape of the
+        reverse sweep holds one update, so one write of the mass."""
         system = self.system(load_from_time_zero=True, steps=4)
         _, states = run(system, keep_states=True)
         self.assertGreater(np.abs(states[0].a.numpy()).max(), 0.0)
@@ -263,7 +311,7 @@ class ClosureGradientTests(unittest.TestCase):
 
     W = 1e-3  # smoothing strain: the chords end at strains of 0.5e-3 to 1e-3
     TIP = 1  # set in `build`: the node id of the first papillary tip
-    LENGTH_STEP = 3e-8  # mm: the step of a central difference in a length or a position
+    LENGTH_STEP = 1e-6  # mm: the first of the two steps of a difference in a length or a position
 
     def build(self, steps=None):
         model = read("vl_fold_truss_chords", steps=steps)
@@ -281,16 +329,37 @@ class ClosureGradientTests(unittest.TestCase):
 
     def scalars(self, system, full):
         """(parameter array name, index) of the scalars checked."""
-        chosen = [("Chords.material", (0, 0)), ("Chords.rest_length", (0,)), ("Chords.area", (1,))]
+        chosen = [("Chords.material", (0, 0)), ("Chords.rest_length", (0,))]
+        if full is not None:
+            chosen += [("Chords.area", (1,))]
         if full:
             chosen += [("Chords.rest_length", (1,)), ("Chords.rest_length", (2,)), ("Chords.area", (0,))]
             chosen += [("Chords.area", (2,)), ("FlapChord.rest_length", (0,)), ("FlapChord.area", (0,))]
         return chosen
 
-    def check(self, system, outputs, full):
+    @staticmethod
+    def difference(move, values, h, extrapolate=False):
+        """{output: dJ/dx} by central differences. `move(d)` sets the scalar
+        to its value plus d. With `extrapolate`, from the steps h and h / 2
+        to step zero (see "Tolerances" in the module docstring)."""
+
+        def central(step):
+            pair = []
+            for sign in (1.0, -1.0):
+                move(sign * step)
+                pair.append(values())
+            return {name: (pair[0][name] - pair[1][name]) / (2 * step) for name in pair[0]}
+
+        coarse = central(h)
+        if not extrapolate:
+            return coarse
+        fine = central(h / 2)
+        return {name: (4.0 * fine[name] - coarse[name]) / 3.0 for name in coarse}
+
+    def check(self, system, outputs, full, anchors=True):
         """outputs: {name: (value(states), gradients(states))}. Every scalar
-        of `scalars` and the three components of the tip's anchor, each by
-        two runs that serve all outputs."""
+        of `scalars` and, with `anchors`, the three components of the tip's
+        anchor, each by runs that serve all outputs."""
         _, states = run(system, keep_states=True)
         adjoint = {name: gradient(states) for name, (_, gradient) in outputs.items()}
         params = system.parameters()
@@ -302,17 +371,18 @@ class ClosureGradientTests(unittest.TestCase):
         worst = dict.fromkeys(outputs, 0.0)
         for key, index in self.scalars(system, full):
             base = params[key].numpy().copy()
-            # A small step for a length (see "Tolerances" in the module docstring).
-            h = self.LENGTH_STEP * max(abs(base[index]), 1.0) if "length" in key else 1e-5 * abs(base[index])
-            pair = []
-            for sign in (1.0, -1.0):
+            length = "length" in key
+            h = self.LENGTH_STEP * max(abs(base[index]), 1.0) if length else 1e-5 * abs(base[index])
+
+            def move(d, key=key, index=index, base=base):
                 trial = base.copy()
-                trial[index] += sign * h
+                trial[index] += d
                 params[key].assign(trial)
-                pair.append(values())
+
+            differences = self.difference(move, values, h, extrapolate=length)
             params[key].assign(base)
             for name in outputs:
-                fd = (pair[0][name] - pair[1][name]) / (2 * h)
+                fd = differences[name]
                 got = float(adjoint[name][key][index])
                 scale = max(abs(fd), abs(got))
                 self.assertGreater(scale, 0.0, msg=f"{name}: {key}{index}")
@@ -322,17 +392,18 @@ class ClosureGradientTests(unittest.TestCase):
         # kept and, in the full tier, as FEBio's model of the node moved.
         term, e, k = truss_ends_at(system, self.TIP)[0]
         base = term.X.numpy()[e, k].copy()
-        for follows in (False, True) if full else (False,):
+        for follows in ((False, True) if full else (False,)) if anchors else ():
             fd = {name: np.zeros(3) for name in outputs}
             for axis in range(3):
-                pair = []
-                for sign in (1.0, -1.0):
+
+                def move(d, axis=axis, follows=follows):
                     moved = base.copy()
-                    moved[axis] += sign * self.LENGTH_STEP
+                    moved[axis] += d
                     move_anchor(system, self.TIP, moved, rest_length_follows=follows)
-                    pair.append(values())
+
+                differences = self.difference(move, values, self.LENGTH_STEP, extrapolate=True)
                 for name in outputs:
-                    fd[name][axis] = (pair[0][name] - pair[1][name]) / (2 * self.LENGTH_STEP)
+                    fd[name][axis] = differences[name]
             move_anchor(system, self.TIP, base, rest_length_follows=follows)
             for name in outputs:
                 got = anchor_gradient(system, adjoint[name], self.TIP, rest_length_follows=follows)
@@ -352,8 +423,20 @@ class ClosureGradientTests(unittest.TestCase):
             lambda states: chord_tension_gradient(system, states, weights)[1],
         )
 
+    def test_trunk_tension_through_ten_dynamic_steps(self):
+        """The quick case: the first millisecond, with the trunk's modulus
+        and rest length. (In the first six steps the trunk is slack.)"""
+        system = self.build(steps=10)
+        states, adjoint, _ = self.check(system, {"trunk tension": self.tension(system)}, full=None, anchors=False)
+        self.assertEqual(len(states), 11)
+        self.assertIsNotNone(states[-1].v)
+        self.assertGreater(chord_tension(system, states[-1], {"Chords": [1.0, 0.0, 0.0]}), 1.0)
+        self.assertLess(adjoint["trunk tension"]["Chords.rest_length"][0], 0.0)
+        self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
+
+    @full_tier("20 steps with an area and the anchor of the network; 12 s on CPU")
     def test_trunk_tension_through_twenty_dynamic_steps(self):
-        """The quick case: the first 2 ms, before the flaps meet."""
+        """The first 2 ms, before the flaps meet."""
         system = self.build(steps=20)
         states, adjoint, _ = self.check(system, {"trunk tension": self.tension(system)}, full=False)
         self.assertEqual(len(states), 21)
@@ -363,7 +446,7 @@ class ClosureGradientTests(unittest.TestCase):
         self.assertLess(adjoint["trunk tension"]["Chords.rest_length"][0], 0.0)
         self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
 
-    @full_tier("the whole closure, 60 steps with self-contact, twice per scalar; about 2 min on CPU")
+    @full_tier("the whole closure, 60 steps with self-contact, two or four runs per scalar; minutes on CPU")
     def test_trunk_tension_and_contact_area_through_the_closure(self):
         system = self.build()
         _, states = run(system, keep_states=True)

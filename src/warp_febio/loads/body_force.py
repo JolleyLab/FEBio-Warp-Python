@@ -36,7 +36,11 @@ Different, and why
     with M the mass the domains already give for dynamics, at the same
     integration points FEBio's body force uses (`Term.mass_coefficients`).
     The row sums are taken once, on the host, when the system is built; a
-    residual is one launch over the loaded entries. For the shell this covers
+    residual is one launch over the loaded entries. A part whose mass follows
+    a parameter array (a truss: its area, `Term.add_lumped_mass`) has its row
+    sums taken again at every update by a kernel, so the load follows that
+    parameter and passes a gradient to it, as the mass does
+    (docs/design/deviations.md, row 23). For the shell this covers
     FEBio's split between the two faces, (1 + eta)/2 and (1 - eta)/2, because
     the shell is run as the brick whose shape functions those are.
     The vector is a device array, so it can carry a gradient; the load curve
@@ -75,15 +79,17 @@ _COMPONENTS = ("x", "y", "z")
 @wp.kernel
 def _add_body_force(
     entries: wp.array(dtype=wp.int32),
-    lumped_mass: wp.array(dtype=wp.float64),
+    lumped_mass: wp.array(dtype=wp.float64),  # per loaded entry, fixed at build
+    following: wp.array(dtype=wp.float64),  # per entry of the field table, from parameter arrays
     force: wp.array(dtype=vec3d),  # (1,) the parameter
     factor: vec3d,  # load curve value of each component
     residual: wp.array(dtype=vec3d),
 ):
     """residual -= m_i (factor * force) at each loaded entry: FEBio's sign.
-    Reads the parameter and adds to the residual only, so a tape passes."""
+    Reads the parameters and adds to the residual only, so a tape passes."""
     i = wp.tid()
-    wp.atomic_sub(residual, entries[i], lumped_mass[i] * wp.cw_mul(factor, force[0]))
+    m = lumped_mass[i] + following[entries[i]]
+    wp.atomic_sub(residual, entries[i], m * wp.cw_mul(factor, force[0]))
 
 
 def inspect_load(record, model):
@@ -154,6 +160,11 @@ class BodyForce(Term):
             curves = [force.attrs.get("lc") if force is not None else None] * 3
         self.load_controllers = [int(lc) if lc else None for lc in curves]
         total = np.zeros(fields.count)
+        touched = np.zeros(fields.count, dtype=bool)
+        # Parts whose mass follows a parameter array: their row sums are
+        # taken at every update, by the term's kernel.
+        self.followers = []
+        probe = wp.zeros(fields.count, dtype=wp.float64, device=device)
         for name in parts_of(record, model):
             term = domains.get(name)
             if term is None:
@@ -165,14 +176,30 @@ class BodyForce(Term):
                     f"part {name!r}: the mass of this domain is not built, so it cannot carry a body force"
                 )
             entries, mass = lumped_mass(term)
-            np.add.at(total, entries, mass)
-        loaded = np.flatnonzero(total)
+            touched[entries[mass != 0.0]] = True
+            if term.add_lumped_mass(probe):
+                self.followers.append(term)
+            else:
+                np.add.at(total, entries, mass)
+        loaded = np.flatnonzero(touched)
         self.entries = wp.array(loaded.astype(np.int32), dtype=wp.int32, device=device)
         self.lumped_mass = wp.array(total[loaded], dtype=wp.float64, device=device)
         self.force = wp.array([vec3d(*value)], dtype=vec3d, device=device, requires_grad=True)
         self.factor = vec3d(1.0, 1.0, 1.0)
+        self._count = fields.count
+        self.following = wp.zeros(fields.count, dtype=wp.float64, device=device)
+        self._follow()
+
+    def _follow(self) -> None:
+        # A new array each time, so that a tape which holds this update
+        # reads what it wrote.
+        if self.followers:
+            self.following = wp.zeros(self._count, dtype=wp.float64, device=self.device, requires_grad=True)
+            for term in self.followers:
+                term.add_lumped_mass(self.following)
 
     def update(self, state: State) -> int:
+        self._follow()
         value = lambda lc: 1.0 if lc is None else float(self.model.load_controller(lc).value(state.time))
         self.factor = vec3d(*(value(lc) for lc in self.load_controllers))
         return 0
@@ -181,7 +208,7 @@ class BodyForce(Term):
         wp.launch(
             _add_body_force,
             dim=len(self.entries),
-            inputs=[self.entries, self.lumped_mass, self.force, self.factor],
+            inputs=[self.entries, self.lumped_mass, self.following, self.force, self.factor],
             outputs=[out],
             device=self.device,
         )

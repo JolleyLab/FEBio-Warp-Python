@@ -205,6 +205,14 @@ class Term:
         parameters, in a run and on a tape (the truss domain: its area)."""
         return False
 
+    def add_lumped_mass(self, out: wp.array) -> bool:
+        """Add the row sums of the consistent mass to `out`, one number per
+        entry of the field table, with a kernel that reads the term's
+        parameter arrays, and return True; or return False, as `write_mass`
+        does. For what acts through the mass of a part besides inertia and
+        mass damping: a body force (loads/body_force.py)."""
+        return False
+
     def commit(self, trial_history: Any) -> None:
         """Accept trial history on a converged step. No history yet."""
 

@@ -155,6 +155,21 @@ def _truss_mass(
     mass[k + 3] = m / wp.float64(3.0)
 
 
+@wp.kernel
+def _truss_lumped_mass(
+    emap: wp.array2d(dtype=wp.int32),
+    area: wp.array(dtype=wp.float64),
+    mass_length: wp.array(dtype=wp.float64),
+    density: wp.float64,
+    out: wp.array(dtype=wp.float64),  # one number per entry
+):
+    """The row sums of `_truss_mass`: rho A L / 2 at each end."""
+    i = wp.tid()
+    m = density * area[i] * mass_length[i] / wp.float64(2.0)
+    wp.atomic_add(out, emap[i, 0], m)
+    wp.atomic_add(out, emap[i, 1], m)
+
+
 class TrussDomain(AxialOutputs, Term):
     """One part of two-node trusses with one truss material: FEBio "linear-truss".
 
@@ -338,6 +353,18 @@ class TrussDomain(AxialOutputs, Term):
             dim=self.count,
             inputs=[self.area, self._mass_length, self.density, offset],
             outputs=[mass],
+            device=self.device,
+        )
+        return True
+
+    def add_lumped_mass(self, out: wp.array) -> bool:
+        """The row sums of the mass, from the area array (Term.add_lumped_mass),
+        so that a body force on the part follows the area as the mass does."""
+        wp.launch(
+            _truss_lumped_mass,
+            dim=self.count,
+            inputs=[self.emap, self.area, self._mass_length, self.density],
+            outputs=[out],
             device=self.device,
         )
         return True

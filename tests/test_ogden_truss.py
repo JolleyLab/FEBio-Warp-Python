@@ -10,14 +10,16 @@ What it is compared with
     is the axial force of a truss of unit length and area with the same law,
     and its sx is the truss's Cauchy stress. FEBio's cube has a bulk modulus
     of 1e8 kPa and the truss is exactly incompressible, so the two agree to
-    the cube's volume change and not to round-off: asserted at 1e-4 of the
-    largest value (measured 2e-5 in force and in stress).
+    what that leaves and not to round-off: the cube's volume changes by
+    about 3e-6, which a law with m1 = 20 turns into about ten times that in
+    stress. Asserted at 1e-4 of the largest value (measured 2e-5 in force
+    and in stress).
 
     FEBio's "elastic-truss" domain, which takes a solid material on a truss,
-    was tried with the same material and one truss under a load of 700: it
-    stops in the first step at the reformation limit (its stiffness is the
-    xx-xx entry of the solid's tangent, which holds the bulk modulus), so it
-    gives nothing to compare with.
+    was tried once with the same material and one truss under a load of
+    700 and did not converge in its first step, so it gave nothing to
+    compare with. That input is not stored (docs/design/deviations.md,
+    question 16).
 
     Everything else is checked against the closed form, central differences
     and equilibrium.
@@ -158,7 +160,8 @@ class OgdenTrussLawTests(unittest.TestCase):
         # active at a stretch of 1 (stiffness in the first iteration).
         np.testing.assert_array_equal(sharp[lam < 1.0], 0.0)
         np.testing.assert_array_equal(slope[lam < 1.0], 0.0)
-        np.testing.assert_array_equal(sharp[lam >= 1.0], full[lam >= 1.0])
+        # Two kernels with the same expression: equal to round-off.
+        np.testing.assert_allclose(sharp[lam >= 1.0], full[lam >= 1.0], rtol=1e-13, atol=0.0)
         self.assertAlmostEqual(slope[3], 1.5 * C1, delta=1e-12 * C1)
 
         w = self.W
@@ -170,7 +173,9 @@ class OgdenTrussLawTests(unittest.TestCase):
             atol=1e-13,
         )
         # A smoothing strain of zero is the tension-only law.
-        np.testing.assert_array_equal(force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, [C1, M1, 0.0], lam)[0], sharp)
+        np.testing.assert_allclose(
+            force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, [C1, M1, 0.0], lam)[0], sharp, rtol=1e-13, atol=0.0
+        )
         # Inside the band: never compression, and within the law at a
         # quarter of the smoothing strain of the tension-only form, which is
         # what it carries at a stretch of 1.
