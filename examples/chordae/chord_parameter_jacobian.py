@@ -25,9 +25,12 @@ change of its area, of its rest length or of the modulus each changes that
 one number: du = K^-1 dR/dp dp, and dR/dp dp is a change of the four chord
 forces. So one loaded shape determines one combination of the parameters
 per chord, four in all, and the other five combinations (for one, the
-modulus up and every area down by the same factor) leave it as it is. More
-states, or the chord tensions as outputs, would be needed to tell them
-apart. That is not examined here.
+modulus up and every area down by the same factor) leave it as it is. The
+chord tensions at that state do not tell them apart either: a tension
+changes with the shape and with the same four force changes, so with the
+four tensions added to the outputs (`output_jacobian`, which has the direct
+dependence of a tension on its chord's parameters in it) the rank is still
+four. Other load states would be needed. That is not examined here.
 
     uv run examples/chordae/chord_parameter_jacobian.py [device]
 """
@@ -40,16 +43,17 @@ import warp as wp
 
 from warp_febio.analysis.steps import build_system, run
 from warp_febio.io import read_feb
-from warp_febio.sensitivity.forward import displacement_jacobian, unit_directions
+from warp_febio.sensitivity.forward import displacement_jacobian, output_jacobian, unit_directions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 INPUT = ROOT / "references" / "small_meshes" / "shell_patch_truss_chords.feb"
 
 
-def jacobian(device=None):
+def jacobian(device=None, with_tensions=False):
     """Returns (J, labels, singular values, right singular vectors): J has a
     row per displacement component and a column per parameter, scaled to a
-    relative change of the parameter."""
+    relative change of the parameter. With `with_tensions`, four more rows:
+    the chord tensions, each relative to the largest of them."""
     wp.config.quiet = True
     system = build_system(read_feb(INPUT), device=device)
     chords = next(t for t in system.terms if getattr(t, "element_type", "") == "line2")
@@ -63,7 +67,15 @@ def jacobian(device=None):
     values = system.parameters()
     for d, (key, index) in zip(directions, labels):
         d[key] *= values[key].numpy()[index]  # per relative change
-    J = displacement_jacobian(system, states, directions)
+    if with_tensions:
+        largest = abs(chords.axial_force(states[-1]).numpy()).max()
+
+        def shape_and_tensions(state):
+            return np.concatenate([state.u.numpy().reshape(-1), chords.axial_force(state).numpy() / largest])
+
+        J = output_jacobian(system, states, directions, shape_and_tensions)
+    else:
+        J = displacement_jacobian(system, states, directions)
     _, s, Vt = np.linalg.svd(J, full_matrices=False)
     return J, labels, s, Vt
 
@@ -79,6 +91,8 @@ def main(device=None, log=print):
     log(f"{rank} combinations of the {len(s)} parameters are determined by the shape; one that is not:")
     for name, weight in zip(names, Vt[-1]):
         log(f"  {name:16s} {weight: .3f}")
+    with_tensions = jacobian(device, with_tensions=True)[2]
+    log(f"with the four chord tensions as outputs too: {int((with_tensions > 1e-6 * with_tensions[0]).sum())}")
     return s, Vt
 
 

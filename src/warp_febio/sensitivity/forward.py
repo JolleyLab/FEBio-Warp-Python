@@ -59,12 +59,13 @@ Held fixed
 Limits of this template
     Those of the reverse sweep: no material history, no density as a
     parameter, sticky contact refused. Outputs are displacements; an output
-    that reads parameters directly needs its direct part added by the
-    caller.
+    that reads parameters directly has its direct part in `output_jacobian`,
+    which differences the output along the direction and its column.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import time
 
@@ -583,6 +584,14 @@ def run_sensitivity(
     return out
 
 
+def _columns_at(system: System, states: list, directions, at: int, linear_solver: str, options: dict) -> np.ndarray:
+    """du/dp dp at one state of a run, (directions, entries, 3): through the
+    steps if the run has a dynamic one, at the state alone otherwise."""
+    if any(s.v is not None for s in states):
+        return run_sensitivity(system, states, directions, linear_solver, at=(at,), **options)[at]
+    return parameter_sensitivity(system, states[at], directions, linear_solver, **options)
+
+
 def displacement_jacobian(
     system: System,
     states: list,
@@ -618,10 +627,70 @@ def displacement_jacobian(
         A host array (3 * n_outputs, n_directions): row 3 e + c is component
         c of the e-th entry, column j the j-th direction.
     """
-    if any(s.v is not None for s in states):
-        dU = run_sensitivity(system, states, directions, linear_solver, at=(at,), **options)[at]
-    else:
-        dU = parameter_sensitivity(system, states[at], directions, linear_solver, **options)
+    dU = _columns_at(system, states, directions, at, linear_solver, options)
     if entries is not None:
         dU = dU[:, np.asarray(entries)]
     return dU.reshape(dU.shape[0], -1).T.copy()
+
+
+def output_jacobian(
+    system: System,
+    states: list,
+    directions,
+    output,
+    at: int = -1,
+    linear_solver: str = "direct",
+    **options,
+) -> np.ndarray:
+    """The Jacobian of any outputs of one state of a run with respect to
+    chosen parameter directions: chord tensions, a contact measure, a
+    distance to a target.
+
+    For outputs f(u, p), df = df/du du + df/dp dp, with du the forward
+    column of the direction. Both parts are taken together as one central
+    difference of the output along (du, dp), so an output that reads the
+    parameters directly (the tension of a chord reads its area, modulus and
+    rest length) has its direct part in the result, which the adjoint of a
+    displacement seed alone does not give (adjoint.py, "Limits of this
+    template"). The output is evaluated twice per direction (four times with
+    `stencil=4`); nothing is solved again.
+
+    Args:
+        system: The system that was run.
+        states: The converged States of the run (`run(system,
+            keep_states=True)`): all of them for a run with a dynamic step.
+        directions: As for `parameter_sensitivity`.
+        output: A callable of a State that returns the outputs as an array
+            (Warp or NumPy, any shape). It may read the displacements of the
+            State and the parameter arrays of the system; the velocity and
+            acceleration it is given are those of the run, not moved.
+        at: Index of the state the outputs are read at.
+        linear_solver: As for the forward run.
+        **options: `rel_step`, `stencil`, `batch`, `local` and `steps` of
+            `parameter_sensitivity`; `rel_step`, `stencil` and `steps` are
+            also those of the difference of the output.
+
+    Returns:
+        A host array (n_outputs, n_directions), the outputs flattened.
+    """
+    dU = _columns_at(system, states, directions, at, linear_solver, options)
+    dirs = _Directions(
+        system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps")
+    )
+    base = states[at]
+    u = base.u.numpy()
+    columns = []
+    for j in range(len(dirs)):
+        h = dirs.steps[j]
+        column = 0.0
+        for offset, weight in dirs.stencil:
+            # The parameters and the displacements moved together along the
+            # direction and its forward column.
+            dirs._set(j, offset)
+            moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
+            value = output(dataclasses.replace(base, u=moved))
+            value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
+            column = column + (weight / h) * value.reshape(-1)
+        dirs._restore(j)
+        columns.append(column)
+    return np.array(columns).T.copy()

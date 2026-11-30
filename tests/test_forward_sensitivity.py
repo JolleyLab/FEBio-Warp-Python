@@ -57,8 +57,10 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 from warp_febio.analysis.steps import build_system, run
 from warp_febio.io import read_feb
 from warp_febio.sensitivity.adjoint import parameter_gradient
+from warp_febio.sensitivity.chord_tension import chord_tension_gradient
 from warp_febio.sensitivity.forward import (
     displacement_jacobian,
+    output_jacobian,
     parameter_sensitivity,
     run_sensitivity,
     unit_directions,
@@ -404,12 +406,46 @@ class JacobianTests(Checks):
                 self.assertEqual(len(s), 3)
                 self.assertGreater(s[-1], 1e-6 * s[0])
 
+    def test_jacobian_of_chord_tensions_with_their_direct_part(self):
+        """`output_jacobian` for the axial forces of the three trusses: an
+        output that reads the parameters directly (area, modulus, rest
+        length, anchor position). Against `chord_tension_gradient`, the
+        adjoint with the direct part added, for random weights on the
+        trusses: 1e-6 of the largest gradient entry of each array. Static,
+        and through dynamic steps with a mass that follows the area."""
+        for dynamic in (False, True):
+            with self.subTest(dynamic=dynamic):
+                options = dict(steps=4, dynamic=True, density=5.0) if dynamic else {}
+                system = system_of("ch_truss_rest_length", **options)
+                states = states_of(system)
+                chords = next(t for t in system.all_terms if t.name == "Chords")
+                weights = np.random.default_rng(2).normal(size=chords.count)
+                _, gradients = chord_tension_gradient(system, states, {"Chords": weights})
+                directions, labels = unit_directions(system)
+                J = output_jacobian(system, states, directions, chords.axial_force)
+                self.assertEqual(J.shape, (chords.count, len(labels)))
+                seen = set()
+                for j, (key, index) in enumerate(labels):
+                    scale = abs(gradients[key]).max()
+                    if scale == 0.0:
+                        continue
+                    seen.add(key)
+                    self.assertLess(abs(weights @ J[:, j] - gradients[key][index]), 1e-6 * scale, msg=f"{key} {index}")
+                self.assertLessEqual({"Chords.material", "Chords.area", "Chords.rest_length"}, seen)
+                # With the displacements as the output it is the displacement
+                # Jacobian, to 1e-7 (one more difference on top of the columns).
+                through_u = output_jacobian(system, states, directions, lambda state: state.u)
+                dU = columns(system, states, directions)
+                want = dU.reshape(len(labels), -1).T
+                np.testing.assert_allclose(through_u, want, rtol=0.0, atol=1e-7 * abs(want).max())
+
     def test_the_example_finds_what_a_shape_determines(self):
         """examples/chordae/chord_parameter_jacobian.py: nine chord
         parameters of four chords, and one loaded shape. Four singular
         values stand above zero, one per chord, and the combination "modulus
         up, every area down by the same factor" changes nothing: its column
-        sum is zero to 1e-8 of the largest singular value."""
+        sum is zero to 1e-8 of the largest singular value. With the chord
+        tensions among the outputs the count stays at four."""
         path = ROOT / "examples" / "chordae" / "chord_parameter_jacobian.py"
         spec = importlib.util.spec_from_file_location("chord_parameter_jacobian", path)
         module = importlib.util.module_from_spec(spec)
@@ -422,6 +458,14 @@ class JacobianTests(Checks):
         )
         self.assertEqual(abs(combination).sum(), 5.0)
         self.assertLess(abs(J @ combination).max(), 1e-8 * s[0])
+        # The four tensions as outputs too: still four. A tension changes
+        # through the shape and the same four force changes. The threshold
+        # is 1e-6: these rows carry one more difference (`output_jacobian`),
+        # and the singular values at zero were measured at 1e-10 of the
+        # largest.
+        J, _, s, _ = module.jacobian(DEVICE, with_tensions=True)
+        self.assertEqual(J.shape, (J.shape[0], 9))
+        self.assertEqual(int((s > 1e-6 * s[0]).sum()), 4)
 
 
 if __name__ == "__main__":
