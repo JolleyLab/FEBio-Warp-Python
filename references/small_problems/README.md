@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Twenty-two small FEBio 4.0 input files for features the FEBio test suite
+Forty-eight small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -50,9 +50,10 @@ of the model beside those of steps, through a dynamic step, and by a revolute jo
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
 `bk_rigid_lid_joint`
 (`tests/test_rigid_moved.py`, same build);
-four inputs with sticky contact, a rigid arm that turns into a shell patch and holds it
+five inputs with sticky contact, a rigid arm that turns into a shell patch and holds it
 (`st_grasp_tri3`, `st_grasp_quad4`, and `st_grasp_in_step` with the interface declared in
-a second step) and an elastic block held to an elastic slab (`st_block_on_slab`)
+a second step) and an elastic block held to an elastic slab, without release (`st_block_on_slab`) and with
+`max_traction` and `snap_tol` (`st_block_released`)
 (`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`);

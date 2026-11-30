@@ -35,6 +35,8 @@ from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
 from .constraints.rigid_parts import REVOLUTE as RIGID_REVOLUTE
 from .constraints.rigid_parts import ROTATION as RIGID_ROTATION
+from .constraints.rigid_parts import TIED as RIGID_TIED
+from .constraints.rigid_parts import _body_name as _rigid_body_name
 from .constraints.rigid_parts import (
     fixed_rigid_materials,
     rigid_materials,
@@ -110,6 +112,7 @@ def inspect(
     contact_support=None,
     constraint_support=None,
     several_steps: bool = False,
+    tied_rigid_nodes: bool = False,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -130,6 +133,9 @@ def inspect(
     several_steps: True if the run path runs the steps of a model in
     sequence with activation by step (analysis/steps.py). Without it a model
     with more than one step is not supported.
+    tied_rigid_nodes: True if the run path reads the boundary condition
+    "rigid", which ties a node set to a rigid body that is fixed or moved by
+    the input.
     """
     rep = CoverageReport()
     for issue in model.issues:
@@ -394,12 +400,13 @@ def inspect(
             "from the value the body had, as in FEBio. To keep them, prescribe all three rotation components "
             "with relative 1 (zero for those to keep)",
         )
+    tied = rigid_moved if tied_rigid_nodes else None
     for r in model.boundary:
-        _inspect_bc(r, model, rep)
+        _inspect_bc(r, model, rep, tied=tied)
     for step in model.steps:
         for r in step.boundary:
             # With several steps, the row says which step declares it.
-            _inspect_bc(r, model, rep, f"step {step.id}: " if len(model.steps) > 1 else "")
+            _inspect_bc(r, model, rep, f"step {step.id}: " if len(model.steps) > 1 else "", tied=tied, in_step=True)
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
         status, note = known if known is not None else (NOT_SUPPORTED, "")
@@ -591,8 +598,42 @@ _BC_PRESCRIBED = {
 }
 
 
-def _inspect_bc(r, model, rep, prefix=""):
+def _tied_support(r, model, tied, in_step) -> tuple:
+    """Coverage of a "rigid" boundary condition (FERigidNodeSet), which makes
+    the nodes of a node set nodes of a rigid body. `tied` holds the bodies
+    kept as geometry (fixed, or moved by the input), or is None for a run
+    path that does not read the condition."""
+    if tied is None or in_step:
+        return NOT_SUPPORTED, "declared in a step" if in_step and tied is not None else ""
+    try:
+        nodes = set(np.asarray(model.mesh.node_set_indices(r.attrs.get("node_set", ""))).tolist())
+    except KeyError:
+        return NOT_SUPPORTED, f"node set {r.attrs.get('node_set')!r} not resolved"
+    extra = [c.tag for c in r.children if c.tag != "rb"]
+    if extra:
+        return NOT_SUPPORTED, f"setting {extra[0]!r}"
+    body = _rigid_body_name(model, r.get("rb"))
+    if body is None:
+        return NOT_SUPPORTED, f"rigid body {r.get('rb')!r} not found"
+    if body not in tied:
+        return NOT_SUPPORTED, f"rigid body {body!r} can move under the loads"
+    for b in model.mesh.blocks:
+        try:
+            shell = model.domain_of(b.name).kind == "ShellDomain"
+        except KeyError:
+            continue
+        if shell and nodes & set(np.unique(b.connectivity).tolist()):
+            return NOT_SUPPORTED, f"nodes of shell part {b.name!r} (their shell displacements are clamped in FEBio)"
+    how = "moved by the input" if tied[body].moves else "fixed"
+    return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
+
+
+def _inspect_bc(r, model, rep, prefix="", tied=None, in_step=False):
     where = prefix + (r.name or "")
+    if r.tag == "bc" and r.type == RIGID_TIED:
+        status, note = _tied_support(r, model, tied, in_step)
+        rep.add("boundary condition", r.type, status, where, note)
+        return
     if r.tag != "bc" or r.type not in {**_BC_FLAGS, **_BC_PRESCRIBED}:
         rep.add("boundary condition", r.type or r.tag, NOT_SUPPORTED, where)
         return

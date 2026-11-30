@@ -107,6 +107,7 @@ FIXED = "rigid_fixed"
 DISPLACEMENT = "rigid_displacement"
 ROTATION = "rigid_rotation"
 REVOLUTE = "rigid revolute joint"
+TIED = "rigid"  # the boundary condition that ties a node set to a body
 _COMPONENTS = ("Rx_dof", "Ry_dof", "Rz_dof", "Ru_dof", "Rv_dof", "Rw_dof")
 # The `dof` of a prescribed rigid condition -> index among the six components.
 _PRESCRIBED_DOF = {DISPLACEMENT: {"x": 0, "y": 1, "z": 2}, ROTATION: {"Ru": 3, "Rv": 4, "Rw": 5}}
@@ -147,12 +148,54 @@ def is_fixed_rigid_part(model, block_name: str) -> bool:
     return material in fixed_rigid_materials(model)
 
 
+def tied_node_records(model) -> list:
+    """The boundary conditions of type "rigid" declared in the model
+    (FERigidNodeSet): each makes the nodes of a node set nodes of the rigid
+    body `rb`, which they then follow like the nodes of its own parts."""
+    return [r for r in model.boundary if r.tag == "bc" and r.type == TIED]
+
+
+def tied_nodes(model) -> dict:
+    """Material name -> indices of the nodes tied to that rigid body by a
+    "rigid" boundary condition of the model. Conditions whose body or node
+    set is not found are left out (the coverage report names them)."""
+    out: dict = {}
+    for r in tied_node_records(model):
+        name = _body_name(model, r.get("rb"))
+        try:
+            nodes = model.mesh.node_set_indices(r.attrs.get("node_set", ""))
+        except KeyError:
+            continue
+        if name is not None:
+            nodes = np.asarray(nodes, dtype=np.int32)
+            out[name] = np.union1d(out[name], nodes).astype(np.int32) if name in out else np.unique(nodes)
+    return out
+
+
+def body_nodes(model, names) -> dict:
+    """Material name -> indices of the nodes of each rigid body in `names`:
+    those of its parts and those tied to it."""
+    tied = tied_nodes(model)
+    out = {}
+    for name in names:
+        nodes = [np.unique(b.connectivity) for b in model.mesh.blocks if _block_material(model, b) == name]
+        if name in tied:
+            nodes.append(tied[name])
+        if nodes:
+            out[name] = np.unique(np.concatenate(nodes)).astype(np.int32)
+    return out
+
+
+def _block_material(model, block) -> str | None:
+    try:
+        return model.domain_of(block.name).material
+    except KeyError:
+        return None
+
+
 def fixed_rigid_nodes(model) -> np.ndarray:
-    """Indices of the nodes that belong to fixed rigid parts."""
-    fixed = fixed_rigid_materials(model)
-    nodes = [
-        np.unique(b.connectivity) for b in model.mesh.blocks if fixed and model.domain_of(b.name).material in fixed
-    ]
+    """Indices of the nodes that belong to fixed rigid bodies."""
+    nodes = list(body_nodes(model, fixed_rigid_materials(model)).values())
     return np.unique(np.concatenate(nodes)).astype(np.int32) if nodes else np.zeros(0, np.int32)
 
 
@@ -525,17 +568,11 @@ def geometry_rigid_materials(model) -> set:
 
 
 def moving_rigid_nodes(model) -> dict:
-    """Material name -> indices of the nodes of the parts of each rigid body
-    that the input moves (not the bodies fixed throughout)."""
+    """Material name -> indices of the nodes of each rigid body that the
+    input moves (not the bodies fixed throughout): the nodes of its parts
+    and those tied to it."""
     motions, _ = rigid_motions(model)
-    out = {}
-    for name, motion in motions.items():
-        if not motion.moves:
-            continue
-        nodes = [np.unique(b.connectivity) for b in model.mesh.blocks if model.domain_of(b.name).material == name]
-        if nodes:
-            out[name] = np.unique(np.concatenate(nodes)).astype(np.int32)
-    return out
+    return body_nodes(model, [name for name, motion in motions.items() if motion.moves])
 
 
 def is_geometry_rigid_part(model, block_name: str) -> bool:
@@ -566,16 +603,6 @@ def rotations_returned_to_zero(model) -> list:
 
 
 def rigid_part_nodes(model) -> dict:
-    """Material name -> indices of the nodes of the parts of every rigid body,
-    whether or not the body is read."""
-    out = {}
-    names = set(rigid_materials(model))
-    for b in model.mesh.blocks:
-        try:
-            material = model.domain_of(b.name).material
-        except KeyError:
-            continue
-        if material in names:
-            nodes = np.unique(b.connectivity).astype(np.int32)
-            out[material] = np.union1d(out[material], nodes) if material in out else nodes
-    return out
+    """Material name -> indices of the nodes of every rigid body (those of
+    its parts and those tied to it), whether or not the body is read."""
+    return body_nodes(model, rigid_materials(model))

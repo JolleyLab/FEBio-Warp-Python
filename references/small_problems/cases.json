@@ -404,5 +404,16 @@
    "solid secondary",
    "gap_offset"
   ]
+ },
+ {
+  "case": "st_block_released",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "max_traction",
+   "snap_tol",
+   "deformable primary",
+   "solid secondary"
+  ]
  }
 ]

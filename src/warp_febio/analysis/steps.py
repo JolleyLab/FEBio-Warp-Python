@@ -126,6 +126,7 @@ def inspect_model(model):
         contact_support=contact_support,
         constraint_support=slide_line.inspect_constraint,
         several_steps=True,
+        tied_rigid_nodes=True,
     )
     if is_dynamic(model):
         for block in model.mesh.blocks:

@@ -44,6 +44,9 @@ FEBio counterpart
                    nu the unit normal of the facet there (reversed by
                    `flip_secondary`): the node attaches if nu . (q - x) >
                    -snap_tol. From then on the facet and (r, s) are kept.
+                   At activation (FEStickyInterface::Activate, which calls
+                   ProjectSurface once) the test is nu . (q - x) > 0,
+                   without snap_tol.
       gap          of an attached node: g = x - q(r, s), a vector, with q
                    the point of the kept facet at the kept coordinates.
       force        t = penalty g. On the primary node -A_i t and on node l
@@ -57,19 +60,23 @@ FEBio counterpart
                    (StiffnessMatrix). With the attachment held the force is
                    linear in the positions and this is its exact derivative,
                    symmetric.
-      release      with `max_traction` above zero a node is released when
-                   nu . t exceeds it. Not built here.
+      release      with `max_traction` above zero, an attached node is
+                   released in an update when nu . t exceeds it, nu being the
+                   normal of its facet at its kept coordinates now. A node
+                   released in an update is not tested for attachment in
+                   that same update; from the next one it can attach again.
+                   At penalty zero t is zero and nothing is released.
 
     A step that fails is rewound in FEBio with the attachments it started
     with (FEAnalysis::Solve serializes the model; FEStickySurface::Data is
     part of it).
 
 Same as FEBio
-    All of the above for `laugon` PENALTY, `max_traction` 0 and `snap_tol`
-    0: the point with its offset along the reference normal, the projection
-    and its special cases, the attachment test in every update, the kept
-    facet coordinates, the force with the reference area per node, the
-    stiffness, a penalty on a load curve (which is also the switch: at
+    All of the above for `laugon` PENALTY: the point with its offset along
+    the reference normal, the projection and its special cases, the
+    attachment test with `snap_tol` and the release by `max_traction` in
+    every update, the kept facet coordinates, the force with the reference
+    area per node, the stiffness, a penalty on a load curve (which is also the switch: at
     penalty zero nothing attaches and nothing acts), and the attachments of
     the last converged state when a time step is tried again. The outputs:
     FEBio's `contact gap`, `contact pressure` and `contact area` are zero on
@@ -94,29 +101,37 @@ Different, and why
     the kept coordinates from the start. The converged state is the same.
 
 Not built (refused by the coverage report)
-    Augmented Lagrangian; release by `max_traction`; `snap_tol` other than
-    zero; a tri3 secondary surface; facets other than tri3 and quad4.
+    Augmented Lagrangian; a tri3 secondary surface; facets other than tri3
+    and quad4.
+
+    FEBio's LoadVector also sets the force of a node to zero when nu . t
+    exceeds `max_traction`. FEBio updates the interface before every
+    residual, so such a node has been released already and the cap never
+    acts; it is not repeated here.
 
 Compared with FEBio, and not
     Compared (tests/test_sticky.py): a rigid primary that the input moves,
     with tri3 and quad4 facets, against a shell; a deformable primary
-    (quad4 face of hex8) against a face of solid elements; an interface
-    declared in a step. Not compared with FEBio: a time step that fails and
+    (quad4 face of hex8) against a face of solid elements, without release
+    and with `max_traction` and `snap_tol`; an interface declared in a
+    step; co42 of FEBio's test suite (a strip peeled off a rigid surface)
+    with the free components of its rigid body held. Not compared with
+    FEBio: a time step that fails and
     is tried again while nodes are attached (the restoring of the
     attachments is tested on the term alone); the special cases of the
     projection (a point that projects on no facet at its nearest node),
     which the cases do not reach; a tri3 primary on a deformable body.
 
 Gradients
-    Not built, and refused (`adjoint_ready`; sensitivity/adjoint.py).
+    Not planned, and refused (`adjoint_ready`; sensitivity/adjoint.py), so
+    that a gradient through a model with this term fails with a reason.
     Between attachment events the term is a set of linear springs and its
     tangent is exact, so the adjoint of a state would be right with the
     attachments of that state. But the attachments are kept for the state
     being solved only, not per stored state, and the reverse sweep brings
     the terms to each stored state with `update`, which here would test
     attachment again with the history of the last state. The State must
-    carry the attachments first (piece 9 of the valve workflow note).
-    `penalty` is held as a device array so that it can become a parameter then.
+    carry the attachments first, should this be wanted.
 """
 
 from __future__ import annotations
@@ -137,12 +152,7 @@ mat33d = wp.mat33d
 
 TYPE = "sticky"
 
-# Settings with the only value accepted, and the reason given otherwise.
-_FIXED_SETTINGS = {
-    "max_traction": (0.0, "release by max_traction"),
-    "snap_tol": (0.0, "snap_tol other than zero"),
-}
-_READ = ("penalty", "search_tolerance", "flip_secondary", "gap_offset")
+_READ = ("penalty", "search_tolerance", "flip_secondary", "gap_offset", "max_traction", "snap_tol")
 # Augmentation settings, which do nothing with PENALTY.
 _NO_EFFECT = ("tolerance", "minaug", "maxaug")
 
@@ -170,14 +180,11 @@ def inspect_contact(record, model):
     if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
         return NOT_SUPPORTED, "augmented Lagrangian"
     for c in record.children:
-        if c.tag in _FIXED_SETTINGS:
-            value, reason = _FIXED_SETTINGS[c.tag]
-            if float(c.value) != value:
-                return NOT_SUPPORTED, f"{reason} ({c.tag} = {c.value})"
-        elif c.tag not in _READ and c.tag not in _NO_EFFECT and c.tag != "laugon":
+        if c.tag not in _READ and c.tag not in _NO_EFFECT and c.tag != "laugon":
             return NOT_SUPPORTED, f"setting {c.tag!r}"
     return IMPLEMENTED, (
-        "penalty form: a node attaches when it crosses the secondary surface and is not released; "
+        "penalty form: a node attaches when it crosses the secondary surface (within snap_tol) and is "
+        "released above max_traction; "
         "FEBio's stiffness, which is exact; tangent in a matrix of its own"
     )
 
@@ -309,16 +316,34 @@ def _attach(
     on_boundary: wp.array(dtype=wp.int32),  # (N,) 1 for a node on a boundary edge
     tol: wp.float64,
     normal_sign: wp.float64,  # -1 with flip_secondary
+    snap_tol: wp.float64,
+    max_traction: wp.float64,
+    penalty: wp.float64,  # at this time; not zero
     facet: wp.array(dtype=wp.int32),  # (P,) the kept facet, -1 while not attached
     where: wp.array(dtype=wp.vec2d),  # (P,) the kept facet coordinates
 ):
-    """The attachment test for every primary node that is not attached
-    (FEStickyInterface::Update, the branch `else if (m_eps != 0)`). Selection
-    only: never differentiated."""
+    """FEStickyInterface::Update for every primary node: the release test
+    for one that is attached (with `max_traction` above zero), the
+    attachment test for one that is not (the branch `else if (m_eps != 0)`).
+    Selection only: never differentiated."""
     i = wp.tid()
-    if facet[i] >= 0:
-        return
     x = _position(X, u, primary[i]) + offset[i]
+    if facet[i] >= 0:
+        if max_traction > wp.float64(0.0):
+            # Released when nu . (penalty gap) exceeds max_traction, with nu
+            # the normal of the kept facet at the kept coordinates, now.
+            c = facets[facet[i]]
+            y0 = _position(X, u, nodes[c[0]])
+            y1 = _position(X, u, nodes[c[1]])
+            y2 = _position(X, u, nodes[c[2]])
+            y3 = _position(X, u, nodes[c[3]])
+            H = _shape(where[i][0], where[i][1])
+            gap = x - (H[0] * y0 + H[1] * y1 + H[2] * y2 + H[3] * y3)
+            yr, ys = _tangents(y0, y1, y2, y3, where[i][0], where[i][1])
+            nu = normal_sign * wp.normalize(wp.cross(yr, ys))
+            if penalty * wp.dot(nu, gap) > max_traction:
+                facet[i] = -1
+        return
     # The nearest secondary node (FENNQuery::Find); the lowest index wins a tie.
     nearest = int(-1)
     nearest_d2 = wp.float64(0.0)
@@ -432,8 +457,8 @@ def _attach(
         best_s,
     )
     nu = normal_sign * wp.normalize(wp.cross(yr, ys))
-    # "only allow contact after penetration": d > -snap_tol, with snap_tol 0.
-    if wp.dot(nu, best_q - x) > wp.float64(0.0):
+    # "only allow contact after penetration": d > -snap_tol.
+    if wp.dot(nu, best_q - x) > -snap_tol:
         facet[i] = best
         where[i] = wp.vec2d(best_r, best_s)
 
@@ -677,6 +702,8 @@ class Sticky(Term):
         ]
         self.search_tolerance = float(record.get("search_tolerance", 0.0001))
         self.normal_sign = -1.0 if int(float(record.get("flip_secondary", 0))) else 1.0
+        self.snap_tol = float(record.get("snap_tol", 0.0))
+        self.max_traction = float(record.get("max_traction", 0.0))
         # Without a penalty in the input FEBio's is 1 (the constructor of FEStickyInterface).
         penalty = record.child("penalty")
         lc = penalty.attrs.get("lc") if penalty is not None else None
@@ -723,7 +750,7 @@ class Sticky(Term):
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
-        """The penalty at this time and the attachment test
+        """The penalty at this time, and the release and attachment tests
         (FEStickyInterface::Update).
 
         A first update at a new time is the start of a time step, or of a
@@ -732,11 +759,18 @@ class Sticky(Term):
         if self.load_controller is not None:
             self._factor = float(self.model.load_controller(self.load_controller).value(state.time))
             self.factor.assign([self._factor])
-        if self._time is not None and state.time != self._time:
-            self._restore()
         first = self._time is None
+        if not first and state.time != self._time:
+            self._restore()
         self._time = state.time
-        if float(self.penalty.numpy()[0]) * self._factor != 0.0 and self.attached < self.count:
+        penalty = float(self.penalty.numpy()[0]) * self._factor
+        # The first update is the activation: FEBio's ProjectSurface, which
+        # attaches what is behind the surface (d > 0, without snap_tol) and
+        # releases nothing.
+        snap_tol = 0.0 if first else self.snap_tol
+        max_traction = 0.0 if first else self.max_traction
+        releases = max_traction > 0.0 and self.attached > 0
+        if penalty != 0.0 and (self.attached < self.count or releases):
             wp.launch(
                 _attach,
                 dim=self.count,
@@ -750,6 +784,9 @@ class Sticky(Term):
                     *self._tables,
                     self.search_tolerance,
                     self.normal_sign,
+                    snap_tol,
+                    max_traction,
+                    penalty,
                 ],
                 outputs=[self.facet, self.where],
                 device=self.device,
@@ -757,8 +794,8 @@ class Sticky(Term):
             self._set_active()
         if first:
             # Activation (FEStickyInterface::Activate projects the surface
-            # once, with the same test): what attaches here is the state the
-            # first time step starts from.
+            # once): what attaches here is the state the first time step
+            # starts from.
             self.commit(None)
         return OK
 

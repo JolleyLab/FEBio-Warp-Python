@@ -2503,7 +2503,17 @@ def sticky_grasp_in_step():
     return head + before + after[:load_data] + steps + "\n" + after[load_data:]
 
 
-def sticky_block_on_slab():
+RELEASE = (0.2, 0.004)  # max_traction and snap_tol of `st_block_released`
+STICKY_RELEASE = """
+
+Here with release: max_traction {tmax} and snap_tol {snap}. A node attaches
+when it is within snap_tol of the slab, before it reaches it, and on the way
+back each node is released when the traction along the slab's normal exceeds
+max_traction, so the block comes off the slab node by node.
+"""
+
+
+def sticky_block_on_slab(max_traction=0.0, snap_tol=0.0):
     """An elastic block pushed into an elastic slab and pulled back, held by sticky contact.
 
     Both surfaces of the sticky interface are on deformable solids here, so
@@ -2533,8 +2543,11 @@ def sticky_block_on_slab():
         f'\t\t<bc name="{name}" node_set="{nodes}" type="zero displacement">\n'
         "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>{}</z_dof>\n\t\t</bc>"
     )
+    doc = inspect.cleandoc(sticky_block_on_slab.__doc__)
+    if max_traction:
+        doc = doc.replace("\n\nLogged:", STICKY_RELEASE.rstrip().format(tmax=max_traction, snap=snap_tol) + "\n\nLogged:")
     return deck(
-        inspect.cleandoc(sticky_block_on_slab.__doc__),
+        doc,
         [
             control(steps=20, dt=0.1),
             section("Material", material_xml(1, "m", "neo_hookean")),
@@ -2569,7 +2582,7 @@ def sticky_block_on_slab():
                 '\t\t\t<penalty lc="2">20</penalty>\n'
                 "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>10</maxaug>\n"
                 "\t\t\t<search_tolerance>0.02</search_tolerance>\n"
-                "\t\t\t<max_traction>0</max_traction>\n\t\t\t<snap_tol>0</snap_tol>\n"
+                f"\t\t\t<max_traction>{max_traction:g}</max_traction>\n\t\t\t<snap_tol>{snap_tol:g}</snap_tol>\n"
                 "\t\t\t<flip_secondary>0</flip_secondary>\n"
                 "\t\t\t<gap_offset>0.05</gap_offset>\n\t\t</contact>",
             ),
@@ -2659,6 +2672,9 @@ def main() -> None:
         sticky_grasp_in_step(), 2, ["sticky", "several steps", "rigid body", "gap_offset", "flip_secondary"])  # fmt: skip
     cases["st_block_on_slab"] = (
         sticky_block_on_slab(), 2, ["sticky", "deformable primary", "solid secondary", "gap_offset"])  # fmt: skip
+    cases["st_block_released"] = (
+        sticky_block_on_slab(max_traction=RELEASE[0], snap_tol=RELEASE[1]), 2,
+        ["sticky", "max_traction", "snap_tol", "deformable primary", "solid secondary"])  # fmt: skip
 
     index = []
     for name, (text, tier, tags) in cases.items():

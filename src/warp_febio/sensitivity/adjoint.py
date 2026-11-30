@@ -74,7 +74,7 @@ def adjoint_solve(
         # another: refused until the State carries that history.
         if not getattr(term, "adjoint_ready", True):
             raise NotImplementedError(
-                f"{term.name!r}: gradients through this term are not built yet (its history is not kept per state)"
+                f"{term.name!r}: gradients through this term are not built (its history is not kept per state)"
             )
     system.update(state)
     system.tangent(state, exact=exact)
