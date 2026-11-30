@@ -73,7 +73,7 @@ class FebioAgreementTests(unittest.TestCase):
         # contact while the blocks are apart, then a contact area that
         # counts the points in contact on both faces and does not shrink as
         # the blocks are pressed together.
-        area = [s.contact[contact.name]["contact area"] for s in results.states]
+        area = [s.contact[contact.name]["reference contact area"] for s in results.states]
         self.assertEqual(area[1], 0.0)
         self.assertGreater(area[-1], 0.0)
         self.assertTrue(all(b >= a for a, b in itertools.pairwise(area)))

@@ -127,7 +127,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 - **Reader.** Mesh blocks are converted in bulk, not row by row. Older spec versions are refused with a message; FEBio Studio converts them.
 - **XPLT.** There is no written specification, so the writer follows `FEBioPlotFile.cpp` and was checked against files FEBio wrote. Mesh, sets, parts and the dictionary are laid out as FEBio lays them out, so a FEBio-Warp file lines up item for item with FEBio's for the same input.
 - **Element sets and node sets.** Node sets and surfaces hold node indices; element sets hold FEBio element IDs, since a set can span parts.
-- **Slicer.** `model_to_vtk` gives a grid with FEBio IDs and, for a result, displacement and stress. `model_from_vtk` turns a mesh made in Slicer into a model that `write_feb` saves. The SlicerHeart modules themselves are not written yet.
+- **Slicer.** `model_to_vtk` gives a grid with FEBio IDs and, for a result, displacement and stress. `model_from_vtk` turns a mesh made in Slicer into a model that `write_feb` saves. The VTKHDF file holds the plot variables the input requests, under FEBio's names ([output.md](output.md), section 3.4). The SlicerHeart modules themselves are not written yet.
 - **Coverage report.** `python -m warp_febio inspect model.feb` lists every feature in a model by its FEBio name and whether it is implemented. It is the contract between the model and whatever runs it: one unsupported feature and the model is refused, with the list.
 
 ## 5. What is deliberately left open
@@ -138,7 +138,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 - **FEBio's defaults** (question 2).
 - **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
 - **Comments.** XML comments in an input are not kept when it is written back.
-- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable; displacement, stress and (since November 28, for hex8 and quad4 shell parts) Lagrange strain are written to the plot file, and the run keeps more in its results, the reaction force among them ([output.md](output.md)).
+- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable. Since November 29 the plot file writer takes its variables from the output registry, which holds the ten plot variables listed in [output.md](output.md), and FEBio's log data is written.
 
 ### Newton and OpenUSD
 

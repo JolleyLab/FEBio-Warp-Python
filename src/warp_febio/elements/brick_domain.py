@@ -74,6 +74,61 @@ def _principal_values(E: mat33d):
     return vec3d(E[0, 0], E[1, 1], E[2, 2])
 
 
+def _make_point_mean(dtype):
+    @wp.kernel(module="unique")
+    def mean(values: wp.array2d(dtype=dtype), out: wp.array(dtype=dtype)):
+        e = wp.tid()
+        total = values[e, 0]
+        for q in range(1, values.shape[1]):
+            total = total + values[e, q]
+        out[e] = total / wp.float64(values.shape[1])
+
+    return mean
+
+
+_POINT_MEAN = {t: _make_point_mean(t) for t in (wp.float64, vec3d, mat33d)}
+
+
+def point_mean(values: wp.array) -> np.ndarray:
+    """Host copy of the mean over the integration points of an (E, Q) device
+    array, taken on the device so that E values are copied and not E x Q:
+    how FEBio forms an element value (writeAverageElementValue). For
+    outputs; not on a tape."""
+    out = wp.zeros(values.shape[0], dtype=values.dtype, device=values.device)
+    wp.launch(_POINT_MEAN[values.dtype], dim=values.shape[0], inputs=[values], outputs=[out], device=values.device)
+    return out.numpy()
+
+
+@wp.kernel
+def _right_stretch(
+    strain: wp.array2d(dtype=mat33d),  # (E, Q) Green-Lagrange strain
+    stretch: wp.array2d(dtype=mat33d),  # (E, Q)
+):
+    """The right stretch tensor U = sqrt(C), C = 1 + 2 E, at every
+    integration point, by the eigenvalues and eigenvectors of C. FEBio:
+    FEElasticMaterialPoint::RightStretch. An output: not differentiated."""
+    e, q = wp.tid()
+    C = wp.float64(2.0) * strain[e, q] + wp.identity(n=3, dtype=wp.float64)
+    V, c = wp.eig3(C)
+    root = vec3d(
+        wp.sqrt(wp.max(c[0], wp.float64(0.0))),
+        wp.sqrt(wp.max(c[1], wp.float64(0.0))),
+        wp.sqrt(wp.max(c[2], wp.float64(0.0))),
+    )
+    stretch[e, q] = V * wp.diag(root) * wp.transpose(V)
+
+
+@wp.kernel
+def _principal_of(
+    tensor: wp.array2d(dtype=mat33d),  # (E, Q) symmetric
+    principal: wp.array2d(dtype=vec3d),  # (E, Q), descending
+):
+    """Principal values of a symmetric tensor at every integration point, by
+    FEBio's closed form (mat3ds::exact_eigen)."""
+    e, q = wp.tid()
+    principal[e, q] = _principal_values(tensor[e, q])
+
+
 @wp.kernel
 def _lagrange_strain(
     X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
@@ -99,6 +154,47 @@ def _lagrange_strain(
     E = wp.float64(0.5) * (wp.transpose(F) * F - wp.identity(n=3, dtype=wp.float64))
     strain[e, q] = E
     principal[e, q] = _principal_values(E)
+
+
+@wp.kernel
+def _relative_volume(
+    X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+    emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
+    u: wp.array(dtype=vec3d),
+    dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3)
+    J: wp.array2d(dtype=wp.float64),  # (E, Q)
+):
+    """J = det F at every integration point, with F as the domain's update
+    kernel forms it. FEBio: FEElasticMaterialPoint::m_J, which the plot
+    variable "relative volume" and the log variable J average over the
+    points of an element. A kernel on the State, as `_lagrange_strain`."""
+    e, q = wp.tid()
+    J0 = mat33d()
+    Jt = mat33d()
+    for i in range(8):
+        dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+        Xi = X[e, i]
+        J0 = J0 + wp.outer(Xi, dn)
+        Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+    J[e, q] = wp.determinant(Jt) / wp.determinant(J0)
+
+
+@wp.kernel
+def _shell_thickness(
+    X: wp.array2d(dtype=vec3d),  # (E, 8): nodes 0..3 the back face, 4..7 the front face
+    emap: wp.array2d(dtype=wp.int32),
+    u: wp.array(dtype=vec3d),
+    thickness: wp.array2d(dtype=wp.float64),  # (E, 4)
+):
+    """Current thickness of a shell element at each of its nodes: the length
+    of the current director, front face position minus back face position.
+    FEBio: FESSIShellDomain::Update sets FEShellElement::m_ht[j] to the norm
+    of the director FENode::m_dt of node j, and FEPlotShellThickness writes
+    m_ht per element and node."""
+    e, j = wp.tid()
+    front = X[e, j + 4] + u[emap[e, j + 4]]
+    back = X[e, j] + u[emap[e, j]]
+    thickness[e, j] = wp.length(front - back)
 
 
 def _make_kernels(bound):
@@ -422,13 +518,73 @@ class BrickDomain(Term):
         )
         return strain, principal
 
+    def relative_volume(self, state: State):
+        """J = det F at every integration point of `state`, on the device:
+        (E, Q). An array that can sit on a tape."""
+        Q = len(GAUSS_WEIGHTS)
+        J = wp.zeros((self.count, Q), dtype=wp.float64, device=self.device, requires_grad=True)
+        wp.launch(
+            _relative_volume,
+            dim=(self.count, Q),
+            inputs=[self.X, self.emap, state.u, self.dN],
+            outputs=[J],
+            device=self.device,
+        )
+        return J
+
+    def shell_thickness(self, state: State):
+        """Current thickness at the four nodes of every shell element of
+        `state`, on the device: (E, 4). Shell parts only."""
+        if self.febio_type != "elastic-shell":
+            raise KeyError("shell thickness: not a shell part")
+        thickness = wp.zeros((self.count, 4), dtype=wp.float64, device=self.device, requires_grad=True)
+        wp.launch(
+            _shell_thickness,
+            dim=(self.count, 4),
+            inputs=[self.X, self.emap, state.u],
+            outputs=[thickness],
+            device=self.device,
+        )
+        return thickness
+
     def plot(self, variable: str, state: State | None = None) -> np.ndarray:
         """Host copy of a plot variable, FEBio's name: "stress" at the last
         update, (E, Q, 3, 3); "Lagrange strain", (E, Q, 3, 3), and
-        "principal Lagrange strain", (E, Q, 3) in descending order, at `state`."""
+        "principal Lagrange strain", (E, Q, 3) in descending order, at
+        `state`; "right stretch", (E, Q, 3, 3), at `state`; "principal
+        stress", (E, Q, 3) descending, at the last update; "relative
+        volume", (E, Q), and for a shell part "shell thickness", (E, 4), at
+        `state`."""
         if variable == "stress":
             return self.sigma.numpy()
+        if variable == "relative volume":
+            return self.relative_volume(state).numpy()
+        if variable == "shell thickness":
+            return self.shell_thickness(state).numpy()
         if variable in ("Lagrange strain", "principal Lagrange strain"):
             strain, principal = self.lagrange_strain(state)
             return (strain if variable == "Lagrange strain" else principal).numpy()
+        if variable == "right stretch":
+            return self.right_stretch(state).numpy()
+        if variable == "principal stress":
+            return self.principal_stress().numpy()
         raise KeyError(variable)
+
+    def right_stretch(self, state: State):
+        """The right stretch tensor U at every integration point of `state`,
+        on the device: (E, Q) mat33d. An output, not on a tape."""
+        strain, _ = self.lagrange_strain(state)
+        return self.right_stretch_of(strain)
+
+    def right_stretch_of(self, strain):
+        """U from the (E, Q) Green-Lagrange strains of `lagrange_strain`."""
+        stretch = wp.zeros(strain.shape, dtype=mat33d, device=self.device)
+        wp.launch(_right_stretch, dim=strain.shape, inputs=[strain], outputs=[stretch], device=self.device)
+        return stretch
+
+    def principal_stress(self):
+        """Principal Cauchy stresses at every integration point at the last
+        update, descending, on the device: (E, Q) vec3d."""
+        principal = wp.zeros(self.sigma.shape, dtype=vec3d, device=self.device)
+        wp.launch(_principal_of, dim=self.sigma.shape, inputs=[self.sigma], outputs=[principal], device=self.device)
+        return principal

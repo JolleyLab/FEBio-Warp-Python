@@ -8,7 +8,9 @@ Design note: docs/design/contact_in_run.md, piece 7 of its plan.
 FEBio counterpart
     The surface data "contact area" of FEContactPotential (the rule of Wu et
     al. 2022): the area of the integration points whose contact traction is
-    not zero. It is a sum of step functions of the state, so its derivative
+    not zero, from current areas, per surface. The "reference contact area"
+    kept here is the same rule with the reference areas of the points,
+    summed over both surfaces (ContactPotentialInRun.results). Either is a sum of step functions of the state, so its derivative
     with respect to anything is zero almost everywhere, and an optimizer
     cannot use it. FEBio has no counterpart of the measures below; they are
     additions (docs/design/deviations.md).
@@ -28,7 +30,7 @@ contact points and the pair list of the state:
                          t_0 a traction scale. A point counts in full where
                          its traction is well above t_0, by half at t_0, and
                          not at all without contact. As t_0 goes to zero it
-                         becomes FEBio's contact area. t_0 decides what
+                         becomes the reference contact area. t_0 decides what
                          counts as contact and is to be reported with the
                          result (a fraction of the transvalvular pressure is
                          the natural choice for a valve).
@@ -204,11 +206,12 @@ class CoaptationMeasures:
         return values, gradient
 
     def values(self, state: State | np.ndarray) -> dict:
-        """The three measures at a state, with FEBio's contact area (the step
-        function the soft area replaces) beside them for reference."""
+        """The three measures at a state, with the reference contact area
+        (the step function the soft area replaces: FEBio's rule with
+        reference areas, over both surfaces) beside them for reference."""
         u = state.u.numpy() if isinstance(state, State) else state
         values, _ = self._evaluate(u, None)
-        values["contact area"] = self.term.potential.contact_area() if self.term.pairs else 0.0
+        values["reference contact area"] = self.term.potential.contact_area() if self.term.pairs else 0.0
         values["pairs"] = self.term.pairs
         return values
 

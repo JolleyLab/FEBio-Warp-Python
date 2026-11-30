@@ -540,6 +540,32 @@ class Model:
                 return lc
         raise KeyError(f"no load controller with id {lc_id}")
 
+    def discrete_sets(self) -> list:
+        """The springs of the model as FEBio makes domains of them: one
+        (discrete set name, (n, 2) node indices, discrete material record,
+        position of that material in the file, from 1) per <discrete> entry
+        of the Discrete section, in file order.
+
+        FEBio counterpart: FEBioDiscreteSection25::Parse, which makes one
+        discrete domain per <discrete> entry, named after its discrete set.
+        An entry whose set or material is not found is left out here; the
+        coverage report says so (elements/line_builders.py).
+        """
+        section = next((s for s in self.other_sections if s.tag == "Discrete"), None)
+        if section is None:
+            return []
+        materials = section.all("discrete_material")
+        sets = {r.attrs.get("name"): r for r in self.mesh.other if r.tag == "DiscreteSet"}
+        out = []
+        for link in section.all("discrete"):
+            name = link.attrs.get("discrete_set")
+            index = int(link.attrs.get("dmat", 0))
+            if name not in sets or not 1 <= index <= len(materials):
+                continue
+            ids = np.array([np.atleast_1d(c.value) for c in sets[name].all("delem")], dtype=np.int64).reshape(-1, 2)
+            out.append((name, self.mesh.node_index(ids), materials[index - 1], index))
+        return out
+
     def plot_variables(self) -> list:
         """Plot variable names the file requests, in order.
 

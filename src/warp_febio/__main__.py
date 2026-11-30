@@ -3,6 +3,10 @@
     python -m warp_febio inspect model.feb
     python -m warp_febio run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
 
+`run` writes the plot file and, where the input has a <logfile>, its log
+data: a log file beside the plot file (the same name with .log) and the data
+files the records name, in that folder.
+
 `inspect` prints the coverage report: every feature of the file and whether
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
@@ -24,7 +28,19 @@ def main(argv=None):
             p.add_argument(
                 "-o",
                 "--output",
-                help="plot file to write (default: input name with .xplt)",
+                help=(
+                    "plot file to write (default: input name with .xplt). Where the input has a <logfile>, "
+                    "its log data is written beside the plot file: the same name with .log, and the data "
+                    "files its records name with file=, all in that folder"
+                ),
+            )
+            p.add_argument(
+                "--overwrite-log",
+                action="store_true",
+                help=(
+                    "write the log data also where a .log not written by this program is in the way "
+                    "(FEBio's log of the same input); without it that log is kept and no log data is written"
+                ),
             )
             p.add_argument("--vtkhdf", help="also write results as VTKHDF")
             p.add_argument("--device", default=None)
@@ -73,10 +89,32 @@ def main(argv=None):
     except CoverageError as err:
         print(err.report.table())
         return 1
-    results = run(system, log=print)
+    # Where the files go is settled before the run, so that a folder that
+    # cannot be made, or a log in the way, is known now and not after it.
+    # Log data is written where the input has a <logfile> with records that
+    # can be written: the log file beside the plot file, and the data files
+    # it names in the same folder.
+    from .output.logdata import is_foreign_log, log_file_targets, log_records, write_logfile
+
     out = args.output or str(Path(args.input).with_suffix(".xplt"))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    log_path = Path(out).with_suffix(".log")
+    write_log = any(not r.problem for r in log_records(model))
+    if write_log and is_foreign_log(log_path) and not args.overwrite_log:
+        print(
+            f"{log_path} was not written by this program (FEBio's log?): it is kept, and no log data "
+            "is written. Use -o with another folder, or --overwrite-log."
+        )
+        write_log = False
+    if write_log:
+        for target in log_file_targets(model, log_path).values():
+            target.parent.mkdir(parents=True, exist_ok=True)
+    results = run(system, log=print)
     write_xplt(model, results, out)
     print(f"wrote {out}")
+    if write_log:
+        for written in write_logfile(model, results, log_path, overwrite=True):
+            print(f"wrote {written}")
     if args.vtkhdf:
         write_vtkhdf(model, results, args.vtkhdf)
         print(f"wrote {args.vtkhdf}")

@@ -23,6 +23,13 @@ source without MKL, not an official release. The two chord networks added on
 November 27 (`ch_truss_chords`, `ch_spring_chords`) come from the build at
 commit `e4df3f8` made by `tools/build_febio.sh`; each reference names its build.
 
+**The pinned build** for new and remade references is the one on the GPU
+workstation: FEBio 4.13.0 from source at commit `e4df3f8`, GCC 11.5, no MKL,
+skyline solver, one thread (MJ, November 29, 2026: the build used so far, to be
+refined as needed). Older references name a GCC 13 build of the same commit or
+of `552138d`; where a case has been remade with the pinned build its values did
+not change (`ch_truss_chords`). They are not remade for the build string alone.
+
 FEBio-Warp is compared with these references in `tests/`. Compared today: the
 material point inputs (`mp_`); the three chord inputs (`ch_`); the two dynamic
 inputs, `bk_mass_damping` and `sh_lee_sacks_pressure` (`tests/test_dynamics.py`);
@@ -36,8 +43,12 @@ the extend modes of load curves, `lc_extend_modes` (`tests/test_load_curve_exten
 same build);
 three inputs with two analysis steps, `sh_two_step_pressure`, `bk_two_step_fix` and
 `bk_two_step_contact` (`tests/test_steps.py`, same build; docs/design/steps.md);
-and two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
-(`tests/test_contact_in_run.py`). A note on `generate.py`: the comment at the head of several stored inputs is the
+two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
+(`tests/test_contact_in_run.py`);
+and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
+(`tests/test_valve_outputs.py`, `tests/test_log_data.py`; docs/design/output.md), whose reference also
+holds FEBio's plot file and the data files its log records name (`febio/vo_fold_with_chords.xplt`,
+`febio/vo_fold_with_chords.files/`); the plot file of `ch_truss_chords` is kept too, for `truss stretch`. A note on `generate.py`: the comment at the head of several stored inputs is the
 docstring of its function, and Python 3.13 strips the indentation of a docstring
 where 3.12, the version of this project, keeps it. Run under 3.12 the script
 rewrites those inputs with an indented comment, which changes their hashes and
@@ -48,4 +59,4 @@ give the same file under both. The others wait on the features they need:
 prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
-chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves.
+chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs.

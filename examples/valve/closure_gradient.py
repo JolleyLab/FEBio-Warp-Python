@@ -115,7 +115,8 @@ def main(device="cuda:0", ascent_steps=0, largest_change=0.5, log=print):
 
     value, gradient, last, crossings = closure_and_gradient(system, measures, count, log)
     log(
-        f"soft contact area at the end: {value:.3f} (FEBio's contact area {last['contact area']:.2f}, {last['pairs']} pairs)"
+        f"soft contact area at the end: {value:.3f} "
+        f"(reference contact area {last['reference contact area']:.2f}, {last['pairs']} pairs)"
     )
     log("largest sensitivity of it in each parameter set:")
     for key, g in gradient.items():
@@ -140,8 +141,8 @@ def main(device="cuda:0", ascent_steps=0, largest_change=0.5, log=print):
             scale *= 0.5
         moved = max(abs(trial[key] - start_lengths[key]).max() for key in keys)
         log(
-            f"ascent step {step}: soft contact area {new_value:.3f} ({new_value - value:+.3f}); FEBio's contact area "
-            f"{last['contact area']:.2f}; largest change of a rest length so far {moved:.2f}; "
+            f"ascent step {step}: soft contact area {new_value:.3f} ({new_value - value:+.3f}); reference contact area "
+            f"{last['reference contact area']:.2f}; largest change of a rest length so far {moved:.2f}; "
             f"most intersecting facet pairs in a state {crossings}"
         )
         lengths, value, gradient = trial, new_value, new_gradient

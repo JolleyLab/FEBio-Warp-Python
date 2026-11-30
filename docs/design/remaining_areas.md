@@ -57,7 +57,7 @@ flowchart TB
     chd["Chordae<br/>trusses and springs<br/><i>template</i>"]
     con["Contact in the run<br/>term, own matrix<br/><i>template</i>"]
     lin["Linear solve and<br/>nonlinear strategy<br/>sparse LU, cuDSS,<br/>FEBio's quasi-Newton<br/><i>template; preconditioners<br/>not studied</i>"]
-    out["Output registry<br/>plot and log variables"]:::todo
+    out["Output registry<br/>plot and log variables<br/><i>template; the closure's<br/>outputs are written</i>"]
     mat["Material layer<br/>tangent_scale built;<br/>per-element axes not yet<br/><i>pull request 2</i>"]
 
     valve(["Valve closure<br/>quad4 shells, chordae, self-contact<br/><i>the open mitral input runs</i>"])
@@ -100,7 +100,7 @@ In the order of the path. Each note's decision points are linked.
 | 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients; a constant body force on trusses (suite `dy17`) | Chords attached to rigid bodies |
 | 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; a step cut on a crossing; gradients in the radii and the exponent (`kc` has a load curve and a gradient); a measure before contact starts |
 | 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; FEBio's quasi-Newton strategies (BFGS, Broyden) with `tangent_scale` as an option; sparse LU on the host; cuDSS on the device (optional), also with a pattern that only grows and reused factors | Preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
-| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | Displacement, stress and Lagrange strain (hex8 and quad4 shell parts) in the plot file; further values kept in the results, among them the reaction force, principal strains and the gap and pressure of a sliding-elastic interface | The registry; the other plot variables the open inputs request; log file output |
+| 5 | Output registry | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Both | A registry of FEBio's plot variables read by the writers and the coverage report; the ten plot variables and the log data the open mitral closure input requests, each checked against FEBio's own files | Decisions O1 to O4; results streamed to the writer; Lagrange strain of tet4 parts; further log names |
 | 6 | Elements: order of work, device elements | [elements.md](elements.md) | [E1 to E5](elements.md#7-decision-points) | Device | hex8, tet4, quad4 shell, truss, spring | Three-field solid, penta6, tri3 shell; beams |
 | 7 | Constraints: normal displacement | [constraints.md](constraints.md) | [B1 to B3](constraints.md#5-decision-points) | Device | Fixed and prescribed displacements, with one value per node from a map; `slide-line`; a fixed rigid body as geometry ([shape_enforcement.md](shape_enforcement.md)) | `normal displacement`; prescribed deformation |
 | 8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points) | Gradients for both | Adjoint through one solve and a reverse sweep over the steps of a dynamic run, also with self-contact, and across the boundary between analysis steps | Material history; the radii and the exponent of the contact potential; the mass; shape gradients |
@@ -258,7 +258,7 @@ From here, for planning only. The valve rows are detailed in [valve_workflow.md]
 
 | Order | Piece | Why | Verified by |
 | --- | --- | --- | --- |
-| 1 | The outputs the open inputs request (contact gap and pressure, discrete element force, Lagrange strain, log files), through the registry. Lagrange strain, and gap and pressure of a sliding-elastic interface, exist outside the registry | The closure cannot be read in FEBio Studio or by the published post-processing without them | FEBio's plot and log files of the small contact cases and the closure |
+| 1 | The outputs the open inputs request (contact gap and pressure, discrete element force, Lagrange strain, relative volume, shell thickness, log files), through the registry. **Built November 29** ([output.md](output.md)); the TPVR input's `surface reaction force` is not | The closure cannot be read in FEBio Studio or by the published post-processing without them | FEBio's plot and log files of a small case with the closure's Output section, and FEBio's log files of the closure |
 | 2 | A comparison runner against a pinned FEBio build with Pardiso; the closure as a kept test | Every later piece is checked by it | Itself |
 | 3 | Several steps, activation by step, parameters on a load curve (built: [steps.md](steps.md), and `kc` and `C` on a load curve) | The clip input, TPVR, and any repair followed by loading | `ms01`, `ms02`, `ms03`, `ms05`; `bk_two_step_contact`, a two-step input with an interface added |
 | 4 | Rigid parts, sticky and tied contact | The clip input; sutures | `co42`, `sh30`, `sh31`; `Dilation_Mitral.feb` against FEBio's run |

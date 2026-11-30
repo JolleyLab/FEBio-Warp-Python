@@ -68,6 +68,7 @@ import warp as wp
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
+from .gap import febio_point_gap, point_pressure
 from .intersections import FacetIntersections
 from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size, tri_facet_points
 from .potential import ContactPotential, from_febio_block
@@ -226,6 +227,13 @@ class ContactPotentialInRun(Term):
         X = np.zeros((self.n, 3))
         X[entry] = model.mesh.nodes
         sets, triangles = [], []
+        # For the outputs per facet: the facet of each point, numbered over
+        # the surfaces in their order (the primary's facets first), and the
+        # place of the point among the points of its facet in FEBio's order.
+        point_facet, point_rank, first_facet = [], [], 0
+        self.surface_names = [primary] if same else [primary, secondary]
+        self.surface_facets = []
+        self._scale = 2.0 if same else 1.0
         quad_option = dict(n_per_edge=rule["quad_n_per_edge"])
         quad_build = quad_facet_points
         if tier == "smooth" and SMOOTH_POINT_SPACING:
@@ -241,11 +249,37 @@ class ContactPotentialInRun(Term):
                 if facets:
                     facets = np.array(facets, dtype=np.int32)
                     sets.append(build(facets, X, body, **option))
+                    of_kind = np.array([i for i, t in enumerate(surface.facet_types) if t == kind])
+                    element = sets[-1].element
+                    point_facet.append(first_facet + of_kind[element])
+                    # The place of a point in its facet: the order the
+                    # builder made them in ...
+                    order = np.argsort(element, kind="stable")
+                    rank = np.empty(len(element), dtype=np.int32)
+                    counts = np.bincount(element, minlength=len(facets))
+                    rank[order] = np.arange(len(element)) - np.repeat(np.cumsum(counts) - counts, counts)
+                    if build is quad_facet_points and option["n_per_edge"] == 2:
+                        # ... and for FEBio's 2 x 2 rule, FEBio's order
+                        # (FEQuad4G4: (-,-), (+,-), (+,+), (-,+)); the
+                        # builder's is (-,-), (-,+), (+,-), (+,+).
+                        rank = np.array([0, 3, 1, 2], dtype=np.int32)[rank]
+                    point_rank.append(rank)
                     # For the intersection check: each quad as two triangles.
                     triangles.append(facets[:, :3])
                     if kind == "quad4":
                         triangles.append(facets[:, [0, 2, 3]])
+            self.surface_facets.append((first_facet, len(surface.facets)))
+            first_facet += len(surface.facets)
         points = ContactPoints.concatenate(sets) if len(sets) > 1 else sets[0]
+        self._point_facet = np.concatenate(point_facet).astype(np.int32)
+        point_rank = np.concatenate(point_rank)
+        facet_points = np.full((first_facet, int(point_rank.max()) + 1), -1, dtype=np.int32)
+        facet_points[self._point_facet, point_rank] = np.arange(points.count)
+        self._facet_point_count = np.bincount(self._point_facet, minlength=first_facet)
+        self._gap_tables = [
+            wp.array(a, dtype=wp.int32, device=device) for a in (self._point_facet, point_rank, facet_points)
+        ]
+        self._gap_grid = None
         # One class of pairs. Two surfaces interact with each other only; one
         # surface named twice interacts with itself.
         pair_class = np.array([[0]]) if same else np.array([[-1, 0], [0, -1]])
@@ -360,14 +394,85 @@ class ContactPotentialInRun(Term):
         )
         return K
 
+    def surface_data(self, state: State | None = None) -> dict:
+        """FEBio's surface outputs of the interface at the last `update`:
+        {surface name: {"contact gap": (facets,), "contact pressure":
+        (facets,), "contact area": number}}.
+
+        The gap and the pressure of a facet are the mean over its contact
+        points of the point values, as FEPlotContactGap and
+        FEPlotContactPressure average over the integration points
+        (writeAverageElementValue); the point values are FEBio's
+        (contact/gap.py). The area is FEContactPotentialSurface::
+        GetContactArea: the current area of the points of the surface whose
+        traction is not zero. A secondary surface that is not the primary
+        has pressure and area and a gap of zero, as in FEBio, which sets
+        the gap on the primary only.
+
+        Args:
+            state: Not read. It is in the signature every contact term
+                shares (`sliding-elastic` evaluates at it); here the values
+                are those of the last `update`, which in a run is the
+                converged state the outputs are collected at.
+        """
+        s = self.potential.search
+        n = s.n_pts
+        dev = dict(device=self.device)
+        # Points, normals and current weights of the state, and the forces
+        # of its pairs.
+        scratch = wp.zeros(self.n, dtype=wp.vec3d, **dev)
+        if self.candidates:
+            self.potential.energy_force(self.x, scratch)
+        else:
+            self.potential.f_pts.zero_()
+        s.update_points(self.x)
+        gap = wp.zeros(n, dtype=wp.float64, **dev)
+        pressure = wp.zeros(n, dtype=wp.float64, **dev)
+        if self._gap_grid is None:
+            self._gap_grid = wp.HashGrid(64, 64, 64, device=self.device, dtype=wp.float64)
+        self._gap_grid.build(s.pts, self.r_out)
+        wp.launch(
+            febio_point_gap,
+            dim=n,
+            inputs=[
+                self._gap_grid.id, s.pts, s.normals, s.ref_pts, s.body, s.element, s.pt_nodes, s.pair_class,
+                s.r_out, s.w_tol, s.r_self, s.r_cross, s.exclusion, self.r_out, *self._gap_tables, 0,
+            ],
+            outputs=[gap],
+            device=self.device,
+        )  # fmt: skip
+        wp.launch(
+            point_pressure,
+            dim=n,
+            inputs=[self.potential.f_pts, self.potential.point_weights(), self._scale],
+            outputs=[pressure],
+            device=self.device,
+        )
+        gap, pressure, area = gap.numpy(), pressure.numpy(), s.cur_weight.numpy()
+        total = len(self._facet_point_count)
+        per_facet = lambda a: np.bincount(self._point_facet, weights=a, minlength=total) / self._facet_point_count
+        gap, pressure_facet = per_facet(gap), per_facet(pressure)
+        out = {}
+        for body, (name, (start, count)) in enumerate(zip(self.surface_names, self.surface_facets)):
+            mine = self.potential.points.body == body
+            out[name] = {
+                "contact gap": gap[start : start + count],
+                "contact pressure": pressure_facet[start : start + count],
+                "contact area": float(area[mine & (pressure > 0.0)].sum()),
+            }
+        return out
+
     def results(self) -> dict:
-        """Outputs at the last residual. "contact area" is FEBio's surface
-        data of that name (FEContactPotential: the area of the integration
-        points with a nonzero traction; the rule of Wu et al. 2022). It is a
-        sum of step functions of the state, so it is an output and not an
-        objective: its gradient is zero almost everywhere."""
+        """Outputs at the last residual. "reference contact area" is the
+        area of the integration points with a nonzero traction (the rule of
+        Wu et al. 2022), summed over both surfaces from the reference areas
+        of the points. It is not FEBio's "contact area", which sums current
+        areas per surface (FEContactPotentialSurface::GetContactArea); that
+        value is in `surface_data`, and is the one written to a file. Either is
+        a sum of step functions of the state, so it is an output and not
+        an objective: its gradient is zero almost everywhere."""
         out = {
-            "contact area": self.potential.contact_area() if self.pairs else 0.0,
+            "reference contact area": self.potential.contact_area() if self.pairs else 0.0,
             "pairs": self.pairs,
             "energy": self.potential.energy_value() if self.pairs else 0.0,
         }

@@ -43,14 +43,14 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import SolveError, State, System
-from ..compiled import inspect, shell_directors
+from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
 from ..contact import sliding_elastic
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
-from ..elements.brick_domain import BrickDomain
+from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
 from ..elements.line_builders import (
@@ -64,6 +64,7 @@ from ..elements.line_builders import (
 from ..loads import body_force, mass_damping, nodal_load, pressure
 from ..materials.febio import bind_material
 from ..model.activity import records_and_steps
+from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
@@ -544,14 +545,42 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         out.shell_displacement[shell >= 0] = u[shell[shell >= 0]]
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
+            # FEBio's surface outputs of the interface, by surface name,
+            # evaluated at this state.
+            if hasattr(term, "surface_data"):
+                for name, values in term.surface_data(state).items():
+                    out.surface.setdefault(name, {}).update(values)
             out.contact[term.name] = term.results()
+            continue
+        if isinstance(term, rigid.FixedRigidPart):
+            # A rigid part has no stress or strain in FEBio's plot file
+            # (FEPlotElementStress::Save returns false for a rigid
+            # material). It does have a relative volume, 1, and, if it is a
+            # shell part, the thickness of the input (zero where the input
+            # gives none): seen in a FEBio 4.13.0 plot file of
+            # se_patch_to_target.
+            block = system.model.mesh.block(term.name)
+            out.relative_volume[term.name] = np.ones(block.count)
+            if system.model.domain_of(block.name).kind == "ShellDomain":
+                try:
+                    out.shell_thickness[term.name] = shell_thickness(system.model, block)
+                except ValueError:
+                    out.shell_thickness[term.name] = np.zeros(block.connectivity.shape)
             continue
         if not hasattr(term, "plot"):
             continue
         if term.element_type == "discrete":
             # Springs have no stress. Their outputs are kept by discrete set
             # name, under FEBio's plot variable names.
-            for variable in ("discrete element force", "discrete element signed force"):
+            for variable in (
+                "discrete element force",
+                "discrete element signed force",
+                "discrete element elongation",
+                "discrete element stretch",
+                "discrete element percent elongation",
+                "discrete element length",
+                "discrete element direction",
+            ):
                 for name, values in term.plot_by_set(variable).items():
                     out.discrete.setdefault(name, {})[variable] = values
             continue
@@ -569,16 +598,38 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             [mean[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
             axis=1,
         )
+        # FEBio's log variables s1, s2, s3 (FELogElemStress1 ...): the mean
+        # of the principal values at the points, by FEBio's closed form.
+        if hasattr(term, "principal_stress"):  # the brick domain: on the device
+            out.principal_stress[term.name] = point_mean(term.principal_stress())
+        else:
+            out.principal_stress[term.name] = exact_eigen(s).mean(axis=1)
+        # FEBio's "relative volume" (FEPlotRelativeVolume) and log variable
+        # J: the mean of det F over the integration points.
+        if hasattr(term, "relative_volume"):  # the brick domain: a kernel on the State
+            out.relative_volume[term.name] = point_mean(term.relative_volume(state))
+        elif hasattr(term, "detF"):  # solids through warp.fem: det F of the last update
+            out.relative_volume[term.name] = term.plot("relative volume").mean(axis=1)
+        if getattr(term, "febio_type", "") == "elastic-shell":
+            # FEBio's "shell thickness": per element and node.
+            out.shell_thickness[term.name] = np.array(term.plot("shell thickness", state))
         if hasattr(term, "lagrange_strain"):
             # FEBio's "Lagrange strain" (FEPlotLagrangeStrain, and the log
             # variables Ex ... Exz): the mean over the integration points.
             # E1, E2, E3 of the log: the mean of each principal value.
-            strain = np.array(term.plot("Lagrange strain", state)).mean(axis=1)
+            # One launch of the strain kernel serves the three.
+            at_points, principal = term.lagrange_strain(state)
+            strain = point_mean(at_points)
+            # FEBio's log variables Ux ... Uxz (FELogElemRightStretchX ...)
+            # and plot variable "right stretch": the mean over the points of
+            # U = sqrt(1 + 2 E), taken on the device (it was a host
+            # eigenvalue problem per point, a quarter of the closure's run).
+            out.right_stretch[term.name] = symmetric_components(point_mean(term.right_stretch_of(at_points)))
             out.lagrange_strain[term.name] = np.stack(
                 [strain[:, i, j] for i, j in ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))],
                 axis=1,
             )
-            out.principal_strain[term.name] = np.array(term.plot("principal Lagrange strain", state)).mean(axis=1)
+            out.principal_strain[term.name] = point_mean(principal)
     return out
 
 
@@ -665,6 +716,17 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             states.append(state)
             system.update(state)  # stresses of the reference state (zero)
             results.states.append(collect(system, state))
+            # In the state at time zero FEBio's "shell thickness" is the
+            # thickness of the input (FEShellElement::m_ht starts as m_h0),
+            # not the length of the director: FESSIShellDomain::Update,
+            # which sets it from the director, has not run yet. The two
+            # differ where the nodal director is an average over elements
+            # that meet at an angle. Seen in a FEBio 4.13.0 plot file.
+            rigid_parts = {t.name for t in system.terms if isinstance(t, rigid.FixedRigidPart)}
+            for name in results.states[-1].shell_thickness:
+                if name not in rigid_parts:
+                    block = system.model.mesh.block(name)
+                    results.states[-1].shell_thickness[name] = shell_thickness(system.model, block)
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)
@@ -677,6 +739,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
         dt = dt0
         if controller is not None:
             dt = controller.auto(0, time, dt)
+        completed = 0  # time steps of this analysis step (FEBio's m_ntimesteps)
         while tend - time > eps:
             new_time = min(time + dt, tend)
             try:
@@ -694,8 +757,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             new_state.step = index
             state, time = new_state, new_time
             say(f"converged at time {time:.6g} in {iterations} iterations")
+            completed += 1
             if not must_only or at_must:
                 results.states.append(collect(system, state, iterations=iterations))
+                results.states[-1].time_step = completed
                 states.append(state)
             if controller is not None:
                 controller.retries = 0

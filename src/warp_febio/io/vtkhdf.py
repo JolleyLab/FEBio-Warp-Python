@@ -5,9 +5,36 @@ Format: https://docs.vtk.org/en/latest/design_documents/VTKFileFormats.html#vtkh
 
 Why this exists beside .xplt: FEBio's plot file stores single precision, and
 3D Slicer, SlicerHeart and ParaView read VTKHDF directly. The mesh is written
-once and shared by every step; "displacement" (points) and "stress" (cells)
-are appended per step. FEBio node and element IDs are written as "node_id" and
-"element_id" so items can be matched with FEBio's.
+once and shared by every step. FEBio node and element IDs are written as
+"node_id" and "element_id" so items can be matched with FEBio's.
+
+Which variables: those of the plot file. The writer takes the plot variables
+the input requests from the output registry (output/registry.py), under
+FEBio's names, so what reaches 3D Slicer is what the plot file holds, in
+double precision. A VTK grid has points and cells and no surfaces, and a
+cell array has a value for every cell, so three things are arranged here:
+
+    nodal variables     point data, one tuple per node
+    element variables   cell data, one tuple per cell. A part that does not
+                        have the variable (a rigid part has no stress; a
+                        spring has no strain) holds zeros there. A variable
+                        FEBio stores per element and node (`shell
+                        thickness`) is written as the mean over the nodes
+                        of the element
+    surface variables   cell data on the element each facet belongs to (the
+                        shell element that is the facet, or the solid
+                        element the facet is a face of), zeros elsewhere;
+                        where several facets of one variable belong to one
+                        element, their mean
+    springs             when the model has discrete sets, each spring is a
+                        line cell after the cells of the parts, numbered as
+                        FEBio numbers the elements of its discrete domains,
+                        so that `discrete element force` has cells to be on
+    one number per      not written: `contact area` (FEBio's format
+    surface             FMT_REGION) has no cell to sit on. It is in the plot
+                        file and in the log data
+    no data             a requested variable the results do not hold (see
+                        `produced` in output/registry.py) is not written
 
 Written with h5py, so the solver side does not need VTK. Checked by reading
 the file back with VTK's vtkHDFReader.
@@ -18,14 +45,77 @@ from __future__ import annotations
 import numpy as np
 
 from ..model import Model
+from ..output.registry import FMT_MULT, FMT_REGION, produced
 from ..results import Results
-from .vtk_adapter import cell_stress, flat_cells
+from .vtk_adapter import flat_cells
+
+
+def _cell_layout(model: Model):
+    """Cells in file order: {part or discrete set name: (first cell, count)},
+    and for each surface the cell of each of its facets, (facets,) with -1
+    where a facet belongs to no cell."""
+    owners, start = {}, 0
+    cells = []  # node sets of the cells, for the facets
+    for block in model.mesh.blocks:
+        owners[block.name] = (start, block.count)
+        cells += [frozenset(int(n) for n in row) for row in block.connectivity]
+        start += block.count
+    for name, pairs, *_ in model.discrete_sets():
+        owners[name] = (start, len(pairs))
+        cells += [frozenset(int(n) for n in row) for row in pairs]
+        start += len(pairs)
+    around = {}  # node -> cells that have it
+    for c, nodes in enumerate(cells):
+        for n in nodes:
+            around.setdefault(n, []).append(c)
+    facets = {}
+    for name, surface in model.mesh.surfaces.items():
+        cell = np.full(len(surface.facets), -1, dtype=np.int64)
+        for k, facet in enumerate(surface.facets):
+            nodes = [int(n) for n in facet]
+            candidates = [c for c in around.get(nodes[0], []) if all(n in cells[c] for n in nodes)]
+            if candidates:
+                cell[k] = candidates[0]
+        facets[name] = cell
+    return owners, facets, start
+
+
+def _cell_values(variable, values, owners, facets, ncells) -> np.ndarray:
+    """One state of a domain or surface variable as (cells, components)."""
+    out = np.zeros((ncells, variable.size))
+    if values is None:
+        return out
+    if variable.category == "domain":
+        for name, kept in values.items():
+            if name not in owners:
+                continue
+            first, count = owners[name]
+            v = np.asarray(kept, dtype=np.float64)
+            if variable.fmt == FMT_MULT:
+                v = v.reshape(count, -1, variable.size).mean(axis=1)
+            out[first : first + count] = v.reshape(count, variable.size)
+        return out
+    hits = np.zeros(ncells)
+    for name, kept in values.items():
+        cell = facets.get(name)
+        if cell is None:
+            continue
+        v = np.asarray(kept, dtype=np.float64).reshape(len(cell), variable.size)
+        on = cell >= 0
+        np.add.at(out, cell[on], v[on])
+        np.add.at(hits, cell[on], 1.0)
+    return out / np.maximum(hits, 1.0)[:, None]
 
 
 def write_vtkhdf(model: Model, results: Results, path) -> None:
     import h5py
 
-    types, offsets, conn, elem_ids, part = flat_cells(model)
+    types, offsets, conn, elem_ids, part = flat_cells(model, springs=True)
+    owners, facets, _ = _cell_layout(model)
+    # A variable the results hold no data for is not written, and neither is
+    # one with a single number per surface (FMT_REGION, `contact area`): it
+    # has no cell to sit on. That number is in the plot file and the log.
+    variables = [(v, per_state) for v, per_state in produced(model, results) if v.fmt != FMT_REGION]
     points = np.ascontiguousarray(model.mesh.nodes, dtype=np.float64)
     nsteps, npts, ncells = len(results.states), len(points), len(types)
 
@@ -54,8 +144,19 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
         point_data["node_id"] = model.mesh.node_ids.astype(np.int32)
         cell_data["element_id"] = elem_ids
         cell_data["part"] = part
-        point_data["displacement"] = np.concatenate([s.displacement for s in results.states]).astype(np.float64)
-        cell_data["stress"] = np.concatenate([cell_stress(model, s) for s in results.states]).astype(np.float64)
+        # The requested plot variables, per step one after the other.
+        on_points = []
+        for variable, per_state in variables:
+            if variable.category == "nodal":
+                empty = np.zeros((npts, variable.size))
+                point_data[variable.name] = np.concatenate([empty if v is None else v for v in per_state]).astype(
+                    np.float64
+                )
+                on_points.append(variable.name)
+            else:
+                cell_data[variable.name] = np.concatenate(
+                    [_cell_values(variable, v, owners, facets, ncells) for v in per_state]
+                )
 
         steps = root.create_group("Steps")
         steps.attrs["NSteps"] = np.int64(nsteps)
@@ -71,5 +172,8 @@ def write_vtkhdf(model: Model, results: Results, path) -> None:
         pdo["node_id"] = zeros
         cdo["element_id"] = zeros
         cdo["part"] = zeros
-        pdo["displacement"] = np.arange(nsteps, dtype=np.int64) * npts
-        cdo["stress"] = np.arange(nsteps, dtype=np.int64) * ncells
+        for variable, _ in variables:
+            if variable.name in on_points:
+                pdo[variable.name] = np.arange(nsteps, dtype=np.int64) * npts
+            else:
+                cdo[variable.name] = np.arange(nsteps, dtype=np.int64) * ncells

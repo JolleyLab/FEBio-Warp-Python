@@ -18,7 +18,8 @@ Same as FEBio
     zero current length gets FEBio's guard (F = 0, L = 1, e = (1, 1, 1)).
     Springs add no mass. Outputs: "discrete element force" (the vector F e),
     "discrete element signed force" (F), "discrete element stretch",
-    "discrete element elongation".
+    "discrete element elongation", "discrete element percent elongation"
+    (the fraction), "discrete element length", "discrete element direction".
 
 Different, and why
     FEBio makes one domain per <discrete> entry. Here one domain is a batch
@@ -299,4 +300,10 @@ class DiscreteDomain(AxialOutputs, Term):
             return d["length"].numpy() - self.rest_length.numpy()
         if variable == "discrete element stretch":
             return d["length"].numpy() / self.rest_length.numpy()
+        if variable == "discrete element percent elongation":
+            # (L - L0) / L0, a fraction, not a percentage
+            # (FEPlotDiscreteElementPercentElongation).
+            return d["length"].numpy() / self.rest_length.numpy() - 1.0
+        if variable == "discrete element direction":
+            return d["axis"].numpy().copy()
         raise KeyError(variable)

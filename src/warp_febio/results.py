@@ -28,19 +28,39 @@ class StateResult:
     principal_strain    part name -> (E, 3) mean over the integration points
                         of the principal Lagrange strains, descending:
                         FEBio's log variables E1, E2, E3
+    principal_stress    part name -> (E, 3) mean over the integration points
+                        of the principal Cauchy stresses, descending:
+                        FEBio's log variables s1, s2, s3
+    right_stretch       part name -> (E, 6) mean over the integration points
+                        of the right stretch tensor U, the order of the
+                        stress: FEBio's log variables Ux, Uy, Uz, Uxy, Uyz,
+                        Uxz (for an element, U is the stretch, not a
+                        displacement)
+    relative_volume     part name -> (E,) mean over the integration points
+                        of J = det F: FEBio's plot variable "relative
+                        volume" and log variable J
+    shell_thickness     shell part name -> (E, 4) current thickness at the
+                        nodes of each element, the length of the current
+                        director: FEBio's plot variable "shell thickness"
     truss_stretch       truss part name -> (E,) FEBio's "truss stretch"
     axial_force         truss part name -> (E,) axial force, tension positive.
                         Not a FEBio plot variable; it is the chord tension
     discrete            discrete set name -> {FEBio plot variable name: array}
                         for the springs of that set
     contact             contact interface name -> the interface's results.
-                        For a contact potential: {"contact area": FEBio's
-                        surface data of that name, the area of the contact points
-                        with a nonzero force; "pairs": active point pairs;
+                        For a contact potential: {"reference contact area": the
+                        reference area of the contact points with a nonzero
+                        force, over both surfaces (FEBio's value, from
+                        current areas per surface, is in `surface`);
+                        "pairs": active point pairs;
                         "energy": the contact potential energy; "intersecting
                         facet pairs"}. For a sliding-elastic interface: FEBio's
                         "contact gap" and "contact pressure" per primary facet,
                         and "active points"
+    surface             surface name -> {FEBio variable name: values} for
+                        the surfaces of contact interfaces: "contact gap"
+                        and "contact pressure", (facets,), and "contact
+                        area", one number
     """
 
     time: float
@@ -50,7 +70,15 @@ class StateResult:
     stress_points: dict = field(default_factory=dict)
     lagrange_strain: dict = field(default_factory=dict)
     principal_strain: dict = field(default_factory=dict)
+    principal_stress: dict = field(default_factory=dict)
+    right_stretch: dict = field(default_factory=dict)
+    relative_volume: dict = field(default_factory=dict)
+    shell_thickness: dict = field(default_factory=dict)
     iterations: int = 0
+    #: Time steps completed in the analysis step when the state was reached
+    #: (FEBio's FEAnalysis::m_ntimesteps, the "Step" of a log data record);
+    #: 0 for the state at time zero.
+    time_step: int = 0
     #: FEBio's nodal reaction forces (N, 3); set by the run path template.
     reaction_force: np.ndarray | None = None
     #: Nodal velocity (N, 3) in a dynamic step (FEBio's vx, vy, vz), else None.
@@ -59,6 +87,7 @@ class StateResult:
     axial_force: dict = field(default_factory=dict)
     discrete: dict = field(default_factory=dict)
     contact: dict = field(default_factory=dict)
+    surface: dict = field(default_factory=dict)
 
 
 @dataclass

@@ -28,6 +28,20 @@ from pathlib import Path
 import numpy as np
 
 from ..model import Model
+from ..output.registry import (  # noqa: F401  (the constants are part of this module's interface)
+    FMT_ITEM,
+    FMT_MULT,
+    FMT_NODE,
+    FMT_REGION,
+    PLT_FLOAT,
+    PLT_MAT3F,
+    PLT_MAT3FD,
+    PLT_MAT3FS,
+    PLT_TENS4FS,
+    PLT_VEC3F,
+    VAR_SIZE,
+    produced,
+)
 from ..results import Results
 
 SIGNATURE = 0x00464542
@@ -138,17 +152,9 @@ _BRANCHES = {
     PLT_EDGE_DATA, PLT_MESH_STATE,
 }  # fmt: skip
 
-# Var_Type and Storage_Fmt (FECore/fecore_enum.h).
-PLT_FLOAT, PLT_VEC3F, PLT_MAT3FS, PLT_MAT3FD, PLT_TENS4FS, PLT_MAT3F = range(6)
-VAR_SIZE = {
-    PLT_FLOAT: 1,
-    PLT_VEC3F: 3,
-    PLT_MAT3FS: 6,
-    PLT_MAT3FD: 3,
-    PLT_TENS4FS: 21,
-    PLT_MAT3F: 9,
-}
-FMT_NODE, FMT_ITEM, FMT_MULT, FMT_REGION = range(4)
+# Var_Type and Storage_Fmt (FECore/fecore_enum.h) are in output/registry.py,
+# with the plot variables this writer knows: each name with its dictionary
+# category, type, format and producer.
 
 # Elem_Type (FEBioPlotFile.h) for the FEBio element type strings.
 PLT_ELEM = {"hex8": 0, "penta6": 1, "tet4": 2, "quad4": 3, "tri3": 4, "line2": 5}
@@ -170,14 +176,6 @@ PLT_ELEM_NODES = {
 # FEFacetSet::FACET::MAX_NODES (FECore/FEFacetSet.h).
 FACET_MAX_NODES = 10
 
-# Plot variables this writer knows: name -> (dictionary category, type, format).
-KNOWN_VARIABLES = {
-    "displacement": ("nodal", PLT_VEC3F, FMT_NODE),
-    "stress": ("domain", PLT_MAT3FS, FMT_ITEM),
-    "Lagrange strain": ("domain", PLT_MAT3FS, FMT_ITEM),
-}
-
-
 # ---------------------------------------------------------------------------
 # data model of a plot file
 
@@ -198,6 +196,9 @@ class PlotDomain:
     name: str | None
     elem_ids: np.ndarray  # (E,)
     connectivity: np.ndarray  # (E, k) zero-based node indices
+    # The part or discrete set of the model this domain was made from. Not
+    # in the file: FEBio writes a name for solid domains only.
+    name_in_model: str | None = None
 
 
 @dataclass
@@ -242,7 +243,12 @@ class PlotFile:
         """All states of one variable.
 
         Nodal variables: array (states, nodes, components).
-        Domain variables: list over domains of arrays (states, items, components).
+        Domain variables: list over the domains that have the variable, of
+        arrays (states, items, components); with the format FMT_MULT an item
+        is one node of one element.
+        Surface variables: {surface name: array (states, items, components)},
+        for the surfaces that have the variable; with FMT_REGION there is one
+        item, the surface.
         """
         for category, items in self.dictionary.items():
             for k, item in enumerate(items):
@@ -257,6 +263,12 @@ class PlotFile:
                         for d in range(len(self.domains))
                         if (d + 1) in self.states[0].data[category][k]
                     ]
+                if category == "surface":
+                    return {
+                        surface.name: np.stack([s.data[category][k][surface.id].reshape(-1, size) for s in self.states])
+                        for surface in self.surfaces
+                        if surface.id in self.states[0].data[category][k]
+                    }
                 raise NotImplementedError(f"reading {category} variables")
         raise KeyError(f"no plot variable named {name!r}")
 
@@ -488,12 +500,17 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     """
     mesh = model.mesh
     pf = PlotFile(software=results.software)
-    requested = model.plot_variables()
-    for name in requested:
-        if name not in KNOWN_VARIABLES:
-            continue  # reported as "not written" by the coverage report
-        category, vtype, fmt = KNOWN_VARIABLES[name]
-        pf.dictionary.setdefault(category, []).append(DictionaryItem(name, vtype, fmt))
+    # The requested variables that have a producer (output/registry.py), in
+    # the order of the input within each dictionary section. Any other name
+    # is reported as "not written" by the coverage report.
+    # A variable the results hold no data for is not listed.
+    variables, kept = {}, {}
+    for variable, per_state in produced(model, results):
+        kept[variable.name] = per_state
+        variables.setdefault(variable.category, []).append(variable)
+        pf.dictionary.setdefault(variable.category, []).append(
+            DictionaryItem(variable.name, variable.type, variable.fmt)
+        )
     pf.node_ids = mesh.node_ids.astype(np.int32)
     pf.nodes = mesh.nodes.astype(np.float32)
     for block in mesh.blocks:
@@ -506,6 +523,7 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
                 name=block.name if dom.kind == "SolidDomain" else None,
                 elem_ids=block.ids.astype(np.int32),
                 connectivity=block.connectivity.astype(np.int32),
+                name_in_model=block.name,
             )
         )
     for k, (name, s) in enumerate(mesh.surfaces.items()):
@@ -519,6 +537,35 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
                 faces[i, 1] = len(f)
                 faces[i, 2 : 2 + len(f)] = f
             target.append(PlotSurface(id=k + 1, name=name, max_nodes=width, faces=faces))
+    # Springs: one domain of line2 elements per <discrete> entry, after the
+    # parts, as FEBio adds them to the mesh (FEBioDiscreteSection25::Parse).
+    # Its part ID is the ID FEBio gives the discrete material, which is its
+    # place among all materials (pm->SetID(fem.Materials())); its elements
+    # are numbered on from the largest element ID of the mesh.
+    discrete = model.discrete_sets()
+    next_id = max((int(b.ids.max()) for b in mesh.blocks if b.count), default=0) + 1
+    discrete_ids = {}
+    for name, pairs, _, index in discrete:
+        discrete_ids[name] = np.arange(next_id, next_id + len(pairs), dtype=np.int32)
+        next_id += len(pairs)
+        pf.domains.append(
+            PlotDomain(
+                elem_type=PLT_ELEM["line2"],
+                part_id=len(model.materials) + index,
+                name=None,
+                elem_ids=discrete_ids[name],
+                connectivity=pairs.astype(np.int32),
+                name_in_model=name,
+            )
+        )
+    # Values come keyed by part or discrete set name. If a discrete set has
+    # the name of a part, the part keeps it: a producer's values for that
+    # name are the part's (their shapes would not fit the springs), and the
+    # set's springs are in the file without values.
+    domain_numbers = {}
+    for k, d in enumerate(pf.domains):
+        domain_numbers.setdefault(d.name_in_model, k + 1)
+    surface_numbers = {surface.name: surface.id for surface in pf.surfaces}
     # Node sets, in FEBio's order (checked against FEBio 4.9 and 4.13 files):
     # one per <Nodes> block, then the named node sets, then one per edge that
     # a boundary condition uses as "@edge:Name".
@@ -533,28 +580,46 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     for k, (name, idx) in enumerate(sets):
         pf.node_sets.append((k + 1, name or "", np.asarray(idx, dtype=np.int32)))
     # Element sets: one per part, then the named element sets; items are element IDs.
+    # FEBio adds one more per discrete domain, named after its discrete set.
     esets = [(b.name, b.ids) for b in mesh.blocks] + list(mesh.element_sets.items())
+    esets += [(name, discrete_ids[name]) for name, *_ in discrete]
     for k, (name, ids) in enumerate(esets):
         pf.element_sets.append((k + 1, name, np.asarray(ids, dtype=np.int32)))
     pf.parts = [(m.id, m.name) for m in model.materials]
+    # The discrete materials follow, in file order (they are materials of
+    # the model in FEBio), whether or not a <discrete> entry uses them.
+    section = next((s for s in model.other_sections if s.tag == "Discrete"), None)
+    if section is not None:
+        for k, material in enumerate(section.all("discrete_material")):
+            pf.parts.append((len(model.materials) + k + 1, material.attrs.get("name") or ""))
 
     # Element status flags: 1 is an active element (FEElement::status).
-    count = sum(b.count for b in mesh.blocks)
-    for s in results.states:
+    count = sum(len(d.elem_ids) for d in pf.domains)
+    for index, s in enumerate(results.states):
         state = PlotState(time=s.time, status=0, element_state=np.ones(count, np.uint32))
-        for category, items in pf.dictionary.items():
+        for category, group in variables.items():
+            # The item number of a value is 0 for the node set of all nodes,
+            # the domain index + 1 for a domain and the surface ID for a
+            # surface (FEBioPlotFile::WriteNodeDataField, WriteDomainDataField,
+            # WriteSurfaceDataField). An item the producer leaves out is not
+            # written, as FEBio leaves out an item whose Save returns false.
+            numbers = {"nodal": None, "domain": domain_numbers, "surface": surface_numbers}[category]
             per_var = []
-            for item in items:
-                if item.name == "displacement":
-                    per_var.append({0: s.displacement.astype(np.float32).ravel()})
-                elif item.name in ("stress", "Lagrange strain"):
-                    # A part without the variable (a fixed rigid part) is
-                    # written as zeros, as FEBio writes a rigid domain.
-                    values = s.stress if item.name == "stress" else s.lagrange_strain
+            for variable in group:
+                values = kept[variable.name][index]
+                if values is None and numbers is None:
+                    # A nodal variable some states hold and this one does not.
+                    values = np.zeros((len(mesh.nodes), variable.size))
+                if values is None:
+                    per_var.append({})
+                elif numbers is None:
+                    per_var.append({0: np.asarray(values, dtype=np.float32).ravel()})
+                else:
                     per_var.append(
                         {
-                            d + 1: values.get(b.name, np.zeros((b.count, 6))).astype(np.float32).ravel()
-                            for d, b in enumerate(mesh.blocks)
+                            numbers[name]: np.asarray(v, dtype=np.float32).ravel()
+                            for name, v in values.items()
+                            if name in numbers
                         }
                     )
             state.data[category] = per_var

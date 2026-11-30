@@ -9,8 +9,8 @@ DRAFT (shape enforcement, November 2026). What is covered:
                 elements at every step
     results     "contact gap" and "contact pressure" per facet are in the
                 results of every state, under the interface's name
-    plot file   "Lagrange strain" is written, with zeros for the fixed
-                rigid part, and read back
+    plot file   "Lagrange strain" is written, for the leaflet and not for
+                the fixed rigid part (as FEBio), and read back
     kernel      the strain is a kernel on the State: the gradient of a
                 strain measure with respect to the solution, from a tape,
                 against central differences
@@ -90,8 +90,9 @@ class OutputTests(unittest.TestCase):
         leaflet = np.asarray(final[1]).reshape(-1, 6)
         want = self.results.states[-1].lagrange_strain["Leaflet"]
         np.testing.assert_allclose(leaflet, want, rtol=0, atol=1e-7)  # single precision in the file
-        # The fixed rigid target is written as zeros.
-        self.assertEqual(float(np.abs(np.asarray(final[2])).max()), 0.0)
+        # The fixed rigid target has no strain in the file, as in FEBio's
+        # (FEPlotLagrangeStrain::Save returns false for a rigid material).
+        self.assertNotIn(2, final)
 
     def test_strain_is_a_kernel_a_tape_can_differentiate(self):
         domain = next(t for t in self.system.terms if t.name == "Leaflet")

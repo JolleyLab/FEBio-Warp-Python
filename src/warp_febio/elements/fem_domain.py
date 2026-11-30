@@ -299,7 +299,11 @@ class FemSolidDomain(Term):
         self.params.assign([self.pvec(*[float(v) for v in values])])
 
     def plot(self, variable: str) -> np.ndarray:
-        """Host copy of a plot variable at the last update, FEBio's name."""
+        """Host copy of a plot variable at the last update, FEBio's name:
+        "stress", (E, Q, 3, 3), or "relative volume", (E, Q), which is the
+        det F the update already interpolates."""
+        if variable == "relative volume":
+            return self.detF.numpy().reshape(self.count, self.points).copy()
         if variable != "stress":
             raise KeyError(variable)
         sigma = wp.zeros(self.count * self.points, dtype=mat33d, device=self.device)
