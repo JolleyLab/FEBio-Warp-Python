@@ -11,7 +11,7 @@ What is open, and who is asked, is on one page that is kept current: [open quest
 | Area | Note | Status |
 |---|---|---|
 | Materials | [materials.md](materials.md) ([decisions](materials.md#decision-points)), with [PR #2](https://github.com/JolleyLab/FEBio-Warp-Python/pull/2) | On `main`, under redesign |
-| Contact | [contact.md](contact.md) ([decisions](contact.md#decision-points)), with [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) | On `main`; sticky contact in its penalty form added November 29 ([section](contact.md#sticky-contact-penalty-form)) |
+| Contact | [contact.md](contact.md) ([decisions](contact.md#decision-points)), with [PR #1](https://github.com/JolleyLab/FEBio-Warp-Python/pull/1) | On `main`; sticky contact in its penalty form added November 29, release and `snap_tol` November 30 ([section](contact.md#sticky-contact-penalty-form)) |
 | Assembly | [assembly.md](assembly.md) | Decided (full assembly); carried out in the run path template |
 | Run path (unknowns, terms, Newton step, steps, pressure, warp.fem solids, gradients) | [run_path.md](run_path.md) ([decisions](run_path.md#12-decision-points)), with [PR #6](https://github.com/JolleyLab/FEBio-Warp-Python/pull/6) | Template on `main` |
 | Verification | [verification.md](verification.md) ([decisions](verification.md#decision-points)) | On `main`: material points, single elements, small meshes, small problems, 31 suite problems, and the open mitral closure as an example. A runner that compares fields with a pinned FEBio build is not built |
