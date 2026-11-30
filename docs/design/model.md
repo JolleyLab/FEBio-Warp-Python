@@ -245,12 +245,14 @@ First on CPU; on November 27 the tests were also run on a GPU (a workstation wit
 | `small_meshes/tet4_block` | tet4 | Same |
 | `small_meshes/hex_block`, `shell_patch` | Several elements | Same |
 | `small_meshes/two_material_pressure` | Two parts and materials, named sets | Same |
+| `small_problems/vo_fold_with_chords`, on FEBio's path | Springs as discrete domains, a contact surface with gap, pressure and area, shell thickness, reaction forces: 21 fields | Same |
+| `small_problems/ch_truss_chords`, on FEBio's path | Truss elements, `truss stretch` | Same |
 
 - "Same" is exact for structure. Values are compared at rtol 1e-5 and atol 1e-7, since a plot file is single precision; on CPU every value was equal bit for bit except stress in the initial state, where FEBio writes 0 and we write round-off near 1e-16.
-- The module is not available as a package. `tools/build_fbs.sh` builds it from source beside the repository (FEBio Studio `6838094`, `master`, with FEBio `32ae206`, `master`; FEBio Studio's `master` does not build against the FEBio `develop` commit of our references), and the tests find it through `WARP_FEBIO_FBS_MODULE` and are skipped without it. CI does not have it, so these tests run on a workstation.
+- The module is not available as a package. `tools/build_fbs.sh` builds it from source beside the repository (FEBio Studio `6838094`, `master`, with FEBio `32ae206`, `master`; FEBio Studio's `master` does not build against the FEBio `develop` commit of our references), and the tests find it through `WARP_FEBIO_FBS_MODULE` and are skipped without it. CI does not have it, so these tests run on a workstation. The FEBio team has said it will look into publishing the module as a package. The tests already look for an installed `fbs` when the variable is not set, so once a package exists they run wherever it is installed, CI included, and the build script can go.
 - A failed load does not raise in `fbs`, so the compare checks counts against FEBio's file and against our own reader. Tests of the compare itself show that a truncated file, a wrong chunk size, a wrong variable type, a changed value and a missing variable each fail with a message that names the difference.
 - The reader has a fault that can end the process (see the request to the FEBio team in section 6). The load therefore runs in a child process, with an allocator setting that kept it from failing on all thirteen FEBio plot files under `references/`. That setting is a stopgap.
-- Not covered yet: truss and spring elements, contact surfaces with data, several steps, dynamics, rigid parts, the valve closure, and the variables the output work adds. Each is a row to add to `SAMPLES` in the test once FEBio's plot file for the input is stored. `.feb` files written by `write_feb` are not covered: `fbs` has no model reader outside the FEBio Studio program at this commit.
+- Not covered yet: several steps, dynamics with many states, rigid parts, and the valve closure. Each is a row to add to the test once FEBio's plot file for the input is stored. `.feb` files written by `write_feb` are not covered: `fbs` has no model reader outside the FEBio Studio program at this commit.
 
 **Not checked**
 
@@ -270,7 +272,7 @@ A summary of section 7, in the form used across the design notes.
 | Plot files: FEBio 4.9 files read and written again | Identical byte for byte | Section 7 |
 | A minimal run behind the model (hex8, quad4 shell, static) against FEBio | 2e-12 to 4e-12 from log data; six suite inputs through the plot file | Section 7 |
 | Building Newton models and OpenUSD meshes from the model | Earlier trials, section 5 | I/O proposal |
-| Plot files loaded by FEBio Studio's reader (`fbs`, FEBio Studio `6838094`) | Eight inputs: same mesh, parts, sets, states and values as FEBio's files | Section 7 |
+| Plot files loaded by FEBio Studio's reader (`fbs`, FEBio Studio `6838094`) | Ten inputs, among them springs, trusses and contact output: same mesh, parts, sets, states and values as FEBio's files | Section 7 |
 | Opening results in the FEBio Studio window or 3D Slicer | Not explored | |
 | A GPU run | The tests pass on a GPU (November 27); no timing | |
 

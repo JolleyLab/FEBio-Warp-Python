@@ -9,7 +9,11 @@ environment variable:
 
     WARP_FEBIO_FBS_MODULE   the folder that holds ``fbs.*.so`` (or the file)
 
-Without it the tests that need it are skipped with ``FBS_SKIP_REASON``.
+Without it, an ``fbs`` that is installed in the environment is used: the
+FEBio team has said it will look into publishing the module as a package, and
+when it does these tests run wherever it is installed, with nothing to build
+or set. With neither, the tests that need it are skipped with
+``FBS_SKIP_REASON``.
 
 What follows is our reading of FEBio Studio's source at the commit named
 below, not a statement of how the FEBio team intends the module to be used.
@@ -42,6 +46,7 @@ below, not a statement of how the FEBio team intends the module to be used.
 This file is not a test module: unittest discovery looks for test*.py.
 """
 
+import importlib.util
 import os
 import pickle
 import subprocess
@@ -64,7 +69,12 @@ def fbs_folder():
     """The folder that holds the ``fbs`` module, or None when it is not set up."""
     path = os.environ.get(FBS_ENV, "")
     if not path:
-        return None
+        # An installed package, once the FEBio team publishes one: nothing to
+        # set, and the tests run wherever it is installed.
+        spec = importlib.util.find_spec("fbs")
+        if spec is None or not spec.origin:
+            return None
+        path = spec.origin
     if os.path.isfile(path):
         path = os.path.dirname(path)
     if not os.path.isdir(path):
@@ -77,7 +87,7 @@ def fbs_folder():
 HAVE_FBS = fbs_folder() is not None
 FBS_SKIP_REASON = (
     f"FEBio Studio's fbs module is not set up: build it with tools/build_fbs.sh and set {FBS_ENV} "
-    f"to its folder (written against FEBio Studio {FEBIO_STUDIO_COMMIT[:7]} with FEBio {FEBIO_COMMIT_FOR_FBS[:7]})"
+    f"to its folder, or install it once it is published as a package (written against FEBio Studio {FEBIO_STUDIO_COMMIT[:7]} with FEBio {FEBIO_COMMIT_FOR_FBS[:7]})"
 )
 
 

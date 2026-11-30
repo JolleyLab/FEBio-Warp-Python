@@ -68,6 +68,16 @@ SAMPLES = [
 ]
 QUICK = ("hex8_neo_hookean", "quad4_shell_neo_hookean", "two_material_pressure")
 
+# Small problems whose plot files hold more than displacement, stress and
+# strain (input in inputs/, FEBio's plot file in febio/). They run on FEBio's
+# path (--febio), since the stored file is FEBio's and the default contact
+# form here is not FEBio's.
+SMALL_PROBLEMS = os.path.join(REFERENCES, "small_problems")
+OUTPUT_SAMPLES = [
+    ("vo_fold_with_chords", "springs as discrete domains, a contact surface with gap and pressure, shell thickness"),
+    ("ch_truss_chords", "truss elements and truss stretch"),
+]
+
 try:
     import warp as wp
 
@@ -79,11 +89,11 @@ except ImportError:
     HAVE_WARP = False
 
 
-def run_to_plot_file(feb, out):
+def run_to_plot_file(feb, out, *options):
     """Run an input through the command line path on the test device."""
     text = io.StringIO()
     with contextlib.redirect_stdout(text):
-        code = main(["run", feb, "-o", out, "--device", DEVICE])
+        code = main(["run", feb, "-o", out, "--device", DEVICE, *options])
     if code != 0:
         raise AssertionError(f"FEBio-Warp did not run {feb}: {text.getvalue()[-400:]}")
 
@@ -129,6 +139,19 @@ class WrittenFiles(unittest.TestCase):
             if name not in QUICK:
                 with self.subTest(name, covers=covers):
                     self.check(folder, name)
+
+    @full_tier("two small problems with springs, trusses and contact output")
+    def test_spring_truss_and_contact_output_loads_like_febio_s(self):
+        """The variables beyond displacement, stress and strain: every field
+        FEBio Studio finds in FEBio's file it finds here, with the same
+        values."""
+        for name, covers in OUTPUT_SAMPLES:
+            with self.subTest(name, covers=covers), tempfile.TemporaryDirectory() as tmp:
+                ours = os.path.join(tmp, name + ".xplt")
+                run_to_plot_file(os.path.join(SMALL_PROBLEMS, "inputs", name + ".feb"), ours, "--febio")
+                assert_loads_in_studio(ours)
+                reference = os.path.join(SMALL_PROBLEMS, "febio", name + ".xplt")
+                self.assertEqual(assert_same_in_studio(reference, ours, RTOL, ATOL), [])
 
 
 def _set_u32(data: bytearray, position: int, value: int):
