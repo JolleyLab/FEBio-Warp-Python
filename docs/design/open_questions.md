@@ -10,7 +10,7 @@ Status of every row on November 29, 2026: open.
 
 ## 1. For the FEBio team
 
-The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence. Questions 12 and 13 came with the outputs ([output.md](output.md); question 13 is in its [section 3.3](output.md#33-log-data)) and are not in that list: FEBio's behavior is followed in both, so neither is a deviation. Every feature that FEBio does not have, with how it is kept equivalent to FEBio, is in [beyond_febio.md](beyond_febio.md).
+The questions are numbered as in [deviations.md, section 5](deviations.md#5-questions-these-raise), which has the source references and the evidence. Questions 12 and 13 came with the outputs ([output.md](output.md); question 13 is in its [section 3.3](output.md#33-log-data)) and are stated here: FEBio's behavior is followed in both, so neither is a deviation, and that list has only a line for each to keep the numbering whole. Every feature that FEBio does not have is described in [deviations.md, section 2](deviations.md#2-additions-that-febio-does-not-have), and [beyond_febio.md](beyond_febio.md) indexes how each is kept equivalent to FEBio.
 
 | # | Question | Kind | Status |
 | --- | --- | --- | --- |
@@ -28,8 +28,8 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
 | 2 | Would the derivative of the mass damping force be welcome as FEBio's stiffness for it? | Welcome in FEBio? | Open |
 | 3 | Would a tension-only truss, a smooth form of it, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
-| 15 | Would a rest length, or a prestretch, per truss element be of use in FEBio, and an area per element? Today a truss has the length of its node distance and the one area of its domain | Welcome in FEBio? | Open |
-| 16 | Would a nonlinear truss material be of use in FEBio, and is `elastic-truss` meant to do that job? With `Ogden` on one truss it stops at the reformation limit in its first step (FEBio 4.13.0). Here a one-term `Ogden truss` is checked against one hex8 of FEBio's `Ogden` in uniaxial stress ([deviations.md](deviations.md), row 10b) | Welcome in FEBio? | Open |
+| 15 | Would a rest length, or a prestretch, per truss element be of use in FEBio, and an area per element? Today a truss has the length of its node distance and the one area of its domain ([deviations.md](deviations.md), rows 9 and 9a) | Welcome in FEBio? | Open |
+| 16 | Would a nonlinear truss material be of use in FEBio, and is `elastic-truss` meant to do that job? In one trial, `Ogden` on one truss of `elastic-truss` did not converge (FEBio 4.13.0; the input is not stored). Here a one-term `Ogden truss` is checked against one hex8 of FEBio's `Ogden` in uniaxial stress ([deviations.md](deviations.md), row 10b) | Welcome in FEBio? | Open |
 
 One practical question, stated here since it belongs to no note: FEBio's test suite repository (`febiosoftware/TestSuite`) shows no license. This project's tests read its inputs and stored values from a checkout at commit `986005f`, and CI fetches it at that commit for each run; no file of the suite is copied into this repository. Is that use acceptable? Status: open.
 
