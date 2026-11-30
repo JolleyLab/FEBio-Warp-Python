@@ -1,0 +1,449 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Rigid bodies that the input moves: what the reading refuses, the centroid
+of a tet4 body, and gradients with a moved body (constraints/rigid_parts.py).
+
+tests/test_rigid_moved.py compares the motion with FEBio. This file covers
+what that comparison does not reach:
+
+    refusals    every reason `rigid_motions` gives for not keeping a body as
+                geometry, one input per reason, made from a stored input by
+                one change. A refused body is named in `problems` with the
+                reason and is absent from `motions`; the coverage report
+                then says the input does not run. None of these is compared
+                with FEBio: the point is that the input is not run with a
+                reading that was never checked
+    centroid    `volume_centroid` of tet4 parts against closed forms (the
+                stored rigid inputs are hex8): a cube cut into five
+                tetrahedra of two sizes, and the cube with a skewed pyramid
+                on top. Also what it refuses: an element type it does not
+                integrate, and a body without positive volume
+    gradients   the adjoint gradient of a displacement of the elastic block
+                with respect to its material parameters, against central
+                differences of the whole run, with a moved rigid body in
+                the model (static steps, a dynamic step, a joint). The
+                values of the rigid motion are not parameters
+
+Tolerances. Centroid: sums of a few products of numbers of order 1, compared
+at 1e-14 relative. Gradients: central differences with a relative step of
+1e-4 on a run converged to dtol 1e-11; observed relative differences on CPU
+and on a Quadro RTX 8000 are 2e-10 to 7e-9, compared at 1e-6, as
+tests/test_sensitivity_over_steps.py does. In the static cases nothing but
+prescribed displacement loads the block, so its displacement does not
+depend on E: there the two derivatives are compared with zero at 1e-8 of
+the derivative with respect to v (observed 7e-10 of it or less by the
+adjoint, 2e-11 or less by differences).
+"""
+
+import copy
+import json
+import pathlib
+import tempfile
+import unittest
+
+import numpy as np
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from warp_febio.analysis.steps import build_system, inspect_model, run
+from warp_febio.constraints import rigid_parts
+from warp_febio.io import read_feb
+from warp_febio.model import Record
+from warp_febio.sensitivity.check import check_parameter_gradients
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+
+CENTROID = 1e-14
+GRADIENT = 1e-6
+NO_DEPENDENCE = 1e-8
+
+
+def load(case):
+    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    return read_feb(CASES / ref["input"])
+
+
+def rigid_section(model, step=None):
+    """The Rigid section of the model, or of analysis step `step` (from 0)."""
+    sections = model.other_sections if step is None else model.steps[step].other
+    return next(r for r in sections if r.tag == "Rigid")
+
+
+def entry(model, name, step=None):
+    return next(c for c in rigid_section(model, step).children if c.name == name)
+
+
+def prescribed(name, kind, body, dof, value=0.1, relative=0):
+    return Record(
+        "rigid_bc",
+        {"name": name, "type": kind},
+        None,
+        [
+            Record("rb", {}, body),
+            Record("dof", {}, dof),
+            Record("value", {"lc": "1"}, value),
+            Record("relative", {}, relative),
+        ],
+    )
+
+
+class RefusalTests(unittest.TestCase):
+    def refused(self, model, body, text):
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertNotIn(body, motions)
+        self.assertIn(body, problems)
+        self.assertIn(text, problems[body])
+        return motions, problems
+
+    def test_the_stored_inputs_are_not_refused(self):
+        """The inputs the refusals below are made from: read without a problem."""
+        for case in ("bk_rigid_lid_moved", "bk_rigid_lid_joint", "se_patch_to_target"):
+            motions, problems = rigid_parts.rigid_motions(load(case))
+            self.assertEqual(problems, {}, case)
+            self.assertTrue(motions, case)
+
+    def test_a_prescribed_condition_whose_dof_or_value_is_not_read(self):
+        base = load("bk_rigid_lid_moved")
+        # A dof that is not one of the three of its type.
+        for kind, dof in (
+            (rigid_parts.DISPLACEMENT, "q"),
+            (rigid_parts.DISPLACEMENT, "Ru"),
+            (rigid_parts.ROTATION, "x"),
+        ):
+            model = copy.deepcopy(base)
+            rigid_section(model, 0).children.append(prescribed("odd", kind, "lid", dof))
+            self.refused(model, "lid", f"{kind} odd: dof or value not read")
+        # A value that is not a number (FEBio takes a math expression here).
+        model = copy.deepcopy(base)
+        condition = prescribed("odd", rigid_parts.DISPLACEMENT, "lid", "y", value="0.1*t")
+        rigid_section(model, 0).children.append(condition)
+        self.refused(model, "lid", "rigid_displacement odd: dof or value not read")
+        # No value at all.
+        model = copy.deepcopy(base)
+        condition = prescribed("odd", rigid_parts.DISPLACEMENT, "lid", "y")
+        condition.children = [c for c in condition.children if c.tag != "value"]
+        rigid_section(model, 0).children.append(condition)
+        self.refused(model, "lid", "dof or value not read")
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertIn("dof or value not read", report.table())
+
+    def test_a_rigid_condition_of_another_type(self):
+        """FEBio 4.13.0 also has `rigid_rotation_vector` and
+        `rigid_euler_angles` as rigid_bc types; neither is read."""
+        base = load("bk_rigid_lid_moved")
+        for kind in ("rigid_rotation_vector", "rigid_euler_angles"):
+            model = copy.deepcopy(base)
+            rigid_section(model, 0).children.append(
+                Record("rigid_bc", {"name": "turn", "type": kind}, None, [Record("rb", {}, "lid")])
+            )
+            self.refused(model, "lid", f"rigid condition {kind!r} is not read")
+            self.assertFalse(inspect_model(model).runnable)
+
+    def test_a_connector_without_a_prescribed_rotation(self):
+        """Such a connector leaves its bodies to the loads, whatever the
+        fixed conditions say: both bodies are refused."""
+        base = load("bk_rigid_lid_joint")
+        # The revolute joint with its rotation free.
+        model = copy.deepcopy(base)
+        entry(model, "hinge").set("prescribed_rotation", 0)
+        _, problems = self.refused(model, "lid", "without a prescribed rotation leaves the body to the loads")
+        self.assertIn("'rigid revolute joint'", problems["lid"])
+        self.assertIn("without a prescribed rotation", problems["base"])
+        # Another connector type, with the prescribed rotation still asked for.
+        for kind in ("rigid spherical joint", "rigid lock", "rigid spring"):
+            model = copy.deepcopy(base)
+            entry(model, "hinge").attrs["type"] = kind
+            _, problems = self.refused(model, "lid", f"connector {kind!r} without a prescribed rotation")
+            self.assertIn("base", problems)
+        self.assertFalse(inspect_model(model).runnable)
+
+    def test_a_joint_axis_that_is_not_a_positive_coordinate_axis(self):
+        """The joint places one rotation component of its body, so its axis
+        has to be x, y or z. An axis in the negative sense is refused as
+        well: FEBio runs it (the same joint turned the other way); here the
+        sign is not read, so the input is not run on a guess."""
+        base = load("bk_rigid_lid_joint")
+        for axis in ([1.0, 1.0, 0.0], [0.0, 0.6, 0.8], [-1.0, 0.0, 0.0], [0.0, 0.0, 0.0]):
+            model = copy.deepcopy(base)
+            entry(model, "hinge").set("rotation_axis", np.array(axis))
+            _, problems = self.refused(model, "lid", "joint hinge: the rotation axis is not a coordinate axis")
+            # The other body is fixed in all six components and stays.
+            self.assertNotIn("base", problems)
+        # A positive coordinate axis of any length is read.
+        model = copy.deepcopy(base)
+        entry(model, "hinge").set("rotation_axis", np.array([2.5, 0.0, 0.0]))
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertEqual(problems, {})
+        self.assertTrue(motions["lid"].moves)
+        # No rotation value: the same refusal.
+        model = copy.deepcopy(base)
+        hinge = entry(model, "hinge")
+        hinge.children = [c for c in hinge.children if c.tag != "rotation"]
+        self.refused(model, "lid", "joint hinge")
+
+    def test_a_joint_to_something_that_is_not_a_rigid_body(self):
+        """The joint is not read then, and the component it would have
+        placed is left open."""
+        model = load("bk_rigid_lid_joint")
+        entry(model, "hinge").set("body_b", "nothing")
+        self.refused(model, "lid", "component Ru is neither fixed nor prescribed in step")
+
+    def test_other_entries_of_the_rigid_section(self):
+        """A rigid load or an initial condition acts on a body in ways that
+        are not built: every rigid body of the model is refused."""
+        base = load("bk_rigid_lid_joint")
+        for tag, kind in (("rigid_load", "rigid_force"), ("rigid_ic", "initial_rigid_angular_velocity")):
+            model = copy.deepcopy(base)
+            rigid_section(model).children.append(
+                Record(tag, {"name": "more", "type": kind}, None, [Record("rb", {}, "lid")])
+            )
+            _, problems = self.refused(model, "lid", f"Rigid entry <{tag}> is not read")
+            self.assertIn(f"<{tag}>", problems["base"])
+            self.assertFalse(inspect_model(model).runnable)
+        # The same in the Rigid section of a step.
+        model = load("bk_rigid_lid_moved")
+        rigid_section(model, 2).children.append(
+            Record("rigid_load", {"name": "more", "type": "rigid_moment"}, None, [])
+        )
+        self.refused(model, "lid", "Rigid entry <rigid_load> is not read")
+
+    def test_a_rigid_shell_part_that_moves(self):
+        """`se_patch_to_target` has a fixed rigid shell surface, which is
+        read. Moved, it is refused: the director of a rigid shell node is
+        not turned here."""
+        base = load("se_patch_to_target")
+        for kind, dof in ((rigid_parts.DISPLACEMENT, "z"), (rigid_parts.ROTATION, "Rw")):
+            model = copy.deepcopy(base)
+            rigid_section(model).children.append(prescribed("push", kind, "target", dof))
+            self.refused(model, "target", "a rigid shell part that moves")
+            report = inspect_model(model)
+            self.assertFalse(report.runnable)
+            self.assertIn("a rigid shell part that moves", report.table())
+
+    def test_joints_that_are_not_one_body_on_a_body_the_input_sets(self):
+        base = load("bk_rigid_lid_joint")
+        # The other body has an open component: its angle is not known.
+        model = copy.deepcopy(base)
+        entry(model, "base fixed").set("Rz_dof", 0)
+        _, problems = self.refused(model, "lid", "joint hinge: the motion of 'base' is not set by the input")
+        self.assertIn("Rz is neither fixed nor prescribed", problems["base"])
+        # Two joints, each body placed by the other.
+        model = copy.deepcopy(base)
+        entry(model, "base fixed").set("Ru_dof", 0)
+        back = copy.deepcopy(entry(model, "hinge"))
+        back.attrs["name"] = "back"
+        back.set("body_a", "base")
+        back.set("body_b", "lid")
+        back.set("joint_origin", rigid_parts.volume_centroid(model, "base"))
+        rigid_section(model).children.append(back)
+        _, problems = rigid_parts.rigid_motions(model)
+        self.assertEqual(set(problems), {"lid", "base"})
+        # Whichever is refused first, the other loses the body its joint needs.
+        reasons = sorted(problems.values())
+        self.assertTrue(any("is itself placed by a joint" in r for r in reasons), reasons)
+        self.assertTrue(all("joint" in r for r in reasons), reasons)
+        # A rotation about another axis prescribed on the body the joint
+        # turns: a rotation vector does not add up by components.
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("tilt", rigid_parts.ROTATION, "lid", "Rv"))
+        self.refused(model, "lid", "joint hinge: a rotation about another axis is prescribed")
+        # And on the other body.
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("tilt", rigid_parts.ROTATION, "base", "Rw"))
+        motions, _ = self.refused(model, "lid", "joint hinge: a rotation about another axis is prescribed")
+        self.assertTrue(motions["base"].moves)
+        # The other body turned about the joint's own axis is read.
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("turn", rigid_parts.ROTATION, "base", "Ru"))
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertEqual(problems, {})
+        self.assertEqual(motions["lid"].steps[0][3].kind, "joint")
+
+
+# A unit cube cut into five tetrahedra (four at corners, of volume 1/6, and
+# the one between them, of volume 1/3), and a pyramid on its top face cut
+# into two, its apex off the axis. Node order gives positive volumes.
+CUBE = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+APEX = (0.2, 0.9, 2.5)
+CUBE_TETS = [(1, 2, 4, 5), (2, 3, 4, 7), (2, 7, 5, 6), (4, 5, 7, 8), (2, 4, 5, 7)]
+PYRAMID_TETS = [(5, 6, 7, 9), (5, 7, 8, 9)]
+OFFSET = np.array([3.0, -2.0, 0.5])
+
+
+def body_input(element_type, elements, rotation=True, center=None):
+    """Text of an input with one rigid body, "body", of the given elements."""
+    nodes = [np.array(p, dtype=float) + OFFSET for p in (*CUBE, APEX)]
+    lines = [f'\t\t\t<node id="{i + 1}">{",".join(repr(float(c)) for c in p)}</node>' for i, p in enumerate(nodes)]
+    elems = [f'\t\t\t<elem id="{i + 1}">{",".join(str(n) for n in e)}</elem>' for i, e in enumerate(elements)]
+    declared = "" if center is None else f"<center_of_mass>{center[0]},{center[1]},{center[2]}</center_of_mass>"
+    turn = (
+        '<rigid_bc name="turn" type="rigid_rotation"><rb>body</rb><dof>Rw</dof><value lc="1">0.1</value>'
+        "<relative>0</relative></rigid_bc>"
+        if rotation
+        else ""
+    )
+    return f"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<febio_spec version="4.0">
+	<Module type="solid"/>
+	<Material>
+		<material id="1" name="body" type="rigid body">
+			<density>1</density><E>1</E><v>0</v>{declared}
+		</material>
+	</Material>
+	<Mesh>
+		<Nodes name="Object1">
+{chr(10).join(lines)}
+		</Nodes>
+		<Elements type="{element_type}" name="Part1">
+{chr(10).join(elems)}
+		</Elements>
+	</Mesh>
+	<MeshDomains>
+		<SolidDomain name="Part1" mat="body"/>
+	</MeshDomains>
+	<Rigid>
+		<rigid_bc name="hold" type="rigid_fixed">
+			<rb>body</rb>
+			<Rx_dof>1</Rx_dof><Ry_dof>1</Ry_dof><Rz_dof>1</Rz_dof>
+			<Ru_dof>1</Ru_dof><Rv_dof>1</Rv_dof><Rw_dof>{0 if rotation else 1}</Rw_dof>
+		</rigid_bc>
+		{turn}
+	</Rigid>
+	<Control>
+		<analysis>STATIC</analysis>
+		<time_steps>2</time_steps>
+		<step_size>0.5</step_size>
+		<solver type="solid"/>
+	</Control>
+	<LoadData>
+		<load_controller id="1" type="loadcurve">
+			<interpolate>LINEAR</interpolate>
+			<points><pt>0,0</pt><pt>1,1</pt></points>
+		</load_controller>
+	</LoadData>
+</febio_spec>
+"""
+
+
+def read_text(text):
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "body.feb"
+        path.write_text(text)
+        return read_feb(path)
+
+
+class CentroidTests(unittest.TestCase):
+    def test_tetrahedra_against_closed_forms(self):
+        # The cube alone: its center, although the five volumes differ.
+        cube = read_text(body_input("tet4", CUBE_TETS))
+        np.testing.assert_allclose(rigid_parts.volume_centroid(cube, "body"), OFFSET + 0.5, rtol=CENTROID)
+        # With the pyramid: volume 1 at the center of the cube, and volume
+        # 1/2 (base 1, height 3/2) at a quarter of the way from the center
+        # of the base to the apex.
+        both = read_text(body_input("tet4", CUBE_TETS + PYRAMID_TETS))
+        pyramid = 0.75 * np.array([0.5, 0.5, 1.0]) + 0.25 * np.array(APEX)
+        expected = OFFSET + (1.0 * np.array([0.5, 0.5, 0.5]) + 0.5 * pyramid) / 1.5
+        np.testing.assert_allclose(expected - OFFSET, [0.475, 1.6 / 3.0, 2.375 / 3.0], rtol=1e-15)
+        np.testing.assert_allclose(rigid_parts.volume_centroid(both, "body"), expected, rtol=CENTROID)
+        # The body turns about it.
+        motions, problems = rigid_parts.rigid_motions(both)
+        self.assertEqual(problems, {})
+        np.testing.assert_allclose(motions["body"].center, expected, rtol=CENTROID)
+
+    def test_the_cube_as_a_hexahedron(self):
+        """The same cube as one hex8, by the 2x2x2 Gauss rule."""
+        hexahedron = read_text(body_input("hex8", [tuple(range(1, 9))]))
+        np.testing.assert_allclose(rigid_parts.volume_centroid(hexahedron, "body"), OFFSET + 0.5, rtol=CENTROID)
+
+    def test_a_declared_center_is_used_as_it_is(self):
+        model = read_text(body_input("tet4", CUBE_TETS, center=(7.0, 8.0, 9.0)))
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertEqual(problems, {})
+        np.testing.assert_array_equal(motions["body"].center, [7.0, 8.0, 9.0])
+
+    def test_what_the_centroid_refuses(self):
+        # An element type that is not integrated here: only a body that
+        # turns without a declared center needs the centroid.
+        wedge = [(1, 2, 3, 5, 6, 7), (1, 3, 4, 5, 7, 8)]
+        model = read_text(body_input("penta6", wedge))
+        with self.assertRaisesRegex(rigid_parts.RigidMotionError, "centroid of a penta6 part is not computed"):
+            rigid_parts.volume_centroid(model, "body")
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertNotIn("body", motions)
+        self.assertIn("turns and has no center_of_mass", problems["body"])
+        self.assertFalse(inspect_model(model).runnable)
+        for text in (body_input("penta6", wedge, rotation=False), body_input("penta6", wedge, center=(0.5, 0.5, 0.5))):
+            motions, problems = rigid_parts.rigid_motions(read_text(text))
+            self.assertEqual(problems, {})
+            self.assertIn("body", motions)
+        # Elements numbered inside out have no positive volume.
+        inverted = [(e[1], e[0], e[2], e[3]) for e in CUBE_TETS]
+        model = read_text(body_input("tet4", inverted))
+        with self.assertRaisesRegex(rigid_parts.RigidMotionError, "has no volume"):
+            rigid_parts.volume_centroid(model, "body")
+        _, problems = rigid_parts.rigid_motions(model)
+        self.assertIn("has no volume", problems["body"])
+        # A material that no part uses.
+        with self.assertRaisesRegex(rigid_parts.RigidMotionError, "has no volume"):
+            rigid_parts.volume_centroid(model, "nobody")
+
+
+def largest_free_displacement(system, u):
+    k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+    def output(u, k=k):
+        dJ = np.zeros_like(u)
+        dJ[k] = 1.0
+        return float(u[k]), dJ
+
+    return output
+
+
+class GradientTests(unittest.TestCase):
+    """FEBio has no adjoint, so the reference is this code run twice per
+    parameter. The moved body enters the gradient only as prescribed values
+    of its nodes, which the adjoint holds at zero as it does every
+    prescribed entry."""
+
+    def rows(self, case):
+        model = load(case)
+        for step in model.steps:
+            step.control.child("solver").set("dtol", 1e-11)
+        system = build_system(model, device=DEVICE)
+        # The parameters are those of the elastic block; the values of the
+        # rigid motion, its center and the joint's rotation are not among them.
+        self.assertEqual(set(system.parameters()), {"Part1.material"})
+        _, states = run(system, keep_states=True)
+        output = largest_free_displacement(system, states[-1].u.numpy())
+        rows = check_parameter_gradients(system, output, rel_step=1e-4)
+        self.assertEqual([r.index for r in rows], [(0, 0), (0, 1)])
+        return rows
+
+    def displacement_driven(self, case):
+        e, v = self.rows(case)
+        self.assertGreater(abs(v.finite_difference), 1e-2)
+        self.assertLess(v.relative_error, GRADIENT)
+        self.assertLess(abs(e.adjoint), NO_DEPENDENCE * abs(v.adjoint))
+        self.assertLess(abs(e.finite_difference), NO_DEPENDENCE * abs(v.adjoint))
+
+    def test_static_steps(self):
+        """Four static steps; the gradient is taken at the final state."""
+        self.displacement_driven("bk_rigid_lid_moved")
+
+    def test_conditions_of_the_model_beside_those_of_steps(self):
+        self.displacement_driven("bk_rigid_lid_top_level")
+
+    def test_a_joint(self):
+        self.displacement_driven("bk_rigid_lid_joint")
+
+    def test_a_dynamic_step(self):
+        """With mass, the displacement depends on E as well; the gradient
+        goes back through the ten time steps."""
+        rows = self.rows("bk_rigid_lid_dynamic")
+        for r in rows:
+            self.assertGreater(abs(r.finite_difference), 1e-2, msg=str(r.index))
+            self.assertLess(r.relative_error, GRADIENT, msg=str(r.index))
+
+
+if __name__ == "__main__":
+    unittest.main()
