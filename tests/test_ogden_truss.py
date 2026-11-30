@@ -247,9 +247,12 @@ class OgdenTrussInARunTests(unittest.TestCase):
             dJ[k] = 1.0
             return float(u[k]), dJ
 
-        rows = check_parameter_gradients(system, output, rel_step=1e-5)
-        names = {r.parameter for r in rows}
-        self.assertTrue({"Chords.material", "Chords.area", "Chords.rest_length"} <= names)
+        # Not the reference positions of the truss ends, which do not depend
+        # on the law; tests/test_truss_design_gradients.py has them, with the
+        # solver tolerance a difference in a position needs.
+        names = [key for key in system.parameters() if not key.endswith(".reference_position")]
+        rows = check_parameter_gradients(system, output, rel_step=1e-5, parameters=names)
+        self.assertTrue({"Chords.material", "Chords.area", "Chords.rest_length"} <= {r.parameter for r in rows})
         for r in rows:
             self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
         material = {r.index: r.adjoint for r in rows if r.parameter == "Chords.material"}

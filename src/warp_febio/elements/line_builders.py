@@ -33,6 +33,7 @@ from ..materials.models.ogden_truss import (
     ogden_stress,
 )
 from .discrete_domain import DiscreteDomain
+from .line2 import geometric_length
 from .truss_domain import TrussDomain
 
 TRUSS_ELEMENTS = ("line2", "truss2")
@@ -368,8 +369,9 @@ def set_rest_lengths(terms, rest_length: dict) -> None:
 
 def rest_length_rows(terms) -> list:
     """Coverage rows for the parts and sets whose rest lengths are not the
-    node distances, from the arrays as they are now. Empty for a model run
-    as its input states it."""
+    node distances, and for the truss parts with an end anchored away from
+    its node (`move_anchor`), from the arrays as they are now. Empty for a
+    model run as its input states it."""
     rows = []
     for _, where, term, first, end in _line_groups(terms):
         rest = term.rest_length.numpy()[first:end]
@@ -391,4 +393,122 @@ def rest_length_rows(terms) -> list:
                 f"not what FEBio computes from the nodes of this mesh.{mass}",
             )
         )
+    for term in terms:
+        if not isinstance(term, TrussDomain):
+            continue
+        moved = np.linalg.norm(term.X.numpy() - term.built_X, axis=2)
+        if not moved.any():
+            continue
+        rows.append(
+            (
+                "domain setting",
+                "reference position",
+                IMPLEMENTED,
+                f"part {term.name}",
+                f"{int((moved > 0).sum())} of {2 * term.count} truss ends are anchored away from the node positions "
+                f"of the input, by up to {moved.max():.3g}. Not a FEBio input: FEBio takes the ends from the "
+                "reference nodes. The displacement of such a node is measured from the moved position, and the "
+                "mass keeps the node distance of the input.",
+            )
+        )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# where a chord is anchored
+
+
+def truss_ends_at(system, node: int) -> list:
+    """(term, element, end) for every truss end at a node of the input.
+
+    Args:
+        system: A system from `build_system`.
+        node: The id of the node in the input.
+
+    Raises:
+        ValueError: If no truss uses the node, or an element that is not a
+            truss does. The reference position of a truss end is a parameter
+            of the truss alone (TrussDomain, `reference_position`); for a
+            node that a shell, a solid or a spring also uses, moving the
+            truss end would open a gap between the two.
+    """
+    model = system.model
+    index = int(model.mesh.node_index([node])[0])
+    trusses = {t.name for t in system.all_terms if isinstance(t, TrussDomain)}
+    others = [b.name for b in model.mesh.blocks if b.name not in trusses and index in b.connectivity]
+    others += [name for name, pairs, _ in _discrete_entries(model) if pairs is not None and index in pairs]
+    if others:
+        raise ValueError(f"node {node} is also used by {', '.join(others)}: only a node that trusses alone use")
+    entry = int(system.fields.entries_of("displacement", [index])[0])
+    ends = []
+    for term in system.all_terms:
+        if isinstance(term, TrussDomain):
+            ends += [(term, int(e), int(k)) for e, k in np.argwhere(term.emap.numpy() == entry)]
+    if not ends:
+        raise ValueError(f"node {node} is not a node of a truss")
+    return ends
+
+
+def move_anchor(system, node: int, position, rest_length_follows: bool = False) -> None:
+    """Anchor the trusses at a node somewhere else, without moving the node.
+
+    Not a FEBio feature. For the place of a chord's anchor (a papillary tip,
+    a neochord's insertion) as a design variable. The reference position of
+    every truss end at the node is set to `position`; the node's
+    displacement, fixed or prescribed or solved for, is then measured from
+    there.
+
+    Args:
+        system: A system from `build_system`.
+        node: The id of a node of the input that only trusses use.
+        position: The new reference position.
+        rest_length_follows: False (the default): the rest lengths stay, so
+            the same chords are attached at another place. True: the rest
+            length of each truss at the node becomes its new node distance,
+            which is FEBio's model of the input with the node moved (in a
+            dynamic step up to the mass, which keeps the node distance of
+            the input).
+    """
+    position = np.asarray(position, dtype=np.float64).reshape(3)
+    for term in {t for t, _, _ in truss_ends_at(system, node)}:
+        mine = [(e, k) for t, e, k in truss_ends_at(system, node) if t is term]
+        X = term.X.numpy().copy()
+        for e, k in mine:
+            X[e, k] = position
+        term.X.assign(X)
+        if rest_length_follows:
+            # With the arithmetic of the kernels, so that an undeformed
+            # truss has a stretch of exactly 1 (line2.geometric_length).
+            distance = geometric_length(term.X)
+            rest = term.rest_length.numpy().copy()
+            for e, _ in mine:
+                rest[e] = distance[e]
+            term.rest_length.assign(rest)
+
+
+def anchor_gradient(system, gradients: dict, node: int, rest_length_follows: bool = False) -> np.ndarray:
+    """dJ/d(position of the anchor at a node), from the gradients of J with
+    respect to the parameter arrays of the system.
+
+    Args:
+        system: The system the gradients were taken on.
+        gradients: {parameter name: gradient}, keyed like
+            `system.parameters()` (sensitivity/: `parameter_gradient`,
+            `run_gradient`).
+        node: The id of a node of the input that only trusses use.
+        rest_length_follows: As for `move_anchor`: False for the anchor
+            moved with the chords as they are, True for FEBio's model of the
+            node moved, where each rest length is the node distance L and
+            dL/dX is the unit vector along the truss, towards the end moved.
+
+    Returns:
+        The gradient, a 3-vector.
+    """
+    total = np.zeros(3)
+    for term, e, k in truss_ends_at(system, node):
+        total += gradients[f"{term.name}.reference_position"][e, k]
+        if rest_length_follows:
+            X = term.X.numpy()[e]
+            along = X[k] - X[1 - k]
+            total += gradients[f"{term.name}.rest_length"][e] * along / np.linalg.norm(along)
+    return total

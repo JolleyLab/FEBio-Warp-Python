@@ -727,7 +727,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     # system is built (a design variable). The report of the run says so.
     report = getattr(system, "report", None)
     if report is not None:
-        report.entries = [e for e in report.entries if e.febio_name != "rest length"]
+        report.entries = [e for e in report.entries if e.febio_name not in ("rest length", "reference position")]
         for row in rest_length_rows(system.all_terms):
             report.add(*row)
     asked_solver = linear_solver

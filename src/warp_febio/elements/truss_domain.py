@@ -32,6 +32,18 @@ Different, and why
     without moving nodes (decision C3 of the note). All three arrays carry
     gradients.
 
+    The reference positions of the two ends of each element are a fourth
+    parameter array, `reference_position`, so that where a chord is anchored
+    can be a design variable (item G6 of the note, section 13). It is the
+    position of the end at zero displacement and nothing else: the rest
+    length and the mass do not follow it. FEBio's model with a node moved is
+    that and the rest length set to the new node distance; `move_anchor` and
+    `anchor_gradient` of elements/line_builders.py do both.
+
+    In a dynamic step the mass follows the area array, in a run and on a
+    tape (`write_mass`), as FEBio's follows the area of the input. Its
+    length is the node distance of the build.
+
     `update` also stores the axial force N per element. N is the chord
     tension, which FEBio does not output for trusses (it writes stress and
     stretch). `axial_force` evaluates it into arrays of its own so it can be
@@ -124,6 +136,25 @@ def _make_update(model: UniaxialModel):
     return kernel
 
 
+@wp.kernel
+def _truss_mass(
+    area: wp.array(dtype=wp.float64),  # (E,) A, reference
+    mass_length: wp.array(dtype=wp.float64),  # (E,) distance between the reference nodes
+    density: wp.float64,
+    offset: wp.int32,
+    mass: wp.array(dtype=wp.float64),  # the system's mass, one number per block
+):
+    """The consistent mass of one truss, rho A L (1/3, 1/6, 1/6, 1/3), at its
+    four blocks (FELinearTrussDomain::ElementMassMatrix)."""
+    i = wp.tid()
+    m = density * area[i] * mass_length[i]
+    k = offset + 4 * i
+    mass[k] = m / wp.float64(3.0)
+    mass[k + 1] = m / wp.float64(6.0)
+    mass[k + 2] = m / wp.float64(6.0)
+    mass[k + 3] = m / wp.float64(3.0)
+
+
 class TrussDomain(AxialOutputs, Term):
     """One part of two-node trusses with one truss material: FEBio "linear-truss".
 
@@ -178,10 +209,13 @@ class TrussDomain(AxialOutputs, Term):
         params = np.atleast_2d(np.asarray(params, dtype=np.float64))
         dev = dict(device=device)
         grad_on = dict(requires_grad=True, **dev)
-        self.X = wp.array(X, dtype=vec3d, **dev)
+        # The ends at zero displacement: a parameter (see the module docstring).
+        self.X = wp.array(X, dtype=vec3d, **grad_on)
+        self.built_X = X.copy()  # the node positions of the input
         geometric = geometric_length(self.X)
         # FEBio's L0 (el.m_L0), which the mass uses whatever the rest length.
         self.geometric_length = np.array(geometric)
+        self._mass_length = wp.array(self.geometric_length, dtype=wp.float64, **dev)
         self.emap = wp.array(np.asarray(emap, dtype=np.int32), dtype=wp.int32, **dev)
         self.region = wp.array(
             np.zeros(E, np.int32) if region is None else np.asarray(region, np.int32), dtype=wp.int32, **dev
@@ -254,7 +288,12 @@ class TrussDomain(AxialOutputs, Term):
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 
     def parameters(self) -> dict:
-        return {"material": self.params, "area": self.area, "rest_length": self.rest_length}
+        return {
+            "material": self.params,
+            "area": self.area,
+            "rest_length": self.rest_length,
+            "reference_position": self.X,
+        }
 
     # -- beyond Term ---------------------------------------------------------
 
@@ -281,8 +320,7 @@ class TrussDomain(AxialOutputs, Term):
         blocks."""
         # With the geometric length, as FEBio (m_a0 * m_L0), not the rest
         # length parameter: changing a chord's rest length does not change its
-        # mass. Computed on the host when the system is built, so the mass does
-        # not follow later changes of the area and carries no gradient yet.
+        # mass. The host form of `write_mass`, from the area as it is now.
         m = self.density * self.area.numpy() * self.geometric_length
         return m[:, None, None] * np.array([[1.0 / 3.0, 1.0 / 6.0], [1.0 / 6.0, 1.0 / 3.0]])
 
@@ -290,6 +328,19 @@ class TrussDomain(AxialOutputs, Term):
         """`mass_blocks` in the order of the four stiffness blocks of an
         element (node pairs a-a, a-b, b-a, b-b), for a dynamic step."""
         return self.mass_blocks().reshape(-1)
+
+    def write_mass(self, mass: wp.array, offset: int) -> bool:
+        """`mass_coefficients` written into the system's mass by a kernel
+        that reads the area array, so the mass follows the area and passes a
+        gradient to it (Term.write_mass)."""
+        wp.launch(
+            _truss_mass,
+            dim=self.count,
+            inputs=[self.area, self._mass_length, self.density, offset],
+            outputs=[mass],
+            device=self.device,
+        )
+        return True
 
     def plot(self, variable: str) -> np.ndarray:
         """Host copy of a plot variable at the last update, by FEBio's name.

@@ -100,6 +100,11 @@ class DampingLoad:
     C: wp.array  # (1,) the parameter, the value of the input
     coefficient: wp.array  # (block_count,) the mass on the blocks the load acts on, zero elsewhere
     newton: wp.array  # the same with FEBio's sign per domain, for the Newton tangent "febio"
+    # 1 on the blocks the load acts on and 0 elsewhere, and the same with
+    # FEBio's sign per domain: `coefficient` and `newton` are these times the
+    # mass, formed again when the mass follows a parameter (refresh_mass).
+    on: wp.array | None = None
+    on_signed: wp.array | None = None
     load_controller: Any = None  # the load curve of C, or None
     factor: float = field(default=1.0)  # the curve value at the last update
     # Indices of the analysis steps in which the load acts; None for every
@@ -191,6 +196,14 @@ class Term:
         the identity (FEBio: MassMatrix of the domain). None for a term
         without mass (a load, springs: FEDiscreteElasticDomain adds none)."""
         return None
+
+    def write_mass(self, mass: wp.array, offset: int) -> bool:
+        """Write `mass_coefficients` into mass[offset : offset + block_count]
+        with a kernel that reads the term's parameter arrays, and return
+        True; or return False, for a term whose mass is fixed when the system
+        is built. A term that returns True has a mass that follows its
+        parameters, in a run and on a tape (the truss domain: its area)."""
+        return False
 
     def commit(self, trial_history: Any) -> None:
         """Accept trial history on a converged step. No history yet."""
@@ -293,6 +306,13 @@ def _add_damping_blocks(
     c = C[0] * scale * coefficient[k]
     if c != wp.float64(0.0):
         vals[k] = vals[k] + wp.diag(vec3d(c, c, c))
+
+
+@wp.kernel
+def _masked_mass(mass: wp.array(dtype=wp.float64), on: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    """out = on * mass: the mass on the blocks one mass damping load acts on."""
+    k = wp.tid()
+    out[k] = on[k] * mass[k]
 
 
 @wp.kernel
@@ -405,7 +425,16 @@ class System:
                 slices[term.name] = slice(offset, end)
             offset = end
         self.time_integration = time_integration
-        self.mass = wp.array(mass, dtype=wp.float64, device=self.device)
+        self.mass = wp.array(mass, dtype=wp.float64, device=self.device, requires_grad=True)
+        # Terms whose mass follows their parameters (Term.write_mass), with
+        # the place of their blocks: the mass is brought up to date at every
+        # `update`, so it follows a changed parameter and carries a gradient.
+        self._mass_writers = []
+        offset = 0
+        for term in self.all_terms:
+            if term.block_count and term.write_mass(self.mass, offset):
+                self._mass_writers.append((term, offset))
+            offset += term.block_count
         self.all_damping_loads = []
         for name, C, load_controller, term_names, *rest in damping or []:
             coefficient = np.zeros(self.block_count)
@@ -419,10 +448,12 @@ class System:
                     steps=rest[0] if rest else None,
                     name=name,
                     C=wp.array([float(C)], dtype=wp.float64, device=self.device, requires_grad=True),
-                    coefficient=wp.array(coefficient, dtype=wp.float64, device=self.device),
+                    coefficient=wp.array(coefficient, dtype=wp.float64, device=self.device, requires_grad=True),
                     # The same with FEBio's sign per domain, for the Newton tangent.
                     newton=wp.array(sign * coefficient, dtype=wp.float64, device=self.device),
                     load_controller=load_controller,
+                    on=wp.array((coefficient != 0.0).astype(np.float64), dtype=wp.float64, device=self.device),
+                    on_signed=wp.array(sign * (coefficient != 0.0), dtype=wp.float64, device=self.device),
                 )
             )
         self.damping_loads = [d for d in self.all_damping_loads if d.steps is None or self.step in d.steps]
@@ -469,9 +500,37 @@ class System:
 
     # -- the three passes of an iteration -----------------------------------
 
+    def refresh_mass(self) -> None:
+        """Bring the mass, and the mass each damping load acts on, up to the
+        parameter arrays of the terms whose mass follows them (the area of a
+        truss). FEBio evaluates the mass from the material and the geometry
+        whenever it builds a matrix; here the other terms' mass is fixed when
+        the system is built ([deviations.md], row 23). Called by `update`, so
+        on a tape the mass passes its gradient to those parameters."""
+        if self.mass is None or not self._mass_writers:
+            return
+        for term, offset in self._mass_writers:
+            term.write_mass(self.mass, offset)
+        for load in self.all_damping_loads:
+            for on, out in ((load.on, load.coefficient), (load.on_signed, load.newton)):
+                wp.launch(_masked_mass, dim=self.block_count, inputs=[self.mass, on], outputs=[out], device=self.device)
+
+    def apply_mass(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+        """y += alpha M x with the unconstrained mass. Needs the block
+        positions (one `tangent` first)."""
+        total = self.block_count
+        wp.launch(
+            _apply_scalar_blocks,
+            dim=total,
+            inputs=[self.rows[:total], self.cols[:total], self.mass, x, alpha],
+            outputs=[y],
+            device=self.device,
+        )
+
     def update(self, state: State) -> None:
         """Every term brings its data to `state`. The material is called here,
         once per integration point, and nowhere else in an iteration."""
+        self.refresh_mass()
         for term in self.terms:
             status = term.update(state)
             if status != OK:
