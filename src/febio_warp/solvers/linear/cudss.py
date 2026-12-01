@@ -86,6 +86,16 @@ def _modules():
     return cp, csp, nsa
 
 
+def check_installed() -> None:
+    """Raise CudssUnavailable if nvmath-python or CuPy is not installed.
+    Looks for the packages without importing them, so it costs nothing
+    before a model is built (warp_linear.check_available)."""
+    import importlib.util
+
+    if importlib.util.find_spec("nvmath") is None or importlib.util.find_spec("cupy") is None:
+        _modules()
+
+
 def _threading_layer():
     """Path of cuDSS's OpenMP threading layer, which its wheel ships, or None.
     cuDSS uses it for the host part of the analysis (reordering); without it

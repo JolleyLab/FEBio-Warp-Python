@@ -31,7 +31,7 @@ import time
 
 import warp as wp
 
-from febio_warp.analysis.steps import build_system, run
+from febio_warp.analysis.steps import build_system, check_linear_solver, run
 from febio_warp.assembly.coloring import check_tangent
 from febio_warp.io import read_feb
 
@@ -47,6 +47,7 @@ def main(argv=None):
     parser.add_argument("--tape", action="store_true")
     args = parser.parse_args(argv)
     wp.config.quiet = True
+    check_linear_solver(None, args.linear_solver)  # before the model is built
     system = build_system(read_feb(args.input), device=args.device, contact=args.contact)
     start = time.perf_counter()
     _, states = run(system, linear_solver=args.linear_solver, keep_states=True)

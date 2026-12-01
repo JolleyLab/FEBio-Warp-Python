@@ -35,7 +35,7 @@ import warp as wp
 
 from ..assembly.system import SolveError, State, System
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
-from .steps import newton_strategy
+from .steps import check_linear_solver, newton_strategy
 
 vec3d = wp.vec3d
 
@@ -179,6 +179,7 @@ def equilibrate(
     """
     if method not in ("auto", "static", "dynamic"):
         raise ValueError(f'method "{method}": one of "auto", "static", "dynamic"')
+    check_linear_solver(system, linear_solver)  # before the system is touched
     say = log or (lambda *_: None)
     system.set_step(state.step)
     time_integration = system.time_integration

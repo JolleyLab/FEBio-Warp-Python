@@ -26,10 +26,16 @@ Linear solve
     Element forces and stiffness are evaluated on the device and assembled into
     a warp.sparse BSR matrix. The system is then solved either with one of
     Warp's iterative solvers on the device (warp.optim.linear: cg, bicgstab,
-    gmres, with a diagonal preconditioner), or, for checking, with a dense
-    direct solve on the host. FEBio uses sparse direct solvers (Pardiso,
+    gmres, with a diagonal preconditioner), or with a sparse LU on the host
+    ("direct": SciPy's SuperLU). FEBio uses sparse direct solvers (Pardiso,
     skyline). The choice of solver for FEBio-Warp is open; this is a first test
     of what Warp provides.
+
+    "direct" was a dense solve on the host until December 2026. No run solves
+    with a dense matrix any more: one of N unknowns takes 8 N^2 bytes, which
+    is 59 GB at 86,000 unknowns. Without SciPy "direct" stops with an error
+    that says what to install or choose instead (`check_linear_solver`).
+    `dense` remains for the tests, which compare small matrices with it.
 """
 
 from __future__ import annotations
@@ -166,8 +172,21 @@ def constrained_matrix(cm: CompiledModel, triplets, constrained):
     return warp.sparse.bsr_from_triplets(cm.ndof, cm.ndof, *out, prune_numerical_zeros=False)
 
 
+def check_linear_solver(method: str) -> None:
+    """Raise now if `method` is not one of LINEAR_SOLVERS (ValueError) or is
+    "direct" without SciPy (SolverUnavailable, an ImportError). `run` asks
+    this when it starts; a caller can ask before it compiles a model."""
+    if method not in LINEAR_SOLVERS:
+        raise ValueError(f"linear_solver must be one of {LINEAR_SOLVERS}")
+    # The same check, and the same message, as the run path.
+    from ..solvers.linear.warp_linear import check_available
+
+    check_available(method)
+
+
 def dense(A) -> np.ndarray:
-    """Host dense copy of a scalar BSR matrix. For checks and small models."""
+    """Host dense copy of a scalar BSR matrix. For the tests, which compare
+    small matrices with it; no solver uses it."""
     n = A.nrow
     nnz = A.nnz_sync()
     offsets = A.offsets.numpy()[: n + 1]
@@ -179,14 +198,31 @@ def dense(A) -> np.ndarray:
 
 
 def solve_linear(A, b, method: str, tol: float = 1e-13):
-    """Solve A x = b on the device with a Warp solver, or densely on the host.
+    """Solve A x = b on the device with a Warp solver, or with a sparse LU on
+    the host ("direct": SciPy's SuperLU, as in solvers/linear/warp_linear.py).
 
     Returns (x, iterations). The iterative solvers stop at a relative residual
-    of `tol`; SolveError is raised if they do not reach it.
+    of `tol`; SolveError is raised if they do not reach it, and if the sparse
+    LU finds the matrix singular. Without SciPy "direct" raises
+    SolverUnavailable: there is no dense solve.
     """
     n = b.shape[0]
     if method == "direct":
-        x = np.linalg.solve(dense(A), b.numpy())
+        check_linear_solver(method)
+        import scipy.sparse
+        import scipy.sparse.linalg
+
+        nnz = A.nnz_sync()
+        matrix = scipy.sparse.csr_matrix(
+            (A.values.numpy()[:nnz], A.columns.numpy()[:nnz], A.offsets.numpy()[: n + 1]), shape=(n, A.ncol)
+        ).tocsc()
+        try:
+            # The ordering for a symmetric pattern, as in warp_linear.py.
+            x = scipy.sparse.linalg.splu(matrix, permc_spec="MMD_AT_PLUS_A").solve(b.numpy())
+        except RuntimeError as err:  # SuperLU: exactly singular
+            raise SolveError(f"the sparse direct solve failed: {err}") from err
+        if not np.isfinite(x).all():
+            raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(x, dtype=wp.float64, device=b.device), 1
     solver = {
         "cg": warp.optim.linear.cg,
@@ -403,10 +439,10 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
     """Run the model's static step. Returns the states FEBio would plot.
 
     linear_solver: "cg", "bicgstab" or "gmres" (Warp, on the device), or
-    "direct" (dense, on the host; for checks and small models).
+    "direct" (a sparse LU on the host, which needs SciPy; without it the run
+    stops here with an error, and no dense solve stands in).
     """
-    if linear_solver not in LINEAR_SOLVERS:
-        raise ValueError(f"linear_solver must be one of {LINEAR_SOLVERS}")
+    check_linear_solver(linear_solver)
     say = log or (lambda *_: None)
     model = cm.model
     control = model.steps[0].control

@@ -142,7 +142,7 @@ November 27, 2026, on a Quadro RTX 8000 (`cuda:0`), Warp 1.19.0, double precisio
 - The transpose solve from the same factors exists in cuDSS 1.0.0 and is not exposed by nvmath-python 1.0.1; through a small wrapper it took 6 ms at 108,000 unknowns. Not in the template. The Warp team pointed us to this solve mode ([`cudssSolveMode_t`](https://docs.nvidia.com/cuda/cudss/latest/types.html#c.cudssSolveMode_t)) as the one commonly used for automatic differentiation, and passed on from the cuDSS developers that finer-grained support for it could be considered for their API if this work needs it. So the adjoint solve of decision L5 has a route on released software, and what we would ask for, if anything, should come out of the measurements.
 - Warp 1.19, its 1.20 release branch and its main branch have no sparse direct solver or algebraic multigrid, as far as we could tell.
 
-`direct` uses the sparse LU at every size where SciPy is installed, and the dense solve only without it. A solve that fails numerically is a failed step, which the time stepper cuts; a method that is not installed is reported as such and not retried.
+`direct` is the sparse LU of SciPy at every size, and there is no dense solve ("No dense solve in a run", below). A solve that fails numerically is a failed step, which the time stepper cuts; a method that is not installed is reported as such and not retried.
 
 The line search is now built, as FEBio's. Before it, suite `sh58` (shells, dynamic, full Newton in FEBio) followed FEBio's step sizes and iteration counts for 14 steps and left its path where FEBio's line search first shortens a step, ending 2 percent away; with it, `sh58` takes FEBio's 105 steps and 434 or 435 iterations, depending on the machine, against FEBio's 435, and ends within 2e-6 ([dynamics.md](dynamics.md), section 6). On a GPU the count was 430 to 437 over 50 runs, and 429 to 447 over 400 more on December 1, 2026, with the final norm up to 1.2e-4 from FEBio's: over 105 steps the convergence test and the line search are sensitive to the order in which sums are rounded ("Repeatability from run to run", below, has the distribution). With it, and with FEBio's default for neighbor exclusion in contact, the open mitral input runs to the end in a first experiment ([contact_in_run.md](contact_in_run.md)). FEBio's quasi-Newton strategies are built since (section 6): with the default strategy the iteration counts of inputs that ask for them differ from FEBio's, and with them the automatic step sizes; with `nonlinear="input"` they follow FEBio's.
 
@@ -182,7 +182,16 @@ All six runs take the same 857 iterations and end with the same contact area, en
 
 **The host sparse solve.** SuperLU's default column ordering (COLAMD) is meant for unsymmetric patterns. A tangent has a symmetric pattern, and the minimum degree ordering of A + A^T gives a quarter of the fill: one solve of the mitral matrix takes 0.73 s in place of 9.6 s, with the same solution to 1e-14. That is now the ordering of `sparse` (first measured in the FINESSE exploration on a similar matrix).
 
-**The dense host solve, and a machine with many cores.** `direct` used a dense solve up to 3,000 unknowns. NumPy's BLAS starts a thread per core for it, and on a 28-core workstation with no thread limit set and other work running, a run of the fold case (456 unknowns) that takes 2 s with `OMP_NUM_THREADS=4` took more than 120 s, with 1,900 s of processor time. A first run by a new user would look hung. The sparse LU solves the same systems in 1.3 s without any limit set, so `direct` now uses it at every size where SciPy is installed; every comparison with FEBio in the tests passes unchanged. The dense solve remains for machines without SciPy.
+**The dense host solve, and a machine with many cores.** `direct` used a dense solve up to 3,000 unknowns. NumPy's BLAS starts a thread per core for it, and on a 28-core workstation with no thread limit set and other work running, a run of the fold case (456 unknowns) that takes 2 s with `OMP_NUM_THREADS=4` took more than 120 s, with 1,900 s of processor time. A first run by a new user would look hung. The sparse LU solves the same systems in 1.3 s without any limit set, so `direct` now uses it at every size where SciPy is installed; every comparison with FEBio in the tests passes unchanged. The dense solve remained for machines without SciPy until December 1, 2026 (next paragraph).
+
+**No dense solve in a run** (December 1, 2026, at the request of Steve Maas). Where SciPy was not installed, `direct` solved with the dense matrix and did not say so. A dense matrix of N unknowns takes 8 N^2 bytes, 59 GB at 86,000 unknowns before LAPACK's copy, and a model of that size nearly exhausted a machine with 128 GB. The dense solve is removed from `solve` and `factor`, and from the older static path (`analysis/static.py`), whose `direct` was dense at every size and is now the same sparse LU. What happens without SciPy:
+
+| Asked for | Without SciPy |
+| --- | --- |
+| `"direct"`, `"sparse"` | `SolverUnavailable` (an `ImportError`), whose text says to install SciPy or to choose `"cudss"` or an iterative method. Not a `SolveError`, so the time stepper does not retry it |
+| `"cudss"` and its variants, `"cg"`, `"bicgstab"`, `"gmres"` | As before: they do not use SciPy |
+
+The error comes before anything is solved: `run` and `equilibrate` call `check_linear_solver(system, linear_solver)` when they start, which also reports a cuDSS method whose packages are missing. A system is already built by then, because `build_system` does not take the linear solver. A caller that wants the answer before building asks `check_linear_solver(None, linear_solver, nonlinear)` (`analysis/steps.py`) or `warp_linear.check_available(method)`; `tools/measure_newton.py`, `tools/check_tangent.py`, `tools/suite_scoreboard.py` and `tools/compare_with_febio.py` do. SciPy is now in the `warp` extra, so an environment that can run a model has it unless it was put together by hand. `dense(A)` remains in both modules for the tests, which compare matrices of a few hundred unknowns with it and with `numpy.linalg.solve`; no solver calls it.
 
 **Ideas not built, in the order they seem worth trying.**
 
@@ -232,7 +241,7 @@ Tried and left off: adding the blocks between structural neighbours of a new blo
 
 | Method | `factor` | `back_solve` |
 | --- | --- | --- |
-| `"direct"`, `"sparse"` | The sparse LU on the host (SciPy). Without SciPy the dense matrix is kept | Forward and back substitution on the host; without SciPy a dense solve per right-hand side |
+| `"direct"`, `"sparse"` | The sparse LU on the host (SciPy). Without SciPy: `SolverUnavailable` | Forward and back substitution on the host |
 | `"cudss"` | The analysis if the pattern differs from the last one, then the numeric factorization (`CudssSolver.factor`) | cuDSS's solve phase on the device (`CudssSolver.back_solve`) |
 | `"cudss-padded"`, `"cudss-reuse"` | The matrix scattered into the union pattern and factored there (`PaddedCudssSolver.factor`). The Krylov reuse of older factors belongs to `solve` and has no part here, where the caller decides when to factor | The same solve phase |
 | `"cg"`, `"bicgstab"`, `"gmres"` | No factors: a copy of the matrix and its diagonal preconditioner are kept | The Krylov solve, as FEBio's iterative solvers do in `BackSolve` |
@@ -243,7 +252,7 @@ A cuDSS solver holds the factors of one matrix at a time, per device and size of
 
 | Method | `back_solve_many` |
 | --- | --- |
-| `"direct"`, `"sparse"` | SuperLU's solve with a matrix right-hand side, one call; without SciPy, LAPACK's with the dense matrix |
+| `"direct"`, `"sparse"` | SuperLU's solve with a matrix right-hand side, one call |
 | `"cudss"` | With `factor(A, "cudss", columns=k)`: cuDSS's solve phase with a right-hand side of k columns, k rows of `B` per call, the last call padded with zero columns. Without `columns`: row by row |
 | `"cudss-padded"`, `"cudss-reuse"` | Row by row |
 | `"cg"`, `"bicgstab"`, `"gmres"` | Row by row: one Krylov solve each |

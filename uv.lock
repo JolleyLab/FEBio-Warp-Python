@@ -184,6 +184,53 @@ wheels = [
 ]
 
 [[package]]
+name = "febio-warp"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "h5py" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "vtk" },
+    { name = "warp-lang" },
+]
+hdf = [
+    { name = "h5py" },
+]
+pilots = [
+    { name = "matplotlib" },
+]
+vtk = [
+    { name = "vtk" },
+]
+warp = [
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "warp-lang" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py", marker = "extra == 'dev'", specifier = ">=3.8" },
+    { name = "h5py", marker = "extra == 'hdf'", specifier = ">=3.8" },
+    { name = "matplotlib", marker = "extra == 'pilots'", specifier = ">=3.9,<4" },
+    { name = "numpy", specifier = ">=1.24,<3" },
+    { name = "scipy", marker = "extra == 'dev'", specifier = ">=1.11" },
+    { name = "scipy", marker = "extra == 'warp'", specifier = ">=1.11" },
+    { name = "vtk", marker = "extra == 'dev'", specifier = ">=9.3" },
+    { name = "vtk", marker = "extra == 'vtk'", specifier = ">=9.3" },
+    { name = "warp-lang", marker = "extra == 'dev'", specifier = "==1.19.0" },
+    { name = "warp-lang", marker = "extra == 'warp'", specifier = "==1.19.0" },
+]
+provides-extras = ["warp", "hdf", "vtk", "dev", "pilots"]
+
+[[package]]
 name = "fonttools"
 version = "4.69.1"
 source = { registry = "https://pypi.org/simple" }
@@ -986,50 +1033,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/82/28/2ae991a36fdc923138ed322ce55f8b6fb018acb3fbb3038f8cf37800a4b2/vtk-9.7.2-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:631e2d81cf6bba6243a5641c30f7b2bc0091983fe9970a2a8b6e89008d2fe33f", size = 139387906, upload-time = "2026-11-04T12:14:23.091Z" },
     { url = "https://files.pythonhosted.org/packages/e2/d2/c7f6ee938249ac37cd7e8802f825d701749d213e8f075de8d41d25973fac/vtk-9.7.2-cp315-cp315t-manylinux_2_28_aarch64.whl", hash = "sha256:91a3f6347ceca2b8c143632c09b24d04da6a861b5d8abd702e8999411e7d1ec0", size = 129406907, upload-time = "2026-11-04T01:53:42.228Z" },
 ]
-
-[[package]]
-name = "febio-warp"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "h5py" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "vtk" },
-    { name = "warp-lang" },
-]
-hdf = [
-    { name = "h5py" },
-]
-pilots = [
-    { name = "matplotlib" },
-]
-vtk = [
-    { name = "vtk" },
-]
-warp = [
-    { name = "warp-lang" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "h5py", marker = "extra == 'dev'", specifier = ">=3.8" },
-    { name = "h5py", marker = "extra == 'hdf'", specifier = ">=3.8" },
-    { name = "matplotlib", marker = "extra == 'pilots'", specifier = ">=3.9,<4" },
-    { name = "numpy", specifier = ">=1.24,<3" },
-    { name = "scipy", marker = "extra == 'dev'", specifier = ">=1.11" },
-    { name = "vtk", marker = "extra == 'dev'", specifier = ">=9.3" },
-    { name = "vtk", marker = "extra == 'vtk'", specifier = ">=9.3" },
-    { name = "warp-lang", marker = "extra == 'dev'", specifier = "==1.19.0" },
-    { name = "warp-lang", marker = "extra == 'warp'", specifier = "==1.19.0" },
-]
-provides-extras = ["warp", "hdf", "vtk", "dev", "pilots"]
 
 [[package]]
 name = "warp-lang"

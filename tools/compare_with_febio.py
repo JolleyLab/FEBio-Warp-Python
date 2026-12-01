@@ -20,7 +20,7 @@ import numpy as np
 
 
 def compare(path, febio, work, linear_solver, timeout):
-    from febio_warp.analysis.static import SolveError, run
+    from febio_warp.analysis.static import SolveError, check_linear_solver, run
     from febio_warp.compiled import compile
     from febio_warp.coverage import CoverageError
     from febio_warp.io import read_feb, read_xplt, write_xplt
@@ -28,6 +28,7 @@ def compare(path, febio, work, linear_solver, timeout):
 
     name = os.path.splitext(os.path.basename(path))[0]
     row = {"input": name}
+    check_linear_solver(linear_solver)  # before FEBio is run and the model compiled
     model = read_feb(path)
     try:
         compiled = compile(model, device="cpu")

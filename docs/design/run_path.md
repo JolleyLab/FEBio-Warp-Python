@@ -227,7 +227,7 @@ Dynamics and contact are implemented since, as the table describes ([sensitivity
 | `build_system(model, device, solids, ...)` | `analysis/steps.py` | Coverage check, field table, term list. One argument per area with more than one form (`analysis/choices.py`) |
 | `System.update`, `residual`, `tangent`, `constrained_matrix` | `assembly/system.py` | The passes of an iteration |
 | `solve_step(system, state, time, ...)` | `solvers/nonlinear/newton.py` | One time step |
-| `solve(A, b, method)` | `solvers/linear/warp_linear.py` | CG, BiCGSTAB, GMRES on the device; dense on the host for checks. Since November 28 also a sparse LU on the host and, optionally, cuDSS on the device, and `factor` beside `solve` ([linear_solve.md](linear_solve.md)) |
+| `solve(A, b, method)` | `solvers/linear/warp_linear.py` | CG, BiCGSTAB, GMRES on the device; a sparse LU on the host (SciPy) and, optionally, cuDSS on the device. The dense host solve of the first draft was removed on December 1, 2026, and `factor` beside `solve` ([linear_solve.md](linear_solve.md)) |
 | `run(system)` | `analysis/steps.py` | The step, with the time step controller; since November 29 the analysis steps of a model in sequence ([steps.md](steps.md)) |
 | `parameter_gradient`, `solve_on_tape` | `sensitivity/adjoint.py` | Adjoint gradients |
 | `check_parameter_gradients(system, output)` | `sensitivity/check.py` | Adjoint against finite differences for every parameter of every term |

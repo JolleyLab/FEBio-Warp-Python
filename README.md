@@ -166,7 +166,9 @@ has the details, with formatting and the pre-commit hooks.
 `uv sync` creates `.venv` with the versions recorded in `uv.lock`. The `dev` extra installs
 everything the tests use, including Warp. To use the package, the `warp` extra
 (`uv sync --extra warp`, or `pip install -e ".[warp]"`) installs Warp, which compiling and
-running a model needs. Without it, `pip install -e .` installs only the model and the FEBio
+running a model needs, and SciPy, whose sparse LU is the default linear solver of a run
+(`"direct"`). A run never solves with a dense matrix: if `"direct"` is asked for and SciPy is
+not installed, the run stops at its start with an error that says so. Without the extra, `pip install -e .` installs only the model and the FEBio
 file readers and writers (`febio_warp.model`, `febio_warp.io`), which depend on NumPy alone
 and can be used inside 3D Slicer.
 
