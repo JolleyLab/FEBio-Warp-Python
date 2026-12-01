@@ -24,15 +24,22 @@ e4df3f8, GCC 11.5, no MKL, skyline, one thread), at the last state. The
 comparison is to FEBio's convergence tolerances over 100 dynamic steps with
 contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
-at the test. The run takes about 18 minutes on a Quadro RTX 8000 and 34 on
-CPU (FEBio: 2 hours 42 minutes on one thread), so it is in the full tier on
-a GPU only.
+at the test. It is in the full tier on a GPU only. On a Quadro RTX 8000 the
+run takes about 2.5 minutes with cuDSS, which the test uses when nvmath-python
+and CuPy can be imported (the linear solver "cudss-padded"), and about 18
+minutes without it, where the "direct" solve is SciPy's sparse LU on one CPU
+core; on CPU it takes 34 minutes (FEBio: 2 hours 42 minutes on one thread).
+cuDSS is not a dependency of the project (docs/design/linear_solve.md,
+section 6). The test prints a line every 50 time steps.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
+import sys
+import time
 import unittest
 
 import numpy as np
@@ -47,6 +54,8 @@ from febio_warp.loads import mass_damping
 wp.config.quiet = True
 
 REPOSITORY = os.environ.get("FEBIO_MODEL_REPOSITORY")
+#: cuDSS is optional and not a dependency of the project; found as in tests/test_cudss_reuse.py.
+HAVE_CUDSS = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references" / "model_repository"
 PROJECT_153 = (
     "Parametric_Mitral.feb",
@@ -107,19 +116,52 @@ class Project153(unittest.TestCase):
         if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
             self.skipTest(f"{path} is not the file the reference was made from")
         model = read_feb(path)
-        results = run(build_system(model, device=DEVICE, **FEBIO))
+        # The linear solver. The pattern of the tangent changes as contact
+        # pairs come and go. With cuDSS at hand (optional: nvmath-python and
+        # CuPy, as tests/test_cudss_reuse.py looks for them) the tangent is
+        # factored by cuDSS on the device, on the pattern that only grows
+        # ("cudss-padded", solvers/linear/cudss_reuse.py), so that the
+        # analysis is repeated only when a block appears that was never
+        # seen: 157 analyses for 1,119 factorizations here. Without cuDSS it
+        # is "direct", which for a model of this size is SciPy's sparse LU
+        # on one CPU core. Measured on one Quadro RTX 8000, December 1,
+        # 2026: 142 s against about 18 minutes, with the same step and
+        # iteration counts and the same differences from FEBio to the digits
+        # given below (docs/design/verification.md).
+        solver = "cudss-padded" if HAVE_CUDSS else "direct"
+        # A line every 50 time steps, so that a long run is seen to move.
+        count = {"steps": 0, "iterations": 0}
+        start = time.perf_counter()
+
+        def progress(message, *_):
+            if message.startswith("converged at time"):
+                count["steps"] += 1
+                count["iterations"] += int(message.split()[-2])
+                if count["steps"] % 50 == 0:
+                    print(
+                        f"  Parametric_Mitral ({solver}): {count['steps']} time steps, {count['iterations']} "
+                        f"iterations, time {float(message.split()[3]):.4g} of {ref['time']:g}, "
+                        f"{time.perf_counter() - start:.0f} s",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+
+        results = run(build_system(model, device=DEVICE, **FEBIO), log=progress, linear_solver=solver)
         last = results.states[-1]
         self.assertAlmostEqual(last.time, ref["time"], places=8)
         # Both codes cut the time step back from the input's 1e-4 through
         # most of the run (the time stepper, on the iteration count), and
         # not at the same steps: FEBio took 550 steps and 7,068 iterations,
-        # this code 585 and 6,403 (CPU and cuda, November 30, 2026). So the
-        # two last states are solutions of the same problem on different
-        # time grids, and the counts are not compared.
+        # this code 590 and 7,322 with either linear solver (cuda, December
+        # 1, 2026; 585 and 6,403 on November 30, before later changes to the
+        # package). So the last states are solutions of the same problem on
+        # different time grids, and the counts are not compared.
         self.assertGreater(len(results.states), 101)
-        # Displacement, to 0.5 percent of the largest (13.33 mm). Measured:
-        # 0.07 percent at the nodes of the reference, 0.002 percent in the
-        # largest and 0.003 percent in the root mean square over all nodes.
+        self.assertEqual(count["steps"], len(results.states) - 1)
+        # Displacement, to 0.5 percent of the largest (13.33 mm). Measured
+        # with either linear solver (December 1, 2026): 0.006 percent at the
+        # nodes of the reference, 0.0003 percent in the largest and 0.00001
+        # percent in the root mean square over all nodes.
         u = last.displacement
         scale = ref["displacement"]["largest"]
         nodes = model.mesh.node_index(ref["displacement"]["node_ids"])
@@ -128,7 +170,7 @@ class Project153(unittest.TestCase):
         rms = ref["displacement"]["root_mean_square"]
         self.assertLess(abs(np.sqrt((u**2).sum(axis=1).mean()) - rms), 1e-3 * rms)
         # Chord force, every truss, to 1 percent of the largest of its part
-        # (791 and 851). Measured: 0.16 and 0.03 percent.
+        # (791 and 851). Measured: 0.36 and 0.03 percent.
         self.assertEqual(sorted(ref["axial_force"]), sorted(last.axial_force))
         for part, values in ref["axial_force"].items():
             force = np.array(values)

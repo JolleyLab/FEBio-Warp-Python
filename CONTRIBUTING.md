@@ -138,7 +138,8 @@ uv run -m unittest discover -s tests -v
 # the same on a GPU
 FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
-# full tier, before merging to main: about 6 minutes on CPU and on a GPU
+# full tier, before merging to main: about 6 minutes on CPU and on a GPU. With FEBIO_MODEL_REPOSITORY set, the GPU run
+# adds Parametric_Mitral against FEBio: about 2.5 minutes with cuDSS, about 18 without (it prints a line every 50 steps)
 FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v
 FEBIO_WARP_TEST_LEVEL=full FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
@@ -163,7 +164,7 @@ FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
 
 - `tools/check_tangent.py` runs one input and checks, at its last state, that the tangent the terms assemble is the derivative of the residual, block by block, in a number of residual evaluations that does not grow with the model ([docs/design/sensitivity.md](docs/design/sensitivity.md), section 12). Run it when adding a term or changing a tangent; `--newton` shows how far the tangent Newton uses is from the derivative. `--tape` compares with Warp's differentiation of the residual in place of differences: to round-off, where the term's dependence on the displacements is all in its kernels.
 
-- Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the open application inputs of the FEBio model repository, which are not copied here, need `FEBIO_MODEL_REPOSITORY`, a folder that holds `project_153/` and the like with the files as downloaded (`references/model_repository/README.md`); the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it); the large shell patches run on a GPU only; the tests that load plot files with FEBio Studio's reader need its `fbs` module, built beside the repository by `tools/build_fbs.sh` and named in `FEBIO_WARP_FBS_MODULE`.
+- Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the open application inputs of the FEBio model repository, which are not copied here, need `FEBIO_MODEL_REPOSITORY`, a folder that holds `project_153/` and the like with the files as downloaded (`references/model_repository/README.md`); the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it; a test that only runs faster with it, as the `Parametric_Mitral` comparison of `tests/test_model_repository.py` does, uses it when it can be imported and says in its progress lines which solver it runs with); the large shell patches run on a GPU only; the tests that load plot files with FEBio Studio's reader need its `fbs` module, built beside the repository by `tools/build_fbs.sh` and named in `FEBIO_WARP_FBS_MODULE`.
 - On a machine with many cores, set `OMP_NUM_THREADS` to a small number (4, say) for CPU runs. The small host solves of the tests are slowed down, not sped up, by a library that starts a thread per core.
 - A FEBio reference is made with FEBio built by `tools/build_febio.sh` (see the script for its options). State the FEBio version and commit with every reference, and where a comparison is to FEBio's convergence tolerance and not to round-off, say so in the test.
 
