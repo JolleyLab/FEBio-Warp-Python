@@ -85,7 +85,7 @@ Read from `FEContactPotential.cpp` and confirmed facet by facet against FEBio 4.
 
 The gap is therefore not the smallest distance to the other surface. A facet whose first point finds every element in range has zero at its other points, and the facet value, the mean over the points, is near a quarter of a distance (on the small case no facet value reaches `R_out`/2). It is followed here because the variable is FEBio's and the published post-processing reads it. Whether it is intended is question 12 for the FEBio developers in [open_questions.md](open_questions.md).
 
-With the smooth form of the law (`smooth contact potential`, or `contact="smooth"`), the same rule is applied with that form's contact points and pair tests, so the values are over the pairs that can act; they are not FEBio's facet by facet.
+With the smooth form of the law (the default of a run), the same rule is applied with that form's contact points and pair tests, so the values are over the pairs that can act; they are not FEBio's facet by facet.
 
 ### 3.3 Log data
 

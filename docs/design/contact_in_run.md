@@ -2,7 +2,7 @@
 
 Template for discussion, November 28 and 29, 2026; December 1, 2026 (v0.10). Nothing here is settled.
 
-**What changed from v0.9.** FEBio's form is what a `contact potential` runs, again, on Steve Maas's answer in issue 70: a default reproduces FEBio, and a form that differs has a name of its own. The smooth tier is now a contact type, `smooth contact potential`, marked FEBio-Warp only; an input names it to get it, and `build_system(model, contact="smooth")` runs every contact potential of an input as the smooth form without editing the input. The step rule (no node farther than `R_out` in one iterate) is off for FEBio's forms and stays on for the smooth one; `contact_step_limit="R_out"` turns it on for all. Where this note says "the default" below, it is the default of the version the paragraph was written for.
+**What changed from v0.9.** The smooth tier has a name of its own in an input: the contact type `smooth contact potential`, marked FEBio-Warp only. An input that names it runs the smooth form whatever the run is built with. The step rule (no node farther than `R_out` in one iterate) is a choice, `contact_step_limit`: `"R_out"`, the default, for every contact potential, or `"febio"`, which turns it off for FEBio's forms. The defaults are unchanged: a run takes every `contact potential` as the smooth form unless built with `contact="febio"`. By the rule agreed in issue 70 (a default reproduces FEBio, and a form that differs has a name of its own) FEBio's form should be what a `contact potential` runs, and that was built and measured first; the table below is why it is not the default yet.
 
 Measured for this change on December 1, 2026: the open mitral closure (44,646 unknowns, to time 0.02), one run each on one Tesla P100 with the `cudss` solve and 4 CPU threads. "Stops" is no convergence within 15 reformations at the smallest time step. Crossings are converged states with intersecting facet pairs, and the largest count in one state; none at the end in any run that completes.
 
@@ -14,12 +14,12 @@ Measured for this change on December 1, 2026: the open mitral closure (44,646 un
 | FEBio's | BFGS | 10 | on | completes | 727 | 16,152 | 602 | 15 states, 30 |
 | FEBio's, FEBio's damping tangent | BFGS | 10 | on | completes | 740 | 16,666 | 719 | 17 states, 30 |
 | FEBio's | BFGS | not applied | on | stops at 0.0138 | | | 317 | |
-| FEBio's | BFGS | 10 | off (the default) | stops at 0.0136 | | | 249 | |
+| FEBio's | BFGS | 10 | off | stops at 0.0136 | | | 249 | |
 | FEBio's, FEBio's damping tangent | BFGS | 10 | off | stops at 0.0135 | | | 283 | |
 | FEBio's, FEBio's damping tangent | BFGS | not applied | off | stops at 0.0137 | | | 397 | |
 | FEBio's | full Newton | 10 | off | stops at 0.0069 | | | 184 | |
 
-So FEBio's form, as built here, is not robust on this input: it completes in three of eight combinations, in about 16,000 iterations where FEBio 4.13.0 takes 6,949, and the step rule does not decide which. That was so before this change for a run built with `contact="febio"`; the change makes it what a plain `contact potential` runs. The cause is not found. The measurements of November 28 and 29 further down (122 s to 126 s, about 4,200 iterations) were taken before `w_tol` was applied per element pair (November 30), which is the first place to look. The smooth form ends with a contact area of 74.0 where FEBio's form has 91.6 to 91.8: another model, as section 6 says.
+So FEBio's form, as built here, is not robust on this input: it completes in three of eight combinations, in about 16,000 iterations where FEBio 4.13.0 takes 6,949, and the step rule does not decide which. So the smooth form stays what a run takes, until FEBio's form is robust here. The cause is not found and was not pursued. The measurements of November 28 and 29 further down (122 s to 126 s, about 4,200 iterations) were taken before `w_tol` was applied per element pair (November 30), which is the first place to look. The smooth form ends with a contact area of 74.0 where FEBio's form has 91.6 to 91.8: another model, as section 6 says.
 
 **What changed from v0.8.** The smooth tier is what a run takes unless told otherwise: `build_system(model)` uses it, and `build_system(model, contact="febio")` gives FEBio's contact potential. The choice is per area and is made apparent as [deviations.md](deviations.md), section 0, describes. Every comparison with FEBio in this note was and is made with FEBio's form unless it says "smooth tier".
 

@@ -368,17 +368,17 @@ def build_system(
 
     solids: "dedicated" (hex8 by the hand-written brick kernel) or
     "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
-    contact: "febio" (the default: the interfaces as the input has them. A
-    `contact potential` runs FEBio's law, and a `smooth contact potential`,
-    a type of this code, the smooth form) or "smooth" (every contact
-    potential of the input as the smooth form, the one for a GPU and for
-    gradients; contact/in_run.py, TIERS). The smooth form is not FEBio's
-    model: the coverage report has a row for each interface that runs it.
-    contact_step_limit: "febio" (the default: no limit for FEBio's
-    interfaces, where the line search decides the step as in FEBio; the
-    smooth contact potential keeps its limit) or "R_out" (for every contact
-    potential, a step in which a node moves farther than R_out in one
-    iterate is rejected and cut).
+    contact: "smooth" (the default: every contact potential of the input as
+    the smooth form, the one for a GPU and for gradients; contact/in_run.py,
+    TIERS) or "febio" (the interfaces as the input has them: a `contact
+    potential` runs FEBio's law, and a `smooth contact potential`, a type
+    of this code, the smooth form). The smooth form is not FEBio's model:
+    the coverage report has a row for each interface that runs it.
+    contact_step_limit: "R_out" (the default: for every contact potential,
+    a step in which a node moves farther than R_out in one iterate is
+    rejected and cut) or "febio" (no limit for FEBio's interfaces, where
+    the line search decides the step as in FEBio; the smooth form keeps
+    its limit).
     springs: "febio" (the springs as the input has them, the default) or
     "smooth" (every tension-only spring with the corner at its slack length
     rounded over `spring_smoothing_length`, a length in the units of the
@@ -624,12 +624,12 @@ def build_system(
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
     # The step limit of the contact potentials (a rule of this code, row 6 of
-    # docs/design/deviations.md): each interface has its own default, on for
-    # the smooth form and off for FEBio's; "R_out" turns it on for all.
-    if contact_step_limit == "R_out":
+    # docs/design/deviations.md): on for every interface; "febio" turns it
+    # off for FEBio's interfaces and leaves it to the smooth form.
+    if contact_step_limit == "febio":
         for term in terms:
             if hasattr(term, "step_rule"):
-                term.step_rule = True
+                term.step_rule = getattr(term, "tier", "febio") == "smooth"
     # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
     # gets and not what Newton converges to. It is applied with
     # material_tangent="febio", the default, and not with "exact"

@@ -25,6 +25,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
@@ -138,9 +139,9 @@ class SmoothTierTests(unittest.TestCase):
     """The smooth form of the law, for gradients (contact/in_run.py, TIERS;
     decisions K6 and K7): no normal test, exclusion by neighbors and by
     reference distance, reference weights. Not FEBio's model: FEBio's form
-    is what a `contact potential` runs and what the comparisons with FEBio
-    use. The smooth form is the type `smooth contact potential` of an input,
-    or contact="smooth" of a run."""
+    is what the comparisons with FEBio use (contact="febio"). The smooth
+    form is the default of a run, and the type `smooth contact potential`
+    of an input."""
 
     def at_the_end(self, case, tier):
         _, model = load(case)
@@ -160,24 +161,22 @@ class SmoothTierTests(unittest.TestCase):
 
     def test_settings(self):
         _, model = load("sh_self_contact_fold")
-        smooth = build_system(model, device=DEVICE, contact="smooth")
+        smooth = build_system(model, device=DEVICE)  # the smooth form is what a run takes
         (contact,) = contact_terms(smooth)
         self.assertEqual(smooth.choices["contact"], "smooth")
         self.assertEqual(contact.tier, "smooth")
         # and the report of the system says that it is not FEBio's model, and how to get FEBio's
         (row,) = [e for e in smooth.report.entries if 'contact="smooth"' in e.note]
-        self.assertNotIn("the default", row.note)
+        self.assertIn("the default", row.note)
         self.assertIn('"smooth contact potential"', row.note)
         self.assertIn('contact="febio"', row.note)
         self.assertEqual(contact.potential.weight_mode, "reference")
         self.assertEqual(contact.potential.params.r_self, 1.5 * 0.5)  # 1.5 R_out
-        # A `contact potential` runs FEBio's law unless the run is told otherwise.
-        for chosen in ({}, {"contact": "febio"}):
-            asked = build_system(model, device=DEVICE, **chosen)
-            self.assertEqual(asked.choices["contact"], "febio")
-            (febio,) = contact_terms(asked)
-            self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
-            self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
+        # With contact="febio" a `contact potential` runs FEBio's law.
+        asked = build_system(model, device=DEVICE, contact="febio")
+        (febio,) = contact_terms(asked)
+        self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
+        self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
         with self.assertRaises(ValueError):
             build_system(model, device=DEVICE, contact="other")
 
@@ -196,9 +195,9 @@ class SmoothTierTests(unittest.TestCase):
 
     def test_the_type_of_the_input_chooses_the_form(self):
         """An input that names `smooth contact potential` runs the smooth
-        form with the defaults of a run, and is marked as not FEBio's; it is
-        the run of the `contact potential` input built with
-        contact="smooth"."""
+        form whatever the run is built with, also with FEBio's value in
+        every area, and is marked as not FEBio's; it is the run of the
+        `contact potential` input built with contact="smooth"."""
         from febio_warp.contact.in_run import FEBIO_WARP_ONLY, SMOOTH_TYPE
 
         with tempfile.TemporaryDirectory() as folder:
@@ -209,11 +208,12 @@ class SmoothTierTests(unittest.TestCase):
         (entry,) = [e for e in inspect_model(model).entries if e.category == "contact"]
         self.assertEqual((entry.febio_name, entry.status), (SMOOTH_TYPE, "implemented"))
         self.assertIn(FEBIO_WARP_ONLY, entry.note)
-        system = build_system(model, device=DEVICE)
-        self.assertEqual(system.choices["contact"], "febio")  # nothing was asked of the run
+        # contact="febio" is "as the input has them": the input names the smooth form.
+        system = build_system(model, device=DEVICE, contact="febio")
         (contact,) = contact_terms(system)
         self.assertEqual((contact.tier, contact.potential.weight_mode), ("smooth", "reference"))
         self.assertTrue(contact.step_rule)
+        self.assertFalse(any('contact="' in e.note for e in system.report.entries))
         results = run(system)
         _, plain = load("sh_self_contact_fold")
         by_argument = run(build_system(plain, device=DEVICE, contact="smooth"))
@@ -227,20 +227,19 @@ class SmoothTierTests(unittest.TestCase):
         (entry,) = [e for e in report.entries if e.category == "contact"]
         self.assertIn("w_tol", entry.note)
 
-    def test_the_step_limit_is_off_for_febio_form(self):
-        """No node farther than R_out in one iterate: a rule of this code.
-        Off for FEBio's form, where the line search decides the step as in
-        FEBio; on for the smooth form; on for all with
-        contact_step_limit="R_out"."""
+    def test_the_step_limit_can_be_left_to_the_line_search(self):
+        """No node farther than R_out in one iterate: a rule of this code,
+        on for every contact potential. contact_step_limit="febio" turns it
+        off for FEBio's form, where the line search then decides the step
+        as in FEBio, and leaves it to the smooth form."""
         _, model = load("sh_self_contact_fold")
-        (febio,) = contact_terms(build_system(model, device=DEVICE))
-        self.assertFalse(febio.step_rule)
-        self.assertIsNone(febio.max_move)
-        (smooth,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
-        self.assertTrue(smooth.step_rule)
-        self.assertEqual(smooth.max_move, smooth.r_out)
-        (limited,) = contact_terms(build_system(model, device=DEVICE, contact_step_limit="R_out"))
-        self.assertEqual((limited.tier, limited.max_move), ("febio", limited.r_out))
+        for form in ("smooth", "febio"):
+            (term,) = contact_terms(build_system(model, device=DEVICE, contact=form))
+            self.assertEqual((term.tier, term.step_rule, term.max_move), (form, True, term.r_out))
+        (febio,) = contact_terms(build_system(model, device=DEVICE, **FEBIO))
+        self.assertEqual((febio.tier, febio.step_rule, febio.max_move), ("febio", False, None))
+        (smooth,) = contact_terms(build_system(model, device=DEVICE, contact_step_limit="febio"))
+        self.assertEqual((smooth.tier, smooth.max_move), ("smooth", smooth.r_out))
 
     def test_margin_of_the_pair_list_does_not_change_the_run(self):
         """The smooth tier keeps its pair list over iterates with a margin
@@ -422,11 +421,11 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
 
 class StepRuleTests(unittest.TestCase):
     def test_a_move_beyond_r_out_rejects_the_step(self):
-        """No node may move farther than R_out in one iterate, where the
-        rule is on (the smooth form, or contact_step_limit="R_out"). Taking
-        the whole approach of the two blocks in one step breaks the rule."""
+        """No node may move farther than R_out in one iterate (the default;
+        contact_step_limit). Taking the whole approach of the two blocks in
+        one step breaks the rule."""
         _, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE, contact="febio", contact_step_limit="R_out")
+        system = build_system(model, device=DEVICE, contact="febio")
         (contact,) = contact_terms(system)
         self.assertEqual(contact.max_move, 0.5)
         contact.r_out = 0.01  # far below the driven displacement of one step
