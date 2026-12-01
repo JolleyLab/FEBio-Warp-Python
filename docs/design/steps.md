@@ -14,7 +14,7 @@ First template for discussion, November 28 and 29, 2026 (v0.2). Nothing here is 
 
 - **One system with flags can reproduce FEBio's activation, as far as the source shows** (decision ST2). What changes between FEBio's steps is the kind of each nodal component (open, fixed, prescribed), which components are active, the solver settings, and whether mass enters. With unknowns numbered by (node, variable) and constrained components masked, none of these changes the unknowns or the matrix pattern here.
 - **FEBio's boundary conditions by step are a sequence, not a union.** Activating and deactivating a condition writes the kind of each component it names, without regard to other conditions on the same component. The mask of a step is therefore found by replaying FEBio's order of activation, in one small host function.
-- **A fixed condition that starts in a later step returns its components to zero** (run). It does not hold them where they are. FEBio's way to hold is a prescribed displacement with `relative`, which this code does not have yet. A displacement applied in one step is held through the next by a prescribed condition at the top level whose load curve rises in the first step and is constant after; that is built and compared with FEBio (`sh_two_step_held_map`, section 12).
+- **A fixed condition that starts in a later step returns its components to zero** (run). It does not hold them where they are. FEBio's way to hold is a prescribed displacement with `relative`, which this code has for `normal displacement` only (since November 30; [constraints.md](constraints.md)). A displacement applied in one step is held through the next by a prescribed condition at the top level whose load curve rises in the first step and is constant after; that is built and compared with FEBio (`sh_two_step_held_map`, section 12).
 - **A dynamic step after a static one starts from rest** (run): velocity and acceleration zero, and no solve of M a = F. FEBio solves for initial accelerations only when a dynamic step starts at time zero, and its source marks the other case as an open point.
 - **The first reading of FEBio's activation holds, with four corrections** (section 4).
 - **Terms would keep entering the system as they do now** (decision ST1). Activity by step is set in one place after a term is built, so that a later move to a registry is one migration (section 8).
@@ -94,7 +94,7 @@ Checked against section 3. Built as option (a) of both tabled decisions (section
 | Mask and prescribed set per step | `fields.bc` becomes one array per step. Entering a step writes the step's mask to `System.free` (already a device array) and the prescribed mask the Newton step uses | Same unknowns in every step, since a constrained component is masked and not removed (decision R1 of the run path) |
 | A newly fixed component | On entering a step, components that become fixed are set to zero in the State handed on, with a row in the coverage report saying so | FEBio's `FEFixedBC::Activate` (run) |
 | A released component | Nothing to do: the State keeps its value and the mask frees it | FEBio's deactivation |
-| A prescribed condition that starts later | The first time step moves the component from where it is to the curve's value. `relative` is refused by the coverage report today; when it is built, the value at entry is the offset | `FEPrescribedNodeSet::Activate`, and the first-iteration handling the run path already has |
+| A prescribed condition that starts later | The first time step moves the component from where it is to the curve's value. With `relative` the value at entry is the offset: built for `normal displacement` (`FieldTable.activate`), still refused for a `prescribed displacement` | `FEPrescribedNodeSet::Activate`, and the first-iteration handling the run path already has |
 | `run` | A loop over steps around today's body. Per step: `NewtonSettings.from_record` of its solver, its time stepper, its plot level, start time = the previous end, `tend` = start + `time_steps` x `step_size`, the end tolerance from `tend` | `FEAnalysis::Activate` and `Solve`. The time step controller here already works in the time of the whole run |
 | Analysis type per step | The mass coefficients are computed once if any step is dynamic. Entering a step sets the time integration of that step, or none for a static step | The three `if DYNAMIC` places of `FESolidSolver2` |
 | Mass damping | Acts in a dynamic step in which its record is active. In a static step it has no force; as built, its stiffness enters the tangent there with FEBio's damping tangent ([section 12](#12-what-was-built-and-measured)) | FEBio's body force in a static step uses a velocity that is zero |
@@ -172,7 +172,7 @@ That last-but-one row is the point of the interim rule: steps are kept out of th
 - An `Initial` section in a later step: refused (neither application input has one).
 - A static step entered with nonzero velocity (ST6).
 - Different `solids`, `contact` or other choices per step: one set of choices for the run.
-- Restart.
+- Restart: since built, in [restart.md](restart.md).
 
 ## 10. Verification
 

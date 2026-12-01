@@ -141,7 +141,7 @@ The model layer imports only NumPy, so it is the attachment point for Slicer, fo
 
 - **The device side.** `CompiledModel` and `State` exist in the draft in the simplest form that works. Their layout should follow from the element, assembly and solver designs, not precede them.
 - **Typed access to features.** Compile currently reads records directly. If records stay (question 1), small typed views can be added per feature as each is implemented.
-- **Mesh data beyond shell thickness.** Per-element material axes, which the TPVR inputs carry, are still records and should become arrays.
+- **Mesh data beyond shell thickness.** Per-element material axes, which the TPVR inputs carry, are read from their records into one frame per element when a part is built (`materials/febio.py`, `element_axes`). The records stay as read, so a file is written back unchanged.
 - **FEBio's defaults** (question 2).
 - **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
 - **Comments.** XML comments in an input are not kept when it is written back.

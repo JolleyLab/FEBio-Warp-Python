@@ -27,11 +27,24 @@ What is connected here, of the four connections the design note lists
     in a matrix of their own; the rule that no node may move farther than
     R_out in one iterate (the step is then cut).
 
+`w_tol` and `R0_min`
+    With FEBio's form of the law (tier "febio") the two tests are FEBio's:
+    they decide which element pairs are active. Element e2 is an active
+    element of the primary element e1 when one integration point of e1 and
+    one of e2 are within R_out, at least R0_min apart in the reference
+    configuration, and the unit vector between them has a component of at
+    least w_tol along the current normal at the point of e1
+    (FEContactPotential::Update). Every point pair of an active element
+    pair is then summed, with no test of its own (ElementForce). The pair
+    list holds every point pair within R_out that topology does not
+    exclude, and the search writes for each how often FEBio sums it
+    (contact/search.py, `flag_pairs_by_element`): 0 or 1 between two
+    surfaces; 0, 1 or 2 where one surface is in contact with itself, since
+    each of the two ordered element pairs is active by its own normals.
+    Until November 30, 2026 the tests were made per point pair, with either
+    normal. The smooth tier has neither test and is not changed.
+
 Not yet
-    `w_tol` above zero is applied per point pair here and per element pair
-    in FEBio (contact/search.py). On the cases compared so far the results
-    agree with FEBio's all the same (docs/design/contact_in_run.md); a match
-    facet by facet is not to be expected, and the coverage report says so.
     The projected tangent as a fallback.
 
 Gradients
@@ -159,8 +172,11 @@ def inspect_contact(record, model):
     if int(float(record.get("check_intersections", 0))) != 0:
         return NOT_SUPPORTED, "check_intersections"
     note = "pairs found at every iterate; tangent in a matrix of its own"
-    if float(record.get("w_tol", 0.0)) > 0.0:
-        note += "; w_tol is applied per point pair here and per element pair in FEBio, so results differ from FEBio's"
+    if float(record.get("w_tol", 0.0)) > 0.0 or float(record.get("R0_min", 0.0)) > 0.0:
+        note += (
+            "; with FEBio's form of the law, w_tol and R0_min decide which element pairs are active, as in FEBio "
+            "(one passing point pair of the primary element activates the pair)"
+        )
     # A surface on a rigid body that the input moves: its points follow the
     # body and the force on them is not used. That runs, and no case
     # compares it with FEBio yet.
@@ -227,7 +243,16 @@ class ContactPotentialInRun(Term):
             block["w_tol"] = 0.0
             block["exclude_neighbors"] = 1
             block["R0_min"] = max(float(block.get("R0_min", 0.0)), SMOOTH_EXCLUSION * r_out)
-        params, kwargs, rule = from_febio_block(block, scale=2.0 if same else 1.0)
+        # FEBio's form with `w_tol` or `R0_min` above zero: the two tests
+        # decide which element pairs are active, by the normals of the
+        # primary element, and every point pair of an active element pair is
+        # summed (contact/search.py, `flag_pairs_by_element`). Where one
+        # surface is in contact with itself a point pair is then summed
+        # once for each of its two ordered element pairs that is active,
+        # which the search counts per pair; without the tests both are
+        # always active and the factor 2 is a constant of the pair class.
+        self.element_pairs = tier == "febio" and (float(block.get("w_tol", 0.0)) > 0.0 or r0_min_of_input > 0.0)
+        params, kwargs, rule = from_febio_block(block, scale=2.0 if same and not self.element_pairs else 1.0)
         if tier == "smooth":
             kwargs["weight_mode"] = "reference"
             kwargs["skin"] = SMOOTH_SKIN * float(np.max(params.r_out))
@@ -311,6 +336,8 @@ class ContactPotentialInRun(Term):
             kwargs["r_cross"] = params.r_self if self.surfaces_share_nodes else r0_min_of_input
         else:
             self.surfaces_share_nodes = True
+        if self.element_pairs:
+            kwargs["element_gate"] = (self._point_facet, facet_points, r0_min_of_input, 0)
         self.potential = ContactPotential(points, params, pair_class, X, self.n, device=device, **kwargs)
         # kc, the parameter, and its load curve. The potential holds
         # kcs = scale kc / R_out^p per pair class; `update` writes it.
@@ -322,7 +349,10 @@ class ContactPotentialInRun(Term):
         self.kc_factor = 1.0
         self._per_kc = wp.array(params.scale / params.r_out**params.p, dtype=wp.float64, device=device)
         self.X = wp.array(X, dtype=wp.vec3d, device=device)
-        self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device)
+        # With a gradient, so that a tape over `update` and `residual` carries
+        # the dependence of the contact force on the displacements
+        # (assembly/coloring.py, tangent_by_tape).
+        self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device, requires_grad=True)
         #: Pairs in the list. With a margin on the list (the smooth tier)
         #: some are beyond R_out; `pairs` counts those within.
         self.intersections = FacetIntersections(np.concatenate(triangles), device) if COUNT_INTERSECTIONS else None
@@ -351,7 +381,10 @@ class ContactPotentialInRun(Term):
     def select(self, x: wp.array) -> None:
         """The pair search for positions `x`."""
         self.candidates = self.potential.build_pairs(x)
-        self._pairs = None if self.potential.search.skin > 0.0 else self.candidates
+        # With a margin, or with FEBio's element-pair rule, the list holds
+        # pairs that do not act: those that do are counted when asked for.
+        listed_only = self.potential.search.skin > 0.0 or self.element_pairs
+        self._pairs = None if listed_only else self.candidates
 
     # -- Term ----------------------------------------------------------------
 

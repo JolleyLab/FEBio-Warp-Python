@@ -148,7 +148,7 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | HGO, unconstrained | `HGO unconstrained` | Outflow tract wall, coupled form | Implemented |
 | Nitinol, effective modulus | `isotropic elastic` with a step load curve on `E` | Published TPVR device model | Implemented |
 | Nitinol, superelastic, uniaxial | none | Beam-element devices | Shell: interface and tests in place, law to be refined later |
-| HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Deviatoric part implemented; needs a three-field element to run |
+| HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Runs on the three-field solid of hex8 and penta6, penalty form ([elements.md](elements.md), section 6) |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
 | Linear springs | `linear spring`, `tension-only linear spring` | Chordae with the slack length and the stiffness as parameters | Implemented, with a smooth form of the second that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
 | Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material, and a one-term `Ogden truss` law for the nonlinear response of chordae, also not a FEBio material and checked against FEBio's solid `Ogden` in uniaxial stress ([trusses and springs note](trusses_and_springs.md), section 13) |
@@ -224,6 +224,21 @@ The paper's text gives the law as isotropic elastic and its Table 1 as neo-Hooke
 **Single precision.** FP32 stress error against FP64 grows as strain shrinks: 2e-4 at a strain of 1e-3, 1e-2 at 1e-5. Taking the displacement gradient as input and forming b - I and J - 1 without cancellation removes this when rotations are small (error 1e-7 at every strain tested). With a 30 degree rotation it helps by only a factor of three, because the small strain is still the difference of order-one numbers. Consequence: FP32 is adequate for soft tissue at finite strain, and is not adequate for stiff parts at small strain with large rotation, such as a nitinol frame meshed with solids. Those need FP64, or beam elements whose strain is formed in a co-rotated frame.
 
 Apart from the single test element above, these are material-point checks. No solve is involved.
+
+### Per-element material axes
+
+Added November 30, 2026. FEBio reads `<ElementData type="mat_axis" elem_set="...">` in `FEBioMeshDataSection4::ParseMaterialAxes` (format 3.0 has the same rule). Each row `<e lid="i">` gives vectors `a` and `d`, and the frame is the constructor `mat3d(a, d)`: e1 = a, e3 = a x d, e2 = e3 x e1, each normalized. FEBio then takes one of two paths.
+
+| The part's material | FEBio | Here |
+| --- | --- | --- |
+| Has the property `mat_axis` (`Holzapfel-Gasser-Ogden` and `HGO unconstrained` do) | The frames become a map over the elements of the part, and that map is set as the material's `mat_axis`. It replaces a `<mat_axis>` the material gave | `element_axes` (`materials/febio.py`) builds the (E, 3, 3) frames, and the domain's geometry array gets one row per element in place of one repeated row. The kernels do not change: they already read `geom[e]` |
+| Has no such property (the isotropic materials) | The frame is written to the integration points, where no material reads it | Reported as having no effect |
+
+What is read: one record per part, named by the part, with a row for every element. Refused, each by name in the coverage report: a record with rows missing (FEBio leaves the frame of such an element at zero); the `generator` form and `format="mat_points"`; an element set that is not a part; vectors that give no frame (`a` zero or parallel to `d`; FEBio has no replacement for `d` here, unlike `<mat_axis type="vector">` on a material); and a solid mixture, whose own axes compose with those of its solids (open item 6 of [integration.md](integration.md)).
+
+The uncoupled `Holzapfel-Gasser-Ogden` takes the first path too, so the frames reach it by the same call once it runs on the three-field solid.
+
+Measured against FEBio 4.13.0 (`e4df3f8`), on CPU and on a Tesla P100 (`tests/test_element_axes.py`): `bk_hgo_element_axes`, eight hex8 of `HGO unconstrained` with eight frames, held at one face and pulled 5 percent at the other, the remaining nodes free. Displacement and reaction force agree to 1e-12 of the largest value and stress to 4e-12, in FEBio's 34 iterations. The input's material also has global axes of its own; run with those instead of the element data, the same input is 17 percent away in displacement, so the comparison holds the frames and FEBio's rule that the element data replaces the material's. The frames are geometry and not parameters: gradients in the material parameters pass the check with the frames in place, and no gradient with respect to a frame is exposed.
 
 ## Relation to warp.fem
 
@@ -318,7 +333,7 @@ What it does to iteration counts, measured with FEBio 4.13.0 (`e4df3f8`) on the 
 
 So on this patch the setting costs iterations: it trades a slower, steadier approach for robustness that this small problem does not need. Whether it helps a hard closure is a question for the application runs.
 
-In the [work plan](work_plan.md) the remaining material item (per-element material axes) is package W12.
+In the [work plan](work_plan.md) per-element material axes were package W12; they are built ("Per-element material axes", above).
 
 ## Questions for reviewers
 
@@ -353,8 +368,8 @@ Each question was checked before being asked: against the FEBio source (develop,
 
 1. Verification harness: in place for material points, elements and small problems ([verification.md](verification.md)).
 2. Assembly: decided, full assembly ([assembly.md](assembly.md)).
-3. A three-field element, so the uncoupled HGO can run (element work). Not built.
+3. A three-field element, so the uncoupled HGO can run (element work). Built November 30, 2026, in the penalty form.
 4. A truss domain on the `linear truss` law and a discrete spring domain: built ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
-5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: not built.
+5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: built ("Per-element material axes", above).
 6. The timings on a GPU. The tests have been run there (November 27).
 6. Later, as dedicated work: the superelastic law.

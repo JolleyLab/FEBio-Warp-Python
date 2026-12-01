@@ -73,6 +73,54 @@ class FemSolidDomainTests(unittest.TestCase):
         self.assertLess(abs(Ra - Rb).max() / abs(Ra).max(), 1e-12)
         self.assertLess(abs(Ka - Kb).max() / abs(Ka).max(), 1e-12)
 
+    def test_internal_force_of_a_homogeneous_stretch_has_the_closed_form(self):
+        """The size of the internal force, which the stored static cases do
+        not show: in them every loaded component is prescribed, so the
+        solution and the stresses are the same whatever factor multiplies
+        the internal force of the part, and no reaction force is compared.
+
+        A unit cube of six tet4, or of one hex8, stretched along z with no
+        lateral strain. The stress is uniform, so the internal forces of the
+        top nodes sum to the Cauchy stress sigma_zz times the area of the
+        top face, 1. FEBio's neo-Hookean has sigma = mu / J (b - 1) +
+        lambda ln J / J 1.
+
+        tet4 gave 3/4 of this until November 30, 2026: the one-point rule
+        warp.fem builds for a tetrahedron has 3/4 of the volume as its
+        weight (FemSolidDomain, where the rule is now FEBio's FE_TET4G1,
+        given explicitly). It showed against FEBio in the first dynamic
+        tet4 case, where the internal force stands against the inertia
+        (tests/test_tet4_mass.py)."""
+        from warp_febio.assembly.system import State
+        from warp_febio.elements.fem_domain import FemSolidDomain
+
+        stretch = 1.2
+        E, v = 1.0, 0.3  # of both inputs
+        mu, lam = E / (2 * (1 + v)), E * v / ((1 + v) * (1 - 2 * v))
+        sigma_zz = mu / stretch * (stretch**2 - 1) + lam * np.log(stretch) / stretch
+        cube = np.array(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)], dtype=float
+        )
+        for folder, name in ((SMALL, "tet4_block"), (SINGLE, "hex8_neo_hookean")):
+            with self.subTest(name):
+                from warp_febio.analysis.steps import build_system
+
+                model = read_feb(os.path.join(folder, name + ".feb"))
+                model.mesh.nodes[:] = cube
+                system = build_system(model, device=DEVICE, solids="warp.fem")
+                self.assertIsInstance(system.terms[0], FemSolidDomain)
+                u = cube * [0.0, 0.0, stretch - 1.0]
+                state = State(1.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+                system.update(state)
+                residual = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+                system.terms[0].residual(state, None, residual)
+                force = -residual.numpy()  # the residual is external less internal
+                np.testing.assert_allclose(force[4:, 2].sum(), sigma_zz, rtol=1e-13)
+                np.testing.assert_allclose(force.sum(axis=0), 0.0, atol=1e-14)
+                # The stiffness is integrated by the same rule, so it has
+                # the same factor; the rule gives the cube its volume.
+                self.assertAlmostEqual(float(system.terms[0].element_volume().sum()), 1.0, places=13)
+
     def test_hex8_agrees_with_febio(self):
         for folder, name in ((SINGLE, "hex8_neo_hookean"), (SMALL, "hex_block")):
             with self.subTest(name):

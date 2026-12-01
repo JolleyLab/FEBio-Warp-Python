@@ -45,6 +45,27 @@ three inputs with two analysis steps, `sh_two_step_pressure`, `bk_two_step_fix` 
 `bk_two_step_contact` (`tests/test_steps.py`, same build; docs/design/steps.md);
 a per-node displacement applied in step 1 and held through step 2,
 `sh_two_step_held_map` (`tests/test_two_step_held_map.py`, same build);
+`normal displacement` on the surface of a tube in two steps, the second with `relative`,
+`bk_normal_displacement_tube` (`tests/test_normal_displacement.py`, same build; docs/design/constraints.md);
+the plot variable `surface reaction force` on a held face, `bk_surface_reaction_force`, whose reference
+also holds FEBio's plot file (`tests/test_surface_reaction_force.py`, same build; docs/design/output.md);
+FEBio's beam, `bm_cantilever_3d`: two cantilevers of line2 and line3 `linear-beam` elements bent and
+twisted out of plane, whose reference is from a build of the same commit with MKL (FEBio's skyline
+solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot file
+(`tests/test_beam_febio.py`; docs/design/beams.md), and `bm_spun_arm`, the beam in a dynamic step, turned
+about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
+FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a bar pressed onto a plate
+(`tests/test_edge_to_surface.py`, same build; docs/design/contact_in_run.md, section 9a);
+penta6 solids, `bk_penta6_block` (static) and `bk_penta6_dynamic` (with mass damping), 16 wedges under a
+nodal force and a body force with every node above the base free (`tests/test_penta6.py`, same build;
+docs/design/elements.md, section 6);
+tri3 shells, `sh_tri3_patch` (static) and `sh_tri3_dynamic` (with mass damping), a curved patch of 18
+elements under a nodal force and a body force (`tests/test_tri3_shell.py`, same build;
+docs/design/elements.md, section 6);
+FEBio's three-field solid in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
+Holzapfel-Gasser-Ogden stretched with the sides free; `bk_hgo_three_field` without `laugon`) and
+`bk_three_field_wedges` (16 penta6 of the same material under a nodal force and a body force)
+(`tests/test_three_field.py`, same build; docs/design/elements.md, section 6);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
@@ -56,8 +77,12 @@ a second step) and an elastic block held to an elastic slab, without release (`s
 `max_traction` and `snap_tol` (`st_block_released`), with nodes that come off and attach again
 (`st_block_reattached`), and declared in a second step with `snap_tol` (`st_block_snap_in_step`)
 (`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
+material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
+eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
-(`tests/test_contact_in_run.py`);
+(`tests/test_contact_in_run.py`), and `bk_contact_potential_w_tol`, the first with `w_tol` 0.97, where
+FEBio's normal test per element pair and a test per point pair differ (same test file, the build at
+`e4df3f8`, GCC 11.5);
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
 (`tests/test_valve_outputs.py`, `tests/test_log_data.py`; docs/design/output.md), whose reference also
 holds FEBio's plot file and the data files its log records name (`febio/vo_fold_with_chords.xplt`,
@@ -68,7 +93,11 @@ rewrites those inputs with an indented comment, which changes their hashes and
 nothing else; restore them (`git checkout -- inputs`) and keep only the new
 input. The newer functions pass their docstring through `inspect.cleandoc` and
 give the same file under both. The others wait on the features they need:
-`bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on a
+`bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on the contact
+stiffness in the first right-hand side of a time step in which a prescribed surface moves
+(it is compared through t = 1.5, `tests/test_prescribed_deformation.py`, which also runs the
+`mp_` inputs through the run path), `bk_modulus_load_curve` on its comparison being written.
+`bk_hgo_three_field` on the augmented Lagrangian of the three-field element (its domain has `laugon` 1), `bk_ring_in_tube` on a
 prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`

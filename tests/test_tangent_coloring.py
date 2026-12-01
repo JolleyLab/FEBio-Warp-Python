@@ -14,13 +14,18 @@ whole model; the reference is this code's own residual.
                 the exact tangent is the derivative of the residual; the
                 tangents known not to be (docs/design/sensitivity.md,
                 section 4) are found, which also shows the check can fail.
+    tape        `tangent_by_tape`, reverse passes of a `wp.Tape` with the
+                rows seeded in groups: the assembled exact tangent to
+                round-off, with no step, and what it does not see.
 
 Tolerances. An exact tangent is held at 1e-7 of its largest entry;
 measured on CPU, December 2026, with the step of 1e-6: 5e-10 or better on
 every case here, the truncation and round-off of a central difference. The
 grouped differences against one unknown at a time: 1e-9 of the largest
 entry (the same differences of the same residual, with other entries moved
-or not, which changes round-off and nothing else).
+or not, which changes round-off and nothing else). The tape against the
+assembled exact tangent: 1e-12 of the largest entry (measured 6e-16 or
+better: the same derivative by two routes, both in closed form).
 """
 
 import unittest
@@ -30,7 +35,7 @@ import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_forward_sensitivity import states_of, system_of
 
-from warp_febio.assembly.coloring import check_tangent, disjoint_groups, tangent_by_differences
+from warp_febio.assembly.coloring import check_tangent, disjoint_groups, tangent_by_differences, tangent_by_tape
 from warp_febio.assembly.system import State
 
 wp.config.quiet = True
@@ -141,6 +146,68 @@ class TangentTests(unittest.TestCase):
         self.exact_is_the_derivative(
             "vl_fold_truss_chords", contact="smooth", trusses="smooth", truss_smoothing_strain=0.02
         )
+
+
+class TapeTests(unittest.TestCase):
+    """-dR/du by reverse passes of the residual, three per group of rows."""
+
+    def tape_is_the_assembled_tangent(self, case, **options):
+        system = system_of(case, **options)
+        state, before = last_two(system)
+        result = check_tangent(system, state, before, method="tape")
+        self.assertGreater(result.scale, 0.0)
+        self.assertLess(result.relative, 1e-12, msg=f"{case}: block {result.block}")
+        self.assertEqual(result.evaluations, 3 * result.groups)
+        return system, state, before
+
+    def test_tape_gives_the_exact_tangent_to_round_off(self):
+        """Trusses, springs, a solid under a follower pressure, shells with
+        mass and damping through dynamic steps, and self-contact in the
+        smooth form. The differences agree with both at their own accuracy
+        (1e-7 of the largest entry)."""
+        for case, options in (
+            ("ch_truss_rest_length", {}),
+            ("ch_spring_chords", {}),
+            ("hex8_pressure", {}),
+            ("sh_lee_sacks_pressure", dict(steps=6)),
+            ("bk_mass_damping", dict(steps=5)),
+            ("sh_self_contact_fold", dict(steps=30, dynamic=True, contact="smooth")),
+        ):
+            with self.subTest(case=case):
+                system, state, before = self.tape_is_the_assembled_tangent(case, **options)
+                _, _, taped, _ = tangent_by_tape(system, state, before)
+                _, _, differenced, _ = tangent_by_differences(system, state, before)
+                np.testing.assert_allclose(taped, differenced, rtol=0.0, atol=1e-7 * abs(differenced).max())
+
+    def test_the_tape_sees_only_what_is_recorded(self):
+        """With FEBio's form of the contact potential the weights of the
+        contact points follow the current configuration and are computed
+        outside the kernels the tape records. The tape then holds them, as
+        FEBio's tangent does, and gives that tangent to round-off; the
+        differences move them and show that it is not the derivative. So
+        the differences stay the judge of whether a tangent is a
+        derivative, and the tape is the sharper comparison where the
+        dependence is recorded."""
+        system, state, before = self.tape_is_the_assembled_tangent(
+            "sh_self_contact_fold", steps=30, dynamic=True, contact="febio"
+        )
+        self.assertGreater(check_tangent(system, state, before).relative, 1e-5)
+
+    def test_what_is_refused(self):
+        system = system_of("sh_lee_sacks_pressure", 3)
+        state, before = last_two(system)
+        with self.assertRaises(ValueError):
+            check_tangent(system, state, before, method="adjoint")
+        with self.assertRaises(ValueError):  # a dynamic state without the one before
+            tangent_by_tape(system, state)
+
+    @full_tier("a leaflet with truss chords and contact, and two interfaces with tangents of their own; about 4 s")
+    def test_tape_with_chords_contact_and_shape_enforcement(self):
+        self.tape_is_the_assembled_tangent(
+            "vl_fold_truss_chords", contact="smooth", trusses="smooth", truss_smoothing_strain=0.02
+        )
+        self.tape_is_the_assembled_tangent("se_patch_to_target")
+        self.tape_is_the_assembled_tangent("sl_fixed_curve")
 
 
 if __name__ == "__main__":

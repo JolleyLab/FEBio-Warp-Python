@@ -36,7 +36,7 @@ import warp as wp
 
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
-from .brick8 import GAUSS_WEIGHTS, consistent_mass, shape_derivatives, voigt
+from .brick8 import consistent_mass, element_tables, voigt
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -129,62 +129,76 @@ def _principal_of(
     principal[e, q] = _principal_values(tensor[e, q])
 
 
-@wp.kernel
-def _lagrange_strain(
-    X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
-    emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
-    u: wp.array(dtype=vec3d),
-    dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3)
-    strain: wp.array2d(dtype=mat33d),  # (E, Q)
-    principal: wp.array2d(dtype=vec3d),  # (E, Q), descending
-):
-    """Green-Lagrange strain E = (F^T F - I) / 2 at every integration point,
-    with F as the domain's update kernel forms it, and its principal values.
-    FEBio: FEElasticMaterialPoint::Strain. A kernel on the State with its
-    inputs and outputs declared, so that an objective can be built on it."""
-    e, q = wp.tid()
-    J0 = mat33d()
-    Jt = mat33d()
-    for i in range(8):
-        dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
-        Xi = X[e, i]
-        J0 = J0 + wp.outer(Xi, dn)
-        Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
-    F = Jt * wp.inverse(J0)
-    E = wp.float64(0.5) * (wp.transpose(F) * F - wp.identity(n=3, dtype=wp.float64))
-    strain[e, q] = E
-    principal[e, q] = _principal_values(E)
+_STATE_KERNELS = {}
 
 
-@wp.kernel
-def _relative_volume(
-    X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
-    emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
-    u: wp.array(dtype=vec3d),
-    dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3)
-    J: wp.array2d(dtype=wp.float64),  # (E, Q)
-):
-    """J = det F at every integration point, with F as the domain's update
-    kernel forms it. FEBio: FEElasticMaterialPoint::m_J, which the plot
-    variable "relative volume" and the log variable J average over the
-    points of an element. A kernel on the State, as `_lagrange_strain`."""
-    e, q = wp.tid()
-    J0 = mat33d()
-    Jt = mat33d()
-    for i in range(8):
-        dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
-        Xi = X[e, i]
-        J0 = J0 + wp.outer(Xi, dn)
-        Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
-    J[e, q] = wp.determinant(Jt) / wp.determinant(J0)
+def _make_state_kernels(nodes: int):
+    """The strain and relative-volume kernels for one number of element
+    nodes. The number is a constant of the kernels and not read from the
+    arrays: Warp unrolls a loop over a constant, and it does not
+    differentiate a loop of variable length that updates a local (J0, Jt),
+    so with `range(X.shape[1])` the tape returned a zero gradient."""
+    if nodes in _STATE_KERNELS:
+        return _STATE_KERNELS[nodes]
+    NODES = nodes
+
+    def lagrange_strain(
+        X: wp.array2d(dtype=vec3d),  # (E, nodes) reference positions
+        emap: wp.array2d(dtype=wp.int32),  # (E, nodes) entry of each element node
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),  # (Q, nodes, 3)
+        strain: wp.array2d(dtype=mat33d),  # (E, Q)
+        principal: wp.array2d(dtype=vec3d),  # (E, Q), descending
+    ):
+        """Green-Lagrange strain E = (F^T F - I) / 2 at every integration point,
+        with F as the domain's update kernel forms it, and its principal values.
+        FEBio: FEElasticMaterialPoint::Strain. A kernel on the State with its
+        inputs and outputs declared, so that an objective can be built on it."""
+        e, q = wp.tid()
+        J0 = mat33d()
+        Jt = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+        F = Jt * wp.inverse(J0)
+        E = wp.float64(0.5) * (wp.transpose(F) * F - wp.identity(n=3, dtype=wp.float64))
+        strain[e, q] = E
+        principal[e, q] = _principal_values(E)
+
+    def relative_volume(
+        X: wp.array2d(dtype=vec3d),  # (E, nodes) reference positions
+        emap: wp.array2d(dtype=wp.int32),  # (E, nodes) entry of each element node
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),  # (Q, nodes, 3)
+        J: wp.array2d(dtype=wp.float64),  # (E, Q)
+    ):
+        """J = det F at every integration point, with F as the domain's update
+        kernel forms it. FEBio: FEElasticMaterialPoint::m_J, which the plot
+        variable "relative volume" and the log variable J average over the
+        points of an element. A kernel on the State, as `lagrange_strain`."""
+        e, q = wp.tid()
+        J0 = mat33d()
+        Jt = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+        J[e, q] = wp.determinant(Jt) / wp.determinant(J0)
+
+    kernels = tuple(wp.kernel(f, module="unique") for f in (lagrange_strain, relative_volume))
+    _STATE_KERNELS[nodes] = kernels
+    return kernels
 
 
 @wp.kernel
 def _shell_thickness(
-    X: wp.array2d(dtype=vec3d),  # (E, 8): nodes 0..3 the back face, 4..7 the front face
+    X: wp.array2d(dtype=vec3d),  # (E, 2 m): the m nodes of the back face, then those of the front face
     emap: wp.array2d(dtype=wp.int32),
     u: wp.array(dtype=vec3d),
-    thickness: wp.array2d(dtype=wp.float64),  # (E, 4)
+    thickness: wp.array2d(dtype=wp.float64),  # (E, m): 4 for quad4, 3 for tri3
 ):
     """Current thickness of a shell element at each of its nodes: the length
     of the current director, front face position minus back face position.
@@ -192,16 +206,22 @@ def _shell_thickness(
     of the director FENode::m_dt of node j, and FEPlotShellThickness writes
     m_ht per element and node."""
     e, j = wp.tid()
-    front = X[e, j + 4] + u[emap[e, j + 4]]
+    m = thickness.shape[1]
+    front = X[e, j + m] + u[emap[e, j + m]]
     back = X[e, j] + u[emap[e, j]]
     thickness[e, j] = wp.length(front - back)
 
 
-def _make_kernels(bound):
-    """The three kernels of a brick domain for one material tree."""
-    key = bound.model.name
+def _make_kernels(bound, nodes: int = 8, points: int = 8):
+    """The three kernels of a brick domain for one material tree, one
+    number of element nodes (8: hex8 and the quad4 shell; 6: penta6) and one
+    number of integration points. Both numbers are constants of the kernels,
+    so that Warp unrolls the loops over them (see `_make_state_kernels`)."""
+    key = (bound.model.name, nodes, points)
     if key in _KERNELS:
         return _KERNELS[key]
+    NODES = nodes
+    POINTS = points
     stress_and_tangent = bound.stress_and_tangent()
     pvec = bound.model.param_vector(wp.float64)
     gvec = bound.model.geometry_vector(wp.float64)
@@ -224,7 +244,7 @@ def _make_kernels(bound):
         e, q = wp.tid()
         J0 = mat33d()
         Jt = mat33d()
-        for i in range(8):
+        for i in range(NODES):
             dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
             Xi = X[e, i]
             J0 = J0 + wp.outer(Xi, dn)
@@ -241,7 +261,7 @@ def _make_kernels(bound):
                 sigma[e, q] = s
                 c[e, q] = cc
                 w[e, q] = detJt * gw[q]
-                for i in range(8):
+                for i in range(NODES):
                     grad[e, q, i] = JtiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
                 status[e, q] = wp.static(OK)
             else:
@@ -259,7 +279,7 @@ def _make_kernels(bound):
         """residual -= f_i, f_i = sum_q sigma grad N_i dv (FEBio's sign)."""
         e, i = wp.tid()
         f = vec3d()
-        for q in range(8):
+        for q in range(POINTS):
             f = f + sigma[e, q] * grad[e, q, i] * w[e, q]
         wp.atomic_sub(residual, emap[e, i], f)
 
@@ -293,7 +313,7 @@ def _make_kernels(bound):
                             val = val + gi[m] * cc[voigt(a, m), voigt(b, n)] * gj[n]
                     k[a, b] = k[a, b] + val * ww
                 k[a, a] = k[a, a] + kg
-        t = (e * 8 + i) * 8 + j
+        t = (e * NODES + i) * NODES + j
         rows[t] = emap[e, i]
         cols[t] = emap[e, j]
         vals[t] = k
@@ -333,7 +353,7 @@ def _make_newton_tangent_kernel(bound):
             return
         J0 = mat33d()
         Jt = mat33d()
-        for i in range(8):
+        for i in range(X.shape[1]):
             dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
             Xi = X[e, i]
             J0 = J0 + wp.outer(Xi, dn)
@@ -347,30 +367,53 @@ def _make_newton_tangent_kernel(bound):
 
 
 class BrickDomain(Term):
-    """One element block with one material: FEBio "elastic-solid" on hex8, or
-    "elastic-shell" on quad4 (front and back face as the brick's two faces)."""
+    """One element block with one material: FEBio "elastic-solid" on hex8 or
+    on penta6, or "elastic-shell" on quad4 or tri3 (front and back face as
+    the two faces of the brick or of the wedge).
+
+    The kernels are those of an isoparametric solid with n nodes and Q
+    integration points; the element gives the tables (elements/brick8.py,
+    `element_tables`). hex8 and the quad4 shell: FEHex8G8, 8 nodes and 8
+    points. penta6 and the tri3 shell: FEPenta6G6, 6 nodes and 6 points (the
+    dedicated wedge kernel of docs/design/elements.md, section 6).
+
+    A tri3 shell as a wedge. FEBio's shell interpolates the position through
+    the thickness between the back face and the front face of the element,
+    x = sum_i M_i(r, s) ((1 - t) / 2 x_i^back + (1 + t) / 2 x_i^front), with
+    M_i = (1 - r - s, r, s) for tri3. Those are the shape functions of
+    penta6 with nodes 0, 1, 2 the back face and 3, 4, 5 the front face, and
+    FEShellTri3G6 has the six points and the weight of FEPenta6G6. So the
+    shell is evaluated as that wedge, as the quad4 shell is as the brick;
+    only the node and entry maps differ (analysis/steps.py, select_domain).
+    """
 
     internal = True
 
-    def __init__(self, name, febio_type, bound, X, emap, n_entries, model, device):
+    def __init__(self, name, febio_type, bound, X, emap, n_entries, model, device, element: str = "hex8"):
         self.name = name
         self.febio_type = febio_type
-        self.element_type = "hex8" if febio_type == "elastic-solid" else "quad4"
+        # A shell is run as the solid its two faces make: quad4 as the brick,
+        # tri3 as the wedge.
+        self.element_type = element if febio_type == "elastic-solid" else {"hex8": "quad4", "penta6": "tri3"}[element]
+        self.element = element
+        _, shape_derivatives, weights = element_tables(element)
+        self.nodes = shape_derivatives.shape[1]
+        self.points = len(weights)
         self.material = bound
         self.model = model
         self.device = device
         self.n = n_entries
         self.count = E = len(X)
-        Q = len(GAUSS_WEIGHTS)
-        self._update, self._force, self._stiffness = _make_kernels(bound)
+        Q = self.points
+        self._update, self._force, self._stiffness = _make_kernels(bound, self.nodes, self.points)
         self.pvec = bound.model.param_vector(wp.float64)
         gvec = bound.model.geometry_vector(wp.float64)
 
         dev = dict(device=device)
         self.X = wp.array(X, dtype=vec3d, **dev)
         self.emap = wp.array(emap.astype(np.int32), dtype=wp.int32, **dev)
-        self.dN = wp.array(shape_derivatives(), dtype=wp.float64, **dev)
-        self.gw = wp.array(GAUSS_WEIGHTS, dtype=wp.float64, **dev)
+        self.dN = wp.array(shape_derivatives, dtype=wp.float64, **dev)
+        self.gw = wp.array(weights, dtype=wp.float64, **dev)
         self.geom = wp.array(bound.geometry_array(E), dtype=gvec, **dev)
         # Parameters live in a device array, so they can follow a load curve
         # (one write per step) and carry gradients.
@@ -384,12 +427,12 @@ class BrickDomain(Term):
         grad_on = dict(requires_grad=True, **dev)
         self.sigma = wp.zeros((E, Q), dtype=mat33d, **grad_on)
         self.c = wp.zeros((E, Q), dtype=mat66d, **grad_on)
-        self.grad = wp.zeros((E, Q, 8), dtype=vec3d, **grad_on)
+        self.grad = wp.zeros((E, Q, self.nodes), dtype=vec3d, **grad_on)
         self.w = wp.zeros((E, Q), dtype=wp.float64, **grad_on)
         self.status = wp.zeros((E, Q), dtype=wp.int32, **dev)
         # Stiffness blocks: fixed count and fixed (row, column) for the mesh.
         # The system hands the term its slice of the block buffer.
-        self.block_count = E * 64
+        self.block_count = E * self.nodes * self.nodes
         # Reference density, for the mass in a dynamic step. FEBio's default
         # for an elastic material is 1; analysis/steps.py sets the input's.
         self.density = 1.0
@@ -420,8 +463,8 @@ class BrickDomain(Term):
 
     def mass_coefficients(self) -> np.ndarray:
         """Consistent mass, one number per stiffness block, in the order of
-        the blocks, (e * 8 + i) * 8 + j. Computed once on the host."""
-        return consistent_mass(self._X_host, self.density).reshape(-1)
+        the blocks, (e * n + i) * n + j. Computed once on the host."""
+        return consistent_mass(self._X_host, self.density, self.element).reshape(-1)
 
     # -- Term ----------------------------------------------------------------
 
@@ -430,7 +473,7 @@ class BrickDomain(Term):
             self.set_parameters(self.material.param_values(state.time))
         wp.launch(
             self._update,
-            dim=(self.count, len(GAUSS_WEIGHTS)),
+            dim=(self.count, self.points),
             inputs=[
                 self.X,
                 self.emap,
@@ -449,7 +492,7 @@ class BrickDomain(Term):
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         wp.launch(
             self._force,
-            dim=(self.count, 8),
+            dim=(self.count, self.nodes),
             inputs=[self.emap, self.sigma, self.grad, self.w],
             outputs=[out],
             device=self.device,
@@ -464,7 +507,7 @@ class BrickDomain(Term):
                 self.c_newton = wp.zeros_like(self.c, requires_grad=False)
             wp.launch(
                 self._newton_tangent,
-                dim=(self.count, len(GAUSS_WEIGHTS)),
+                dim=(self.count, self.points),
                 inputs=[
                     self.X,
                     self.emap,
@@ -482,7 +525,7 @@ class BrickDomain(Term):
             c = self.c_newton
         wp.launch(
             self._stiffness,
-            dim=(self.count, 8, 8),
+            dim=(self.count, self.nodes, self.nodes),
             inputs=[self.emap, self.sigma, c, self.grad, self.w],
             outputs=[self.rows, self.cols, self.vals],
             device=self.device,
@@ -505,12 +548,12 @@ class BrickDomain(Term):
         """Green-Lagrange strain and its principal values at every
         integration point of `state`, on the device: ((E, Q) mat33d,
         (E, Q) vec3d). Arrays that can sit on a tape."""
-        Q = len(GAUSS_WEIGHTS)
+        Q = self.points
         dev = dict(device=self.device, requires_grad=True)
         strain = wp.zeros((self.count, Q), dtype=mat33d, **dev)
         principal = wp.zeros((self.count, Q), dtype=vec3d, **dev)
         wp.launch(
-            _lagrange_strain,
+            _make_state_kernels(self.nodes)[0],
             dim=(self.count, Q),
             inputs=[self.X, self.emap, state.u, self.dN],
             outputs=[strain, principal],
@@ -521,10 +564,10 @@ class BrickDomain(Term):
     def relative_volume(self, state: State):
         """J = det F at every integration point of `state`, on the device:
         (E, Q). An array that can sit on a tape."""
-        Q = len(GAUSS_WEIGHTS)
+        Q = self.points
         J = wp.zeros((self.count, Q), dtype=wp.float64, device=self.device, requires_grad=True)
         wp.launch(
-            _relative_volume,
+            _make_state_kernels(self.nodes)[1],
             dim=(self.count, Q),
             inputs=[self.X, self.emap, state.u, self.dN],
             outputs=[J],
@@ -534,13 +577,15 @@ class BrickDomain(Term):
 
     def shell_thickness(self, state: State):
         """Current thickness at the four nodes of every shell element of
-        `state`, on the device: (E, 4). Shell parts only."""
+        `state`, on the device: (E, 4) for quad4, (E, 3) for tri3. Shell
+        parts only."""
         if self.febio_type != "elastic-shell":
             raise KeyError("shell thickness: not a shell part")
-        thickness = wp.zeros((self.count, 4), dtype=wp.float64, device=self.device, requires_grad=True)
+        corners = self.nodes // 2
+        thickness = wp.zeros((self.count, corners), dtype=wp.float64, device=self.device, requires_grad=True)
         wp.launch(
             _shell_thickness,
-            dim=(self.count, 4),
+            dim=(self.count, corners),
             inputs=[self.X, self.emap, state.u],
             outputs=[thickness],
             device=self.device,

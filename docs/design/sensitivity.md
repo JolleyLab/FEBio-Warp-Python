@@ -2,7 +2,9 @@
 
 First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G4.
+**Also new in v0.5.** A fit with the Jacobian: Levenberg-Marquardt steps with the forward sweep's Jacobian, on a small patch and on the closure of the open mitral input (section 13).
+
+**What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G5.
 
 **What changed from v0.3.** A forward (tangent) sweep is built beside the reverse one: the derivative of every displacement with respect to a set of parameter directions, with the right-hand sides of all directions solved together (`sensitivity/forward.py`). It is section 11, with its equations, what was measured and its decision points F1 to F7. Terms may now state which entries a parameter acts on (`Term.parameter_entries`), which lets directions share residual evaluations. Nothing in the other sections changed but the pointers to it.
 
@@ -132,7 +134,7 @@ Limits of the template: the mass of solids and shells carries no gradient (a den
 | S1 | How a run is differentiated | (a) Adjoint per converged step, with the tape used only for one residual evaluation. (b) Tape the whole run including Newton iterations | (a). Memory and cost do not grow with the number of Newton iterations, and the result does not depend on how the solve converged | Warp team |
 | S2 | The exact-tangent contract | Every term must be able to return the true derivative of its residual, apart from the tangent Newton uses | Keep `linearize(exact=True)` as part of the `Term` contract, with a finite-difference test per term | Steve, Jeff |
 | S3 | Choices that are not differentiable | Contact pairs and gates, the slack corner of a spring, step sizes, line search and quasi-Newton history | Hold each fixed at its converged value. The gradient is then that of the path actually taken. State this in the documentation of every gradient | Warp team, Steve |
-| S4 | Which parameters are differentiable | (a) Only material parameters. (b) Every parameter a term holds as a device array | (b): material, pressure, `kc`, spring curve, truss area, modulus and rest length, prescribed values. Node coordinates later. Built as (b) for all of these but the prescribed values; still open | MJ, team |
+| S4 | Which parameters are differentiable | (a) Only material parameters. (b) Every parameter a term holds as a device array | (b): material, pressure, `kc`, spring curve, truss area, modulus and rest length, prescribed values. Node coordinates later. Built as (b) for all of these; of the prescribed values, for the `scale` of `normal displacement` (the adjoint and the sweep over steps, not the forward sensitivities; [constraints.md](constraints.md), section 4). Still open | MJ, team |
 | S5 | Parameter names | A registry from FEBio's names (`fem.material('Valve').c0`, as FEBio's optimization module writes them) to device arrays | Use FEBio's naming so an optimization input can name the same parameters | Steve |
 | S6 | Checking a gradient when FEBio has none | (a) Finite differences of FEBio-Warp itself. (b) Closed forms on single elements. (c) Central differences of two FEBio runs with a perturbed input, on a suite problem. (d) Recovering the parameter of a suite `op` problem | (a) and (b) in the unit tests for every term. (c) once per area as an independent check. (d) as an outcome-level check | Steve, Warp team |
 | S7 | Storage for the reverse sweep | (a) Keep every converged State. (b) Checkpoint and recompute | (a) for the first targets (estimate below) | Warp team |
@@ -352,6 +354,19 @@ At size, on the closure of the open mitral input (44,646 unknowns, smooth contac
 
 So the check finds each of the known tangents that are not derivatives (section 4), from the outside and without a line per term. On a model of one element it costs more than one unknown at a time (every node couples to every other); the gain starts at a few dozen entries.
 
+### The same rows by the tape
+
+`tangent_by_tape(system, state, before)` reads -dR/du off reverse passes of a `wp.Tape` over the forward kernels (the kinematics update, every term's `update` and `residual`, the inertial and damping forces), the kernels the adjoint already runs backward. One pass seeded at a residual component gives that row of dR/du; rows whose rows of the pattern share no column are seeded together, so it takes three passes per group after one recorded evaluation. There is no step to choose, and what `update` decides (contact pairs) is held, since nothing is evaluated away from the state. `check_tangent(..., method="tape")` and `tools/check_tangent.py --tape` compare it with the assembled tangent. This is option (b) of decision S10 in a form that can be run on a whole model.
+
+Measured on CPU, the largest difference between the assembled exact tangent and the tape's, relative to the largest entry: 6e-16 or better on `ch_truss_rest_length`, `ch_spring_chords`, `hex8_pressure`, `sh_lee_sacks_pressure` (dynamic), `bk_mass_damping` (dynamic), `sh_self_contact_fold` (dynamic, smooth contact), `vl_fold_truss_chords`, `se_patch_to_target` (`sliding-elastic`) and `sl_fixed_curve` (`slide-line`). So for every term tried, the hand-written exact tangent and Warp's differentiation of the residual are the same derivative to round-off, which is a sharper statement than the 1e-10 a difference can give.
+
+At size, on the closure of the open mitral input (44,646 unknowns, last of 245 states, smooth contact tier; one Quadro RTX 8000 that other jobs were using, one run, `tools/check_tangent.py --tape`): 84 groups, 252 reverse passes, 2.8 s; the assembled exact tangent and the tape's agree to 6e-16 of the largest entry.
+
+Two things found on the way.
+
+- **The contact term did not pass its dependence on the displacements to a tape**: its array of current positions was made without a gradient, so the first comparison was off by 4e-3 with contact. Nothing used that dependence before (the reverse sweep needs what a step passes to the step before, which goes through the velocity and acceleration). The array now carries a gradient (`contact/in_run.py`).
+- **The tape sees only what is recorded.** With FEBio's form of the contact potential the weights of the contact points follow the current configuration and are computed outside the recorded kernels. The tape then holds them, as FEBio's tangent does, and reproduces that tangent to round-off, while the differences move them and show it is off from the derivative by 5e-4. So the differences stay the judge of whether a tangent is a derivative; the tape is the sharper comparison where the dependence is recorded, and a tangent from the tape is exact only for a term whose whole dependence on u is in its kernels.
+
 **What it does not show.** A coupling that the terms left out of the pattern is not attributed correctly; its part of the difference lands in another block of the same group and shows as a difference there, so the check fails, though the block it names is then not the cause. The residual is evaluated as `update` gives it at each perturbed state, so a term that makes choices there (contact pairs) is differenced at fixed choices only as far as a step of 1e-6 does not change them.
 
 ### Decision points
@@ -360,7 +375,54 @@ So the check finds each of the known tangents that are not derivatives (section 
 | --- | --- | --- | --- | --- |
 | G1 | Where the grouping lives | (a) In `sensitivity/forward.py`, where it was first written. (b) A module of its own that both uses share | (b), as built: `assembly/coloring.py`. The name and the place are for MJ to settle | MJ |
 | G2 | Whether the whole-model tangent check replaces the dense per-term checks in the tests | (a) Keep both. (b) Move the per-term checks to it | (a) for now: the per-term checks compare with closed forms as well. New terms could start with `check_tangent` on a small run | Steve, Jeff, MJ |
-| G3 | Tangents from the residual by the tape with grouped seeds (decision S10, option b) | With the same groups, a reverse pass seeded on one group of rows gives those rows of dR/du exactly: an exact tangent of a new term from its residual, in a fixed number of passes | Not built. The next use, if wanted: it would also make the columns dR/dp of section 11 exact for per-element parameters (decision F3 would go). A question for the Warp team: whether many seeds per pass is the intended way to get a sparse Jacobian from a `wp.Tape` | Warp team, MJ |
+| G3 | Tangents from the residual by the tape with grouped seeds (decision S10, option b) | With the same groups, a reverse pass seeded on one group of rows gives those rows of dR/du: a tangent of a term from its residual, in a fixed number of passes | Built as a comparison (`tangent_by_tape`), on MJ's word of November 30 to keep going. Not built: using it as the tangent of a solve or of the adjoint for a term that has no exact tangent of its own (FEBio's form of contact would need its weights recorded first), and the columns dR/dp of section 11 by the same route (decision F3 would go for per-element parameters). A question for the Warp team: whether many seeds per pass is the intended way to get a sparse Jacobian from a `wp.Tape`, and whether replaying one tape many times is as cheap as it should be | Warp team, MJ |
+| G5 | FEBio's tangent and the derivative: which to keep, and which Newton uses | (a) Only FEBio's. (b) Only the derivative. (c) Both, per term, as `linearize(exact=...)` has it | (c), as the code is. The tangent is not part of the mechanics: the converged state is that of the residual, which stays FEBio's, whatever tangent Newton used. FEBio's tangent matters for one thing, running as FEBio runs (iteration and step counts, which the suite compares and the time stepper acts on), so it stays a named value of each choice. The derivative is needed wherever a sensitivity is taken, and there it is not a choice. For most terms the two are the same (checked above to round-off); they differ in the six cases of section 4. Which one Newton uses by default is decided case by case from measurements and by MJ ([deviations.md](deviations.md), section 0), not by a rule. Open, and made possible by this section: FEBio's form of the contact potential with the derivative of its own force as the tangent, which would keep FEBio's contact forces and still give right gradients; not built | MJ, Steve |
 | G4 | Per-element parameters of shells and solids | They state nothing yet; material arrays are per part | When a per-element material map exists, its domain states the nodes of each element, and the directions share as chord parameters do | MJ |
 
 Does not apply, and is not planned: anything that passes through a solve (differences of whole runs couple everything), and parameters shared by a whole part.
+
+## 13. A fit with the Jacobian
+
+Built December 2026: `sensitivity/fit.py` (`levenberg_marquardt`, a plain implementation on the host, so that examples and tests need no library), `examples/chordae/fit_chord_lengths.py`, `examples/valve/fit_chord_lengths.py`, tests in `tests/test_fit_with_jacobian.py`. This is what the forward sweep of section 11 was built for and had not been used for.
+
+**The method.** For residuals r(x) with Jacobian J, the step solves (J^T J + mu diag(J^T J)) d = -J^T r, is taken if it lowers the misfit, and mu is lowered or raised accordingly (Levenberg 1944, Marquardt 1963). A parameter whose column of J is zero stays where it is. FEBio's optimization module has the same method with a Jacobian from finite differences of whole runs, by our reading of `FEBioOpt`: one more run per parameter and iteration. Here an iteration is one run and one forward sweep, whatever the number of parameters.
+
+### Four chords on a patch
+
+The problem of `recover_chord_lengths.py`: nine quad4 shells held by four truss chords; the target is the model's own shape with the rest lengths changed by 2 to 5 percent; the unknowns are the four lengths. Measured on CPU:
+
+| Way | Runs | Other work | Lengths recovered to |
+| --- | --- | --- | --- |
+| Levenberg-Marquardt with the forward Jacobian | 5 | 4 Jacobians (one factorization and four substitutions each) | 2e-14 |
+| The gradient of the misfit from an adjoint solve, with L-BFGS-B (`recover_chord_lengths.py`) | 11 | 11 adjoint solves | 1e-14 |
+| Levenberg-Marquardt with a Jacobian by finite differences of runs (SciPy `least_squares`, 2-point), which stands in for FEBio's way | 35 | | 2e-16 |
+
+The misfit falls to 1.9e-3 of the start, then 5e-9, 7e-17 and 1e-25: the convergence of a fit with the right Jacobian near its solution. The chord tensions come out to 3e-12. The target is the model's own result, so this is the best case.
+
+### One hundred chords on the mitral closure
+
+`examples/valve/fit_chord_lengths.py`: the closure of the open mitral input (44,646 unknowns, 100 chord springs, smooth contact tier, `dtol` tightened to 1e-6). The target is the closure with every rest length changed by a random amount within 3 percent; the fit starts from the lengths of the input. One run, on one Quadro RTX 8000 that other jobs kept at 100 percent, so the seconds are far above those of section 11 (the target closure took 252 s against 72 s on a quieter day):
+
+| Accepted step | Misfit, of the start | Closures so far | Minutes |
+| --- | --- | --- | --- |
+| 1 | 1.4e-2 | 2 | 12 |
+| 2 | 2.3e-4 | 3 | 19 |
+| 3 | 2.6e-6 | 4 | 25 |
+| 4 | 1.9e-7 | 5 | 31 |
+| 5 | 7.6e-9 | 6 | 37 |
+| 6 | 1.8e-10 | 7 | 43 |
+
+Readings, and what was not obtained.
+
+- **Six steps were taken one after the other, a closure and a sweep each**, with no step refused, and the misfit fell by a factor of 10 to 100 per step: steady, and slower than the quadratic convergence of the patch. Why it is slower was not examined (the candidates: the corner of the chord law and the contact pairs, which the Jacobian holds; the weakly determined directions of section 11).
+- **Then the fit stopped gaining.** The seventh step was refused again and again for forty minutes, a closure each time, and the run was stopped by hand. The likely floor is the solver tolerance of the closures; that was not confirmed.
+- **How well the lengths were recovered is not known.** The run printed the misfit per step and the lengths only at its end, which it did not reach. The example now prints the error of the lengths at every closure and takes a count of closures (`max_evaluations`, 7 by default), so a repeat tells this in about the time above. It was not run again.
+- **Against finite differences of runs**: each of these iterations would take 100 more closures for the Jacobian, about 7 hours each at the 252 s of this day, where the sweep took a few minutes.
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| H1 | Whether the package has a fit of its own | (a) A plain Levenberg-Marquardt here. (b) SciPy's `least_squares` with the Jacobian passed in. (c) None: examples only | (a) for the examples and tests, since SciPy is not a dependency; it is some sixty lines and makes no claim beyond that. A user with SciPy can pass `displacement_jacobian` to `least_squares` as it is | MJ |
+| H2 | An input for a fit | FEBio's optimization input (`op` files: parameters by FEBio's names, an objective, the method) | Not built. Decision S5 (parameter names as FEBio writes them) comes first. With it, the suite's `op` problems could be run with this Jacobian and compared with FEBio's result | Steve, MJ |
+| H3 | Targets that are not the model's own shape | A distance to a surface from an image, as in FINESSE; weights; regularization of the directions the data do not determine | Not built and not examined: with such a target the misfit does not reach zero, and the singular values of section 11 say which combinations would need a prior | MJ |

@@ -17,7 +17,7 @@ ROOT = os.path.join(os.path.dirname(__file__), "..", "references")
 PRESSURE = os.path.join(ROOT, "single_element", "hex8_pressure.feb")
 # An input the run path cannot run: a prescribed deformation is not supported.
 # (The open mitral input served here until dynamics and contact were templated.)
-NOT_RUNNABLE = os.path.join(ROOT, "small_problems", "inputs", "bk_ring_in_tube.feb")
+NOT_RUNNABLE = os.path.join(ROOT, "small_problems", "inputs", "bk_hgo_three_field.feb")
 
 try:
     import warp as wp

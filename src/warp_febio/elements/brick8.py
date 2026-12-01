@@ -80,8 +80,52 @@ def shape_values(points=GAUSS_POINTS):
     return 0.125 * (1 + NODE_RST[None, :, 0] * r) * (1 + NODE_RST[None, :, 1] * s) * (1 + NODE_RST[None, :, 2] * t)
 
 
-def consistent_mass(X, density: float) -> np.ndarray:
-    """Consistent mass of each element as (E, 8, 8) numbers:
+# FEPenta6G6 (FECore/FEElementTraits.cpp): the three points of the triangle
+# at (1/6, 1/6), (2/3, 1/6), (1/6, 2/3), at t = -1/sqrt(3) and +1/sqrt(3)
+# through the height, weight 1/6 each. Natural coordinates (r, s, t) with
+# r, s >= 0, r + s <= 1 and t in [-1, 1]; the reference wedge has volume 1.
+PENTA6_GAUSS_POINTS = np.array(
+    [[r, s, t] for t in (-_A, _A) for r, s in ((1 / 6, 1 / 6), (2 / 3, 1 / 6), (1 / 6, 2 / 3))], dtype=np.float64
+)
+PENTA6_GAUSS_WEIGHTS = np.full(6, 1.0 / 6.0)
+
+
+def penta6_shape_values(points=PENTA6_GAUSS_POINTS):
+    """N_i at each point for FEBio's penta6 (FEPenta6::shape_fnc): nodes 0,
+    1, 2 the triangle at t = -1 and 3, 4, 5 the one at t = +1, with
+    N = (1 -+ t) / 2 times (1 - r - s, r, s). Array of shape (points, 6)."""
+    r, s, t = (np.asarray(points, dtype=np.float64)[:, k] for k in range(3))
+    triangle = np.stack([1 - r - s, r, s], axis=1)
+    return np.concatenate([0.5 * (1 - t)[:, None] * triangle, 0.5 * (1 + t)[:, None] * triangle], axis=1)
+
+
+def penta6_shape_derivatives(points=PENTA6_GAUSS_POINTS):
+    """dN_i/d(r,s,t) at each point (FEPenta6::shape_deriv): (points, 6, 3)."""
+    r, s, t = (np.asarray(points, dtype=np.float64)[:, k] for k in range(3))
+    out = np.zeros((len(r), 6, 3))
+    triangle = np.stack([1 - r - s, r, s], axis=1)  # (points, 3)
+    d_triangle = np.array([[-1.0, -1.0], [1.0, 0.0], [0.0, 1.0]])  # d/dr, d/ds of the three
+    for face, sign in ((0, -1.0), (1, 1.0)):
+        half = 0.5 * (1 + sign * t)
+        out[:, 3 * face : 3 * face + 3, :2] = half[:, None, None] * d_triangle[None]
+        out[:, 3 * face : 3 * face + 3, 2] = 0.5 * sign * triangle
+    return out
+
+
+def element_tables(element: str) -> tuple:
+    """(shape values (Q, n), shape derivatives (Q, n, 3), weights (Q,)) of an
+    element the brick domain runs: "hex8" (FEHex8G8) or "penta6"
+    (FEPenta6G6), at FEBio's integration points in FEBio's order."""
+    if element == "hex8":
+        return shape_values(), shape_derivatives(), GAUSS_WEIGHTS
+    if element == "penta6":
+        return penta6_shape_values(), penta6_shape_derivatives(), PENTA6_GAUSS_WEIGHTS
+    raise KeyError(f"no tables for element {element!r}")
+
+
+def consistent_mass(X, density: float, element: str = "hex8") -> np.ndarray:
+    """Consistent mass of each element as (E, n, n) numbers (n = 8 for hex8,
+    6 for penta6):
     m_ab = density * sum over points of N_a N_b det(J0) w, the block of a node
     pair being m_ab times the identity.
 
@@ -90,10 +134,9 @@ def consistent_mass(X, density: float) -> np.ndarray:
     functions M_i (1 +- eta) / 2 for the two faces are the eight of the brick
     the shell is run as here.
     """
-    N = shape_values()  # (Q, 8)
-    dN = shape_derivatives()  # (Q, 8, 3)
+    N, dN, weights = element_tables(element)  # (Q, n), (Q, n, 3), (Q,)
     J = np.einsum("eia,qib->eqab", np.asarray(X, dtype=np.float64), dN)
-    w = np.linalg.det(J) * GAUSS_WEIGHTS[None, :]  # (E, Q)
+    w = np.linalg.det(J) * weights[None, :]  # (E, Q)
     return density * np.einsum("eq,qa,qb->eab", w, N, N)
 
 

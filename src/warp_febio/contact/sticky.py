@@ -853,6 +853,28 @@ class Sticky(Term):
     def rollback(self) -> None:
         self._restore()
 
+    def restart_data(self) -> dict | None:
+        """The attachments of the last converged state: history, since a node
+        that attached stays attached (FEBio: FEStickySurface::Serialize)."""
+        return {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        """The attachments of the converged `state`, as kept and as current.
+        The interface then counts as activated: the next update at a later
+        time is the start of a time step and not the projection of
+        `activate`."""
+        if data is None:
+            # The interface does not act at `state` (it is declared in a
+            # later step): nothing attached and not yet activated.
+            self._kept[0].fill_(-1)
+            self._restore()
+            self._time = None
+            return
+        self._kept[0].assign(data["facet"])
+        self._kept[1].assign(data["where"])
+        self._restore()
+        self._time = state.time
+
     def _law(self):
         return [self.nodes, self.facets, self.facet, self.where, self.penalty, self.factor]
 

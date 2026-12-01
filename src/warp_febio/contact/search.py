@@ -36,12 +36,16 @@ Exclusion (self-contact):
 
 ``w_tol``: a pair is dropped when the cosine between the pair direction and
 the current facet normal is below ``w_tol``. Two deliberate differences from
-FEBio's FEContactPotential, which matter for a facet-level comparison: FEBio
+FEBio's FEContactPotential in this selection: FEBio
 applies ``w_tol`` and ``R0_min`` as element-pair activation gates (one passing
 Gauss-point pair activates the whole element pair, which is then summed
 without rechecking) and tests only the primary point's normal; here both are
 applied per point pair, and a pair is dropped only when every point of the
-pair that has a normal fails the test. FEBio's edge-to-surface variant
+pair that has a normal fails the test. FEBio's rule is available as well:
+with ``element_gate`` (the facet of every point and the points of every
+facet) the selection lists every pair in range that topology does not
+exclude, and ``flag_pairs_by_element`` writes to ``pair_on`` how often FEBio
+sums each. A run with FEBio's form of the law uses it (contact/in_run.py). FEBio's edge-to-surface variant
 declares ``w_tol`` but does not use it; here a wire-to-surface pair is tested
 through the surface point's normal. With ``w_tol > 0`` the energy is not
 continuous in the positions (a pair in range can be switched by the normal
@@ -342,6 +346,95 @@ def flag_pairs(
         pair_on[k] = 0
 
 
+@wp.func
+def element_reaches(
+    a: int,
+    b: int,
+    pts: wp.array(dtype=vec3d),
+    normals: wp.array(dtype=vec3d),
+    ref_pts: wp.array(dtype=vec3d),
+    facet: wp.array(dtype=int),
+    facet_points: wp.array2d(dtype=int),
+    r_out: f64,
+    w_tol: f64,
+    r0_min: f64,
+) -> int:
+    """1 if the element of point b is an active element of the element of
+    point a by FEBio's rule, else 0.
+
+    FEContactPotential::Update: element e2 becomes an active element of the
+    primary element e1 when one integration point n of e1 and one m of e2
+    have
+
+        |x_n - x_m| < R_out,  |e . n_n| >= w_tol,  |X_n - X_m| >= R0_min
+
+    with e the unit vector between the two points and n_n the current normal
+    at the point of e1. The test is on the normal of e1 alone, so it is not
+    symmetric in the two elements. (FEBio stops at the first pair that
+    passes and takes the points in an order; the set of active elements
+    does not depend on that order, only the `contact gap` does:
+    contact/gap.py.)"""
+    e1 = facet[a]
+    e2 = facet[b]
+    for q in range(facet_points.shape[1]):
+        n = facet_points[e1, q]
+        if n >= 0:
+            for r in range(facet_points.shape[1]):
+                m = facet_points[e2, r]
+                if m >= 0:
+                    d = pts[n] - pts[m]
+                    dist = wp.length(d)
+                    if dist < r_out and dist > f64(0.0):
+                        if wp.abs(wp.dot(d / dist, normals[n])) >= w_tol:
+                            if wp.length(ref_pts[n] - ref_pts[m]) >= r0_min:
+                                return 1
+    return 0
+
+
+@wp.kernel
+def flag_pairs_by_element(
+    pairs: wp.array(dtype=wp.vec2i),
+    n_pairs: wp.array(dtype=int),
+    pts: wp.array(dtype=vec3d),
+    normals: wp.array(dtype=vec3d),
+    ref_pts: wp.array(dtype=vec3d),
+    body: wp.array(dtype=int),
+    pair_class: wp.array2d(dtype=int),
+    r_out: wp.array(dtype=f64),
+    w_tol: f64,
+    r0_min: f64,
+    facet: wp.array(dtype=int),
+    facet_points: wp.array2d(dtype=int),
+    primary_body: int,
+    pair_on: wp.array(dtype=int),
+):
+    """pair_on[k] = the number of times FEBio sums the point pair k: once for
+    each ordered pair of its two elements that is active (`element_reaches`),
+    the first of them an element of the primary surface.
+
+    FEContactPotential::LoadVector and StiffnessMatrix go over the elements
+    of the primary surface and, for each, over its active elements, and sum
+    every point pair of the two elements (ElementForce: all those within
+    R_out, with no test of their own). Between two surfaces a point pair is
+    therefore summed once or not at all. Where one surface is both primary
+    and secondary, element e1 may have e2 active, e2 may have e1 active, or
+    both, each by the normals of its own points: the pair is summed 0, 1 or
+    2 times."""
+    k = wp.tid()
+    if k >= n_pairs[0]:
+        return
+    i = pairs[k][0]
+    j = pairs[k][1]
+    c = pair_class[body[i], body[j]]
+    on = int(0)
+    if c >= 0:
+        if body[i] == primary_body:
+            on += element_reaches(i, j, pts, normals, ref_pts, facet, facet_points, r_out[c], w_tol, r0_min)
+        if body[j] == primary_body:
+            on += element_reaches(j, i, pts, normals, ref_pts, facet, facet_points, r_out[c], w_tol, r0_min)
+    pair_on[k] = on
+
+
 @wp.kernel
 def largest_point_move(pts: wp.array(dtype=vec3d), pts0: wp.array(dtype=vec3d), largest: wp.array(dtype=f64)):
     """largest[0] = max over points of |pts - pts0|^2."""
@@ -379,6 +472,7 @@ class PairSearch:
         pairs_per_point: int = 48,
         skin: float = 0.0,
         r_cross: float = 0.0,
+        element_gate: tuple | None = None,
     ):
         self.points = points
         self.device = device
@@ -397,6 +491,23 @@ class PairSearch:
         #: With a margin and the normal test, the test moves from the
         #: selection to the evaluation (module notes).
         self.gate_at_evaluation = self.skin > 0.0 and self.w_tol > 0.0
+        #: FEBio's rule for `w_tol` and `R0_min`: they decide which element
+        #: pairs are active, and every point pair of an active element pair
+        #: is summed (`flag_pairs_by_element`). Given as (facet of each
+        #: point, points of each facet with -1 beyond, R0_min, body of the
+        #: primary surface). The list then holds every point pair within
+        #: the outer radius that topology does not exclude, and `pair_on`
+        #: says how often each is summed. Without it the two tests are made
+        #: per point pair (module notes).
+        self.element_gate = element_gate is not None
+        if self.element_gate:
+            point_facet, facet_points, r0_min, primary_body = element_gate
+            self.point_facet = wp.array(np.asarray(point_facet, dtype=np.int32), dtype=int, device=device)
+            self.facet_points = wp.array(np.asarray(facet_points, dtype=np.int32), dtype=int, device=device)
+            self.gate_r0_min = float(r0_min)
+            self.primary_body = int(primary_body)
+            if np.any(np.asarray(points.radius) != 0.0):
+                raise ValueError("the element-pair rule is for surface points (radius 0)")
         pair_class = np.asarray(pair_class, dtype=np.int32)
         r_out = np.asarray(r_out, dtype=np.float64)
         if pair_class.ndim != 2 or pair_class.shape[0] != pair_class.shape[1]:
@@ -480,12 +591,14 @@ class PairSearch:
             self.element,
             self.pair_class,
             self.r_out,
-            f64(0.0 if self.gate_at_evaluation else self.w_tol),
+            f64(0.0 if (self.gate_at_evaluation or self.element_gate) else self.w_tol),
             self.pt_nodes,
             self.exclusion,
             f64(self.search_radius),
-            f64(self.r_self),
-            f64(self.r_cross),
+            # With the element-pair rule the reference distance is part of
+            # the activation of an element pair, not a test of a point pair.
+            f64(0.0 if self.element_gate else self.r_self),
+            f64(0.0 if self.element_gate else self.r_cross),
             f64(self.skin),
         ]
 
@@ -562,6 +675,29 @@ class PairSearch:
 
     def _flag_pairs(self) -> None:
         """pair_on for the list in hand at the current points and normals."""
+        if self.element_gate:
+            wp.launch(
+                flag_pairs_by_element,
+                dim=self.launch_dim(),
+                inputs=[
+                    self.pairs,
+                    self.n_pairs_dev,
+                    self.pts,
+                    self.normals,
+                    self.ref_pts,
+                    self.body,
+                    self.pair_class,
+                    self.r_out,
+                    f64(self.w_tol),
+                    f64(self.gate_r0_min),
+                    self.point_facet,
+                    self.facet_points,
+                    self.primary_body,
+                ],
+                outputs=[self.pair_on],
+                device=self.device,
+            )
+            return
         if not self.gate_at_evaluation:
             return
         wp.launch(

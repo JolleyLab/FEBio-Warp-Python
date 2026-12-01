@@ -51,8 +51,7 @@ Different, and why
 
 Not implemented
     A force that varies in space (`force` given as a math expression or a
-    map; FEBio's "non-const"); a part whose mass is not built (tet4, and
-    hex8 through warp.fem).
+    map; FEBio's "non-const").
     FEElasticTrussDomain ("elastic-truss", which this code does not run)
     integrates a body force differently from FEBio's other domains (no
     density, the opposite sign; its source marks it as to be implemented).
@@ -108,9 +107,6 @@ def inspect_load(record, model):
     parts = parts_of(record, model)
     if parts is None:
         return NOT_SUPPORTED, element_set_problem(record, model)
-    for block in model.mesh.blocks:
-        if block.name in parts and block.febio_type == "tet4":
-            return NOT_SUPPORTED, f"part {block.name}: mass of tet4"
     note = "through the mass of the part" + ("" if record.attrs.get("elem_set") else "s (all parts)")
     partial = element_set_note(record, model)
     return IMPLEMENTED, note + ("; " + partial if partial else "")
@@ -119,7 +115,11 @@ def inspect_load(record, model):
 def lumped_mass(term) -> tuple:
     """(entries, row sums of the consistent mass) of one domain term, on the
     host. The blocks of a domain are ordered (element, node a, node b), so
-    the row sum of node a of an element is the sum over b of its blocks."""
+    the row sum of node a of an element is the sum over b of its blocks. A
+    domain with another block order gives the pairs itself (`lumped_mass` of
+    the term: solids through warp.fem)."""
+    if hasattr(term, "lumped_mass"):
+        return term.lumped_mass()
     emap = term.emap.numpy()
     count, nodes = emap.shape
     blocks = np.asarray(term.mass_coefficients(), dtype=np.float64).reshape(count, nodes, nodes)
@@ -170,8 +170,8 @@ class BodyForce(Term):
             if term is None:
                 continue  # a fixed rigid part: no equations, so no load
             if term.mass_coefficients() is None:
-                # hex8 through warp.fem (solids="warp.fem"); tet4 is refused
-                # by the coverage report.
+                # No domain of a part is without mass today; kept for one
+                # that is added before its mass.
                 raise NotImplementedError(
                     f"part {name!r}: the mass of this domain is not built, so it cannot carry a body force"
                 )

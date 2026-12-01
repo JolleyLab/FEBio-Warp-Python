@@ -284,12 +284,21 @@ class Coverage(unittest.TestCase):
         generic.set("force", np.array([0.0, 1.0]))
         self.assertIn("three numbers", body_force.inspect_load(generic, model)[1])
 
-    def test_hex8_through_warp_fem_has_no_mass(self):
-        """The other choice of solid element builds no mass, so the load
-        cannot be formed: said when the system is built."""
-        _, model = load("bk_body_force")
-        with self.assertRaises(NotImplementedError):
-            build_system(model, device=DEVICE, solids="warp.fem")
+    def test_hex8_through_warp_fem_carries_the_load(self):
+        """The other choice of solid element has the same mass (since
+        November 30, 2026; tests/test_tet4_mass.py), so the load is the same
+        vector: the residual at rest, at the end of the ramp."""
+        from warp_febio.assembly.system import State
+
+        residuals = []
+        for solids in ("dedicated", "warp.fem"):
+            _, model = load("bk_body_force")
+            system = build_system(model, device=DEVICE, solids=solids)
+            state = State(1.0, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+            system.update(state)
+            residuals.append(system.residual(state).numpy().copy())
+        self.assertGreater(abs(residuals[0]).max(), 1e-3)
+        np.testing.assert_allclose(residuals[1], residuals[0], rtol=0, atol=1e-15)
 
     def test_density_is_reported_as_read_in_a_static_analysis(self):
         """The body force is density times f, so the report must not call
@@ -320,14 +329,6 @@ class Coverage(unittest.TestCase):
         status, note = body_force.inspect_load(generic, model)
         self.assertEqual(status, "not yet supported")
         self.assertIn("constant vector", note)
-
-    def test_tet4_has_no_mass_yet(self):
-        model = read_feb(SMALL_MESHES / "tet4_block.feb")
-        load = Record("body_load", {"type": body_force.TYPE})
-        load.set("z", 1.0)
-        status, note = body_force.inspect_load(load, model)
-        self.assertEqual(status, "not yet supported")
-        self.assertIn("tet4", note)
 
 
 if __name__ == "__main__":

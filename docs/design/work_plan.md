@@ -78,7 +78,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 | W8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | `sensitivity/` | W3 | Adjoint against finite differences over three dynamic steps, one hex8 and one truss | S1, S2, S3 |
 | W9 | Several steps and activation | [steps.md](steps.md) | `analysis/` | W3 | `ms01`, `ms02`, `ms03`, `ms05` | none |
 | W10 | Device elements: three-field solid, wedge, tri3 shell | [elements.md](elements.md) | `elements/` (new files) | B, W12 | `bk_hgo_three_field`; single penta6 and tri3 shell elements | E3, E4 |
-| W11 | `normal displacement` | [constraints.md](constraints.md) | `constraints/` | B | A small tube input, to add | none |
+| W11 | `normal displacement` (built November 30) | [constraints.md](constraints.md) | `constraints/` | B | `bk_normal_displacement_tube` | none |
 | W12 | Material items: `tangent_scale`, per-element axes | [materials.md](materials.md) | `materials/` | The material layer on `main` | Coverage report no longer lists them on the open inputs | none |
 | W13 | Line search and quasi-Newton | [linear_solve.md](linear_solve.md) | `solvers/nonlinear/` | W5, W6 | Iteration counts of suite problems with `max_ups` 10 | L6 |
 
@@ -90,7 +90,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 | --- | --- | --- | --- |
 | W1 | `nodal_load`, `nodal_force`, constant body force (`const`, `body force`); load curves on mass damping `C` and contact `kc`; the four extend modes of a load curve; body loads on an element set as FEBio applies them | Used by `bt01`, `di03`, `dy16`; `dy01`, `dy02`, `dy17`, `sh10`, `sh32`, `sh34` | A body force that varies in space |
 | W2 | Truss domain with mass: the linear law, regular, tension-only and smooth tension-only; a one-term Ogden law for chordae, which FEBio does not have ([beyond_febio.md](beyond_febio.md)); rest lengths and anchors as parameters; the axial force as an output | `bt01`, `dy16`, `dy17`; `vl_fold_truss_chords` | Decisions C12 to C14 of [trusses_and_springs.md](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) |
-| W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping | `dy07`, `sh58`, `bk_mass_damping`, `dy01`, `dy02`, `dy17`, `sh32`, `sh34` | tet4 mass; alpha_f below 1 |
+| W3 | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, mass damping | `dy07`, `sh58`, `bk_mass_damping`, `dy01`, `dy02`, `dy17`, `sh32`, `sh34`, `bk_tet4_mass_damping` | alpha_f below 1 |
 | W4 | Spring domain | `di01` to `di03`, `ch_chord_slack_tension` | `di04`, whose curves use `smooth` interpolation |
 | W5 | The contact potential as a term, FEBio's form and a smooth form | `co62`, `bk_contact_potential_patch`, `sh_self_contact_fold`, and the open mitral closure | Element-pair `w_tol`; a step cut on a facet crossing |
 | W6 | Sparse LU on the host, cuDSS on the device (optional), also with a pattern that only grows and factors reused across solves | Measured on plates, on the mitral closure and on the public FINESSE inputs | The measurements on `sh11` as listed; preconditioners; the transpose solve and a symmetric factorization |
@@ -108,7 +108,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 
 ### What remains
 
-- **No code yet:** W10 (three-field solid, wedge, tri3 shell), W11 (`normal displacement`), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
+- **No code yet:** W10 (three-field solid, wedge, tri3 shell), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
 - **In part:** the general comparison runner (C), and the "still to do" column of the table above.
 - **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, the default nonlinear strategy (L6), and the pinned FEBio build (P5). [open_questions.md](open_questions.md) lists these with who is asked.
 - **Review:** every first implementation is open for review and for a second pair of hands. None is settled.
@@ -168,4 +168,4 @@ M2 and M4 are the first results that show what FEBio-Warp adds: a valve problem 
 
 ## 7. What is not in this plan
 
-Beams, sliding contact with friction (without friction and against a fixed rigid target it is built, [shape_enforcement.md](shape_enforcement.md)), and the superelastic nitinol law. Each has a reserved place in the notes and no package yet. Rigid bodies, joints and sticky contact were on this list until November 28, since the open clip input needs them. Rigid parts that the input moves and sticky contact in its penalty form are built since (section 3); tied contact, rigid bodies as unknowns and joints under load are proposed in [valve_workflow.md](valve_workflow.md#6-a-proposed-order) and have no code.
+Sliding contact with friction (without friction and against a fixed rigid target it is built, [shape_enforcement.md](shape_enforcement.md)), and the superelastic nitinol law. Each has a reserved place in the notes and no package yet. FEBio's elastic beam, `linear-beam`, was on this list until November 30, 2026: static and dynamic steps are built ([beams.md](beams.md)). Rigid bodies, joints and sticky contact were on this list until November 28, since the open clip input needs them. Rigid parts that the input moves and sticky contact in its penalty form are built since (section 3); tied contact, rigid bodies as unknowns and joints under load are proposed in [valve_workflow.md](valve_workflow.md#6-a-proposed-order) and have no code.

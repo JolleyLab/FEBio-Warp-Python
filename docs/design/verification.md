@@ -98,7 +98,7 @@ How far the suite covers what the valve and device models use (problems in scope
 | Uncoupled Holzapfel-Gasser-Ogden | Device (vessel) | 1 | `ma34` |
 | Contact potential | Valve, device | 1 | `co62` |
 | Mass damping | Valve, device | 1 | `dy17` (trusses) |
-| `normal displacement` boundary condition | Device (crimping tubes) | 1 | `ma49` |
+| `normal displacement` boundary condition | Device (crimping tubes) | 1 | `ma49`; `bk_normal_displacement_tube` added |
 | Wedge (penta6) solids | Device (vessel) | 1 | |
 | Isotropic Lee-Sacks | Valve | 0 | none |
 

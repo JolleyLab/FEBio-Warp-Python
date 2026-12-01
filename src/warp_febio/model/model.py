@@ -49,6 +49,7 @@ ELEMENT_NODES = {
     "quad4": 4,
     "tri3": 3,
     "line2": 2,
+    "line3": 3,
 }
 
 # Facet type strings used inside <Surface>.
@@ -590,6 +591,25 @@ class LoadController:
         reproduces, and not that of the sorted points."""
         return self.points is None or bool(np.all(np.diff(self.points[:, 0]) >= 0.0))
 
+    def math_function(self):
+        """The function of time of a controller of type "math"
+        (FEMathController): its <math> expression in the variable `t`
+        (model/math_expression.py). Raises MathExpressionError for an
+        expression that is not read, and for one with `var` entries, which
+        bring model parameters into the expression."""
+        cached = self.__dict__.get("_math")
+        if cached is None:
+            from .math_expression import MathExpressionError, compile_time_function
+
+            if self.params.child("var") is not None:
+                raise MathExpressionError("a math controller with var entries (model parameters) is not read")
+            math = self.params.child("math")
+            if math is None or math.value is None:
+                raise MathExpressionError("a math controller without <math>")
+            cached = compile_time_function(math.text if math.text is not None else str(math.value))
+            self.__dict__["_math"] = cached
+        return cached
+
     def value(self, time: float) -> float:
         """Value at `time`, as PointCurve::value
         (https://github.com/febiosoftware/FEBio/blob/develop/FECore/PointCurve.cpp).
@@ -604,6 +624,8 @@ class LoadController:
         them is FEBio's binary search, also where the points are not in time
         order (`points_in_order`).
         """
+        if self.type == "math":
+            return self.math_function()(time)
         if self.type != "loadcurve" or self.points is None:
             raise NotImplementedError(f"load controller type {self.type!r}")
         t, v = self.points[:, 0], self.points[:, 1]

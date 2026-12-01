@@ -30,6 +30,13 @@ Same as FEBio
         prescribed displacement, on prescribed, whatever it was
         prescribed displacement, off open; the value stays where it is
 
+    `normal displacement` (FEPrescribedNormalDisplacement, an
+    FEPrescribedSurface) writes the same as a prescribed displacement, to the
+    three displacement components of every node of its surface.
+    `prescribed deformation` (FEBCPrescribedDeformation, an
+    FEPrescribedNodeSet) writes the same as a prescribed displacement, to the
+    three displacement components of every node of its node set.
+
     So a condition of a step is released when the step ends, and a component
     that a top-level condition fixes and a step's condition prescribes is
     open after that step. `kind_as_set` gives the other reading (a component
@@ -59,17 +66,38 @@ OPEN, FIXED, PRESCRIBED = 0, 1, 2
 
 # Components in the order of the last axis of `ActivityTable.kind`: the
 # displacement, then the shell displacement (FEBio's x, y, z, sx, sy, sz).
-COMPONENTS = ("x", "y", "z", "sx", "sy", "sz")
+COMPONENTS = ("x", "y", "z", "sx", "sy", "sz", "u", "v", "w")
 
 # Conditions the replay understands, with the components each may name.
 FIXED_CONDITIONS = {
     "zero displacement": ("x", "y", "z"),
     "zero shell displacement": ("sx", "sy", "sz"),
+    # FEFixedRotation: the rotation vector of a beam node.
+    "zero rotation": ("u", "v", "w"),
 }
 PRESCRIBED_CONDITIONS = {
     "prescribed displacement": ("x", "y", "z"),
     "prescribed shell displacement": ("sx", "sy", "sz"),
+    # FEPrescribedRotation.
+    "prescribed rotation": ("u", "v", "w"),
 }
+# Prescribed conditions on a surface that name the three displacement
+# components of every node of it (constraints/normal_displacement.py).
+SURFACE_CONDITIONS = ("normal displacement",)
+# Prescribed conditions that have no `dof`: they name the three displacement
+# components of every node of their node set
+# (constraints/prescribed_deformation.py).
+ALL_COMPONENT_CONDITIONS = ("prescribed deformation",)
+
+
+def is_prescribed(record) -> bool:
+    """True for a condition that makes components prescribed when it is
+    activated (FEPrescribedNodeSet::Activate, FEPrescribedSurface::Activate)."""
+    return (
+        record.type in PRESCRIBED_CONDITIONS
+        or record.type in SURFACE_CONDITIONS
+        or record.type in ALL_COMPONENT_CONDITIONS
+    )
 
 
 @dataclass
@@ -153,7 +181,7 @@ class ActivityTable:
             if named is None:
                 continue
             for s in a.steps:
-                if a.record.type in PRESCRIBED_CONDITIONS:
+                if is_prescribed(a.record):
                     out[s][named] = PRESCRIBED
                 else:
                     out[s][named & (out[s] != PRESCRIBED)] = FIXED
@@ -198,15 +226,24 @@ def _named_components(model, record) -> np.ndarray | None:
     for such a record)."""
     if record.tag != "bc":
         return None
+    named = np.zeros((len(model.mesh.nodes), len(COMPONENTS)), dtype=bool)
+    if record.type in SURFACE_CONDITIONS:
+        surface = model.mesh.surfaces.get(record.attrs.get("surface", ""))
+        if surface is None or not surface.facets:
+            return None
+        named[np.unique(np.concatenate(surface.facets)), :3] = True
+        return named
     try:
         nodes = model.mesh.node_set_indices(record.attrs.get("node_set", ""))
     except KeyError:
         return None
-    named = np.zeros((len(model.mesh.nodes), len(COMPONENTS)), dtype=bool)
     if record.type in FIXED_CONDITIONS:
         for tag in FIXED_CONDITIONS[record.type]:
             if record.get(tag + "_dof", 0):
                 named[nodes, COMPONENTS.index(tag)] = True
+        return named
+    if record.type in ALL_COMPONENT_CONDITIONS:
+        named[nodes, :3] = True
         return named
     if record.type in PRESCRIBED_CONDITIONS:
         dof = record.get("dof")
@@ -383,7 +420,7 @@ def coverage_rows(model, table: ActivityTable) -> list:
     # step; with and without MKL), so there is no result to follow.
     orphaned = np.zeros(table.kind.shape, dtype=bool)
     for a in table.records:
-        if a.named is not None and a.record.type in PRESCRIBED_CONDITIONS:
+        if a.named is not None and is_prescribed(a.record):
             for s in a.steps:
                 orphaned[s] |= a.named & (table.kind[s] != PRESCRIBED)
     for span in table.spans:

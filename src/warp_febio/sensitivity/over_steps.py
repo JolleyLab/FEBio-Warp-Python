@@ -69,7 +69,7 @@ import warp as wp
 from ..analysis.dynamics import _kinematics
 from ..assembly.system import State, System
 from ..solvers.linear.warp_linear import solve
-from .adjoint import adjoint_solve
+from .adjoint import add_prescribed_parameter_gradients, adjoint_solve
 
 vec3d = wp.vec3d
 
@@ -118,6 +118,8 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
     for array in params.values():
         array.grad.zero_()
     totals = {key: np.zeros_like(array.numpy(), dtype=np.float64) for key, array in params.items()}
+    # Parameters of prescribed conditions act through the targets, not the residual.
+    prescribed = bool(system.fields.parameters)
     shape = (n, 3)
     grad_array = lambda host: wp.array(host, dtype=vec3d, device=device)
     clone = lambda array: wp.clone(array, requires_grad=True)
@@ -136,6 +138,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
             # A state of a static step: R_n(u_n; p) = 0, with nothing read
             # from the state before.
             g = u_bar * free
+            passed = u_bar.copy()  # dJ/du_n with the free components solved for
             if g.any():
                 lam = adjoint_solve(system, state, g, linear_solver)
                 trial = State(state.time, clone(state.u), dt=dt, step=state.step)
@@ -146,7 +149,11 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
                 tape.backward(grads={R: lam})
                 for key, array in params.items():
                     totals[key] += array.grad.numpy()
+                passed += trial.u.grad.numpy()
                 tape.zero()
+            if prescribed:
+                # Through the targets of the prescribed components of this state.
+                add_prescribed_parameter_gradients(system, state.time, passed, totals)
             u_bar = _seed(dJ_du, k - 1, shape)
             v_bar, a_bar = np.zeros(shape), np.zeros(shape)
             continue
@@ -154,7 +161,10 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
         # da/du = 1 / (beta dt^2), dv/du = gamma / (beta dt).
         g = (u_bar + a_bar / (ti.beta * dt * dt) + v_bar * ti.gamma / (ti.beta * dt)) * free
         if not g.any() and not v_bar.any() and not a_bar.any():
-            # Nothing after this step reads it: nothing to pass back.
+            # Nothing after this step reads it: nothing to pass back, but for
+            # an output that reads a prescribed component of this state.
+            if prescribed and u_bar.any():
+                add_prescribed_parameter_gradients(system, state.time, u_bar, totals)
             u_bar = _seed(dJ_du, k - 1, shape)
             continue
         lam = adjoint_solve(system, state, g, linear_solver)
@@ -183,6 +193,13 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "dire
         tape.backward(grads={R: lam, trial.v: grad_array(v_bar), trial.a: grad_array(a_bar)})
         for key, array in params.items():
             totals[key] += array.grad.numpy()
+        if prescribed:
+            # dJ/du_n with the free components solved for: the direct part,
+            # and what the reverse pass gives the displacement of the step
+            # (lambda . dR/du_n, and what v_n and a_n pass to u_n). Through
+            # the targets of the prescribed components it reaches their
+            # parameters.
+            add_prescribed_parameter_gradients(system, state.time, u_bar + trial.u.grad.numpy(), totals)
         u_bar = prev.u.grad.numpy() + _seed(dJ_du, k - 1, shape)
         if after_static:
             v_bar, a_bar = np.zeros(shape), np.zeros(shape)  # zeros that depend on nothing

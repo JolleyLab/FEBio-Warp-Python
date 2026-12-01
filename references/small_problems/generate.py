@@ -706,6 +706,68 @@ def hgo_three_field_block():
     )
 
 
+def hgo_element_axes_block():
+    """Material axes per element, from <ElementData type="mat_axis">.
+
+    A 2 x 2 x 2 hex8 block of HGO unconstrained. The face x = 0 is held, the
+    face x = 1 is pulled 5 percent in x and held in y and z, and the other
+    nodes are free. Each of the eight elements has its own vectors a and d:
+    a turns about z by 20 degrees from one element to the next and tips out
+    of the plane, d is neither a unit vector nor perpendicular to a, so the
+    construction of the frame (e1 = a, e3 = a x d, e2 = e3 x e1, normalized)
+    is part of the comparison. The material also has a <mat_axis> of its
+    own, along the global axes: FEBio sets the element map as the material's
+    mat_axis, which replaces it (FEBioMeshDataSection4::ParseMaterialAxes).
+    With the free nodes, the displacements depend on the frames.
+    """
+    grid = Grid((2, 2, 2), (1, 1, 1))
+    rows = []
+    for lid in range(1, len(grid.elems) + 1):
+        angle = math.radians(20.0 * (lid - 1))
+        a = (1.5 * math.cos(angle), 1.5 * math.sin(angle), 0.1 * (lid - 4))
+        d = (-0.7 * math.sin(angle) + 0.2, 0.7 * math.cos(angle), 0.3)
+        rows.append(
+            f'\t\t\t<e lid="{lid}">\n'
+            f"\t\t\t\t<a>{a[0]:.12g},{a[1]:.12g},{a[2]:.12g}</a>\n"
+            f"\t\t\t\t<d>{d[0]:.12g},{d[1]:.12g},{d[2]:.12g}</d>\n"
+            "\t\t\t</e>"
+        )
+    return deck(
+        inspect.cleandoc(hgo_element_axes_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "hgo_unconstrained")),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("x0", grid.face_nodes(0, 0)),
+                nodeset("x1", grid.face_nodes(0, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "MeshData",
+                '\t\t<ElementData type="mat_axis" elem_set="Part1">\n' + "\n".join(rows) + "\n\t\t</ElementData>",
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="x0" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="guide" node_set="x1" type="zero displacement">\n'
+                "\t\t\t<x_dof>0</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="pull" node_set="x1" type="prescribed displacement">\n'
+                '\t\t\t<dof>x</dof>\n\t\t\t<value lc="1">0.05</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                f'<element_data data="{S_VARS}" delim=","/>',
+                '<node_data data="ux;uy;uz;Rx;Ry;Rz" delim=","/>',
+            ),
+        ],
+    )
+
+
 def damped_block(doc=None, damping="<C>2</C>", curves=(), steps=200):
     """Mass damping on a solid element.
 
@@ -814,6 +876,667 @@ def body_force_block():
             output(
                 '<node_data data="ux;uy;uz" delim=","/>',
                 '<node_data data="Rx;Ry;Rz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def penta6_block(dynamic=False):
+    """A block of penta6 solids under loads: {how}.
+
+    A unit block of 2 x 2 x 2 hex cells, each cut along a diagonal of
+    its bottom face into two six-node wedges, so 16 penta6 on 27 nodes, with
+    the middle node moved off the center so that no element is a right
+    prism. Neo-Hookean (E = 1, v = 0.3, density = 2), bottom face fixed.
+    A nodal force of 0.004 in z on each of the nine top nodes and a body
+    force of type "const" of 0.05 per unit mass in x.
+
+    {loading}
+
+    penta6 has FEBio's six integration points (FEPenta6G6), and with a
+    coupled material runs as "elastic-solid". Every node above the bottom
+    face is free, so the displacements depend on the size of the internal
+    force and, through the body force, on the mass of the elements: a case
+    whose loaded components are all prescribed would show neither. The
+    penta6 problems of the suite are multiphasic, fluid or rigid, or mix
+    element types and a rigid wall (sh25).
+    """
+    grid = Grid((2, 2, 2), (1.0, 1.0, 1.0))
+    middle = grid.nid(1, 1, 1)
+    grid.nodes[middle] = (0.56, 0.47, 0.54)
+    wedges = []
+    for c in grid.elems.values():
+        wedges.append([c[0], c[1], c[2], c[4], c[5], c[6]])
+        wedges.append([c[0], c[2], c[3], c[4], c[6], c[7]])
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{k + 1}">{",".join(map(str, w))}</elem>' for k, w in enumerate(wedges)
+    )
+    loads = [
+        '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+        "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+        '\t\t\t<scale lc="1">0.004</scale>\n\t\t</nodal_load>',
+        '\t\t<body_load name="push" type="const">\n'
+        '\t\t\t<x lc="1">0.05</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+        "\t\t</body_load>",
+    ]
+    if dynamic:
+        how = "a dynamic step with mass damping"
+        loading = (
+            "Both loads are stepped on at t = 0 and mass damping has C = 1: dynamic analysis, 100 steps\n"
+            "    of 0.1. The block rings and settles; the inertia and the damping act through the\n"
+            "    consistent mass of the wedges."
+        )
+        loads.append(
+            '\t\t<body_load elem_set="Part1" type="mass damping">\n\t\t\t<C>1</C>\n\t\t</body_load>'
+        )
+        ctrl, curve = control("DYNAMIC", steps=100, dt=0.1), load_curve(1, [(0, 1), (10, 1)])
+    else:
+        how = "static"
+        loading = "Both loads ramp up over ten static steps."
+        ctrl, curve = control(steps=10, dt=0.1), load_curve(1, [(0, 0), (1, 1)])
+    doc = inspect.cleandoc(penta6_block.__doc__).format(how=how, loading=loading)
+    records = ['<node_data data="ux;uy;uz" delim=","/>']
+    if dynamic:
+        records.append('<node_data data="vx;vy;vz" delim=","/>')
+    records.append(f'<element_data data="{S_VARS}" delim=","/>')
+    return deck(
+        doc,
+        [
+            ctrl,
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                f'\t\t<Elements type="penta6" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("base", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", curve),
+            output(*records),
+        ],
+    )
+
+
+def tri3_shell_patch(dynamic=False):
+    """A patch of tri3 shells under loads: {how}.
+
+    A curved sheet (z = 0.2 x^2 + 0.1 x y over the unit square) of 3 x 3
+    cells, each cut into two triangles: 18 tri3 `elastic-shell` elements on
+    16 nodes, neo-Hookean (E = 1, v = 0.3, density = 2), thickness 0.1 from
+    the domain. The edge x = 0 is clamped: displacement and shell
+    displacement fixed. A nodal force of 2e-4 in z on each node of the edge
+    x = 1 and a body force of type "const" of 0.02 per unit mass in y.
+
+    {loading}
+
+    The sheet is curved, so the nodal directors are averages over elements
+    that meet at an angle, and every node off the clamped edge is free on
+    both faces: the displacements depend on the size of the internal force
+    and, through the body force, on the mass of the elements. FEBio's tri3
+    shell has six integration points (FEShellTri3G6), the points of penta6,
+    and with a coupled material runs as "elastic-shell". Suite sh65 is the
+    larger tri3 problem (11,985 nodes); the loads here are a nodal force and
+    a body force and not a pressure, which is read on quad4 facets only.
+    """
+    n = 3
+    sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
+    triangles = []
+    for c in sheet.elems.values():
+        triangles.append([c[0], c[1], c[2]])
+        triangles.append([c[0], c[2], c[3]])
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in sheet.nodes.items()
+    )
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{k + 1}">{",".join(map(str, t))}</elem>' for k, t in enumerate(triangles)
+    )
+    loads = [
+        '\t\t<nodal_load name="lift" node_set="free_edge" type="nodal_load">\n'
+        "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+        '\t\t\t<scale lc="1">2e-4</scale>\n\t\t</nodal_load>',
+        '\t\t<body_load name="push" type="const">\n'
+        '\t\t\t<x>0</x>\n\t\t\t<y lc="1">0.02</y>\n\t\t\t<z>0</z>\n'
+        "\t\t</body_load>",
+    ]
+    if dynamic:
+        how = "a dynamic step with mass damping"
+        loading = (
+            "Both loads are stepped on at t = 0 and mass damping has C = 2: dynamic analysis, 100 steps\n"
+            "of 0.05. The patch swings and settles; the inertia and the damping act through the\n"
+            "consistent mass of the shell elements."
+        )
+        loads.append(
+            '\t\t<body_load elem_set="Part1" type="mass damping">\n\t\t\t<C>2</C>\n\t\t</body_load>'
+        )
+        ctrl, curve = control("DYNAMIC", steps=100, dt=0.05), load_curve(1, [(0, 1), (5, 1)])
+    else:
+        how = "static"
+        loading = "Both loads ramp up over ten static steps."
+        ctrl, curve = control(steps=10, dt=0.1), load_curve(1, [(0, 0), (1, 1)])
+    doc = inspect.cleandoc(tri3_shell_patch.__doc__).format(how=how, loading=loading)
+    records = ['<node_data data="ux;uy;uz" delim=","/>']
+    if dynamic:
+        records.append('<node_data data="vx;vy;vz" delim=","/>')
+    records.append(f'<element_data data="{S_VARS}" delim=","/>')
+    return deck(
+        doc,
+        [
+            ctrl,
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tri3" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
+                nodeset("free_edge", sheet.edge(lambda i, j: i == n)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Part1" mat="m" type="elastic-shell">\n'
+                "\t\t\t<shell_thickness>0.1</shell_thickness>\n\t\t</ShellDomain>",
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="clamp_front" node_set="clamped" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp_back" node_set="clamped" type="zero shell displacement">\n'
+                "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", curve),
+            output(*records),
+        ],
+    )
+
+
+def three_field_penalty_block():
+    """The block of bk_hgo_three_field without the augmented Lagrangian.
+
+    The same 2 x 2 x 2 hex8 block of uncoupled Holzapfel-Gasser-Ogden in a
+    three-field domain, pulled along the fiber mean to 20 percent stretch,
+    with the domain's settings left at FEBio's defaults: `laugon` 0, so the
+    pressure of an element is U'(eJ) of its average dilatation and nothing
+    else (FE3FieldElasticSolidDomain::UpdateElementStress). This is the form
+    an input gets that gives its solid domain no settings. The lateral faces
+    are free, so the stretch across the fibers follows from the balance of
+    the deviatoric stress and that pressure.
+    """
+    text = hgo_three_field_block()
+    start = text.index("\t\t\t<laugon>1</laugon>")
+    end = text.index("\t\t</SolidDomain>")
+    assert text.count("<laugon>1</laugon>") == 1
+    text = text[:start] + text[end:]
+    return text.replace(hgo_three_field_block.__doc__.strip(), inspect.cleandoc(three_field_penalty_block.__doc__))
+
+
+def three_field_wedges():
+    """A block of penta6 with an uncoupled material: the three-field wedge.
+
+    The 16 wedges of bk_penta6_block (a unit block of 2 x 2 x 2 hex cells,
+    each cut in two, the middle node off the center) with uncoupled
+    Holzapfel-Gasser-Ogden (the material of bk_hgo_three_field, k = 100) and
+    a solid domain that names no type: FEBio then runs penta6 with an
+    uncoupled material as "three-field-solid" (FESolidDomainFactory). Bottom
+    face fixed; a nodal force of 1e-5 in z on each of the nine top nodes and
+    a body force of type "const" of 0.002 per unit mass in x ramp up over ten
+    static steps (the matrix of this material is soft: c = 0.00764).
+
+    The response is not uniform: the dilatation differs from element to
+    element, so the pressures do, and the dilatational stiffness, which
+    couples the nodes of one element, is exercised on distorted wedges.
+    Every node above the base is free.
+    """
+    text = penta6_block()
+    material = material_xml(1, "m", "neo_hookean", {"density": 2})
+    assert text.count(material) == 1
+    text = text.replace(material, material_xml(1, "m", "hgo_uncoupled"))
+    for old, new in (
+        ('<scale lc="1">0.004</scale>', '<scale lc="1">1e-05</scale>'),
+        ('<x lc="1">0.05</x>', '<x lc="1">0.002</x>'),
+    ):
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    start, end = text.index("<!--\n") + 5, text.index("\n\nGenerated by")
+    return text[:start] + inspect.cleandoc(three_field_wedges.__doc__) + text[end:]
+
+
+def edge_on_plate():
+    """An edge pressed onto a plate under the edge-to-surface contact potential.
+
+    A neo-Hookean plate of 3 x 3 x 1 hex8 (1.5 x 1.5 x 0.5, E = 1,
+    v = 0.3), bottom face fixed. Above it a bar of 3 x 1 x 1 hex8 of the
+    same material, 1.1 long with a square section of side 0.4, turned by 45
+    degrees about its axis so that one of its long edges points down, 0.6
+    above the plate; its nodes do not line up with those of the plate. The
+    nodes of the bar away from that edge are lowered by 0.45 over ten static
+    steps, their other components fixed. The four nodes of the edge itself
+    are free: they are held by the bar and pushed back by the plate.
+
+    The constraint is FEBio's `edge-to-surface contact potential`
+    (FEEdgeToSurfaceContactPotential) between that edge and the top surface
+    of the plate, with the law of the contact potential (kc = 1e-2, p = 4,
+    R_in = 0.3, R_out = 0.5). An edge element has its two integration
+    points at its nodes, each with half its current length (FE_LINE2NI); a
+    facet has FEBio's four Gauss points.
+
+    Logged: the displacement of every node, so the edge nodes show how the
+    contact force is shared between them and the plate how it is spread
+    over the facets, and the stress of every element. No suite or
+    repository input uses this interface. (FEBio's nodal reaction does not
+    count contact forces, so a reaction at prescribed edge nodes would be
+    zero and show nothing: the edge nodes are left free for that reason.)
+    """
+    plate = Grid((3, 3, 1), (1.5, 1.5, 0.5))
+    root = 1.0 / math.sqrt(2.0)
+
+    def turned(x, y, z):
+        # The bar's section turned by 45 degrees about x: its edge y = z = 0
+        # is the lowest, at z = 1.1, above the line y = 0.7 of the plate, off its
+        # middle in x and in y.
+        return (0.15 + x, 0.7 + (y - z) * root, 1.1 + (y + z) * root)
+
+    bar = Grid(
+        (3, 1, 1), (1.1, 0.4, 0.4), first_node=max(plate.nodes) + 1, first_elem=len(plate.elems) + 1, mapping=turned
+    )
+    edge_nodes = [bar.nid(i, 0, 0) for i in range(4)]
+    driven = [n for n in bar.nodes if n not in edge_nodes]
+    edge_rows = "\n".join(
+        f'\t\t\t<line2 id="{k + 1}">{edge_nodes[k]},{edge_nodes[k + 1]}</line2>' for k in range(3)
+    )
+    return deck(
+        inspect.cleandoc(edge_on_plate.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                plate.nodes_xml("Plate"),
+                bar.nodes_xml("Bar"),
+                plate.elems_xml("PartPlate"),
+                bar.elems_xml("PartBar"),
+                nodeset("base", plate.face_nodes(2, 0)),
+                nodeset("driven", driven),
+                f'\t\t<Edge name="wire">\n{edge_rows}\n\t\t</Edge>',
+                surface("plate_top", plate.face_quads(2, 1)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<SolidDomain name="PartPlate" mat="m"/>',
+                '\t\t<SolidDomain name="PartBar" mat="m"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="guide" node_set="driven" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>0</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="lower" node_set="driven" type="prescribed displacement">\n'
+                '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">-0.45</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Constraints",
+                '\t\t<constraint name="wire_on_plate" type="edge-to-surface contact potential" surface="plate_top">\n'
+                "\t\t\t<kc>1e-2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n\t\t\t<R_out>0.5</R_out>\n"
+                "\t\t\t<R0_min>0</R0_min>\n\t\t\t<w_tol>0</w_tol>\n"
+                "\t\t\t<edgelist>wire</edgelist>\n\t\t</constraint>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
+def beam_cantilever_3d():
+    """FEBio's beam, `linear-beam`, bent and twisted out of its plane.
+
+    Two cantilevers, each clamped at one end (displacement and rotation
+    fixed) and loaded at the other by nodal forces and moments that ramp up
+    over ten static steps:
+
+    - "Straight2": four line2 elements along (2, 1, 0.5) / |.|, length 2;
+      a force (0, 0.16, -0.24) and a moment (0.16, 0, 0.24) at the tip.
+    - "Straight3": two line3 elements along z, length 2; a force
+      (0.24, -0.16, 0) and a moment (0.08, 0.16, 0.16) at the tip. The tips
+      turn by about a radian.
+
+    The section has different stiffnesses in every direction (E = 10,
+    G = 4, A = 1, A1 = 0.8, A2 = 0.7, I1 = 0.05, I2 = 0.08), so bending
+    about the two axes, shear, extension and torsion all act, and the
+    rotations of the cross sections are about axes that change along the
+    beam and from iterate to iterate. The suite problems bt02 and bt03 bend
+    in one plane, where rotations add like numbers; here they do not. The
+    elements are not along a coordinate axis in the first part, so the rule
+    for the element frame matters too.
+
+    The stiffness of the beam is not symmetric, so FEBio needs a linear
+    solver that takes a non-symmetric matrix (Pardiso): this reference is
+    made with a FEBio build with MKL. The plot file is stored with it, for
+    the nodal rotation and the four beam variables.
+    """
+    def unit(v):
+        length = math.sqrt(sum(c * c for c in v))
+        return [c / length for c in v]
+
+    a = unit((2.0, 1.0, 0.5))
+    first = [(0.5 * k * a[0], 0.5 * k * a[1], 0.5 * k * a[2]) for k in range(5)]
+    second = [(1.0, 2.0, 0.5 * k) for k in range(5)]
+    nodes = first + second
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i + 1}">{x:.15g},{y:.15g},{z:.15g}</node>' for i, (x, y, z) in enumerate(nodes)
+    )
+    line2 = "\n".join(f'\t\t\t<elem id="{k + 1}">{k + 1},{k + 2}</elem>' for k in range(4))
+    # line3: the two ends, then the middle (FEBio's order).
+    line3 = "\n".join(
+        f'\t\t\t<elem id="{5 + k}">{6 + 2 * k},{8 + 2 * k},{7 + 2 * k}</elem>' for k in range(2)
+    )
+    material = (
+        '\t\t<material id="1" name="wire" type="linear-beam">\n'
+        "\t\t\t<density>1</density>\n\t\t\t<E>10</E>\n\t\t\t<G>4</G>\n"
+        "\t\t\t<A>1</A>\n\t\t\t<A1>0.8</A1>\n\t\t\t<A2>0.7</A2>\n"
+        "\t\t\t<I1>0.05</I1>\n\t\t\t<I2>0.08</I2>\n\t\t</material>"
+    )
+
+    def load(name, node_set, dof, value):
+        return (
+            f'\t\t<nodal_load name="{name}" node_set="{node_set}" type="nodal_load">\n'
+            f"\t\t\t<relative>0</relative>\n\t\t\t<dof>{dof}</dof>\n"
+            f'\t\t\t<scale lc="1">{value:g}</scale>\n\t\t</nodal_load>'
+        )
+
+    loads = [
+        load("f2y", "tip2", "y", 0.16), load("f2z", "tip2", "z", -0.24),
+        load("m2u", "tip2", "u", 0.16), load("m2w", "tip2", "w", 0.24),
+        load("f3x", "tip3", "x", 0.24), load("f3y", "tip3", "y", -0.16),
+        load("m3u", "tip3", "u", 0.08), load("m3v", "tip3", "v", 0.16), load("m3w", "tip3", "w", 0.16),
+    ]  # fmt: skip
+    text = deck(
+        inspect.cleandoc(beam_cantilever_3d.__doc__),
+        [
+            control(steps=10, dt=0.1).replace(
+                "<symmetric_stiffness>symmetric</symmetric_stiffness>",
+                "<symmetric_stiffness>non-symmetric</symmetric_stiffness>",
+            ),
+            section("Material", material),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="line2" name="Straight2">\n{line2}\n\t\t</Elements>',
+                f'\t\t<Elements type="line3" name="Straight3">\n{line3}\n\t\t</Elements>',
+                nodeset("clamped", (1, 6)),
+                nodeset("tip2", (5,)),
+                nodeset("tip3", (10,)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<BeamDomain name="Straight2" mat="wire" type="linear-beam"/>',
+                '\t\t<BeamDomain name="Straight3" mat="wire" type="linear-beam"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="clamped" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp" node_set="clamped" type="zero rotation">\n'
+                "\t\t\t<u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                + "".join(
+                    f'\t\t\t<var type="{name}"/>\n'
+                    for name in (
+                        "displacement", "rotation", "beam stress", "beam stress couple", "beam strain",
+                        "beam curvature",
+                    )
+                )
+                + "\t\t</plotfile>",
+                '\t\t<logfile>\n\t\t\t<node_data data="ux;uy;uz" delim=","/>\n\t\t</logfile>',
+            ),
+        ],
+    )
+    return text
+
+
+def beam_spun_arm():
+    """FEBio's beam in a dynamic step, spun about its base.
+
+    A flexible arm of four line2 `linear-beam` elements along x, length 2
+    (density 1, E = 1000, G = 500, A = 1, A1 = A2 = 0.8, I1 = 0.01,
+    I2 = 0.02). Its base is held, and turned about y by a `prescribed
+    rotation` on a load controller of type "math", 0.5*t*t: 2 radians by
+    t = 2, at a rate that grows with time. The other two rotation
+    components of the base are fixed. A nodal force of 0.02 in y at the tip
+    acts from t = 0, out of the plane of the spin, so the arm also bends
+    and twists out of that plane and starts with an acceleration. Dynamic
+    analysis, 200 steps of 0.01, FEBio's default time integration.
+
+    The setting of suite problem bt04 in small: there the motion is in one
+    plane and runs for 3600 steps, the last third of which amplifies
+    round-off (two FEBio builds differ there). This one exercises the
+    inertia of the beam (the rate of angular momentum of the sections and
+    its tangent), FEBio's update of the angular velocity and acceleration
+    of the nodes, a prescribed rotation and the math controller.
+
+    Made with a FEBio build with MKL (Pardiso), as bm_cantilever_3d. The
+    plot file is stored with the reference.
+    """
+    node_rows = "\n".join(f'\t\t\t<node id="{k + 1}">{0.5 * k:g},0,0</node>' for k in range(5))
+    elem_rows = "\n".join(f'\t\t\t<elem id="{k + 1}">{k + 1},{k + 2}</elem>' for k in range(4))
+    material = (
+        '\t\t<material id="1" name="arm" type="linear-beam">\n'
+        "\t\t\t<density>1</density>\n\t\t\t<E>1000</E>\n\t\t\t<G>500</G>\n"
+        "\t\t\t<A>1</A>\n\t\t\t<A1>0.8</A1>\n\t\t\t<A2>0.8</A2>\n"
+        "\t\t\t<I1>0.01</I1>\n\t\t\t<I2>0.02</I2>\n\t\t</material>"
+    )
+    return deck(
+        inspect.cleandoc(beam_spun_arm.__doc__),
+        [
+            control("DYNAMIC", steps=200, dt=0.01).replace(
+                "<symmetric_stiffness>symmetric</symmetric_stiffness>",
+                "<symmetric_stiffness>non-symmetric</symmetric_stiffness>",
+            ),
+            section("Material", material),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="line2" name="Arm">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("base", (1,)),
+                nodeset("tip", (5,)),
+            ),
+            section("MeshDomains", '\t\t<BeamDomain name="Arm" mat="arm" type="linear-beam"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp" node_set="base" type="zero rotation">\n'
+                "\t\t\t<u_dof>1</u_dof><v_dof>0</v_dof><w_dof>1</w_dof>\n\t\t</bc>",
+                '\t\t<bc name="spin" node_set="base" type="prescribed rotation">\n'
+                '\t\t\t<dof>v</dof>\n\t\t\t<value lc="1">1</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="side" node_set="tip" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>y</dof>\n"
+                "\t\t\t<scale>0.02</scale>\n\t\t</nodal_load>",
+            ),
+            section(
+                "LoadData",
+                '\t\t<load_controller id="1" type="math">\n\t\t\t<math>0.5*t*t</math>\n\t\t</load_controller>',
+            ),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                + "".join(
+                    f'\t\t\t<var type="{name}"/>\n'
+                    for name in (
+                        "displacement", "nodal velocity", "nodal acceleration", "rotation", "beam stress",
+                        "beam stress couple", "beam strain", "beam curvature",
+                    )
+                )
+                + "\t\t</plotfile>",
+                "\t\t<logfile>\n"
+                '\t\t\t<node_data data="ux;uy;uz" delim=","/>\n'
+                '\t\t\t<node_data data="vx;vy;vz" delim=","/>\n'
+                "\t\t</logfile>",
+            ),
+        ],
+    )
+
+
+def surface_reaction_block():
+    """The plot variable `surface reaction force` on a fixed face.
+
+    A neo-Hookean block of 2 x 2 x 2 hex8 (E = 1, v = 0.3, density = 2) with
+    its bottom face held by prescribed displacements of zero. A nodal force
+    of 0.004 in z on each of the nine top nodes and a body force of type
+    "const" of 0.02 per unit mass in x ramp up over ten static steps. Both
+    are dead loads, so the bottom face carries all of them: FEBio applies a
+    body force f as -density f, a load of -0.02 x 2 x 8 = -0.32 in x, and
+    the top carries 0.036 in z. FEBio reports as the reaction of a node the
+    load its neighbors put on it (minus its internal force), so the sum
+    over the face is the applied load, (-0.32, 0, 0.036) times the load
+    curve.
+
+    The face is held by `prescribed displacement` and not by `zero
+    displacement` because FEBio keeps a reaction only where a component has
+    an equation number: at a fixed component the nodal reaction it reports
+    is zero, and so is the sum over a fixed face.
+
+    The plot file asks for `surface reaction force` on the surface "bottom"
+    (FEPlotNetSurfaceReactionForce: the sum of the nodal reaction loads over
+    the nodes of the surface, one vector per surface) and on the surface
+    "side", the face x = 0, which shares an edge with the bottom face: its
+    sum has the reactions of the three held nodes of that edge and the
+    nodal loads FEBio reports at its free nodes. The log has the reaction
+    of every node, in double precision.
+    """
+    grid = Grid((2, 2, 2), (2, 2, 2))
+    return deck(
+        inspect.cleandoc(surface_reaction_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("base", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+                surface("bottom", grid.face_quads(2, 0)),
+                surface("side", grid.face_quads(0, 0)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                *(
+                    f'\t\t<bc name="hold{d}" node_set="base" type="prescribed displacement">\n'
+                    f"\t\t\t<dof>{d}</dof>\n\t\t\t<value>0</value>\n"
+                    "\t\t\t<relative>0</relative>\n\t\t</bc>"
+                    for d in "xyz"
+                ),
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+                '\t\t\t<scale lc="1">0.004</scale>\n\t\t</nodal_load>',
+                '\t\t<body_load name="push" type="const">\n'
+                '\t\t\t<x lc="1">0.02</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+                "\t\t</body_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                '\t\t\t<var type="displacement"/>\n'
+                '\t\t\t<var type="reaction forces"/>\n'
+                '\t\t\t<var type="surface reaction force" surface="bottom"/>\n'
+                '\t\t\t<var type="surface reaction force" surface="side"/>\n'
+                "\t\t</plotfile>",
+                "\t\t<logfile>\n"
+                '\t\t\t<node_data data="ux;uy;uz" delim=","/>\n'
+                '\t\t\t<node_data data="Rx;Ry;Rz" delim=","/>\n'
+                "\t\t</logfile>",
+            ),
+        ],
+    )
+
+
+def tet4_damped_block():
+    """Mass of tet4 solids: a dynamic step with mass damping and a body force.
+
+    The distorted cube of references/small_meshes/tet4_block.feb, six
+    neo-Hookean tet4 (E = 1, v = 0.3, density = 2), bottom face fixed. A
+    nodal force of 0.01 in z on each of the four top nodes is stepped on at
+    t = 0, a body force of type "const" of 0.05 per unit mass in x acts from
+    t = 0 as well, and mass damping has C = 1. Dynamic analysis, 100 steps
+    of 0.1. The block rings and settles towards the static state.
+
+    tet4 has FEBio's default rule of one integration point (FE_TET4G1), so
+    every entry of an element's mass is density V / 16
+    (FEElasticSolidDomain::MassMatrix), which is not the textbook consistent
+    mass of a linear tetrahedron. The inertia, the damping and the body force
+    all act through that mass here. The dynamic tet4 problems of the suite
+    are fluid, biphasic or rigid.
+    """
+    nodes = [
+        (0, 0, 0), (1, 0, 0), (1.1, 1, 0), (0, 0.9, 0),
+        (0.05, 0, 1), (1, 0.1, 1.1), (1, 1, 1), (0, 1, 0.95),
+    ]  # fmt: skip
+    tets = [(1, 2, 3, 7), (1, 3, 4, 7), (1, 4, 8, 7), (1, 8, 5, 7), (1, 5, 6, 7), (1, 6, 2, 7)]
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i + 1}">{x:g},{y:g},{z:g}</node>' for i, (x, y, z) in enumerate(nodes)
+    )
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{i + 1}">{",".join(map(str, t))}</elem>' for i, t in enumerate(tets)
+    )
+    return deck(
+        inspect.cleandoc(tet4_damped_block.__doc__),
+        [
+            control("DYNAMIC", steps=100, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tet4" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("bottom", (1, 2, 3, 4)),
+                nodeset("top", (5, 6, 7, 8)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="bottom" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+                '\t\t\t<scale lc="1">0.01</scale>\n\t\t</nodal_load>',
+                '\t\t<body_load name="push" type="const">\n'
+                '\t\t\t<x lc="1">0.05</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+                "\t\t</body_load>",
+                '\t\t<body_load elem_set="Part1" type="mass damping">\n'
+                "\t\t\t<C>1</C>\n\t\t</body_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 1), (10, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="vx;vy;vz" delim=","/>',
                 f'<element_data data="{S_VARS}" delim=","/>',
             ),
         ],
@@ -1052,6 +1775,26 @@ def contact_potential_patch(doc=None, kc="<kc>1e-2</kc>", curves=()):
             ),
         ],
     )
+
+
+def contact_potential_w_tol():
+    """The normal test of the contact potential, as a test of element pairs.
+
+    The two blocks of bk_contact_potential_patch with `w_tol` 0.97. FEBio
+    makes an element of the lower surface an active element of an element of
+    the upper (primary) surface when one pair of their integration points is
+    within R_out and the unit vector between the two has a component of at
+    least `w_tol` along the normal at the primary point; every point pair of
+    an active element pair is then summed (FEContactPotential::Update,
+    ElementForce). The surface meshes do not match (2 x 2 facets over
+    3 x 3), so within an element pair some point pairs are nearly along the
+    normal and others are not: at 0.97 most point pairs fail the test on
+    their own while their element pair is active. A test per point pair
+    gives another model, which does not reach the end of this input.
+    """
+    text = contact_potential_patch(inspect.cleandoc(contact_potential_w_tol.__doc__))
+    assert text.count("<w_tol>0</w_tol>") == 1
+    return text.replace("<w_tol>0</w_tol>", "<w_tol>0.97</w_tol>")
 
 
 def contact_potential_ramped_kc():
@@ -1956,6 +2699,99 @@ def two_step_block_fix():
     )
 
 
+def normal_displacement_tube():
+    """`normal displacement` on a tube, in two steps, the second with `relative`.
+
+    A short neo-Hookean tube (E = 1, v = 0.3) of 12 x 2 hex8, one through the
+    wall, with an elliptic section: the outer surface has half axes 1.2 and
+    1, the inner surface is the outer one scaled by 0.8, and the length is 1.
+    The section is elliptic so that the nodal normals are not simply radial:
+    FEBio sums, at every corner of every facet, the cross product of the two
+    edges there, so a node's normal weights its facets by their size
+    (FEPrescribedNormalDisplacement::Activate).
+
+    Step 1 (static, to t = 1): a `normal displacement` on the outer surface,
+    declared in the step, with scale -0.1 on a ramp. The facets have their
+    normals outward, so the surface is pressed inward by 0.1. All three
+    displacement components of the outer nodes are prescribed; the inner
+    surface is free.
+
+    Step 2 (static, to t = 2): the condition of step 1 has ended, and a
+    second one on the same surface, with scale -0.05 on a ramp from 0 at
+    t = 1 and `relative` 1, presses 0.05 further from where the nodes are.
+    Without `relative` the surface would return to its reference position at
+    the start of the step.
+    """
+    count, layers = 12, 2
+    nodes, node_id = [], {}
+    for k in range(layers + 1):
+        for j in range(count):
+            angle = 2.0 * math.pi * j / count
+            for i, factor in enumerate((0.8, 1.0)):
+                node_id[i, j, k] = len(nodes) + 1
+                nodes.append((factor * 1.2 * math.cos(angle), factor * math.sin(angle), k / layers))
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{n + 1}">{x:.12g},{y:.12g},{z:.12g}</node>' for n, (x, y, z) in enumerate(nodes)
+    )
+    elems, outer = [], []
+    for k in range(layers):
+        for j in range(count):
+            jn = (j + 1) % count
+            # r x theta = z: FEBio's hex8 order, bottom face then top face.
+            elems.append(
+                [node_id[0, j, k], node_id[1, j, k], node_id[1, jn, k], node_id[0, jn, k],
+                 node_id[0, j, k + 1], node_id[1, j, k + 1], node_id[1, jn, k + 1], node_id[0, jn, k + 1]]
+            )  # fmt: skip
+            # theta x z = r: the normal of the outer facet points outward.
+            outer.append([node_id[1, j, k], node_id[1, jn, k], node_id[1, jn, k + 1], node_id[1, j, k + 1]])
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{e + 1}">{",".join(map(str, c))}</elem>' for e, c in enumerate(elems)
+    )
+
+    def press(name, scale, lc, relative):
+        return (
+            f'\t\t<bc name="{name}" surface="outer" type="normal displacement">\n'
+            f'\t\t\t<scale lc="{lc}">{scale:g}</scale>\n'
+            "\t\t\t<surface_hint>0</surface_hint>\n"
+            f"\t\t\t<relative>{relative}</relative>\n\t\t</bc>"
+        )
+
+    return deck(
+        inspect.cleandoc(normal_displacement_tube.__doc__),
+        [
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="hex8" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                surface("outer", outer),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Step",
+                step_xml(
+                    1, "press", control("STATIC", steps=5, dt=0.2),
+                    section("Boundary", press("press", -0.1, 1, 0)),
+                ),
+                step_xml(
+                    2, "further", control("STATIC", steps=5, dt=0.2),
+                    section("Boundary", press("further", -0.05, 2, 1)),
+                ),
+            ),  # fmt: skip
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 1)]),
+                load_curve(2, [(1, 0), (2, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def two_step_contact_potential():
     """A contact potential declared in the second step.
 
@@ -2757,18 +3593,42 @@ def main() -> None:
         ["linear spring", "tension-only linear spring", "nonlinear spring"])  # fmt: skip
     cases["bk_hgo_three_field"] = (
         hgo_three_field_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
+    cases["bk_hgo_element_axes"] = (
+        hgo_element_axes_block(), 2, ["HGO unconstrained", "ElementData mat_axis"])  # fmt: skip
     cases["bk_mass_damping"] = (damped_block(), 2, ["mass damping", "dynamic"])
     cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
     cases["bk_mass_damping_ramped"] = (
         damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
     cases["bk_element_set_loads"] = (
         element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
+    cases["bk_tet4_mass_damping"] = (
+        tet4_damped_block(), 2, ["tet4", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
+    cases["bk_surface_reaction_force"] = (
+        surface_reaction_block(), 2, ["surface reaction force", "plot variables", "const", "nodal_load"])  # fmt: skip
+    cases["bm_cantilever_3d"] = (
+        beam_cantilever_3d(), 2, ["linear-beam", "line2", "line3", "zero rotation", "nodal_load", "plot variables"])  # fmt: skip
+    cases["bm_spun_arm"] = (
+        beam_spun_arm(), 2, ["linear-beam", "dynamic", "prescribed rotation", "load controller math"])  # fmt: skip
+    cases["bk_edge_on_plate"] = (
+        edge_on_plate(), 2, ["edge-to-surface contact potential", "Edge"])  # fmt: skip
+    cases["bk_penta6_block"] = (penta6_block(), 2, ["penta6", "const", "nodal_load"])
+    cases["bk_penta6_dynamic"] = (
+        penta6_block(dynamic=True), 2, ["penta6", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
+    cases["sh_tri3_patch"] = (tri3_shell_patch(), 2, ["tri3", "elastic-shell", "const", "nodal_load"])
+    cases["sh_tri3_dynamic"] = (
+        tri3_shell_patch(dynamic=True), 2, ["tri3", "elastic-shell", "mass damping", "const", "dynamic"])  # fmt: skip
+    cases["bk_three_field_penalty"] = (
+        three_field_penalty_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
+    cases["bk_three_field_wedges"] = (
+        three_field_wedges(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid", "penta6"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
     cases["bk_contact_potential_patch"] = (
         contact_potential_patch(), 2, ["contact potential"])  # fmt: skip
 
+    cases["bk_contact_potential_w_tol"] = (
+        contact_potential_w_tol(), 2, ["contact potential", "w_tol"])  # fmt: skip
     cases["bk_contact_potential_ramped_kc"] = (
         contact_potential_ramped_kc(), 2, ["contact potential", "parameter load curve"])  # fmt: skip
     cases["sh_lee_sacks_pressure"] = (
@@ -2798,6 +3658,8 @@ def main() -> None:
         two_step_shell_patch(), 2, ["several steps", "elastic-shell", "pressure", "nodal_force", "release"])  # fmt: skip
     cases["bk_two_step_fix"] = (
         two_step_block_fix(), 2, ["several steps", "zero displacement", "prescribed displacement", "overlap"])  # fmt: skip
+    cases["bk_normal_displacement_tube"] = (
+        normal_displacement_tube(), 2, ["normal displacement", "relative", "several steps"])  # fmt: skip
     cases["bk_two_step_contact"] = (
         two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
     cases["sh_two_step_held_map"] = (

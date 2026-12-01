@@ -11,6 +11,9 @@ assemble is the derivative of the residual.
                     how far it is from the derivative
     --step H        the step of the differences, a displacement in the units
                     of the model (1e-6)
+    --tape          compare with reverse passes of a `wp.Tape` over the
+                    residual in place of differences: no step, and three
+                    passes per group
 
 It prints one line of JSON: the largest difference between an assembled
 entry and its difference quotient relative to the largest entry, the block
@@ -41,6 +44,7 @@ def main(argv=None):
     parser.add_argument("--contact", default="smooth")
     parser.add_argument("--newton", action="store_true")
     parser.add_argument("--step", type=float, default=1e-6)
+    parser.add_argument("--tape", action="store_true")
     args = parser.parse_args(argv)
     wp.config.quiet = True
     system = build_system(read_feb(args.input), device=args.device, contact=args.contact)
@@ -51,7 +55,8 @@ def main(argv=None):
     before = states[-2] if state.v is not None else None
     system.set_step(state.step)
     start = time.perf_counter()
-    result = check_tangent(system, state, before, exact=not args.newton, h=args.step)
+    method = "tape" if args.tape else "differences"
+    result = check_tangent(system, state, before, exact=not args.newton, h=args.step, method=method)
     out = {
         "input": args.input,
         "device": args.device,
@@ -59,6 +64,7 @@ def main(argv=None):
         "states": len(states) - 1,
         "seconds_run": round(seconds_run, 2),
         "tangent": "newton" if args.newton else "exact",
+        "method": method,
         "relative_difference": result.relative,
         "block": result.block,
         "groups": result.groups,
