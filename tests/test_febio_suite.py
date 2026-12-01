@@ -22,9 +22,10 @@ ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
 happened to take the same iterations. This code takes FEBio's steps and
 iterations (observed equal) and reproduces the norm, with full Newton
-(nonlinear="newton") and with FEBio's strategy (sh58 within the allowance of ITERATION_SLACK
-below, where the reason is given). Two of them, sh56 and sh58, do so
-only with FEBio's line search (solvers/nonlinear/newton.py): without it sh58
+(nonlinear="newton") and with FEBio's strategy (sh58 within the allowances
+of ITERATION_SLACK and NORM_TOLERANCE_ON_CUDA below, where the reason is
+given). Two of them, sh56 and sh58, do so only with FEBio's line search
+(solvers/nonlinear/newton.py): without it sh58
 left FEBio's path at step 15, where FEBio's line search first shortens a step,
 and ended 2 percent away.
 
@@ -82,6 +83,7 @@ EXACT = {
     "mi24": (1e-9, "hex8, static"),
     "sh54": (1e-9, "quad4 shells, static"),
     "sh56": (1e-9, "quad4 shells, static; FEBio's line search acts"),
+    # sh58: 5e-5 on CPU, where the others have 1e-9; on CUDA see NORM_TOLERANCE_ON_CUDA.
     "sh58": (5e-5, "quad4 shells, dynamic, automatic time stepping; FEBio's line search acts from step 15"),
     "dy01": (1e-9, "one hex8, dynamic, free, under a constant body force (`const`)"),
     "sh32": (1e-9, "one quad4 shell, dynamic, free, under a constant body force"),
@@ -95,26 +97,56 @@ EXACT = {
 # second (contact potential, a static solid, static shells, a dynamic solid
 # and a dynamic shell under a body force).
 QUICK_EXACT = ("co62", "mi06", "sh54", "dy01", "sh32", "bt03")
-# sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
-# most of them, so the last digits of a sum can move an iteration. FEBio's
-# stored count is 435. On CPU this code takes 434 or 435, depending on the
-# machine (434 on an Intel Core i9-9940X, the same in every run). On CUDA the
-# sums of many threads are rounded in an order that varies from run to run,
-# and the path with it: 30 runs on a Quadro RTX 8000 on November 29, 2026 took
-# 430 to 435 iterations (20 runs the day before, 430 to 437), always in 105
-# steps, with the norm up to 1.3e-5 from FEBio's; on CPU it is 1.5e-6 away.
-# With Warp's deterministic mode the same device takes 435 in every run
-# (docs/design/linear_solve.md, "Repeatability"); the mode is set before any
-# kernel is compiled, so it is not something one test of a module can turn on.
-# Hence, for this problem alone: the allowance on iterations, 2 on CPU and
-# 10 on CUDA (twice the spread seen below FEBio's count), and the limit 5e-5
-# on the norm, where the others of the group have 1e-9.
+# sh58: 105 dynamic steps of thin shells at dtol 1e-3, with FEBio's line
+# search acting in many of them. FEBio's stored count is 435. On CPU this code
+# takes 434 or 435, depending on the machine (434 on an Intel Core i9-9940X,
+# the same in every run, with the norm 1.5e-6 from FEBio's).
+#
+# On CUDA the residual is summed by many threads (`wp.atomic_add`) in an order
+# that varies from run to run. The run amplifies the last digits: by step 88
+# the first residual norm of a step differs between two runs in its second or
+# third digit, with the displacement equal to four. Whether a step then needs
+# one iteration more or fewer, and whether the line search shortens an
+# increment, falls either way, so the runs take different paths, each
+# converged to FEBio's tolerances. Measured on December 1, 2026, on a Quadro
+# RTX 8000: 400 runs (200 with each strategy, which do not differ in this),
+# all in 105 steps, 400 different norms, in three groups by where the path
+# first leaves the one of 435 iterations:
+#
+#   not before step 104   58 percent   434 or 435 (433 where step 104 takes 4)   norm within 4.0e-6
+#   at step 102           40 percent   429 to 434                                2.9e-6 to 1.25e-5
+#   at step 88 or 92       3 percent   436 to 447 (11 runs)                      5.6e-5 to 1.16e-4
+#
+# The third group is what failed in a full-tier run that day (7.4e-5 against
+# the limit of 5e-5 that stood here, set from 30 runs that did not meet it)
+# and, with FEBio's strategy, in pull request 56 (a count 12 from FEBio's
+# against an allowance of 10). Its third iteration of step 88 or 92 lands
+# farther from equilibrium, the step takes a fourth and a fifth, and most of
+# the steps after it take one or two more as well. What each step leaves
+# inside its tolerance is carried on by the dynamics, and the end is 1e-4
+# from FEBio's where the first group is 1e-6. FEBio's own test of a step is
+# dtol 1e-3 on the increment, so the three groups are the same result as far
+# as the input asks for it, and the limit is set to hold all of them.
+#
+# With Warp's deterministic mode, which sums in a fixed order, the same
+# device took 435 iterations in each of 20 runs, with one norm, 7.1e-7 from
+# FEBio's (docs/design/linear_solve.md, "Repeatability"). That shows the
+# cause; the mode is set before any kernel is compiled, so it is not
+# something one test of a module can turn on.
+#
+# Hence, for this problem alone and on CUDA alone: an allowance of 24
+# iterations (twice the largest departure seen, 12) and a limit of 2.5e-4 on
+# the norm (twice the largest seen, and a quarter of dtol). On CPU, where a
+# machine repeats its run: 2 iterations, and 5e-5 as in EXACT.
+#
 # sh34 (596 iterations over 200 steps, no line search acting) is compared
 # exactly: 15 runs on cuda:0 gave 596 every time and norms within 6e-13 of
 # each other (November 29, 2026). If its count is ever seen to move, it gets
 # an allowance here like sh58.
 # problem: (iterations allowed on CPU, on CUDA).
-ITERATION_SLACK = {"sh58": (2, 10)}
+ITERATION_SLACK = {"sh58": (2, 24)}
+# problem: tolerance on the solution norm on CUDA, in place of that of EXACT.
+NORM_TOLERANCE_ON_CUDA = {"sh58": 2.5e-4}
 NORM = {
     "mi02": (1e-5, "FEBio: BFGS"),
     "mi25": (1e-5, "FEBio: BFGS"),
@@ -244,10 +276,13 @@ class SuiteProblems(unittest.TestCase):
                 mine = self.solve(name, nonlinear)
                 self.assertEqual(mine[0], steps)
                 # Exact, except where a long run with the line search active
-                # is sensitive to round-off (ITERATION_SLACK).
-                slack = ITERATION_SLACK.get(name, (0, 0))[DEVICE.startswith("cuda")]
+                # is sensitive to round-off (ITERATION_SLACK, and on CUDA
+                # NORM_TOLERANCE_ON_CUDA).
+                cuda = DEVICE.startswith("cuda")
+                slack = ITERATION_SLACK.get(name, (0, 0))[cuda]
+                limit = NORM_TOLERANCE_ON_CUDA.get(name, tolerance) if cuda else tolerance
                 self.assertLessEqual(abs(mine[1] - iterations), slack)
-                self.assertLess(abs(mine[2] - norm) / norm, tolerance)
+                self.assertLess(abs(mine[2] - norm) / norm, limit)
 
     def test_steps_iterations_and_norm(self):
         """One problem of each kind (QUICK_EXACT); all of EXACT in the full tier."""
