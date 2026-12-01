@@ -30,6 +30,7 @@ except ImportError as err:  # the model and I/O layers work without Warp
         "(warp_febio.io, warp_febio.model) does not need it."
     ) from err
 
+from .constraints import normal_displacement
 from .constraints.prescribed import PrescribedValueError, nodal_scale
 from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
@@ -113,6 +114,7 @@ def inspect(
     constraint_support=None,
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
+    surface_conditions: bool = False,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -133,6 +135,8 @@ def inspect(
     several_steps: True if the run path runs the steps of a model in
     sequence with activation by step (analysis/steps.py). Without it a model
     with more than one step is not supported.
+    surface_conditions: True if the run path reads the prescribed conditions
+    on a surface (`normal displacement`, constraints/normal_displacement.py).
     tied_rigid_nodes: True if the run path reads the boundary condition
     "rigid", which ties a node set to a rigid body that is fixed or moved by
     the input.
@@ -402,11 +406,19 @@ def inspect(
         )
     tied = rigid_moved if tied_rigid_nodes else None
     for r in model.boundary:
-        _inspect_bc(r, model, rep, tied=tied)
+        _inspect_bc(r, model, rep, tied=tied, vector_conditions=surface_conditions)
     for step in model.steps:
         for r in step.boundary:
             # With several steps, the row says which step declares it.
-            _inspect_bc(r, model, rep, f"step {step.id}: " if len(model.steps) > 1 else "", tied=tied, in_step=True)
+            _inspect_bc(
+                r,
+                model,
+                rep,
+                f"step {step.id}: " if len(model.steps) > 1 else "",
+                tied=tied,
+                in_step=True,
+                vector_conditions=surface_conditions,
+            )
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
         status, note = known if known is not None else (NOT_SUPPORTED, "")
@@ -628,11 +640,31 @@ def _tied_support(r, model, tied, in_step) -> tuple:
     return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
 
 
-def _inspect_bc(r, model, rep, prefix="", tied=None, in_step=False):
+def _inspect_bc(r, model, rep, prefix="", tied=None, in_step=False, vector_conditions=False):
     where = prefix + (r.name or "")
     if r.tag == "bc" and r.type == RIGID_TIED:
         status, note = _tied_support(r, model, tied, in_step)
         rep.add("boundary condition", r.type, status, where, note)
+        return
+    if r.tag == "bc" and r.type == normal_displacement.TYPE:
+        if not vector_conditions:
+            # A run path that does not read the condition.
+            rep.add("boundary condition", r.type, NOT_SUPPORTED, where)
+            return
+        supported, note = normal_displacement.inspect_condition(r, model)
+        if supported:
+            # As for a prescribed displacement: FEBio stops with "Rigid
+            # nodes cannot be prescribed".
+            nodes = normal_displacement.surface_nodes(normal_displacement.surface_of(model, r))
+            for material, rigid_nodes in rigid_part_nodes(model).items():
+                shared = int(np.isin(nodes, rigid_nodes).sum())
+                if shared:
+                    supported = False
+                    note = (
+                        f"{shared} of its nodes belong to rigid body {material!r}: FEBio stops with "
+                        '"Rigid nodes cannot be prescribed"'
+                    )
+        rep.add("boundary condition", r.type, IMPLEMENTED if supported else NOT_SUPPORTED, where, note)
         return
     if r.tag != "bc" or r.type not in {**_BC_FLAGS, **_BC_PRESCRIBED}:
         rep.add("boundary condition", r.type or r.tag, NOT_SUPPORTED, where)

@@ -78,7 +78,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 | W8 | Sensitivity over steps | [sensitivity.md](sensitivity.md) | `sensitivity/` | W3 | Adjoint against finite differences over three dynamic steps, one hex8 and one truss | S1, S2, S3 |
 | W9 | Several steps and activation | [steps.md](steps.md) | `analysis/` | W3 | `ms01`, `ms02`, `ms03`, `ms05` | none |
 | W10 | Device elements: three-field solid, wedge, tri3 shell | [elements.md](elements.md) | `elements/` (new files) | B, W12 | `bk_hgo_three_field`; single penta6 and tri3 shell elements | E3, E4 |
-| W11 | `normal displacement` | [constraints.md](constraints.md) | `constraints/` | B | A small tube input, to add | none |
+| W11 | `normal displacement` (built November 30) | [constraints.md](constraints.md) | `constraints/` | B | `bk_normal_displacement_tube` | none |
 | W12 | Material items: `tangent_scale`, per-element axes | [materials.md](materials.md) | `materials/` | The material layer on `main` | Coverage report no longer lists them on the open inputs | none |
 | W13 | Line search and quasi-Newton | [linear_solve.md](linear_solve.md) | `solvers/nonlinear/` | W5, W6 | Iteration counts of suite problems with `max_ups` 10 | L6 |
 
@@ -108,7 +108,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 
 ### What remains
 
-- **No code yet:** W10 (three-field solid, wedge, tri3 shell), W11 (`normal displacement`), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
+- **No code yet:** W10 (three-field solid, wedge, tri3 shell), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
 - **In part:** the general comparison runner (C), and the "still to do" column of the table above.
 - **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, the default nonlinear strategy (L6), and the pinned FEBio build (P5). [open_questions.md](open_questions.md) lists these with who is asked.
 - **Review:** every first implementation is open for review and for a second pair of hands. None is settled.

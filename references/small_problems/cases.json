@@ -317,6 +317,15 @@
   ]
  },
  {
+  "case": "bk_normal_displacement_tube",
+  "tier": 2,
+  "tags": [
+   "normal displacement",
+   "relative",
+   "several steps"
+  ]
+ },
+ {
   "case": "bk_two_step_contact",
   "tier": 2,
   "tags": [
