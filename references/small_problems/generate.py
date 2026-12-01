@@ -122,6 +122,37 @@ MATERIALS = {
         {"density": 6.45e-6, "E": 4.0e7, "v": 0.33},
         "",
     ),
+    # Ogden with three of its six terms, one with a negative exponent, so
+    # that FEBio's defaults for the terms left out (c = 0, m = 1) are part
+    # of the comparison. Values of the order of a soft silicone (kPa); they
+    # are not a fit to data. The suite has six inputs of "Ogden" and four of
+    # "Ogden unconstrained", none at a material point.
+    "ogden_uncoupled": (
+        "Ogden",
+        {"density": 1, "k": 5000, "c1": 50, "m1": 2, "c2": 5, "m2": 6, "c3": -10, "m3": -2},
+        "",
+    ),
+    "ogden_unconstrained": (
+        "Ogden unconstrained",
+        {"density": 1, "cp": 1000, "c1": 50, "m1": 2, "c2": 5, "m2": 6, "c3": -10, "m3": -2},
+        "",
+    ),
+    # Fung orthotropic, uncoupled and compressible, with three different
+    # moduli and material axes away from the global frame (kPa; of the
+    # order of a planar soft tissue, not a fit to data). The suite has one
+    # input of each.
+    "fung_orthotropic": (
+        "Fung orthotropic",
+        {"density": 1, "E1": 600, "E2": 300, "E3": 150, "G12": 100, "G23": 60, "G31": 80,
+         "v12": 0.3, "v23": 0.25, "v31": 0.1, "c": 50, "k": 5000},  # fmt: skip
+        '<mat_axis type="vector"><a>1,2,0.5</a><d>-1,0.3,2</d></mat_axis>',
+    ),
+    "fung_ortho_compressible": (
+        "Fung-ortho-compressible",
+        {"density": 1, "E1": 600, "E2": 300, "E3": 150, "G12": 100, "G23": 60, "G31": 80,
+         "v12": 0.3, "v23": 0.25, "v31": 0.1, "c": 50, "k": 2000},  # fmt: skip
+        '<mat_axis type="vector"><a>1,2,0.5</a><d>-1,0.3,2</d></mat_axis>',
+    ),
 }
 
 
@@ -175,6 +206,18 @@ MATERIAL_POINT_CASES = [
     ("hgo_uncoupled_rotated", "general"),  # axes away from the global frame
     ("hgo_unconstrained_rotated", "general"),
     ("isotropic_elastic", "general"),  # device frame, no earlier case
+    # Ogden: the biaxial path has two equal principal stretches all along,
+    # which is the branch of FEBio's tangent for equal eigenvalues.
+    ("ogden_uncoupled", "uniaxial"),
+    ("ogden_uncoupled", "biaxial"),
+    ("ogden_uncoupled", "general"),
+    ("ogden_unconstrained", "uniaxial"),
+    ("ogden_unconstrained", "biaxial"),
+    ("ogden_unconstrained", "general"),
+    ("fung_orthotropic", "biaxial"),
+    ("fung_orthotropic", "general"),
+    ("fung_ortho_compressible", "biaxial"),
+    ("fung_ortho_compressible", "general"),
 ]
 
 # The fiber term of the ma34 parameters (k2 = 524.6) stiffens very quickly, so

@@ -8,6 +8,15 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 
 **Status, November 29, 2026.** What the layer holds beyond the draft below, all on `main`: FEBio's `linear spring` and `tension-only linear spring` and the smooth form of the latter (`materials/models/linear_spring.py`); a `tension-only linear truss` law beside `linear truss`, which is not a FEBio material and is reported so (`materials/models/linear_truss.py`); the binding from a FEBio material record to a model, its parameters and its issues for the coverage report (`materials/febio.py`, `bind_material`, which also binds a `solid mixture` of the implemented models; `materials/discrete.py` for truss and spring materials). Uncoupled HGO is read by the binding and reported as not yet supported ("uncoupled; needs a multi-field element"), so a model with it does not run. The spring and truss laws are described in the [trusses and springs note](trusses_and_springs.md).
 
+**Status, December 1, 2026.** Four solid models were added for patch and vessel materials, FEBio's two forms of each of two laws: `Ogden unconstrained` and `Ogden` (uncoupled), with FEBio's six terms (`materials/models/ogden.py`), and `Fung-ortho-compressible` and `Fung orthotropic` (uncoupled) (`materials/models/fung_orthotropic.py`). The reason is patch planning: Kizilski et al. (Ann Biomed Eng 2025, [doi:10.1007/s10439-025-03870-4](https://doi.org/10.1007/s10439-025-03870-4)) assign a nearly incompressible Ogden material in their mapping and flattening simulations and keep the circumferential and axial responses of a patch apart, for which Fung orthotropic is FEBio's nearest law. What the layer gained with them:
+
+- **Defaults.** A model can record the values FEBio's constructor gives parameters an input may leave out (`param_defaults`), and the binding applies them. Ogden needs it: an input gives the terms it uses and the others are c = 0, m = 1. For the other models a missing parameter is still reported.
+- **Checks across parameters.** `param_checks` holds what FEBio tests in `Validate()` (Fung: v12 <= sqrt(E1 / E2) and its two companions), and `ParamRange` has FEBio's `FE_RANGE_NOT_EQUAL` (the Ogden exponents).
+- **Principal stretches with an exact adjoint.** Ogden's stress is a sum over the eigenvectors of b. A tape through the eigenvectors of `wp.eig3` loses a term where two stretches are equal, which is the undeformed state and every equibiaxial one. `materials/spectral.py` returns the same stress with the closed-form derivative as a custom adjoint, so gradients through the stress hold there too (measured: 1e-10 against central differences on states with two and three equal stretches; 1e-2 before). This is our own and changes no forward value.
+- **One Ogden for solids and chordae.** The `Ogden truss` is the uniaxial stress of the same energy; it now has the same six terms and parameter names (`materials/models/ogden_truss.py`).
+- **Evidence.** FEBio's closed forms, transcribed independently in `tests/febio_closed_forms.py`: stress and tangent to 1e-14 over 66 states. FEBio runs with the pinned build: ten stored material-point inputs to 1e-10, at the point and through the run path, the uncoupled ones on the three-field solid. Every parameter set of the FEBio suite for the four types (nine sets). FEBio's tangents for all four are the exact derivative of the stress (central differences, 1e-9).
+- **One difference from FEBio, below what a comparison sees.** FEBio sets two eigenvalues of b equal when they differ by less than 1e-12 and evaluates the Ogden stress at the corrected values. Here the tangent decides its branch on the corrected values, as FEBio does, and the stress and energy use the values as computed, because a corrected value would send the adjoint of one principal stress to another eigenvalue.
+
 **Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
 
 ## For reviewers
@@ -149,11 +158,15 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | Nitinol, effective modulus | `isotropic elastic` with a step load curve on `E` | Published TPVR device model | Implemented |
 | Nitinol, superelastic, uniaxial | none | Beam-element devices | Shell: interface and tests in place, law to be refined later |
 | HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Runs on the three-field solid of hex8 and penta6, penalty form ([elements.md](elements.md), section 6) |
+| Ogden, unconstrained | `Ogden unconstrained` | Silicone and soft-tissue patches and vessels, coupled form | Implemented (December 1), FEBio's six terms |
+| Ogden, uncoupled | `Ogden` | The same, nearly incompressible, as patch planning uses it | Runs on the three-field solid, as uncoupled HGO does |
+| Fung orthotropic, compressible | `Fung-ortho-compressible` | Orthotropic patch tissue (pericardium, arterial wall), coupled form | Implemented (December 1) |
+| Fung orthotropic, uncoupled | `Fung orthotropic` | The same, nearly incompressible | Runs on the three-field solid |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
 | Linear springs | `linear spring`, `tension-only linear spring` | Chordae with the slack length and the stiffness as parameters | Implemented, with a smooth form of the second that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
-| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material, and a one-term `Ogden truss` law for the nonlinear response of chordae, also not a FEBio material and checked against FEBio's solid `Ogden` in uniaxial stress ([trusses and springs note](trusses_and_springs.md), section 13) |
+| Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material, and an `Ogden truss` law for the nonlinear response of chordae (the uniaxial stress of the Ogden solids above, with the same six terms), also not a FEBio material and checked against FEBio's solid `Ogden` in uniaxial stress ([trusses and springs note](trusses_and_springs.md), section 13) |
 
-Deferred until a project needs them: Ogden, anisotropic Lee-Sacks, fiber components and continuous fiber distributions, a three-dimensional superelastic law.
+Deferred until a project needs them: prestrain (`prestrain elastic`, for a vessel held at an axial prestretch), FEBio's membrane materials (`wrinkle Ogden`, `elastic membrane`: registered in FEBio 4.13.0, in no suite input, and read by no domain we found, so a port would have nothing in FEBio to be verified against), anisotropic Lee-Sacks, fiber components and continuous fiber distributions, a three-dimensional superelastic law.
 
 ## Nitinol at two levels
 
@@ -286,7 +299,7 @@ A summary of "What has been checked", in the form used across the design notes.
 | Explored | Result |
 | --- | --- |
 | Four coupled solid models against FEBio's closed forms and source | Agree; every parameter set the FEBio test suite uses for them passes (77 sets) |
-| The same models and uncoupled HGO against FEBio runs at a material point | Twelve cases agree to 1e-10 (verification draft) |
+| The same models and uncoupled HGO against FEBio runs at a material point | Twelve cases agree to 1e-10 (verification draft); twenty-two with Ogden and Fung orthotropic (December 1) |
 | Solid mixtures composed before compilation | Equal to the sum of their parts to 1e-13; nest; compile in both precisions |
 | Gradients on the tape with respect to parameters, deformation and material axes | Match finite differences for every model |
 | Single precision against double | Adequate for soft tissue at finite strain; not for stiff parts at small strain with large rotation |

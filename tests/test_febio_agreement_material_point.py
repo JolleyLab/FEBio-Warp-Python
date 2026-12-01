@@ -103,7 +103,8 @@ def evaluate_here(febio_type, params, F):
         model = None
     if model is None:
         return None
-    values = {k: params[k] for k in model.param_names}
+    # Parameters the input leaves out take FEBio's defaults (the unused Ogden terms).
+    values = {k: params[k] if k in params else dict(model.param_defaults)[k] for k in model.param_names}
     geometry = None
     if any(f.name == "mat_axis" for f in model.geometry):
         # Material axes as FEBio builds them from the input's a and d vectors.

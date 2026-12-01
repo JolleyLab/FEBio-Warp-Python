@@ -26,6 +26,7 @@ from ..materials.models.linear_truss import (
     SMOOTH_TENSION_ONLY_LINEAR_TRUSS,
     TENSION_ONLY_LINEAR_TRUSS,
 )
+from ..materials.models.ogden import TERMS
 from ..materials.models.ogden_truss import (
     OGDEN_TRUSS,
     SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
@@ -114,7 +115,7 @@ def truss_form(law, values, trusses: str = "febio", smoothing_strain: float = 0.
     if law in _TENSION_FORMS and trusses == "tension-only":
         return _TENSION_FORMS[law][0], list(values)
     if law in _TENSION_FORMS and trusses == "smooth":
-        return _TENSION_FORMS[law][1], [values[0], values[1], smoothing_strain]
+        return _TENSION_FORMS[law][1], [*values, smoothing_strain]
     return law, list(values)
 
 
@@ -149,7 +150,7 @@ def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> lis
             if law is LINEAR_TRUSS:
                 bound = values[0] * smoothing_strain / 4.0
             else:
-                bound = float(ogden_stress(smoothing_strain / 4.0, values[0], values[1]))
+                bound = float(ogden_stress(smoothing_strain / 4.0, values[:TERMS], values[TERMS:]))
             note = (
                 f'trusses="smooth": run as "{_TENSION_FORMS[law][1].febio_type}" (not a FEBio material: FEBio-Warp '
                 f"only) with smoothing_strain {smoothing_strain:g}; nothing is carried below a stretch of "
