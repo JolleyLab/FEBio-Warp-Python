@@ -632,9 +632,12 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                     known = s.tag != "qn_method" or (s.type or s.value) in QN_METHODS
                     note = SOLVER_WITH_INPUT[s.tag]
                     if not known:
-                        # Not a reason to refuse the model: a run follows
-                        # qn_method only where it is asked to.
-                        note = f'"{s.type or s.value}" is not built: nonlinear="input" refuses it; a run is full Newton otherwise'
+                        # Not a reason to refuse the model here: a run built
+                        # as full Newton does not follow qn_method.
+                        note = (
+                            f'"{s.type or s.value}" is not built: a run refuses it (nonlinear="input"); '
+                            'nonlinear="newton" runs the input with full Newton'
+                        )
                     rep.add("solver setting", s.tag, IMPLEMENTED if known else NO_EFFECT, where, note)
                 elif dynamic and dynamic_support is not None and s.tag in TIME_INTEGRATION_SETTINGS:
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")

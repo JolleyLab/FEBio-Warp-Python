@@ -53,7 +53,7 @@ A `State` ([assembly/system.py](../../src/febio_warp/assembly/system.py)) holds 
 | `sticky` | Which facet each primary node is attached to and where on it. This is history: a node attaches when it comes within `snap_tol` and stays attached | Nothing |
 | A beam (`linear-beam`) | The rotation and the curvature of every integration point at the converged state (FEBio's `FEElasticBeamMaterialPoint`), which the next time step takes as R_p; on the State, the folded totals of the nodal rotations a time step starts from and, in a dynamic step, the rotation each node turned by in the time step | The strains, forces and moments of the points |
 | A prescribed condition with `relative`, declared in a step | The displacement its components had where the step started (FEBio's `m_rval`). It is taken when the step is entered, so a run that continues inside the step needs it with the state | Nothing |
-| Full Newton (the default) | Nothing | The tangent and its factors, as in every iteration |
+| Full Newton (`nonlinear="newton"`, or an input with `max_ups` 0) | Nothing | The tangent and its factors, as in every iteration |
 | `nonlinear="input"` (BFGS, Broyden, modified Newton) | Nothing, as FEBio by our reading | The first time step reforms, where the run might have kept factors and updates. Converged states agree within the convergence tolerances; iteration counts and automatic step sizes can differ |
 | `nonlinear="reuse"`, `linear_solver="cudss-reuse"` | Nothing | Kept factors serve as a preconditioner only; the first solve factors |
 | Rigid bodies moved by the input, prescribed displacements | `step` and `time`: the motion is a function of both, also for a `relative` condition, whose reference is taken from the schedule of the input and not from the solution | The positions of the rigid nodes |
@@ -195,7 +195,7 @@ On the open mitral closure, on a GPU that other work shared heavily (times compa
 
 | Strategy | Time steps | Newton iterations | Reformations | Time for the three |
 | --- | --- | --- | --- | --- |
-| Full Newton (`nonlinear="newton"`, the default) | 128 | 388 | 388 | 73 s |
+| Full Newton (`nonlinear="newton"`) | 128 | 388 | 388 | 73 s |
 | The input's BFGS (`nonlinear="input"`), `reform_each_time_step` 1 as the input has it | 223 | 678 | 223 | 77 s |
 | The same with `reform_each_time_step` 0 | 223 | 686 | 49 | 38 s |
 

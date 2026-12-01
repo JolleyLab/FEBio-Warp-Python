@@ -44,13 +44,10 @@ class ChoiceTests(unittest.TestCase):
     def test_where_the_defaults_are_not_febio(self):
         """Contact, the mass damping tangent, the slide-line tangent and the
         material tangent, each measured and written down
-        (docs/design/deviations.md), and the nonlinear strategy, where full
-        Newton is what the code did before it had FEBio's and the default is
-        an open decision. Anything added here needs the same."""
+        (docs/design/deviations.md). Anything added here needs the same. The
+        nonlinear strategy is the input's, as in FEBio."""
         differing = {c.argument for c in CHOICES if c.default != c.febio}
-        self.assertEqual(
-            differing, {"contact", "damping_tangent", "slide_line_tangent", "nonlinear", "material_tangent"}
-        )
+        self.assertEqual(differing, {"contact", "damping_tangent", "slide_line_tangent", "material_tangent"})
 
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
@@ -107,8 +104,9 @@ class ChoiceTests(unittest.TestCase):
         self.assertFalse(any("slide_line_tangent" in e.note for e in febio.report.entries))
 
     def test_nonlinear_strategy(self):
-        """The argument reaches the run, and the report says when the run is
-        full Newton where the input asks for updates between reformations."""
+        """The run follows the input's strategy unless it is built with
+        another, and the report says when a run is full Newton where the input
+        asks for updates between reformations."""
         from febio_warp.analysis.steps import newton_strategy
         from febio_warp.solvers.nonlinear.newton import BFGS, FullNewton, NewtonSettings
 
@@ -120,39 +118,44 @@ class ChoiceTests(unittest.TestCase):
         asked = build_system(model, device=DEVICE)
         self.assertEqual([e for e in asked.report.entries if e.where == "Newton strategy"], [])
         # FEBio's default, ten updates between reformations: the default run
-        # is still full Newton, and the report says so.
+        # follows it, as does one that asks for the input's strategy by name.
         solver_record.child("qn_method").set("max_ups", 10)
         settings = NewtonSettings.from_record(solver_record)
-        default = build_system(model, device=DEVICE)
-        self.assertEqual(default.nonlinear, "newton")
-        strategy, solver = newton_strategy(default, settings, "sparse")
+        for febio in (build_system(model, device=DEVICE), build_system(model, device=DEVICE, nonlinear="input")):
+            self.assertEqual(febio.nonlinear, "input")
+            strategy, solver = newton_strategy(febio, settings, "sparse")
+            self.assertIsInstance(strategy, BFGS)
+            self.assertEqual(strategy.max_ups, settings.max_ups)
+            self.assertEqual((strategy.linear_solver, solver), ("sparse", "sparse"))
+            self.assertFalse(any(e.where == "Newton strategy" for e in febio.report.entries))
+        # Full Newton whatever the input asks, by name: the report says so.
+        newton = build_system(model, device=DEVICE, nonlinear="newton")
+        strategy, solver = newton_strategy(newton, settings, "sparse")
         self.assertIsInstance(strategy, FullNewton)
         self.assertEqual((strategy.linear_solver, solver), ("sparse", "sparse"))
-        (row,) = [e for e in default.report.entries if e.where == "Newton strategy"]
-        self.assertIn('nonlinear="newton" (the default)', row.note)
+        (row,) = [e for e in newton.report.entries if e.where == "Newton strategy"]
+        self.assertIn('nonlinear="newton": full Newton', row.note)
+        self.assertNotIn("(the default)", row.note)
         self.assertIn("BFGS with max_ups 10", row.note)
-        self.assertIn('build_system(model, nonlinear="input")', row.note)
-        febio = build_system(model, device=DEVICE, nonlinear="input")
-        strategy, _ = newton_strategy(febio, settings, "sparse")
-        self.assertIsInstance(strategy, BFGS)
-        self.assertEqual(strategy.max_ups, settings.max_ups)
-        self.assertFalse(any(e.where == "Newton strategy" for e in febio.report.entries))
+        self.assertIn('nonlinear="input"', row.note)
         # "reuse" is full Newton with the linear solver that reuses factors.
         reuse = build_system(model, device=DEVICE, nonlinear="reuse")
         strategy, solver = newton_strategy(reuse, settings, "sparse")
         self.assertIsInstance(strategy, FullNewton)
         self.assertEqual((strategy.linear_solver, solver), ("cudss-reuse", "cudss-reuse"))
-        # A method that is not built is refused where FEBio's path is asked for.
+        # A method that is not built is refused, with the way to run the input
+        # with full Newton; a run built as full Newton does not follow it.
         solver_record.child("qn_method").attrs["type"] = "JFNK"
-        with self.assertRaises(NotImplementedError):
-            build_system(model, device=DEVICE, nonlinear="input")
-        build_system(model, device=DEVICE)  # the default run does not follow it
+        for asked in ({}, {"nonlinear": "input"}):
+            with self.assertRaisesRegex(NotImplementedError, 'nonlinear="newton"'):
+                build_system(model, device=DEVICE, **asked)
+        build_system(model, device=DEVICE, nonlinear="newton")
 
     def test_the_report_lists_the_quasi_newton_settings(self):
         """Every built qn_method and the settings of FEBio's loop are listed
         as implemented, with the choice that follows them; a method that is
         not built is listed as having no effect, and the model still runs
-        with the default strategy."""
+        as full Newton, nonlinear="newton"."""
         from febio_warp.coverage import QN_METHODS
 
         for method in (*QN_METHODS, "JFNK"):

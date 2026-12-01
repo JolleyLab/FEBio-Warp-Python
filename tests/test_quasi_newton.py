@@ -465,7 +465,7 @@ class AcrossSteps(unittest.TestCase):
         self.assertTrue(strategy.begin_step(settings(reform_each_time_step=False)))  # max_ups 0
 
     def test_full_newton_factors_and_back_solves_with_a_direct_method(self):
-        """The default strategy solves through `factor` and `back_solve`
+        """Full Newton solves through `factor` and `back_solve`
         where the method has factors, so the two are counted apart; an
         iterative method and "cudss-reuse" go through `solve` in one call."""
         from febio_warp.solvers.linear import warp_linear
@@ -748,7 +748,8 @@ class Limits(unittest.TestCase):
     def test_max_residual_ends_the_step(self):
         with self.assertRaisesRegex(SolveError, "exceeds max_residual"):
             self.step(max_residual=1e-30)
-        # The default strategy keeps the check it had before: no such limit.
+        # Full Newton whatever the input asks keeps the check it had before:
+        # no such limit.
         _, iterations = self.step(strategy_of=lambda s: FullNewton("direct"), max_residual=1e-30)
         self.assertGreater(iterations, 0)
 

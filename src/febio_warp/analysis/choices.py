@@ -96,22 +96,23 @@ CHOICES = (
     Choice(
         area="nonlinear strategy",
         argument="nonlinear",
-        default="newton",
+        default="input",
         febio="input",
         values={
-            "newton": "full Newton: the tangent reformed and factored in every iteration, whatever the input asks",
             "input": (
                 "what the input asks in qn_method, as FEBio runs it: BFGS or Broyden updates between reformations, "
                 "FEBio's reformation rules"
             ),
+            "newton": "full Newton: the tangent reformed and factored in every iteration, whatever the input asks",
             "reuse": (
                 "full Newton with the factors of an earlier tangent as the preconditioner of a Krylov solve "
                 'with the current one (the linear solver "cudss-reuse"; a CUDA device with cuDSS)'
             ),
         },
         why=(
-            "what the code did before it had FEBio's strategy; which value is the default is an open decision, "
-            "to be taken from the measurements (docs/design/linear_solve.md, section 6 and decision L6)"
+            "FEBio's value: the solver settings of an input are followed unless a run asks for something else by "
+            "name. On the two application inputs measured it is also faster than full Newton "
+            "(docs/design/linear_solve.md, section 6 and decision L6)"
         ),
     ),
     Choice(

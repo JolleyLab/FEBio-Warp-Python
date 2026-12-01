@@ -391,12 +391,12 @@ def build_system(
     energy of a slide-line constraint) or "febio" (FEBio's stiffness for
     it); SlideLine.tangent. The adjoint always has the exact one.
     nonlinear: the strategy of the Newton loop, which `run` follows.
-    "newton" (the default: full Newton, the tangent reformed in every
-    iteration), "input" (what the input asks in `qn_method`, as FEBio runs
+    "input" (the default: what the input asks in `qn_method`, as FEBio runs
     it: BFGS or Broyden updates between reformations with FEBio's rules,
     which gives FEBio's iteration counts and so the step sizes of its
-    automatic time stepper) or "reuse" (full Newton with the linear solver
-    "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree
+    automatic time stepper), "newton" (full Newton, the tangent reformed in
+    every iteration, whatever the input asks) or "reuse" (full Newton with
+    the linear solver "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree
     within the convergence tolerances, and the adjoint is the same for all.
     material_tangent: "exact" (the default: the derivative of the stress in
     the tangent of the iteration) or "febio" (FEBio's tangent, which adds
@@ -502,7 +502,8 @@ def build_system(
     for settings in every_step:
         if nonlinear == "input" and settings.qn_method not in QN_METHODS:
             raise NotImplementedError(
-                f'nonlinear="input": qn_method "{settings.qn_method}" is not built (built: {", ".join(QN_METHODS)})'
+                f'nonlinear="input": qn_method "{settings.qn_method}" is not built (built: {", ".join(QN_METHODS)}). '
+                'To run the input with full Newton instead: build_system(model, nonlinear="newton")'
             )
     # The first step that asks for updates between reformations, if any: one
     # row in the report says what this run does instead.
@@ -522,7 +523,7 @@ def build_system(
             + (f" with max_ups {settings.max_ups}" if settings.max_ups > 0 else "")
             + ". "
             "The same solution within the convergence tolerances; iteration counts and automatic step sizes "
-            'can differ. For FEBio\'s iteration path: build_system(model, nonlinear="input")',
+            'can differ. For what the input asks, FEBio\'s iteration path: nonlinear="input"',
         )
     device = wp.get_device(device)
     fields = build_field_table(model)
@@ -912,7 +913,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
 
     The Newton strategy is the system's choice `nonlinear` (build_system).
     With nonlinear="reuse" the linear solver is "cudss-reuse", whatever
-    `linear_solver` says.
+    `linear_solver` says. Older factors are reused only by full Newton
+    (nonlinear="reuse" or "newton"): a strategy of the input decides itself
+    when to factor, and with "cudss-reuse" it factors on the grow-only
+    pattern and reuses nothing.
 
     linear_solver: a method of solvers/linear/warp_linear.py. The default,
     "direct", is the sparse LU of SciPy on the host. A method whose package

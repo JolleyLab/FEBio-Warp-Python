@@ -172,7 +172,7 @@ In double precision. The numbers below were produced on CPU. The tests also run 
 | Suite `di01`, `di02` | A linear spring on hex8 blocks | The same three | 10 and 30, as stored; norm to 3e-8 and 4e-9 |
 | Suite `di03` | Springs between two cantilever boards, nodal force | Without a line search it stops on a negative Jacobian, with or without the springs. With FEBio's line search, built since, it runs: FEBio's 50 steps, solution norm to 3e-9 (FEBio used BFGS; with FEBio's strategy the count is 215 against the suite's stored 252, inside the spread of FEBio's own builds, 213 to 252, [linear_solve.md](linear_solve.md), section 6) | `tests/test_febio_suite.py` |
 | Suite `di04` | Nonlinear springs | Not run | Its curves use `smooth` interpolation, which the point function here does not have. The coverage report says so |
-| Suite `dy16`, `dy17` | Trusses, dynamic | Both pass; `dy17` on the solution norm with the default strategy and on FEBio's counts with FEBio's value in every area | |
+| Suite `dy16`, `dy17` | Trusses, dynamic | Both pass; `dy17` on the solution norm with full Newton and on FEBio's counts with FEBio's value in every area | |
 
 **Element checks**
 

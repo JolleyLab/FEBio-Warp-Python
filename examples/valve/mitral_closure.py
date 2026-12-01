@@ -29,9 +29,9 @@ run takes about 5 minutes; with "cg" much longer. The contact tier is "febio"
 (the default: FEBio's form of the law) or "smooth" (the form for gradients:
 no normal test, exclusion by reference distance, reference weights; see
 contact/in_run.py), which takes a little over a minute. What was measured is in
-docs/design/contact_in_run.md. The Newton strategy is "newton" (the default
-of a run: full Newton) or "input" (FEBio's: BFGS updates between
-reformations, as the input asks). The material tangent is "exact" (the
+docs/design/contact_in_run.md. The Newton strategy is "input" (the default
+of a run, FEBio's: BFGS updates between reformations, as the input asks) or
+"newton" (full Newton whatever the input asks). The material tangent is "exact" (the
 default of a run) or "febio" (the material's tangent_scale applied, as FEBio
 runs the input). "input" with "exact" was the fastest measured, and "input"
 with "febio" is FEBio's iteration path (docs/design/linear_solve.md,

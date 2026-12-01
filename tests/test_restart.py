@@ -26,9 +26,10 @@ DRAFT (restart, November 2026).
         bm_spun_arm            beams in a dynamic step
         bk_normal_displacement_tube  a `relative` condition declared in step 2
         vl_fold_truss_chords   dynamic: a shell, truss chords, contact, pressure
-    With full Newton, the default, a continued run makes the calls of the
-    uninterrupted one in the same order, so the two agree to round-off; the
-    tolerance leaves room for sums taken in another order on a device.
+    With full Newton, which these inputs ask for (max_ups 0), a continued run
+    makes the calls of the uninterrupted one in the same order, so the two
+    agree to round-off; the tolerance leaves room for sums taken in another
+    order on a device.
 """
 
 import copy

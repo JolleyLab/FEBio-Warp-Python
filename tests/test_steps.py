@@ -10,7 +10,7 @@ DRAFT (several steps, November 2026).
         values. FEBio ran them with BFGS (max_ups 10), so with FEBio's
         strategy (nonlinear="input") the time steps and the iteration counts
         are FEBio's and the solution norm agrees far inside the convergence
-        tolerance; with full Newton, the default, the time steps are FEBio's
+        tolerance; with full Newton (nonlinear="newton") the time steps are FEBio's
         and the norm agrees to that tolerance (dtol 1e-3, over a free
         vibration that keeps what each time step leaves).
     Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built on
@@ -557,9 +557,10 @@ class TheSystemPerStep(unittest.TestCase):
             method = Record("qn_method")
             model.steps[1].control.child("solver").children.append(method)
         method.attrs["type"] = "no such method"
-        build_system(model, device=DEVICE)  # full Newton does not read it
-        with self.assertRaises(NotImplementedError):
-            build_system(model, device=DEVICE, nonlinear="input")
+        build_system(model, device=DEVICE, nonlinear="newton")  # full Newton does not read it
+        for asked in ({}, {"nonlinear": "input"}):
+            with self.assertRaises(NotImplementedError):
+                build_system(model, device=DEVICE, **asked)
 
     def test_the_state_handed_to_a_step(self):
         """enter_step: a dynamic step after a static one starts from rest

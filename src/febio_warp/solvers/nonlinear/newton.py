@@ -29,11 +29,11 @@ Same as FEBio
     follow the iteration count.
 
 Different, and why
-    The default strategy is full Newton (`FullNewton`): the tangent is
-    reformed every iteration, whatever the input asks (the choice
-    nonlinear="newton" of analysis/choices.py; which is the default is an
-    open decision). The converged solution of a step agrees within the
-    tolerances; iteration counts differ where FEBio used BFGS.
+    A run follows the input's strategy by default (the choice
+    nonlinear="input" of analysis/choices.py). Full Newton whatever the
+    input asks (`FullNewton`, the tangent reformed every iteration) is the
+    choice nonlinear="newton". The converged solution of a step agrees
+    within the tolerances; iteration counts differ where FEBio used BFGS.
     The loop holds the solution, the residual, the matrix and the update
     pairs on the device. What crosses to the host each iteration is a few
     scalars: the worst status code, the norms for the convergence tests and
@@ -850,7 +850,7 @@ def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "direc
         return ModifiedNewton(linear_solver)
     raise NotImplementedError(
         f'qn_method "{method}" is not built; nonlinear="input" follows {", ".join(QN_METHODS)}. '
-        'With nonlinear="newton" (the default) the input runs with full Newton'
+        'With nonlinear="newton" the input runs with full Newton'
     )
 
 
