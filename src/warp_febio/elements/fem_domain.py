@@ -164,6 +164,13 @@ def _scatter_subtract(
     wp.atomic_sub(residual, entry[i], f[i])
 
 
+@fem.integrand
+def _point_measure(s: fem.Sample, domain: fem.Domain):
+    """Weight of a quadrature point times the measure of its element: what
+    the point adds to the integral of 1."""
+    return s.qp_weight * fem.measure(domain, s)
+
+
 class FemSolidDomain(Term):
     """FEBio "elastic-solid" on hex8 or tet4, integrated by warp.fem."""
 
@@ -193,7 +200,24 @@ class FemSolidDomain(Term):
         )
         self.space = fem.make_polynomial_space(self.geometry, degree=1, dtype=vec3d)
         self.cells = fem.Cells(self.geometry)
-        self.quadrature = fem.RegularQuadrature(self.cells, order=order, family=fem.Polynomial.GAUSS_LEGENDRE)
+        if element_type == "tet4":
+            # FE_TET4G1 (FECore/FEElementTraits.cpp): one point at the
+            # centroid, r = s = t = 1/4, whose weight is the volume of the
+            # reference tetrahedron, so that it integrates a constant to
+            # the element volume. Given explicitly: the rule of order 0
+            # that warp.fem (1.19) builds for a tetrahedron is the
+            # one-point Gauss rule of the cube collapsed onto it, a point
+            # at (1/2, 1/4, 1/8) with 3/4 of the volume as its weight, which
+            # does not integrate a constant. With it the internal force and
+            # the stiffness of every tet4 were 3/4 of FEBio's. Weights here
+            # are fractions of the element's measure, as warp.fem takes them.
+            self.quadrature = fem.ExplicitQuadrature(
+                self.cells,
+                wp.array(np.full((E, 1, 3), 0.25), dtype=vec3d, **dev),
+                wp.array(np.ones((E, 1)), dtype=wp.float64, **dev),
+            )
+        else:
+            self.quadrature = fem.RegularQuadrature(self.cells, order=order, family=fem.Polynomial.GAUSS_LEGENDRE)
         assert self.quadrature.total_point_count() == E * points
         self.test = fem.make_test(self.space, domain=self.cells)
         self.trial = fem.make_trial(self.space, domain=self.cells)
@@ -290,6 +314,13 @@ class FemSolidDomain(Term):
         return {"material": self.params}
 
     # -- beyond Term ---------------------------------------------------------
+
+    def element_volume(self) -> np.ndarray:
+        """Reference volume of each element as the integration rule gives
+        it: the integral of 1 over the element, (E,), on the host."""
+        measure = wp.zeros(self.count * self.points, dtype=wp.float64, device=self.device)
+        fem.interpolate(_point_measure, at=self.quadrature, dest=measure, device=self.device)
+        return measure.numpy().reshape(self.count, self.points).sum(axis=1)
 
     @property
     def parameter_names(self) -> tuple:

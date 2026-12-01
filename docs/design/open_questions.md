@@ -66,6 +66,7 @@ Requests 8 and 9 came up after `cudss_needs.md` was written and are not yet in i
 | 3 | Double precision in `wp.Mesh` and `wp.Bvh` queries | The same place, item (d) | Open |
 | 4 | A step bound that prevents pass-through, or a continuous collision query, in a form another solver could call | The same place, item (e) | Open |
 | 5 | The deterministic mode refused one kernel that adds into its own block slots, and needed a record bound for another. Is a gather over a node-to-element list the form to prefer for repeatable sums? | [linear_solve.md](linear_solve.md#repeatability-from-run-to-run) | Open |
+| 6 | `fem.RegularQuadrature(fem.Cells(tetmesh), order=0)` in Warp 1.19 gives one point at (1/2, 1/4, 1/8) with weight 3/4, so the integral of 1 over a tetrahedron is 3/4 of its volume; orders 1 to 3 give the volume. Is a rule of order 0 meant to integrate a constant on a simplex? The tet4 domain here passes its one-point rule explicitly since November 30 | [run_path.md, section 5](run_path.md) | Open |
 
 ## 4. Decisions for reviewers
 
