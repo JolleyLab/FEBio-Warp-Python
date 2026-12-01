@@ -132,12 +132,6 @@ def inspect_model(model):
         several_steps=True,
         tied_rigid_nodes=True,
     )
-    if is_dynamic(model):
-        for block in model.mesh.blocks:
-            if block.febio_type == "tet4" and not rigid.is_geometry_rigid_part(model, block.name):
-                # tet4 runs through warp.fem here; its mass is not built yet.
-                # A rigid part kept as geometry has no mass to build.
-                report.add("analysis", "DYNAMIC with tet4", NOT_SUPPORTED, f"part {block.name}", "mass of tet4")
     return report
 
 
@@ -533,7 +527,8 @@ def build_system(
         # (analysis/dynamics.py).
         for term, block in zip(terms, model.mesh.blocks):
             if term.mass_coefficients() is None:
-                # hex8 through warp.fem (solids="warp.fem") and tet4: no mass yet.
+                # Every domain of a part gives its mass today; kept for one
+                # that is added before its mass.
                 raise NotImplementedError(
                     f"part {block.name!r}: the mass of this domain is not built, so it cannot run in a dynamic step"
                 )

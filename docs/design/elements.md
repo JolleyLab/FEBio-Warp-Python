@@ -61,7 +61,7 @@ The open mitral input declares `ShellDomain ... type="elastic-shell"` on quad4 e
 | Curved patch of 9 shells against FEBio | 4e-12 |
 | Pressure on the front and back face | Template, with an exact tangent on request |
 | Nodal normals, thickness from element data | Read by the template |
-| Mass and inertia | Consistent mass for hex8, quad4 shell and truss, as one number per stiffness block ([dynamics.md](dynamics.md)). Not for tet4, which runs through warp.fem |
+| Mass and inertia | Consistent mass for hex8, quad4 shell and truss, as one number per stiffness block ([dynamics.md](dynamics.md)). For tet4, which runs through warp.fem, the mass FEBio's one-point rule gives: density V / 16 in every entry of an element, summed into the blocks of the matrix warp.fem assembles (`FemSolidDomain.mass_coefficients`; the same for hex8 on request) |
 | Trusses and springs sharing leaflet nodes | Draft, static and dynamic: a quad4 patch held by truss chords matches FEBio to 4e-12 ([trusses_and_springs.md](trusses_and_springs.md)) |
 | The linear solve at application size | Direct solves carry the open mitral input; iterative solves open. In [linear_solve.md](linear_solve.md) |
 
