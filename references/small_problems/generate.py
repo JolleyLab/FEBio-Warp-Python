@@ -903,6 +903,98 @@ def penta6_block(dynamic=False):
     )
 
 
+def tri3_shell_patch(dynamic=False):
+    """A patch of tri3 shells under loads: {how}.
+
+    A curved sheet (z = 0.2 x^2 + 0.1 x y over the unit square) of 3 x 3
+    cells, each cut into two triangles: 18 tri3 `elastic-shell` elements on
+    16 nodes, neo-Hookean (E = 1, v = 0.3, density = 2), thickness 0.1 from
+    the domain. The edge x = 0 is clamped: displacement and shell
+    displacement fixed. A nodal force of 2e-4 in z on each node of the edge
+    x = 1 and a body force of type "const" of 0.02 per unit mass in y.
+
+    {loading}
+
+    The sheet is curved, so the nodal directors are averages over elements
+    that meet at an angle, and every node off the clamped edge is free on
+    both faces: the displacements depend on the size of the internal force
+    and, through the body force, on the mass of the elements. FEBio's tri3
+    shell has six integration points (FEShellTri3G6), the points of penta6,
+    and with a coupled material runs as "elastic-shell". Suite sh65 is the
+    larger tri3 problem (11,985 nodes); the loads here are a nodal force and
+    a body force and not a pressure, which is read on quad4 facets only.
+    """
+    n = 3
+    sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
+    triangles = []
+    for c in sheet.elems.values():
+        triangles.append([c[0], c[1], c[2]])
+        triangles.append([c[0], c[2], c[3]])
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in sheet.nodes.items()
+    )
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{k + 1}">{",".join(map(str, t))}</elem>' for k, t in enumerate(triangles)
+    )
+    loads = [
+        '\t\t<nodal_load name="lift" node_set="free_edge" type="nodal_load">\n'
+        "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+        '\t\t\t<scale lc="1">2e-4</scale>\n\t\t</nodal_load>',
+        '\t\t<body_load name="push" type="const">\n'
+        '\t\t\t<x>0</x>\n\t\t\t<y lc="1">0.02</y>\n\t\t\t<z>0</z>\n'
+        "\t\t</body_load>",
+    ]
+    if dynamic:
+        how = "a dynamic step with mass damping"
+        loading = (
+            "Both loads are stepped on at t = 0 and mass damping has C = 2: dynamic analysis, 100 steps\n"
+            "of 0.05. The patch swings and settles; the inertia and the damping act through the\n"
+            "consistent mass of the shell elements."
+        )
+        loads.append(
+            '\t\t<body_load elem_set="Part1" type="mass damping">\n\t\t\t<C>2</C>\n\t\t</body_load>'
+        )
+        ctrl, curve = control("DYNAMIC", steps=100, dt=0.05), load_curve(1, [(0, 1), (5, 1)])
+    else:
+        how = "static"
+        loading = "Both loads ramp up over ten static steps."
+        ctrl, curve = control(steps=10, dt=0.1), load_curve(1, [(0, 0), (1, 1)])
+    doc = inspect.cleandoc(tri3_shell_patch.__doc__).format(how=how, loading=loading)
+    records = ['<node_data data="ux;uy;uz" delim=","/>']
+    if dynamic:
+        records.append('<node_data data="vx;vy;vz" delim=","/>')
+    records.append(f'<element_data data="{S_VARS}" delim=","/>')
+    return deck(
+        doc,
+        [
+            ctrl,
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tri3" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
+                nodeset("free_edge", sheet.edge(lambda i, j: i == n)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Part1" mat="m" type="elastic-shell">\n'
+                "\t\t\t<shell_thickness>0.1</shell_thickness>\n\t\t</ShellDomain>",
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="clamp_front" node_set="clamped" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp_back" node_set="clamped" type="zero shell displacement">\n'
+                "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", curve),
+            output(*records),
+        ],
+    )
+
+
 def edge_on_plate():
     """An edge pressed onto a plate under the edge-to-surface contact potential.
 
@@ -3407,6 +3499,9 @@ def main() -> None:
     cases["bk_penta6_block"] = (penta6_block(), 2, ["penta6", "const", "nodal_load"])
     cases["bk_penta6_dynamic"] = (
         penta6_block(dynamic=True), 2, ["penta6", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
+    cases["sh_tri3_patch"] = (tri3_shell_patch(), 2, ["tri3", "elastic-shell", "const", "nodal_load"])
+    cases["sh_tri3_dynamic"] = (
+        tri3_shell_patch(dynamic=True), 2, ["tri3", "elastic-shell", "mass damping", "const", "dynamic"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip

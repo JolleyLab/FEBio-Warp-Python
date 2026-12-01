@@ -195,10 +195,10 @@ def _make_state_kernels(nodes: int):
 
 @wp.kernel
 def _shell_thickness(
-    X: wp.array2d(dtype=vec3d),  # (E, 8): nodes 0..3 the back face, 4..7 the front face
+    X: wp.array2d(dtype=vec3d),  # (E, 2 m): the m nodes of the back face, then those of the front face
     emap: wp.array2d(dtype=wp.int32),
     u: wp.array(dtype=vec3d),
-    thickness: wp.array2d(dtype=wp.float64),  # (E, 4)
+    thickness: wp.array2d(dtype=wp.float64),  # (E, m): 4 for quad4, 3 for tri3
 ):
     """Current thickness of a shell element at each of its nodes: the length
     of the current director, front face position minus back face position.
@@ -206,7 +206,8 @@ def _shell_thickness(
     of the director FENode::m_dt of node j, and FEPlotShellThickness writes
     m_ht per element and node."""
     e, j = wp.tid()
-    front = X[e, j + 4] + u[emap[e, j + 4]]
+    m = thickness.shape[1]
+    front = X[e, j + m] + u[emap[e, j + m]]
     back = X[e, j] + u[emap[e, j]]
     thickness[e, j] = wp.length(front - back)
 
@@ -367,14 +368,23 @@ def _make_newton_tangent_kernel(bound):
 
 class BrickDomain(Term):
     """One element block with one material: FEBio "elastic-solid" on hex8 or
-    on penta6, or "elastic-shell" on quad4 (front and back face as the
-    brick's two faces).
+    on penta6, or "elastic-shell" on quad4 or tri3 (front and back face as
+    the two faces of the brick or of the wedge).
 
     The kernels are those of an isoparametric solid with n nodes and Q
     integration points; the element gives the tables (elements/brick8.py,
     `element_tables`). hex8 and the quad4 shell: FEHex8G8, 8 nodes and 8
-    points. penta6: FEPenta6G6, 6 nodes and 6 points (the dedicated wedge
-    kernel of docs/design/elements.md, section 6).
+    points. penta6 and the tri3 shell: FEPenta6G6, 6 nodes and 6 points (the
+    dedicated wedge kernel of docs/design/elements.md, section 6).
+
+    A tri3 shell as a wedge. FEBio's shell interpolates the position through
+    the thickness between the back face and the front face of the element,
+    x = sum_i M_i(r, s) ((1 - t) / 2 x_i^back + (1 + t) / 2 x_i^front), with
+    M_i = (1 - r - s, r, s) for tri3. Those are the shape functions of
+    penta6 with nodes 0, 1, 2 the back face and 3, 4, 5 the front face, and
+    FEShellTri3G6 has the six points and the weight of FEPenta6G6. So the
+    shell is evaluated as that wedge, as the quad4 shell is as the brick;
+    only the node and entry maps differ (analysis/steps.py, select_domain).
     """
 
     internal = True
@@ -382,7 +392,9 @@ class BrickDomain(Term):
     def __init__(self, name, febio_type, bound, X, emap, n_entries, model, device, element: str = "hex8"):
         self.name = name
         self.febio_type = febio_type
-        self.element_type = element if febio_type == "elastic-solid" else "quad4"
+        # A shell is run as the solid its two faces make: quad4 as the brick,
+        # tri3 as the wedge.
+        self.element_type = element if febio_type == "elastic-solid" else {"hex8": "quad4", "penta6": "tri3"}[element]
         self.element = element
         _, shape_derivatives, weights = element_tables(element)
         self.nodes = shape_derivatives.shape[1]
@@ -565,13 +577,15 @@ class BrickDomain(Term):
 
     def shell_thickness(self, state: State):
         """Current thickness at the four nodes of every shell element of
-        `state`, on the device: (E, 4). Shell parts only."""
+        `state`, on the device: (E, 4) for quad4, (E, 3) for tri3. Shell
+        parts only."""
         if self.febio_type != "elastic-shell":
             raise KeyError("shell thickness: not a shell part")
-        thickness = wp.zeros((self.count, 4), dtype=wp.float64, device=self.device, requires_grad=True)
+        corners = self.nodes // 2
+        thickness = wp.zeros((self.count, corners), dtype=wp.float64, device=self.device, requires_grad=True)
         wp.launch(
             _shell_thickness,
-            dim=(self.count, 4),
+            dim=(self.count, corners),
             inputs=[self.X, self.emap, state.u],
             outputs=[thickness],
             device=self.device,

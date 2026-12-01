@@ -223,6 +223,27 @@
   ]
  },
  {
+  "case": "sh_tri3_patch",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "sh_tri3_dynamic",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "mass damping",
+   "const",
+   "dynamic"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [
