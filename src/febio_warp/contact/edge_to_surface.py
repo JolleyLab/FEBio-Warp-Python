@@ -173,11 +173,18 @@ class EdgeToSurfacePotential(Term):
         """Point pairs within R_out at the last `update`."""
         return self.candidates
 
-    #: No node may move farther than R_out in one iterate, or an edge point
-    #: could pass through the surface unseen (as for the contact potential).
+    #: Whether a step in which a node moves farther than R_out in one iterate
+    #: is rejected. A rule of this code, not of FEBio, and off unless
+    #: `build_system` is given contact_step_limit="R_out": the interface is
+    #: FEBio's, and FEBio leaves the step to the line search.
+    step_rule = False
+
+    #: The largest move of a node in one iterate that the interface accepts,
+    #: or None without the rule. Beyond R_out an edge point could pass
+    #: through the surface unseen (as for the contact potential).
     @property
-    def max_move(self) -> float:
-        return self.r_out
+    def max_move(self) -> float | None:
+        return self.r_out if self.step_rule else None
 
     def update(self, state: State) -> int:
         wp.launch(
