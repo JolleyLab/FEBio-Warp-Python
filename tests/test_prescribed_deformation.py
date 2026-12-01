@@ -12,8 +12,8 @@ eight nodes are all under this condition, with FEBio's stress stored at
 every state. Until now those references were compared with the material
 laws evaluated on their own (tests/test_febio_agreement_material_point.py);
 here the same inputs go through the run path, from the file to the stress of
-the element. The uncoupled Holzapfel-Gasser-Ogden ones wait for the
-three-field element.
+the element. The uncoupled Holzapfel-Gasser-Ogden ones run on the
+three-field solid, as in FEBio.
 
 The condition exposes no parameter, so there is no gradient check: `scale`
 and `F` are read as numbers.
@@ -37,9 +37,9 @@ from warp_febio.io import read_feb
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 
-# The material point inputs this run path can run today: every one but the
-# uncoupled Holzapfel-Gasser-Ogden ones, which FEBio runs on a three-field
-# element. The first is in the quick tier.
+# The material point inputs, all of which this run path runs. The uncoupled
+# Holzapfel-Gasser-Ogden ones run on the three-field solid, as in FEBio
+# (elements/three_field_domain.py). The first is in the quick tier.
 QUICK = ("mp_neo_hookean_general",)
 FULL = (
     "mp_isotropic_elastic_general",
@@ -51,7 +51,7 @@ FULL = (
     "mp_hgo_unconstrained_general",
     "mp_hgo_unconstrained_rotated_general",
 )
-WAITING = ("mp_hgo_uncoupled_biaxial", "mp_hgo_uncoupled_general", "mp_hgo_uncoupled_rotated_general")
+UNCOUPLED = ("mp_hgo_uncoupled_biaxial", "mp_hgo_uncoupled_general", "mp_hgo_uncoupled_rotated_general")
 
 
 def load(case):
@@ -122,19 +122,18 @@ class FieldTableTests(unittest.TestCase):
 
 class CoverageTests(unittest.TestCase):
     def test_the_material_point_inputs_are_supported(self):
-        for case in QUICK + FULL:
+        for case in QUICK + FULL + UNCOUPLED:
             with self.subTest(case):
                 report = inspect_model(load(case)[1])
                 self.assertTrue(report.runnable, msg=report.table())
                 row = next(e for e in report.entries if e.febio_name == prescribed_deformation.TYPE)
                 self.assertIn("8 nodes", row.note)
 
-    def test_the_uncoupled_ones_wait_for_the_three_field_element_only(self):
-        for case in WAITING:
+    def test_the_uncoupled_ones_run_as_three_field(self):
+        for case in UNCOUPLED:
             with self.subTest(case):
                 report = inspect_model(load(case)[1])
-                self.assertFalse(report.runnable)
-                self.assertNotIn(prescribed_deformation.TYPE, [e.febio_name for e in report.missing()])
+                self.assertIn("three-field-solid, hex8", [e.febio_name for e in report.entries])
 
     def test_what_is_not_read_is_refused(self):
         def note(change):
@@ -180,9 +179,9 @@ class FebioAgreementTests(unittest.TestCase):
             with self.subTest(case):
                 self.compare(case)
 
-    @full_tier("eight more material point inputs through the run path; a few seconds each")
-    def test_every_coupled_material_point_input(self):
-        for case in FULL:
+    @full_tier("eleven more material point inputs through the run path; a few seconds each")
+    def test_every_other_material_point_input(self):
+        for case in FULL + UNCOUPLED:
             with self.subTest(case):
                 self.compare(case)
 

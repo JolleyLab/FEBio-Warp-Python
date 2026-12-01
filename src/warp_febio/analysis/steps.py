@@ -50,7 +50,7 @@ from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
-from ..elements import beam_domain
+from ..elements import beam_domain, three_field_domain
 from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
@@ -113,6 +113,22 @@ def beam_coverage(model, block, dom) -> list:
         else:
             rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
     return rows
+
+
+def is_three_field(model, block, dom) -> bool:
+    """A part FEBio runs as "three-field-solid": a solid part of hex8 or
+    penta6 with an uncoupled material, unless its domain names another type
+    (FESolidDomainFactory: three_field is on by default for these shapes,
+    and never for tet4)."""
+    if dom.kind != "SolidDomain" or block.febio_type not in three_field_domain.ELEMENTS:
+        return False
+    if dom.params.attrs.get("type") not in (None, three_field_domain.TYPE):
+        return False
+    try:
+        bound, _ = bind_material(model.material(dom.material), model, uncoupled=True)
+    except KeyError:
+        return False
+    return bound is not None and bound.model.formulation == "uncoupled"
 
 
 def line_support(model, block, dom):
@@ -178,6 +194,7 @@ def inspect_model(model):
         tied_rigid_nodes=True,
         surface_conditions=True,
         deformation_conditions=True,
+        three_field_support=is_three_field,
     )
     return report
 
@@ -221,9 +238,21 @@ def select_domain(
         )
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
-    bound, _ = bind_material(model.material(dom.material), model)
+    three_field = is_three_field(model, block, dom)
+    bound, _ = bind_material(model.material(dom.material), model, uncoupled=three_field)
     conn = block.connectivity
     nodes = model.mesh.nodes
+    if three_field:
+        return three_field_domain.ThreeFieldDomain(
+            block.name,
+            bound,
+            nodes[conn],
+            fields.entries_of("displacement", conn),
+            fields.count,
+            model,
+            device,
+            element=block.febio_type,
+        )
     if dom.kind == "SolidDomain":
         if block.febio_type == "penta6":
             # The six-node wedge on the dedicated kernel, with FEBio's six

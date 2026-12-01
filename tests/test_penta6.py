@@ -199,14 +199,15 @@ class CoverageTests(unittest.TestCase):
                 self.assertTrue(report.runnable, msg=report.table())
                 self.assertIn("elastic-solid, penta6", [e.febio_name for e in report.entries])
 
-    def test_penta6_with_an_uncoupled_material_waits_for_the_three_field_element(self):
+    def test_penta6_with_an_uncoupled_material_is_the_three_field_solid(self):
+        """As FEBio chooses (FESolidDomainFactory); tests/test_three_field.py."""
         _, model = load("bk_penta6_block")
         _, other = load("bk_hgo_three_field")
         model.materials[0] = other.materials[0]
         model.domains[0].material = other.materials[0].name
         report = inspect_model(model)
-        self.assertFalse(report.runnable)
-        self.assertIn("multi-field", " ".join(e.note for e in report.missing()))
+        self.assertTrue(report.runnable, msg=report.table())
+        self.assertIn("three-field-solid, penta6", [e.febio_name for e in report.entries])
 
 
 class FebioAgreementTests(unittest.TestCase):
