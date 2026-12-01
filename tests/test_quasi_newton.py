@@ -32,14 +32,14 @@ import warp as wp
 import warp.sparse
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import SolveError
-from warp_febio.io import read_feb
-from warp_febio.model.model import Record
-from warp_febio.solvers.linear.warp_linear import dense, factor
-from warp_febio.solvers.nonlinear import newton
-from warp_febio.solvers.nonlinear.newton import (
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import SolveError
+from febio_warp.io import read_feb
+from febio_warp.model.model import Record
+from febio_warp.solvers.linear.warp_linear import dense, factor
+from febio_warp.solvers.nonlinear import newton
+from febio_warp.solvers.nonlinear.newton import (
     BFGS,
     Broyden,
     FullNewton,
@@ -468,7 +468,7 @@ class AcrossSteps(unittest.TestCase):
         """The default strategy solves through `factor` and `back_solve`
         where the method has factors, so the two are counted apart; an
         iterative method and "cudss-reuse" go through `solve` in one call."""
-        from warp_febio.solvers.linear import warp_linear
+        from febio_warp.solvers.linear import warp_linear
 
         A, K = spd_matrix()
         b = np.random.default_rng(3).normal(size=3 * N)

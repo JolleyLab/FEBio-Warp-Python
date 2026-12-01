@@ -21,7 +21,7 @@ The solver calls `update` as often as it likes within a step, always from the
 same committed state. On convergence it swaps the trial array into the
 committed one; on a rejected step it discards the trial. Nothing is updated in
 place. This mirrors FEBio's material point Init/Update and the commit/rollback
-in warp_febio/contracts.py, and it keeps the update a pure function, which is
+in febio_warp/contracts.py, and it keeps the update a pure function, which is
 what makes it differentiable and safe to run in parallel.
 """
 

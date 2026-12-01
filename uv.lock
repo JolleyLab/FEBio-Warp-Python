@@ -988,7 +988,7 @@ wheels = [
 ]
 
 [[package]]
-name = "warp-febio"
+name = "febio-warp"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

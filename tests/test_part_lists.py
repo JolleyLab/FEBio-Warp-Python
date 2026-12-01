@@ -65,13 +65,13 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb, write_feb
-from warp_febio.io.xplt import plot_file_from_results
-from warp_febio.loads import body_load, mass_damping
-from warp_febio.model import Mesh
-from warp_febio.output.logdata import log_records
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb, write_feb
+from febio_warp.io.xplt import plot_file_from_results
+from febio_warp.loads import body_load, mass_damping
+from febio_warp.model import Mesh
+from febio_warp.output.logdata import log_records
 
 wp.config.quiet = True
 

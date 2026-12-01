@@ -40,11 +40,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import State
-from warp_febio.io import read_feb
-from warp_febio.io.state_file import read_state, write_state
-from warp_febio.model import Record
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import State
+from febio_warp.io import read_feb
+from febio_warp.io.state_file import read_state, write_state
+from febio_warp.model import Record
 
 wp.config.quiet = True
 
@@ -269,7 +269,7 @@ class Refused(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "entries"):
                 read_state(path, other)
             np.savez(path, u=np.zeros((3, 3)))
-            with self.assertRaisesRegex(ValueError, "not a warp-febio state file"):
+            with self.assertRaisesRegex(ValueError, "not a febio-warp state file"):
                 read_state(path, other)
 
 

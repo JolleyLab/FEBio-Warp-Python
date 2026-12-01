@@ -12,7 +12,7 @@ import unittest
 import numpy as np
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io import read_feb, read_feb_string, read_xplt, write_feb, write_xplt
+from febio_warp.io import read_feb, read_feb_string, read_xplt, write_feb, write_xplt
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -35,7 +35,7 @@ except ImportError:
     HAVE_WARP = False
 
 
-needs_warp = unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+needs_warp = unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 
 
 class WithoutWarp(unittest.TestCase):
@@ -47,8 +47,8 @@ class WithoutWarp(unittest.TestCase):
 
         code = (
             "import sys; sys.modules['warp'] = None\n"
-            "import warp_febio, warp_febio.model\n"
-            "from warp_febio.io import read_feb, write_feb, read_xplt, write_xplt\n"
+            "import febio_warp, febio_warp.model\n"
+            "from febio_warp.io import read_feb, write_feb, read_xplt, write_xplt\n"
             f"m = read_feb({os.path.join(SINGLE, 'hex8_neo_hookean.feb')!r})\n"
             "assert len(m.mesh.nodes) == 8\n"
         )
@@ -106,7 +106,7 @@ class FebReadWrite(unittest.TestCase):
 
     @needs_warp
     def test_unknown_section_is_reported_and_blocks_the_run(self):
-        from warp_febio.compiled import inspect
+        from febio_warp.compiled import inspect
 
         with open(os.path.join(SINGLE, "hex8_neo_hookean.feb")) as f:
             text = f.read()
@@ -188,7 +188,7 @@ class NothingDroppedUnseen(unittest.TestCase):
         self.assertIn(("Mesh/NodeSet 'b'", "name used more than once"), found)
 
     def test_malformed_input_is_named(self):
-        from warp_febio.io import FebFormatError
+        from febio_warp.io import FebFormatError
 
         head = '<febio_spec version="4.0"><Mesh><Nodes>'
         for text, expected in (
@@ -253,7 +253,7 @@ class PlotFiles(unittest.TestCase):
 
 class LoadCurves(unittest.TestCase):
     def test_interpolation_follows_febio_point_curve(self):
-        from warp_febio.model import LoadController, Record
+        from febio_warp.model import LoadController, Record
 
         pts = np.array([[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [4.0, 2.0]])
 
@@ -291,8 +291,8 @@ class Coverage(unittest.TestCase):
     def test_shell_on_solid_is_refused(self):
         """Found by the FEBio suite (sh48, sh50): shells sharing nodes with solids
         need FEBio's shell-solid interface, which is not implemented."""
-        from warp_febio.compiled import inspect
-        from warp_febio.model import Domain, ElementBlock, Record
+        from febio_warp.compiled import inspect
+        from febio_warp.model import Domain, ElementBlock, Record
 
         model = read_feb(os.path.join(SINGLE, "hex8_neo_hookean.feb"))
         model.mesh.blocks.append(
@@ -312,8 +312,8 @@ class Coverage(unittest.TestCase):
         )
 
     def test_mitral_input_is_reported_not_runnable(self):
-        from warp_febio.compiled import compile, inspect
-        from warp_febio.coverage import CoverageError
+        from febio_warp.compiled import compile, inspect
+        from febio_warp.coverage import CoverageError
 
         model = read_feb(os.path.join(ORIGINALS, "cardiofem", "valve_pressurization", "mitral_p2prolapse.feb"))
         report = inspect(model)
@@ -343,8 +343,8 @@ class SingleElement(unittest.TestCase):
     """Read a FEBio input, solve in Warp, write results, compare with FEBio."""
 
     def solve(self, name, folder=SINGLE, linear_solver="direct"):
-        from warp_febio.analysis.static import run
-        from warp_febio.compiled import compile
+        from febio_warp.analysis.static import run
+        from febio_warp.compiled import compile
 
         model = read_feb(os.path.join(folder, name + ".feb"))
         compiled = compile(model, device=DEVICE)
@@ -439,8 +439,8 @@ class SingleElement(unittest.TestCase):
     def test_tangent_is_the_derivative_of_the_residual(self):
         import warp as wp
 
-        from warp_febio.analysis.static import dense, evaluate, tangent_matrix
-        from warp_febio.compiled import State, compile
+        from febio_warp.analysis.static import dense, evaluate, tangent_matrix
+        from febio_warp.compiled import State, compile
 
         rng = np.random.default_rng(0)
         for name in CASES:
@@ -472,7 +472,7 @@ class VtkOutput(unittest.TestCase):
         import vtk
         from vtk.util import numpy_support as ns
 
-        from warp_febio.io import write_vtkhdf
+        from febio_warp.io import write_vtkhdf
 
         for name in CASES:
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
@@ -494,7 +494,7 @@ class VtkOutput(unittest.TestCase):
 
     def test_vtk_grid_to_model_to_feb(self):
         """The Slicer direction: a VTK mesh becomes a Model and a .feb that reads back."""
-        from warp_febio.io.vtk_adapter import model_from_vtk, model_to_vtk
+        from febio_warp.io.vtk_adapter import model_from_vtk, model_to_vtk
 
         for name in CASES:
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:

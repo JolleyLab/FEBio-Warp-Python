@@ -17,14 +17,14 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.dynamics import TimeIntegration, lumped_mass, new_dynamic_state, update_kinematics
-from warp_febio.analysis.steps import build_system, inspect_model
-from warp_febio.elements.brick8 import consistent_mass
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.solvers.linear.warp_linear import dense
-from warp_febio.solvers.nonlinear.newton import NewtonSettings, solve_step
+from febio_warp.analysis.dynamics import TimeIntegration, lumped_mass, new_dynamic_state, update_kinematics
+from febio_warp.analysis.steps import build_system, inspect_model
+from febio_warp.elements.brick8 import consistent_mass
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.solvers.linear.warp_linear import dense
+from febio_warp.solvers.nonlinear.newton import NewtonSettings, solve_step
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SMALL_MESHES = ROOT / "references" / "small_meshes"

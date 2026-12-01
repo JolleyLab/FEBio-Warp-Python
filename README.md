@@ -23,8 +23,8 @@ runs through closure. Interfaces will change.
 
 ```bash
 uv sync --extra dev                                                        # environment with Warp
-uv run -m warp_febio inspect references/single_element/hex8_pressure.feb   # what the input needs, and whether it can run
-uv run -m warp_febio run references/single_element/hex8_pressure.feb -o hex8_pressure.xplt
+uv run -m febio_warp inspect references/single_element/hex8_pressure.feb   # what the input needs, and whether it can run
+uv run -m febio_warp run references/single_element/hex8_pressure.feb -o hex8_pressure.xplt
 uv run examples/run_path/basic_example.py                                  # the run path step by step, with gradients
 ```
 
@@ -113,7 +113,7 @@ projects, with small generated inputs only where neither has a case that fits.
 
 ### Relation to FEBio's structure
 
-The package layout under `src/warp_febio/` follows FEBio's separation of concerns.
+The package layout under `src/febio_warp/` follows FEBio's separation of concerns.
 
 | FEBio-Warp | FEBio counterpart |
 |---|---|
@@ -156,8 +156,8 @@ The project uses [uv](https://docs.astral.sh/uv/) for environments and
 ```bash
 uv sync --extra dev
 uv run -m unittest discover -s tests -v                                  # quick tier, CPU, about two minutes
-WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v    # the same on a GPU
-WARP_FEBIO_TEST_LEVEL=full uv run -m unittest discover -s tests -v       # full tier, before merging
+FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v    # the same on a GPU
+FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v       # full tier, before merging
 ```
 
 The tests run on CPU or on a GPU and come in two tiers; [CONTRIBUTING](CONTRIBUTING.md#writing-and-running-tests)
@@ -167,7 +167,7 @@ has the details, with formatting and the pre-commit hooks.
 everything the tests use, including Warp. To use the package, the `warp` extra
 (`uv sync --extra warp`, or `pip install -e ".[warp]"`) installs Warp, which compiling and
 running a model needs. Without it, `pip install -e .` installs only the model and the FEBio
-file readers and writers (`warp_febio.model`, `warp_febio.io`), which depend on NumPy alone
+file readers and writers (`febio_warp.model`, `febio_warp.io`), which depend on NumPy alone
 and can be used inside 3D Slicer.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from

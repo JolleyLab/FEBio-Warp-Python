@@ -17,8 +17,8 @@
 #       minor version of Python it was built for.
 #   FEBIO_STUDIO_COMMIT=<hash> FEBIO_COMMIT_FOR_FBS=<hash> tools/build_fbs.sh
 #
-# Prints the folder to put in WARP_FEBIO_FBS_MODULE:
-#   WARP_FEBIO_FBS_MODULE=<folder> uv run -m unittest discover -s tests -p 'test_febio_studio*.py' -v
+# Prints the folder to put in FEBIO_WARP_FBS_MODULE:
+#   FEBIO_WARP_FBS_MODULE=<folder> uv run -m unittest discover -s tests -p 'test_febio_studio*.py' -v
 #
 # The two commits belong together. FEBio Studio's master branch builds
 # against FEBio's master branch (the 4.13 release); against FEBio's develop

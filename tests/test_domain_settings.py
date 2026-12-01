@@ -15,9 +15,9 @@ import copy
 import pathlib
 import unittest
 
-from warp_febio.analysis.steps import inspect_model
-from warp_febio.io import read_feb
-from warp_febio.model import Record
+from febio_warp.analysis.steps import inspect_model
+from febio_warp.io import read_feb
+from febio_warp.model import Record
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 

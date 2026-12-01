@@ -49,5 +49,5 @@ they have not been opened in the FEBio Studio window yet. Read back with `read_x
 FEBio's files in dictionary, nodes and state times; the files differ in size
 by the length of the software name.
 
-To regenerate: `python -m warp_febio run hex8_neo_hookean.feb -o
+To regenerate: `python -m febio_warp run hex8_neo_hookean.feb -o
 febio_warp/hex8_neo_hookean_warp.xplt`, and the same for the shell.

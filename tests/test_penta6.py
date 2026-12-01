@@ -23,12 +23,12 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import State
-from warp_febio.elements import brick8
-from warp_febio.elements.brick_domain import BrickDomain
-from warp_febio.io import read_feb
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
+from febio_warp.elements import brick8
+from febio_warp.elements.brick_domain import BrickDomain
+from febio_warp.io import read_feb
+from febio_warp.solvers.linear.warp_linear import dense
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -180,7 +180,7 @@ class OneElementTests(unittest.TestCase):
         np.testing.assert_allclose(K, K.T, atol=1e-12 * abs(K).max())
 
     def test_inverted_element_is_reported(self):
-        from warp_febio.materials.status import NEGATIVE_JACOBIAN
+        from febio_warp.materials.status import NEGATIVE_JACOBIAN
 
         u = np.zeros((6, 3))
         u[3:, 2] = -1.5  # the top face pushed through the bottom one
@@ -246,7 +246,7 @@ class GradientTests(unittest.TestCase):
         """Every parameter of the system (the material parameters, the
         nodal force, the body force vector) on the static block, against
         central differences."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("bk_penta6_block")
         model.steps[0].control.child("solver").set("dtol", 1e-11)

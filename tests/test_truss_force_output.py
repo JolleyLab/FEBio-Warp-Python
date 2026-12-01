@@ -28,13 +28,13 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.__main__ import main
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import State
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb, read_xplt, write_vtkhdf, write_xplt
-from warp_febio.output.logdata import read_data_file
-from warp_febio.output.truss_force import AXIAL_FORCE, axial_force_from_febio, write_axial_force
+from febio_warp.__main__ import main
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import State
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb, read_xplt, write_vtkhdf, write_xplt
+from febio_warp.output.logdata import read_data_file
+from febio_warp.output.truss_force import AXIAL_FORCE, axial_force_from_febio, write_axial_force
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

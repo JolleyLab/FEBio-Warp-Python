@@ -16,7 +16,7 @@ FEBio-Warp-Python reimplements formulations of the finite element code FEBio on 
 | Gradient | A reverse sweep over the 245 steps: one solve with the transpose of the tangent of each step. It gives the derivative of one output with respect to all 161 parameters |
 | Optimization | Each step is one forward run and one reverse sweep |
 
-Software: cuDSS 0.8.0 (`nvidia-cudss-cu12` 0.8.0.10) through nvmath-python 1.0.1 (`nvmath.sparse.advanced.DirectSolver`), CuPy 14.2.0, Warp 1.19.0, CUDA 12.9 libraries, one Quadro RTX 8000 (48 GB). The wrapper is `src/warp_febio/solvers/linear/cudss.py`: about 100 lines of code when this was measured, about 250 with its comments now. It plans once per pattern (`plan()`), and for each solve writes the new values into the planned buffers and calls `factorize()` and `solve()`. It passes cuDSS's threading layer (`multithreading_lib`), found beside the cuDSS library, so the analysis is multithreaded.
+Software: cuDSS 0.8.0 (`nvidia-cudss-cu12` 0.8.0.10) through nvmath-python 1.0.1 (`nvmath.sparse.advanced.DirectSolver`), CuPy 14.2.0, Warp 1.19.0, CUDA 12.9 libraries, one Quadro RTX 8000 (48 GB). The wrapper is `src/febio_warp/solvers/linear/cudss.py`: about 100 lines of code when this was measured, about 250 with its comments now. It plans once per pattern (`plan()`), and for each solve writes the new values into the planned buffers and calls `factorize()` and `solve()`. It passes cuDSS's threading layer (`multithreading_lib`), found beside the cuDSS library, so the analysis is multithreaded.
 
 ## 2. What was measured
 
@@ -33,7 +33,7 @@ For scale: the same forward run took 134 s before the contact code was changed t
 
 ### A second workload
 
-Shape enforcement of valve leaflets against a fixed target surface (the FINESSE method; public inputs of FEBio model repository project 137), run with the same package and its second cuDSS wrapper (`src/warp_febio/solvers/linear/cudss_reuse.py`, the methods `cudss-padded` and `cudss-reuse`; on `main` since November 28). The numbers of this subsection were measured while that code was being written, on the second GPU of the same machine with the same library versions; they were not re-measured for this note. The three inputs are public and are not stored in this repository.
+Shape enforcement of valve leaflets against a fixed target surface (the FINESSE method; public inputs of FEBio model repository project 137), run with the same package and its second cuDSS wrapper (`src/febio_warp/solvers/linear/cudss_reuse.py`, the methods `cudss-padded` and `cudss-reuse`; on `main` since November 28). The numbers of this subsection were measured while that code was being written, on the second GPU of the same machine with the same library versions; they were not re-measured for this note. The three inputs are public and are not stored in this repository.
 
 | Input | Block rows, blocks | What was measured |
 | --- | --- | --- |

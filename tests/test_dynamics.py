@@ -29,10 +29,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.dynamics import new_dynamic_state, update_kinematics
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb, read_xplt
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.dynamics import new_dynamic_state, update_kinematics
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb, read_xplt
+from febio_warp.solvers.linear.warp_linear import dense
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -158,7 +158,7 @@ class SuiteTests(unittest.TestCase):
     GOLD = {"dy16": (100, 276, 0.0638959555364, 1e-4), "dy07": (100, 200, 3.60040926788, 1e-5)}
 
     def test_dynamic_truss_and_solid_problems(self):
-        from warp_febio.discretization.fields import FREE
+        from febio_warp.discretization.fields import FREE
 
         for name, (steps, iterations, norm, tolerance) in self.GOLD.items():
             with self.subTest(problem=name):
@@ -218,7 +218,7 @@ class GradientTests(unittest.TestCase):
         the state it starts from does not depend on the parameters, and the
         adjoint of the step (the transpose of the exact dynamic tangent) is
         the whole derivative. Several steps: test_sensitivity_over_steps."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("sh_lee_sacks_pressure")
         control = model.steps[0].control

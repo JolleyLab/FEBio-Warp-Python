@@ -13,22 +13,22 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.materials import model as model_api
-from warp_febio.materials import models  # noqa: F401
-from warp_febio.materials import status as material_status
-from warp_febio.materials.compose import solid_mixture
-from warp_febio.materials.conformance import check_model, sample_states
-from warp_febio.materials.exchange import evaluate_exchange
-from warp_febio.materials.geometry import axes_from_vectors, check_axes
-from warp_febio.materials.model import GeometryField, Material, from_spatial
-from warp_febio.materials.models.nitinol import (
+from febio_warp.materials import model as model_api
+from febio_warp.materials import models  # noqa: F401
+from febio_warp.materials import status as material_status
+from febio_warp.materials.compose import solid_mixture
+from febio_warp.materials.conformance import check_model, sample_states
+from febio_warp.materials.exchange import evaluate_exchange
+from febio_warp.materials.geometry import axes_from_vectors, check_axes
+from febio_warp.materials.model import GeometryField, Material, from_spatial
+from febio_warp.materials.models.nitinol import (
     NITINOL_SUPERELASTIC_UNIAXIAL,
     effective_modulus_nitinol,
     published_tpvr_frame,
 )
-from warp_febio.materials.schedule import LoadCurve
-from warp_febio.materials.uniaxial import integrate, make_update_kernel
-from warp_febio.materials.volumetric import PRESSURE_MODELS, make_volumetric
+from febio_warp.materials.schedule import LoadCurve
+from febio_warp.materials.uniaxial import integrate, make_update_kernel
+from febio_warp.materials.volumetric import PRESSURE_MODELS, make_volumetric
 
 
 # Test-only fiber model:  W = (ksi / 4) (I4 - 1)^2,  I4 = a0 . C a0.
@@ -571,7 +571,7 @@ class VolumetricTests(unittest.TestCase):
 class UncoupledModelTests(unittest.TestCase):
     def test_uncoupled_model_is_not_accepted_by_solid_mixture(self):
         """Deviatoric-only models must not be summed like coupled ones."""
-        from warp_febio.materials.compose import solid_mixture
+        from febio_warp.materials.compose import solid_mixture
 
         uncoupled = model_api.get("hgo_uncoupled")
         self.assertEqual(uncoupled.formulation, "uncoupled")

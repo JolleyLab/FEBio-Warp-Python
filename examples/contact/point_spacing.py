@@ -17,7 +17,7 @@ import argparse
 import numpy as np
 import warp as wp
 
-from warp_febio.contact import (
+from febio_warp.contact import (
     ContactPoints,
     ContactPotential,
     PotentialParams,

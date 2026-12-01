@@ -4,7 +4,7 @@ Template for discussion, November 28 and 29, 2026 (v0.8, November 30). v0.8: rel
 
 **What this is.** A reading of the open forward valve inputs in the FEBio model repository against the code on `main`: what each input asks for, which of it exists, and what has to be built before a repair (a clip, a suture, a changed chord) can be simulated and compared with FEBio. It ends with a proposed order and the decisions that order depends on. The contact formulation itself is in [contact.md](contact.md) and [contact_in_run.md](contact_in_run.md) and is not restated.
 
-**How the list was made.** Each input was passed through the coverage report (`uv run -m warp_febio inspect <input>`), then read directly, and the FEBio source at `e4df3f8` was read for each feature the report refuses.
+**How the list was made.** Each input was passed through the coverage report (`uv run -m febio_warp inspect <input>`), then read directly, and the FEBio source at `e4df3f8` was read for each feature the report refuses.
 
 ## 1. The inputs
 

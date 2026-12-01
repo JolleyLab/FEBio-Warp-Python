@@ -26,9 +26,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.check import check_parameter_gradients
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.check import check_parameter_gradients
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 

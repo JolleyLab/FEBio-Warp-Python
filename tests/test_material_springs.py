@@ -14,13 +14,13 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.materials.models.linear_truss import LINEAR_TRUSS, make_truss_function
-from warp_febio.materials.models.nonlinear_spring import (
+from febio_warp.materials.models.linear_truss import LINEAR_TRUSS, make_truss_function
+from febio_warp.materials.models.nonlinear_spring import (
     make_point_function,
     make_spring_kernel,
     nonlinear_spring,
 )
-from warp_febio.materials.uniaxial import make_update_kernel
+from febio_warp.materials.uniaxial import make_update_kernel
 
 wp.config.quiet = True
 

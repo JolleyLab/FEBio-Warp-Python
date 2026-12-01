@@ -11,8 +11,8 @@ No device code: plain tests.
 import math
 import unittest
 
-from warp_febio.model import LoadController, Record
-from warp_febio.model.math_expression import MathExpressionError, compile_time_function
+from febio_warp.model import LoadController, Record
+from febio_warp.model.math_expression import MathExpressionError, compile_time_function
 
 
 def controller(text, var=None):
@@ -77,8 +77,8 @@ class CoverageTests(unittest.TestCase):
     def test_a_math_controller_is_reported(self):
         import pathlib
 
-        from warp_febio.compiled import inspect
-        from warp_febio.io import read_feb
+        from febio_warp.compiled import inspect
+        from febio_warp.io import read_feb
 
         root = pathlib.Path(__file__).resolve().parents[1]
         model = read_feb(root / "references" / "small_problems" / "inputs" / "bm_spun_arm.feb")

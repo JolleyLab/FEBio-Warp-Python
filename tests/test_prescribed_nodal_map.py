@@ -31,10 +31,10 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.constraints.prescribed import PrescribedValueError, nodal_scale
-from warp_febio.discretization.fields import build_field_table
-from warp_febio.io import read_feb, write_feb
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints.prescribed import PrescribedValueError, nodal_scale
+from febio_warp.discretization.fields import build_field_table
+from febio_warp.io import read_feb, write_feb
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

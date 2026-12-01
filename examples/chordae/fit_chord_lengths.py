@@ -33,10 +33,10 @@ import sys
 import numpy as np
 import warp as wp
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.fit import levenberg_marquardt
-from warp_febio.sensitivity.forward import displacement_jacobian, unit_directions
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.fit import levenberg_marquardt
+from febio_warp.sensitivity.forward import displacement_jacobian, unit_directions
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 INPUT = ROOT / "references" / "small_meshes" / "shell_patch_truss_chords.feb"

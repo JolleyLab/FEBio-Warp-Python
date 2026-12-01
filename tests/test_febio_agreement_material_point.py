@@ -19,7 +19,7 @@ tension, and the FEBio-Warp spring is evaluated at the logged elongations.
 
 These are the comparisons of FEBio-Warp with FEBio that need no input
 reader or solver. It is skipped where the material interface
-(``warp_febio.materials.model``) is not present, and for FEBio material
+(``febio_warp.materials.model``) is not present, and for FEBio material
 types FEBio-Warp does not implement.
 """
 
@@ -43,9 +43,9 @@ VOIGT = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
 C_INDEX = [(n % 6, n // 6) for n in range(21)]
 
 try:
-    import warp_febio.materials.models  # noqa: F401  (registers the models)
-    from warp_febio.materials import model as api
-    from warp_febio.materials.geometry import axes_from_vectors
+    import febio_warp.materials.models  # noqa: F401  (registers the models)
+    from febio_warp.materials import model as api
+    from febio_warp.materials.geometry import axes_from_vectors
 except ImportError:
     api = None
 
@@ -95,7 +95,7 @@ def read_input(path):
     return mat.get("type"), params, F, np.array(points)
 
 
-def febio_warp(febio_type, params, F):
+def evaluate_here(febio_type, params, F):
     """Cauchy stress (n, 6) and the 21 logged tangent entries (n, 21)."""
     try:
         model = api.by_febio_type(febio_type)
@@ -155,7 +155,7 @@ class MaterialPointAgreementTest(unittest.TestCase):
                 times = np.array(f_rec["times"])[1:]  # skip the undeformed state
                 scale = np.interp(times, curve[:, 0], curve[:, 1])
                 F = np.eye(3) + scale[:, None, None] * (target - np.eye(3))
-                result = febio_warp(febio_type, params, F)
+                result = evaluate_here(febio_type, params, F)
                 if result is None:
                     self.skipTest(f"no FEBio-Warp model of type {febio_type!r}")
                 stress, tangent = result
@@ -173,8 +173,8 @@ class ChordAgreementTest(unittest.TestCase):
         try:
             import warp as wp
 
-            from warp_febio.materials.models.nonlinear_spring import nonlinear_spring
-            from warp_febio.materials.uniaxial import make_update_kernel
+            from febio_warp.materials.models.nonlinear_spring import nonlinear_spring
+            from febio_warp.materials.uniaxial import make_update_kernel
         except ImportError:
             self.skipTest("no FEBio-Warp model of type 'nonlinear spring'")
         ref = json.loads((CASES / "febio" / "ch_chord_slack_tension.json").read_text())

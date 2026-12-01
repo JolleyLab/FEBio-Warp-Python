@@ -25,12 +25,12 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.materials.febio import bind_material
-from warp_febio.materials.models import lee_sacks_isotropic as lee_sacks
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.materials.febio import bind_material
+from febio_warp.materials.models import lee_sacks_isotropic as lee_sacks
+from febio_warp.solvers.linear.warp_linear import dense
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -294,7 +294,7 @@ class Run(unittest.TestCase):
 
     @full_tier("all 100 steps with BFGS and tangent_scale 10, 3,000 iterations; about a minute on CPU")
     def test_febio_iterations_and_reformations_with_bfgs_over_the_whole_run(self):
-        from warp_febio.solvers.nonlinear import newton
+        from febio_warp.solvers.nonlinear import newton
 
         newton.reset_stats()
         applied, _ = self.iterations(self.bfgs_patch())

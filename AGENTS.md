@@ -16,7 +16,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [README](README.md) before chang
 
 ## Where code goes
 
-- `src/warp_febio/` holds designed and reviewed code. Code enters it through a pull request and review. A large new section or a change of structure starts as a design note in `docs/design/`, for discussion; fixes and small changes need no note, but update a note they make out of date.
+- `src/febio_warp/` holds designed and reviewed code. Code enters it through a pull request and review. A large new section or a change of structure starts as a design note in `docs/design/`, for discussion; fixes and small changes need no note, but update a note they make out of date.
 - `pilots/` holds the initial prototypes. They are not maintained, are excluded from linting, and are not a starting point for new work. Do not import from `pilots/` in the package or its tests.
 - `references/` holds FEBio inputs and results. Do not reformat or edit these files.
 - The targets for new work are FEBio's own test suite and the open models in the FEBio model repository, not the pilot data.
@@ -37,8 +37,8 @@ Always use `unittest`, not pytest.
 
 ```bash
 uv run -m unittest discover -s tests -v                              # quick tier, CPU
-WARP_FEBIO_TEST_LEVEL=full uv run -m unittest discover -s tests -v   # full tier
-WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v   # on a GPU
+FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v   # full tier
+FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v   # on a GPU
 uv run -m unittest discover -s tests -p 'test_material*.py' -v       # a subset
 ```
 

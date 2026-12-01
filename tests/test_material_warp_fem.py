@@ -23,8 +23,8 @@ import warp as wp
 import warp.fem as fem
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.materials import model as model_api
-from warp_febio.materials import models  # noqa: F401
+from febio_warp.materials import model as model_api
+from febio_warp.materials import models  # noqa: F401
 
 AXES = np.array([[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]])
 CASES = {

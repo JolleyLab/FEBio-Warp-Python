@@ -19,12 +19,12 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.materials import model as model_api
-from warp_febio.materials import models  # noqa: F401
-from warp_febio.materials import status as material_status
-from warp_febio.materials.compose import solid_mixture
-from warp_febio.materials.exchange import evaluate_exchange
-from warp_febio.materials.voigt import VOIGT
+from febio_warp.materials import model as model_api
+from febio_warp.materials import models  # noqa: F401
+from febio_warp.materials import status as material_status
+from febio_warp.materials.compose import solid_mixture
+from febio_warp.materials.exchange import evaluate_exchange
+from febio_warp.materials.voigt import VOIGT
 
 # Reference hexahedron: unit cube corners in FEBio hex8 node order.
 CORNERS = np.array(

@@ -33,18 +33,18 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import State
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.materials.models.ogden_truss import (
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.materials.models.ogden_truss import (
     OGDEN_TRUSS,
     SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
     TENSION_ONLY_OGDEN_TRUSS,
     ogden_stress,
 )
-from warp_febio.model import Record
-from warp_febio.sensitivity.check import check_parameter_gradients
+from febio_warp.model import Record
+from febio_warp.sensitivity.check import check_parameter_gradients
 
 wp.config.quiet = True
 

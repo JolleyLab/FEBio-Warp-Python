@@ -25,9 +25,9 @@ from test_material_interface import (  # noqa: E402
     legacy,
 )
 
-from warp_febio.materials import model as model_api  # noqa: E402
-from warp_febio.materials import models  # noqa: E402,F401
-from warp_febio.materials.conformance import check_model, sample_states  # noqa: E402
+from febio_warp.materials import model as model_api  # noqa: E402
+from febio_warp.materials import models  # noqa: E402,F401
+from febio_warp.materials.conformance import check_model, sample_states  # noqa: E402
 
 ROWS = [
     ("cauchy_vs_febio", "Cauchy stress vs FEBio closed form"),

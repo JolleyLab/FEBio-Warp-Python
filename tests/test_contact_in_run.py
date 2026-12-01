@@ -24,10 +24,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import SolveError
-from warp_febio.io import read_feb
-from warp_febio.solvers.nonlinear.newton import NewtonSettings, solve_step
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import SolveError
+from febio_warp.io import read_feb
+from febio_warp.solvers.nonlinear.newton import NewtonSettings, solve_step
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -147,7 +147,7 @@ class SmoothTierTests(unittest.TestCase):
         return system, contact, results, states[-1]
 
     def contact_force_and_energy(self, system, contact, u):
-        from warp_febio.assembly.system import State
+        from febio_warp.assembly.system import State
 
         state = State(0.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
         contact.update(state)
@@ -178,7 +178,7 @@ class SmoothTierTests(unittest.TestCase):
         """The smooth tier keeps its pair list over iterates with a margin
         (in_run.SMOOTH_SKIN). A run without the margin takes the same
         iterations and ends at the same state."""
-        from warp_febio.contact import in_run
+        from febio_warp.contact import in_run
 
         _, contact, with_margin, _ = self.at_the_end("sh_self_contact_fold", "smooth")
         self.assertGreater(contact.potential.search.skin, 0.0)
@@ -222,7 +222,7 @@ class SmoothTierTests(unittest.TestCase):
             system, contact, _, state = self.at_the_end("sh_self_contact_fold", tier)
             u = state.u.numpy().copy()
             self.assertGreater(contact.pairs, 0)
-            from warp_febio.solvers.linear.warp_linear import dense
+            from febio_warp.solvers.linear.warp_linear import dense
 
             contact.update(state)
             free = wp.array(np.ones((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
@@ -259,7 +259,7 @@ class GradientThroughContactTests(unittest.TestCase):
     by several percent."""
 
     def gradients(self, tier, quick=False):
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("sh_self_contact_fold")
         model.steps[0].control.child("solver").set("dtol", 1e-11)

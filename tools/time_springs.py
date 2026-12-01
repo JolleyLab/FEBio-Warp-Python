@@ -13,9 +13,9 @@ import time
 import numpy as np
 import warp as wp
 
-from warp_febio.assembly.system import State
-from warp_febio.elements.discrete_domain import DiscreteDomain
-from warp_febio.materials.models.nonlinear_spring import nonlinear_spring
+from febio_warp.assembly.system import State
+from febio_warp.elements.discrete_domain import DiscreteDomain
+from febio_warp.materials.models.nonlinear_spring import nonlinear_spring
 
 wp.config.quiet = True
 device = sys.argv[1]

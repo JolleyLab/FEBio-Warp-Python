@@ -16,8 +16,8 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
 
 # Two runs of the same model, with the load declared in two places, do the
 # same operations: identical on CPU, 1e-15 on CUDA, where sums are

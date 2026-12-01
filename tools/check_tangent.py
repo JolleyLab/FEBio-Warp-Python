@@ -31,9 +31,9 @@ import time
 
 import warp as wp
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.coloring import check_tangent
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.coloring import check_tangent
+from febio_warp.io import read_feb
 
 
 def main(argv=None):

@@ -37,11 +37,11 @@ import unittest
 import numpy as np
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import IMPLEMENTED, NOT_WRITTEN
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.output.logdata import (
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import IMPLEMENTED, NOT_WRITTEN
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.output.logdata import (
     LogRecord,
     exact_eigen,
     log_records,
@@ -51,7 +51,7 @@ from warp_febio.output.logdata import (
     right_stretch,
     write_logfile,
 )
-from warp_febio.results import Results
+from febio_warp.results import Results
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -301,7 +301,7 @@ class CommandLineTests(unittest.TestCase):
         import contextlib
         import io
 
-        from warp_febio.__main__ import main
+        from febio_warp.__main__ import main
 
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "result.xplt"
@@ -331,7 +331,7 @@ class CommandLineTests(unittest.TestCase):
         import contextlib
         import io
 
-        from warp_febio.__main__ import main
+        from febio_warp.__main__ import main
 
         with tempfile.TemporaryDirectory() as tmp:
             # FEBio was run here: its log has the name ours would take.
@@ -365,7 +365,7 @@ class LogFilePathTests(unittest.TestCase):
         self.with_file = [c for c in logfile.children if "file" in c.attrs]
 
     def test_names_that_leave_the_folder_are_reduced_to_their_last_part(self):
-        from warp_febio.output.logdata import log_file_targets
+        from febio_warp.output.logdata import log_file_targets
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp) / "out"

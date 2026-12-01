@@ -28,9 +28,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
-from warp_febio.loads import body_force, body_load, mass_damping
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
+from febio_warp.loads import body_force, body_load, mass_damping
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

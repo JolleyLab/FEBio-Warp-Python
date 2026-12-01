@@ -311,7 +311,7 @@ Checked on November 26, 2026, for v0.2:
 
 Checked on November 28, 2026, for v0.3:
 
-- The "runs and agrees today" column of section 4 and the tables of sections 3 and 7, against the coverage report of each named input (`python -m warp_febio inspect`) and against the tests on `main`.
+- The "runs and agrees today" column of section 4 and the tables of sections 3 and 7, against the coverage report of each named input (`python -m febio_warp inspect`) and against the tests on `main`.
 - The measurements are those of the linked notes, made on CPU and on a GPU (a workstation with two Quadro RTX 8000), with FEBio 4.13.0 at `e4df3f8` as the reference build.
 
 Not checked:

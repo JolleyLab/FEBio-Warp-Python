@@ -46,10 +46,10 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import IMPLEMENTED
-from warp_febio.io import read_feb, read_xplt, write_xplt
-from warp_febio.model import Record
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import IMPLEMENTED
+from febio_warp.io import read_feb, read_xplt, write_xplt
+from febio_warp.model import Record
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -226,7 +226,7 @@ class ValveOutputTests(unittest.TestCase):
         import vtk
         from vtk.util import numpy_support as ns
 
-        from warp_febio.io import write_vtkhdf
+        from febio_warp.io import write_vtkhdf
 
         path = pathlib.Path(self.tmp.name) / "out.vtkhdf"
         write_vtkhdf(self.model, self.results, path)
@@ -313,7 +313,7 @@ class SolidFacetCellTests(unittest.TestCase):
         import vtk
         from vtk.util import numpy_support as ns
 
-        from warp_febio.io import write_vtkhdf
+        from febio_warp.io import write_vtkhdf
 
         model = read_feb(CASES / "inputs" / "bk_contact_potential_patch.feb")
         model.output.child("plotfile").children.append(Record("var", {"type": "contact pressure"}))

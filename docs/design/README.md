@@ -1,7 +1,7 @@
 # Design notes
 
 One note per development area. A note states the formulation, the FEBio source it follows, the
-interfaces it adds to `src/warp_febio/`, and how the implementation will be verified. A note is
+interfaces it adds to `src/febio_warp/`, and how the implementation will be verified. A note is
 added or updated in the same pull request as the code it describes, or ahead of it for discussion.
 
 Start with the [design overview](overview.md): one page on how the pieces fit, what state each is in, and what is only a first template. [deviations.md](deviations.md) lists where the code differs from FEBio, why, and how to get FEBio's behavior back.

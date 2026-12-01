@@ -23,23 +23,23 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import State
-from warp_febio.discretization.fields import FREE
-from warp_febio.elements.discrete_domain import DiscreteDomain
-from warp_febio.elements.line2 import sum_axial_force
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.materials.discrete import chord_curve_closed_form, resolve_discrete_material
-from warp_febio.materials.models.linear_spring import (
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import State
+from febio_warp.discretization.fields import FREE
+from febio_warp.elements.discrete_domain import DiscreteDomain
+from febio_warp.elements.line2 import sum_axial_force
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.materials.discrete import chord_curve_closed_form, resolve_discrete_material
+from febio_warp.materials.models.linear_spring import (
     LINEAR_SPRING,
     SMOOTH_TENSION_ONLY_LINEAR_SPRING,
     TENSION_ONLY_LINEAR_SPRING,
 )
-from warp_febio.materials.models.linear_truss import TENSION_ONLY_LINEAR_TRUSS
-from warp_febio.materials.models.nonlinear_spring import nonlinear_spring
-from warp_febio.sensitivity.adjoint import solve_on_tape
-from warp_febio.sensitivity.check import check_parameter_gradients
+from febio_warp.materials.models.linear_truss import TENSION_ONLY_LINEAR_TRUSS
+from febio_warp.materials.models.nonlinear_spring import nonlinear_spring
+from febio_warp.sensitivity.adjoint import solve_on_tape
+from febio_warp.sensitivity.check import check_parameter_gradients
 
 wp.config.quiet = True
 
@@ -408,7 +408,7 @@ class SmoothTensionOnlySpringTests(unittest.TestCase):
         self.assertIs(law, SMOOTH_TENSION_ONLY_LINEAR_SPRING)
         self.assertEqual(values, [15.0, 0.05, 0.01])
         self.assertIn("FEBio-Warp only", issues[0].note)
-        from warp_febio.analysis.steps import inspect_model
+        from febio_warp.analysis.steps import inspect_model
 
         self.assertTrue(inspect_model(model).runnable)
         # In a run it stays within E w / 4 per spring of FEBio's law.
@@ -424,8 +424,8 @@ class SmoothTensionOnlySpringTests(unittest.TestCase):
         """Each of the eight chord sets of the mitral input is a three-point
         curve that is FEBio's tension-only linear spring, so it can be given
         to the smooth law. With zero smoothing the forces are the curve's."""
-        from warp_febio.discretization.fields import build_field_table
-        from warp_febio.elements.line_builders import build_discrete_domains
+        from febio_warp.discretization.fields import build_field_table
+        from febio_warp.elements.line_builders import build_discrete_domains
 
         model = read_feb(MitralChordSetTests.MITRAL)
         fields = build_field_table(model)
@@ -502,8 +502,8 @@ class MitralChordSetTests(unittest.TestCase):
     MITRAL = ROOT / "references/febio/originals/cardiofem/valve_pressurization/mitral_p2prolapse.feb"
 
     def setUp(self):
-        from warp_febio.discretization.fields import build_field_table
-        from warp_febio.elements.line_builders import build_discrete_domains
+        from febio_warp.discretization.fields import build_field_table
+        from febio_warp.elements.line_builders import build_discrete_domains
 
         model = read_feb(self.MITRAL)
         self.fields = build_field_table(model)
@@ -906,7 +906,7 @@ class TensionOnlyTrussRunTests(unittest.TestCase):
         self.assertGreater(abs(N_linear[1] - N_slack[1]) / N_slack[1], 0.05)
 
     def test_coverage_report_says_it_is_not_a_febio_material(self):
-        from warp_febio.analysis.steps import inspect_model
+        from febio_warp.analysis.steps import inspect_model
 
         model = read_feb(CASES / "inputs" / "ch_truss_chords.feb")
         make_tension_only(model)
@@ -1208,7 +1208,7 @@ class ChordLengthRecoveryTests(unittest.TestCase):
 
 class CoverageTests(unittest.TestCase):
     def test_new_inputs_are_runnable_and_unknown_spring_curves_are_refused(self):
-        from warp_febio.analysis.steps import inspect_model
+        from febio_warp.analysis.steps import inspect_model
 
         for case in ("ch_truss_chords", "ch_spring_chords", "ch_chord_slack_tension"):
             self.assertTrue(inspect_model(read_feb(CASES / "inputs" / f"{case}.feb")).runnable, case)

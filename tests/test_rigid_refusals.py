@@ -44,11 +44,11 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.constraints import rigid_parts
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.sensitivity.check import check_parameter_gradients
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints import rigid_parts
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.sensitivity.check import check_parameter_gradients
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 

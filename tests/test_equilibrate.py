@@ -27,12 +27,12 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.restart import equilibrate, rest_measures
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
-from warp_febio.sensitivity.over_steps import run_gradient
-from warp_febio.solvers.nonlinear.newton import STATS, reset_stats
+from febio_warp.analysis.restart import equilibrate, rest_measures
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.adjoint import equilibrium_gradient, parameter_gradient
+from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.solvers.nonlinear.newton import STATS, reset_stats
 
 wp.config.quiet = True
 

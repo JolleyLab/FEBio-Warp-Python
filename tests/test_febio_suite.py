@@ -68,10 +68,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.discretization.fields import FREE
-from warp_febio.io import read_feb
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.discretization.fields import FREE
+from febio_warp.io import read_feb
 
 SUITE = os.environ.get("FEBIO_TEST_SUITE")
 

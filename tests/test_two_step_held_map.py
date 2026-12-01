@@ -46,8 +46,8 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 CASE = "sh_two_step_held_map"

@@ -39,10 +39,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
-from warp_febio.loads import mass_damping
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
+from febio_warp.loads import mass_damping
 
 wp.config.quiet = True
 

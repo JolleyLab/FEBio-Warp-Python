@@ -71,16 +71,16 @@ def main(argv=None):
         wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
         wp.config.deterministic_max_records = args.max_records
 
-    from warp_febio.analysis.choices import FEBIO
-    from warp_febio.analysis.steps import build_system, run
-    from warp_febio.assembly.system import SolveError
-    from warp_febio.io import read_feb
-    from warp_febio.solvers.linear import warp_linear
-    from warp_febio.solvers.nonlinear import newton
+    from febio_warp.analysis.choices import FEBIO
+    from febio_warp.analysis.steps import build_system, run
+    from febio_warp.assembly.system import SolveError
+    from febio_warp.io import read_feb
+    from febio_warp.solvers.linear import warp_linear
+    from febio_warp.solvers.nonlinear import newton
 
     cudss = cudss_reuse = None
     if args.linear_solver.startswith("cudss") or args.nonlinear == "reuse":
-        from warp_febio.solvers.linear import cudss, cudss_reuse
+        from febio_warp.solvers.linear import cudss, cudss_reuse
 
         cudss.DETERMINISTIC = args.cudss_deterministic
         cudss_reuse.reset()

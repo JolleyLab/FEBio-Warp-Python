@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 try:
-    from warp_febio.contact import from_febio_block
-    from warp_febio.io import read_feb
+    from febio_warp.contact import from_febio_block
+    from febio_warp.io import read_feb
 except ImportError:
     from_febio_block = None
 

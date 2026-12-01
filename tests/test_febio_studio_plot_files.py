@@ -1,6 +1,6 @@
 """Plot files written here, loaded by FEBio Studio's own reader.
 
-The writer (`warp_febio.io.write_xplt`) follows FEBio's writer source and is
+The writer (`febio_warp.io.write_xplt`) follows FEBio's writer source and is
 otherwise tested against this repository's reader, which shows only that the
 two agree with each other. These tests load the files with the reader of
 FEBio Studio itself, through its Python module `fbs`
@@ -9,7 +9,7 @@ and compare what it sees with what it sees in FEBio's plot file for the same
 input: mesh, parts, materials, sets, states, data fields and every value.
 
 They need the `fbs` module, which is built beside the repository
-(`tools/build_fbs.sh`) and found through `WARP_FEBIO_FBS_MODULE`; without it
+(`tools/build_fbs.sh`) and found through `FEBIO_WARP_FBS_MODULE`; without it
 every test here is skipped with the reason. See `tests/studio_support.py`.
 
 What this does not show: that the FEBio Studio window draws the model. That
@@ -45,7 +45,7 @@ from studio_support import (
 )
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io.xplt import PLT_DIC_ITEM_TYPE, PLT_NODE_COORDS
+from febio_warp.io.xplt import PLT_DIC_ITEM_TYPE, PLT_NODE_COORDS
 
 REFERENCES = os.path.join(os.path.dirname(__file__), "..", "references")
 SINGLE = os.path.join(REFERENCES, "single_element")
@@ -81,7 +81,7 @@ OUTPUT_SAMPLES = [
 try:
     import warp as wp
 
-    from warp_febio.__main__ import main
+    from febio_warp.__main__ import main
 
     wp.config.quiet = True
     HAVE_WARP = True
@@ -112,7 +112,7 @@ class StoredFiles(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_FBS, FBS_SKIP_REASON)
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class WrittenFiles(unittest.TestCase):
     """Run each sample input, write its plot file, and compare with FEBio's."""
 
@@ -252,7 +252,7 @@ class CompareFindsDamage(unittest.TestCase):
     def test_a_missing_field_is_reported_apart_from_a_wrong_one(self):
         """A file without stress: a difference by default, and the list of
         what is missing when that is allowed."""
-        from warp_febio.io import read_xplt, write_xplt
+        from febio_warp.io import read_xplt, write_xplt
 
         with tempfile.TemporaryDirectory() as tmp:
             plot = read_xplt(self.GOOD)

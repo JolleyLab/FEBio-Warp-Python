@@ -53,19 +53,19 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.dynamics import lumped_mass
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import State
-from warp_febio.contact.objectives import coaptation_measures
-from warp_febio.elements.line_builders import anchor_gradient, move_anchor, truss_ends_at
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.loads import body_force
-from warp_febio.model import Record
-from warp_febio.sensitivity.adjoint import parameter_gradient
-from warp_febio.sensitivity.check import check_parameter_gradients
-from warp_febio.sensitivity.chord_tension import chord_tension, chord_tension_gradient
-from warp_febio.sensitivity.over_steps import run_gradient
+from febio_warp.analysis.dynamics import lumped_mass
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import State
+from febio_warp.contact.objectives import coaptation_measures
+from febio_warp.elements.line_builders import anchor_gradient, move_anchor, truss_ends_at
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.loads import body_force
+from febio_warp.model import Record
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.check import check_parameter_gradients
+from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
+from febio_warp.sensitivity.over_steps import run_gradient
 
 wp.config.quiet = True
 

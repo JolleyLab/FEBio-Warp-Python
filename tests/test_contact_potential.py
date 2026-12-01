@@ -1,7 +1,7 @@
 """Checks for the contact potential: law, derivatives, tape, exclusion, capsules.
 
 Synthetic geometry, FP64. Runs on the device named by the environment
-variable WARP_FEBIO_TEST_DEVICE (default "cpu"); set it to "cuda:0" to run
+variable FEBIO_WARP_TEST_DEVICE (default "cpu"); set it to "cuda:0" to run
 the same checks on a GPU. Tolerances are stated at each assertion.
 """
 
@@ -11,7 +11,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.contact import (
+from febio_warp.contact import (
     ContactInterface,
     ContactPoints,
     ContactPotential,

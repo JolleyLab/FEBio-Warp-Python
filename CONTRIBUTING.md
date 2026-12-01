@@ -34,7 +34,7 @@ When you open a new issue, include enough for someone else to reproduce it:
 
 - Search existing issues and pull requests before starting.
 - Report bugs and propose substantial changes in an issue before opening a pull request. Explain what the change addresses and which simulation workflow needs it.
-- Code enters `src/warp_febio/` through a pull request and review. A large new section (a new area, an interface, a file format, the solver architecture) starts as a design note in `docs/design/`: a template of the approach with its open decisions, for discussion before and alongside the code. Fixes and small changes need no note; if they change what a note says, update the note in the same pull request. A change that raises, answers or settles a question for reviewers also updates its row in [docs/design/open_questions.md](docs/design/open_questions.md), the one page that lists what is open. Exploratory prototypes are welcome under `pilots/`; see the [README](README.md#contributing).
+- Code enters `src/febio_warp/` through a pull request and review. A large new section (a new area, an interface, a file format, the solver architecture) starts as a design note in `docs/design/`: a template of the approach with its open decisions, for discussion before and alongside the code. Fixes and small changes need no note; if they change what a note says, update the note in the same pull request. A change that raises, answers or settles a question for reviewers also updates its row in [docs/design/open_questions.md](docs/design/open_questions.md), the one page that lists what is open. Exploratory prototypes are welcome under `pilots/`; see the [README](README.md#contributing).
 - Discuss new features with the maintainers first. A new material model, element, or contact formulation should come with a concrete use case and an FEBio reference to verify against.
 - An open issue is not an assignment. If you would like to take on an issue someone else filed, ask in the issue first.
 - A fix for a bug you found yourself can go straight to a pull request.
@@ -136,11 +136,11 @@ Tests use `unittest` and live in `tests/`.
 uv run -m unittest discover -s tests -v
 
 # the same on a GPU
-WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
+FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
 # full tier, before merging to main: about 6 minutes on CPU and on a GPU
-WARP_FEBIO_TEST_LEVEL=full uv run -m unittest discover -s tests -v
-WARP_FEBIO_TEST_LEVEL=full WARP_FEBIO_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
+FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v
+FEBIO_WARP_TEST_LEVEL=full FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
 
 # CPU with CUDA hidden, which shows that nothing reaches the GPU
 CUDA_VISIBLE_DEVICES= uv run -m unittest discover -s tests -v
@@ -163,12 +163,12 @@ FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
 
 - `tools/check_tangent.py` runs one input and checks, at its last state, that the tangent the terms assemble is the derivative of the residual, block by block, in a number of residual evaluations that does not grow with the model ([docs/design/sensitivity.md](docs/design/sensitivity.md), section 12). Run it when adding a term or changing a tangent; `--newton` shows how far the tangent Newton uses is from the derivative. `--tape` compares with Warp's differentiation of the residual in place of differences: to round-off, where the term's dependence on the displacements is all in its kernels.
 
-- Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the open application inputs of the FEBio model repository, which are not copied here, need `FEBIO_MODEL_REPOSITORY`, a folder that holds `project_153/` and the like with the files as downloaded (`references/model_repository/README.md`); the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it); the large shell patches run on a GPU only; the tests that load plot files with FEBio Studio's reader need its `fbs` module, built beside the repository by `tools/build_fbs.sh` and named in `WARP_FEBIO_FBS_MODULE`.
+- Some tests need something that is not a dependency and are skipped without it, with the reason in the skip count: the FEBio test suite problems need `FEBIO_TEST_SUITE`; the open application inputs of the FEBio model repository, which are not copied here, need `FEBIO_MODEL_REPOSITORY`, a folder that holds `project_153/` and the like with the files as downloaded (`references/model_repository/README.md`); the `cudss` linear solver needs `nvmath-python` and CuPy on a machine with a GPU (`uv pip install "nvmath-python[cu12]" cupy-cuda12x`, about 4 GB; keep it out of the project environment unless you need it); the large shell patches run on a GPU only; the tests that load plot files with FEBio Studio's reader need its `fbs` module, built beside the repository by `tools/build_fbs.sh` and named in `FEBIO_WARP_FBS_MODULE`.
 - On a machine with many cores, set `OMP_NUM_THREADS` to a small number (4, say) for CPU runs. The small host solves of the tests are slowed down, not sped up, by a library that starts a thread per core.
 - A FEBio reference is made with FEBio built by `tools/build_febio.sh` (see the script for its options). State the FEBio version and commit with every reference, and where a comparison is to FEBio's convergence tolerance and not to round-off, say so in the test.
 
 - Run kernel tests on CPU and, where available, on CUDA. Pass the device explicitly, through `wp.ScopedDevice(device)` or `device=device`, instead of relying on the default device. On a machine with a GPU, Warp's default device is `cuda:0`, so a test that relies on it runs on the GPU even in a CPU run.
-- Two environment variables, read in [`tests/support.py`](tests/support.py): `WARP_FEBIO_TEST_DEVICE` names the device (`cpu` by default, `cuda:0` for a GPU), and `WARP_FEBIO_TEST_LEVEL` the tier (`quick` by default, or `full`).
+- Two environment variables, read in [`tests/support.py`](tests/support.py): `FEBIO_WARP_TEST_DEVICE` names the device (`cpu` by default, `cuda:0` for a GPU), and `FEBIO_WARP_TEST_LEVEL` the tier (`quick` by default, or `full`).
 - A test module that uses Warp starts with `from support import DEVICE, setUpModule, tearDownModule`. While its tests run, `DEVICE` is Warp's current device, and calls that name a device pass `device=DEVICE`. A test that compares CUDA with CPU on purpose names both devices.
 - The quick tier is one representative case per area and is what to run while working. The full tier adds every FEBio suite parameter set, every linear solver on every case and the larger problems. Mark a test that takes more than about 5 seconds on CPU or on a GPU with `@full_tier("what it adds, and about how long")` from `support`, and keep a fast case of the same check in the quick tier. For a gradient check, `check_parameter_gradients` takes `parameters` and `entries` to check a few scalars in the quick tier and all of them in the full tier. In a quick run, full-tier tests show in the skip count with that reason.
 - Before a change is merged to `main`, the full tier passes on CPU and, for code that runs on the device, on a GPU. CI runs the full tier on CPU only, so state in the pull request which GPU the full tier ran on.
@@ -198,6 +198,17 @@ To squash a branch onto the current `main`:
 git fetch https://github.com/JolleyLab/FEBio-Warp-Python.git main
 git reset --soft FETCH_HEAD
 git commit -s
+```
+
+**A branch or a script from before December 1, 2026.** Until that day the package was named with the two words in the other order. The commit that renamed it also changed the pilot package, the environment variables of the tests (now `FEBIO_WARP_TEST_DEVICE`, `FEBIO_WARP_TEST_LEVEL`, `FEBIO_WARP_FBS_MODULE`) and the tag of the restart state file, so a state file written before it is not read. [`tools/rename_to_febio_warp.py`](tools/rename_to_febio_warp.py) makes the same change in any checkout or folder of scripts under git, and can be run again safely. To bring a branch across:
+
+```bash
+git merge <the commit before the rename>         # the branch up to date with the old name
+python tools/rename_to_febio_warp.py apply       # take the file from main if the branch does not have it
+git commit -s -am "Rename the package in this branch"
+git merge -X ours <the rename commit>            # this branch already holds the rename and its own lines
+python tools/rename_to_febio_warp.py verify
+uv sync --extra dev
 ```
 
 ## Pull requests

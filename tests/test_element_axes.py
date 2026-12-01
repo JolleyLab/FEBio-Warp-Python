@@ -25,12 +25,12 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import CoverageError
-from warp_febio.io import read_feb
-from warp_febio.materials.febio import bind_material, element_axes
-from warp_febio.materials.geometry import axes_from_element_vectors, axes_from_vectors
-from warp_febio.model.model import Record
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import CoverageError
+from febio_warp.io import read_feb
+from febio_warp.materials.febio import bind_material, element_axes
+from febio_warp.materials.geometry import axes_from_element_vectors, axes_from_vectors
+from febio_warp.model.model import Record
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -264,7 +264,7 @@ class GradientTests(unittest.TestCase):
         """The material parameters, with the frames in place, against
         central differences. The frames themselves are geometry, not
         parameters: no gradient with respect to them is exposed."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load()
         model.steps[0].control.child("solver").set("dtol", 1e-11)

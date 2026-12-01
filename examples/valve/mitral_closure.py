@@ -45,9 +45,9 @@ import time
 import numpy as np
 import warp as wp
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb, write_xplt
-from warp_febio.output.logdata import read_data_file, write_logfile
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb, write_xplt
+from febio_warp.output.logdata import read_data_file, write_logfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CASE = ROOT / "references" / "febio" / "originals" / "cardiofem" / "valve_pressurization"

@@ -14,24 +14,24 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.materials import model as model_api
-from warp_febio.materials import models  # noqa: F401  (registers the models)
-from warp_febio.materials.conformance import check_model, sample_states
+from febio_warp.materials import model as model_api
+from febio_warp.materials import models  # noqa: F401  (registers the models)
+from febio_warp.materials.conformance import check_model, sample_states
 
 # The pilot implementations are an independent comparison. The input and output
-# draft (pull request 5) moves them from warp_febio.materials to the
-# warp_febio_pilot package under pilots/; support both locations.
+# draft (pull request 5) moves them from febio_warp.materials to the
+# febio_warp_pilot package under pilots/; support both locations.
 try:
-    from warp_febio.materials import neo_hookean as legacy_nh
-    from warp_febio.materials import stvk as legacy_stvk
-    from warp_febio.materials.lee_sacks import evaluate as legacy_lee_sacks
+    from febio_warp.materials import neo_hookean as legacy_nh
+    from febio_warp.materials import stvk as legacy_stvk
+    from febio_warp.materials.lee_sacks import evaluate as legacy_lee_sacks
 except ImportError:
     import sys
 
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "pilots"))
-    from warp_febio_pilot.materials import neo_hookean as legacy_nh
-    from warp_febio_pilot.materials import stvk as legacy_stvk
-    from warp_febio_pilot.materials.lee_sacks import evaluate as legacy_lee_sacks
+    from febio_warp_pilot.materials import neo_hookean as legacy_nh
+    from febio_warp_pilot.materials import stvk as legacy_stvk
+    from febio_warp_pilot.materials.lee_sacks import evaluate as legacy_lee_sacks
 
 # Parameter sets. Lee-Sacks: adult mitral values (kPa) from the valve deck in
 # references/febio/originals/cardiofem/valve_pressurization. The others match

@@ -12,9 +12,9 @@ import unittest
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import CHOICES, DEFAULTS, FEBIO, describe
-from warp_febio.analysis.steps import build_system, inspect_model
-from warp_febio.io import read_feb
+from febio_warp.analysis.choices import CHOICES, DEFAULTS, FEBIO, describe
+from febio_warp.analysis.steps import build_system, inspect_model
+from febio_warp.io import read_feb
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -109,8 +109,8 @@ class ChoiceTests(unittest.TestCase):
     def test_nonlinear_strategy(self):
         """The argument reaches the run, and the report says when the run is
         full Newton where the input asks for updates between reformations."""
-        from warp_febio.analysis.steps import newton_strategy
-        from warp_febio.solvers.nonlinear.newton import BFGS, FullNewton, NewtonSettings
+        from febio_warp.analysis.steps import newton_strategy
+        from febio_warp.solvers.nonlinear.newton import BFGS, FullNewton, NewtonSettings
 
         model = model_of("sh_self_contact_fold")
         solver_record = model.steps[0].control.child("solver")
@@ -153,7 +153,7 @@ class ChoiceTests(unittest.TestCase):
         as implemented, with the choice that follows them; a method that is
         not built is listed as having no effect, and the model still runs
         with the default strategy."""
-        from warp_febio.coverage import QN_METHODS
+        from febio_warp.coverage import QN_METHODS
 
         for method in (*QN_METHODS, "JFNK"):
             with self.subTest(qn_method=method):

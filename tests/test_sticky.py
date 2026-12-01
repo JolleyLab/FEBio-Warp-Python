@@ -114,14 +114,14 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import State
-from warp_febio.constraints import rigid
-from warp_febio.contact import sticky
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.sensitivity.adjoint import adjoint_solve
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
+from febio_warp.constraints import rigid
+from febio_warp.contact import sticky
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.sensitivity.adjoint import adjoint_solve
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 SUITE = os.environ.get("FEBIO_TEST_SUITE")

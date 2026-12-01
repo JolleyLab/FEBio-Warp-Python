@@ -40,14 +40,14 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, collect, enter_step, inspect_model, run
-from warp_febio.contact.objectives import coaptation_measures
-from warp_febio.coverage import NO_EFFECT
-from warp_febio.discretization.fields import FIXED, FREE
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.sensitivity.check import check_parameter_gradients
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.steps import build_system, collect, enter_step, inspect_model, run
+from febio_warp.contact.objectives import coaptation_measures
+from febio_warp.coverage import NO_EFFECT
+from febio_warp.discretization.fields import FIXED, FREE
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.sensitivity.check import check_parameter_gradients
+from febio_warp.solvers.linear.warp_linear import dense
 
 SUITE = os.environ.get("FEBIO_TEST_SUITE")
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"

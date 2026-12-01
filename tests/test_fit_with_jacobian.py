@@ -29,7 +29,7 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.sensitivity.fit import levenberg_marquardt
+from febio_warp.sensitivity.fit import levenberg_marquardt
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 

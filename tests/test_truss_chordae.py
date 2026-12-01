@@ -49,14 +49,14 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.choices import FEBIO
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.assembly.system import SolveError, State
-from warp_febio.elements.line_builders import slack_junctions
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.materials.models.linear_truss import SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
-from warp_febio.model import Record
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import SolveError, State
+from febio_warp.elements.line_builders import slack_junctions
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.materials.models.linear_truss import SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+from febio_warp.model import Record
 
 wp.config.quiet = True
 

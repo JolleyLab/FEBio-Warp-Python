@@ -7,7 +7,7 @@ module is not on PyPI or conda. It is built from FEBio Studio's source with
 ``tools/build_fbs.sh``, kept outside this repository, and found through one
 environment variable:
 
-    WARP_FEBIO_FBS_MODULE   the folder that holds ``fbs.*.so`` (or the file)
+    FEBIO_WARP_FBS_MODULE   the folder that holds ``fbs.*.so`` (or the file)
 
 Without it, an ``fbs`` that is installed in the environment is used: the
 FEBio team has said it will look into publishing the module as a package, and
@@ -25,7 +25,7 @@ below, not a statement of how the FEBio team intends the module to be used.
   ``assert_loads_in_studio`` compares them with this repository's reader.
 - The module does not expose a field's class, type and format, nor the
   header's software name and units. Those are compared through this
-  repository's reader (``warp_febio.io.read_xplt``).
+  repository's reader (``febio_warp.io.read_xplt``).
 - The load runs in a child process. A reader fault on a damaged file then
   fails one test with a message and does not end the test run.
 - At this commit the reader touches its file after closing it. In
@@ -55,7 +55,7 @@ import tempfile
 
 import numpy as np
 
-FBS_ENV = "WARP_FEBIO_FBS_MODULE"
+FBS_ENV = "FEBIO_WARP_FBS_MODULE"
 
 # The sources the module was built from when these tests were written and
 # last run (WS02, November 29, 2026). FEBio Studio's master branch builds
@@ -213,7 +213,7 @@ def _require_loaded(view, path):
 
 def _own_summary(path):
     """States, nodes, elements and dictionary of a file by this repository's reader."""
-    from warp_febio.io import read_xplt
+    from febio_warp.io import read_xplt
 
     plot = read_xplt(path)
     dictionary = {

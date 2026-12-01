@@ -26,8 +26,8 @@ try:
 except ImportError as err:  # the model and I/O layers work without Warp
     raise ImportError(
         "Compiling and running a model needs Warp. Install it with "
-        "pip install 'warp_febio[warp]'. Reading and writing FEBio files "
-        "(warp_febio.io, warp_febio.model) does not need it."
+        "pip install 'febio_warp[warp]'. Reading and writing FEBio files "
+        "(febio_warp.io, febio_warp.model) does not need it."
     ) from err
 
 from .constraints import normal_displacement, prescribed_deformation

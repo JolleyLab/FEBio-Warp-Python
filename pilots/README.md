@@ -5,7 +5,7 @@ by [@aslanseda9](https://github.com/aslanseda9). They showed that the approach w
 Warp and assembled the first FEBio comparison cases.
 
 The pilots were written to explore, not as verified implementations. The package in
-`src/warp_febio/` is now developed from reviewed design notes and does not import anything from
+`src/febio_warp/` is now developed from reviewed design notes and does not import anything from
 here. The pilots are kept as they were, runnable, for reference. They are not maintained and are
 not part of continuous integration.
 
@@ -26,15 +26,15 @@ The repository as it stood before this reorganization is preserved at the
 
 ```text
 pilots/
-  warp_febio_pilot/   the pilot code, in its original package layout
+  febio_warp_pilot/   the pilot code, in its original package layout
   examples/           patch_pressurization, material_point, fem_solid.py, solid_reference, cardiofem_valve
   tests/              material tests (Lee-Sacks, neo-Hookean, StVK)
   validation/         recorded results and the patch comparison script
   docs/               the pilot architecture, physics, Warp FEM and development notes, as written
 ```
 
-The code was moved from `src/warp_febio/` to `pilots/warp_febio_pilot/` with the same
-subpackage paths. The only edit is the import name, `warp_febio` to `warp_febio_pilot`. File
+The code was moved from `src/febio_warp/` to `pilots/febio_warp_pilot/` with the same
+subpackage paths. The only edit is the import name, `febio_warp` to `febio_warp_pilot`. File
 history follows each file (`git log --follow`).
 
 The pilot documents in `docs/` describe the repository as it was and refer to the old paths.
@@ -61,7 +61,7 @@ python examples/fem_solid.py --device cpu
 python examples/patch_pressurization/generate_mesh.py
 python examples/patch_pressurization/run.py --mesh synthetic_patch.stl --output outputs/patch \
     --device cuda:0 --pressure-mmhg 40 --young-mpa 10 --duration .05 --ramp .01
-python -m warp_febio_pilot.visualization.patch outputs/patch/state.npz
+python -m febio_warp_pilot.visualization.patch outputs/patch/state.npz
 ```
 
 ## Related reference data

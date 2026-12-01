@@ -25,11 +25,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import State
-from warp_febio.contact import edge_to_surface
-from warp_febio.io import read_feb
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
+from febio_warp.contact import edge_to_surface
+from febio_warp.io import read_feb
+from febio_warp.solvers.linear.warp_linear import dense
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -238,7 +238,7 @@ class FebioAgreementTests(unittest.TestCase):
         surfaces has the same with FEBio's form of the law, and a smooth
         form with reference weights beside it, whose gradient is exact;
         this interface has FEBio's form only."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load()
         model.steps[0].control.child("solver").set("dtol", 1e-11)

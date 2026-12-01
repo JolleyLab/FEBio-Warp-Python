@@ -15,11 +15,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.contact import in_run
-from warp_febio.contact.intersections import FacetIntersections
-from warp_febio.contact.points import quad_facet_points, quad_facet_points_by_size, quad_points_per_edge
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.contact import in_run
+from febio_warp.contact.intersections import FacetIntersections
+from febio_warp.contact.points import quad_facet_points, quad_facet_points_by_size, quad_points_per_edge
+from febio_warp.io import read_feb
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
