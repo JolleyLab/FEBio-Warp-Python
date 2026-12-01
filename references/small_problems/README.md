@@ -47,6 +47,8 @@ a per-node displacement applied in step 1 and held through step 2,
 `sh_two_step_held_map` (`tests/test_two_step_held_map.py`, same build);
 `normal displacement` on the surface of a tube in two steps, the second with `relative`,
 `bk_normal_displacement_tube` (`tests/test_normal_displacement.py`, same build; docs/design/constraints.md);
+the plot variable `surface reaction force` on a held face, `bk_surface_reaction_force`, whose reference
+also holds FEBio's plot file (`tests/test_surface_reaction_force.py`, same build; docs/design/output.md);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
