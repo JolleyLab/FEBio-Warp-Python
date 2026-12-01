@@ -96,7 +96,7 @@ An entry is one node and one FEBio variable (`displacement`, `shell displacement
 
 - Warp's sparse matrix stores fixed-size blocks, and its solvers and preconditioners work on them directly.
 - The contact draft already assembles 3x3 blocks, so contact and structure share one layout.
-- Each variable has an update rule. Both variables here add. A beam's `rotation` would compose through the exponential map, as FEBio's beam domain does.
+- Each variable has an update rule. Both variables of the template add. A beam's `rotation` (built since November 30, 2026; [beams.md](beams.md)) composes through the exponential map, as FEBio's beam domain does.
 - Constrained components stay in the system and are masked, as the fixture did.
 
 ### One block buffer, one pattern map

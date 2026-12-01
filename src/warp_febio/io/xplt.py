@@ -157,7 +157,7 @@ _BRANCHES = {
 # category, type, format and producer.
 
 # Elem_Type (FEBioPlotFile.h) for the FEBio element type strings.
-PLT_ELEM = {"hex8": 0, "penta6": 1, "tet4": 2, "quad4": 3, "tri3": 4, "line2": 5}
+PLT_ELEM = {"hex8": 0, "penta6": 1, "tet4": 2, "quad4": 3, "tri3": 4, "line2": 5, "line3": 19}
 PLT_ELEM_NODES = {
     0: 8,
     1: 6,

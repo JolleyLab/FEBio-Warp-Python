@@ -113,7 +113,11 @@ def solve(path, device, linear_solver):
 
     system = build_system(read_feb(path), device=device, **FEBIO)
     results, states = run(system, keep_states=True, linear_solver=linear_solver)
-    norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))
+    # FEBio's norm is that of its total solution vector, in which the
+    # rotation of a beam node is the composed total (State.rotation_total).
+    last = states[-1]
+    total = last.u if last.rotation_total is None else last.rotation_total
+    norm = float(np.linalg.norm(total.numpy()[system.fields.bc == FREE]))
     return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
 
 

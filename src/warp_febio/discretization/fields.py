@@ -49,7 +49,7 @@ from ..model import activity as model_activity
 
 # FEBio variable names, and the component tags FEBio uses for them in input
 # files (x_dof, sx_dof, <dof>z</dof>, ...).
-VARIABLES = ("displacement", "shell displacement")
+VARIABLES = ("displacement", "shell displacement", "rotation")
 COMPONENT = {
     "x": ("displacement", 0),
     "y": ("displacement", 1),
@@ -57,17 +57,28 @@ COMPONENT = {
     "sx": ("shell displacement", 0),
     "sy": ("shell displacement", 1),
     "sz": ("shell displacement", 2),
+    # The rotation vector of a beam node (FEBio's u, v, w).
+    "u": ("rotation", 0),
+    "v": ("rotation", 1),
+    "w": ("rotation", 2),
 }
 # How a solution increment is applied to each variable. The Newton loop looks
 # the rule up instead of assuming addition; "rotation" would compose through
 # the exponential map, as FEElasticBeamDomain does.
-UPDATE_RULE = {"displacement": "add", "shell displacement": "add"}
+#
+# "rotation": the entry holds FEBio's nodal rotation vector. Within a time
+# step its increments are composed as rotations, and the result is added to
+# the value at the start of the time step (FESolidSolver2::UpdateIncrements;
+# solvers/nonlinear/newton.py, `_compose_rotations`). The rotation of a beam
+# cross section is not this vector: the beam domain keeps it at its
+# integration points (elements/beam_domain.py).
+UPDATE_RULE = {"displacement": "add", "shell displacement": "add", "rotation": "compose"}
 
 FREE, FIXED, PRESCRIBED = 0, 1, 2
 
 # Prescribed conditions read by this template. Which conditions the replay of
 # activation reads, fixed and prescribed, is in model/activity.py.
-_PRESCRIBED_BC = ("prescribed displacement", "prescribed shell displacement")
+_PRESCRIBED_BC = ("prescribed displacement", "prescribed shell displacement", "prescribed rotation")
 
 
 @dataclass
@@ -230,6 +241,14 @@ class FieldTable:
         self.prescribed = fields.prescribed
         self.step = step
 
+    def rotation_mask(self) -> np.ndarray:
+        """(count,) int: 1 at the entries of the variable `rotation`."""
+        mask = np.zeros(self.count, dtype=np.int32)
+        if "rotation" in self.variables:
+            e = self.entry[:, self.variables.index("rotation")]
+            mask[e[e >= 0]] = 1
+        return mask
+
     def entries_of(self, variable: str, nodes=None) -> np.ndarray:
         """Entry index of `variable` at `nodes` (all nodes if None)."""
         col = self.entry[:, self.variables.index(variable)]
@@ -297,6 +316,15 @@ class FieldTable:
         return out
 
 
+def is_beam_material(model, dom) -> bool:
+    """True if a line part has FEBio's beam material, "linear-beam", and so
+    runs as FEElasticBeamDomain with a rotation at its nodes."""
+    try:
+        return model.material(dom.material).type == "linear-beam"
+    except KeyError:
+        return False
+
+
 def isolated_nodes(model) -> np.ndarray:
     """Indices of the nodes that belong to no element block and to no
     discrete element (FEBio: FEMesh::RemoveIsolatedVertices)."""
@@ -326,6 +354,8 @@ def build_field_table(model) -> FieldTable:
         dom = model.domain_of(block.name)
         if dom.kind == "ShellDomain" and dom.material not in rigid:
             active[np.unique(block.connectivity), 1] = True
+        if dom.kind == "BeamDomain" and is_beam_material(model, dom):
+            active[np.unique(block.connectivity), 2] = True
     entry = np.full(active.shape, -1, dtype=np.int32)
     entry[active] = np.arange(active.sum(), dtype=np.int32)
     count = int(active.sum())
