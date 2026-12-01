@@ -71,7 +71,7 @@ from ..materials.febio import bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
-from ..solvers.linear.warp_linear import check_available
+from ..solvers.linear.warp_linear import check_available, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
 from .choices import check as check_choice
@@ -817,7 +817,8 @@ def check_linear_solver(system: System | None, linear_solver: str, nonlinear: st
     """Stop now if the linear solver of a run is not installed, and not at
     the first solve, after the model has been built and its kernels compiled
     (warp_linear.check_available: "direct" needs SciPy, the cuDSS methods
-    nvmath-python and CuPy; there is no dense solve to fall back on).
+    nvmath-python and CuPy; there is no dense solve to fall back on). "auto"
+    is checked as the method it stands for on the system's device.
 
     `run` and `equilibrate` ask with their system. A caller that has not
     built one yet passes None and the choice `nonlinear` it will build with,
@@ -825,7 +826,19 @@ def check_linear_solver(system: System | None, linear_solver: str, nonlinear: st
     `linear_solver` says (newton_strategy)."""
     if nonlinear is None:
         nonlinear = getattr(system, "nonlinear", DEFAULTS["nonlinear"])
-    check_available("cudss-reuse" if nonlinear == "reuse" else linear_solver)
+    check_available("cudss-reuse" if nonlinear == "reuse" else linear_solver, getattr(system, "device", None))
+
+
+def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
+    """The linear solver of a run after `check_linear_solver`: "auto" as the
+    method it stands for on the system's device (warp_linear.resolve: cuDSS
+    on a CUDA device where it is installed, the sparse LU of SciPy on the
+    host otherwise), with a line in the log that names it."""
+    chosen = resolve(linear_solver, system.device)
+    if say is not None and linear_solver == "auto" and getattr(system, "nonlinear", None) != "reuse":
+        where = "on the device" if chosen == "cudss" else "on the host"
+        say(f'linear solver: "{chosen}" ({where}; chosen for {system.device})')
+    return chosen
 
 
 def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
@@ -903,7 +916,7 @@ def check_start(system: System, start: State) -> RestartRecord:
     return record
 
 
-def run(system: System, log=None, linear_solver: str = "direct", keep_states: bool = False, start: State | None = None):
+def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool = False, start: State | None = None):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot); with keep_states=True, also the list of converged device
     States, each with the index of its step and a restart record.
@@ -921,8 +934,12 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     pattern and reuses nothing.
 
     linear_solver: a method of solvers/linear/warp_linear.py. The default,
-    "direct", is the sparse LU of SciPy on the host. A method whose package
-    is not installed stops the run here, before anything is solved, with an
+    "auto", is the direct solve that suits the system's device: "cudss"
+    (NVIDIA cuDSS, on the device) on a CUDA device where the "gpu" extra is
+    installed, and "direct" (the sparse LU of SciPy on the host) on the CPU.
+    On a CUDA device without cuDSS it is "direct" as well, with a warning
+    that the solves are on one CPU core. The log names the one chosen. A
+    method asked for by name whose package is not installed stops the run here, before anything is solved, with an
     error that says what to install or choose instead (SolverUnavailable,
     CudssUnavailable); no method falls back on a dense matrix. To ask before
     the model is built: `check_linear_solver(None, linear_solver, nonlinear)`.
@@ -944,6 +961,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
     check_linear_solver(system, linear_solver)
+    linear_solver = chosen_linear_solver(system, linear_solver, say)
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.

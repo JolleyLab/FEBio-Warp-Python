@@ -9,10 +9,18 @@ three calls PreProcess (analysis of the pattern), Factor and BackSolve.
 Why it is here. Warp 1.19 has no sparse direct solver, and its Krylov solvers
 with the diagonal preconditioner need hundreds of iterations per solve on
 shells (about 565 on an 1863-shell patch). cuDSS factors such a system in a
-fraction of a second. It is reached through nvmath-python, which is not a
-dependency of this package: install it to use this method, for example
+fraction of a second. It is reached through nvmath-python and CuPy, which
+the "gpu" extra of this package installs, at the versions this module was
+written against:
 
-    uv pip install "nvmath-python[cu12]" cupy-cuda12x
+    pip install "febio_warp[gpu]"        (or: uv sync --extra gpu)
+
+"gpu" has the CUDA 12 libraries and "gpu-cu13" the CUDA 13 ones; nothing in
+this module depends on which (tests/test_cudss_reuse.py and the valve
+closure pass with either, December 2026).
+
+Where they are installed, "auto", the default linear solver of a run, is
+this method on a CUDA device (warp_linear.resolve).
 
 How it fits the run path. The tangent is a warp.sparse BSR matrix with 3x3
 blocks and a fixed pattern. cuDSS takes scalar CSR. The pattern is converted
@@ -79,9 +87,10 @@ def _modules():
         import cupyx.scipy.sparse as csp
         import nvmath.sparse.advanced as nsa
     except ImportError as err:
+        from .warp_linear import INSTALL_CUDSS
+
         raise CudssUnavailable(
-            'the "cudss" linear solver needs nvmath-python and CuPy, which are not installed: '
-            'uv pip install "nvmath-python[cu12]" cupy-cuda12x'
+            'the "cudss" linear solver needs nvmath-python and CuPy, which are not installed: ' + INSTALL_CUDSS
         ) from err
     return cp, csp, nsa
 

@@ -63,7 +63,7 @@ from ...assembly.system import SolveError, State, System
 from ...coverage import QN_METHODS
 from ...discretization.fields import PRESCRIBED, UPDATE_RULE
 from ...elements.beam_domain import compose_rotation_vectors
-from ..linear.warp_linear import factor, solve
+from ..linear.warp_linear import factor, resolve, solve
 
 vec3d = wp.vec3d
 
@@ -423,7 +423,7 @@ class Strategy:
     #: Updates allowed between reformations; 0 reforms at every step start.
     max_ups = 0
 
-    def __init__(self, linear_solver: str = "direct"):
+    def __init__(self, linear_solver: str = "auto"):
         self.linear_solver = linear_solver
         self.factors = None
         self.nups = 0  # updates since the last reformation (m_nups)
@@ -470,6 +470,8 @@ class Strategy:
         STATS["reformations"] += 1
 
     def _take(self, A) -> None:
+        # "auto" becomes the method it stands for on the device of the matrix.
+        self.linear_solver = resolve(self.linear_solver, A.values.device)
         self.factors = factor(A, self.linear_solver)
 
     def solve(self, rhs: wp.array):
@@ -509,6 +511,7 @@ class FullNewton(Strategy):
     FACTORED = ("direct", "sparse", "cudss", "cudss-padded")
 
     def _take(self, A) -> None:
+        self.linear_solver = resolve(self.linear_solver, A.values.device)
         if self.linear_solver in self.FACTORED:
             self.factors = factor(A, self.linear_solver)
         else:
@@ -576,7 +579,7 @@ class BFGS(Strategy):
 
     name = "BFGS"
 
-    def __init__(self, settings: NewtonSettings, linear_solver: str = "direct"):
+    def __init__(self, settings: NewtonSettings, linear_solver: str = "auto"):
         super().__init__(linear_solver)
         self.max_ups = settings.max_ups
         self.buffer = settings.max_buffer_size if settings.max_buffer_size > 0 else settings.max_ups
@@ -748,7 +751,7 @@ class Broyden(Strategy):
     name = "Broyden"
     needs_direction = True
 
-    def __init__(self, settings: NewtonSettings, linear_solver: str = "direct"):
+    def __init__(self, settings: NewtonSettings, linear_solver: str = "auto"):
         super().__init__(linear_solver)
         self.max_ups = settings.max_ups
         self.buffer = settings.max_buffer_size if settings.max_buffer_size > 0 else settings.max_ups
@@ -833,7 +836,7 @@ class Broyden(Strategy):
         return x, 1
 
 
-def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "direct") -> Strategy:
+def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "auto") -> Strategy:
     """The strategy the input asks for in `qn_method`, as FEBio runs it
     (the run's choice nonlinear="input")."""
     method = settings.qn_method
@@ -859,7 +862,7 @@ def solve_step(
     state0: State,
     time: float,
     settings: NewtonSettings,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     say=None,
     strategy: Strategy | None = None,
 ):

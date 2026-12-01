@@ -9,19 +9,51 @@ description = "GPU-accelerated, differentiable finite element mechanics on Warp,
 requires-python = ">=3.11"
 # The model and the file readers and writers need only NumPy, so they install
 # in 3D Slicer and other environments without Warp. Compiling and running a
-# model needs the "warp" extra. SciPy is in that extra for the default linear
-# solver of a run ("direct": its sparse LU); there is no dense solve to stand
-# in where it is missing (solvers/linear/warp_linear.py).
+# model needs the "warp" extra. SciPy is in that extra for the linear solver
+# of a run on the CPU (its sparse LU); there is no dense solve to stand in
+# where it is missing (solvers/linear/warp_linear.py). Runs on a GPU need the
+# "gpu" extra as well.
 dependencies = ["numpy>=1.24,<3"]
 
 [project.optional-dependencies]
 warp = ["warp-lang==1.19.0", "scipy>=1.11"]
+# What a run on a CUDA device needs in practice: the "warp" extra and NVIDIA
+# cuDSS, the sparse direct solver on the device, reached through nvmath-python
+# and CuPy. With it the default linear solver ("auto") is cuDSS on a CUDA
+# device; without it a GPU run solves on one CPU core with SciPy and says so.
+# About 4 GB of CUDA libraries, prebuilt; Linux and Windows only, so the
+# cuDSS lines are left out on macOS. Two extras, one per major version of
+# CUDA, of which an environment takes one: "gpu" has the CUDA 12 libraries,
+# which run on any driver that Warp's GPU support runs on, and "gpu-cu13" the
+# CUDA 13 ones (driver 580 or later). The code is the same for both. The
+# versions are exact because solvers/linear/cudss.py uses parts of
+# nvmath-python that are not documented (the configuration pointer, the place
+# of the threading layer in the wheel).
+gpu = [
+    "warp-lang==1.19.0",
+    "scipy>=1.11",
+    "nvmath-python[cu12]==1.0.1; sys_platform != 'darwin'",
+    "nvidia-cudss-cu12==0.8.0.10; sys_platform != 'darwin'",
+    "cupy-cuda12x==14.2.0; sys_platform != 'darwin'",
+]
+gpu-cu13 = [
+    "warp-lang==1.19.0",
+    "scipy>=1.11",
+    "nvmath-python[cu13]==1.0.1; sys_platform != 'darwin'",
+    "nvidia-cudss-cu13==0.8.0.10; sys_platform != 'darwin'",
+    "cupy-cuda13x==14.2.0; sys_platform != 'darwin'",
+]
 hdf = ["h5py>=3.8"]
 # VTK meshes in, VTKHDF results out (io/vtk_adapter.py). A prebuilt wheel.
 vtk = ["vtk>=9.3"]
 # Test-only dependencies go here. Ruff is not listed: it runs through pre-commit.
 dev = ["warp-lang==1.19.0", "h5py>=3.8", "scipy>=1.11", "vtk>=9.3"]
 pilots = ["matplotlib>=3.9,<4"]
+
+[tool.uv]
+# One major version of CUDA per environment: the two sets of wheels install
+# the same modules (cupy, the nvidia libraries).
+conflicts = [[{ extra = "gpu" }, { extra = "gpu-cu13" }]]
 
 [tool.setuptools.packages.find]
 where = ["src"]

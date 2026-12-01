@@ -69,7 +69,7 @@ def chord_tension(system: System, state: State, weights: dict) -> float:
     return sum(float(np.dot(w.numpy(), term.axial_force(state).numpy())) for term, w in _weights(system, weights))
 
 
-def chord_tension_gradient(system: System, states: list, weights: dict, linear_solver: str = "direct"):
+def chord_tension_gradient(system: System, states: list, weights: dict, linear_solver: str = "auto"):
     """J = sum_i w_i N_i at the last state of a run, and dJ/dp for every
     parameter array of the system.
 

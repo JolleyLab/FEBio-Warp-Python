@@ -58,7 +58,7 @@ def adjoint_solve(
     system: System,
     state: State,
     dJ_du,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     exact: bool = True,
 ) -> wp.array:
     """lambda from K^T lambda = dJ/du at a converged state.
@@ -149,7 +149,7 @@ def parameter_gradient(
     system: System,
     state: State,
     dJ_du: np.ndarray,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     exact: bool = True,
 ):
     """dJ/dp for every parameter array of the system, at a converged state.
@@ -176,7 +176,7 @@ def parameter_gradient(
     return gradients, lam.numpy()
 
 
-def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear_solver: str = "direct"):
+def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear_solver: str = "auto"):
     """dJ/dp at a state of a dynamic step that is at rest, as the gradient
     of the static equilibrium there: one adjoint solve in place of a reverse
     sweep over the run (`over_steps.run_gradient`).
@@ -216,7 +216,7 @@ def _active_tape():
         return None
 
 
-def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "direct") -> State:
+def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") -> State:
     """Run the model and put the solve on `tape` as one differentiable step.
 
     Returns the final State; its `u` has requires_grad. In the reverse pass
