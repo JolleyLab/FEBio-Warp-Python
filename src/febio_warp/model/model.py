@@ -821,6 +821,12 @@ class Model:
     # Constraints, Discrete, ...), in file order.
     other_sections: list = field(default_factory=list)
     issues: list = field(default_factory=list)  # Issue
+    # Settings for this code that the input carries in a processing
+    # instruction, <?febio_warp contact="smooth"?>, as {name: value} in file
+    # order. FEBio skips the instruction (checked with FEBio 4.13.0), so the
+    # file runs in both codes. The reader keeps the text as written; the run
+    # path checks and applies it (analysis/choices.py, `settings_of_input`).
+    run_settings: dict = field(default_factory=dict)
 
     # ---- queries used by compile and by the writers -------------------------
 
@@ -952,6 +958,7 @@ class Model:
 
         if not (
             self.spec_version == other.spec_version
+            and self.run_settings == other.run_settings
             and self.module == other.module
             and (
                 self.module_record is None

@@ -73,7 +73,14 @@ def main(argv=None):
             p.add_argument(
                 "--truss-smoothing-strain", type=float, default=None, help="with --trusses smooth: the rounding strain"
             )
-            p.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
+            preset = p.add_mutually_exclusive_group()
+            preset.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
+            preset.add_argument(
+                "--best",
+                action="store_true",
+                help="what works best in FEBio-Warp in every area (the smooth contact potential, the exact material "
+                'tangent); the same as <?febio_warp preset="best"?> in the input',
+            )
     args = parser.parse_args(argv)
 
     from .io import read_feb, write_vtkhdf, write_xplt
@@ -87,11 +94,11 @@ def main(argv=None):
         report = inspect_model(model)
         print(report.table())
         return 0 if report.runnable else 1
-    from .analysis.choices import CHOICES, FEBIO, describe
+    from .analysis.choices import BEST, CHOICES, FEBIO, describe
     from .analysis.steps import build_system, run
     from .coverage import CoverageError
 
-    chosen = dict(FEBIO) if args.febio else {}
+    chosen = dict(FEBIO) if args.febio else dict(BEST) if args.best else {}
     for c in CHOICES:
         if getattr(args, c.argument) is not None:
             chosen[c.argument] = getattr(args, c.argument)

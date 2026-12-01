@@ -9,13 +9,12 @@ examples/valve/mitral_closure.py, which takes a minute or more and is run by
 hand; what was measured there is in docs/design/contact_in_run.md.
 
 This test runs the same model to time 0.0045 of 0.02, which is past the time
-the leaflets first meet (0.003), with the defaults of a run and the cuDSS
-solver, and compares a few numbers of the run with the values stored below.
-The defaults follow the input's Newton strategy, BFGS with max_ups 10, and
-the input's `tangent_scale`, with the smooth contact form. The input sets
-`tangent_scale` to 10, which costs iterations; the test sets it to 1 in the
-model, as Steve Maas recommends for a model of one's own (issue 70), and
-with 1 FEBio's tangent is the exact one. It is a check that
+the leaflets first meet (0.003), with the best settings of this code (BEST of
+analysis/choices.py, what <?febio_warp preset="best"?> in an input asks for)
+and the cuDSS solver, and compares a few numbers of the run with the values
+stored below. The best settings follow the input's Newton strategy, BFGS with
+max_ups 10, with the smooth contact form and the exact material tangent: the
+input's `tangent_scale` of 10, which costs iterations, is not applied. It is a check that
 nothing changed, not a comparison with FEBio: the stored values are this
 code's own, of December 1, 2026, on a Quadro RTX 8000 (three runs gave the
 same counts and the same norm to 12 digits). Until that day the default was
@@ -55,15 +54,14 @@ STORED = dict(
 class FirstContactOfTheOpenMitralInput(unittest.TestCase):
     @full_tier("the open mitral input to its first leaflet contact with cuDSS; about 20 s on a GPU")
     def test_run_to_first_contact_is_unchanged(self):
+        from febio_warp.analysis.choices import BEST
         from febio_warp.analysis.steps import build_system, run
         from febio_warp.io import read_feb
 
         model = read_feb(MITRAL)
         model.steps[0].control.set("time_steps", TIME_STEPS)
-        (leaflet,) = [m for m in model.materials if m.params.get("tangent_scale") is not None]
-        leaflet.params.set("tangent_scale", 1)  # 10 in the input; see the module docstring
-        system = build_system(model, device=DEVICE)
-        self.assertEqual(system.choices["material_tangent"], "febio")
+        system = build_system(model, device=DEVICE, **BEST)
+        self.assertEqual((system.choices["contact"], system.choices["material_tangent"]), ("smooth", "exact"))
         results = run(system, linear_solver="cudss")
 
         times = np.asarray(results.times)

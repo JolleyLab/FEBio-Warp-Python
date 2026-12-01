@@ -6,17 +6,30 @@ FEBio decides the inputs, the formulations and the outputs. In a few areas
 this code has a form that suits a GPU and gradients better than FEBio's, and
 FEBio's form beside it. Each such area has one argument of `build_system`
 with FEBio's behavior as one of its values. This module is the one list of
-them: the argument, the values, which is the default and which is FEBio's.
+them: the argument, the values, which is the default, which is FEBio's and
+which is the best here.
 
     build_system(model)                          the defaults below
-    build_system(model, contact="febio")         FEBio's contact potential
+    build_system(model, contact="smooth")        the smooth contact potential
     build_system(model, **FEBIO)                 FEBio's value in every area
+    build_system(model, **BEST)                  the best value here in every area
 
-A default differs from FEBio's value only where that was measured and
-written down (docs/design/deviations.md, "Defaults, and FEBio's value for
-each"). When a default that is not FEBio's applies to a model, the coverage
-report of the system says so in a row of its own, and `describe` prints the
-choices of a system.
+The rule (issue 70). An input is run as FEBio would run it: a default
+differs from FEBio's value only where the input is silent, the converged
+solution is the same, and the difference was measured and written down
+(docs/design/deviations.md, "Defaults, and FEBio's value for each"). What
+works best in this code is not always what works best in FEBio, so the best
+values are a set of their own, BEST, and an input can ask for them, or for
+any single value, in a line that FEBio skips:
+
+    <?febio_warp preset="best"?>
+    <?febio_warp contact="smooth" material_tangent="exact"?>
+
+`settings_of_input` reads that line. An argument given to `build_system`
+comes before the input's line, and the line before the defaults. The
+coverage report of the system has a row for each setting taken from the
+input and for each value in use that is not FEBio's, and `describe` prints
+the choices of a system.
 """
 
 from __future__ import annotations
@@ -35,6 +48,8 @@ class Choice:
         febio: The value that gives FEBio's behavior.
         values: Each value with one line on what it is.
         why: Why the default is what it is, with where it was measured.
+        best: The value that works best in this code, where that is not the
+            default (an input or a run asks for it; BEST).
     """
 
     area: str
@@ -43,25 +58,55 @@ class Choice:
     febio: str
     values: dict
     why: str
+    best: str | None = None
 
 
 CHOICES = (
     Choice(
         area="contact potential",
         argument="contact",
-        default="smooth",
+        default="febio",
         febio="febio",
+        best="smooth",
         values={
-            "smooth": (
-                "no normal test w_tol; pairs excluded by neighbors and by reference distance; weights of the "
-                "reference configuration; contact points by facet size; the pair list kept over iterates"
+            "febio": (
+                "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential (the normal "
+                "test w_tol, current weights, FEBio's contact points), and a smooth contact potential (FEBio-Warp "
+                "only) is the smooth form"
             ),
-            "febio": "FEBio's FEContactPotential: the normal test w_tol, current weights, FEBio's contact points",
+            "smooth": (
+                "every contact potential of the input as the smooth form: no normal test w_tol; pairs excluded by "
+                "neighbors and by reference distance; weights of the reference configuration; contact points by "
+                "facet size; the pair list kept over iterates"
+            ),
         },
         why=(
-            "the contact energy is smooth and its tangent exact, so gradients through closure are exact; fewer "
-            "Newton iterations and less time; no facet crossings on the open mitral input; leaflet stresses as "
-            "close to FEBio's as those of FEBio's form (docs/design/contact_in_run.md, section 6)"
+            "FEBio's law is the default: the smooth form is another model, so an input or a run has to ask for it. "
+            "It is the best here: a smooth contact energy with an exact tangent, which gradients through closure "
+            "need, and the open mitral input closes with it in 58 s on a Tesla P100, where FEBio's law stops near "
+            "time 0.0135 in this code as it does in FEBio 4.13.0 (docs/design/contact_in_run.md, 'What changed "
+            "from v0.9')"
+        ),
+    ),
+    Choice(
+        area="contact step limit",
+        argument="contact_step_limit",
+        default="febio",
+        febio="febio",
+        values={
+            "febio": (
+                "none for FEBio's interfaces (contact potential as FEBio's law, edge-to-surface contact "
+                "potential): the line search decides the step, as in FEBio. The smooth form keeps its limit"
+            ),
+            "R_out": (
+                "for every contact potential: a step in which a node moves farther than R_out in one iterate is "
+                "rejected and cut, since beyond R_out a point can pass through a surface unseen"
+            ),
+        },
+        why=(
+            "FEBio has no such rule, and with a quasi-Newton strategy the rule cuts steps that FEBio's line search "
+            "would shorten and take. On the open mitral input with FEBio's law neither value is the more robust "
+            "(docs/design/deviations.md, row 6)"
         ),
     ),
     Choice(
@@ -120,6 +165,7 @@ CHOICES = (
         argument="material_tangent",
         default="febio",
         febio="febio",
+        best="exact",
         values={
             "exact": "the derivative of the stress: a material's tangent_scale is not applied, whatever its value",
             "febio": (
@@ -188,6 +234,13 @@ CHOICES = (
 FEBIO = {c.argument: c.febio for c in CHOICES}
 #: The defaults: what build_system(model) uses.
 DEFAULTS = {c.argument: c.default for c in CHOICES}
+#: The values that work best in this code: build_system(model, **BEST), the
+#: option --best of the runner, or <?febio_warp preset="best"?> in an input.
+#: Where FEBio's settings and the best here differ (the smooth contact
+#: potential; the exact material tangent in place of a `tangent_scale`).
+BEST = {c.argument: c.best or c.default for c in CHOICES}
+#: The named sets an input or a run can ask for.
+PRESETS = {"febio": FEBIO, "best": BEST}
 
 
 def choice(argument: str) -> Choice:
@@ -202,6 +255,35 @@ def check(argument: str, value: str) -> str:
         listed = ", ".join(f'"{v}"' for v in c.values)
         raise ValueError(f'{argument} must be one of {listed} (FEBio\'s: "{c.febio}"), got {value!r}')
     return value
+
+
+def settings_of_input(run_settings: dict) -> dict:
+    """The choices an input asks for in its <?febio_warp ...?> line, as
+    {argument: value}: a preset first, if it names one, then each single
+    setting over it.
+
+    Args:
+        run_settings: `Model.run_settings`, the names and values as written.
+
+    Raises:
+        ValueError: A name that is not `preset` or the argument of a choice,
+            or a value the area does not have. The message lists what there is.
+    """
+    chosen = {}
+    preset = run_settings.get("preset")
+    if preset is not None:
+        if preset not in PRESETS:
+            listed = ", ".join(f'"{p}"' for p in PRESETS)
+            raise ValueError(f"<?febio_warp preset={preset!r}?> in the input: preset must be one of {listed}")
+        chosen.update(PRESETS[preset])
+    for name, value in run_settings.items():
+        if name == "preset":
+            continue
+        if name not in DEFAULTS:
+            listed = ", ".join(["preset", *DEFAULTS])
+            raise ValueError(f"<?febio_warp {name}=...?> in the input: not a setting of a run (there are: {listed})")
+        chosen[name] = check(name, value)
+    return chosen
 
 
 def describe(chosen: dict | None = None) -> str:
