@@ -100,7 +100,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 | W10 | Nothing | | All of it |
 | W11 | Nothing | | All of it |
 | W12 | `tangent_scale` as the Newton tangent of isotropic Lee-Sacks, beside the exact tangent ([materials.md](materials.md), T14 as built) | The shell patch with `tangent_scale` 2 takes FEBio's iterations step by step | Per-element axes |
-| W13 | FEBio's line search; FEBio's BFGS and Broyden strategies as the option `nonlinear="input"` | Iteration counts observed equal to FEBio's on the suite problems that use full Newton and, with the option, on 16 of the 18 that FEBio ran with BFGS ([linear_solve.md](linear_solve.md), section 6) | The choice of the default strategy (decision L6) |
+| W13 | FEBio's line search; FEBio's BFGS and Broyden strategies as the choice `nonlinear="input"`, the default since December 1, 2026 | Iteration counts observed equal to FEBio's on the suite problems that use full Newton and, with FEBio's value in every area, on 16 of the 18 that FEBio ran with BFGS ([linear_solve.md](linear_solve.md), section 6) | The default material tangent (decision L6; the strategy was taken December 1, 2026) |
 | (none) | Shape enforcement: `sliding-elastic` with tension against a fixed rigid target, `slide-line`, prescribed values per node from a map, a fixed rigid body as geometry | Seven small FEBio references; the three public FINESSE inputs against FEBio | Friction, two passes, augmented Lagrangian; the failed steps on the largest input (decision F7) |
 | (none) | Rigid parts that the input fixes or moves (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`, a revolute joint with a prescribed rotation), read as geometry ([constraints.md](constraints.md)) | Four small cases against FEBio (`tests/test_rigid_moved.py`); the prescribed motion of the three clip parts against FEBio's plot file of `Dilation_Mitral.feb` | Rigid bodies as unknowns; joints under load |
 | (none) | Sticky contact in its penalty form, with `snap_tol` and release by `max_traction`, its primary on a deformable body or on a rigid body the input moves ([contact.md](contact.md#sticky-contact-penalty-form)) | Six small cases against FEBio 4.13.0 (`tests/test_sticky.py`); suite `co42` with its rigid body held | The augmented Lagrangian form and gradients (not planned); tied contact; suite `sh30` and `sh31` |
@@ -110,7 +110,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 
 - **No code yet:** W10 (three-field solid, wedge, tri3 shell), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
 - **In part:** the general comparison runner (C), and the "still to do" column of the table above.
-- **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, the default nonlinear strategy (L6), and the pinned FEBio build (P5). [open_questions.md](open_questions.md) lists these with who is asked.
+- **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, the default material tangent (L6; the default nonlinear strategy was taken December 1, 2026), and the pinned FEBio build (P5). [open_questions.md](open_questions.md) lists these with who is asked.
 - **Review:** every first implementation is open for review and for a second pair of hands. None is settled.
 
 ### Where packages would collide

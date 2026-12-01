@@ -111,11 +111,14 @@ SOLVER_NO_EFFECT = {
     "arc_length": "0 only",
     "arc_length_scale": "arc length is off",
 }
-# Settings of FEBio's quasi-Newton strategy. They are followed by a run built
-# with nonlinear="input" (analysis/choices.py; solvers/nonlinear/newton.py).
-# Any other run is full Newton, which reforms the stiffness in every
-# iteration and so has no use for them.
-_WITH_INPUT = 'followed by a run built with nonlinear="input"; a run is full Newton otherwise'
+# Settings of FEBio's quasi-Newton strategy. A run follows them unless it is
+# built otherwise: nonlinear="input" (analysis/choices.py;
+# solvers/nonlinear/newton.py) is what build_system uses when not told. A run
+# built with another value is full Newton, which reforms the stiffness in
+# every iteration and so has no use for them.
+# The notes do not say "the default": in a report those words mark a default
+# that is not FEBio's (tests/test_choices.py).
+_WITH_INPUT = 'followed by a run, as in FEBio (nonlinear="input"); not by a run built as full Newton'
 #: The values of `qn_method` that are built (solvers/nonlinear/newton.py).
 #: The one list of them: the coverage report, `build_system` and the
 #: strategy factory all read it.

@@ -13,7 +13,7 @@ of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
 and the coverage report accepts 37 of those. Of these, 31 are compared with
-FEBio: the 21 of the two groups below here with the default strategy, five in
+FEBio: the 21 of the two groups below here with full Newton, five in
 other test modules, dy02 with FEBio's strategy only, and the four with two
 analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py. The 18 that FEBio
 ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
@@ -21,14 +21,14 @@ ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
 
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
 happened to take the same iterations. This code takes FEBio's steps and
-iterations (observed equal) and reproduces the norm, with the default
-strategy and with FEBio's (sh58 within the allowance of ITERATION_SLACK
+iterations (observed equal) and reproduces the norm, with full Newton
+(nonlinear="newton") and with FEBio's strategy (sh58 within the allowance of ITERATION_SLACK
 below, where the reason is given). Two of them, sh56 and sh58, do so
 only with FEBio's line search (solvers/nonlinear/newton.py): without it sh58
 left FEBio's path at step 15, where FEBio's line search first shortens a step,
 and ended 2 percent away.
 
-NORM: FEBio ran these with BFGS (max_ups 10). With the default strategy,
+NORM: FEBio ran these with BFGS (max_ups 10). With nonlinear="newton",
 full Newton, iteration counts and automatic step sizes differ, and the
 solution norm at the end agrees to FEBio's convergence tolerance. Two of
 them, di03 and sh06, need the line search to run at all: without it they
@@ -219,7 +219,7 @@ class SuiteProblems(unittest.TestCase):
     def solve(self, name, nonlinear="newton", linear_solver="direct"):
         model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
         self.assertTrue(inspect_model(model).runnable)
-        # With the default strategy: FEBio's contact potential, since the
+        # With full Newton: FEBio's contact potential, since the
         # comparison is with FEBio (the default of a run is the smooth form),
         # and the default in the other areas. With FEBio's strategy: FEBio's
         # value in every area, so that the path can be FEBio's
@@ -254,14 +254,14 @@ class SuiteProblems(unittest.TestCase):
         self.assertTrue(set(QUICK_EXACT) <= set(EXACT))
         self.exact("newton", QUICK_EXACT)
 
-    @full_tier("every problem of EXACT with the default strategy; about 9 s on CPU")
+    @full_tier("every problem of EXACT with full Newton; about 9 s on CPU")
     def test_steps_iterations_and_norm_on_every_problem(self):
         self.exact("newton")
 
     @full_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
     def test_steps_iterations_and_norm_with_febio_strategy(self):
         """max_ups 0 in the input, or steps so short that no update is
-        made: FEBio's loop takes the same path as the default strategy."""
+        made: FEBio's loop takes the same path as full Newton."""
         self.exact("input")
 
     @full_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")

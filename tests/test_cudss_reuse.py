@@ -229,7 +229,7 @@ class RunTests(unittest.TestCase):
             for method in ("cudss-padded", "cudss-reuse"):
                 with self.subTest(case=case, method=method):
                     cudss_reuse.reset()
-                    results = run(build_system(model, device=DEVICE), linear_solver=method)
+                    results = run(build_system(model, device=DEVICE, nonlinear="newton"), linear_solver=method)
                     u = np.stack([s.displacement for s in results.states])
                     self.assertEqual(u.shape, u_want.shape)
                     self.assertLess(abs(u - u_want).max() / abs(u_want).max(), 1e-8)
@@ -253,7 +253,7 @@ class RunTests(unittest.TestCase):
         for method in ("cudss-padded", "cudss-reuse"):
             with self.subTest(method=method):
                 cudss_reuse.reset()
-                results = run(build_system(model, device=DEVICE), linear_solver=method)
+                results = run(build_system(model, device=DEVICE, nonlinear="newton"), linear_solver=method)
                 u = np.stack([s.displacement[nodes] for s in results.states])
                 self.assertLess(abs(u - logged).max() / abs(logged).max(), 1e-8)
         self.assertGreater(cudss_reuse.STATS["reused"], 0)

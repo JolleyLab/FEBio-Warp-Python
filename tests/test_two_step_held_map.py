@@ -32,7 +32,7 @@ Tolerances. FEBio's log has 12 digits. On FEBio's iteration path (FEBio's
 BFGS settings and its damping stiffness) the difference observed on
 November 29, 2026 was 3e-12 in displacement and 1.4e-12 in stress, on CPU
 and on a Quadro RTX 8000, with FEBio's iteration counts (171 and 277). With
-the defaults of a run (full Newton, the exact damping tangent) the path is
+the defaults of a run (the exact damping tangent) the path is
 another one and the two agree to the input's convergence tolerance: 1.5e-8
 observed against dtol 1e-7.
 """
