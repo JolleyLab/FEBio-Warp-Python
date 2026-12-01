@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..constraints import normal_displacement
+from ..constraints import normal_displacement, prescribed_deformation
 from ..constraints.prescribed import nodal_scale
 from ..constraints.rigid_parts import fixed_rigid_materials, fixed_rigid_nodes, moving_rigid_nodes, rigid_motions
 from ..model import activity as model_activity
@@ -375,6 +375,22 @@ def build_field_table(model) -> FieldTable:
                 continue
             if r.type == normal_displacement.TYPE:
                 _add_normal_displacement(model, table, activity, s, index)
+                continue
+            if r.type == prescribed_deformation.TYPE:
+                # u = scale (F X - X) on the three components of every node
+                # of the set: one prescribed displacement per component, with
+                # the load curve of `scale`.
+                nodes, values = prescribed_deformation.condition_values(model, r)
+                e = table.entries_of("displacement", nodes)
+                scale = r.child("scale")
+                lc = scale.attrs.get("lc") if scale is not None else None
+                for comp in range(3):
+                    # Less any component a later prescribed condition took over.
+                    held = activity.holder[s][nodes, comp] == index
+                    table.steps[s].bc[e[held], comp] = PRESCRIBED
+                    table.steps[s].prescribed.append(
+                        Prescribed(e[held], comp, values[held, comp].copy(), int(lc) if lc else None)
+                    )
                 continue
             if r.type not in _PRESCRIBED_BC:
                 continue

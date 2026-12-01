@@ -132,6 +132,7 @@ def inspect_model(model):
         several_steps=True,
         tied_rigid_nodes=True,
         surface_conditions=True,
+        deformation_conditions=True,
     )
     return report
 
