@@ -30,9 +30,22 @@ Different, and why
     data and evaluates once; doing the same here (warp.fem can read stored
     data by quadrature point index) is the known next step for speed.
 
+Mass
+    The consistent mass of FEElasticSolidDomain::MassMatrix,
+    m_ab = density * sum over points of H_a H_b J0 w, at the points of the
+    element's integration rule. For tet4 that rule is FEBio's default of one
+    point (FE_TET4G1, set in FEBioXML/FEModelBuilder.cpp), where every H_a is
+    1/4 and J0 w is the element volume V, so every entry of an element's
+    mass is density V / 16. This is FEBio's mass and not the textbook
+    consistent mass of a linear tetrahedron (density V / 10 on the diagonal,
+    density V / 20 off it), which needs a rule exact for quadratics.
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticSolidDomain.cpp
+
 Limits
     One element type per domain. No per-point history. Shells are not
-    covered: warp.fem has no thick shell element.
+    covered: warp.fem has no thick shell element. tet4 with FEBio's
+    four-point rule (`tet_integration` GAUSS4) is not built, in the
+    stiffness or in the mass.
 """
 
 import re
@@ -44,6 +57,7 @@ import warp.fem as fem
 
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
+from .brick8 import consistent_mass
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -164,6 +178,13 @@ def _scatter_subtract(
     wp.atomic_sub(residual, entry[i], f[i])
 
 
+@fem.integrand
+def _point_measure(s: fem.Sample, domain: fem.Domain):
+    """Weight of a quadrature point times the measure of its element: what
+    the point adds to the integral of 1."""
+    return s.qp_weight * fem.measure(domain, s)
+
+
 class FemSolidDomain(Term):
     """FEBio "elastic-solid" on hex8 or tet4, integrated by warp.fem."""
 
@@ -193,7 +214,24 @@ class FemSolidDomain(Term):
         )
         self.space = fem.make_polynomial_space(self.geometry, degree=1, dtype=vec3d)
         self.cells = fem.Cells(self.geometry)
-        self.quadrature = fem.RegularQuadrature(self.cells, order=order, family=fem.Polynomial.GAUSS_LEGENDRE)
+        if element_type == "tet4":
+            # FE_TET4G1 (FECore/FEElementTraits.cpp): one point at the
+            # centroid, r = s = t = 1/4, whose weight is the volume of the
+            # reference tetrahedron, so that it integrates a constant to
+            # the element volume. Given explicitly: the rule of order 0
+            # that warp.fem (1.19) builds for a tetrahedron is the
+            # one-point Gauss rule of the cube collapsed onto it, a point
+            # at (1/2, 1/4, 1/8) with 3/4 of the volume as its weight, which
+            # does not integrate a constant. With it the internal force and
+            # the stiffness of every tet4 were 3/4 of FEBio's. Weights here
+            # are fractions of the element's measure, as warp.fem takes them.
+            self.quadrature = fem.ExplicitQuadrature(
+                self.cells,
+                wp.array(np.full((E, 1, 3), 0.25), dtype=vec3d, **dev),
+                wp.array(np.ones((E, 1)), dtype=wp.float64, **dev),
+            )
+        else:
+            self.quadrature = fem.RegularQuadrature(self.cells, order=order, family=fem.Polynomial.GAUSS_LEGENDRE)
         assert self.quadrature.total_point_count() == E * points
         self.test = fem.make_test(self.space, domain=self.cells)
         self.trial = fem.make_trial(self.space, domain=self.cells)
@@ -209,6 +247,12 @@ class FemSolidDomain(Term):
             **dev,
         )
         self.f = wp.zeros(len(nodes), dtype=vec3d, requires_grad=True, **dev)
+        # Reference density, for the mass in a dynamic step and for a body
+        # force. FEBio's default for an elastic material is 1;
+        # analysis/steps.py sets the input's.
+        self.density = 1.0
+        self._nodes_host = np.asarray(nodes, dtype=np.float64)
+        self._connectivity = np.asarray(connectivity, dtype=np.int64)
         self.detF = wp.zeros(E * points, dtype=wp.float64, **dev)
 
         # The stiffness pattern is fixed by the mesh. Integrate once to learn
@@ -289,7 +333,56 @@ class FemSolidDomain(Term):
     def parameters(self) -> dict:
         return {"material": self.params}
 
+    # -- mass ----------------------------------------------------------------
+
+    def element_mass(self) -> np.ndarray:
+        """Consistent mass of each element as (E, nodes, nodes) numbers,
+        m_ab = density * sum over points of H_a H_b J0 w, on the host
+        (FEElasticSolidDomain::MassMatrix at the element's integration rule).
+        """
+        X = self._nodes_host[self._connectivity]
+        if self.element_type == "hex8":
+            return consistent_mass(X, self.density)
+        # tet4 with FE_TET4G1: one point at the centroid with H_a = 1/4 and
+        # J0 w = V, the element volume: (X1 - X0) . ((X2 - X0) x (X3 - X0)) / 6,
+        # positive in FEBio's node order.
+        volume = np.linalg.det(X[:, 1:] - X[:, :1]) / 6.0
+        return self.density * volume[:, None, None] * np.full((1, 4, 4), 1.0 / 16.0)
+
+    def mass_coefficients(self) -> np.ndarray:
+        """Consistent mass, one number per stiffness block, in the order of
+        the blocks. The blocks here are those of the matrix warp.fem
+        assembles, one per pair of nodes that share an element, so the
+        element masses are summed into the block of their node pair.
+        Computed on the host."""
+        nnz = self.block_count
+        node_count = self.K.nrow
+        offsets = self.K.offsets.numpy()[: node_count + 1]
+        node_rows = np.repeat(np.arange(node_count, dtype=np.int64), np.diff(offsets))
+        key = node_rows * node_count + self.K.columns.numpy()[:nnz]
+        order = np.argsort(key)
+        conn = self._connectivity
+        wanted = (conn[:, :, None] * node_count + conn[:, None, :]).reshape(-1)
+        block = order[np.searchsorted(key[order], wanted)]
+        mass = np.zeros(nnz)
+        np.add.at(mass, block, self.element_mass().reshape(-1))
+        return mass
+
+    def lumped_mass(self) -> tuple:
+        """(entries, row sums of the consistent mass), one pair per node of
+        every element, on the host: what a constant body force acts through
+        (loads/body_force.py)."""
+        entries = self.entry.numpy()[self._connectivity]
+        return entries.reshape(-1), self.element_mass().sum(axis=2).reshape(-1)
+
     # -- beyond Term ---------------------------------------------------------
+
+    def element_volume(self) -> np.ndarray:
+        """Reference volume of each element as the integration rule gives
+        it: the integral of 1 over the element, (E,), on the host."""
+        measure = wp.zeros(self.count * self.points, dtype=wp.float64, device=self.device)
+        fem.interpolate(_point_measure, at=self.quadrature, dest=measure, device=self.device)
+        return measure.numpy().reshape(self.count, self.points).sum(axis=1)
 
     @property
     def parameter_names(self) -> tuple:

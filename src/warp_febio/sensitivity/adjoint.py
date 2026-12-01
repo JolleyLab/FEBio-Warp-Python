@@ -68,6 +68,14 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
+    if system.fields.relative_in_a_step():
+        # The target of such a condition is the state its step starts from
+        # plus its value: a dependence on an earlier state that neither the
+        # adjoint of one state nor the sweep over steps follows yet.
+        raise NotImplementedError(
+            "gradients through a prescribed condition with relative = 1 that is declared in a later step are "
+            "not built (its offset is the state the step starts from)"
+        )
     for term in system.terms:
         # A term with state that an update changes (the attachments of sticky
         # contact) would be brought to this state with the history of
@@ -85,23 +93,56 @@ def adjoint_solve(
     return lam
 
 
-def accumulate_parameter_gradients(system: System, state: State, lam: wp.array) -> None:
+def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, dJ_du=None) -> None:
     """Add lambda . dR/dp to the `.grad` of every parameter array.
 
     One reverse pass of the forward `update` and `residual` kernels. Adds to
     what is already in `.grad`, as a Warp reverse pass does, and leaves the
     gradients of the terms' work arrays at zero.
+
+    A parameter of a prescribed condition (the `scale` of a `normal
+    displacement`) is not read by the residual: it moves the prescribed
+    components u_p, and through them the free ones. With R_f(u_f, u_p) = 0,
+
+        dJ/du_p = (direct) dJ/du_p + lambda . dR/du_p,
+
+    and the second part comes out of the same reverse pass as the gradient
+    of the displacement. `dJ_du` is the direct part, the (n, 3) derivative
+    the adjoint solve was given; without it only the second part is added.
     """
     params = system.parameters()
+    prescribed = bool(system.fields.parameters)
+    if prescribed:
+        # The same state with a displacement the tape gives a gradient to.
+        trial = State(state.time, wp.clone(state.u, requires_grad=True), dt=state.dt, step=state.step)
+    else:
+        trial = state
     inner = wp.Tape()
     with inner:
-        system.update(state)
-        R = system.residual(state, requires_grad=True)
+        system.update(trial)
+        R = system.residual(trial, requires_grad=True)
     inner.backward(grads={R: lam})
     totals = {key: wp.clone(array.grad) for key, array in params.items()}
+    g = trial.u.grad.numpy().copy() if prescribed else None
     inner.zero()  # clears the work arrays, and the parameters with them
     for key, array in params.items():
         wp.copy(array.grad, totals[key])
+    if prescribed:
+        if dJ_du is not None:
+            g += np.asarray(dJ_du, dtype=np.float64)
+        add_prescribed_parameter_gradients(system, state.time, g)
+
+
+def add_prescribed_parameter_gradients(system: System, time: float, g: np.ndarray, totals: dict | None = None) -> None:
+    """Add the gradients of the parameters of the prescribed conditions
+    (FieldTable.prescribed_parameter_gradients) to the `.grad` of their
+    arrays, or to `totals` (name -> host array) if given."""
+    for name, value in system.fields.prescribed_parameter_gradients(system.model, time, g).items():
+        if totals is not None:
+            totals[name] += value
+        else:
+            array = system.fields.parameters[name]
+            array.grad.assign(array.grad.numpy() + value)
 
 
 def parameter_gradient(
@@ -128,7 +169,7 @@ def parameter_gradient(
     for array in params.values():
         array.grad.zero_()
     lam = adjoint_solve(system, state, dJ_du, linear_solver, exact)
-    accumulate_parameter_gradients(system, state, lam)
+    accumulate_parameter_gradients(system, state, lam, dJ_du)
     gradients = {key: array.grad.numpy().copy() for key, array in params.items()}
     for array in params.values():
         array.grad.zero_()
@@ -203,8 +244,9 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "direct") 
     out = State(final.time, wp.clone(final.u, requires_grad=True))
 
     def backward():
-        lam = adjoint_solve(system, out, out.u.grad.numpy(), linear_solver)
-        accumulate_parameter_gradients(system, out, lam)
+        dJ_du = out.u.grad.numpy().copy()
+        lam = adjoint_solve(system, out, dJ_du, linear_solver)
+        accumulate_parameter_gradients(system, out, lam, dJ_du)
 
     tape.record_func(backward, arrays=[out.u, *system.parameters().values()])
     return out

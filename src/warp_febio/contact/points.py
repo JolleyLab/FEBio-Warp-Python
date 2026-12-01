@@ -138,8 +138,15 @@ def _quad_rule(n_per_edge: int, rule: str):
         # midpoint sub-lattice: n_per_edge^2 equal cells, points at cell centers
         g = -1.0 + (2.0 * np.arange(n_per_edge) + 1.0) / n_per_edge
         w = np.full(n_per_edge, 2.0 / n_per_edge)
+    elif rule == "nodal":
+        # FEBio's FE_QUAD4NI: the four nodes, weight 1 each. The rule of the
+        # surface of a surface constraint (FESurfaceConstraint::
+        # UseNodalIntegration), such as the edge-to-surface contact potential.
+        if n_per_edge != 2:
+            raise ValueError("rule='nodal' has two points per edge")
+        g, w = np.array([-1.0, 1.0]), np.ones(2)
     else:
-        raise ValueError("rule must be 'gauss' or 'lattice'")
+        raise ValueError("rule must be 'gauss', 'lattice' or 'nodal'")
     r, s = np.meshgrid(g, g, indexing="ij")
     wr, ws = np.meshgrid(w, w, indexing="ij")
     return r.ravel(), s.ravel(), (wr * ws).ravel()
@@ -253,6 +260,9 @@ def _tri_rule(order: str):
     """Barycentric points and weights (summing to 1) on the reference triangle."""
     if order == "1":
         return np.array([[1 / 3, 1 / 3, 1 / 3]]), np.array([1.0])
+    if order == "nodal":
+        # FEBio's FE_TRI3NI: the three nodes, a third of the area each.
+        return np.eye(3), np.full(3, 1 / 3)
     if order == "3":
         return np.array([[2 / 3, 1 / 6, 1 / 6], [1 / 6, 2 / 3, 1 / 6], [1 / 6, 1 / 6, 2 / 3]]), np.full(3, 1 / 3)
     if order == "7":
@@ -291,7 +301,8 @@ def tri_facet_points(
     order: str = "3",
     radius: float = 0.0,
 ) -> ContactPoints:
-    """Points on linear Tri3 facets. ``order='7'`` is FEBio's higher-order rule."""
+    """Points on linear Tri3 facets. ``order='7'`` is FEBio's higher-order
+    rule; ``order='nodal'`` its nodal rule (FE_TRI3NI), the nodes themselves."""
     tris = np.asarray(tris, dtype=np.int32)
     node_x = np.asarray(node_x, dtype=np.float64)
     bary, w_all = _tri_rule(order)

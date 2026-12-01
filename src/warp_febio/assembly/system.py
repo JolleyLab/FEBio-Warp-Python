@@ -83,6 +83,12 @@ class RestartRecord:
     # History of the terms that have any, {term name: {key: host array}}
     # (Term.restart_data).
     terms: dict = field(default_factory=dict)
+    # The displacements that the prescribed conditions with `relative` of
+    # the analysis step took when the step started, {position of the
+    # condition among those of the step: host array}
+    # (FieldTable.offsets; FEBio: m_rval of FEPrescribedNodeSet and
+    # FEPrescribedSurface, which it serializes).
+    offsets: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -108,6 +114,16 @@ class State:
     # Set by `run` on the States it keeps: what `run(system, start=state)`
     # needs to continue from this one.
     restart: RestartRecord | None = None
+    # A model with beams only: the entries the next time step starts from,
+    # which differ from `u` at the rotation of a beam node once it has
+    # turned by more than 2 pi (solvers/nonlinear/newton.py,
+    # `_rotation_totals`). None otherwise, and then `u` is what it starts from.
+    rotation_total: wp.array | None = None
+    # A dynamic step of a model with beams: the rotation each rotation entry
+    # has turned by since the start of the time step, as a rotation vector
+    # (FEBio's rn in FESolidSolver2::UpdateKinematics). The angular velocity
+    # and acceleration of the entry follow from it (analysis/dynamics.py).
+    rotation_increment: wp.array | None = None
 
 
 @dataclass
@@ -205,6 +221,13 @@ class Term:
         pairing for contact, current facet geometry for a follower load).
         Returns a status code from materials/status.py."""
         return OK
+
+    def begin_time_step(self) -> None:
+        """Called once before the first iterate of every time step attempt.
+        FEBio counterpart: the PreSolveUpdate of a domain, which moves the
+        history of its material points on. Nothing for most terms; the beam
+        domain takes the rotations of the last converged state as those the
+        time step starts from (elements/beam_domain.py)."""
 
     def activate(self, state: State) -> None:
         """Called once when an analysis step in which the term starts to act
@@ -436,6 +459,19 @@ class System:
         self.device = device
         self.n = n = fields.count
         self.free = wp.array(fields.free, dtype=vec3d, device=device)
+        # Parameters of the prescribed conditions (the `scale` of a `normal
+        # displacement`): from here on device arrays of one number each, as
+        # the parameters of the terms are, so that a gradient has a place.
+        # They act through the targets of the prescribed components and not
+        # through the residual (FieldTable.prescribed_parameter_gradients).
+        for name in list(fields.parameters):
+            fields.parameters[name] = wp.array(
+                [fields.parameter_value(name)], dtype=wp.float64, device=device, requires_grad=True
+            )
+        # 1 at the entries of the variable `rotation` (beam nodes), or None
+        # for a model without any.
+        mask = fields.rotation_mask()
+        self.is_rotation = wp.array(mask, dtype=wp.int32, device=device) if mask.any() else None
 
         # One block buffer for the whole system: a slice per term, then one
         # diagonal block per entry for the constraints.
@@ -779,6 +815,11 @@ class System:
             outputs=[self.vals],
             device=self.device,
         )
+        # A term whose mass is not a number per block adds it itself (the
+        # rotational inertia of a beam, elements/beam_domain.py).
+        for term in self.terms:
+            if hasattr(term, "add_initial_mass_blocks"):
+                term.add_initial_mass_blocks()
         # The mass alone, as FESolidSolver2::InitAccelerations builds it: no
         # contact stiffness, even if pairs are active at time zero.
         return self.constrained_matrix(with_contact=False)
@@ -838,4 +879,9 @@ class System:
             if name in out:
                 raise ValueError(f"two parameter arrays are named {name!r}; give the mass damping loads names")
             out[name] = load.C
+        # The parameters of the prescribed conditions, held by the field table.
+        for name, array in self.fields.parameters.items():
+            if name in out:
+                raise ValueError(f"two parameter arrays are named {name!r}; give the boundary conditions names")
+            out[name] = array
         return out

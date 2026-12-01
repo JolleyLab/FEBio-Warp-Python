@@ -228,8 +228,8 @@ class RunPath(unittest.TestCase):
         from warp_febio.analysis.steps import build_system
         from warp_febio.coverage import CoverageError
 
-        # A prescribed deformation is not supported.
-        path = os.path.join(ROOT, "references", "small_problems", "inputs", "bk_ring_in_tube.feb")
+        # The three-field element is not supported.
+        path = os.path.join(ROOT, "references", "small_problems", "inputs", "bk_hgo_three_field.feb")
         with self.assertRaises(CoverageError):
             build_system(read_feb(path), device=DEVICE)
 
@@ -247,7 +247,7 @@ class RunPath(unittest.TestCase):
         report = inspect_model(read_feb(path))
         self.assertTrue(report.runnable)
         notes = " ".join(e.note for e in report.entries)
-        self.assertIn("w_tol is applied per point pair", notes)
+        self.assertIn("w_tol and R0_min decide which element pairs are active", notes)
         self.assertIn("scales the Newton tangent only", notes)
 
 

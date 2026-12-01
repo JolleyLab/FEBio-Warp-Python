@@ -80,10 +80,48 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertEqual(results.states[-1].contact[contact.name]["pairs"], contact.pairs)
         self.assertGreater(float(abs(logged[-1]).max()), 0.0)
 
+    def test_normal_test_per_element_pair(self):
+        """`bk_contact_potential_w_tol`: the two blocks with `w_tol` 0.97,
+        where most point pairs fail the normal test on their own while their
+        element pair is active, so FEBio's rule (per element pair, since
+        November 30, 2026; contact/search.py) and a test per point pair are
+        two models. Reaction force and stress against FEBio (4.13.0 at
+        e4df3f8) to 1e-10 of the largest value, as for the case without the
+        test. With the test per point pair this input does not converge
+        (time 0.35), which is how the difference was first seen."""
+        ref, model = load("bk_contact_potential_w_tol")
+        system = build_system(model, device=DEVICE, contact="febio")
+        (contact,) = contact_terms(system)
+        self.assertTrue(contact.element_pairs)
+        results = run(system)
+        mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")
+        self.assertGreater(abs(logged).max(), 1e-3)
+        self.assertLess(abs(mine - logged).max() / abs(logged).max(), 1e-10)
+        items, logged, _ = record(ref, "sx")
+        stress = np.stack([np.concatenate([s.stress[b.name] for b in model.mesh.blocks]) for s in results.states])
+        self.assertLess(abs(stress[:, np.array(items) - 1] - logged).max() / abs(logged).max(), 1e-10)
+        # Pairs are listed that are not summed: the list holds every point
+        # pair in range, and the count is of those of active element pairs.
+        self.assertGreater(contact.candidates, 0)
+        self.assertLessEqual(contact.pairs, contact.candidates)
+
+    def test_the_rule_is_not_used_without_the_tests(self):
+        """`w_tol` 0 and `R0_min` 0 (suite co62, bk_contact_potential_patch):
+        every element pair in range is active, and the path is the one it
+        was. The smooth form of the law never uses the rule."""
+        _, model = load("bk_contact_potential_patch")
+        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="febio"))
+        self.assertFalse(contact.element_pairs)
+        _, model = load("bk_contact_potential_w_tol")
+        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
+        self.assertFalse(contact.element_pairs)
+
     def test_shell_folded_onto_itself(self):
-        """Self-contact of one surface, with w_tol above zero. FEBio applies
-        that gate per element pair and the search here per point pair; on
-        this case the two give the same result."""
+        """Self-contact of one surface, with w_tol above zero, by FEBio's
+        rule per element pair. (On this case a test per point pair gives
+        the same pairs, so it does not tell the two apart;
+        `bk_contact_potential_w_tol` and tests/test_contact_element_pairs.py
+        do.)"""
         ref, model = load("sh_self_contact_fold")
         results = run(build_system(model, device=DEVICE, contact="febio"))
         mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")

@@ -96,7 +96,7 @@ An entry is one node and one FEBio variable (`displacement`, `shell displacement
 
 - Warp's sparse matrix stores fixed-size blocks, and its solvers and preconditioners work on them directly.
 - The contact draft already assembles 3x3 blocks, so contact and structure share one layout.
-- Each variable has an update rule. Both variables here add. A beam's `rotation` would compose through the exponential map, as FEBio's beam domain does.
+- Each variable has an update rule. Both variables of the template add. A beam's `rotation` (built since November 30, 2026; [beams.md](beams.md)) composes through the exponential map, as FEBio's beam domain does.
 - Constrained components stay in the system and are masked, as the fixture did.
 
 ### One block buffer, one pattern map
@@ -155,7 +155,7 @@ Checked against Warp 1.19.0 as installed and Newton at `12bf1e6`.
 - **It does not cover shells.** `warp.fem` has no thick shell, so quad4 shells stay on the dedicated kernel. Question 13 of the materials draft asks the Warp team about this.
 - **Speed is open.** The assembly note measured a dedicated kernel at about four times the `warp.fem` route on CPU. On a GPU only the small reference cases have been timed (section 8), which says little about speed.
 
-So the earlier either-or between dedicated kernels and `warp.fem` becomes: `warp.fem` for solids to start, dedicated kernels where `warp.fem` has no element or measurements say it is needed, and each as a check on the other for hex8. As built since November 28: hex8 goes to the dedicated kernel by default, which also has the mass, and to `warp.fem` on request (`solids="warp.fem"`); tet4 goes to `warp.fem` (decision R7).
+So the earlier either-or between dedicated kernels and `warp.fem` becomes: `warp.fem` for solids to start, dedicated kernels where `warp.fem` has no element or measurements say it is needed, and each as a check on the other for hex8. As built since November 28: hex8 goes to the dedicated kernel by default, which also has the mass, and to `warp.fem` on request (`solids="warp.fem"`); tet4 goes to `warp.fem` (decision R7). **Corrected November 30, 2026:** until then the internal force and the stiffness of every tet4 were 3/4 of FEBio's. The rule of order 0 that `warp.fem` (1.19) builds for a tetrahedron is the one-point Gauss rule of the cube collapsed onto it, a point at (1/2, 1/4, 1/8) with 3/4 of the volume as its weight, so it does not integrate a constant. The domain now gives FEBio's `FE_TET4G1` explicitly (the centroid, with the whole volume). The stored static case `tet4_block` could not show it: every loaded component there is prescribed, so displacements and stresses are the same whatever factor multiplies the internal force. It showed in the first dynamic tet4 case, `bk_tet4_mass_damping`, where the internal force stands against the inertia; `tests/test_run_path_fem.py` now holds the size of the internal force to a closed form. A question for the Warp team is in [open_questions.md](open_questions.md).
 
 ## 6. What Newton expects, and where this stands
 

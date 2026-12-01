@@ -5,7 +5,7 @@
 
 DRAFT (restart, November 2026).
 
-Not a FEBio feature (row A14 of docs/design/beyond_febio.md), so there is no
+Not a FEBio feature (row A15 of docs/design/beyond_febio.md), so there is no
 FEBio reference. The reference is this code's own run from the start with
 the changed parameter, whose agreement with FEBio the tests of each case
 hold. Generated inputs of references/small_problems:

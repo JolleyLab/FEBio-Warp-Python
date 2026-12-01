@@ -217,7 +217,11 @@ def unit_directions(system: System, parameters=None, entries=None):
 
     Args:
         system: A system from `build_system`.
-        parameters: Keys of `system.parameters()`, or None for all of them.
+        parameters: Keys of `system.parameters()`, or None for all of them
+            but the parameters of prescribed conditions (the `scale` of a
+            `normal displacement`), which the forward sensitivities do not
+            take: they act through the prescribed displacements and not
+            through the residual. The adjoint has them.
         entries: How many scalars of each array to take (the first ones), or
             None for all.
 
@@ -234,6 +238,8 @@ def unit_directions(system: System, parameters=None, entries=None):
     directions, labels = [], []
     for key, array in known.items():
         if parameters is not None and key not in parameters:
+            continue
+        if parameters is None and key in system.fields.parameters:
             continue
         shape = array.numpy().shape  # with the components of a vector type
         for index in list(np.ndindex(shape))[:entries]:
@@ -266,6 +272,14 @@ class _Directions:
                 raise KeyError(f"not parameters of this system: {unknown}; it has {sorted(params)}")
             scale, size = 0.0, 0.0
             for key, given in d.items():
+                if key in system.fields.parameters and np.any(np.asarray(given) != 0.0):
+                    # It moves the prescribed components, which the
+                    # difference of the residual at fixed displacements
+                    # does not see.
+                    raise NotImplementedError(
+                        f"{key!r} is a parameter of a prescribed condition: the forward sensitivities do not "
+                        "take it; use the adjoint (parameter_gradient, run_gradient)"
+                    )
                 if key not in self.base:
                     self.arrays[key] = params[key]
                     self.base[key] = params[key].numpy().copy()

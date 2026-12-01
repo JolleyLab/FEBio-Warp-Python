@@ -86,12 +86,15 @@ EXACT = {
     "dy01": (1e-9, "one hex8, dynamic, free, under a constant body force (`const`)"),
     "sh32": (1e-9, "one quad4 shell, dynamic, free, under a constant body force"),
     "sh34": (1e-9, "40 quad4 shells, dynamic, 200 steps, under a constant body force"),
+    "bt02": (1e-9, "five line2 beams rolled up twice by an end moment, static"),
+    "bt03": (1e-9, "two line3 beams rolled up once by an end moment, static"),
+    "bt05": (1e-9, "four line3 beams under a transverse end load, dynamic, 100 steps"),
 }
 
 # The quick tier's sample of EXACT: one problem of each kind, each well under a
 # second (contact potential, a static solid, static shells, a dynamic solid
 # and a dynamic shell under a body force).
-QUICK_EXACT = ("co62", "mi06", "sh54", "dy01", "sh32")
+QUICK_EXACT = ("co62", "mi06", "sh54", "dy01", "sh32", "bt03")
 # sh58: 105 dynamic steps with FEBio's line search deciding at a threshold in
 # most of them, so the last digits of a sum can move an iteration. FEBio's
 # stored count is 435. On CPU this code takes 434 or 435, depending on the
@@ -224,7 +227,11 @@ class SuiteProblems(unittest.TestCase):
         chosen = dict(FEBIO) if nonlinear == "input" else dict(contact="febio")
         system = build_system(model, device=DEVICE, **chosen)
         results, states = run(system, keep_states=True, linear_solver=linear_solver)
-        norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))
+        # FEBio's norm is that of its total solution vector, in which the
+        # rotation of a beam node is the composed total (State.rotation_total).
+        last = states[-1]
+        total = last.u if last.rotation_total is None else last.rotation_total
+        norm = float(np.linalg.norm(total.numpy()[system.fields.bc == FREE]))
         return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
 
     def exact(self, nonlinear, names=None):

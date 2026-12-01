@@ -45,7 +45,7 @@ def write_state(path, state: State) -> None:
     calls `read_state`.
     """
     arrays = {"u": state.u.numpy()}
-    for name in ("v", "a", "a_mass"):
+    for name in ("v", "a", "a_mass", "rotation_total", "rotation_increment"):
         if getattr(state, name) is not None:
             arrays[name] = getattr(state, name).numpy()
     meta = {"format": FORMAT, "version": VERSION, "time": state.time, "dt": state.dt, "step": state.step}
@@ -58,7 +58,11 @@ def write_state(path, state: State) -> None:
             "controller": record.controller,
             # Term names can hold any character; the arrays are numbered.
             "terms": [[name, sorted(data)] for name, data in record.terms.items()],
+            # Positions of the `relative` conditions whose offsets follow.
+            "offsets": sorted(record.offsets),
         }
+        for k, values in record.offsets.items():
+            arrays[f"offset{k}"] = np.asarray(values)
         for k, (_, data) in enumerate(record.terms.items()):
             for key, values in data.items():
                 arrays[f"term{k}.{key}"] = np.asarray(values)
@@ -93,6 +97,8 @@ def read_state(path, system: System) -> State:
         a_mass=on_device("a_mass"),
         dt=float(meta["dt"]),
         step=int(meta["step"]),
+        rotation_total=on_device("rotation_total"),
+        rotation_increment=on_device("rotation_increment"),
     )
     saved = meta.get("restart")
     if saved is not None:
@@ -105,4 +111,5 @@ def read_state(path, system: System) -> State:
         state.restart = RestartRecord(
             int(saved["completed"]), int(saved["iterations"]), float(saved["step_end"]), saved["controller"], terms
         )
+        state.restart.offsets = {int(k): arrays[f"offset{k}"] for k in saved.get("offsets", [])}
     return state

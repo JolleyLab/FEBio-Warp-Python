@@ -16,7 +16,7 @@ Not in FEBio
     equilibrium of the changed model at the time of a converged state, found
     from that state. FEBio's restart continues the same model; its restart
     input changes controls and load curves, not a material or a geometry.
-    Row A14 of docs/design/beyond_febio.md.
+    Row A15 of docs/design/beyond_febio.md.
     `rest_measures`: how far a state of a dynamic step is from rest.
 
 Path dependence
@@ -126,7 +126,7 @@ def equilibrate(
     array was changed (a rest length, an area, a material row, a load
     value), in place of a run from the start.
 
-    Not a FEBio feature (docs/design/restart.md, section 4; row A14 of
+    Not a FEBio feature (docs/design/restart.md, section 4; row A15 of
     docs/design/beyond_febio.md). Where the changed model has one
     equilibrium the result is the end state of a run from the start, within
     the convergence tolerances; where it has several (sticky contact, slack

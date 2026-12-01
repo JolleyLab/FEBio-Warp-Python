@@ -49,7 +49,7 @@ report do not need Warp.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -81,6 +81,18 @@ class PlotVariable:
     #: Optional note(model) for the coverage report: where the variable is
     #: produced for part of a model only. Returns a string, or "".
     note: Callable | None = None
+    #: The surface a request names (`<var type="..." surface="name"/>`), on
+    #: the copy of the entry that `requested` makes for that request; None
+    #: on the registered entry and for a request that names none. FEBio
+    #: then writes the variable for that surface alone
+    #: (FEBioPlotFile::WriteSurfaceDataField compares the name).
+    surface: str | None = None
+    #: True for a surface variable that exists only for a surface a request
+    #: names: FEBio builds the surface from the request
+    #: (FEBioOutputSection, the `surface` attribute of <var>), and without
+    #: one finds no surface to write it for unless another feature has built
+    #: one of the same name as a facet set.
+    named_surface_only: bool = False
 
     @property
     def size(self) -> int:
@@ -104,10 +116,48 @@ def plot_variable(name: str) -> PlotVariable | None:
     return PLOT_VARIABLES.get(name)
 
 
+def plot_requests(model) -> list:
+    """(name, surface or None) of every <var> of the model's <plotfile>, in
+    order; displacement and stress without one, as FEBio."""
+    out = []
+    if model.output is not None:
+        for plotfile in model.output.all("plotfile"):
+            out += [(v.attrs.get("type"), v.attrs.get("surface")) for v in plotfile.all("var")]
+    return out or [("displacement", None), ("stress", None)]
+
+
+def _on_surface(variable: PlotVariable, surface: str | None) -> PlotVariable:
+    """The entry for one request of a surface variable: its values on the
+    surface the request names alone; none at all if the variable needs a
+    named surface and the request names none."""
+    produce = variable.values
+
+    def values(model, state):
+        everywhere = produce(model, state)
+        if everywhere is None:
+            return None
+        if surface is None:
+            return {}
+        return {name: v for name, v in everywhere.items() if name == surface}
+
+    return replace(variable, values=values, surface=surface)
+
+
 def requested(model) -> list:
     """The registered plot variables a model requests, in the order of its
-    <plotfile> (displacement and stress without one, as FEBio)."""
-    return [PLOT_VARIABLES[n] for n in model.plot_variables() if n in PLOT_VARIABLES]
+    <plotfile> (displacement and stress without one, as FEBio). One entry
+    per request: a surface variable requested for two surfaces is listed
+    twice, each with the values of its surface, as FEBio's dictionary lists
+    it."""
+    out = []
+    for name, surface in plot_requests(model):
+        variable = PLOT_VARIABLES.get(name)
+        if variable is None:
+            continue
+        if variable.category == "surface" and (surface is not None or variable.named_surface_only):
+            variable = _on_surface(variable, surface)
+        out.append(variable)
+    return out
 
 
 def produced(model, results) -> list:
@@ -191,6 +241,53 @@ def _surface(variable: str):
     return values
 
 
+def _surface_reaction_force(model, state):
+    """FEPlotNetSurfaceReactionForce::Save: the sum over the nodes of a
+    surface, each once, of the nodal reaction load of x, y and z
+    (FENode::get_load3), for every surface of the mesh. `requested` keeps
+    the one a request names."""
+    reaction = state.reaction_force
+    if reaction is None:
+        return None
+    out = {}
+    for name, surface in model.mesh.surfaces.items():
+        if surface.facets:
+            nodes = np.unique(np.concatenate(surface.facets))
+            out[name] = reaction[nodes].sum(axis=0)
+    return out
+
+
+def _surface_reaction_note(model) -> str:
+    notes = []
+    if any(name == "surface reaction force" and surface is None for name, surface in plot_requests(model)):
+        notes.append(
+            'written for the surface a request names (surface="..."); a request without one is listed with no '
+            "values (FEBio then writes it only for a surface another feature has built)"
+        )
+    notes.append(
+        "the sum of FEBio's nodal reaction forces, which are zero at a fixed component: a face held by "
+        "`zero displacement` sums to zero, one held by a prescribed displacement to its reaction"
+    )
+    return "; ".join(notes)
+
+
+def _acceleration(model, state):
+    return np.zeros_like(state.displacement) if state.acceleration is None else state.acceleration
+
+
+def _rotation(model, state):
+    return state.rotation
+
+
+def _beam(variable: str):
+    """Producer for a beam variable kept by part name."""
+
+    def values(model, state):
+        return {name: kept[variable] for name, kept in state.beam.items() if variable in kept}
+
+    return values
+
+
 # FEPlotNodeDisplacement(PLT_VEC3F, FMT_NODE).
 register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC3F, FMT_NODE, _displacement))
 # FEPlotElementStress(PLT_MAT3FS, FMT_ITEM): the mean over the integration
@@ -215,6 +312,37 @@ register(
 # with minus the internal force at a prescribed or free component. Kept by
 # the run path for every state (analysis/steps.py, `collect`).
 register(PlotVariable("reaction forces", "FEPlotNodeReactionForces", "nodal", PLT_VEC3F, FMT_NODE, _reaction_forces))
+# FEPlotNetSurfaceReactionForce(PLT_VEC3F, FMT_REGION): one vector per
+# surface, the sum of the nodal reaction forces above over its nodes.
+register(
+    PlotVariable(
+        "surface reaction force",
+        "FEPlotNetSurfaceReactionForce",
+        "surface",
+        PLT_VEC3F,
+        FMT_REGION,
+        _surface_reaction_force,
+        note=_surface_reaction_note,
+        named_surface_only=True,
+    )
+)
+# FEPlotNodeAcceleration(PLT_VEC3F, FMT_NODE): FENode::m_at; zero in a static step.
+register(PlotVariable("nodal acceleration", "FEPlotNodeAcceleration", "nodal", PLT_VEC3F, FMT_NODE, _acceleration))
+# FEPlotNodeRotation(PLT_VEC3F, FMT_NODE): the nodal rotation vector u, v, w
+# of a model with beams, as FEBio holds it (zero at a node without one).
+register(PlotVariable("rotation", "FEPlotNodeRotation", "nodal", PLT_VEC3F, FMT_NODE, _rotation))
+# The beam variables (FEPlotBeamStress, FEPlotBeamStressCouple,
+# FEPlotBeamStrain, FEPlotBeamCurvature; PLT_VEC3F, FMT_ITEM), on beam
+# domains only: the mean over the two integration points of the spatial
+# stress t, the stress couple m, and the strain and curvature measures
+# turned to the current frame, R Gamma and R Kappa (elements/beam_domain.py).
+for _name, _class in (
+    ("beam stress", "FEPlotBeamStress"),
+    ("beam stress couple", "FEPlotBeamStressCouple"),
+    ("beam strain", "FEPlotBeamStrain"),
+    ("beam curvature", "FEPlotBeamCurvature"),
+):
+    register(PlotVariable(_name, _class, "domain", PLT_VEC3F, FMT_ITEM, _beam(_name)))
 # FEPlotDiscreteElementForce(PLT_VEC3F, FMT_ITEM): the force vector of each
 # spring, F e (FEDiscreteElasticMaterialPoint::m_Ft), on the discrete
 # domains only; Save returns false for every other domain. The log variable

@@ -30,6 +30,7 @@ except ImportError as err:  # the model and I/O layers work without Warp
         "(warp_febio.io, warp_febio.model) does not need it."
     ) from err
 
+from .constraints import normal_displacement, prescribed_deformation
 from .constraints.prescribed import PrescribedValueError, nodal_scale
 from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
@@ -59,7 +60,7 @@ from .coverage import (
     CoverageReport,
 )
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
-from .materials.febio import bind_material
+from .materials.febio import ELEMENT_AXES, bind_material, element_axes, with_element_axes
 from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
@@ -113,6 +114,9 @@ def inspect(
     constraint_support=None,
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
+    surface_conditions: bool = False,
+    deformation_conditions: bool = False,
+    three_field_support=None,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -133,11 +137,18 @@ def inspect(
     several_steps: True if the run path runs the steps of a model in
     sequence with activation by step (analysis/steps.py). Without it a model
     with more than one step is not supported.
+    surface_conditions: True if the run path reads the prescribed conditions
+    on a surface (`normal displacement`, constraints/normal_displacement.py).
+    deformation_conditions: True if the run path reads the boundary condition
+    `prescribed deformation` (constraints/prescribed_deformation.py).
+    three_field_support: optional function (model, block, domain) -> bool,
+    True for a part the run path runs as FEBio's three-field solid.
     tied_rigid_nodes: True if the run path reads the boundary condition
     "rigid", which ties a node set to a rigid body that is fixed or moved by
     the input.
     """
     rep = CoverageReport()
+    axis_parts = set()  # parts whose mat_axis element data is reported with their material
     for issue in model.issues:
         rep.add("input", issue.where, NOT_SUPPORTED, issue.where, issue.message)
     rep.add(
@@ -203,14 +214,19 @@ def inspect(
             for row in rows:
                 rep.add(*row)
             continue
-        if dom.kind == "SolidDomain" and block.febio_type == "hex8" and dtype in (None, "elastic-solid"):
+        three_field = three_field_support is not None and three_field_support(model, block, dom)
+        if three_field:
+            # An uncoupled material on hex8 or penta6: FEBio's three-field
+            # solid, by default or by name (elements/three_field_domain.py).
+            rep.add("domain", f"three-field-solid, {block.febio_type}", IMPLEMENTED, where)
+        elif dom.kind == "SolidDomain" and block.febio_type == "hex8" and dtype in (None, "elastic-solid"):
             rep.add("domain", "elastic-solid, hex8", IMPLEMENTED, where)
         elif dom.kind == "ShellDomain" and block.febio_type == "quad4" and dtype in (None, "elastic-shell"):
             rep.add("domain", "elastic-shell, quad4", IMPLEMENTED, where)
         elif domain_support is not None and domain_support(dom.kind, block.febio_type, dtype):
             rep.add(
                 "domain",
-                f"{dtype or 'elastic-solid'}, {block.febio_type}",
+                f"{dtype or ('elastic-shell' if dom.kind == 'ShellDomain' else 'elastic-solid')}, {block.febio_type}",
                 IMPLEMENTED,
                 where,
             )
@@ -222,7 +238,19 @@ def inspect(
                 where,
             )
         for c in dom.params.children:
-            if dom.kind == "ShellDomain" and c.tag == "shell_thickness":
+            if three_field and c.tag in ("laugon", "atol", "minaug", "maxaug"):
+                # The settings of the augmented Lagrangian. Off (laugon 0,
+                # FEBio's default) they have no effect; on, the run path has
+                # no augmentation loop.
+                on = int(float(dom.params.get("laugon", 0))) != 0
+                rep.add(
+                    "domain setting",
+                    c.tag,
+                    NOT_SUPPORTED if on else NO_EFFECT,
+                    where,
+                    "augmented Lagrangian (no augmentation loop in the run path)" if on else "laugon is 0",
+                )
+            elif dom.kind == "ShellDomain" and c.tag == "shell_thickness":
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
             elif dom.kind == "ShellDomain" and c.tag == "shell_normal_nodal" and c.value == 1:
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
@@ -244,8 +272,12 @@ def inspect(
         # One interpretation of a FEBio material, shared with the tests and
         # with compile: materials/febio.py. A solid mixture is reported with
         # its children's parameters under FEBio-style names (solid[0].E).
-        _, issues = bind_material(mat, model)
-        for issue in issues:
+        bound, issues = bind_material(mat, model, uncoupled=bool(three_field))
+        # Axes per element from mesh data, for this part (materials/febio.py,
+        # element_axes).
+        _, axis_issues = element_axes(model, block, bound)
+        axis_parts.add(block.name)
+        for issue in issues + axis_issues:
             rep.add(
                 issue.category,
                 issue.febio_name,
@@ -311,6 +343,8 @@ def inspect(
                 f"{r.attrs.get('name')} on {r.attrs.get('node_set')}",
                 "a nodal map; where it is used is listed separately",
             )
+        elif r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") in axis_parts:
+            pass  # reported with the part's material, above
         else:
             rep.add("mesh data", f"{r.tag} {r.attrs.get('type') or r.attrs.get('name')}", NOT_SUPPORTED)
     for r in model.mesh.other:
@@ -402,11 +436,27 @@ def inspect(
         )
     tied = rigid_moved if tied_rigid_nodes else None
     for r in model.boundary:
-        _inspect_bc(r, model, rep, tied=tied)
+        _inspect_bc(
+            r,
+            model,
+            rep,
+            tied=tied,
+            vector_conditions=surface_conditions,
+            deformation_conditions=deformation_conditions,
+        )
     for step in model.steps:
         for r in step.boundary:
             # With several steps, the row says which step declares it.
-            _inspect_bc(r, model, rep, f"step {step.id}: " if len(model.steps) > 1 else "", tied=tied, in_step=True)
+            _inspect_bc(
+                r,
+                model,
+                rep,
+                f"step {step.id}: " if len(model.steps) > 1 else "",
+                tied=tied,
+                in_step=True,
+                vector_conditions=surface_conditions,
+                deformation_conditions=deformation_conditions,
+            )
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
         status, note = known if known is not None else (NOT_SUPPORTED, "")
@@ -433,6 +483,15 @@ def inspect(
                 status, note = known if known is not None else (NOT_SUPPORTED, "")
                 rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:
+        if lc.type == "math":
+            # FEMathController: a function of time given as an expression.
+            try:
+                lc.math_function()
+            except ValueError as err:
+                rep.add("load controller", "math", NOT_SUPPORTED, f"id {lc.id}", str(err))
+            else:
+                rep.add("load controller", "math", IMPLEMENTED, f"id {lc.id}", "a function of t")
+            continue
         interp, extend = lc.interpolate, lc.extend
         ok = (
             lc.type == "loadcurve"
@@ -591,10 +650,12 @@ def _inspect_control(control, rep, where, dynamic_support=None):
 _BC_FLAGS = {
     "zero displacement": ("x_dof", "y_dof", "z_dof"),
     "zero shell displacement": ("sx_dof", "sy_dof", "sz_dof"),
+    "zero rotation": ("u_dof", "v_dof", "w_dof"),
 }
 _BC_PRESCRIBED = {
     "prescribed displacement": ("x", "y", "z"),
     "prescribed shell displacement": ("sx", "sy", "sz"),
+    "prescribed rotation": ("u", "v", "w"),
 }
 
 
@@ -628,11 +689,43 @@ def _tied_support(r, model, tied, in_step) -> tuple:
     return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
 
 
-def _inspect_bc(r, model, rep, prefix="", tied=None, in_step=False):
+def _inspect_bc(
+    r, model, rep, prefix="", tied=None, in_step=False, vector_conditions=False, deformation_conditions=False
+):
     where = prefix + (r.name or "")
     if r.tag == "bc" and r.type == RIGID_TIED:
         status, note = _tied_support(r, model, tied, in_step)
         rep.add("boundary condition", r.type, status, where, note)
+        return
+    # Prescribed conditions with a module of their own: the condition's type
+    # -> (module, whether the run path reads it).
+    own_module = {
+        normal_displacement.TYPE: (normal_displacement, vector_conditions),
+        prescribed_deformation.TYPE: (prescribed_deformation, deformation_conditions),
+    }
+    if r.tag == "bc" and r.type in own_module:
+        module, read = own_module[r.type]
+        if not read:
+            # A run path that does not read the condition.
+            rep.add("boundary condition", r.type, NOT_SUPPORTED, where)
+            return
+        supported, note = module.inspect_condition(r, model)
+        if supported:
+            # As for a prescribed displacement: FEBio stops with "Rigid
+            # nodes cannot be prescribed".
+            if module is normal_displacement:
+                nodes = normal_displacement.surface_nodes(normal_displacement.surface_of(model, r))
+            else:
+                nodes = model.mesh.node_set_indices(r.attrs["node_set"])
+            for material, rigid_nodes in rigid_part_nodes(model).items():
+                shared = int(np.isin(nodes, rigid_nodes).sum())
+                if shared:
+                    supported = False
+                    note = (
+                        f"{shared} of its nodes belong to rigid body {material!r}: FEBio stops with "
+                        '"Rigid nodes cannot be prescribed"'
+                    )
+        rep.add("boundary condition", r.type, IMPLEMENTED if supported else NOT_SUPPORTED, where, note)
         return
     if r.tag != "bc" or r.type not in {**_BC_FLAGS, **_BC_PRESCRIBED}:
         rep.add("boundary condition", r.type or r.tag, NOT_SUPPORTED, where)
@@ -873,8 +966,8 @@ def compile(model: Model, device=None) -> CompiledModel:
         nq = len(GAUSS_WEIGHTS)
         # One geometry row per element: material axes from the input's
         # mat_axis (identity where a model declares axes and the input has
-        # none). Per-element axes from mesh data are not read yet.
-        geometry = bound.geometry_array(E)
+        # none), or from <ElementData type="mat_axis"> for the part.
+        geometry = with_element_axes(bound, model, block).geometry_array(E)
         domains.append(
             CompiledDomain(
                 name=block.name,

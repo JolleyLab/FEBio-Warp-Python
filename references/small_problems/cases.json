@@ -117,6 +117,14 @@
   ]
  },
  {
+  "case": "bk_hgo_element_axes",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "ElementData mat_axis"
+  ]
+ },
+ {
   "case": "bk_mass_damping",
   "tier": 2,
   "tags": [
@@ -152,6 +160,115 @@
   ]
  },
  {
+  "case": "bk_tet4_mass_damping",
+  "tier": 2,
+  "tags": [
+   "tet4",
+   "mass damping",
+   "const",
+   "nodal_load",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "bk_surface_reaction_force",
+  "tier": 2,
+  "tags": [
+   "surface reaction force",
+   "plot variables",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "bm_cantilever_3d",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "line3",
+   "zero rotation",
+   "nodal_load",
+   "plot variables"
+  ]
+ },
+ {
+  "case": "bm_spun_arm",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "prescribed rotation",
+   "load controller math"
+  ]
+ },
+ {
+  "case": "bk_edge_on_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface contact potential",
+   "Edge"
+  ]
+ },
+ {
+  "case": "bk_penta6_block",
+  "tier": 2,
+  "tags": [
+   "penta6",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "bk_penta6_dynamic",
+  "tier": 2,
+  "tags": [
+   "penta6",
+   "mass damping",
+   "const",
+   "nodal_load",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "sh_tri3_patch",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "sh_tri3_dynamic",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "mass damping",
+   "const",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "bk_three_field_penalty",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "bk_three_field_wedges",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "penta6"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [
@@ -171,6 +288,14 @@
   "tier": 2,
   "tags": [
    "contact potential"
+  ]
+ },
+ {
+  "case": "bk_contact_potential_w_tol",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "w_tol"
   ]
  },
  {
@@ -303,6 +428,15 @@
    "zero displacement",
    "prescribed displacement",
    "overlap"
+  ]
+ },
+ {
+  "case": "bk_normal_displacement_tube",
+  "tier": 2,
+  "tags": [
+   "normal displacement",
+   "relative",
+   "several steps"
   ]
  },
  {

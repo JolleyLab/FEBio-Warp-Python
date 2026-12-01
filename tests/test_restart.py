@@ -22,6 +22,9 @@ DRAFT (restart, November 2026).
                                term with history
         ch_truss_chords        trusses
         ch_spring_chords       springs
+        bm_cantilever_3d       beams: history at the integration points
+        bm_spun_arm            beams in a dynamic step
+        bk_normal_displacement_tube  a `relative` condition declared in step 2
         vl_fold_truss_chords   dynamic: a shell, truss chords, contact, pressure
     With full Newton, the default, a continued run makes the calls of the
     uninterrupted one in the same order, so the two agree to round-off; the
@@ -198,6 +201,25 @@ class Continued(unittest.TestCase):
 
     def test_springs(self):
         self.check(read("ch_spring_chords"), starts=(4,))
+
+    def test_beams(self):
+        # The rotation of a cross section is history at the integration
+        # points, and a node that has turned past 2 pi starts a time step
+        # from its folded total (State.rotation_total): both must come
+        # with the state.
+        self.check(read("bm_cantilever_3d"), starts=(0, 4, 8))
+
+    def test_beams_in_a_dynamic_step(self):
+        # And the rotation a node has turned by in the time step, from
+        # which its angular velocity follows.
+        self.check(read("bm_spun_arm", steps=(24,)), starts=(1, 11))
+
+    def test_a_relative_condition_declared_in_a_step(self):
+        # The `normal displacement` of step 2 has `relative`: it adds to
+        # the displacements its nodes had where step 2 started. State 5 is
+        # the end of step 1, so a run from it enters step 2 and takes the
+        # offsets itself; from states 6 and 8 they must come with the state.
+        self.check(read("bk_normal_displacement_tube"), starts=(2, 5, 6, 8))
 
     def test_a_dynamic_fold_with_truss_chords_and_contact(self):
         self.check(read("vl_fold_truss_chords", steps=(16,)), starts=(9,))

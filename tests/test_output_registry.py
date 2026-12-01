@@ -34,6 +34,20 @@ CASES = ROOT / "references" / "small_problems"
 CASE = "vo_fold_with_chords"
 
 
+# Registered names the fold case does not request: the truss case and the
+# beam case have them.
+NOT_IN_THE_FOLD_CASE = (
+    "truss stretch",
+    "surface reaction force",
+    "rotation",
+    "nodal acceleration",
+    "beam stress",
+    "beam stress couple",
+    "beam strain",
+    "beam curvature",
+)
+
+
 def one_state(model):
     """A Results with one state of zeros: enough for the writer's layout."""
     return Results(states=[StateResult(time=0.0, displacement=np.zeros((len(model.mesh.nodes), 3)))])
@@ -47,9 +61,17 @@ class RegistryTests(unittest.TestCase):
 
     def test_types_and_formats_are_those_of_febio_plot_file(self):
         # Integers that FEBio wrote: compared exactly.
-        # The fold case, and the truss case for `truss stretch`.
+        # The fold case, the truss case for `truss stretch`, the held block
+        # for `surface reaction force`, and the beam cases for `rotation`,
+        # the beam variables and `nodal acceleration`.
         seen = set()
-        for febio in (self.febio, read_xplt(CASES / "febio" / "ch_truss_chords.xplt")):
+        for febio in (
+            self.febio,
+            read_xplt(CASES / "febio" / "ch_truss_chords.xplt"),
+            read_xplt(CASES / "febio" / "bk_surface_reaction_force.xplt"),
+            read_xplt(CASES / "febio" / "bm_cantilever_3d.xplt"),
+            read_xplt(CASES / "febio" / "bm_spun_arm.xplt"),
+        ):
             for category, items in febio.dictionary.items():
                 for item in items:
                     variable = registry.plot_variable(item.name)
@@ -60,7 +82,7 @@ class RegistryTests(unittest.TestCase):
                         self.assertEqual(variable.category, category)
                         self.assertEqual(variable.type, item.type)
                         self.assertEqual(variable.fmt, item.fmt)
-        # The two inputs request every registered name, so none goes unchecked.
+        # The four inputs request every registered name, so none goes unchecked.
         self.assertEqual(seen, set(registry.PLOT_VARIABLES))
 
     def test_writer_takes_its_variables_from_the_registry(self):
@@ -127,7 +149,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(rows["no such variable"], NOT_WRITTEN)
         self.assertEqual(rows["displacement"], IMPLEMENTED)
         for name in registry.PLOT_VARIABLES:
-            if name != "truss stretch":  # not requested by this input
+            if name not in NOT_IN_THE_FOLD_CASE:  # not requested by this input
                 self.assertEqual(rows[name], IMPLEMENTED, name)
         pf = plot_file_from_results(model, one_state(model))
         written = [i.name for items in pf.dictionary.values() for i in items]

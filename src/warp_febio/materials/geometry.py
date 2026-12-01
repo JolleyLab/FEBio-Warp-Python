@@ -32,6 +32,37 @@ def axes_from_vectors(a, d):
     return np.column_stack([a / np.linalg.norm(a), b / np.linalg.norm(b), c / np.linalg.norm(c)])
 
 
+def axes_from_element_vectors(a, d):
+    """Material axes of many elements from the vectors a and d that
+    <ElementData type="mat_axis"> gives for each.
+
+    Follows the constructor mat3d(a, d) that FEBio's reader calls
+    (FEBioMeshDataSection4::ParseMaterialAxes;
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/mat3d.hpp):
+    e1 = a, e3 = a x d, e2 = e3 x e1, each normalized. Unlike the material's
+    own <mat_axis type="vector"> (axes_from_vectors), FEBio has no
+    replacement for a d that is parallel to a: the frame is then not a
+    number. It is an error here.
+
+    Args:
+        a: (n, 3) first vectors.
+        d: (n, 3) second vectors.
+
+    Returns:
+        (n, 3, 3), Q of each element with the three axes as its columns.
+    """
+    a = np.asarray(a, dtype=np.float64).reshape(-1, 3)
+    d = np.asarray(d, dtype=np.float64).reshape(-1, 3)
+    e3 = np.cross(a, d)
+    e2 = np.cross(e3, a)
+    frames = np.stack([a, e2, e3], axis=2)  # columns e1, e2, e3
+    lengths = np.linalg.norm(frames, axis=1)  # (n, 3)
+    if not np.all(lengths > 0.0):
+        bad = np.flatnonzero(~(lengths > 0.0).all(axis=1)) + 1
+        raise ValueError(f"mat_axis: a is zero or parallel to d at element (lid) {bad[:5].tolist()}")
+    return frames / lengths[:, None, :]
+
+
 def check_axes(Q, tolerance=1.0e-8):
     """Raise if Q (..., 3, 3) is not a right-handed orthonormal frame.
 

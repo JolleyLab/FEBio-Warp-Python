@@ -45,11 +45,12 @@ import warp as wp
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
-from ..contact import sliding_elastic, sticky
+from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
-from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
+from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
+from ..elements import beam_domain, three_field_domain
 from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
@@ -66,7 +67,7 @@ from ..elements.line_builders import (
     truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
-from ..materials.febio import bind_material
+from ..materials.febio import bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
@@ -79,11 +80,61 @@ from .static import TimeStepController
 
 def domain_support(kind, element_type, domain_type) -> bool:
     """Element types this run path has beyond the fixture's hex8 and quad4."""
-    return kind == "SolidDomain" and element_type in FEM_ELEMENTS and domain_type in (None, "elastic-solid")
+    solid = element_type in FEM_ELEMENTS or element_type == "penta6"
+    if kind == "ShellDomain":
+        # A tri3 shell with a coupled material runs as "elastic-shell", the
+        # domain quad4 uses (an uncoupled one is refused by the material binding).
+        return element_type == "tri3" and domain_type in (None, "elastic-shell")
+    return kind == "SolidDomain" and solid and domain_type in (None, "elastic-solid")
+
+
+def is_beam(model, block, dom) -> bool:
+    """A part FEBio runs as FEElasticBeamDomain: a line part whose material
+    is "linear-beam" (FEBio chooses the domain from the material class)."""
+    return dom.kind == "BeamDomain" and block.febio_type in beam_domain.ELEMENTS and is_beam_material(model, dom)
+
+
+def beam_coverage(model, block, dom) -> list:
+    """Coverage rows of a beam part: the domain, its settings, its material."""
+    where = f"part {block.name}"
+    material = model.material(dom.material)
+    rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, "")]
+    if dom.params.attrs.get("type") not in (None, beam_domain.TYPE):
+        rows.append(("domain", str(dom.params.attrs.get("type")), NOT_SUPPORTED, where, "with a linear-beam material"))
+    for c in dom.params.children:
+        rows.append(("domain setting", c.tag, NOT_SUPPORTED, where, ""))
+    dynamic = is_dynamic(model)
+    rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
+    for c in material.params.children:
+        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)) or c.attrs.get("lc"):
+            rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", ""))
+        elif c.tag == "density" and not dynamic:
+            rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
+        else:
+            rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
+    return rows
+
+
+def is_three_field(model, block, dom) -> bool:
+    """A part FEBio runs as "three-field-solid": a solid part of hex8 or
+    penta6 with an uncoupled material, unless its domain names another type
+    (FESolidDomainFactory: three_field is on by default for these shapes,
+    and never for tet4)."""
+    if dom.kind != "SolidDomain" or block.febio_type not in three_field_domain.ELEMENTS:
+        return False
+    if dom.params.attrs.get("type") not in (None, three_field_domain.TYPE):
+        return False
+    try:
+        bound, _ = bind_material(model.material(dom.material), model, uncoupled=True)
+    except KeyError:
+        return False
+    return bound is not None and bound.model.formulation == "uncoupled"
 
 
 def line_support(model, block, dom):
-    """Coverage rows of a truss part, or None for any other part."""
+    """Coverage rows of a truss or a beam part, or None for any other part."""
+    if is_beam(model, block, dom):
+        return beam_coverage(model, block, dom)
     return truss_coverage(model, block, dom) if is_truss(block, dom) else None
 
 
@@ -113,6 +164,16 @@ def contact_support(record, model):
     return inspect_contact(record, model)
 
 
+def constraint_support(record, model):
+    """Coverage of one record of a Constraints section: (status, note), or
+    None for a constraint this run path does not know."""
+    for module in (slide_line, edge_to_surface):
+        known = module.inspect_constraint(record, model)
+        if known is not None:
+            return known
+    return None
+
+
 def contact_records(model) -> list:
     """The contact interfaces of the model and of its steps."""
     return [record for record, _ in records_and_steps(model, "contact")]
@@ -128,16 +189,13 @@ def inspect_model(model):
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
         contact_support=contact_support,
-        constraint_support=slide_line.inspect_constraint,
+        constraint_support=constraint_support,
         several_steps=True,
         tied_rigid_nodes=True,
+        surface_conditions=True,
+        deformation_conditions=True,
+        three_field_support=is_three_field,
     )
-    if is_dynamic(model):
-        for block in model.mesh.blocks:
-            if block.febio_type == "tet4" and not rigid.is_geometry_rigid_part(model, block.name):
-                # tet4 runs through warp.fem here; its mass is not built yet.
-                # A rigid part kept as geometry has no mass to build.
-                report.add("analysis", "DYNAMIC with tet4", NOT_SUPPORTED, f"part {block.name}", "mass of tet4")
     return report
 
 
@@ -150,7 +208,9 @@ def select_domain(
     from the element shape, the material class and the domain settings.
 
         quad4 shell   BrickDomain (warp.fem has no thick shell)
+        tri3 shell    BrickDomain with the wedge's tables
         hex8 solid    BrickDomain, or FemSolidDomain with solids="warp.fem"
+        penta6 solid  BrickDomain with the wedge's tables (warp.fem has no wedge)
         tet4 solid    FemSolidDomain
         line2 truss   TrussDomain
 
@@ -161,12 +221,58 @@ def select_domain(
     dom = model.domain_of(block.name)
     if rigid.is_geometry_rigid_part(model, block.name):
         return rigid.RigidGeometryPart(block.name)
+    if is_beam(model, block, dom):
+        material = model.material(dom.material)
+        # FEElasticBeamMaterial: density 1 and everything else 0 unless given.
+        defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
+        params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
+        return beam_domain.BeamDomain(
+            block.name,
+            block.febio_type,
+            model.mesh.nodes[block.connectivity],
+            fields.entries_of("displacement", block.connectivity),
+            fields.entries_of("rotation", block.connectivity),
+            params,
+            fields.count,
+            device,
+        )
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
-    bound, _ = bind_material(model.material(dom.material), model)
+    three_field = is_three_field(model, block, dom)
+    bound, _ = bind_material(model.material(dom.material), model, uncoupled=three_field)
+    # Axes per element from <ElementData type="mat_axis">, where given.
+    bound = with_element_axes(bound, model, block)
     conn = block.connectivity
     nodes = model.mesh.nodes
+    if three_field:
+        return three_field_domain.ThreeFieldDomain(
+            block.name,
+            bound,
+            nodes[conn],
+            fields.entries_of("displacement", conn),
+            fields.count,
+            model,
+            device,
+            element=block.febio_type,
+        )
     if dom.kind == "SolidDomain":
+        if block.febio_type == "penta6":
+            # The six-node wedge on the dedicated kernel, with FEBio's six
+            # points (FEPenta6G6): warp.fem has no wedge mesh. With a coupled
+            # material FEBio runs it as "elastic-solid"; an uncoupled one,
+            # which FEBio runs on the three-field domain, is refused by the
+            # material binding.
+            return BrickDomain(
+                block.name,
+                "elastic-solid",
+                bound,
+                nodes[conn],
+                fields.entries_of("displacement", conn),
+                fields.count,
+                model,
+                device,
+                element="penta6",
+            )
         if block.febio_type != "hex8" or solids == "warp.fem":
             return FemSolidDomain(
                 block.name,
@@ -194,7 +300,10 @@ def select_domain(
             axis=1,
         )
         febio_type = "elastic-shell"
-    return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device)
+    # quad4 as the brick of its two faces; tri3 as their wedge (FEShellTri3G6
+    # has the points of FEPenta6G6).
+    element = "penta6" if block.febio_type == "tri3" else "hex8"
+    return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element=element)
 
 
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.
@@ -473,6 +582,8 @@ def build_system(
     for section in model.other_sections:
         if section.tag == "Constraints":
             for r in section.children:
+                if r.type == edge_to_surface.TYPE:
+                    terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device))
                 if r.type == slide_line.TYPE:
                     terms.append(slide_line.SlideLine(r, model, fields, device))
                     terms[-1].tangent = slide_line_tangent
@@ -533,7 +644,8 @@ def build_system(
         # (analysis/dynamics.py).
         for term, block in zip(terms, model.mesh.blocks):
             if term.mass_coefficients() is None:
-                # hex8 through warp.fem (solids="warp.fem") and tet4: no mass yet.
+                # Every domain of a part gives its mass today; kept for one
+                # that is added before its mass.
                 raise NotImplementedError(
                     f"part {block.name!r}: the mass of this domain is not built, so it cannot run in a dynamic step"
                 )
@@ -543,6 +655,9 @@ def build_system(
         per_step = [TimeIntegration.from_control(step.control) for step in model.steps]
         system.set_dynamics(next(ti for ti in per_step if ti is not None), mass_damping.damping_loads(model))
         system.step_time_integration = per_step
+    for term in terms:
+        if isinstance(term, beam_domain.BeamDomain):
+            term.system = system  # for the time integration of a dynamic step
     system.set_step(0)
     return system
 
@@ -589,6 +704,12 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     out.reaction_force = reaction[fields.entries_of("displacement")]
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]
+        out.acceleration = state.a.numpy()[fields.entries_of("displacement")]
+    turned = fields.entries_of("rotation")
+    if (turned >= 0).any():
+        # FEBio's nodal variable "rotation": zero at a node without one.
+        out.rotation = np.zeros((len(turned), 3))
+        out.rotation[turned >= 0] = u[turned[turned >= 0]]
     shell = fields.entries_of("shell displacement")
     if (shell >= 0).any():
         out.shell_displacement = np.zeros((len(shell), 3))
@@ -633,6 +754,11 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             ):
                 for name, values in term.plot_by_set(variable).items():
                     out.discrete.setdefault(name, {})[variable] = values
+            continue
+        if getattr(term, "febio_type", "") == beam_domain.TYPE:
+            # A beam has section resultants, kept under FEBio's plot
+            # variable names, and no stress tensor here.
+            out.beam[term.name] = {name: term.plot(name) for name in beam_domain.PLOT_VARIABLES}
             continue
         if term.element_type == "line2":
             out.truss_stretch[term.name] = term.plot("truss stretch")
@@ -732,7 +858,7 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
         data = term.restart_data()
         if data is not None:
             terms[term.name] = data
-    return RestartRecord(completed, iterations, step_end, values, terms)
+    return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
 
 
 #: What a time step controller keeps from one time step to the next
@@ -833,6 +959,9 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             # The history of the terms, as it was at the start state.
             for term in system.all_terms:
                 term.set_restart_data(resumed.terms.get(term.name), state)
+            # And the offsets of the step's `relative` conditions, which
+            # were taken where the step started.
+            system.fields.set_offsets(index, resumed.offsets)
             if system.time_integration is not None and not system._blocks_placed:
                 # A system that has not run yet (the State came from a
                 # file): the mass goes through the block positions, which
@@ -861,6 +990,14 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             # which sets it from the director, has not run yet. The two
             # differ where the nodal director is an average over elements
             # that meet at an angle. Seen in a FEBio 4.13.0 plot file.
+            # Likewise FEBio's "nodal acceleration" at time zero is zero:
+            # the state is written before the initial accelerations are
+            # solved for (FESolidSolver2::InitAccelerations is called from
+            # the first time step). The State keeps them; the output of the
+            # state at time zero follows FEBio's file. Seen in a FEBio
+            # 4.13.0 plot file of bm_spun_arm.
+            if results.states[-1].acceleration is not None:
+                results.states[-1].acceleration = np.zeros_like(results.states[-1].acceleration)
             rigid_parts = {t.name for t in system.terms if isinstance(t, rigid.FixedRigidPart)}
             for name in results.states[-1].shell_thickness:
                 if name not in rigid_parts:
@@ -875,6 +1012,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             for term in system.terms:
                 if term.steps is not None and index in term.steps and index - 1 not in term.steps:
                     term.activate(state)
+            # A prescribed condition of the step with `relative` keeps the
+            # displacement its components have now (FieldTable.activate).
+            if any(p.relative for p in system.fields.steps[index].prescribed):
+                system.fields.activate(index, state.u.numpy())
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step). A
         # step that is continued has had its first time step.
