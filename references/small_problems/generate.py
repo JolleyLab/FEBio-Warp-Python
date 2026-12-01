@@ -820,6 +820,73 @@ def body_force_block():
     )
 
 
+def tet4_damped_block():
+    """Mass of tet4 solids: a dynamic step with mass damping and a body force.
+
+    The distorted cube of references/small_meshes/tet4_block.feb, six
+    neo-Hookean tet4 (E = 1, v = 0.3, density = 2), bottom face fixed. A
+    nodal force of 0.01 in z on each of the four top nodes is stepped on at
+    t = 0, a body force of type "const" of 0.05 per unit mass in x acts from
+    t = 0 as well, and mass damping has C = 1. Dynamic analysis, 100 steps
+    of 0.1. The block rings and settles towards the static state.
+
+    tet4 has FEBio's default rule of one integration point (FE_TET4G1), so
+    every entry of an element's mass is density V / 16
+    (FEElasticSolidDomain::MassMatrix), which is not the textbook consistent
+    mass of a linear tetrahedron. The inertia, the damping and the body force
+    all act through that mass here. The dynamic tet4 problems of the suite
+    are fluid, biphasic or rigid.
+    """
+    nodes = [
+        (0, 0, 0), (1, 0, 0), (1.1, 1, 0), (0, 0.9, 0),
+        (0.05, 0, 1), (1, 0.1, 1.1), (1, 1, 1), (0, 1, 0.95),
+    ]  # fmt: skip
+    tets = [(1, 2, 3, 7), (1, 3, 4, 7), (1, 4, 8, 7), (1, 8, 5, 7), (1, 5, 6, 7), (1, 6, 2, 7)]
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i + 1}">{x:g},{y:g},{z:g}</node>' for i, (x, y, z) in enumerate(nodes)
+    )
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{i + 1}">{",".join(map(str, t))}</elem>' for i, t in enumerate(tets)
+    )
+    return deck(
+        inspect.cleandoc(tet4_damped_block.__doc__),
+        [
+            control("DYNAMIC", steps=100, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tet4" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("bottom", (1, 2, 3, 4)),
+                nodeset("top", (5, 6, 7, 8)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="bottom" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+                '\t\t\t<scale lc="1">0.01</scale>\n\t\t</nodal_load>',
+                '\t\t<body_load name="push" type="const">\n'
+                '\t\t\t<x lc="1">0.05</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+                "\t\t</body_load>",
+                '\t\t<body_load elem_set="Part1" type="mass damping">\n'
+                "\t\t\t<C>1</C>\n\t\t</body_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 1), (10, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="vx;vy;vz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def element_set_loads():
     """Body loads on element sets that are half of a part.
 
@@ -2763,6 +2830,8 @@ def main() -> None:
         damped_block_ramped(), 2, ["mass damping", "dynamic", "parameter load curve"])  # fmt: skip
     cases["bk_element_set_loads"] = (
         element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
+    cases["bk_tet4_mass_damping"] = (
+        tet4_damped_block(), 2, ["tet4", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip

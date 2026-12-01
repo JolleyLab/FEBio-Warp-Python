@@ -152,6 +152,17 @@
   ]
  },
  {
+  "case": "bk_tet4_mass_damping",
+  "tier": 2,
+  "tags": [
+   "tet4",
+   "mass damping",
+   "const",
+   "nodal_load",
+   "dynamic"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [

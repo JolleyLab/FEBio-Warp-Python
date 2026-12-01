@@ -18,6 +18,9 @@ build described in `../single_element/README.md`.
 
 `tet4_block.feb` was written by hand from the single hex8 input, and its FEBio
 results are from the build at commit `e4df3f8` made by `tools/build_febio.sh`.
+Every loaded component of it is prescribed, so its displacements and stresses do
+not depend on the size of the internal force; a case with tet4 under a load is
+`bk_tet4_mass_damping` in `../small_problems`.
 
 `two_material_pressure.feb` was written by hand; its FEBio results are from the
 same build at `e4df3f8`.
