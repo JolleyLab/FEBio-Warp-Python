@@ -12,8 +12,8 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 41 of those. Of these, 35 are compared with
-FEBio: the 21 of the two groups below here with full Newton, five in
+and the coverage report accepts 45 of those (December 1, 2026). Of these, 38
+are compared with FEBio: the 24 of the two groups below here with full Newton, five in
 other test modules, dy02 with FEBio's strategy only, the four with two
 analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, and the four
 of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48), with
