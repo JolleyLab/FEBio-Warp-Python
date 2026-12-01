@@ -233,14 +233,17 @@ def _compose_rotations(
     du: wp.array(dtype=vec3d),
     Ui_before: wp.array(dtype=vec3d),
     u_start: wp.array(dtype=vec3d),
+    dynamic: int,
     Ui: wp.array(dtype=vec3d),
     u: wp.array(dtype=vec3d),
 ):
     """FESolidSolver2::UpdateIncrements for the rotation of a beam node: the
     total increment of the time step is the rotation vector of
-    exp(du) exp(Ui), not du + Ui, at the free components; the nodal value is
-    the value at the start of the time step plus that total (the scatter of
-    Ut + Ui in UpdateKinematics). `Ui` and `u` come in with du added."""
+    exp(du) exp(Ui), not du + Ui, at the free components; in a static step
+    the nodal value is the value at the start of the time step plus that
+    total (the scatter of Ut + Ui in UpdateKinematics). `Ui` and `u` come in
+    with du added. In a dynamic step the nodal value is already that of the
+    step taken (`_dynamic_rotations`) and is left as it is."""
     i = wp.tid()
     if is_rotation[i] == 0:
         return
@@ -251,8 +254,43 @@ def _compose_rotations(
     # Only the free components are written, as FEBio writes those with an
     # equation number.
     total = wp.cw_mul(total, f) + wp.cw_mul(Ui[i], vec3d(wp.float64(1.0), wp.float64(1.0), wp.float64(1.0)) - f)
-    u[i] = u[i] + (total - Ui[i])
+    if dynamic == 0:
+        u[i] = u[i] + (total - Ui[i])
     Ui[i] = total
+
+
+@wp.kernel
+def _dynamic_rotations(
+    is_rotation: wp.array(dtype=wp.int32),
+    free: wp.array(dtype=vec3d),
+    du: wp.array(dtype=vec3d),
+    scale: wp.float64,
+    Ui: wp.array(dtype=vec3d),
+    u_start: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    increment: wp.array(dtype=vec3d),
+):
+    """FESolidSolver2::UpdateKinematics in a dynamic step, for the rotation
+    of a beam node, at a trial increment `scale * du` on top of the
+    increments `Ui` accepted in this time step.
+
+    A free node has turned by r = exp(scale du) exp(Ui) since the start of
+    the time step, and its rotation vector is that of r Q_n, with Q_n the
+    rotation at the start: in a dynamic step FEBio sets the nodal value so,
+    where a static step adds. A node whose rotation is prescribed or fixed
+    has turned by Q_n^T Q_t, from its old vector to its new one. `increment`
+    takes r, which the angular velocity and acceleration are updated from
+    (analysis/dynamics.py). `u` comes in as u_base + scale du."""
+    i = wp.tid()
+    if is_rotation[i] == 0:
+        return
+    f = free[i]
+    if f[0] == wp.float64(0.0) and f[1] == wp.float64(0.0) and f[2] == wp.float64(0.0):
+        increment[i] = compose_rotation_vectors(-u_start[i], u[i])
+        return
+    r = compose_rotation_vectors(scale * du[i], Ui[i])
+    increment[i] = r
+    u[i] = compose_rotation_vectors(r, u_start[i])
 
 
 @wp.kernel
@@ -901,9 +939,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     for term in system.terms:
         term.begin_time_step()
     incremental = [t for t in system.terms if hasattr(t, "incremental_update")]
-    is_rotation = None
-    if "rotation" in fields.variables and fields.rotation_mask().any():
-        is_rotation = wp.array(fields.rotation_mask(), dtype=wp.int32, device=device)
+    is_rotation = system.is_rotation
+    # FEBio's total of a beam rotation before this time step (m_Ut), which
+    # the total after it is composed from.
+    total_start = u_start if state0.rotation_total is None else state0.rotation_total
     moves = [t.max_move for t in system.terms if hasattr(t, "max_move")]
     max_move = min(moves) if moves else None
 
@@ -970,6 +1009,14 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
 
         def evaluate(s, u_base=u_base, du=du, trial=trial, first=(it == 0)):
             wp.launch(_set_scaled_sum, dim=n, inputs=[u_base, du, s], outputs=[u], device=device)
+            if dynamic and is_rotation is not None:
+                wp.launch(
+                    _dynamic_rotations,
+                    dim=n,
+                    inputs=[is_rotation, system.free, du, s, Ui, u_start],
+                    outputs=[u, state.rotation_increment],
+                    device=device,
+                )
             for term in incremental:
                 term.incremental_update(du, s, False, first, system.free, u_start, u)
             trial["R1"] = evaluate_residual()
@@ -995,7 +1042,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             wp.launch(
                 _compose_rotations,
                 dim=n,
-                inputs=[is_rotation, system.free, du, Ui_before, u_start],
+                inputs=[is_rotation, system.free, du, Ui_before, u_start, int(dynamic)],
                 outputs=[Ui, u],
                 device=device,
             )
@@ -1039,7 +1086,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 wp.launch(
                     _rotation_totals,
                     dim=n,
-                    inputs=[is_rotation, system.free, Ui, u_start, u],
+                    inputs=[is_rotation, system.free, Ui, total_start, u],
                     outputs=[state.rotation_total],
                     device=device,
                 )

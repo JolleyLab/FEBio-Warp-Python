@@ -932,6 +932,93 @@ def beam_cantilever_3d():
     return text
 
 
+def beam_spun_arm():
+    """FEBio's beam in a dynamic step, spun about its base.
+
+    A flexible arm of four line2 `linear-beam` elements along x, length 2
+    (density 1, E = 1000, G = 500, A = 1, A1 = A2 = 0.8, I1 = 0.01,
+    I2 = 0.02). Its base is held, and turned about y by a `prescribed
+    rotation` on a load controller of type "math", 0.5*t*t: 2 radians by
+    t = 2, at a rate that grows with time. The other two rotation
+    components of the base are fixed. A nodal force of 0.02 in y at the tip
+    acts from t = 0, out of the plane of the spin, so the arm also bends
+    and twists out of that plane and starts with an acceleration. Dynamic
+    analysis, 200 steps of 0.01, FEBio's default time integration.
+
+    The setting of suite problem bt04 in small: there the motion is in one
+    plane and runs for 3600 steps, the last third of which amplifies
+    round-off (two FEBio builds differ there). This one exercises the
+    inertia of the beam (the rate of angular momentum of the sections and
+    its tangent), FEBio's update of the angular velocity and acceleration
+    of the nodes, a prescribed rotation and the math controller.
+
+    Made with a FEBio build with MKL (Pardiso), as bm_cantilever_3d. The
+    plot file is stored with the reference.
+    """
+    node_rows = "\n".join(f'\t\t\t<node id="{k + 1}">{0.5 * k:g},0,0</node>' for k in range(5))
+    elem_rows = "\n".join(f'\t\t\t<elem id="{k + 1}">{k + 1},{k + 2}</elem>' for k in range(4))
+    material = (
+        '\t\t<material id="1" name="arm" type="linear-beam">\n'
+        "\t\t\t<density>1</density>\n\t\t\t<E>1000</E>\n\t\t\t<G>500</G>\n"
+        "\t\t\t<A>1</A>\n\t\t\t<A1>0.8</A1>\n\t\t\t<A2>0.8</A2>\n"
+        "\t\t\t<I1>0.01</I1>\n\t\t\t<I2>0.02</I2>\n\t\t</material>"
+    )
+    return deck(
+        inspect.cleandoc(beam_spun_arm.__doc__),
+        [
+            control("DYNAMIC", steps=200, dt=0.01).replace(
+                "<symmetric_stiffness>symmetric</symmetric_stiffness>",
+                "<symmetric_stiffness>non-symmetric</symmetric_stiffness>",
+            ),
+            section("Material", material),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="line2" name="Arm">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("base", (1,)),
+                nodeset("tip", (5,)),
+            ),
+            section("MeshDomains", '\t\t<BeamDomain name="Arm" mat="arm" type="linear-beam"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp" node_set="base" type="zero rotation">\n'
+                "\t\t\t<u_dof>1</u_dof><v_dof>0</v_dof><w_dof>1</w_dof>\n\t\t</bc>",
+                '\t\t<bc name="spin" node_set="base" type="prescribed rotation">\n'
+                '\t\t\t<dof>v</dof>\n\t\t\t<value lc="1">1</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="side" node_set="tip" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>y</dof>\n"
+                "\t\t\t<scale>0.02</scale>\n\t\t</nodal_load>",
+            ),
+            section(
+                "LoadData",
+                '\t\t<load_controller id="1" type="math">\n\t\t\t<math>0.5*t*t</math>\n\t\t</load_controller>',
+            ),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                + "".join(
+                    f'\t\t\t<var type="{name}"/>\n'
+                    for name in (
+                        "displacement", "nodal velocity", "nodal acceleration", "rotation", "beam stress",
+                        "beam stress couple", "beam strain", "beam curvature",
+                    )
+                )
+                + "\t\t</plotfile>",
+                "\t\t<logfile>\n"
+                '\t\t\t<node_data data="ux;uy;uz" delim=","/>\n'
+                '\t\t\t<node_data data="vx;vy;vz" delim=","/>\n'
+                "\t\t</logfile>",
+            ),
+        ],
+    )
+
+
 def surface_reaction_block():
     """The plot variable `surface reaction force` on a fixed face.
 
@@ -3140,6 +3227,8 @@ def main() -> None:
         surface_reaction_block(), 2, ["surface reaction force", "plot variables", "const", "nodal_load"])  # fmt: skip
     cases["bm_cantilever_3d"] = (
         beam_cantilever_3d(), 2, ["linear-beam", "line2", "line3", "zero rotation", "nodal_load", "plot variables"])  # fmt: skip
+    cases["bm_spun_arm"] = (
+        beam_spun_arm(), 2, ["linear-beam", "dynamic", "prescribed rotation", "load controller math"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip

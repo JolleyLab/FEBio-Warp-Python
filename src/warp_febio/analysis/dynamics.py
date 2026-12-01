@@ -44,6 +44,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import State, System
+from ..elements.beam_domain import rotation_from_vector
 from ..solvers.linear.warp_linear import solve
 
 vec3d = wp.vec3d
@@ -122,11 +123,65 @@ def _kinematics(
     a_mass[i] = alpha_m * at + (one - alpha_m) * a_n[i]
 
 
+@wp.kernel
+def _rotation_kinematics(
+    is_rotation: wp.array(dtype=wp.int32),
+    increment: wp.array(dtype=vec3d),
+    u_n: wp.array(dtype=vec3d),
+    v_n: wp.array(dtype=vec3d),
+    a_n: wp.array(dtype=vec3d),
+    dt: wp.float64,
+    beta: wp.float64,
+    gamma: wp.float64,
+    v: wp.array(dtype=vec3d),
+    a: wp.array(dtype=vec3d),
+    a_mass: wp.array(dtype=vec3d),
+):
+    """FESolidSolver2::UpdateKinematics, "beam kinematics": the angular
+    velocity and acceleration of a beam node, which the entries of the
+    variable `rotation` hold in `v` and `a`, in spatial form.
+
+    With Q_n the rotation of the node at the start of the time step (from
+    its rotation vector u_n), r the rotation it has turned by since
+    (`increment`), and W_n, A_n the old angular velocity and acceleration in
+    material form (Q_n^T w_n, Q_n^T a_n):
+
+        R   = Q_n^T r                                 the increment, material
+        A   = (R - W_n dt) / (beta dt^2) + (1 - 1/(2 beta)) A_n
+        W   = R gamma / (beta dt) + (1 - gamma/beta) W_n
+              + dt (1 - gamma/(2 beta)) A_n
+        w = Q W,  a = Q A,   Q = exp(r) Q_n
+
+    Newmark's update on the rotation increment, in the material frame. The
+    inertial force of the beam reads these (elements/beam_domain.py); the
+    mass blocks do not act on rotation entries, so `a_mass` there is only
+    kept equal to `a`."""
+    i = wp.tid()
+    if is_rotation[i] == 0:
+        return
+    one = wp.float64(1.0)
+    half = wp.float64(0.5)
+    Qn = rotation_from_vector(u_n[i])
+    QnT = wp.transpose(Qn)
+    Wn = QnT * v_n[i]
+    An = QnT * a_n[i]
+    R = QnT * increment[i]
+    A = (R - Wn * dt) / (beta * dt * dt) + (one - half / beta) * An
+    W = R * (gamma / (beta * dt)) + (one - gamma / beta) * Wn + (dt * (one - half * gamma / beta)) * An
+    Q = rotation_from_vector(increment[i]) * Qn
+    v[i] = Q * W
+    a[i] = Q * A
+    a_mass[i] = a[i]
+
+
 def new_dynamic_state(system: System, state0: State, time: float) -> State:
     """The trial State of a step from `state0` to `time`: u copied, v and a
     to be filled by `update_kinematics`."""
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
-    return State(time, wp.clone(state0.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=time - state0.time)
+    state = State(time, wp.clone(state0.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=time - state0.time)
+    if system.is_rotation is not None:
+        state.rotation_increment = zeros()
+    return state
 
 
 def update_kinematics(system: System, state: State, state0: State) -> None:
@@ -139,6 +194,25 @@ def update_kinematics(system: System, state: State, state0: State) -> None:
         outputs=[state.v, state.a, state.a_mass],
         device=system.device,
     )
+    if system.is_rotation is not None and state.rotation_increment is not None:
+        # The entries of beam rotations hold angular quantities, with a rule
+        # of their own.
+        wp.launch(
+            _rotation_kinematics,
+            dim=system.n,
+            inputs=[
+                system.is_rotation,
+                state.rotation_increment,
+                state0.u,
+                state0.v,
+                state0.a,
+                state.dt,
+                ti.beta,
+                ti.gamma,
+            ],
+            outputs=[state.v, state.a, state.a_mass],
+            device=system.device,
+        )
 
 
 def initial_state(system: System, linear_solver: str = "direct") -> State:
@@ -166,6 +240,13 @@ def initial_state(system: System, linear_solver: str = "direct") -> State:
         A = system.mass_matrix()
         a0, _ = solve(A, F, linear_solver)
         system.mask(a0)
+        if system.is_rotation is not None:
+            # FEBio solves for the rotation components too and keeps only
+            # the accelerations of the displacement (and of the shell
+            # displacement): a beam node starts with no angular acceleration.
+            host = a0.numpy()
+            host[system.is_rotation.numpy() == 1] = 0.0
+            a0 = wp.array(host, dtype=vec3d, device=device)
         state.a = a0
         state.a_mass = wp.clone(a0)
     return state

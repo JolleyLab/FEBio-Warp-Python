@@ -52,7 +52,8 @@ also holds FEBio's plot file (`tests/test_surface_reaction_force.py`, same build
 FEBio's beam, `bm_cantilever_3d`: two cantilevers of line2 and line3 `linear-beam` elements bent and
 twisted out of plane, whose reference is from a build of the same commit with MKL (FEBio's skyline
 solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot file
-(`tests/test_beam_febio.py`; docs/design/beams.md);
+(`tests/test_beam_febio.py`; docs/design/beams.md), and `bm_spun_arm`, the beam in a dynamic step, turned
+about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and

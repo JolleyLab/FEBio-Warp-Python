@@ -271,6 +271,10 @@ def _surface_reaction_note(model) -> str:
     return "; ".join(notes)
 
 
+def _acceleration(model, state):
+    return np.zeros_like(state.displacement) if state.acceleration is None else state.acceleration
+
+
 def _rotation(model, state):
     return state.rotation
 
@@ -322,6 +326,8 @@ register(
         named_surface_only=True,
     )
 )
+# FEPlotNodeAcceleration(PLT_VEC3F, FMT_NODE): FENode::m_at; zero in a static step.
+register(PlotVariable("nodal acceleration", "FEPlotNodeAcceleration", "nodal", PLT_VEC3F, FMT_NODE, _acceleration))
 # FEPlotNodeRotation(PLT_VEC3F, FMT_NODE): the nodal rotation vector u, v, w
 # of a model with beams, as FEBio holds it (zero at a node without one).
 register(PlotVariable("rotation", "FEPlotNodeRotation", "nodal", PLT_VEC3F, FMT_NODE, _rotation))

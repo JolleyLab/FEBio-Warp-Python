@@ -78,8 +78,37 @@ Same as FEBio
     All of the above. Rotations are kept as matrices here and as quaternions
     in FEBio; the products are the same.
 
+Dynamic steps
+    FEElasticBeamDomain::UpdateElement, ElementInertialForce and
+    ElementMassMatrix. The translational inertia is rho A a, with the
+    consistent mass rho A H_a H_b, a number per pair of displacement
+    entries, which the system applies as it does the mass of every other
+    domain (`mass_coefficients`). The rotational inertia is the domain's
+    own: with w and alpha the angular velocity and acceleration of the
+    nodes (spatial; the `v` and `a` of their rotation entries,
+    analysis/dynamics.py) interpolated to the point, and
+    I = R I0 R^T, I0 = rho (I1 E1 E1 + I2 E2 E2 + (I1 + I2) E3 E3),
+
+        rate of angular momentum   h' = I alpha + w x (I w)
+        moment at node a           -integral of H_a h'
+
+    and FEBio's tangent of it, in the rotation blocks,
+
+        H_a H_b [ -R skew(I0 A + W x I0 W)
+                  + R (I0 - dt gamma skew(I0 W) + dt gamma skew(W) I0)
+                    / (beta dt^2) ] R_p^T T(r_i)
+
+        W = R^T w,  A = R^T alpha,
+        T(r) = e e^T + (1 - e e^T) (th / 2) / tan(th / 2) - skew(r) / 2,
+
+    with r_i the rotation vector of R_i, th its length and e its axis. For
+    the initial accelerations FEBio takes the same expression with
+    1 / (beta dt^2) and dt gamma set to 1, which at rest is I0.
+
 Not built here
-    The inertia of the beam (dynamic steps) and its body force.
+    A body force that varies over the beam. A constant one acts through the
+    row sums of the translational mass, as for every other domain
+    (loads/body_force.py).
 """
 
 from __future__ import annotations
@@ -394,6 +423,96 @@ def _stiffness(
                 vals[base + (nodes + a) * width + nodes + b] += wJ * rr
 
 
+@wp.func
+def _material_inertia(Q: mat33d, p: wp.array(dtype=f64)) -> mat33d:
+    """I0 = rho (I1 E1 E1 + I2 E2 E2 + (I1 + I2) E3 E3)."""
+    return Q * wp.diag(vec3d(p[0] * p[6], p[0] * p[7], p[0] * (p[6] + p[7]))) * wp.transpose(Q)
+
+
+@wp.kernel
+def _inertial_residual(
+    nodes: int,
+    emap: wp.array2d(dtype=wp.int32),
+    H: wp.array2d(dtype=f64),
+    L0: wp.array(dtype=f64),
+    Q: wp.array(dtype=mat33d),
+    params: wp.array(dtype=f64),
+    R: wp.array2d(dtype=mat33d),
+    w_nodes: wp.array(dtype=vec3d),  # the entries' v: angular velocity at rotation entries
+    alpha_nodes: wp.array(dtype=vec3d),  # the entries' a: angular acceleration there
+    residual: wp.array(dtype=vec3d),
+):
+    """residual -= H_a (I alpha + w x I w) at the rotation entries
+    (UpdateElement and ElementInertialForce; the translational part is the
+    system's, through the mass blocks)."""
+    e = wp.tid()
+    J = f64(0.5) * L0[e]
+    I0 = _material_inertia(Q[e], params)
+    for q in range(POINTS):
+        w = vec3d()
+        alpha = vec3d()
+        for a in range(nodes):
+            w += H[q, a] * w_nodes[emap[e, nodes + a]]
+            alpha += H[q, a] * alpha_nodes[emap[e, nodes + a]]
+        inertia = R[e, q] * I0 * wp.transpose(R[e, q])
+        dh = inertia * alpha + wp.cross(w, inertia * w)
+        for a in range(nodes):
+            wp.atomic_sub(residual, emap[e, nodes + a], (H[q, a] * J) * dh)
+
+
+@wp.kernel
+def _inertial_stiffness(
+    nodes: int,
+    emap: wp.array2d(dtype=wp.int32),
+    H: wp.array2d(dtype=f64),
+    L0: wp.array(dtype=f64),
+    Q: wp.array(dtype=mat33d),
+    params: wp.array(dtype=f64),
+    R: wp.array2d(dtype=mat33d),
+    Rp: wp.array2d(dtype=mat33d),
+    Ri: wp.array2d(dtype=mat33d),
+    w_nodes: wp.array(dtype=vec3d),
+    alpha_nodes: wp.array(dtype=vec3d),
+    h2bi: f64,  # 1 / (beta dt^2), or 1 for the initial accelerations
+    hg: f64,  # dt gamma, or 1 for the initial accelerations
+    vals: wp.array(dtype=mat33d),
+):
+    """vals += the rotational part of ElementMassMatrix, in the rotation
+    blocks of the element: M22 H_a H_b J w at every integration point."""
+    e = wp.tid()
+    J = f64(0.5) * L0[e]
+    width = 2 * nodes
+    base = e * width * width
+    one = wp.identity(n=3, dtype=f64)
+    I0 = _material_inertia(Q[e], params)
+    for q in range(POINTS):
+        w = vec3d()
+        alpha = vec3d()
+        for a in range(nodes):
+            w += H[q, a] * w_nodes[emap[e, nodes + a]]
+            alpha += H[q, a] * alpha_nodes[emap[e, nodes + a]]
+        Rt = R[e, q]
+        ri = vector_from_rotation(Ri[e, q])
+        theta = wp.length(ri)
+        T = one
+        if theta > f64(0.0):
+            axis = ri / theta
+            half = f64(0.5) * theta
+            factor = f64(1.0)
+            if half >= f64(1.0e-9):
+                factor = half / wp.tan(half)  # 1 / (tan(x) / x)
+            exe = wp.outer(axis, axis)
+            T = exe + factor * (one - exe) - f64(0.5) * wp.skew(ri)
+        W = wp.transpose(Rt) * w
+        A = wp.transpose(Rt) * alpha
+        Hs = wp.skew(I0 * A + wp.cross(W, I0 * W))
+        IW = wp.skew(I0 * W)
+        M22 = (-(Rt * Hs) + h2bi * (Rt * (I0 - hg * IW + hg * (wp.skew(W) * I0)))) * wp.transpose(Rp[e, q]) * T
+        for a in range(nodes):
+            for b in range(nodes):
+                vals[base + (nodes + a) * width + nodes + b] += (H[q, a] * H[q, b] * J) * M22
+
+
 @wp.kernel
 def _fill_rows_cols(
     width: int,
@@ -473,6 +592,11 @@ class BeamDomain(Term):
         self._bad = wp.zeros(1, dtype=wp.int32, **dev)
         self.width = 2 * nodes
         self.block_count = E * self.width * self.width
+        # For a dynamic step: the System the term is part of, for the time
+        # integration of the step (set by analysis/steps.py), and the host
+        # arrays the mass is made from.
+        self.system = None
+        self._H_host, self._L0_host = H, L0
 
     # -- Term ----------------------------------------------------------------
 
@@ -547,6 +671,60 @@ class BeamDomain(Term):
             outputs=[out],
             device=self.device,
         )
+        if state.v is not None:
+            # A dynamic step: the rate of angular momentum of the sections.
+            wp.launch(
+                _inertial_residual,
+                dim=self.count,
+                inputs=[self.nodes, self.emap, self.H, self.L0, self.Q, self.params, self.R, state.v, state.a],
+                outputs=[out],
+                device=self.device,
+            )
+
+    def mass_coefficients(self) -> np.ndarray:
+        """Consistent mass, one number per stiffness block in the order of
+        the blocks: rho A integral of H_a H_b between the displacement
+        entries of an element (FEElasticBeamDomain::ElementMassMatrix, M11),
+        and zero where a rotation entry is involved. The rotational inertia
+        is not a number times the identity and is the domain's own
+        (`residual`, `linearize`, `add_initial_mass_blocks`)."""
+        n, width = self.nodes, self.width
+        rho_A = float(self.params.numpy()[0] * self.params.numpy()[3])
+        per_length = np.einsum("qa,qb->ab", self._H_host, self._H_host)  # Gauss weight 1
+        mass = np.zeros((self.count, width, width))
+        mass[:, :n, :n] = rho_A * 0.5 * self._L0_host[:, None, None] * per_length[None]
+        return mass.reshape(-1)
+
+    def _add_inertial_stiffness(self, v, a, h2bi: float, hg: float) -> None:
+        wp.launch(
+            _inertial_stiffness,
+            dim=self.count,
+            inputs=[
+                self.nodes,
+                self.emap,
+                self.H,
+                self.L0,
+                self.Q,
+                self.params,
+                self.R,
+                self.Rp,
+                self.Ri,
+                v,
+                a,
+                f64(h2bi),
+                f64(hg),
+            ],
+            outputs=[self.vals],
+            device=self.device,
+        )
+
+    def add_initial_mass_blocks(self) -> None:
+        """The rotational inertia in the mass matrix of the initial
+        accelerations (System.mass_matrix): ElementMassMatrix at time zero,
+        where FEBio sets 1 / (beta dt^2) and dt gamma to 1. At rest it is
+        I0 H_a H_b in the rotation blocks."""
+        zero = wp.zeros(self.n, dtype=vec3d, device=self.device)
+        self._add_inertial_stiffness(zero, zero, 1.0, 1.0)
 
     def linearize(self, state: State, history: Any, exact: bool = False) -> BlockTangent:
         wp.launch(
@@ -556,6 +734,9 @@ class BeamDomain(Term):
             outputs=[self.vals],
             device=self.device,
         )
+        if state.v is not None and state.dt > 0.0:
+            ti = self.system.time_integration
+            self._add_inertial_stiffness(state.v, state.a, 1.0 / (ti.beta * state.dt**2), state.dt * ti.gamma)
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 
     def commit(self, trial_history: Any) -> None:

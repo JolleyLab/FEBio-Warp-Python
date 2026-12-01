@@ -185,6 +185,16 @@
   ]
  },
  {
+  "case": "bm_spun_arm",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "prescribed rotation",
+   "load controller math"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [
