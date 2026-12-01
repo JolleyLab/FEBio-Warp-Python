@@ -398,10 +398,11 @@ def build_system(
     every iteration, whatever the input asks) or "reuse" (full Newton with
     the linear solver "cudss-reuse"). solvers/nonlinear/newton.py. The converged states agree
     within the convergence tolerances, and the adjoint is the same for all.
-    material_tangent: "exact" (the default: the derivative of the stress in
-    the tangent of the iteration) or "febio" (FEBio's tangent, which adds
-    the term of a material's `tangent_scale`, isotropic Lee-Sacks; without
-    such a material the two are one). It is independent of `nonlinear`:
+    material_tangent: "febio" (the default: FEBio's tangent, which adds the
+    term of a material's `tangent_scale`, isotropic Lee-Sacks, where the
+    input states one; without it the value is 1 and the two are one) or
+    "exact" (the derivative of the stress in the tangent of the iteration,
+    whatever the input states). It is independent of `nonlinear`:
     any strategy runs with either tangent. BrickDomain.apply_tangent_scale. The
     converged states agree within the convergence tolerances, and the
     adjoint always has the exact tangent. Solids through warp.fem (tet4,
@@ -612,9 +613,10 @@ def build_system(
     system.nonlinear = nonlinear
     # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
     # gets and not what Newton converges to. It is applied with
-    # material_tangent="febio" and not otherwise (docs/design/deviations.md,
-    # row 3). Where a model has the setting and a part does not get it, the
-    # report says so: by choice, or because the domain cannot apply it.
+    # material_tangent="febio", the default, and not with "exact"
+    # (docs/design/deviations.md, row 3). Where a model has the setting and
+    # a part does not get it, the report says so: by choice, or because the
+    # domain cannot apply it.
     for term in terms:
         scale = float(getattr(getattr(term, "material", None), "tangent_scale", 1.0))
         if hasattr(term, "apply_tangent_scale"):

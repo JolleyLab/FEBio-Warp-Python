@@ -8,8 +8,8 @@
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py
     --contact       "smooth" (the default of a run) or "febio"
     --febio         FEBio's value in every other area as well
-    --material-tangent   "exact" (the default of a run) or "febio" (a
-                    material's tangent_scale applied); given, it also
+    --material-tangent   "febio" (the default of a run: a material's
+                    tangent_scale applied) or "exact"; given, it also
                     overrides --febio
     --stop T        end time, if the run is to stop before the input's
     --solver NAME=VALUE   a setting of the input's solver block to change,

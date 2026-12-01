@@ -6,15 +6,16 @@ c0 by it, in the tangent only).
 
     material   the term the setting adds is FEBio's tangent with c0 scaled,
                less the exact one
-    domain     with material_tangent="febio" the setting is applied: Newton's
+    domain     with material_tangent="febio", the default, the setting is
+               applied: Newton's
                tangent changes and the exact tangent, which the adjoint
                uses, does not
     run        the shell patch under pressure with tangent_scale 2 takes
                FEBio's iterations step by step, and ends where the run with
                the exact tangent ends
     report     the coverage report lists the setting as built, and says
-               where it is not applied: by the default choice, and in a
-               part whose domain cannot apply it (solids through warp.fem)
+               where it is not applied: by the choice of the exact
+               tangent, and in a part whose domain cannot apply it (solids through warp.fem)
 """
 
 import json
@@ -85,8 +86,8 @@ def hex8_block(tangent_scale):
     return model
 
 
-#: FEBio's value in every area but the material tangent: the exact tangent
-#: as the default run has it, which does not apply `tangent_scale`.
+#: FEBio's value in every area but the material tangent: the exact tangent,
+#: by name, which does not apply `tangent_scale`.
 NOT_APPLIED = {**FEBIO, "material_tangent": "exact"}
 
 
@@ -145,10 +146,14 @@ class Domain(unittest.TestCase):
         system = build_system(patch(tangent_scale=10), device=DEVICE, **NOT_APPLIED)
         (shell,) = [t for t in system.terms if hasattr(t, "apply_tangent_scale")]
         self.assertEqual(shell.tangent_scale, 10.0)
-        self.assertFalse(shell.apply_tangent_scale)  # not applied unless asked for
-        # The default run does not apply it either.
+        self.assertFalse(shell.apply_tangent_scale)  # the exact tangent was asked for
+        # The default run applies the input's value, as FEBio does.
         (default,) = [t for t in build_system(patch(10), device=DEVICE).terms if hasattr(t, "apply_tangent_scale")]
-        self.assertFalse(default.apply_tangent_scale)
+        self.assertTrue(default.apply_tangent_scale)
+        self.assertEqual(default.tangent_scale, 10.0)
+        # An input that does not state it has 1: nothing to apply.
+        (unstated,) = [t for t in build_system(patch(), device=DEVICE).terms if hasattr(t, "apply_tangent_scale")]
+        self.assertEqual(unstated.tangent_scale, 1.0)
         state = system.state()
         rng = np.random.default_rng(1)
         state.u.assign(1e-3 * rng.standard_normal((system.n, 3)) * system.fields.free)
@@ -177,15 +182,17 @@ class Domain(unittest.TestCase):
         self.assertFalse([e for e in plain.report.entries if e.febio_name == "tangent_scale"])
 
     def test_the_report_says_where_the_setting_is_not_applied(self):
-        """By choice: the default run, with how to get FEBio's. Applied:
-        no row beyond the material's own."""
-        default = build_system(patch(tangent_scale=10), device=DEVICE)
-        (row,) = [e for e in default.report.entries if e.febio_name == "tangent_scale"]
-        self.assertIn('material_tangent="exact" (the default): tangent_scale 10 is not applied', row.note)
+        """By choice: a run built with the exact tangent, with how to get
+        FEBio's. Applied, as by default: no row beyond the material's own."""
+        exact = build_system(patch(tangent_scale=10), device=DEVICE, material_tangent="exact")
+        (row,) = [e for e in exact.report.entries if e.febio_name == "tangent_scale"]
+        self.assertIn('material_tangent="exact": tangent_scale 10 is not applied', row.note)
+        self.assertNotIn("the default", row.note)
         self.assertIn('build_system(model, material_tangent="febio")', row.note)
-        applied = build_system(patch(tangent_scale=10), device=DEVICE, material_tangent="febio")
-        self.assertEqual(applied.choices["material_tangent"], "febio")
-        self.assertFalse([e for e in applied.report.entries if e.febio_name == "tangent_scale"])
+        for chosen in ({}, {"material_tangent": "febio"}):
+            applied = build_system(patch(tangent_scale=10), device=DEVICE, **chosen)
+            self.assertEqual(applied.choices["material_tangent"], "febio")
+            self.assertFalse([e for e in applied.report.entries if e.febio_name == "tangent_scale"])
 
     def test_the_tangent_is_chosen_apart_from_the_strategy(self):
         """Either Newton strategy runs with either tangent."""

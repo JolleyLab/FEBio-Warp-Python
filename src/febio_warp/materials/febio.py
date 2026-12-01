@@ -207,9 +207,9 @@ def _resolve(record, issues, path=""):
         elif tag == "tangent_scale":
             # FEBio (FEIsotropicLeeSacks::Tangent) multiplies c0 by it in the
             # tangent only, so it changes how Newton converges and not what
-            # it converges to. Kept on the bound material (bind_material);
-            # the exact tangent is used unless a run asks for FEBio's
-            # (the choice material_tangent of build_system).
+            # it converges to. Kept on the bound material (bind_material)
+            # and applied by a run, as in FEBio, unless the run asks for the
+            # exact tangent (the choice material_tangent of build_system).
             if float(c.value) != 1.0:
                 built = model.newton_tangent_correction is not None
                 issues.append(
@@ -218,8 +218,8 @@ def _resolve(record, issues, path=""):
                         f"{where}.tangent_scale",
                         IMPLEMENTED if built else NO_EFFECT,
                         "scales the Newton tangent only, in FEBio; applied by the brick domain (hex8 solids, quad4 "
-                        'shells) in a run built with material_tangent="febio", and the exact tangent is used '
-                        "otherwise, so iteration counts and step sizes can differ"
+                        'shells) in a run, as in FEBio. A run built with material_tangent="exact" uses the exact '
+                        "tangent in its place, and iteration counts and step sizes can then differ"
                         if built
                         else "scales the Newton tangent only in FEBio; the exact tangent is used here, "
                         "so iteration counts and step sizes can differ",

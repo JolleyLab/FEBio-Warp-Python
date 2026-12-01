@@ -224,7 +224,7 @@ What that means for each area:
 | Area | What gradients require of it | State |
 | --- | --- | --- |
 | Every term | `update` and `residual` written as kernels the tape can differentiate, with inputs and outputs declared; `linearize(exact=True)` returning the true derivative | In the run path template |
-| Materials | Parameters as device arrays; the unscaled tangent beside `tangent_scale` | Parameters done. The exact tangent is what is used by default; the term `tangent_scale` adds is built beside it, for Newton only ([materials.md](materials.md), T14 as built) |
+| Materials | Parameters as device arrays; the unscaled tangent beside `tangent_scale` | Parameters done. The term `tangent_scale` adds is built beside the exact tangent, for Newton only, and applied by default where an input states it; the adjoint has the exact tangent ([materials.md](materials.md), T14 as built) |
 | Pressure | The exact follower-load tangent beside FEBio's symmetrized one | Done in the template, with a measured wrong-sign gradient when the symmetrized one is used |
 | Dynamics | Velocity and acceleration in the State; the exact damping tangent | Built; the exact tangent is the default |
 | Trusses | Nothing extra: FEBio's truss tangent is exact and the law is smooth. Area, modulus and rest length as arrays | Built |

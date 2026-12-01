@@ -110,7 +110,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 
 - **No code yet:** W10 (three-field solid, wedge, tri3 shell), the per-element axes of W12, tied contact, rigid bodies as unknowns with joints under load, and milestone M3.
 - **In part:** the general comparison runner (C), and the "still to do" column of the table above.
-- **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, the default material tangent (L6; the default nonlinear strategy was taken December 1, 2026), and the pinned FEBio build (P5). [open_questions.md](open_questions.md) lists these with who is asked.
+- **Waiting for an answer:** the four choices of contract v0 (B), decision P1 below, and the pinned FEBio build (P5); the default nonlinear strategy and the default material tangent (L6) were taken December 1, 2026. [open_questions.md](open_questions.md) lists these with who is asked.
 - **Review:** every first implementation is open for review and for a second pair of hands. None is settled.
 
 ### Where packages would collide
