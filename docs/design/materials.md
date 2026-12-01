@@ -19,7 +19,7 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 | To review | Read |
 |---|---|
 | The design and what was decided | this document |
-| What a model looks like next to its FEBio source | `src/warp_febio/materials/models/hgo_unconstrained.py` |
+| What a model looks like next to its FEBio source | `src/febio_warp/materials/models/hgo_unconstrained.py` |
 | The interface, parameter ranges, failure rule | `materials/model.py`, `materials/status.py` |
 | Mixtures | `materials/compose.py` |
 | An uncoupled model (deviatoric part only) | `materials/models/hgo_uncoupled.py` |

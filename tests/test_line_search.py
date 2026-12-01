@@ -10,8 +10,8 @@ with it, and di03 and sh06 run only with it (test_febio_suite.py).
 
 import unittest
 
-from warp_febio.assembly.system import SolveError
-from warp_febio.solvers.nonlinear.newton import NewtonSettings, line_search
+from febio_warp.assembly.system import SolveError
+from febio_warp.solvers.nonlinear.newton import NewtonSettings, line_search
 
 
 def tracked(function):

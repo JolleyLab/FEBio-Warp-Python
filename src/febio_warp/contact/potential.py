@@ -158,7 +158,7 @@ def from_febio_block(block, scale: float = 1.0):
     """Translate a FEBio ``contact type="contact potential"`` block into module options.
 
     ``block`` is the contact record of the central model as the reader
-    stores it (``model.contact[i]`` after ``warp_febio.io.read_feb``), or a
+    stores it (``model.contact[i]`` after ``febio_warp.io.read_feb``), or a
     dict. Either way it holds FEBio's parameter names (strings or numbers, as
     parsed from a .feb file): ``kc`` (required; FEBio's default of 0 disables
     the interface), ``p``, ``R_in``, ``R_out``, ``R0_min``, ``w_tol``,

@@ -4,7 +4,7 @@ Run the commands in the root README from the root directory. The generator write
 `synthetic_patch.stl` in the working directory: 81 vertices, 128 triangles, coordinates
 in millimeters. Positive z normals face the concavity; pressure acts away from it.
 
-`run.py` is a thin CLI. Read `src/warp_febio/analysis/explicit_patch.py`
+`run.py` is a thin CLI. Read `src/febio_warp/analysis/explicit_patch.py`
 for preparation/time stepping and `elements/triangular_membrane.py` for mechanics.
 This is the initial explicit membrane, not the optimized implicit quad shell.
 The original repository is not required for this synthetic case; reproducing the
@@ -34,6 +34,6 @@ historical cases need the original PatchWarp solver, model files and reference
 fields. Mesh coordinates and full simulation results stay in the original project.
 
 The native quad case's reusable 3D material functions are in
-[`materials/stvk.py`](../../src/warp_febio/materials/stvk.py). The original
+[`materials/stvk.py`](../../src/febio_warp/materials/stvk.py). The original
 quad verification uses E = 1 MPa and ν = 0.3. Thickness, density and
 pressure remain case settings in `febio_cases.json`.

@@ -35,8 +35,8 @@ from pathlib import Path
 
 import numpy as np
 
-from warp_febio.io import read_feb, read_xplt
-from warp_febio.output.truss_force import axial_force_from_febio
+from febio_warp.io import read_feb, read_xplt
+from febio_warp.output.truss_force import axial_force_from_febio
 
 HERE = Path(__file__).resolve().parent
 STRETCH = '<var type="truss stretch"/>'

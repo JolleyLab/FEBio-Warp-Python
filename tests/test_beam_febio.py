@@ -30,12 +30,12 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import NO_EFFECT
-from warp_febio.elements import beam_domain
-from warp_febio.io import read_feb, read_xplt
-from warp_febio.io.xplt import plot_file_from_results
-from warp_febio.sensitivity.adjoint import parameter_gradient
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import NO_EFFECT
+from febio_warp.elements import beam_domain
+from febio_warp.io import read_feb, read_xplt
+from febio_warp.io.xplt import plot_file_from_results
+from febio_warp.sensitivity.adjoint import parameter_gradient
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

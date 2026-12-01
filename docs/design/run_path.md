@@ -337,7 +337,7 @@ The table is the plan as first written. Built since, each as its row says and de
 - Checked on CPU and on a GPU. No timing beyond the small reference cases was taken.
 - The first-iteration handling of prescribed displacements and the convergence tests were carried over from the fixture, which was compared with FEBio. The reformation limit and the iteration count given to the step controller were checked against the FEBio source and corrected (section 8); the rest was not re-derived.
 - The line search settings `lstol`, `lsmin`, `lsiter` and `ls_check_jacobians` are applied since November 28 (FEBio's line search). `qn_method` and its settings, `reform_each_time_step`, `diverge_reform` and `max_residual` are followed by a run built with `nonlinear="input"`, also since November 28 ([linear_solve.md](linear_solve.md), section 6); the default run is full Newton. A solver setting that is read but has no effect: the solver's `symmetric_stiffness` (FEBio uses it to choose matrix storage; here the matrix is always general). The coverage report lists each.
-- The command line (`python -m warp_febio inspect` and `run`) goes through the run path since November 27, so it runs the pressure cases.
+- The command line (`python -m febio_warp inspect` and `run`) goes through the run path since November 27, so it runs the pressure cases.
 - There are two hex8 implementations (the dedicated brick domain and `warp.fem`). They agree to round-off on every case here. Keeping one is a decision for after the review.
 - The FEBio references are from a source build without MKL, not an official release.
 

@@ -45,12 +45,12 @@ STORED = dict(
 )
 
 
-@unittest.skipUnless(HAVE and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and WARP_FEBIO_TEST_DEVICE=cuda:N")
+@unittest.skipUnless(HAVE and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N")
 class FirstContactOfTheOpenMitralInput(unittest.TestCase):
     @full_tier("the open mitral input to its first leaflet contact with cuDSS; about 20 s on a GPU")
     def test_run_to_first_contact_is_unchanged(self):
-        from warp_febio.analysis.steps import build_system, run
-        from warp_febio.io import read_feb
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.io import read_feb
 
         model = read_feb(MITRAL)
         model.steps[0].control.set("time_steps", TIME_STEPS)

@@ -12,7 +12,7 @@ nodes are exercised.
 | `shell_patch_truss_chords.feb` | the shell patch of `shell_patch.feb`, clamped on one edge, with its opposite edge held by four `linear truss` chords from one fixed point; lifted by a nodal load on every node that is not clamped. Trusses sharing nodes with shells |
 | `tet4_block.feb` | the distorted cube of `../single_element/hex8_neo_hookean.feb` split into six tet4 elements; bottom fixed, top moved in z |
 
-The inputs were written by `warp_febio.io.write_feb` from models built in code.
+The inputs were written by `febio_warp.io.write_feb` from models built in code.
 The FEBio results in `febio/` come from the same provisional FEBio 4.13.0 source
 build described in `../single_element/README.md`.
 

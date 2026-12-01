@@ -26,13 +26,13 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.constraints import normal_displacement
-from warp_febio.constraints.normal_displacement import nodal_normals
-from warp_febio.discretization.fields import PRESCRIBED, build_field_table
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.adjoint import parameter_gradient
-from warp_febio.sensitivity.forward import unit_directions
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints import normal_displacement
+from febio_warp.constraints.normal_displacement import nodal_normals
+from febio_warp.discretization.fields import PRESCRIBED, build_field_table
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.forward import unit_directions
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -286,7 +286,7 @@ class GradientTests(unittest.TestCase):
         system: the material parameters and the `scale` of the condition,
         which acts through the prescribed displacements and not through the
         residual."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         model = one_step(tube())
         # Converged well inside the step of the differences (1e-4 of each
@@ -315,7 +315,7 @@ class GradientTests(unittest.TestCase):
         """The same through the time steps of a dynamic run, where the
         prescribed surface also moves the free nodes through its velocity
         and acceleration (sensitivity/over_steps.py)."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         model = one_step(tube())
         control = model.steps[0].control
@@ -347,7 +347,7 @@ class GradientTests(unittest.TestCase):
         system = build_system(model, device=DEVICE)
         _, labels = unit_directions(system)
         self.assertNotIn("press.scale", [key for key, _ in labels])
-        from warp_febio.sensitivity.forward import parameter_sensitivity
+        from febio_warp.sensitivity.forward import parameter_sensitivity
 
         _, states = run(system, keep_states=True)
         with self.assertRaises(NotImplementedError):

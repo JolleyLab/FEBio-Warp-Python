@@ -23,9 +23,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
-from warp_febio.model.model import EXTEND_MODES, LoadController, Record
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
+from febio_warp.model.model import EXTEND_MODES, LoadController, Record
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 SCALE = 0.001  # the prescribed displacement is this times the curve

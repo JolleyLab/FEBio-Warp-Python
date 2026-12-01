@@ -20,11 +20,11 @@ import numpy as np
 
 
 def compare(path, febio, work, linear_solver, timeout):
-    from warp_febio.analysis.static import SolveError, run
-    from warp_febio.compiled import compile
-    from warp_febio.coverage import CoverageError
-    from warp_febio.io import read_feb, read_xplt, write_xplt
-    from warp_febio.io.xplt import plot_file_from_results
+    from febio_warp.analysis.static import SolveError, run
+    from febio_warp.compiled import compile
+    from febio_warp.coverage import CoverageError
+    from febio_warp.io import read_feb, read_xplt, write_xplt
+    from febio_warp.io.xplt import plot_file_from_results
 
     name = os.path.splitext(os.path.basename(path))[0]
     row = {"input": name}

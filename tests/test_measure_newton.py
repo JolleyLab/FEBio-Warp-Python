@@ -42,7 +42,7 @@ def measure(*options):
 
 class MeasureNewton(unittest.TestCase):
     def tearDown(self):
-        from warp_febio.solvers.nonlinear import newton
+        from febio_warp.solvers.nonlinear import newton
 
         newton.TIMING = False  # the tool sets it for a run with --timing
 

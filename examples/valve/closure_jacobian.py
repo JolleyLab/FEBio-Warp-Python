@@ -36,12 +36,12 @@ import time
 import numpy as np
 import warp as wp
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity import forward
-from warp_febio.sensitivity.forward import run_sensitivity, unit_directions
-from warp_febio.sensitivity.over_steps import run_gradient
-from warp_febio.solvers.linear import cudss, warp_linear
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity import forward
+from febio_warp.sensitivity.forward import run_sensitivity, unit_directions
+from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.solvers.linear import cudss, warp_linear
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CASE = ROOT / "references" / "febio" / "originals" / "cardiofem" / "valve_pressurization"

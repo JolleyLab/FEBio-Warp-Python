@@ -16,10 +16,10 @@ import inspect
 import pathlib
 import unittest
 
-from warp_febio.analysis.choices import CHOICES
-from warp_febio.analysis.steps import build_system
-from warp_febio.materials.discrete import FEBIO_WARP_ONLY_TYPES, TRUSS_LAWS
-from warp_febio.output.truss_force import AXIAL_FORCE
+from febio_warp.analysis.choices import CHOICES
+from febio_warp.analysis.steps import build_system
+from febio_warp.materials.discrete import FEBIO_WARP_ONLY_TYPES, TRUSS_LAWS
+from febio_warp.output.truss_force import AXIAL_FORCE
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTER = ROOT / "docs" / "design" / "beyond_febio.md"
@@ -77,7 +77,7 @@ class RegisterTests(unittest.TestCase):
         self.assertTrue(f"`{AXIAL_FORCE}`" in self.text, MISSING)
 
     def test_solving_again_from_a_state_is_named(self):
-        from warp_febio.analysis import restart
+        from febio_warp.analysis import restart
 
         self.assertTrue(f"`{restart.equilibrate.__name__}(system, state)`" in self.text, MISSING)
 

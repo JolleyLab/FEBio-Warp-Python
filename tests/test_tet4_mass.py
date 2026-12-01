@@ -26,13 +26,13 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.dynamics import new_dynamic_state, update_kinematics
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.elements.brick_domain import BrickDomain
-from warp_febio.elements.fem_domain import FemSolidDomain
-from warp_febio.io import read_feb
-from warp_febio.loads import body_force
-from warp_febio.solvers.linear.warp_linear import dense
+from febio_warp.analysis.dynamics import new_dynamic_state, update_kinematics
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.elements.brick_domain import BrickDomain
+from febio_warp.elements.fem_domain import FemSolidDomain
+from febio_warp.io import read_feb
+from febio_warp.loads import body_force
+from febio_warp.solvers.linear.warp_linear import dense
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -224,7 +224,7 @@ class GradientTests(unittest.TestCase):
         of mass damping), against central differences. As
         test_dynamics.GradientTests: the step starts from rest, and the mass
         of a solid is a constant of the system."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         model = read_feb(CASES / "inputs" / f"{CASE}.feb")
         control = model.steps[0].control

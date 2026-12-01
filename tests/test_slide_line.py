@@ -36,9 +36,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.constraints.slide_line import SlideLine
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints.slide_line import SlideLine
+from febio_warp.io import read_feb
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -262,7 +262,7 @@ class FebioAgreementTests(unittest.TestCase):
 
 class GradientTests(unittest.TestCase):
     def test_gradient_with_respect_to_the_penalty(self):
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("sl_moving_curve")
         # Tight tolerances, so that the central differences are clean.

@@ -15,7 +15,7 @@ solver. The new affine linear-elastic FEM example is a separate verification,
 not a reproduction of this finite-strain neo-Hookean reference.
 
 The matching 3D material-point law is available in
-[`materials/neo_hookean.py`](../../src/warp_febio/materials/neo_hookean.py).
+[`materials/neo_hookean.py`](../../src/febio_warp/materials/neo_hookean.py).
 Finite-strain element assembly and the equilibrium driver remain planned.
 
 

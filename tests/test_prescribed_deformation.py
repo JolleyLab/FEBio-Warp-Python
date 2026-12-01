@@ -28,11 +28,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.constraints import prescribed_deformation
-from warp_febio.constraints.prescribed_deformation import nodal_displacements
-from warp_febio.discretization.fields import PRESCRIBED, build_field_table
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints import prescribed_deformation
+from febio_warp.constraints.prescribed_deformation import nodal_displacements
+from febio_warp.discretization.fields import PRESCRIBED, build_field_table
+from febio_warp.io import read_feb
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

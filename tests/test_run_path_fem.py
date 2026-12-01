@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io import read_feb
+from febio_warp.io import read_feb
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -29,13 +29,13 @@ def febio_log(path, states, columns):
 
 
 def build(folder, name, solids="dedicated"):
-    from warp_febio.analysis.steps import build_system
+    from febio_warp.analysis.steps import build_system
 
     return build_system(read_feb(os.path.join(folder, name + ".feb")), device=DEVICE, solids=solids)
 
 
 def compare_with_febio(test, folder, name, system, tol=1e-10):
-    from warp_febio.analysis.steps import run
+    from febio_warp.analysis.steps import run
 
     results = run(system)
     n = len(results.states)
@@ -47,15 +47,15 @@ def compare_with_febio(test, folder, name, system, tol=1e-10):
     test.assertLess(abs(s - s_ref).max() / abs(s_ref).max(), tol)
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class FemSolidDomainTests(unittest.TestCase):
     def test_hex8_matches_the_dedicated_domain(self):
         """Two implementations of the same element: residual and tangent at a
         random state agree to rounding."""
-        from warp_febio.assembly.system import State
-        from warp_febio.elements.brick_domain import BrickDomain
-        from warp_febio.elements.fem_domain import FemSolidDomain
-        from warp_febio.solvers.linear.warp_linear import dense
+        from febio_warp.assembly.system import State
+        from febio_warp.elements.brick_domain import BrickDomain
+        from febio_warp.elements.fem_domain import FemSolidDomain
+        from febio_warp.solvers.linear.warp_linear import dense
 
         a = build(SMALL, "hex_block")
         b = build(SMALL, "hex_block", solids="warp.fem")
@@ -91,8 +91,8 @@ class FemSolidDomainTests(unittest.TestCase):
         given explicitly). It showed against FEBio in the first dynamic
         tet4 case, where the internal force stands against the inertia
         (tests/test_tet4_mass.py)."""
-        from warp_febio.assembly.system import State
-        from warp_febio.elements.fem_domain import FemSolidDomain
+        from febio_warp.assembly.system import State
+        from febio_warp.elements.fem_domain import FemSolidDomain
 
         stretch = 1.2
         E, v = 1.0, 0.3  # of both inputs
@@ -103,7 +103,7 @@ class FemSolidDomainTests(unittest.TestCase):
         )
         for folder, name in ((SMALL, "tet4_block"), (SINGLE, "hex8_neo_hookean")):
             with self.subTest(name):
-                from warp_febio.analysis.steps import build_system
+                from febio_warp.analysis.steps import build_system
 
                 model = read_feb(os.path.join(folder, name + ".feb"))
                 model.mesh.nodes[:] = cube
@@ -128,7 +128,7 @@ class FemSolidDomainTests(unittest.TestCase):
 
     def test_tet4_agrees_with_febio(self):
         """tet4 comes from warp.fem alone; there is no hand-written tet."""
-        from warp_febio.elements.fem_domain import FemSolidDomain
+        from febio_warp.elements.fem_domain import FemSolidDomain
 
         system = build(SMALL, "tet4_block")
         self.assertIsInstance(system.terms[0], FemSolidDomain)
@@ -137,7 +137,7 @@ class FemSolidDomainTests(unittest.TestCase):
 
     def test_gradients_through_warp_fem(self):
         """The adjoint's reverse pass goes through warp.fem's integration."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         system = build(SINGLE, "hex8_pressure", solids="warp.fem")
         top = system.fields.entries_of("displacement", [4, 5, 6, 7])

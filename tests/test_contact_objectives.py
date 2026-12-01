@@ -21,9 +21,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.contact.objectives import MEASURES, coaptation_measures
-from warp_febio.io import read_feb
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.contact.objectives import MEASURES, coaptation_measures
+from febio_warp.io import read_feb
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -160,7 +160,7 @@ class GradientTests(unittest.TestCase):
                         self.assertLess(abs((gradient * d).sum() - difference), 1e-6 * abs(difference))
 
     def gradients_through_the_solve(self, name, quick=False):
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         system, _, u = solved("sh_self_contact_fold", "smooth", dtol=1e-11)
         measures = coaptation_measures(system, 1.0)

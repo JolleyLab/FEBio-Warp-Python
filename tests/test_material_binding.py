@@ -1,6 +1,6 @@
 """The binding between the central model and the material layer.
 
-`warp_febio.materials.febio.bind_material` is the one place a FEBio
+`febio_warp.materials.febio.bind_material` is the one place a FEBio
 <material> record is interpreted. These tests cover what the reader, the
 coverage report and the element kernel rely on: FEBio-style solid mixtures, a
 parameter on a load curve, range checks, and reporting of what is not
@@ -17,11 +17,11 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 try:
     import warp as wp
 
-    from warp_febio.io import read_feb
-    from warp_febio.materials import model as api
-    from warp_febio.materials import status
-    from warp_febio.materials.febio import NOT_SUPPORTED, bind_material
-    from warp_febio.model import Record
+    from febio_warp.io import read_feb
+    from febio_warp.materials import model as api
+    from febio_warp.materials import status
+    from febio_warp.materials.febio import NOT_SUPPORTED, bind_material
+    from febio_warp.model import Record
 except ImportError:
     api = None
 
@@ -210,7 +210,7 @@ class MaterialBinding(unittest.TestCase):
         self.assertTrue(any("out of range" in i.note for i in issues))
 
     def test_element_and_material_share_status_codes(self):
-        from warp_febio.elements import brick8
+        from febio_warp.elements import brick8
 
         self.assertIs(brick8.NEGATIVE_JACOBIAN, status.NEGATIVE_JACOBIAN)
         self.assertIs(brick8.NON_FINITE, status.NON_FINITE)

@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io import read_feb
+from febio_warp.io import read_feb
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -30,13 +30,13 @@ def febio_log(path, states, columns):
     return np.array(rows, dtype=float)[:, 1:].reshape(states, -1, columns)
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class TwoMaterialTests(unittest.TestCase):
     """references/small_meshes/two_material_pressure.feb: two hex8 domains
     (neo-Hookean and isotropic elastic), pressure on the top."""
 
     def check(self, solids):
-        from warp_febio.analysis.steps import build_system, run
+        from febio_warp.analysis.steps import build_system, run
 
         model = read_feb(os.path.join(SMALL, "two_material_pressure.feb"))
         results = run(build_system(model, device=DEVICE, solids=solids))
@@ -63,14 +63,14 @@ class TwoMaterialTests(unittest.TestCase):
         self.check("warp.fem")
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class AutoStepTests(unittest.TestCase):
     """references/single_element/hex8_pressure_autostep.feb."""
 
     CASE = os.path.join(SINGLE, "hex8_pressure_autostep.feb")
 
     def test_step_sequence_matches_febio(self):
-        from warp_febio.analysis.steps import build_system, run
+        from febio_warp.analysis.steps import build_system, run
 
         results = run(build_system(read_feb(self.CASE), device=DEVICE))
         ref = np.loadtxt(os.path.join(SINGLE, "febio", "hex8_pressure_autostep_steps.txt"))
@@ -87,8 +87,8 @@ class AutoStepTests(unittest.TestCase):
         # With max_refs 8 this input needs more iterations than allowed late
         # in the step. FEBio 4 (commit e4df3f8) converges the ten steps below,
         # fails 13 attempts in total and stops after five retries in a row.
-        from warp_febio.analysis.steps import build_system, run
-        from warp_febio.assembly.system import SolveError
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.assembly.system import SolveError
 
         model = read_feb(self.CASE)
         model.steps[0].control.child("solver").set("max_refs", 8)

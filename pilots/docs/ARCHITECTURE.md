@@ -1,4 +1,4 @@
-# Warp FEBio architecture
+# FEBio-Warp architecture
 
 The layout follows two ideas from established FEM software. MFEM separates mesh,
 finite-element spaces, assembly, and linear algebra. FEBio organizes mechanics
@@ -10,7 +10,7 @@ uses those boundaries with public NVIDIA Warp APIs.
 - [Warp FEM Toolkit](https://nvidia.github.io/warp/v1.19/domain_modules/fem.html)
 
 ```text
-src/warp_febio/
+src/febio_warp/
   mesh/              triangle, quadrilateral, tetrahedral, hexahedral, structured_grid, topology
   discretization/    dof_map, function_space, quadrature
   elements/          triangular_membrane, linear_elastic_solid, director_shell, hyperelastic_solid, axial_spring, beam
@@ -36,7 +36,7 @@ in the root README. The affine verification driver in
 `constraints/dirichlet.py`. The driver owns the prescribed affine field,
 material values, and error check. It calls Warp CG directly.
 
-Keep reusable physics and numerics in `src/warp_febio/`. Keep input decks,
+Keep reusable physics and numerics in `src/febio_warp/`. Keep input decks,
 benchmark settings, reference outputs, and comparisons in `examples/` and
 `validation/`. When bringing over a proven implicit solver, place its Newton
 iteration and line search under `solvers/nonlinear/`, its linear algebra

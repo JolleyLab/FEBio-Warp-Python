@@ -32,7 +32,7 @@ from ..assembly.system import RestartRecord, State, System
 vec3d = wp.vec3d
 
 #: Name and version of the state file. A reader refuses any other.
-FORMAT = "warp-febio state"
+FORMAT = "febio-warp state"
 VERSION = 1
 
 

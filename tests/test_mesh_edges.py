@@ -16,8 +16,8 @@ import unittest
 
 import numpy as np
 
-from warp_febio.analysis.steps import inspect_model
-from warp_febio.io import read_feb, write_feb
+from febio_warp.analysis.steps import inspect_model
+from febio_warp.io import read_feb, write_feb
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -86,7 +86,7 @@ class EdgeTests(unittest.TestCase):
         # Nodes 7 and 8 of the deck belong to an edge and to no element.
         # FEBio excludes such nodes (FEMesh::RemoveIsolatedVertices); here
         # they keep an entry with every component fixed.
-        from warp_febio.discretization.fields import FIXED, FREE, build_field_table, isolated_nodes
+        from febio_warp.discretization.fields import FIXED, FREE, build_field_table, isolated_nodes
 
         mesh = self.model.mesh
         isolated = isolated_nodes(self.model)

@@ -29,7 +29,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.contact import ContactPoints, ContactPotential, PotentialParams, quad_facet_points
+from febio_warp.contact import ContactPoints, ContactPotential, PotentialParams, quad_facet_points
 
 R_OUT, R_IN, KC, P = 1.0, 0.4, 0.7, 4.0
 
@@ -316,7 +316,7 @@ class ForceTests(unittest.TestCase):
         contact.build_pairs(x)
         contact.search.update_points(x)
         K = contact.hessian_bsr()
-        from warp_febio.solvers.linear.warp_linear import dense
+        from febio_warp.solvers.linear.warp_linear import dense
 
         K = dense(K)
         rng = np.random.default_rng(2)

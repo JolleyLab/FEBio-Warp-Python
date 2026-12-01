@@ -35,8 +35,8 @@ import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_forward_sensitivity import states_of, system_of
 
-from warp_febio.assembly.coloring import check_tangent, disjoint_groups, tangent_by_differences, tangent_by_tape
-from warp_febio.assembly.system import State
+from febio_warp.assembly.coloring import check_tangent, disjoint_groups, tangent_by_differences, tangent_by_tape
+from febio_warp.assembly.system import State
 
 wp.config.quiet = True
 
@@ -66,7 +66,7 @@ def last_two(system):
 class TangentTests(unittest.TestCase):
     def one_at_a_time(self, system, state, before, rows, cols, h):
         """The same blocks with one unknown moved per pair of evaluations."""
-        from warp_febio.assembly.coloring import _residual_function
+        from febio_warp.assembly.coloring import _residual_function
 
         residual = _residual_function(system, state, before)
         free = system.fields.free

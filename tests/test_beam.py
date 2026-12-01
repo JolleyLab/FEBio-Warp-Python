@@ -27,9 +27,9 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.assembly.system import State
-from warp_febio.elements import beam_domain
-from warp_febio.elements.beam_domain import BeamDomain, element_frames, shape_functions
+from febio_warp.assembly.system import State
+from febio_warp.elements import beam_domain
+from febio_warp.elements.beam_domain import BeamDomain, element_frames, shape_functions
 
 # density, E, G, A, A1, A2, I1, I2: all different, so that an exchange shows.
 PARAMS = (1.3, 7.0, 2.5, 0.9, 0.6, 0.7, 0.11, 0.17)
@@ -330,7 +330,7 @@ class AngularKinematicsTests(unittest.TestCase):
     node (FESolidSolver2::UpdateKinematics, "beam kinematics")."""
 
     def update(self, increment, u_n, v_n, a_n, dt=0.1, beta=0.25, gamma=0.5):
-        from warp_febio.analysis.dynamics import _rotation_kinematics
+        from febio_warp.analysis.dynamics import _rotation_kinematics
 
         outputs = [wp.zeros(1, dtype=wp.vec3d, device=DEVICE) for _ in range(3)]
         wp.launch(

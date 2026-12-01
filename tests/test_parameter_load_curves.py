@@ -29,10 +29,10 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb
-from warp_febio.loads import mass_damping
-from warp_febio.model.model import LoadController, Record
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
+from febio_warp.loads import mass_damping
+from febio_warp.model.model import LoadController, Record
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -113,7 +113,7 @@ class MassDampingCurve(unittest.TestCase):
         """Adjoint against central differences through five dynamic steps
         with C on its curve: the gradient is with respect to the value of
         the input, and carries the curve value of each step."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("bk_mass_damping_ramped")
         control = model.steps[0].control
@@ -199,7 +199,7 @@ class ContactStiffnessCurve(unittest.TestCase):
         """Adjoint against central differences at the end of a run of
         `steps` steps, with the smooth form of the law (the form for
         gradients) and kc on its curve, whose value there is `factor`."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         _, model = load("bk_contact_potential_ramped_kc")
         control = model.steps[0].control

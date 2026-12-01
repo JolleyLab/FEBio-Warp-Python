@@ -11,7 +11,7 @@ import unittest
 import numpy as np
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io import read_feb
+from febio_warp.io import read_feb
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -39,16 +39,16 @@ def febio_log(path, states, columns):
 
 
 def build(folder, name):
-    from warp_febio.analysis.steps import build_system
+    from febio_warp.analysis.steps import build_system
 
     return build_system(read_feb(os.path.join(folder, name + ".feb")), device=DEVICE)
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class RunPath(unittest.TestCase):
     def test_field_table(self):
         """One 3-vector entry per (node, variable); FEBio's three states."""
-        from warp_febio.discretization.fields import FIXED, FREE, PRESCRIBED
+        from febio_warp.discretization.fields import FIXED, FREE, PRESCRIBED
 
         f = build(SINGLE, "hex8_neo_hookean").fields
         self.assertEqual(f.count, 8)  # 8 nodes, displacement only
@@ -60,7 +60,7 @@ class RunPath(unittest.TestCase):
         self.assertEqual((f.bc == FREE).sum(), 8)
 
     def test_agrees_with_febio(self):
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         for folder, name in CASES:
             with self.subTest(name):
@@ -77,7 +77,7 @@ class RunPath(unittest.TestCase):
     def test_agrees_with_febio_using_cg(self):
         """Quick tier: Warp's CG on the device for one case. The full tier runs
         the other iterative solvers and the other cases."""
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         folder, name = CASES[0]
         results = run(build(folder, name), linear_solver="cg")
@@ -91,7 +91,7 @@ class RunPath(unittest.TestCase):
         is installed and the device is a GPU, cuDSS on the device ("cudss")."""
         import importlib.util
 
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         methods = ["sparse"]
         if wp.get_device(DEVICE).is_cuda and importlib.util.find_spec("nvmath") and importlib.util.find_spec("cupy"):
@@ -108,9 +108,9 @@ class RunPath(unittest.TestCase):
     def test_cudss_says_what_is_missing(self):
         import importlib.util
 
-        from warp_febio.analysis.steps import run
-        from warp_febio.assembly.system import SolveError
-        from warp_febio.solvers.linear.cudss import CudssUnavailable
+        from febio_warp.analysis.steps import run
+        from febio_warp.assembly.system import SolveError
+        from febio_warp.solvers.linear.cudss import CudssUnavailable
 
         if importlib.util.find_spec("nvmath") and wp.get_device(DEVICE).is_cuda:
             self.skipTest("nvmath-python is installed and the device is a GPU")
@@ -128,7 +128,7 @@ class RunPath(unittest.TestCase):
         method for a symmetric tangent, on the two small meshes as well. The
         methods themselves are tested on a matrix in test_linear_solvers.py;
         this checks that a run with one of them ends where FEBio does."""
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         pairs = [(method, case) for method in ("cg", "bicgstab", "gmres") for case in CASES[:2]]
         pairs += [("cg", case) for case in CASES[2:]]
@@ -142,9 +142,9 @@ class RunPath(unittest.TestCase):
 
     def test_same_states_and_iterations_as_the_fixture(self):
         """The template reproduces the fixture of pull request 5."""
-        from warp_febio.analysis.static import run as fixture_run
-        from warp_febio.analysis.steps import run
-        from warp_febio.compiled import compile
+        from febio_warp.analysis.static import run as fixture_run
+        from febio_warp.analysis.steps import run
+        from febio_warp.compiled import compile
 
         for folder, name in CASES:
             with self.subTest(name):
@@ -161,8 +161,8 @@ class RunPath(unittest.TestCase):
                     self.assertLess(abs(a.displacement - b.displacement).max() / scale, 1e-11)
 
     def test_tangent_is_minus_the_derivative_of_the_residual(self):
-        from warp_febio.assembly.system import State
-        from warp_febio.solvers.linear.warp_linear import dense
+        from febio_warp.assembly.system import State
+        from febio_warp.solvers.linear.warp_linear import dense
 
         rng = np.random.default_rng(0)
         for folder, name in CASES[:2]:
@@ -190,8 +190,8 @@ class RunPath(unittest.TestCase):
     def test_adjoint_gradient_matches_finite_differences(self):
         """dJ/d(material parameters) from one transpose solve and one tape
         pass, against central differences of complete runs."""
-        from warp_febio.analysis.steps import run
-        from warp_febio.sensitivity.adjoint import parameter_gradient
+        from febio_warp.analysis.steps import run
+        from febio_warp.sensitivity.adjoint import parameter_gradient
 
         for folder, name in CASES[:3]:
             with self.subTest(name):
@@ -225,8 +225,8 @@ class RunPath(unittest.TestCase):
                 self.assertLess(abs(adjoint[1] - fd[1]) / abs(fd[1]), 1e-6)
 
     def test_unsupported_model_is_refused_with_the_report(self):
-        from warp_febio.analysis.steps import build_system
-        from warp_febio.coverage import CoverageError
+        from febio_warp.analysis.steps import build_system
+        from febio_warp.coverage import CoverageError
 
         # The three-field element is not supported.
         path = os.path.join(ROOT, "references", "small_problems", "inputs", "bk_hgo_three_field.feb")
@@ -239,7 +239,7 @@ class RunPath(unittest.TestCase):
         mitral input. That is a statement about features; the run itself is
         examples/valve/mitral_closure.py, and its start, through the first
         leaflet contact, is tests/test_valve_closure.py."""
-        from warp_febio.analysis.steps import inspect_model
+        from febio_warp.analysis.steps import inspect_model
 
         path = os.path.join(
             ROOT, "references", "febio", "originals", "cardiofem", "valve_pressurization", "mitral_p2prolapse.feb"

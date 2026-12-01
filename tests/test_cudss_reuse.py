@@ -29,15 +29,15 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.solvers.linear.warp_linear import factor, solve
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.solvers.linear.warp_linear import factor, solve
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 HAVE = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 needs_cudss = unittest.skipUnless(
-    HAVE and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and WARP_FEBIO_TEST_DEVICE=cuda:N"
+    HAVE and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N"
 )
 
 
@@ -64,7 +64,7 @@ def tangent_at(system, time, scale, seed):
 @needs_cudss
 class SolverTests(unittest.TestCase):
     def setUp(self):
-        from warp_febio.solvers.linear import cudss_reuse
+        from febio_warp.solvers.linear import cudss_reuse
 
         self.module = cudss_reuse
         cudss_reuse.reset()
@@ -184,7 +184,7 @@ class SolverTests(unittest.TestCase):
         rests on two computed results agreeing bit for bit."""
         import nvmath.bindings.cudss as bindings
 
-        from warp_febio.solvers.linear import cudss
+        from febio_warp.solvers.linear import cudss
 
         def mode(solver):
             value, written = np.zeros(1, dtype=np.int32), np.zeros(1, dtype=np.uint64)
@@ -220,7 +220,7 @@ class SolverTests(unittest.TestCase):
 @needs_cudss
 class RunTests(unittest.TestCase):
     def test_contact_cases_against_the_host_direct_solve(self):
-        from warp_febio.solvers.linear import cudss_reuse
+        from febio_warp.solvers.linear import cudss_reuse
 
         for case in ("bk_contact_potential_patch", "sh_self_contact_fold"):
             _, model = load(case)
@@ -244,7 +244,7 @@ class RunTests(unittest.TestCase):
         cudss_reuse.reset()
 
     def test_non_symmetric_tangent_against_febio(self):
-        from warp_febio.solvers.linear import cudss_reuse
+        from febio_warp.solvers.linear import cudss_reuse
 
         ref, model = load("se_patch_to_target")
         rec = next(r for r in ref["records"] if "ux" in r["data"])

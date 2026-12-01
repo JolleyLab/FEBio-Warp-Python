@@ -34,6 +34,6 @@ jobs:
         run: uv sync --locked --extra dev
       - name: Unit tests, quick tier, on the GPU
         env:
-          WARP_FEBIO_TEST_DEVICE: cuda:0
-          WARP_FEBIO_TEST_LEVEL: quick
+          FEBIO_WARP_TEST_DEVICE: cuda:0
+          FEBIO_WARP_TEST_LEVEL: quick
         run: uv run --no-sync -m unittest discover -s tests -v

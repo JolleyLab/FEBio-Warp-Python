@@ -4,7 +4,7 @@ FEBio counterpart: FEBioXML
 (https://github.com/febiosoftware/FEBio/tree/develop/FEBioXML).
 Format reference: https://help.febio.org/docs/FEBioUser-4-0/UM40-Chapter-3.html
 
-The reader fills a `warp_febio.model.Model` directly. Only spec 4.0 is read;
+The reader fills a `febio_warp.model.Model` directly. Only spec 4.0 is read;
 older files can be converted with FEBio Studio. Mesh data becomes arrays.
 Everything else is kept as `Record` trees with FEBio's own tags, so nothing
 in the file is dropped: what this code does not yet interpret is still

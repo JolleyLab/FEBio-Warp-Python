@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 import warp as wp
 
-from warp_febio_pilot.materials import stvk
+from febio_warp_pilot.materials import stvk
 
 
 @wp.kernel

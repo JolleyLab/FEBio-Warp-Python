@@ -1,6 +1,6 @@
 """From a FEBio <material> in the central model to a material of this layer.
 
-This is the one place where the model (warp_febio.model, FEBio names and
+This is the one place where the model (febio_warp.model, FEBio names and
 records as read from a .feb file) meets the material layer (model.py,
 compose.py). Compile, the coverage report and the verification tests all go
 through `bind_material`, so a FEBio material type is interpreted in one way.
@@ -277,7 +277,7 @@ def _resolve(record, issues, path=""):
 def bind_material(material, model=None, uncoupled: bool = False):
     """Resolve one material of the central model.
 
-    material   a warp_febio.model Material (its `params` record is read), or a
+    material   a febio_warp.model Material (its `params` record is read), or a
                Record with a `type` attribute
     model      the central Model, needed only when a parameter has an `lc`
                attribute, to find the load controller

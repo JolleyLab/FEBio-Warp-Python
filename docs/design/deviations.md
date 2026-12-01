@@ -8,7 +8,7 @@ For Steve Maas and Jeff Weiss. November 28, 2026. Nothing here is settled.
 
 ## 0. Defaults, and FEBio's value for each
 
-Where this code has a form of its own beside FEBio's, one argument of `build_system` per area chooses between them, and FEBio's behavior is always one of its values. There is no switch for the whole package. `src/warp_febio/analysis/choices.py` is the one list; this table mirrors it.
+Where this code has a form of its own beside FEBio's, one argument of `build_system` per area chooses between them, and FEBio's behavior is always one of its values. There is no switch for the whole package. `src/febio_warp/analysis/choices.py` is the one list; this table mirrors it.
 
 | Area | Argument | Default | FEBio's value | Why the default is what it is | Rows below |
 | --- | --- | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ How it is made apparent:
 
 - `build_system(model)` takes the defaults. `build_system(model, contact="febio")` takes FEBio's contact potential, and `build_system(model, **FEBIO)`, with `FEBIO` from `analysis/choices.py`, FEBio's value in every area.
 - When a default that is not FEBio's applies to the model in hand (it has contact; it has mass damping in a dynamic step; it has a slide-line constraint; its input asks for quasi-Newton updates, as FEBio's default does; a material of it sets `tangent_scale`), the coverage report of the system has a row that says so and names the argument that gives FEBio's behavior. A model without contact or damping has no such row.
-- `python -m warp_febio run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--slide-line-tangent`, `--nonlinear`, `--material-tangent`, `--springs` (with `--spring-smoothing-length`), `--trusses` (with `--truss-smoothing-strain`), `--solids` and `--febio`.
+- `python -m febio_warp run` prints the choices in use, one line per area, and takes `--contact`, `--damping-tangent`, `--slide-line-tangent`, `--nonlinear`, `--material-tangent`, `--springs` (with `--spring-smoothing-length`), `--trusses` (with `--truss-smoothing-strain`), `--solids` and `--febio`.
 - Every comparison with FEBio in the tests and examples asks for FEBio's value by name.
 - A default moves away from FEBio's value only with a measurement and a row in this note (`tests/test_choices.py` holds the list of the five defaults that are not FEBio's value; for `nonlinear` and `material_tangent` which value is the default is still an open decision, as the table says).
 

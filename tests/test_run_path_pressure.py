@@ -16,8 +16,8 @@ import unittest
 import numpy as np
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.io import read_feb
-from warp_febio.model.model import Record, Surface
+from febio_warp.io import read_feb
+from febio_warp.model.model import Record, Surface
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -66,7 +66,7 @@ def set_load(model, tag, value):
 
 
 def build(model=None):
-    from warp_febio.analysis.steps import build_system
+    from febio_warp.analysis.steps import build_system
 
     return build_system(model or read_feb(CASE), device=DEVICE)
 
@@ -74,8 +74,8 @@ def build(model=None):
 def exact_tangent_error(system, u0):
     """Largest relative difference between tangent(exact=True) and minus the
     central-difference derivative of the residual, and the dense tangents."""
-    from warp_febio.assembly.system import State
-    from warp_febio.solvers.linear.warp_linear import dense
+    from febio_warp.assembly.system import State
+    from febio_warp.solvers.linear.warp_linear import dense
 
     def residual(u, time=1.0):
         state = State(time, wp.array(u, dtype=wp.vec3d, device=DEVICE))
@@ -96,14 +96,14 @@ def exact_tangent_error(system, u0):
     return abs(K - fd).max() / abs(K).max(), K, Ks
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class Pressure(unittest.TestCase):
     def test_coverage(self):
         """The run path builds the load; the fixture of pull request 5 still
         refuses it, with the report."""
-        from warp_febio.compiled import compile
-        from warp_febio.coverage import CoverageError
-        from warp_febio.loads.pressure import PressureLoad
+        from febio_warp.compiled import compile
+        from febio_warp.coverage import CoverageError
+        from febio_warp.loads.pressure import PressureLoad
 
         system = build()
         self.assertTrue(system.report.runnable)
@@ -113,7 +113,7 @@ class Pressure(unittest.TestCase):
             compile(read_feb(CASE), device=DEVICE)
 
     def test_agrees_with_the_closed_form(self):
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         results = run(build())
         self.assertEqual([s.time for s in results.states], [0.0, 0.25, 0.5, 0.75, 1.0])
@@ -132,7 +132,7 @@ class Pressure(unittest.TestCase):
         at 12 digits, and the same number of Newton iterations per step.
         FEBio's log reports 7, 9, 11 and 13 reformations for the four steps,
         with its default symmetrized pressure stiffness and max_ups = 0."""
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         results = run(build())
         n = len(results.states)
@@ -151,7 +151,7 @@ class Pressure(unittest.TestCase):
         self.assertEqual([st.iterations for st in results.states], [0, 7, 9, 11, 13])
 
     def test_linear_flag_loads_the_reference_area(self):
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         model = read_feb(CASE)
         set_load(model, "linear", 1)
@@ -203,7 +203,7 @@ class Pressure(unittest.TestCase):
         """Both forms reach the same solution. With the exact form the
         iteration converges quadratically; with FEBio's default symmetrized
         form on this open facet it takes more iterations."""
-        from warp_febio.analysis.steps import run
+        from febio_warp.analysis.steps import run
 
         counts = {}
         for symmetric in (1, 0):
@@ -224,8 +224,8 @@ class Pressure(unittest.TestCase):
         """d(output)/d(E, v, pressure) by the adjoint, against central
         differences of complete runs and against the closed form.
         Output: z displacement of the top face, J = c - 1."""
-        from warp_febio.analysis.steps import run
-        from warp_febio.sensitivity.adjoint import parameter_gradient
+        from febio_warp.analysis.steps import run
+        from febio_warp.sensitivity.adjoint import parameter_gradient
 
         system = build()
         domain, load = system.terms
@@ -269,7 +269,7 @@ class Pressure(unittest.TestCase):
 
     def test_gradient_checker_covers_every_parameter(self):
         """sensitivity/check.py walks all parameter arrays of all terms."""
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         system = build()
         top = system.fields.entries_of("displacement", [4, 5, 6, 7])
@@ -296,7 +296,7 @@ class Pressure(unittest.TestCase):
         """The solve as one step on a wp.Tape: a kernel upstream sets the
         pressure from a design variable, a kernel downstream computes the
         output, and tape.backward gives the whole chain."""
-        from warp_febio.sensitivity.adjoint import solve_on_tape
+        from febio_warp.sensitivity.adjoint import solve_on_tape
 
         @wp.kernel
         def design_to_pressure(theta: wp.array(dtype=wp.float64), p: wp.array(dtype=wp.float64)):
@@ -375,9 +375,9 @@ class PressureAgainstFEBio(unittest.TestCase):
         The linear solve here is SciPy's sparse direct solver on the host,
         because Warp's iterative solvers take about 1,000 iterations per
         solve on this thin shell with a block-diagonal preconditioner."""
-        from warp_febio.analysis.steps import build_system, collect
-        from warp_febio.io import read_xplt
-        from warp_febio.solvers.nonlinear import newton
+        from febio_warp.analysis.steps import build_system, collect
+        from febio_warp.io import read_xplt
+        from febio_warp.solvers.nonlinear import newton
 
         def sparse_direct(A, b, method="direct", tol=0.0):
             n, nnz = A.nrow, A.nnz_sync()

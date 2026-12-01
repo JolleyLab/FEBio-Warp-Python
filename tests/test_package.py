@@ -24,7 +24,7 @@ class PackageImportTest(unittest.TestCase):
     def test_subpackages_import(self):
         for name in SUBPACKAGES:
             with self.subTest(subpackage=name):
-                importlib.import_module(f"warp_febio.{name}")
+                importlib.import_module(f"febio_warp.{name}")
 
 
 if __name__ == "__main__":

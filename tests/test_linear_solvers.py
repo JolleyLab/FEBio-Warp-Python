@@ -16,9 +16,9 @@ import warp as wp
 import warp.sparse
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.assembly.system import SolveError
-from warp_febio.solvers.linear import warp_linear
-from warp_febio.solvers.linear.warp_linear import dense, factor, solve
+from febio_warp.assembly.system import SolveError
+from febio_warp.solvers.linear import warp_linear
+from febio_warp.solvers.linear.warp_linear import dense, factor, solve
 
 
 def block_matrix(n=12, seed=0, symmetric=True, singular=False):

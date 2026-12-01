@@ -21,13 +21,13 @@ import unittest
 
 import numpy as np
 
-from warp_febio.compiled import inspect
-from warp_febio.coverage import IMPLEMENTED, NOT_WRITTEN
-from warp_febio.io import read_feb, read_xplt
-from warp_febio.io.xplt import plot_file_from_results
-from warp_febio.model import Record
-from warp_febio.output import registry
-from warp_febio.results import Results, StateResult
+from febio_warp.compiled import inspect
+from febio_warp.coverage import IMPLEMENTED, NOT_WRITTEN
+from febio_warp.io import read_feb, read_xplt
+from febio_warp.io.xplt import plot_file_from_results
+from febio_warp.model import Record
+from febio_warp.output import registry
+from febio_warp.results import Results, StateResult
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -112,7 +112,7 @@ class RegistryTests(unittest.TestCase):
         # did, and reading it back raised KeyError.
         import tempfile
 
-        from warp_febio.io import write_vtkhdf, write_xplt
+        from febio_warp.io import write_vtkhdf, write_xplt
 
         model = read_feb(CASES / "inputs" / f"{CASE}.feb")
         results = one_state(model)

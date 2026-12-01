@@ -54,19 +54,19 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity import forward
-from warp_febio.sensitivity.adjoint import parameter_gradient
-from warp_febio.sensitivity.chord_tension import chord_tension_gradient
-from warp_febio.sensitivity.forward import (
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity import forward
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.chord_tension import chord_tension_gradient
+from febio_warp.sensitivity.forward import (
     displacement_jacobian,
     output_jacobian,
     parameter_sensitivity,
     run_sensitivity,
     unit_directions,
 )
-from warp_febio.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.over_steps import run_gradient
 
 wp.config.quiet = True
 
@@ -74,7 +74,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 HAVE_CUDSS = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 needs_cudss = unittest.skipUnless(
-    HAVE_CUDSS and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and WARP_FEBIO_TEST_DEVICE=cuda:N"
+    HAVE_CUDSS and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N"
 )
 
 

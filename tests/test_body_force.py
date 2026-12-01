@@ -27,11 +27,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import CoverageError
-from warp_febio.io import read_feb
-from warp_febio.loads import body_force
-from warp_febio.model.model import Record
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import CoverageError
+from febio_warp.io import read_feb
+from febio_warp.loads import body_force
+from febio_warp.model.model import Record
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -167,7 +167,7 @@ class ClosedForm(unittest.TestCase):
 
 class GradientTests(unittest.TestCase):
     def check(self, system, node):
-        from warp_febio.sensitivity.check import check_parameter_gradients
+        from febio_warp.sensitivity.check import check_parameter_gradients
 
         def output(u):
             dJ = np.zeros_like(u)
@@ -258,7 +258,7 @@ class Coverage(unittest.TestCase):
         record = Record("body_load", {"type": body_force.TYPE})
         record.set("z", 1.0)
         model.loads.append(record)
-        from warp_febio.constraints import rigid_parts
+        from febio_warp.constraints import rigid_parts
 
         system = build_system(model, device=DEVICE)
         term = next(t for t in system.terms if isinstance(t, body_force.BodyForce))
@@ -288,7 +288,7 @@ class Coverage(unittest.TestCase):
         """The other choice of solid element has the same mass (since
         November 30, 2026; tests/test_tet4_mass.py), so the load is the same
         vector: the residual at rest, at the end of the ramp."""
-        from warp_febio.assembly.system import State
+        from febio_warp.assembly.system import State
 
         residuals = []
         for solids in ("dedicated", "warp.fem"):
@@ -316,7 +316,7 @@ class Coverage(unittest.TestCase):
 
     def test_select_load_needs_the_domains(self):
         """Without the domain terms a body load would be zero silently."""
-        from warp_febio.analysis.steps import select_load
+        from febio_warp.analysis.steps import select_load
 
         _, model = load("bk_body_force")
         with self.assertRaises(ValueError):

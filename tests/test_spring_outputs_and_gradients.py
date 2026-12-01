@@ -51,17 +51,17 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.assembly.system import State
-from warp_febio.coverage import CoverageError
-from warp_febio.elements.discrete_domain import DiscreteDomain
-from warp_febio.io import read_feb, read_xplt, write_vtkhdf, write_xplt
-from warp_febio.materials.models.linear_spring import LINEAR_SPRING
-from warp_febio.materials.models.nonlinear_spring import nonlinear_spring
-from warp_febio.model import Record
-from warp_febio.output.logdata import write_logfile
-from warp_febio.sensitivity.adjoint import parameter_gradient
-from warp_febio.sensitivity.over_steps import run_gradient
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
+from febio_warp.coverage import CoverageError
+from febio_warp.elements.discrete_domain import DiscreteDomain
+from febio_warp.io import read_feb, read_xplt, write_vtkhdf, write_xplt
+from febio_warp.materials.models.linear_spring import LINEAR_SPRING
+from febio_warp.materials.models.nonlinear_spring import nonlinear_spring
+from febio_warp.model import Record
+from febio_warp.output.logdata import write_logfile
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.over_steps import run_gradient
 
 wp.config.quiet = True
 

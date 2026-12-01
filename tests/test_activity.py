@@ -27,12 +27,12 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model
-from warp_febio.compiled import inspect
-from warp_febio.coverage import NOT_SUPPORTED, CoverageError
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.model.activity import (
+from febio_warp.analysis.steps import build_system, inspect_model
+from febio_warp.compiled import inspect
+from febio_warp.coverage import NOT_SUPPORTED, CoverageError
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.model.activity import (
     COMPONENTS,
     FIXED,
     OPEN,
@@ -140,7 +140,7 @@ class WhichRecordsAct(unittest.TestCase):
             [(r.name, steps) for r, steps in records_and_steps(model, "contact")], [("touch", None), ("late", (2,))]
         )
         # Mass damping reads the same listing (loads/mass_damping.py).
-        from warp_febio.loads.mass_damping import damping_loads
+        from febio_warp.loads.mass_damping import damping_loads
 
         self.assertEqual([(d[0], d[4]) for d in damping_loads(model)], [("damp", None), ("damp2", (1,))])
 

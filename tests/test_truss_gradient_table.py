@@ -61,16 +61,16 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.coverage import CoverageError
-from warp_febio.elements.truss_domain import TrussDomain
-from warp_febio.io import read_feb
-from warp_febio.model import Record
-from warp_febio.sensitivity.adjoint import parameter_gradient, solve_on_tape
-from warp_febio.sensitivity.check import check_parameter_gradients
-from warp_febio.sensitivity.chord_tension import chord_tension, chord_tension_gradient
-from warp_febio.sensitivity.over_steps import run_gradient
-from warp_febio.solvers.nonlinear.newton import SolveError
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import CoverageError
+from febio_warp.elements.truss_domain import TrussDomain
+from febio_warp.io import read_feb
+from febio_warp.model import Record
+from febio_warp.sensitivity.adjoint import parameter_gradient, solve_on_tape
+from febio_warp.sensitivity.check import check_parameter_gradients
+from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
+from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.solvers.nonlinear.newton import SolveError
 
 wp.config.quiet = True
 

@@ -27,11 +27,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model, run
-from warp_febio.io import read_feb, read_xplt, write_xplt
-from warp_febio.io.xplt import plot_file_from_results
-from warp_febio.output import registry
-from warp_febio.results import Results, StateResult
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb, read_xplt, write_xplt
+from febio_warp.io.xplt import plot_file_from_results
+from febio_warp.output import registry
+from febio_warp.results import Results, StateResult
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"

@@ -1,6 +1,6 @@
 {
   "solid_tension": {
-    "status": "FEBio-only reference. The matching warp_febio material law is verified at material points. No corresponding CardioFEM global solid comparison was found.",
+    "status": "FEBio-only reference. The matching febio_warp material law is verified at material points. No corresponding CardioFEM global solid comparison was found.",
     "settings": {
       "source": {
         "project": "CardioFEM (NewtonValveDev)",

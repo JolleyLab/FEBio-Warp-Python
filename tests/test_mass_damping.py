@@ -14,11 +14,11 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system, inspect_model
-from warp_febio.assembly.system import DAMPING_TANGENTS
-from warp_febio.io import read_feb
-from warp_febio.loads import mass_damping
-from warp_febio.solvers.nonlinear.newton import NewtonSettings, solve_step
+from febio_warp.analysis.steps import build_system, inspect_model
+from febio_warp.assembly.system import DAMPING_TANGENTS
+from febio_warp.io import read_feb
+from febio_warp.loads import mass_damping
+from febio_warp.solvers.nonlinear.newton import NewtonSettings, solve_step
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASE = ROOT / "references" / "small_problems" / "inputs" / "bk_mass_damping.feb"

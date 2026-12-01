@@ -21,10 +21,10 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from warp_febio.analysis.steps import build_system
-from warp_febio.discretization.fields import FIXED, FREE, PRESCRIBED, build_field_table
-from warp_febio.io import read_feb
-from warp_febio.model import Record
+from febio_warp.analysis.steps import build_system
+from febio_warp.discretization.fields import FIXED, FREE, PRESCRIBED, build_field_table
+from febio_warp.io import read_feb
+from febio_warp.model import Record
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SMALL_MESHES = ROOT / "references" / "small_meshes"

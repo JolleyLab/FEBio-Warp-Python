@@ -13,9 +13,9 @@ import sys
 import numpy as np
 import warp as wp
 
-from warp_febio.analysis.steps import build_system
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.check import check_parameter_gradients
+from febio_warp.analysis.steps import build_system
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.check import check_parameter_gradients
 
 wp.config.quiet = True
 DEVICE = sys.argv[1] if len(sys.argv) > 1 else "cpu"  # for a GPU: cuda:0

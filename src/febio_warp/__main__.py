@@ -1,7 +1,7 @@
 """Command line: inspect or run a FEBio input file.
 
-    python -m warp_febio inspect model.feb
-    python -m warp_febio run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
+    python -m febio_warp inspect model.feb
+    python -m febio_warp run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
 
 `run` writes the plot file and, where the input has a <logfile>, its log
 data: a log file beside the plot file (the same name with .log) and the data
@@ -24,7 +24,7 @@ from pathlib import Path
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="warp_febio")
+    parser = argparse.ArgumentParser(prog="febio_warp")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("inspect", "run"):
         p = sub.add_parser(name)

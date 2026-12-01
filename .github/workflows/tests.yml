@@ -48,6 +48,6 @@ jobs:
       - name: Unit tests, full tier (CPU; tests that need a GPU or a missing optional dependency are skipped)
         # GPU runs are made on a workstation with a GPU, as CONTRIBUTING describes.
         env:
-          WARP_FEBIO_TEST_LEVEL: full
+          FEBIO_WARP_TEST_LEVEL: full
           FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
         run: uv run --no-sync -m unittest discover -s tests -v

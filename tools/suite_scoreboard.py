@@ -73,8 +73,8 @@ def stored_values(suite):
 
 def inspect_inputs(paths, module):
     """One row per input of `module`: runnable, and the missing features."""
-    from warp_febio.analysis.steps import inspect_model
-    from warp_febio.io import read_feb
+    from febio_warp.analysis.steps import inspect_model
+    from febio_warp.io import read_feb
 
     rows, others = [], collections.Counter()
     for path in paths:
@@ -106,10 +106,10 @@ def solve(path, device, linear_solver):
     """(steps, iterations, norm) of one input, as FEBio's -task=test counts them."""
     import numpy as np
 
-    from warp_febio.analysis.choices import FEBIO
-    from warp_febio.analysis.steps import build_system, run
-    from warp_febio.discretization.fields import FREE
-    from warp_febio.io import read_feb
+    from febio_warp.analysis.choices import FEBIO
+    from febio_warp.analysis.steps import build_system, run
+    from febio_warp.discretization.fields import FREE
+    from febio_warp.io import read_feb
 
     system = build_system(read_feb(path), device=device, **FEBIO)
     results, states = run(system, keep_states=True, linear_solver=linear_solver)

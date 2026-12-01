@@ -1,4 +1,4 @@
-"""The command line: `python -m warp_febio inspect` and `run`.
+"""The command line: `python -m febio_warp inspect` and `run`.
 
 Both go through the run path, so an input the run path can run is reported
 as runnable and runs from the command line, on the device the tests use.
@@ -22,7 +22,7 @@ NOT_RUNNABLE = os.path.join(ROOT, "small_problems", "inputs", "bk_hgo_three_fiel
 try:
     import warp as wp
 
-    from warp_febio.__main__ import main
+    from febio_warp.__main__ import main
 
     wp.config.quiet = True
     HAVE_WARP = True
@@ -37,7 +37,7 @@ def call(argv):
     return code, out.getvalue()
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'warp_febio[warp]')")
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class CommandLine(unittest.TestCase):
     def test_inspect_reports_what_the_run_path_can_run(self):
         """Pressure is a load of the run path, so the pressure case is runnable."""
@@ -59,7 +59,7 @@ class CommandLine(unittest.TestCase):
             self.assertFalse(os.path.exists(out))
 
     def test_run_writes_a_plot_file_that_agrees_with_febio(self):
-        from warp_febio.io import read_xplt
+        from febio_warp.io import read_xplt
 
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "hex8_pressure.xplt")

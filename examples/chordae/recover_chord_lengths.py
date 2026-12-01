@@ -36,9 +36,9 @@ import numpy as np
 import warp as wp
 from scipy.optimize import minimize
 
-from warp_febio.analysis.steps import build_system, run
-from warp_febio.io import read_feb
-from warp_febio.sensitivity.adjoint import parameter_gradient
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.sensitivity.adjoint import parameter_gradient
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 INPUT = ROOT / "references" / "small_meshes" / "shell_patch_truss_chords.feb"
