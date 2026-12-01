@@ -203,6 +203,26 @@
   ]
  },
  {
+  "case": "bk_penta6_block",
+  "tier": 2,
+  "tags": [
+   "penta6",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "bk_penta6_dynamic",
+  "tier": 2,
+  "tags": [
+   "penta6",
+   "mass damping",
+   "const",
+   "nodal_load",
+   "dynamic"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [

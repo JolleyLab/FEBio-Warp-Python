@@ -820,6 +820,89 @@ def body_force_block():
     )
 
 
+def penta6_block(dynamic=False):
+    """A block of penta6 solids under loads: {how}.
+
+    A unit block of 2 x 2 x 2 hex cells, each cut along a diagonal of
+    its bottom face into two six-node wedges, so 16 penta6 on 27 nodes, with
+    the middle node moved off the center so that no element is a right
+    prism. Neo-Hookean (E = 1, v = 0.3, density = 2), bottom face fixed.
+    A nodal force of 0.004 in z on each of the nine top nodes and a body
+    force of type "const" of 0.05 per unit mass in x.
+
+    {loading}
+
+    penta6 has FEBio's six integration points (FEPenta6G6), and with a
+    coupled material runs as "elastic-solid". Every node above the bottom
+    face is free, so the displacements depend on the size of the internal
+    force and, through the body force, on the mass of the elements: a case
+    whose loaded components are all prescribed would show neither. The
+    penta6 problems of the suite are multiphasic, fluid or rigid, or mix
+    element types and a rigid wall (sh25).
+    """
+    grid = Grid((2, 2, 2), (1.0, 1.0, 1.0))
+    middle = grid.nid(1, 1, 1)
+    grid.nodes[middle] = (0.56, 0.47, 0.54)
+    wedges = []
+    for c in grid.elems.values():
+        wedges.append([c[0], c[1], c[2], c[4], c[5], c[6]])
+        wedges.append([c[0], c[2], c[3], c[4], c[6], c[7]])
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{k + 1}">{",".join(map(str, w))}</elem>' for k, w in enumerate(wedges)
+    )
+    loads = [
+        '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+        "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+        '\t\t\t<scale lc="1">0.004</scale>\n\t\t</nodal_load>',
+        '\t\t<body_load name="push" type="const">\n'
+        '\t\t\t<x lc="1">0.05</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+        "\t\t</body_load>",
+    ]
+    if dynamic:
+        how = "a dynamic step with mass damping"
+        loading = (
+            "Both loads are stepped on at t = 0 and mass damping has C = 1: dynamic analysis, 100 steps\n"
+            "    of 0.1. The block rings and settles; the inertia and the damping act through the\n"
+            "    consistent mass of the wedges."
+        )
+        loads.append(
+            '\t\t<body_load elem_set="Part1" type="mass damping">\n\t\t\t<C>1</C>\n\t\t</body_load>'
+        )
+        ctrl, curve = control("DYNAMIC", steps=100, dt=0.1), load_curve(1, [(0, 1), (10, 1)])
+    else:
+        how = "static"
+        loading = "Both loads ramp up over ten static steps."
+        ctrl, curve = control(steps=10, dt=0.1), load_curve(1, [(0, 0), (1, 1)])
+    doc = inspect.cleandoc(penta6_block.__doc__).format(how=how, loading=loading)
+    records = ['<node_data data="ux;uy;uz" delim=","/>']
+    if dynamic:
+        records.append('<node_data data="vx;vy;vz" delim=","/>')
+    records.append(f'<element_data data="{S_VARS}" delim=","/>')
+    return deck(
+        doc,
+        [
+            ctrl,
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                f'\t\t<Elements type="penta6" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("base", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", curve),
+            output(*records),
+        ],
+    )
+
+
 def edge_on_plate():
     """An edge pressed onto a plate under the edge-to-surface contact potential.
 
@@ -3321,6 +3404,9 @@ def main() -> None:
         beam_spun_arm(), 2, ["linear-beam", "dynamic", "prescribed rotation", "load controller math"])  # fmt: skip
     cases["bk_edge_on_plate"] = (
         edge_on_plate(), 2, ["edge-to-surface contact potential", "Edge"])  # fmt: skip
+    cases["bk_penta6_block"] = (penta6_block(), 2, ["penta6", "const", "nodal_load"])
+    cases["bk_penta6_dynamic"] = (
+        penta6_block(dynamic=True), 2, ["penta6", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip

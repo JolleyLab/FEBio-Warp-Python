@@ -23,7 +23,7 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 | 2 | Two-node spring (`discrete`) | Valve (open mitral input) | Draft domain with FEBio's three spring laws, matches FEBio on small inputs and on suite `di01`, `di02` | [trusses_and_springs.md](trusses_and_springs.md) |
 | 3 | tet4, hex8 solids | Device | Template in the run path: hex8 on a dedicated kernel by default, tet4 (and hex8 on request) through `warp.fem` | Run path note |
 | 4 | Three-field solid on hex8 | Device (vessel) | Uncoupled HGO exists at a material point; no element | Section 5 |
-| 5 | penta6 solid and three-field penta6 | Device (vessel) | None | Section 5 |
+| 5 | penta6 solid and three-field penta6 | Device (vessel) | penta6 with a coupled material is built (November 30, 2026; section 6, as built). Three-field penta6: none | Section 5 |
 | 6 | tri3 shell | Device (crimping tubes) | None | Section 5 |
 | Later | Beam, rigid parts | Devices as beams; dilation model | The beam is built, static and dynamic (November 30, 2026; [beams.md](beams.md)). Rigid parts: design shell; a rigid body that is fixed, or moved by the input, is read as geometry | Section 9 |
 
@@ -93,6 +93,10 @@ In TPVR file 3599 the vessel is hex8 and penta6 with `Holzapfel-Gasser-Ogden`. I
 | Per-element axes | The domain reads `mat_axis` element data into a per-element device array when it is built | Open item 3 |
 | Selection | `select_domain` mirrors `FESolidDomainFactory`, with FEBio's defaults for `three_field` | The same input then picks the same formulation as FEBio |
 
+**As built: penta6 (November 30, 2026).** The dedicated kernel of the brick domain (`elements/brick_domain.py`) took its number of element nodes as the literal 8. It is now a constant of the kernels made for a domain, 8 or 6, and the domain takes its tables (shape values, shape derivatives, weights) from the element: `FEHex8G8` or `FEPenta6G6` (`elements/brick8.py`, `element_tables`). Nothing else differs between a hex8 and a penta6 part: update, internal force, stiffness blocks (36 per element for a wedge), consistent mass, strain and stress outputs, gradients. `select_domain` sends a penta6 part of a `SolidDomain` to it; an uncoupled material on penta6, which FEBio runs on the three-field domain, is refused by the material binding as it is on hex8. The hex8 and quad4 shell paths compute what they did (the full tier holds them).
+
+Measured against FEBio 4.13.0 (`e4df3f8`), on CPU and on a Tesla P100 (`tests/test_penta6.py`): one element under a general homogeneous deformation has FEBio's neo-Hookean stress at its six points and nodal forces that balance and do the work of that stress (1e-13); the tangent equals central differences of the residual (1e-7) and is symmetric; the mass of a right prism is the product of the triangle's and the line's consistent masses. `bk_penta6_block` (static, every node above the base free, a nodal force and a body force): FEBio's 30 iterations, displacement to 2e-12 and stress to 4e-12 of the largest value. `bk_penta6_dynamic` (the same loads stepped on, mass damping, 100 steps): displacement, velocity and stress to 4e-9, FEBio converging each step to `dtol` 1e-7. Both inputs are loaded, not driven: a case whose loaded components are all prescribed cannot show the size of the internal force, which is how the tet4 fault of the same day went unseen.
+
 ## 7. Decision points
 
 | ID | Decision | Options | Proposed | For |
@@ -100,7 +104,7 @@ In TPVR file 3599 the vessel is hex8 and penta6 with `Holzapfel-Gasser-Ogden`. I
 | E1 | Quad shell formulation for valves | (a) `elastic-shell` only, as the open input uses. (b) Also plan for `elastic-shell-eas` or `-ans` | (a) now. The kernel structure does not close off (b) | Steve, Jeff, MJ |
 | E2 | Where shells live | (a) Dedicated kernels here. (b) A shell element in `warp.fem` | (a), without waiting. Question 13 of the materials note asks the Warp team about (b) | Warp team |
 | E3 | The vessel wall | (a) Uncoupled HGO on a three-field element, as the open TPVR input. (b) Coupled HGO on standard elements for the faster tier | (a) for the reference tier. (b) is question 8 to Jeff in the materials note | Jeff |
-| E4 | One wedge kernel for penta6 and tri3 shell | (a) Shared. (b) Separate | (a), if single elements match FEBio | Steve |
+| E4 | One wedge kernel for penta6 and tri3 shell | (a) Shared. (b) Separate | (a), if single elements match FEBio. The penta6 solid is built on the brick kernel generalized to n nodes, which is what (a) would use for the tri3 shell too; still open | Steve |
 | E5 | Three-field tangent for the adjoint | Whether FEBio's three-field stiffness is the exact derivative of its force has not been checked | Check on `bk_hgo_three_field` against finite differences before the element is used in a gradient | Whoever builds it |
 
 For gradients: every element here is a kernel over elements or points, so the tape differentiates `update` and `residual` as written. The check each new element owes is its tangent against finite differences of its own residual, which decides whether `linearize(exact=True)` can reuse the Newton tangent.
@@ -114,7 +118,7 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | quad4 shell | `sh52` (one element, prescribed), `sh54` (one element, pressure), `sh02`, `sh06`, `sh05`, `sh56` (20 to 180 elements, nodal force or pressure), `dy13`, `dy14` (one element, dynamic) | Lee-Sacks on shells: the suite has no problem with that material. `sh_lee_sacks_pressure` |
 | Truss, spring | See [trusses_and_springs.md](trusses_and_springs.md) | |
 | Three-field solid | `ma34` (uncoupled HGO, but with a rigid body) | `bk_hgo_three_field` |
-| penta6 | `sh25` (mixed with hex8 and quad4, and a rigid wall) | One penta6 element; a small three-field penta6 block. To add |
+| penta6 | `sh25` (mixed with hex8 and quad4, and a rigid wall) | `bk_penta6_block` and `bk_penta6_dynamic` (added November 30, 2026: 16 wedges under a nodal force and a body force, static and dynamic). A small three-field penta6 block: to add |
 | tri3 shell | `sh65` (23,268 elements, bearing load) | One tri3 shell element. To add |
 | tet4 | Among problems with neo-Hookean or isotropic elastic alone and no rigid bodies, only `te02` and `te03`, which use `ut4-solid`, a different formulation | `tet4_block` |
 

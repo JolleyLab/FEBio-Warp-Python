@@ -56,6 +56,9 @@ solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot 
 about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
 FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a bar pressed onto a plate
 (`tests/test_edge_to_surface.py`, same build; docs/design/contact_in_run.md, section 9a);
+penta6 solids, `bk_penta6_block` (static) and `bk_penta6_dynamic` (with mass damping), 16 wedges under a
+nodal force and a body force with every node above the base free (`tests/test_penta6.py`, same build;
+docs/design/elements.md, section 6);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
