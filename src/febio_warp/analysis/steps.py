@@ -74,7 +74,7 @@ from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.linear.warp_linear import check_available
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
-from .choices import DEFAULTS, FEBIO, settings_of_input
+from .choices import DEFAULTS, FEBIO
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
@@ -342,17 +342,17 @@ def select_load(record, model, fields, directors, device, domains=None):
 def build_system(
     model,
     device=None,
-    solids: str | None = None,
-    contact: str | None = None,
-    contact_step_limit: str | None = None,
-    springs: str | None = None,
+    solids: str = DEFAULTS["solids"],
+    contact: str = DEFAULTS["contact"],
+    contact_step_limit: str = DEFAULTS["contact_step_limit"],
+    springs: str = DEFAULTS["springs"],
     spring_smoothing_length: float | None = None,
-    trusses: str | None = None,
+    trusses: str = DEFAULTS["trusses"],
     truss_smoothing_strain: float | None = None,
-    damping_tangent: str | None = None,
-    slide_line_tangent: str | None = None,
-    nonlinear: str | None = None,
-    material_tangent: str | None = None,
+    damping_tangent: str = DEFAULTS["damping_tangent"],
+    slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
+    nonlinear: str = DEFAULTS["nonlinear"],
+    material_tangent: str = DEFAULTS["material_tangent"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -362,9 +362,7 @@ def build_system(
     extended by what this run path adds (loads, tet4).
 
     Where this code has a form of its own beside FEBio's, one argument per
-    area chooses, with FEBio's behavior as one of its values. An argument
-    that is not given takes what the input asks for in its line
-    <?febio_warp ...?> (`Model.run_settings`), and without one the default
+    area chooses, with FEBio's behavior as one of its values
     (analysis/choices.py lists them; `build_system(model, **FEBIO)` gives
     FEBio's in every area):
 
@@ -373,9 +371,10 @@ def build_system(
     contact: "febio" (the default: the interfaces as the input has them. A
     `contact potential` runs FEBio's law, and a `smooth contact potential`,
     a type of this code, the smooth form) or "smooth" (every contact
-    potential of the input as the smooth form, the best here and the one
-    for gradients; contact/in_run.py, TIERS). The smooth form is not FEBio's
-    model: the coverage report has a row for each interface that runs it.
+    potential of the input as the smooth form, the one of the preset of
+    this code and the one for gradients; contact/in_run.py, TIERS). The
+    smooth form is not FEBio's model: the coverage report has a row for
+    each interface that runs it.
     contact_step_limit: "febio" (the default: no limit for FEBio's
     interfaces, where the line search decides the step as in FEBio; the
     smooth form keeps its limit) or "R_out" (for every contact potential,
@@ -430,7 +429,7 @@ def build_system(
     `system.choices` holds the values in use, and
     `analysis.choices.describe(system.choices)` prints them.
     """
-    given = dict(
+    chosen = dict(
         solids=solids,
         contact=contact,
         contact_step_limit=contact_step_limit,
@@ -441,21 +440,8 @@ def build_system(
         nonlinear=nonlinear,
         material_tangent=material_tangent,
     )
-    # An argument given here comes first, then what the input asks for in
-    # its <?febio_warp ...?> line, then the default (analysis/choices.py).
-    of_input = settings_of_input(getattr(model, "run_settings", None) or {})
-    chosen, origin = {}, {}
-    for argument, value in given.items():
-        if value is not None:
-            chosen[argument], origin[argument] = check_choice(argument, value), ""
-        elif argument in of_input:
-            chosen[argument], origin[argument] = of_input[argument], " (set in the input)"
-        else:
-            chosen[argument], origin[argument] = DEFAULTS[argument], " (the default)"
-    solids, contact, contact_step_limit = chosen["solids"], chosen["contact"], chosen["contact_step_limit"]
-    springs, trusses = chosen["springs"], chosen["trusses"]
-    damping_tangent, slide_line_tangent = chosen["damping_tangent"], chosen["slide_line_tangent"]
-    nonlinear, material_tangent = chosen["nonlinear"], chosen["material_tangent"]
+    for argument, value in chosen.items():
+        check_choice(argument, value)
     if springs == "smooth" and (spring_smoothing_length is None or spring_smoothing_length < 0.0):
         raise ValueError(
             'springs="smooth" needs spring_smoothing_length: the length, in the units of the input, over which '
@@ -473,19 +459,6 @@ def build_system(
     report = inspect_model(model)
     if not report.runnable:
         raise CoverageError(report)
-    # What the input's own line set, one row each, so that a reader of the
-    # report sees that the run is not the plain default.
-    for argument, value in of_input.items():
-        taken = origin[argument] == " (set in the input)"
-        report.add(
-            "run setting",
-            argument,
-            IMPLEMENTED,
-            "<?febio_warp ...?> in the input",
-            f'{argument}="{value}"'
-            + ("" if taken else f'; not used: the run was built with {argument}="{chosen[argument]}"')
-            + ("" if value == FEBIO[argument] else f'. Not FEBio\'s value, which is "{FEBIO[argument]}"'),
-        )
     for row in truss_mode_report(model, trusses, float(truss_smoothing_strain or 0.0)):
         report.add(*row)
     if springs == "smooth":
@@ -506,7 +479,7 @@ def build_system(
                 IMPLEMENTED,
                 record.name or record.attrs.get("surface_pair", ""),
                 f'contact="{contact}"'
-                + origin["contact"]
+                + (" (the default)" if contact == DEFAULTS["contact"] else "")
                 + f': run as "{SMOOTH_POTENTIAL_TYPE}", the smooth form of the law, not FEBio\'s model (no normal '
                 "test w_tol, reference weights, contact points by facet size). For FEBio's contact potential: "
                 'build_system(model, contact="febio")',
@@ -518,7 +491,7 @@ def build_system(
             IMPLEMENTED,
             "Newton tangent",
             f'damping_tangent="{damping_tangent}"'
-            + origin["damping_tangent"]
+            + (" (the default)" if damping_tangent == DEFAULTS["damping_tangent"] else "")
             + ": the same solution as FEBio's in fewer iterations. For FEBio's iteration path: "
             'build_system(model, damping_tangent="febio")',
         )
@@ -559,7 +532,7 @@ def build_system(
             IMPLEMENTED,
             "Newton strategy",
             f'nonlinear="{nonlinear}"'
-            + origin["nonlinear"]
+            + (" (the default)" if nonlinear == DEFAULTS["nonlinear"] else "")
             + f": full Newton, where the input asks for {settings.qn_method}"
             + (f" with max_ups {settings.max_ups}" if settings.max_ups > 0 else "")
             + ". "
@@ -637,7 +610,7 @@ def build_system(
                             IMPLEMENTED,
                             terms[-1].name,
                             f'slide_line_tangent="{slide_line_tangent}"'
-                            + origin["slide_line_tangent"]
+                            + (" (the default)" if slide_line_tangent == DEFAULTS["slide_line_tangent"] else "")
                             + ": the same solution as with FEBio's stiffness, in fewer iterations. For FEBio's "
                             'iteration path: build_system(model, slide_line_tangent="febio")',
                         )
@@ -675,7 +648,7 @@ def build_system(
                     IMPLEMENTED,
                     term.name,
                     f'material_tangent="{material_tangent}"'
-                    + origin["material_tangent"]
+                    + (" (the default)" if material_tangent == DEFAULTS["material_tangent"] else "")
                     + f": tangent_scale {term.tangent_scale:g} is not applied; the exact tangent is used. The same "
                     "solution within the convergence tolerances; iteration counts and automatic step sizes can "
                     'differ. For FEBio\'s iteration path: build_system(model, material_tangent="febio")',

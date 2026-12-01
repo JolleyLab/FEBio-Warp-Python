@@ -74,13 +74,15 @@ def main(argv=None):
                 "--truss-smoothing-strain", type=float, default=None, help="with --trusses smooth: the rounding strain"
             )
             preset = p.add_mutually_exclusive_group()
-            preset.add_argument("--febio", action="store_true", help="FEBio's behavior in every area")
             preset.add_argument(
-                "--best",
-                action="store_true",
-                help="what works best in FEBio-Warp in every area (the smooth contact potential, the exact material "
-                'tangent); the same as <?febio_warp preset="best"?> in the input',
+                "--preset",
+                choices=["febio", "febio_warp"],
+                default=None,
+                help="a named set of the settings above. febio: FEBio's behavior in every area. febio_warp: the "
+                "settings that suit FEBio-Warp where they are not FEBio's (the smooth contact potential, which is "
+                "another contact model; the exact material tangent). A single option given beside it comes first",
             )
+            preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
     args = parser.parse_args(argv)
 
     from .io import read_feb, write_vtkhdf, write_xplt
@@ -94,11 +96,12 @@ def main(argv=None):
         report = inspect_model(model)
         print(report.table())
         return 0 if report.runnable else 1
-    from .analysis.choices import BEST, CHOICES, FEBIO, describe
+    from .analysis.choices import CHOICES, PRESETS, summary
     from .analysis.steps import build_system, run
     from .coverage import CoverageError
 
-    chosen = dict(FEBIO) if args.febio else dict(BEST) if args.best else {}
+    preset = "febio" if args.febio else args.preset
+    chosen = dict(PRESETS[preset]) if preset else {}
     for c in CHOICES:
         if getattr(args, c.argument) is not None:
             chosen[c.argument] = getattr(args, c.argument)
@@ -108,7 +111,12 @@ def main(argv=None):
         chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
     try:
         system = build_system(model, device=args.device, **chosen)
-        print(describe(system.choices))
+        # Which settings were selected, said before the run, with what
+        # changes the model first (Steve Maas, issue 70).
+        print(summary(system.choices, preset))
+        for entry in system.report.entries:
+            if entry.category == "contact" and "smooth contact potential" in f"{entry.febio_name} {entry.note}":
+                print(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")
     except CoverageError as err:
         print(err.report.table())
         return 1
