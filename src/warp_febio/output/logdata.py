@@ -358,7 +358,9 @@ def log_records(model) -> list:
 
 
 def _element_set(model, name, elements):
-    """Element IDs of an element set: a named set, a part, or a discrete set."""
+    """Element IDs of an element set: a named set, a part, or a discrete set.
+    A part list named as "@part_list:Name" is a named set of the mesh
+    (model.Mesh.add_part_list), as in FEBio."""
     if name in model.mesh.element_sets:
         return np.asarray(model.mesh.element_sets[name], dtype=np.int64)
     ids = [eid for eid, (owner, _) in elements.items() if owner == name]
@@ -368,14 +370,12 @@ def _element_set(model, name, elements):
 def _contact_surfaces(model) -> list:
     """Names of the surfaces of the contact interfaces, in the order of the
     interfaces, primary before secondary."""
-    pairs = {r.attrs.get("name"): r for r in model.mesh.other if r.tag == "SurfacePair"}
     names = []
     for record in list(model.contact) + [c for s in model.steps for c in s.contact]:
-        pair = pairs.get(record.attrs.get("surface_pair"))
+        pair = model.mesh.surface_pair(record.attrs.get("surface_pair"))
         if pair is None:
             continue
-        for key in ("primary", "secondary"):
-            name = str(pair.get(key))
+        for name in pair:
             if name not in names:
                 names.append(name)
     return names

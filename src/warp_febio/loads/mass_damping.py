@@ -21,14 +21,15 @@ value is a factor passed beside it at each time (assembly/system.py,
 DampingLoad).
 
 An element set: the load acts on the whole of every part the set touches,
-as in FEBio (loads/body_load.py has the source and the check).
+as in FEBio (loads/body_load.py has the source and the check). A part list,
+named as "@part_list:Name", is an element set of whole parts.
 """
 
 from __future__ import annotations
 
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..model.activity import records_and_steps
-from .body_load import element_set_note, parts_of
+from .body_load import element_set_note, element_set_problem, parts_of
 
 TYPE = "mass damping"
 
@@ -43,8 +44,9 @@ def inspect_load(record, model):
     if curve and not any(lc.id == int(c.attrs["lc"]) for lc in model.load_controllers):
         return NOT_SUPPORTED, f"load controller {c.attrs['lc']} of C is not in the model"
     part = record.attrs.get("elem_set")
-    if parts_of(record, model) is None:
-        return NOT_SUPPORTED, f"element set {part!r} is not in the model"
+    problem = element_set_problem(record, model)
+    if problem:
+        return NOT_SUPPORTED, problem
     note = "through the mass blocks of the part" + ("" if part else "s (all parts)")
     note += "; C on a load curve" if curve else ""
     partial = element_set_note(record, model)

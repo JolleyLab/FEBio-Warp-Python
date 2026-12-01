@@ -7,6 +7,7 @@ Status (November 2026): draft. See docs/design/model.md.
 from .model import (
     ELEMENT_NODES,
     FACET_NODES,
+    PART_LIST,
     Domain,
     ElementBlock,
     Issue,
@@ -22,6 +23,7 @@ from .model import (
 __all__ = [
     "ELEMENT_NODES",
     "FACET_NODES",
+    "PART_LIST",
     "Domain",
     "ElementBlock",
     "Issue",

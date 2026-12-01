@@ -151,6 +151,28 @@ def inspect(
     axis_parts = set()  # parts whose mat_axis element data is reported with their material
     for issue in model.issues:
         rep.add("input", issue.where, NOT_SUPPORTED, issue.where, issue.message)
+    # Part lists. A sound list needs no entry: it is read where an input
+    # names it (Mesh.add_part_list). A name in a list that is not a part is
+    # refused, whether or not anything uses the list. FEBio's source asserts
+    # on it (FEBModel::BuildPart, `assert(dom)`) and stops when a surface
+    # pair names the list, but a build without assertions otherwise leaves
+    # the name out without a message: a body load on the list then misses
+    # that part, or acts on every part when no name is left
+    # (FEBodyLoad::Init). Not followed: docs/design/deviations.md, row 8g.
+    # An empty name is no misspelling and is left out as FEBio leaves it
+    # out: a comma followed by a line break at the end of a list gives one
+    # (FEBio's reader does not trim the text of a tag). A list that is left
+    # with no part at all is refused like a wrong name.
+    for name in model.mesh.part_lists:
+        unknown = [u for u in model.mesh.unknown_parts(name) if u != ""]
+        if unknown:
+            note = f"part list {name!r} names {', '.join(repr(u) for u in unknown)}, not a part of the model. "
+        elif not model.mesh.domain_list(name):
+            note = f"part list {name!r} names no part of the model. "
+        else:
+            continue
+        note += "FEBio leaves such a name out without a message; correct the list"
+        rep.add("mesh", "PartList", NOT_SUPPORTED, f"part list {name}", note)
     rep.add(
         "module",
         model.module,
@@ -568,14 +590,27 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                 ok = str(c.value).upper() == "STATIC"
                 rep.add("analysis", c.value, IMPLEMENTED if ok else NOT_SUPPORTED, where)
         elif c.tag == "plot_range":
-            ok = list(np.atleast_1d(c.value)) == [0, -1]
-            rep.add(
-                "control",
-                "plot_range",
-                NO_EFFECT if ok else NOT_SUPPORTED,
-                where,
-                "0,-1: every state is written",
-            )
+            # FEBioModel::Write (FEBioLib/FEBioModel.cpp). The range is two
+            # step numbers, nmin and nmax, with -1 for nmax meaning no upper
+            # limit. FEBio tests a step against them only when the step has
+            # no time stepper (`m_timeController == nullptr`); with one,
+            # every converged step is in range and the initial state is
+            # written whatever nmin is. Without one, the steps from nmin to
+            # nmax are written and the last step always, and the initial
+            # state only for nmin 0 or plot_zero_state. Seen with FEBio
+            # 4.13.0 (tests/test_plot_range.py). All states are kept here,
+            # so a range FEBio applies is not followed and is refused.
+            everything = list(np.atleast_1d(c.value)) == [0, -1]
+            stepper = control.child("time_stepper") is not None
+            if everything:
+                note = "0,-1: every state is written"
+            elif stepper:
+                note = "FEBio applies the range only without a time stepper: every state is written"
+                if float(control.get("plot_stride", 1)) != 1:
+                    note += "; it moves the steps plot_stride counts from, and plot_stride is not followed"
+            else:
+                note = "without a time stepper FEBio writes only the steps of the range and the last one: not followed"
+            rep.add("control", "plot_range", NO_EFFECT if everything or stepper else NOT_SUPPORTED, where, note)
         elif c.tag in CONTROL_IMPLEMENTED:
             rep.add("control", c.tag, IMPLEMENTED, where)
         elif c.tag in ("output_level", "output_stride"):

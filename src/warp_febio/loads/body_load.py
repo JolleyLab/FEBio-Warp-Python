@@ -51,6 +51,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..model.model import PART_LIST
+
 
 def parts_of(record, model) -> list | None:
     """Names of the parts a body load acts on, in mesh order.
@@ -58,6 +60,16 @@ def parts_of(record, model) -> list | None:
     Every part without an element set (FEBodyLoad::Init). With one: the
     part of that name, or every part that holds an element of the set
     (FEBodyLoad::SetDomainList). None if the name is neither.
+
+    A part list, named as "@part_list:Name", is such an element set: FEBio
+    makes it of the parts of the list (model.Mesh.add_part_list), with
+    those parts as its domains, and FEBioLoadsSection4::ParseBodyLoad
+    finds it by that full name like any other set. A list none of whose
+    names is a part gives a set without a domain, and FEBodyLoad::Init
+    then takes every part, as it does for a load without an element set
+    (seen in FEBio 4.13.0; tests/test_part_lists.py). This function gives
+    FEBio's answer for such a list, and the coverage report refuses the
+    model before a run (a list with a name that is not a part).
     """
     names = [b.name for b in model.mesh.blocks]
     name = record.attrs.get("elem_set")
@@ -68,16 +80,43 @@ def parts_of(record, model) -> list | None:
     if name not in model.mesh.element_sets:
         return None
     ids = np.asarray(model.mesh.element_sets[name])
-    return [b.name for b in model.mesh.blocks if np.isin(b.ids, ids).any()]
+    touched = [b.name for b in model.mesh.blocks if np.isin(b.ids, ids).any()]
+    return touched or names
+
+
+def element_set_problem(record, model) -> str:
+    """Words for the coverage report where the element set of a body load
+    is not in the model (`parts_of` is None; FEBio stops with "invalid
+    value for attribute elem_set"). Empty otherwise."""
+    if parts_of(record, model) is not None:
+        return ""
+    name = record.attrs.get("elem_set")
+    if name.startswith(PART_LIST):
+        return f"part list {name[len(PART_LIST) :]!r} is not in the model"
+    if name in model.mesh.part_lists:
+        return f'element set {name!r} is not in the model (the part list of that name is "{PART_LIST}{name}")'
+    return f"element set {name!r} is not in the model"
 
 
 def element_set_note(record, model) -> str:
-    """Words for the coverage report where the element set holds only some
-    elements of a part it touches: the load acts on the whole part. Empty
-    otherwise."""
+    """Words for the coverage report where a body load does not act on what
+    its element set reads as: a set that holds only some elements of a
+    part (the load acts on the whole part), and a part list with a name
+    that is not a part (the name is left out; with no part left, the load
+    acts on every part). Empty otherwise."""
     name = record.attrs.get("elem_set")
     if name is None or name not in model.mesh.element_sets or name in [b.name for b in model.mesh.blocks]:
         return ""
+    if name.startswith(PART_LIST) and name[len(PART_LIST) :] in model.mesh.part_lists:
+        unknown = [u for u in model.mesh.unknown_parts(name[len(PART_LIST) :]) if u != ""]
+        if not unknown and len(model.mesh.element_sets[name]):
+            return ""  # sound, or with empty names only, which FEBio leaves out too
+        words = (
+            f"part list {name[len(PART_LIST) :]!r} names {', '.join(repr(u) for u in unknown)}, not a part of the model"
+        )
+        if len(model.mesh.element_sets[name]) == 0:
+            return words + ": no part is left, and in FEBio the load acts on every part (FEBodyLoad::Init)"
+        return words + ": in FEBio the load acts on the other parts only (FEBModel::BuildPart)"
     ids = np.asarray(model.mesh.element_sets[name])
     partial = []
     for block in model.mesh.blocks:

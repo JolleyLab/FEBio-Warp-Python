@@ -66,7 +66,7 @@ import warp as wp
 
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
-from .body_load import element_set_note, parts_of
+from .body_load import element_set_note, element_set_problem, parts_of
 
 vec3d = wp.vec3d
 
@@ -106,7 +106,7 @@ def inspect_load(record, model):
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     parts = parts_of(record, model)
     if parts is None:
-        return NOT_SUPPORTED, f"element set {record.attrs.get('elem_set')!r} is not in the model"
+        return NOT_SUPPORTED, element_set_problem(record, model)
     note = "through the mass of the part" + ("" if record.attrs.get("elem_set") else "s (all parts)")
     partial = element_set_note(record, model)
     return IMPLEMENTED, note + ("; " + partial if partial else "")

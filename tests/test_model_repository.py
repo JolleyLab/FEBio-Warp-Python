@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Inputs of the FEBio model repository, read from a folder outside this one.
+
+The open application models (https://repo.febio.org/modelRepo) are public
+and large, and are not copied here (docs/design/verification.md). These
+tests read them from the folder named in FEBIO_MODEL_REPOSITORY, which holds
+`project_<number>/` with the files as downloaded, and are skipped without
+it or without the file.
+
+Project 153, "Atrioventricular valve chordae branching" (Mangine, Laurence
+et al., Annals of Biomedical Engineering 2026, doi
+10.1007/s10439-026-04310-7): four FEBio 4.0 inputs of quad4 shell valves
+(isotropic Lee-Sacks) held by `linear truss` chords, with pressure, mass
+damping, `contact potential` and one dynamic step. They are the inputs that
+name part lists: mass damping on the chord parts as
+`elem_set="@part_list:Name"` in all four, and in `Patient_Mitral.feb` the
+surfaces of the contact pair too (tests/test_part_lists.py,
+tests/test_part_list_surfaces.py).
+
+Against FEBio: `Parametric_Mitral.feb`, with FEBio's value in every area of
+choice, against references/model_repository (FEBio 4.13.0 from source at
+e4df3f8, GCC 11.5, no MKL, skyline, one thread), at the last state. The
+comparison is to FEBio's convergence tolerances over 100 dynamic steps with
+contact, and between two runs whose time steppers cut the step back at
+different steps, not to round-off; the tolerances and what was measured are
+at the test. The run takes about 18 minutes on a Quadro RTX 8000 and 34 on
+CPU (FEBio: 2 hours 42 minutes on one thread), so it is in the full tier on
+a GPU only.
+"""
+
+import hashlib
+import json
+import os
+import pathlib
+import unittest
+
+import numpy as np
+import warp as wp
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from warp_febio.analysis.choices import FEBIO
+from warp_febio.analysis.steps import build_system, inspect_model, run
+from warp_febio.io import read_feb
+from warp_febio.loads import mass_damping
+
+wp.config.quiet = True
+
+REPOSITORY = os.environ.get("FEBIO_MODEL_REPOSITORY")
+REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references" / "model_repository"
+PROJECT_153 = (
+    "Parametric_Mitral.feb",
+    "Parametric_Tricuspid.feb",
+    "Parametric_Annular_Dilation.feb",
+    "Patient_Mitral.feb",
+)
+
+
+def project_file(project, name):
+    """The path of an input, or a skip of the test that asks for it."""
+    if not REPOSITORY:
+        raise unittest.SkipTest("set FEBIO_MODEL_REPOSITORY to a folder with the inputs of the FEBio model repository")
+    path = pathlib.Path(REPOSITORY) / f"project_{project}" / name
+    if not path.exists():
+        raise unittest.SkipTest(f"{path} is not there")
+    return path
+
+
+class Project153(unittest.TestCase):
+    def test_the_four_inputs_are_runnable(self):
+        """The coverage report has nothing to refuse, and the mass damping
+        on a part list reaches every chord part."""
+        for name in PROJECT_153:
+            with self.subTest(input=name):
+                model = read_feb(project_file(153, name))
+                report = inspect_model(model)
+                self.assertEqual([(e.category, e.febio_name, e.note) for e in report.missing()], [])
+                (listed,) = [r for r in model.loads if r.attrs.get("elem_set", "").startswith("@part_list:")]
+                trusses = [b.name for b in model.mesh.blocks if b.febio_type == "line2"]
+                self.assertGreaterEqual(len(trusses), 2)
+                self.assertEqual(model.mesh.part_lists[listed.attrs["elem_set"].split(":", 1)[1]], trusses)
+                damped = mass_damping.damping_by_part(model)
+                for part in trusses:
+                    self.assertEqual(damped[part], float(listed.get("C")), part)
+
+    def test_the_contact_surfaces_of_the_patient_input(self):
+        """Its surface pair names two part lists of the leaflet part: each
+        surface is the leaflet's elements, and the log request for the
+        contact area of the first finds it."""
+        model = read_feb(project_file(153, "Patient_Mitral.feb"))
+        mesh = model.mesh
+        names = mesh.surface_pair("ContactPotential1")
+        self.assertEqual(names, ("ContactPotential1Primary", "ContactPotential1Secondary"))
+        leaflet = mesh.block("Part1")
+        for name in names:
+            surface = mesh.surfaces[name]
+            self.assertEqual(surface.part_list, name)
+            np.testing.assert_array_equal(np.array(surface.facets), leaflet.connectivity)
+        system = build_system(model, device=DEVICE, **FEBIO)
+        self.assertTrue(system.report.runnable)
+
+    @full_tier("Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact")
+    @unittest.skipUnless(wp.get_device(DEVICE).is_cuda, "on a GPU only: the run takes far longer on CPU")
+    def test_parametric_mitral_against_febio(self):
+        path = project_file(153, "Parametric_Mitral.feb")
+        ref = json.loads((REFERENCES / "project_153_Parametric_Mitral.json").read_text())
+        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+            self.skipTest(f"{path} is not the file the reference was made from")
+        model = read_feb(path)
+        results = run(build_system(model, device=DEVICE, **FEBIO))
+        last = results.states[-1]
+        self.assertAlmostEqual(last.time, ref["time"], places=8)
+        # Both codes cut the time step back from the input's 1e-4 through
+        # most of the run (the time stepper, on the iteration count), and
+        # not at the same steps: FEBio took 550 steps and 7,068 iterations,
+        # this code 585 and 6,403 (CPU and cuda, November 30, 2026). So the
+        # two last states are solutions of the same problem on different
+        # time grids, and the counts are not compared.
+        self.assertGreater(len(results.states), 101)
+        # Displacement, to 0.5 percent of the largest (13.33 mm). Measured:
+        # 0.07 percent at the nodes of the reference, 0.002 percent in the
+        # largest and 0.003 percent in the root mean square over all nodes.
+        u = last.displacement
+        scale = ref["displacement"]["largest"]
+        nodes = model.mesh.node_index(ref["displacement"]["node_ids"])
+        np.testing.assert_allclose(u[nodes], np.array(ref["displacement"]["values"]), rtol=0, atol=5e-3 * scale)
+        self.assertLess(abs(np.linalg.norm(u, axis=1).max() - scale), 1e-3 * scale)
+        rms = ref["displacement"]["root_mean_square"]
+        self.assertLess(abs(np.sqrt((u**2).sum(axis=1).mean()) - rms), 1e-3 * rms)
+        # Chord force, every truss, to 1 percent of the largest of its part
+        # (791 and 851). Measured: 0.16 and 0.03 percent.
+        self.assertEqual(sorted(ref["axial_force"]), sorted(last.axial_force))
+        for part, values in ref["axial_force"].items():
+            force = np.array(values)
+            self.assertGreater(force.max(), 100.0)
+            np.testing.assert_allclose(
+                last.axial_force[part], force, rtol=0, atol=1e-2 * abs(force).max(), err_msg=part
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

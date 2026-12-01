@@ -93,7 +93,7 @@ What the application inputs ask of it:
 
 | Connection | Proposal | Why |
 | --- | --- | --- |
-| Points | Built from the model's `SurfacePair` records when the system is built, with `contact/points.py` | The contact draft already has points for quad and tri facets and tet4 surfaces. Only the route from a named surface is missing |
+| Points | Built from the model's `SurfacePair` records when the system is built, with `contact/points.py`. A pair may name part lists (`@part_list:Name`): the surface is then the boundary of the parts, as FEBio makes it ([model.md](model.md), section 4) | The contact draft already has points for quad and tri facets and tet4 surfaces. Only the route from a named surface is missing |
 | Entries | A contact point moves with the `displacement` entries of its facet's nodes | The field table gives a shell node two entries. Contact forces go to the first. To confirm against FEBio's surface position for shells on `sh_self_contact_fold` |
 | Term | The interface implements `Term`. `update` runs the pair search, once per iterate | The solver then treats contact like a domain or a load |
 | Sign | FEBio's: the contact force is added to the residual as an external force | One convention for all terms (run path, point 3 for review) |

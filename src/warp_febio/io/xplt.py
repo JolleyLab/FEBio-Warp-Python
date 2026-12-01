@@ -581,7 +581,9 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
             sets.append((ref[len("@edge:") :], mesh.node_set_indices(ref)))
     for k, (name, idx) in enumerate(sets):
         pf.node_sets.append((k + 1, name or "", np.asarray(idx, dtype=np.int32)))
-    # Element sets: one per part, then the named element sets; items are element IDs.
+    # Element sets: one per part, then the named element sets, among them the
+    # one FEBio makes of each part list, "@part_list:Name" (Mesh.add_part_list);
+    # items are element IDs.
     # FEBio adds one more per discrete domain, named after its discrete set.
     esets = [(b.name, b.ids) for b in mesh.blocks] + list(mesh.element_sets.items())
     esets += [(name, discrete_ids[name]) for name, *_ in discrete]

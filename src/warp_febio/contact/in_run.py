@@ -144,11 +144,9 @@ _FACETS = ("quad4", "tri3")
 
 
 def _surface_pair(record, model):
-    name = record.attrs.get("surface_pair")
-    pair = next((r for r in model.mesh.other if r.tag == "SurfacePair" and r.attrs.get("name") == name), None)
-    if pair is None:
-        return None
-    return str(pair.get("primary")), str(pair.get("secondary"))
+    """Names of the primary and secondary surfaces of the interface, or None
+    (model.Mesh.surface_pair, which also reads a pair of part lists)."""
+    return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
 
 def inspect_contact(record, model):
@@ -157,7 +155,13 @@ def inspect_contact(record, model):
         return NOT_SUPPORTED, ""
     names = _surface_pair(record, model)
     if names is None or any(n not in model.mesh.surfaces for n in names):
-        return NOT_SUPPORTED, "surface pair not resolved"
+        return NOT_SUPPORTED, model.mesh.surface_pair_problem(record.attrs.get("surface_pair"))
+    for n in names:
+        # A surface without a facet, which a part list of trusses alone
+        # gives (model.Mesh.part_list_boundary). FEBio 4.13.0 stops reading
+        # there: "Missing contact primary surface".
+        if not model.mesh.surfaces[n].facets:
+            return NOT_SUPPORTED, f"surface {n!r} has no facets"
     for n in names:
         if any(t not in _FACETS for t in model.mesh.surfaces[n].facet_types):
             return NOT_SUPPORTED, f"surface {n!r} has facets other than quad4 and tri3"
