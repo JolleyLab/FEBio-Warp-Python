@@ -18,6 +18,7 @@ import hashlib
 import itertools
 import json
 import pathlib
+import tempfile
 import unittest
 
 import numpy as np
@@ -137,7 +138,9 @@ class SmoothTierTests(unittest.TestCase):
     """The smooth form of the law, for gradients (contact/in_run.py, TIERS;
     decisions K6 and K7): no normal test, exclusion by neighbors and by
     reference distance, reference weights. Not FEBio's model: FEBio's form
-    stays the default and is what the comparisons with FEBio use."""
+    is what a `contact potential` runs and what the comparisons with FEBio
+    use. The smooth form is the type `smooth contact potential` of an input,
+    or contact="smooth" of a run."""
 
     def at_the_end(self, case, tier):
         _, model = load(case)
@@ -157,22 +160,87 @@ class SmoothTierTests(unittest.TestCase):
 
     def test_settings(self):
         _, model = load("sh_self_contact_fold")
-        default = build_system(model, device=DEVICE)  # the smooth tier is what a run takes
-        (contact,) = contact_terms(default)
-        self.assertEqual(default.choices["contact"], "smooth")
+        smooth = build_system(model, device=DEVICE, contact="smooth")
+        (contact,) = contact_terms(smooth)
+        self.assertEqual(smooth.choices["contact"], "smooth")
         self.assertEqual(contact.tier, "smooth")
         # and the report of the system says that it is not FEBio's model, and how to get FEBio's
-        (row,) = [e for e in default.report.entries if 'contact="smooth"' in e.note]
-        self.assertIn("the default", row.note)
+        (row,) = [e for e in smooth.report.entries if 'contact="smooth"' in e.note]
+        self.assertNotIn("the default", row.note)
+        self.assertIn('"smooth contact potential"', row.note)
         self.assertIn('contact="febio"', row.note)
         self.assertEqual(contact.potential.weight_mode, "reference")
         self.assertEqual(contact.potential.params.r_self, 1.5 * 0.5)  # 1.5 R_out
-        asked = build_system(model, device=DEVICE, contact="febio")
-        (febio,) = contact_terms(asked)
-        self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
-        self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
+        # A `contact potential` runs FEBio's law unless the run is told otherwise.
+        for chosen in ({}, {"contact": "febio"}):
+            asked = build_system(model, device=DEVICE, **chosen)
+            self.assertEqual(asked.choices["contact"], "febio")
+            (febio,) = contact_terms(asked)
+            self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
+            self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
         with self.assertRaises(ValueError):
             build_system(model, device=DEVICE, contact="other")
+
+    def smooth_input(self, folder, w_tol=None):
+        """The fold input with its interface named as the smooth type, as a
+        file: the type string changed and `w_tol` taken out (or set)."""
+        ref = json.loads((CASES / "febio" / "sh_self_contact_fold.json").read_text())
+        text = (CASES / ref["input"]).read_text()
+        self.assertEqual(text.count('type="contact potential"'), 1)
+        text = text.replace('type="contact potential"', 'type="smooth contact potential"')
+        start, end = text.index("<w_tol>"), text.index("</w_tol>") + len("</w_tol>")
+        text = text[:start] + (f"<w_tol>{w_tol}</w_tol>" if w_tol is not None else "") + text[end:]
+        path = pathlib.Path(folder) / "smooth.feb"
+        path.write_text(text)
+        return read_feb(path)
+
+    def test_the_type_of_the_input_chooses_the_form(self):
+        """An input that names `smooth contact potential` runs the smooth
+        form with the defaults of a run, and is marked as not FEBio's; it is
+        the run of the `contact potential` input built with
+        contact="smooth"."""
+        from febio_warp.contact.in_run import FEBIO_WARP_ONLY, SMOOTH_TYPE
+
+        with tempfile.TemporaryDirectory() as folder:
+            model = self.smooth_input(folder)
+            refused = self.smooth_input(folder, w_tol=0.6)
+        (rec,) = model.contact
+        self.assertEqual(rec.type, SMOOTH_TYPE)
+        (entry,) = [e for e in inspect_model(model).entries if e.category == "contact"]
+        self.assertEqual((entry.febio_name, entry.status), (SMOOTH_TYPE, "implemented"))
+        self.assertIn(FEBIO_WARP_ONLY, entry.note)
+        system = build_system(model, device=DEVICE)
+        self.assertEqual(system.choices["contact"], "febio")  # nothing was asked of the run
+        (contact,) = contact_terms(system)
+        self.assertEqual((contact.tier, contact.potential.weight_mode), ("smooth", "reference"))
+        self.assertTrue(contact.step_rule)
+        results = run(system)
+        _, plain = load("sh_self_contact_fold")
+        by_argument = run(build_system(plain, device=DEVICE, contact="smooth"))
+        self.assertEqual([s.iterations for s in results.states], [s.iterations for s in by_argument.states])
+        np.testing.assert_allclose(
+            results.states[-1].displacement, by_argument.states[-1].displacement, rtol=0, atol=1e-12
+        )
+        # The smooth form has no normal test: an input that sets one is refused.
+        report = inspect_model(refused)
+        self.assertFalse(report.runnable)
+        (entry,) = [e for e in report.entries if e.category == "contact"]
+        self.assertIn("w_tol", entry.note)
+
+    def test_the_step_limit_is_off_for_febio_form(self):
+        """No node farther than R_out in one iterate: a rule of this code.
+        Off for FEBio's form, where the line search decides the step as in
+        FEBio; on for the smooth form; on for all with
+        contact_step_limit="R_out"."""
+        _, model = load("sh_self_contact_fold")
+        (febio,) = contact_terms(build_system(model, device=DEVICE))
+        self.assertFalse(febio.step_rule)
+        self.assertIsNone(febio.max_move)
+        (smooth,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
+        self.assertTrue(smooth.step_rule)
+        self.assertEqual(smooth.max_move, smooth.r_out)
+        (limited,) = contact_terms(build_system(model, device=DEVICE, contact_step_limit="R_out"))
+        self.assertEqual((limited.tier, limited.max_move), ("febio", limited.r_out))
 
     def test_margin_of_the_pair_list_does_not_change_the_run(self):
         """The smooth tier keeps its pair list over iterates with a margin
@@ -341,8 +409,9 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
         flat piece of the fold are within R_out of each other from the
         start; the report of the system says how many."""
         _, model = load("sh_self_contact_fold")
-        clean = build_system(model, device=DEVICE)
-        self.assertFalse(any("undeformed configuration" in e.note for e in clean.report.entries))
+        for form in ("febio", "smooth"):
+            clean = build_system(model, device=DEVICE, contact=form)
+            self.assertFalse(any("undeformed configuration" in e.note for e in clean.report.entries))
         record = model.contact[0]
         record.set("exclude_neighbors", 0)
         record.set("w_tol", 0.0)
@@ -353,10 +422,11 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
 
 class StepRuleTests(unittest.TestCase):
     def test_a_move_beyond_r_out_rejects_the_step(self):
-        """No node may move farther than R_out in one iterate. Taking the
-        whole approach of the two blocks in one step breaks the rule."""
+        """No node may move farther than R_out in one iterate, where the
+        rule is on (the smooth form, or contact_step_limit="R_out"). Taking
+        the whole approach of the two blocks in one step breaks the rule."""
         _, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE, contact="febio")
+        system = build_system(model, device=DEVICE, contact="febio", contact_step_limit="R_out")
         (contact,) = contact_terms(system)
         self.assertEqual(contact.max_move, 0.5)
         contact.r_out = 0.01  # far below the driven displacement of one step

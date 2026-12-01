@@ -161,7 +161,8 @@ class CoaptationMeasures:
         s, device = pot.search, term.device
         if gradient_of is not None and not self.differentiable:
             raise ValueError(
-                'gradients of the contact measures need the smooth contact tier (build_system(model, contact="smooth")): '
+                'gradients of the contact measures need the smooth form of the law (the type "smooth contact '
+                'potential" in the input, or build_system(model, contact="smooth")): '
                 "with FEBio's form of the law the weights are not differentiated and the normal test switches pairs"
             )
         if gradient_of is not None and gradient_of not in MEASURES:

@@ -726,7 +726,7 @@ class GradientsAcrossAStepBoundary(unittest.TestCase):
         _, model = load("bk_two_step_contact")
         for step in model.steps:
             step.control.child("solver").set("dtol", 1e-11)
-        system = build_system(model, device=DEVICE)
+        system = build_system(model, device=DEVICE, contact="smooth")
         self.assertEqual({step.control.get("analysis") for step in model.steps}, {"STATIC"})
         rows = self.check(system)
         contact = [r for r in rows if r.parameter.startswith("potential.")]

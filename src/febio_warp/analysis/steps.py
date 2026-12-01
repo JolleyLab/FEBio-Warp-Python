@@ -46,8 +46,9 @@ from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
 from ..contact import edge_to_surface, sliding_elastic, sticky
+from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
-from ..contact.in_run import ContactPotentialInRun, inspect_contact
+from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
 from ..elements import beam_domain, three_field_domain
@@ -343,6 +344,7 @@ def build_system(
     device=None,
     solids: str = DEFAULTS["solids"],
     contact: str = DEFAULTS["contact"],
+    contact_step_limit: str = DEFAULTS["contact_step_limit"],
     springs: str = DEFAULTS["springs"],
     spring_smoothing_length: float | None = None,
     trusses: str = DEFAULTS["trusses"],
@@ -366,11 +368,17 @@ def build_system(
 
     solids: "dedicated" (hex8 by the hand-written brick kernel) or
     "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
-    contact: "smooth" (the default: the form of the contact potential for a
-    GPU and for gradients; contact/in_run.py, TIERS) or "febio" (FEBio's
-    contact potential, for comparisons with FEBio). Not FEBio's model by
-    default: the coverage report of the system says so when the model has
-    contact.
+    contact: "febio" (the default: the interfaces as the input has them. A
+    `contact potential` runs FEBio's law, and a `smooth contact potential`,
+    a type of this code, the smooth form) or "smooth" (every contact
+    potential of the input as the smooth form, the one for a GPU and for
+    gradients; contact/in_run.py, TIERS). The smooth form is not FEBio's
+    model: the coverage report has a row for each interface that runs it.
+    contact_step_limit: "febio" (the default: no limit for FEBio's
+    interfaces, where the line search decides the step as in FEBio; the
+    smooth contact potential keeps its limit) or "R_out" (for every contact
+    potential, a step in which a node moves farther than R_out in one
+    iterate is rejected and cut).
     springs: "febio" (the springs as the input has them, the default) or
     "smooth" (every tension-only spring with the corner at its slack length
     rounded over `spring_smoothing_length`, a length in the units of the
@@ -423,6 +431,7 @@ def build_system(
     chosen = dict(
         solids=solids,
         contact=contact,
+        contact_step_limit=contact_step_limit,
         springs=springs,
         trusses=trusses,
         damping_tangent=damping_tangent,
@@ -454,10 +463,11 @@ def build_system(
     if springs == "smooth":
         for row in smooth_spring_report(model, float(spring_smoothing_length)):
             report.add(*row)
-    # A default that is not FEBio's, where it applies to this model, is said
+    # A choice that is not FEBio's, where it applies to this model, is said
     # in the report.
     # Only for the contact potential: the argument does not apply to another
-    # kind of interface. An interface of a step counts too.
+    # kind of interface. An interface of a step counts too. (An interface the
+    # input itself names as the smooth type has its row from `inspect_model`.)
     if contact != FEBIO["contact"]:
         for record in contact_records(model):
             if record.type != POTENTIAL_TYPE:
@@ -467,9 +477,11 @@ def build_system(
                 record.type,
                 IMPLEMENTED,
                 record.name or record.attrs.get("surface_pair", ""),
-                f'contact="{contact}"' + (" (the default)" if contact == DEFAULTS["contact"] else "") + ": "
-                "the smooth form of the law, not FEBio's model (no normal test w_tol, reference weights, contact "
-                'points by facet size). For FEBio\'s contact potential: build_system(model, contact="febio")',
+                f'contact="{contact}"'
+                + (" (the default)" if contact == DEFAULTS["contact"] else "")
+                + f': run as "{SMOOTH_POTENTIAL_TYPE}", the smooth form of the law, not FEBio\'s model (no normal '
+                "test w_tol, reference weights, contact points by facet size). For FEBio's contact potential: "
+                'build_system(model, contact="febio")',
             )
     if damping_tangent != FEBIO["damping_tangent"] and is_dynamic(model) and mass_damping.damping_by_part(model):
         report.add(
@@ -563,7 +575,7 @@ def build_system(
             terms.append(sticky.Sticky(record, model, fields, device))
             terms[-1].steps = steps
             continue
-        terms.append(ContactPotentialInRun(record, model, fields, device, tier=contact))
+        terms.append(ContactPotentialInRun(record, model, fields, device, tier=tier_of(record, contact)))
         terms[-1].steps = steps
         if steps is not None and 0 not in steps:
             continue  # it does not act at time zero
@@ -611,6 +623,13 @@ def build_system(
     system.choices = chosen
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
+    # The step limit of the contact potentials (a rule of this code, row 6 of
+    # docs/design/deviations.md): each interface has its own default, on for
+    # the smooth form and off for FEBio's; "R_out" turns it on for all.
+    if contact_step_limit == "R_out":
+        for term in terms:
+            if hasattr(term, "step_rule"):
+                term.step_rule = True
     # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
     # gets and not what Newton converges to. It is applied with
     # material_tangent="febio", the default, and not with "exact"

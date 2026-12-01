@@ -9,7 +9,7 @@ with FEBio's behavior as one of its values. This module is the one list of
 them: the argument, the values, which is the default and which is FEBio's.
 
     build_system(model)                          the defaults below
-    build_system(model, contact="febio")         FEBio's contact potential
+    build_system(model, contact="smooth")        the smooth contact potential
     build_system(model, **FEBIO)                 FEBio's value in every area
 
 A default differs from FEBio's value only where that was measured and
@@ -49,19 +49,45 @@ CHOICES = (
     Choice(
         area="contact potential",
         argument="contact",
-        default="smooth",
+        default="febio",
         febio="febio",
         values={
-            "smooth": (
-                "no normal test w_tol; pairs excluded by neighbors and by reference distance; weights of the "
-                "reference configuration; contact points by facet size; the pair list kept over iterates"
+            "febio": (
+                "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential (the normal "
+                "test w_tol, current weights, FEBio's contact points), and a smooth contact potential (FEBio-Warp "
+                "only) is the smooth form"
             ),
-            "febio": "FEBio's FEContactPotential: the normal test w_tol, current weights, FEBio's contact points",
+            "smooth": (
+                "every contact potential of the input as the smooth form: no normal test w_tol; pairs excluded by "
+                "neighbors and by reference distance; weights of the reference configuration; contact points by "
+                "facet size; the pair list kept over iterates"
+            ),
         },
         why=(
-            "the contact energy is smooth and its tangent exact, so gradients through closure are exact; fewer "
-            "Newton iterations and less time; no facet crossings on the open mitral input; leaflet stresses as "
-            "close to FEBio's as those of FEBio's form (docs/design/contact_in_run.md, section 6)"
+            "FEBio's law is the default: the smooth form is another model, so an input has to ask for it, by the "
+            "type smooth contact potential or by this argument. It is the form for gradients through closure (a "
+            "smooth contact energy with an exact tangent) and takes fewer iterations and less time "
+            "(docs/design/contact_in_run.md, section 6)"
+        ),
+    ),
+    Choice(
+        area="contact step limit",
+        argument="contact_step_limit",
+        default="febio",
+        febio="febio",
+        values={
+            "febio": (
+                "none for FEBio's interfaces (contact potential, edge-to-surface contact potential): the line "
+                "search decides the step, as in FEBio. The smooth contact potential keeps its limit"
+            ),
+            "R_out": (
+                "for every contact potential: a step in which a node moves farther than R_out in one iterate is "
+                "rejected and cut, since beyond R_out a point can pass through a surface unseen"
+            ),
+        },
+        why=(
+            "FEBio has no such rule, and with a quasi-Newton strategy the rule cuts steps that FEBio's line search "
+            "would shorten and take (docs/design/deviations.md, row 6)"
         ),
     ),
     Choice(

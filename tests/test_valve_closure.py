@@ -12,7 +12,10 @@ This test runs the same model to time 0.0045 of 0.02, which is past the time
 the leaflets first meet (0.003), with the defaults of a run and the cuDSS
 solver, and compares a few numbers of the run with the values stored below.
 The defaults follow the input's Newton strategy, BFGS with max_ups 10, and
-the input's `tangent_scale`, with the smooth contact form. The input sets
+the input's `tangent_scale`. The contact form is the smooth one, asked for by
+name (contact="smooth"): the input names a `contact potential`, which a run
+gives FEBio's law since December 1, 2026, and the stored values are of the
+smooth form. The input sets
 `tangent_scale` to 10, which costs iterations; the test sets it to 1 in the
 model, as Steve Maas recommends for a model of one's own (issue 70), and
 with 1 FEBio's tangent is the exact one. It is a check that
@@ -62,7 +65,7 @@ class FirstContactOfTheOpenMitralInput(unittest.TestCase):
         model.steps[0].control.set("time_steps", TIME_STEPS)
         (leaflet,) = [m for m in model.materials if m.params.get("tangent_scale") is not None]
         leaflet.params.set("tangent_scale", 1)  # 10 in the input; see the module docstring
-        system = build_system(model, device=DEVICE)
+        system = build_system(model, device=DEVICE, contact="smooth")
         self.assertEqual(system.choices["material_tangent"], "febio")
         results = run(system, linear_solver="cudss")
 
