@@ -84,7 +84,11 @@ class ValueTests(unittest.TestCase):
                     soft.append(measures.values(u)["soft contact area"])
                 self.assertTrue(all(b > a for a, b in itertools.pairwise(soft)))
                 self.assertLess(soft[0], 0.6 * area)
-                self.assertLess(soft[-1], area)
+                # At the smallest scale the soft area is the reference area to
+                # round-off, from below: equal in the last digit on some
+                # runs on a GPU, where the sums are rounded in another
+                # order (2 of 6 runs on a Tesla P100, November 30, 2026).
+                self.assertLessEqual(soft[-1], area * (1.0 + 1e-14))
                 self.assertAlmostEqual(soft[-1], area, delta=1e-9 * area)
 
     def test_contact_force_against_the_reaction_of_the_pressed_blocks(self):
