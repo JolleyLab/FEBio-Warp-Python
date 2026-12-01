@@ -30,7 +30,7 @@ status "not yet supported" does not run.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -39,7 +39,7 @@ import warp as wp
 from . import model as material_model
 from . import models  # noqa: F401  (registers the models)
 from .compose import solid_mixture
-from .geometry import axes_from_vectors
+from .geometry import axes_from_element_vectors, axes_from_vectors
 from .voigt import VI, VJ, zeros66
 
 NOT_SUPPORTED = "not yet supported"
@@ -345,6 +345,103 @@ def bind_material(material, model=None, uncoupled: bool = False):
         tangent_scale=float(record.get("tangent_scale", 1.0)) if resolved.newton_tangent_correction else 1.0,
     )
     return bound, issues
+
+
+ELEMENT_AXES = "mat_axis"  # the type of FEBio's <ElementData> for per-element axes
+
+
+def element_axes(model, block, bound):
+    """Material axes per element of one part, from <ElementData type="mat_axis">.
+
+    FEBio counterpart: FEBioMeshDataSection4::ParseMaterialAxes (format 3.0
+    has the same rule). Each row <e lid="i"> gives vectors a and d, and the
+    frame is mat3d(a, d) (geometry.axes_from_element_vectors). FEBio has two
+    paths. For a material without the property `mat_axis` (the isotropic
+    ones) the frame goes to the integration points, where nothing reads it.
+    For a material with it (Holzapfel-Gasser-Ogden, coupled and uncoupled)
+    the frames become a map over the part's elements, and that map is set as
+    the material's `mat_axis`: it replaces a <mat_axis> the material gave.
+
+    What is read: one record per part, named by the part (`elem_set`), with
+    a row for every element of the part. A record with rows missing is
+    refused: FEBio leaves the frame of an element without a row at zero.
+    The `generator` and `format="mat_points"` forms are not read.
+
+    Args:
+        model: The Model.
+        block: The element block of the part.
+        bound: The part's BoundMaterial, or None when the material is not
+            supported (reported elsewhere).
+
+    Returns:
+        (axes, issues): axes is (E, 3, 3), or None when the part has no such
+        record or it cannot be used; issues is a list of MaterialIssue, one
+        per record of this part.
+    """
+    records = [
+        r
+        for r in model.mesh_data
+        if r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") == block.name
+    ]
+    if not records:
+        return None, []
+    where = f"part {block.name}"
+
+    def refused(note):
+        return None, [MaterialIssue("mesh data", f"ElementData {ELEMENT_AXES}, {where}", NOT_SUPPORTED, note)]
+
+    if len(records) > 1:
+        return refused("more than one record for the part")
+    record = records[0]
+    if "generator" in record.attrs or record.attrs.get("format", "item").lower() != "item":
+        return refused("only one frame per element, given by a and d, is read")
+    if bound is None:
+        return None, []
+    fields = [f.name for f in bound.model.geometry if f.name.endswith("mat_axis")]
+    if not fields:
+        return None, [MaterialIssue("mesh data", f"ElementData {ELEMENT_AXES}, {where}", NO_EFFECT, "isotropic model")]
+    if fields != ["mat_axis"]:
+        # A mixture: FEBio sets the map on the mixture and composes it with
+        # the axes of each solid, which is not built (integration.md, open
+        # item 6).
+        return refused("axes of a mixture composed with those of its solids")
+    count = block.count
+    a = np.full((count, 3), np.nan)
+    d = np.full((count, 3), np.nan)
+    for row in record.children:
+        try:
+            lid = int(row.attrs["lid"]) - 1
+            if row.tag not in ("e", "elem") or not 0 <= lid < count:
+                raise ValueError
+            a[lid] = np.asarray(row.child("a").value, dtype=float)
+            d[lid] = np.asarray(row.child("d").value, dtype=float)
+        except (KeyError, ValueError, AttributeError, TypeError):
+            return refused(f"a row that is not <e lid> with vectors a and d, lid 1 to {count}")
+    if np.isnan(a).any() or np.isnan(d).any():
+        return refused("no row for some elements of the part, where FEBio leaves the frame at zero")
+    try:
+        axes = axes_from_element_vectors(a, d)
+    except ValueError as err:
+        return refused(str(err))
+    return axes, [
+        MaterialIssue(
+            "mesh data",
+            f"ElementData {ELEMENT_AXES}, {where}",
+            IMPLEMENTED,
+            "one frame per element; replaces the material's own mat_axis, as in FEBio",
+        )
+    ]
+
+
+def with_element_axes(bound, model, block):
+    """The bound material of a part with its per-element axes, where the
+    input gives them (element_axes); otherwise `bound` itself. The geometry
+    rows of the domain (BoundMaterial.geometry_array) then differ by
+    element."""
+    axes, _ = element_axes(model, block, bound)
+    if axes is None:
+        return bound
+    return replace(bound, geometry={**bound.geometry, "mat_axis": axes})
 
 
 def runnable(issues) -> bool:

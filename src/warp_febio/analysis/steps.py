@@ -67,7 +67,7 @@ from ..elements.line_builders import (
     truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
-from ..materials.febio import bind_material
+from ..materials.febio import bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
@@ -240,6 +240,8 @@ def select_domain(
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
     three_field = is_three_field(model, block, dom)
     bound, _ = bind_material(model.material(dom.material), model, uncoupled=three_field)
+    # Axes per element from <ElementData type="mat_axis">, where given.
+    bound = with_element_axes(bound, model, block)
     conn = block.connectivity
     nodes = model.mesh.nodes
     if three_field:

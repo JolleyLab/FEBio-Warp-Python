@@ -60,7 +60,7 @@ from .coverage import (
     CoverageReport,
 )
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
-from .materials.febio import bind_material
+from .materials.febio import ELEMENT_AXES, bind_material, element_axes, with_element_axes
 from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
@@ -148,6 +148,7 @@ def inspect(
     the input.
     """
     rep = CoverageReport()
+    axis_parts = set()  # parts whose mat_axis element data is reported with their material
     for issue in model.issues:
         rep.add("input", issue.where, NOT_SUPPORTED, issue.where, issue.message)
     rep.add(
@@ -271,8 +272,12 @@ def inspect(
         # One interpretation of a FEBio material, shared with the tests and
         # with compile: materials/febio.py. A solid mixture is reported with
         # its children's parameters under FEBio-style names (solid[0].E).
-        _, issues = bind_material(mat, model, uncoupled=bool(three_field))
-        for issue in issues:
+        bound, issues = bind_material(mat, model, uncoupled=bool(three_field))
+        # Axes per element from mesh data, for this part (materials/febio.py,
+        # element_axes).
+        _, axis_issues = element_axes(model, block, bound)
+        axis_parts.add(block.name)
+        for issue in issues + axis_issues:
             rep.add(
                 issue.category,
                 issue.febio_name,
@@ -338,6 +343,8 @@ def inspect(
                 f"{r.attrs.get('name')} on {r.attrs.get('node_set')}",
                 "a nodal map; where it is used is listed separately",
             )
+        elif r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") in axis_parts:
+            pass  # reported with the part's material, above
         else:
             rep.add("mesh data", f"{r.tag} {r.attrs.get('type') or r.attrs.get('name')}", NOT_SUPPORTED)
     for r in model.mesh.other:
@@ -959,8 +966,8 @@ def compile(model: Model, device=None) -> CompiledModel:
         nq = len(GAUSS_WEIGHTS)
         # One geometry row per element: material axes from the input's
         # mat_axis (identity where a model declares axes and the input has
-        # none). Per-element axes from mesh data are not read yet.
-        geometry = bound.geometry_array(E)
+        # none), or from <ElementData type="mat_axis"> for the part.
+        geometry = with_element_axes(bound, model, block).geometry_array(E)
         domains.append(
             CompiledDomain(
                 name=block.name,

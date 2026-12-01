@@ -117,6 +117,14 @@
   ]
  },
  {
+  "case": "bk_hgo_element_axes",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "ElementData mat_axis"
+  ]
+ },
+ {
   "case": "bk_mass_damping",
   "tier": 2,
   "tags": [

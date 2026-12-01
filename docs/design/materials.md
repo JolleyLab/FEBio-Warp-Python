@@ -225,6 +225,21 @@ The paper's text gives the law as isotropic elastic and its Table 1 as neo-Hooke
 
 Apart from the single test element above, these are material-point checks. No solve is involved.
 
+### Per-element material axes
+
+Added November 30, 2026. FEBio reads `<ElementData type="mat_axis" elem_set="...">` in `FEBioMeshDataSection4::ParseMaterialAxes` (format 3.0 has the same rule). Each row `<e lid="i">` gives vectors `a` and `d`, and the frame is the constructor `mat3d(a, d)`: e1 = a, e3 = a x d, e2 = e3 x e1, each normalized. FEBio then takes one of two paths.
+
+| The part's material | FEBio | Here |
+| --- | --- | --- |
+| Has the property `mat_axis` (`Holzapfel-Gasser-Ogden` and `HGO unconstrained` do) | The frames become a map over the elements of the part, and that map is set as the material's `mat_axis`. It replaces a `<mat_axis>` the material gave | `element_axes` (`materials/febio.py`) builds the (E, 3, 3) frames, and the domain's geometry array gets one row per element in place of one repeated row. The kernels do not change: they already read `geom[e]` |
+| Has no such property (the isotropic materials) | The frame is written to the integration points, where no material reads it | Reported as having no effect |
+
+What is read: one record per part, named by the part, with a row for every element. Refused, each by name in the coverage report: a record with rows missing (FEBio leaves the frame of such an element at zero); the `generator` form and `format="mat_points"`; an element set that is not a part; vectors that give no frame (`a` zero or parallel to `d`; FEBio has no replacement for `d` here, unlike `<mat_axis type="vector">` on a material); and a solid mixture, whose own axes compose with those of its solids (open item 6 of [integration.md](integration.md)).
+
+The uncoupled `Holzapfel-Gasser-Ogden` takes the first path too, so the frames reach it by the same call once it runs on the three-field solid.
+
+Measured against FEBio 4.13.0 (`e4df3f8`), on CPU and on a Tesla P100 (`tests/test_element_axes.py`): `bk_hgo_element_axes`, eight hex8 of `HGO unconstrained` with eight frames, held at one face and pulled 5 percent at the other, the remaining nodes free. Displacement and reaction force agree to 1e-12 of the largest value and stress to 4e-12, in FEBio's 34 iterations. The input's material also has global axes of its own; run with those instead of the element data, the same input is 17 percent away in displacement, so the comparison holds the frames and FEBio's rule that the element data replaces the material's. The frames are geometry and not parameters: gradients in the material parameters pass the check with the frames in place, and no gradient with respect to a frame is exposed.
+
 ## Relation to warp.fem
 
 Warp already ships a finite element module, `warp.fem`. Read from the installed version (1.19.0), it provides hexahedral, tetrahedral and surface meshes; Lagrange, serendipity and B-spline spaces of several degrees; quadrature; block sparse assembly with reuse of the sparsity map; projection of boundary conditions; deformed geometries; and single or double precision. Its examples include mixed nonlinear elasticity, contact between separately meshed bodies, and shape and topology optimization through the tape. It does not appear to include shell elements with thickness, beam elements, or potential-based contact.
@@ -318,7 +333,7 @@ What it does to iteration counts, measured with FEBio 4.13.0 (`e4df3f8`) on the 
 
 So on this patch the setting costs iterations: it trades a slower, steadier approach for robustness that this small problem does not need. Whether it helps a hard closure is a question for the application runs.
 
-In the [work plan](work_plan.md) the remaining material item (per-element material axes) is package W12.
+In the [work plan](work_plan.md) per-element material axes were package W12; they are built ("Per-element material axes", above).
 
 ## Questions for reviewers
 
@@ -355,6 +370,6 @@ Each question was checked before being asked: against the FEBio source (develop,
 2. Assembly: decided, full assembly ([assembly.md](assembly.md)).
 3. A three-field element, so the uncoupled HGO can run (element work). Built November 30, 2026, in the penalty form.
 4. A truss domain on the `linear truss` law and a discrete spring domain: built ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
-5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: not built.
+5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: built ("Per-element material axes", above).
 6. The timings on a GPU. The tests have been run there (November 27).
 6. Later, as dedicated work: the superelastic law.
