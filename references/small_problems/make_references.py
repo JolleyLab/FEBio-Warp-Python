@@ -46,6 +46,7 @@ KEEP_FILES = (
     "ch_spring_zero_lengths",
     "bk_surface_reaction_force",
     "bm_cantilever_3d",
+    "bm_spun_arm",
 )
 
 RECORD = re.compile(

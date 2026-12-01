@@ -107,8 +107,6 @@ def beam_coverage(model, block, dom) -> list:
             rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
         else:
             rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
-    if dynamic:
-        rows.append(("analysis", "DYNAMIC with a beam", NOT_SUPPORTED, where, "the inertia of the beam"))
     return rows
 
 
@@ -587,6 +585,9 @@ def build_system(
         per_step = [TimeIntegration.from_control(step.control) for step in model.steps]
         system.set_dynamics(next(ti for ti in per_step if ti is not None), mass_damping.damping_loads(model))
         system.step_time_integration = per_step
+    for term in terms:
+        if isinstance(term, beam_domain.BeamDomain):
+            term.system = system  # for the time integration of a dynamic step
     system.set_step(0)
     return system
 
@@ -633,6 +634,7 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     out.reaction_force = reaction[fields.entries_of("displacement")]
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]
+        out.acceleration = state.a.numpy()[fields.entries_of("displacement")]
     turned = fields.entries_of("rotation")
     if (turned >= 0).any():
         # FEBio's nodal variable "rotation": zero at a node without one.
@@ -833,6 +835,14 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             # which sets it from the director, has not run yet. The two
             # differ where the nodal director is an average over elements
             # that meet at an angle. Seen in a FEBio 4.13.0 plot file.
+            # Likewise FEBio's "nodal acceleration" at time zero is zero:
+            # the state is written before the initial accelerations are
+            # solved for (FESolidSolver2::InitAccelerations is called from
+            # the first time step). The State keeps them; the output of the
+            # state at time zero follows FEBio's file. Seen in a FEBio
+            # 4.13.0 plot file of bm_spun_arm.
+            if results.states[-1].acceleration is not None:
+                results.states[-1].acceleration = np.zeros_like(results.states[-1].acceleration)
             rigid_parts = {t.name for t in system.terms if isinstance(t, rigid.FixedRigidPart)}
             for name in results.states[-1].shell_thickness:
                 if name not in rigid_parts:

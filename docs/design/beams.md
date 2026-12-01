@@ -1,6 +1,6 @@
 # Beams: FEBio's `linear-beam`
 
-Design note, November 30, 2026 (v0.2). Sections 1 to 8 were written before the code, as a record of the plan; section 9 says what is built and measured since. The static element is built. The dynamic element (mass and inertia, `bt04` and `bt05`) is not.
+Design note, November 30, 2026 (v0.3). Sections 1 to 8 were written before the code, as a record of the plan; sections 9 and 10 say what is built and measured since. The static and the dynamic element are built.
 
 **Scope.** FEBio's geometrically exact beam (`FEElasticBeamDomain`, `FEElasticBeamMaterial`) on line2 and line3 elements, static and dynamic, with the boundary conditions and outputs the four suite inputs `bt02` to `bt05` use. It is the frame-wire element of the device path. [elements.md](elements.md), section 9, reserved the place.
 
@@ -92,7 +92,7 @@ So the beam domain is marked not ready for the adjoint, the same mark sticky con
 | Rigid motion | A rigid rotation and translation of an element, applied as increments, leaves Gamma, Kappa and the internal force at zero |
 | Tangent | The stiffness against central differences of the residual in the increment of an iterate, at a deformed state |
 | `bt02`, `bt03` | Suite: steps, iterations and solution norm against the suite's stored values; nodal displacement and the beam plot variables against a FEBio 4.13.0 plot file made from the same input |
-| `bt04`, `bt05` | The same for the dynamic element, when it is built |
+| `bt04`, `bt05` | The dynamic element: `bt05` as above; `bt04` as far as it can be held (section 9) |
 
 ## 9. What is built and measured
 
@@ -124,4 +124,38 @@ November 30, 2026. Static steps.
 | `bt03` (two line3, rolled up once) | Steps 5, iterations 20, as FEBio; norm within 2e-13. Plot variables as for `bt02`, with `beam stress couple` |
 | `bm_cantilever_3d` (added: a line2 and a line3 cantilever bent and twisted out of plane, tips turned by 0.8 radian about changing axes) | 40 iterations, as FEBio; displacements to 3e-12 of the largest; the nodal rotation and the four beam variables of both parts to single precision of FEBio's plot file (`tests/test_beam_febio.py`) |
 
-**Not built.** The inertia of the beam and its body force (a dynamic step with a beam is refused); the load controller of type `math` that `bt04` uses; parameters and gradients (section 6).
+**Not built.** Parameters and gradients (section 6). Dynamic steps: section 10.
+
+## 10. Dynamic steps: what is built and measured
+
+November 30, 2026.
+
+**Built.**
+
+| Piece | Where |
+| --- | --- |
+| Translational mass, rho A H_a H_b between the displacement entries of an element, as one number per block like every other domain's mass; zero where a rotation entry is involved | `BeamDomain.mass_coefficients` |
+| The rate of angular momentum of the sections, I alpha + w x I w with I = R I0 R^T, as a moment at the rotation entries, and FEBio's tangent of it (`ElementMassMatrix`, M22) in the rotation blocks | `elements/beam_domain.py`, `_inertial_residual`, `_inertial_stiffness` |
+| The angular velocity and acceleration of a beam node: the `v` and `a` of its rotation entry, in spatial form, updated by FEBio's Newmark rule on the rotation increment of the time step in the material frame | `analysis/dynamics.py`, `_rotation_kinematics` |
+| The nodal rotation in a dynamic step: the rotation vector of exp(r) Q_n, where a static step adds; the increment r of a node whose rotation is prescribed is from its old to its new vector | `solvers/nonlinear/newton.py`, `_dynamic_rotations` |
+| Initial accelerations: the rotational inertia in the mass matrix of the solve (at rest, I0 H_a H_b), and the angular accelerations of that solve not kept, as FEBio keeps only those of the displacement | `System.mass_matrix`, `BeamDomain.add_initial_mass_blocks`, `analysis/dynamics.py` |
+| The load controller of type `math`: a function of `t`, parsed into a syntax tree of which only numbers, `t`, `pi`, the four operators, the power and thirteen functions are evaluated; `var` entries are refused | `model/math_expression.py` |
+| Plot variable `nodal acceleration` | `output/registry.py` |
+
+**Where FEBio's behavior needed attention.**
+
+- *The mass of a beam is not all "a number times the identity".* The rotational part is a full matrix that depends on the state, so it could not go into the system's mass coefficients. It is the domain's own, in its residual and its tangent, and the system's mass acts on the displacement entries only.
+- *A dynamic step sets the nodal rotation by composition* (the rotation vector of exp(r) Q_n), where a static step adds the increment of the time step to the total before it.
+- *FEBio's plot file has zero acceleration in the state at time zero*: it is written before the initial accelerations are solved for. The output of that state follows the file; the State keeps the accelerations.
+- *FEBio does not keep the initial angular accelerations.* `InitAccelerations` solves for all components and stores those of the displacement and of the shell displacement.
+
+**Measured.** FEBio 4.13.0 at `e4df3f8` with MKL; CPU and a Tesla P100.
+
+| Case | Result |
+| --- | --- |
+| Mass and inertial force of one element; rigid spin; the angular update (`tests/test_beam.py`) | The translational mass sums to rho A L0 and is the textbook L / 6 (2 1; 1 2) for line2. A rigid spin with any w and alpha gives nodal moments that sum to -L0 (I alpha + w x I w), shared by the shape functions, and no force. About one axis the angular update is Newmark's on the angle; in general it is FEBio's formulas in the frame of the node |
+| `bt05` (four line3, a transverse end load, 100 dynamic steps) | Steps 100, iterations 299, as FEBio; solution norm within 7e-13 of the suite's stored value. Against a FEBio run of the same input: displacements and velocities to 5e-12 |
+| `bm_spun_arm` (added: four line2 turned about the base by a `prescribed rotation` on a `math` controller, 2 radians in 200 steps, with a force out of the plane of the spin from time zero) | 587 iterations, as FEBio; displacements and velocities to 2e-12 of the largest; velocity, acceleration, rotation and the four beam variables to single precision of FEBio's plot file (`tests/test_beam_febio.py`) |
+| `bt04` (four line3 spun through two steps, 3600 time steps) | Runs its 3600 steps in 10237 iterations (the suite's stored count is 10282; a FEBio run with MKL takes 10383). Against that FEBio run the displacements agree to 3e-12 through t = 12, to 7e-8 at t = 15, and no longer at the end, t = 18: the last third of the motion amplifies round-off, and the two FEBio builds do not agree there either. The stored norm is therefore not compared; the stable part of this motion is what `bm_spun_arm` holds |
+
+**Not checked.** The tangent of a dynamic step against finite differences: the check of section 8 is for the static stiffness. That the iteration counts are FEBio's on `bt05` and `bm_spun_arm` is the evidence that the dynamic tangent is FEBio's. A body force on a beam acts through the row sums of the translational mass, as for the other domains, and has no case of its own.

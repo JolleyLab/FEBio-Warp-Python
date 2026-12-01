@@ -101,7 +101,7 @@ These areas have a first shape in the run path template, or only a placeholder. 
 | Newton (the physics library) | The step is functional and state is separate, as Newton's solvers expect | A wrapper with Newton's `step` signature; nodal forces in, positions out | [run_path.md](run_path.md), section 6 |
 | Performance | Double precision, checked for correctness on CPU and on a GPU; whole-run timings on a GPU, including the closure of the open mitral input (about 70 s with cuDSS in the smooth contact form) | Assembly and solve timed apart at larger sizes; single precision where it is adequate | [linear_solve.md](linear_solve.md), section 6 |
 
-Design shells, kept in view so that nothing built now closes them off: a superelastic nitinol law for beams (FEBio's elastic beam is built for static steps since November 30, 2026: [beams.md](beams.md)), rigid bodies that move and joints, sliding contact with friction and sticky contact.
+Design shells, kept in view so that nothing built now closes them off: a superelastic nitinol law for beams (FEBio's elastic beam is built since November 30, 2026: [beams.md](beams.md)), rigid bodies that move and joints, sliding contact with friction and sticky contact.
 
 ## 6. Targets and checks
 

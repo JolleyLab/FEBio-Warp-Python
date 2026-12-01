@@ -10,9 +10,11 @@ moments at one integration point against their closed forms; a rigid motion
 of an element, which leaves it without strain or force; the stiffness
 against central differences of the residual in the increment of an iterate;
 FEBio's rule for the rotation vector of a node. The comparisons with FEBio
-are on suite problems bt02 and bt03 (tests/test_febio_suite.py: steps,
-iterations and solution norm) and on `bm_cantilever_3d` of
-references/small_problems (tests/test_beam_febio.py).
+are on suite problems bt02, bt03 and bt05 (tests/test_febio_suite.py: steps,
+iterations and solution norm) and on `bm_cantilever_3d` and `bm_spun_arm` of
+references/small_problems (tests/test_beam_febio.py). For a dynamic step:
+the mass, the inertial force of one element under a rigid translation and a
+rigid spin, and FEBio's update of the angular velocity and acceleration.
 
 The domain exposes no parameter, so there is no gradient check: the state of
 a point depends on the iterates that led to it, and the term is marked as
@@ -230,6 +232,164 @@ class TangentTests(unittest.TestCase):
                         column.append(residual_of(domain, moved).reshape(-1))
                     K_fd[:, j] = -(column[0] - column[1]) / (2 * h)
                 np.testing.assert_allclose(K, K_fd, rtol=0, atol=1e-7 * abs(K_fd).max())
+
+
+class InertiaTests(unittest.TestCase):
+    """The beam in a dynamic step (FEElasticBeamDomain::UpdateElement,
+    ElementInertialForce, ElementMassMatrix)."""
+
+    def test_translational_mass(self):
+        """rho A integral of H_a H_b between displacement entries, nothing
+        where a rotation entry is involved. Its total is the mass of the
+        element, rho A L0; its row sums are what a rigid translation needs."""
+        rho, A, length = PARAMS[0], PARAMS[3], 1.7
+        for nodes in (2, 3):
+            with self.subTest(nodes=nodes):
+                domain, _ = one_element(nodes)
+                mass = domain.mass_coefficients().reshape(2 * nodes, 2 * nodes)
+                np.testing.assert_allclose(mass[:nodes, :nodes].sum(), rho * A * length, rtol=1e-14)
+                np.testing.assert_array_equal(mass[nodes:], 0.0)
+                np.testing.assert_array_equal(mass[:, nodes:], 0.0)
+                np.testing.assert_allclose(mass, mass.T, atol=1e-16)
+                if nodes == 2:
+                    # Two Gauss points integrate the products of linear
+                    # functions exactly: the textbook L / 6 (2 1; 1 2).
+                    expected = rho * A * length / 6.0 * np.array([[2.0, 1.0], [1.0, 2.0]])
+                    np.testing.assert_allclose(mass[:2, :2], expected, rtol=1e-14)
+
+    def inertial_moments(self, domain, nodes, w, alpha, turned=None):
+        """Nodal moments of the rotational inertia for one angular velocity
+        and acceleration at every node."""
+        n = 2 * nodes
+        if turned is not None:
+            domain.R.assign(np.tile(turned, (1, 2, 1, 1)))
+        u = np.zeros((n, 3))
+        v, a = np.zeros((n, 3)), np.zeros((n, 3))
+        v[nodes:], a[nodes:] = w, alpha
+        state = State(0.0, array(u), v=array(v), a=array(a), a_mass=array(a), dt=0.1)
+        domain.update(state)
+        with_inertia = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+        domain.residual(state, None, with_inertia)
+        without = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+        domain.residual(State(0.0, array(u)), None, without)
+        return with_inertia.numpy() - without.numpy()
+
+    def test_rigid_spin_gives_the_rate_of_angular_momentum(self):
+        """Every node with the same angular velocity w and acceleration
+        alpha, the element turned by R: the nodal moments sum to
+        -L0 (I alpha + w x I w) with I = R I0 R^T, each node taking its
+        share by its shape function, and there is no force."""
+        rho, I1, I2, length = PARAMS[0], PARAMS[6], PARAMS[7], 1.7
+        for nodes in (2, 3):
+            with self.subTest(nodes=nodes):
+                domain, X = one_element(nodes)
+                _, Q = element_frames(X[None])
+                I0 = Q[0] @ np.diag([rho * I1, rho * I2, rho * (I1 + I2)]) @ Q[0].T
+                turned = rotation([0.3, -0.5, 0.4])
+                inertia = turned @ I0 @ turned.T
+                w, alpha = np.array([0.7, -0.2, 0.5]), np.array([-0.4, 0.9, 0.1])
+                moments = self.inertial_moments(domain, nodes, w, alpha, turned)
+                expected = inertia @ alpha + np.cross(w, inertia @ w)
+                np.testing.assert_allclose(moments[:nodes], 0.0, atol=1e-15)
+                np.testing.assert_allclose(moments[nodes:].sum(axis=0), -length * expected, rtol=1e-13)
+                H, _ = shape_functions(nodes)
+                share = 0.5 * length * H.sum(axis=0)
+                np.testing.assert_allclose(moments[nodes:], -share[:, None] * expected, rtol=1e-13, atol=1e-15)
+
+    def test_spin_about_a_principal_axis_has_no_gyroscopic_moment(self):
+        domain, X = one_element(2)
+        _, Q = element_frames(X[None])
+        axis = Q[0][:, 2]  # along the element
+        moments = self.inertial_moments(domain, 2, 3.0 * axis, np.zeros(3))
+        np.testing.assert_allclose(moments, 0.0, atol=1e-14)
+
+    def test_initial_mass_blocks_are_the_material_inertia(self):
+        """At rest, with 1 / (beta dt^2) and dt gamma set to 1 as FEBio does
+        for the initial accelerations: I0 H_a H_b J w in the rotation
+        blocks, and nothing else."""
+        rho, I1, I2 = PARAMS[0], PARAMS[6], PARAMS[7]
+        domain, X = one_element(2)
+        rows = wp.zeros(domain.block_count, dtype=wp.int32, device=DEVICE)
+        cols = wp.zeros(domain.block_count, dtype=wp.int32, device=DEVICE)
+        vals = wp.zeros(domain.block_count, dtype=wp.mat33d, device=DEVICE)
+        domain.bind_blocks(rows, cols, vals)
+        domain.add_initial_mass_blocks()
+        blocks = vals.numpy().reshape(4, 4, 3, 3)
+        L0, Q = element_frames(X[None])
+        I0 = Q[0] @ np.diag([rho * I1, rho * I2, rho * (I1 + I2)]) @ Q[0].T
+        H, _ = shape_functions(2)
+        for a in range(2):
+            for b in range(2):
+                np.testing.assert_allclose(blocks[2 + a, 2 + b], 0.5 * L0[0] * (H[:, a] @ H[:, b]) * I0, atol=1e-15)
+        np.testing.assert_array_equal(blocks[:2], 0.0)
+        np.testing.assert_array_equal(blocks[:, :2], 0.0)
+
+
+class AngularKinematicsTests(unittest.TestCase):
+    """FEBio's update of the angular velocity and acceleration of a beam
+    node (FESolidSolver2::UpdateKinematics, "beam kinematics")."""
+
+    def update(self, increment, u_n, v_n, a_n, dt=0.1, beta=0.25, gamma=0.5):
+        from warp_febio.analysis.dynamics import _rotation_kinematics
+
+        outputs = [wp.zeros(1, dtype=wp.vec3d, device=DEVICE) for _ in range(3)]
+        wp.launch(
+            _rotation_kinematics,
+            dim=1,
+            inputs=[
+                wp.array([1], dtype=wp.int32, device=DEVICE),
+                array([increment]),
+                array([u_n]),
+                array([v_n]),
+                array([a_n]),
+                dt,
+                beta,
+                gamma,
+            ],
+            outputs=outputs,
+            device=DEVICE,
+        )
+        return outputs[0].numpy()[0], outputs[1].numpy()[0]
+
+    def test_about_one_axis_it_is_newmark_on_the_angle(self):
+        """Rotation about a fixed axis: the angle is a scalar unknown and
+        the update is the one every displacement has."""
+        dt, beta, gamma = 0.1, 0.25, 0.5
+        theta_n, w_n, a_n, d_theta = 0.8, 1.3, -0.4, 0.17
+        w, a = self.update([0, 0, d_theta], [0, 0, theta_n], [0, 0, w_n], [0, 0, a_n], dt, beta, gamma)
+        a_expected = d_theta / (beta * dt * dt) - w_n / (beta * dt) + (1 - 0.5 / beta) * a_n
+        w_expected = w_n + ((1 - gamma) * a_n + gamma * a_expected) * dt
+        np.testing.assert_allclose(a, [0, 0, a_expected], atol=1e-12)
+        np.testing.assert_allclose(w, [0, 0, w_expected], atol=1e-12)
+
+    def test_no_increment_is_the_start_of_a_time_step(self):
+        """With no turn yet: FEBio's first guess of PrepStep, in the
+        material frame of the node and back."""
+        dt, beta, gamma = 0.05, 0.3, 0.6
+        rng = np.random.default_rng(7)
+        u_n, w_n, a_n = rng.normal(size=3), rng.normal(size=3), rng.normal(size=3)
+        w, a = self.update([0, 0, 0], u_n, w_n, a_n, dt, beta, gamma)
+        Q = rotation(u_n)
+        W, A = Q.T @ w_n, Q.T @ a_n
+        A_new = A * (1 - 0.5 / beta) - W / (beta * dt)
+        W_new = W + (A * (1 - gamma) + A_new * gamma) * dt
+        np.testing.assert_allclose(a, Q @ A_new, atol=1e-12)
+        np.testing.assert_allclose(w, Q @ W_new, atol=1e-12)
+
+    def test_the_frame_turns_with_the_increment(self):
+        """The new quantities are in the frame of the node after the turn:
+        material values by the formulas, turned by exp(r) Q_n."""
+        dt, beta, gamma = 0.1, 0.25, 0.5
+        rng = np.random.default_rng(8)
+        u_n, w_n, a_n, r = rng.normal(size=3), rng.normal(size=3), rng.normal(size=3), 0.3 * rng.normal(size=3)
+        w, a = self.update(r, u_n, w_n, a_n, dt, beta, gamma)
+        Qn = rotation(u_n)
+        W, A, Rm = Qn.T @ w_n, Qn.T @ a_n, Qn.T @ r
+        A_new = (Rm - W * dt) / (beta * dt * dt) + (1 - 0.5 / beta) * A
+        W_new = Rm * gamma / (beta * dt) + (1 - gamma / beta) * W + dt * (1 - 0.5 * gamma / beta) * A
+        Q = rotation(r) @ Qn
+        np.testing.assert_allclose(a, Q @ A_new, atol=1e-11)
+        np.testing.assert_allclose(w, Q @ W_new, atol=1e-11)
 
 
 @wp.kernel

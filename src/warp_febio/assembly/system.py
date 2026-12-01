@@ -86,6 +86,11 @@ class State:
     # turned by more than 2 pi (solvers/nonlinear/newton.py,
     # `_rotation_totals`). None otherwise, and then `u` is what it starts from.
     rotation_total: wp.array | None = None
+    # A dynamic step of a model with beams: the rotation each rotation entry
+    # has turned by since the start of the time step, as a rotation vector
+    # (FEBio's rn in FESolidSolver2::UpdateKinematics). The angular velocity
+    # and acceleration of the entry follow from it (analysis/dynamics.py).
+    rotation_increment: wp.array | None = None
 
 
 @dataclass
@@ -415,6 +420,10 @@ class System:
             fields.parameters[name] = wp.array(
                 [fields.parameter_value(name)], dtype=wp.float64, device=device, requires_grad=True
             )
+        # 1 at the entries of the variable `rotation` (beam nodes), or None
+        # for a model without any.
+        mask = fields.rotation_mask()
+        self.is_rotation = wp.array(mask, dtype=wp.int32, device=device) if mask.any() else None
 
         # One block buffer for the whole system: a slice per term, then one
         # diagonal block per entry for the constraints.
@@ -758,6 +767,11 @@ class System:
             outputs=[self.vals],
             device=self.device,
         )
+        # A term whose mass is not a number per block adds it itself (the
+        # rotational inertia of a beam, elements/beam_domain.py).
+        for term in self.terms:
+            if hasattr(term, "add_initial_mass_blocks"):
+                term.add_initial_mass_blocks()
         # The mass alone, as FESolidSolver2::InitAccelerations builds it: no
         # contact stiffness, even if pairs are active at time zero.
         return self.constrained_matrix(with_contact=False)

@@ -456,6 +456,15 @@ def inspect(
                 status, note = known if known is not None else (NOT_SUPPORTED, "")
                 rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:
+        if lc.type == "math":
+            # FEMathController: a function of time given as an expression.
+            try:
+                lc.math_function()
+            except ValueError as err:
+                rep.add("load controller", "math", NOT_SUPPORTED, f"id {lc.id}", str(err))
+            else:
+                rep.add("load controller", "math", IMPLEMENTED, f"id {lc.id}", "a function of t")
+            continue
         interp, extend = lc.interpolate, lc.extend
         ok = (
             lc.type == "loadcurve"

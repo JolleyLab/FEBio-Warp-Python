@@ -88,6 +88,7 @@ EXACT = {
     "sh34": (1e-9, "40 quad4 shells, dynamic, 200 steps, under a constant body force"),
     "bt02": (1e-9, "five line2 beams rolled up twice by an end moment, static"),
     "bt03": (1e-9, "two line3 beams rolled up once by an end moment, static"),
+    "bt05": (1e-9, "four line3 beams under a transverse end load, dynamic, 100 steps"),
 }
 
 # The quick tier's sample of EXACT: one problem of each kind, each well under a

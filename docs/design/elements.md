@@ -25,7 +25,7 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 | 4 | Three-field solid on hex8 | Device (vessel) | Uncoupled HGO exists at a material point; no element | Section 5 |
 | 5 | penta6 solid and three-field penta6 | Device (vessel) | None | Section 5 |
 | 6 | tri3 shell | Device (crimping tubes) | None | Section 5 |
-| Later | Beam, rigid parts | Devices as beams; dilation model | The beam is built for static steps (November 30, 2026; [beams.md](beams.md)). Rigid parts: design shell; a rigid body that is fixed, or moved by the input, is read as geometry | Section 9 |
+| Later | Beam, rigid parts | Devices as beams; dilation model | The beam is built, static and dynamic (November 30, 2026; [beams.md](beams.md)). Rigid parts: design shell; a rigid body that is fixed, or moved by the input, is read as geometry | Section 9 |
 
 ## 3. Selection
 
@@ -124,7 +124,7 @@ Kept in view so nothing above closes them off. No implementation is proposed.
 
 | Element | FEBio | What it would need here |
 | --- | --- | --- |
-| Beam | `linear-beam` domain with a beam material on section resultants | Built for static steps (November 30, 2026): a `rotation` variable in the field table, and the rotation of the cross sections kept at the integration points and updated through the exponential map from the increment of every iterate. Its own note: [beams.md](beams.md) |
+| Beam | `linear-beam` domain with a beam material on section resultants | Built (November 30, 2026), static and dynamic: a `rotation` variable in the field table, and the rotation of the cross sections kept at the integration points and updated through the exponential map from the increment of every iterate. Its own note: [beams.md](beams.md) |
 | Rigid part | `rigid-solid`, `rigid-shell` | Rigid body unknowns and a rule tying nodes to them. See [constraints.md](constraints.md). A body fixed in all six components needs neither and is built, as geometry with its nodes fixed (`constraints/rigid_parts.py`) |
 
 ## 10. Depends on
