@@ -332,6 +332,25 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 
 Unchanged from the contact note: the pair list is frozen at the converged state and the potential is differentiated through it. `kc` of an interface is a parameter of the system (`"interface name.kc"`, a device array of one number), differentiated through the residual by the tape like any other; a load curve on `kc` is a factor passed beside it, which FEBio's law allows exactly because `FEContactPotential::Update` derives its constants from the current `kc`, so the whole law scales with it (at `kc` <= 0 the interface does nothing, as in FEBio). On `bk_contact_potential_ramped_kc` (the two blocks of `bk_contact_potential_patch` with `kc` rising from 0.5 to 2.5 times its value) the reaction force and the stress agree with FEBio to 1e-10 and the 93 iterations are FEBio's; with the smooth form the adjoint gradient of a displacement with respect to `kc` agrees with central differences to 1e-6 (`tests/test_parameter_load_curves.py`). An output that reads the tractions (the measures of `contact/objectives.py`) depends on `kc` directly too, and that direct part is not wired in the adjoint: its `kc` entry is then wrong and is not to be used. `CoaptationMeasures.output` warns of it and names the parameter (`direct_parameters`); the gradients with respect to the other parameters are complete. The radii and the exponent are not parameters yet; that is the remainder of piece 6. Gradients through a change of pairs are reserved.
 
+## 9a. The edge-to-surface contact potential (built November 30, 2026)
+
+FEBio's `edge-to-surface contact potential` (`FEEdgeToSurfaceContactPotential`, a surface constraint of the Constraints section: an `<Edge>` of the mesh against a surface) is a term of the run path, `contact/edge_to_surface.py`. It is assembled from what the contact potential between surfaces already has: points, one class of pairs, the search at every update, the law, the tangent in a matrix of its own.
+
+| Item | FEBio, as read and as run | Here |
+| --- | --- | --- |
+| Edge points | The two nodes of each line2 element, weight 1, Jacobian half the current length (`FE_LINE2NI`) | `segment_points(rule="nodal")` |
+| Facet points | The nodes of each facet, with the current Jacobian there (`FE_QUAD4NI`, `FE_TRI3NI`): a surface constraint has nodal integration on its surface. This is not what the contact potential between surfaces has, and was found by comparing with a FEBio run | `quad_facet_points(rule="nodal")`, `tri_facet_points(order="nodal")`, both added |
+| Exclusion | None, neighbors included | `exclusion="none"` |
+| `w_tol` | Declared, not used | No effect; the coverage report says so |
+| `R0_min` | Compared with the squared reference distance (question 21 of [open_questions.md](open_questions.md)) | Refused above zero |
+| Law, force, stiffness | Those of the contact potential, every point pair in range once | The same kernels |
+
+**Measured.** `bk_edge_on_plate` (added: the edge of a bar of hex8 pressed onto a plate, the edge nodes free): FEBio's 47 iterations; displacement of every node to 1e-12 and stress to 2e-12 of the largest value, against FEBio 4.13.0 (`e4df3f8`), on CPU and on a Tesla P100. One edge element against one facet: the force equals FEBio's sum over the point pairs written out on the host (1e-13), and the tangent equals central differences of the force at fixed weights (1e-6). `tests/test_edge_to_surface.py`.
+
+**Gradients.** `kc` is a parameter of the system. Its adjoint gradient is approximate, 2 percent on this case: FEBio's law has the current lengths and areas as integration weights and does not differentiate them. The contact potential between surfaces has a smooth form with reference weights for exact gradients; this interface has FEBio's form only. A smooth form of it is a decision for MJ.
+
+**Not built.** `R0_min` above zero; `kc` on a load curve; FEBio's other edge interface, `edge-to-surface sliding contact`.
+
 ## 10. Reserved
 
 - Tied contact. `sticky`, which the dilation model uses, is built since November 29 in its penalty form ([contact.md](contact.md#sticky-contact-penalty-form)), and the coverage report reads the dilation model ([valve_workflow.md](valve_workflow.md), section 7); no run of it is held by a test.

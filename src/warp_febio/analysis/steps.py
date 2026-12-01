@@ -45,7 +45,7 @@ import warp as wp
 from ..assembly.system import SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
-from ..contact import sliding_elastic, sticky
+from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
@@ -143,6 +143,16 @@ def contact_support(record, model):
     return inspect_contact(record, model)
 
 
+def constraint_support(record, model):
+    """Coverage of one record of a Constraints section: (status, note), or
+    None for a constraint this run path does not know."""
+    for module in (slide_line, edge_to_surface):
+        known = module.inspect_constraint(record, model)
+        if known is not None:
+            return known
+    return None
+
+
 def contact_records(model) -> list:
     """The contact interfaces of the model and of its steps."""
     return [record for record, _ in records_and_steps(model, "contact")]
@@ -158,7 +168,7 @@ def inspect_model(model):
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
         contact_support=contact_support,
-        constraint_support=slide_line.inspect_constraint,
+        constraint_support=constraint_support,
         several_steps=True,
         tied_rigid_nodes=True,
         surface_conditions=True,
@@ -514,6 +524,8 @@ def build_system(
     for section in model.other_sections:
         if section.tag == "Constraints":
             for r in section.children:
+                if r.type == edge_to_surface.TYPE:
+                    terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device))
                 if r.type == slide_line.TYPE:
                     terms.append(slide_line.SlideLine(r, model, fields, device))
                     terms[-1].tangent = slide_line_tangent
