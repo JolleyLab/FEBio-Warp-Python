@@ -107,7 +107,10 @@ Taken from `FEBioMech/FEContactPotential.cpp` and
 * Contact points are facet Gauss points (2x2 per quad, 3 per triangle by default;
   16 and 7 with `integration_rule="higher-order"`); the edge-to-surface variant
   uses nodal integration on 2-node line elements (FE_LINE2NI: a point at each
-  node, weight 1). Weights are current Jacobian times rule weight on each side.
+  node, weight 1), and on the facets of its surface too (FE_QUAD4NI, FE_TRI3NI:
+  the surface of a surface constraint is built with nodal integration,
+  `FESurfaceConstraint::UseNodalIntegration`; seen against a FEBio run, where
+  Gauss points on the facets were off by a quarter). Weights are current Jacobian times rule weight on each side.
   `kc` is unscaled. The grid cell size is at least `R_out`; pairs are activated
   per element pair; the tangent is the full pair Hessian.
 * By default element pairs that share a node are skipped (`exclude_neighbors`

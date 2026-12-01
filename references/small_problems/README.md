@@ -54,6 +54,8 @@ twisted out of plane, whose reference is from a build of the same commit with MK
 solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot file
 (`tests/test_beam_febio.py`; docs/design/beams.md), and `bm_spun_arm`, the beam in a dynamic step, turned
 about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
+FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a bar pressed onto a plate
+(`tests/test_edge_to_surface.py`, same build; docs/design/contact_in_run.md, section 9a);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and

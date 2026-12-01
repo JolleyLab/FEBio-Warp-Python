@@ -195,6 +195,14 @@
   ]
  },
  {
+  "case": "bk_edge_on_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface contact potential",
+   "Edge"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [

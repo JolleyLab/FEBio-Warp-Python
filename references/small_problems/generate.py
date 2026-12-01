@@ -820,6 +820,96 @@ def body_force_block():
     )
 
 
+def edge_on_plate():
+    """An edge pressed onto a plate under the edge-to-surface contact potential.
+
+    A neo-Hookean plate of 3 x 3 x 1 hex8 (1.5 x 1.5 x 0.5, E = 1,
+    v = 0.3), bottom face fixed. Above it a bar of 3 x 1 x 1 hex8 of the
+    same material, 1.1 long with a square section of side 0.4, turned by 45
+    degrees about its axis so that one of its long edges points down, 0.6
+    above the plate; its nodes do not line up with those of the plate. The
+    nodes of the bar away from that edge are lowered by 0.45 over ten static
+    steps, their other components fixed. The four nodes of the edge itself
+    are free: they are held by the bar and pushed back by the plate.
+
+    The constraint is FEBio's `edge-to-surface contact potential`
+    (FEEdgeToSurfaceContactPotential) between that edge and the top surface
+    of the plate, with the law of the contact potential (kc = 1e-2, p = 4,
+    R_in = 0.3, R_out = 0.5). An edge element has its two integration
+    points at its nodes, each with half its current length (FE_LINE2NI); a
+    facet has FEBio's four Gauss points.
+
+    Logged: the displacement of every node, so the edge nodes show how the
+    contact force is shared between them and the plate how it is spread
+    over the facets, and the stress of every element. No suite or
+    repository input uses this interface. (FEBio's nodal reaction does not
+    count contact forces, so a reaction at prescribed edge nodes would be
+    zero and show nothing: the edge nodes are left free for that reason.)
+    """
+    plate = Grid((3, 3, 1), (1.5, 1.5, 0.5))
+    root = 1.0 / math.sqrt(2.0)
+
+    def turned(x, y, z):
+        # The bar's section turned by 45 degrees about x: its edge y = z = 0
+        # is the lowest, at z = 1.1, above the line y = 0.7 of the plate, off its
+        # middle in x and in y.
+        return (0.15 + x, 0.7 + (y - z) * root, 1.1 + (y + z) * root)
+
+    bar = Grid(
+        (3, 1, 1), (1.1, 0.4, 0.4), first_node=max(plate.nodes) + 1, first_elem=len(plate.elems) + 1, mapping=turned
+    )
+    edge_nodes = [bar.nid(i, 0, 0) for i in range(4)]
+    driven = [n for n in bar.nodes if n not in edge_nodes]
+    edge_rows = "\n".join(
+        f'\t\t\t<line2 id="{k + 1}">{edge_nodes[k]},{edge_nodes[k + 1]}</line2>' for k in range(3)
+    )
+    return deck(
+        inspect.cleandoc(edge_on_plate.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                plate.nodes_xml("Plate"),
+                bar.nodes_xml("Bar"),
+                plate.elems_xml("PartPlate"),
+                bar.elems_xml("PartBar"),
+                nodeset("base", plate.face_nodes(2, 0)),
+                nodeset("driven", driven),
+                f'\t\t<Edge name="wire">\n{edge_rows}\n\t\t</Edge>',
+                surface("plate_top", plate.face_quads(2, 1)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<SolidDomain name="PartPlate" mat="m"/>',
+                '\t\t<SolidDomain name="PartBar" mat="m"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="base" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="guide" node_set="driven" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>0</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="lower" node_set="driven" type="prescribed displacement">\n'
+                '\t\t\t<dof>z</dof>\n\t\t\t<value lc="1">-0.45</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Constraints",
+                '\t\t<constraint name="wire_on_plate" type="edge-to-surface contact potential" surface="plate_top">\n'
+                "\t\t\t<kc>1e-2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n\t\t\t<R_out>0.5</R_out>\n"
+                "\t\t\t<R0_min>0</R0_min>\n\t\t\t<w_tol>0</w_tol>\n"
+                "\t\t\t<edgelist>wire</edgelist>\n\t\t</constraint>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def beam_cantilever_3d():
     """FEBio's beam, `linear-beam`, bent and twisted out of its plane.
 
@@ -3229,6 +3319,8 @@ def main() -> None:
         beam_cantilever_3d(), 2, ["linear-beam", "line2", "line3", "zero rotation", "nodal_load", "plot variables"])  # fmt: skip
     cases["bm_spun_arm"] = (
         beam_spun_arm(), 2, ["linear-beam", "dynamic", "prescribed rotation", "load controller math"])  # fmt: skip
+    cases["bk_edge_on_plate"] = (
+        edge_on_plate(), 2, ["edge-to-surface contact potential", "Edge"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
