@@ -247,7 +247,7 @@ class RunPath(unittest.TestCase):
         report = inspect_model(read_feb(path))
         self.assertTrue(report.runnable)
         notes = " ".join(e.note for e in report.entries)
-        self.assertIn("w_tol is applied per point pair", notes)
+        self.assertIn("w_tol and R0_min decide which element pairs are active", notes)
         self.assertIn("scales the Newton tangent only", notes)
 
 

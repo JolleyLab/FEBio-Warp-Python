@@ -105,7 +105,7 @@ def _pair_force_sum(
     s = r / r_out[c]
     if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         return
-    wp.atomic_add(total, 0, weight[i] * weight[j] * kcs[c] * g_force(s, p[c], s_in[c], c1[c], c2[c]))
+    wp.atomic_add(total, 0, f64(pair_on[k]) * weight[i] * weight[j] * kcs[c] * g_force(s, p[c], s_in[c], c1[c], c2[c]))
 
 
 @wp.kernel

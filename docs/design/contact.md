@@ -117,13 +117,15 @@ Taken from `FEBioMech/FEContactPotential.cpp` and
   facet normal) are element-pair activation gates: one Gauss-point pair that
   passes activates the whole element pair, which is then summed without
   rechecking. `check_intersections` runs an edge-facet test and cuts the step.
-* **Where this module differs.** `R0_min` and `w_tol` are applied per point
-  pair, not per element pair, and `w_tol` passes if either point's normal
-  passes. FEBio's edge-to-surface variant declares `w_tol` but does not use it;
+* **Where this module differs.** Used on its own, without the tables of
+  which point belongs to which facet, `R0_min` and `w_tol` are applied per
+  point pair, and `w_tol` passes if either point's normal passes. In a run
+  with FEBio's form of the law they are FEBio's tests of an element pair,
+  by the normal of the primary element (`flag_pairs_by_element` of
+  `contact/search.py`, built November 30, 2026: the list holds every point
+  pair in range and each carries the number of times FEBio sums it, 0 to 2). FEBio's edge-to-surface variant declares `w_tol` but does not use it;
   here it acts through the surface point's normal. `check_intersections` is not
-  implemented (a count of facet crossings is, in `contact/intersections.py`). A facet-level match with FEBio at `w_tol > 0` should therefore
-  not be expected yet; an element-pair activation mode is the next step for
-  the reference tier.
+  implemented (a count of facet crossings is, in `contact/intersections.py`).
 * **Pair multiplicity (for Steve's review).** `Update` activates element pairs
   from every primary element, and `LoadVector`/`ElementForce` and
   `StiffnessMatrix`/`ElementStiffness` add each activated pair to both
@@ -224,7 +226,7 @@ Each row points to where the detail is. IDs follow the scheme of the design set 
 | N1 | Pair multiplicity in self-contact | FEBio appears to add each self-contact pair twice. (a) The unordered sum, `scale` 1. (b) `scale` 2, as FEBio appears to | Match FEBio once the reading is confirmed | Steve | "FEBio equivalence" above |
 | N2 | How `kc` is specified with more than one pair class | (a) A wire radius absorbed into `R_in`, as FEBio's edge-to-surface potential. (b) A radius offset per point with common `R_in` and `R_out`. And `kc` as an input, or derived from a target force and gap | Not settled | Steve, the group | "Open question for review" below |
 | N3 | Integration weights | (a) Current weights, as FEBio, where the force is not the gradient of the energy. (b) Reference weights, where energy, force and tangent are exact derivatives of one another | (a) for comparison with FEBio; (b), the default here, where exact derivatives matter. Which one a FEBio block selects is to settle | Steve, Warp team | "What differentiates" below |
-| N4 | The `w_tol` and `R0_min` gates | Per element pair, as FEBio, or per point pair, as here | See decision K3 in the [contact in a run note](contact_in_run.md#7-decision-points) | Steve | |
+| N4 | The `w_tol` and `R0_min` gates | Per element pair, as FEBio, or per point pair | Per element pair in a run with FEBio's form, built November 30, 2026. See decision K3 in the [contact in a run note](contact_in_run.md#7-decision-points) | Steve | |
 | N5 | Residual sign | FEBio's, or the one documented here | See decision K1 in the same note | Steve | |
 | N6 | The tangent Newton uses | (a) The full pair Hessian. (b) The projected one | (a) first, (b) as the fallback | Steve | "Rules the solver must apply" below |
 | N7 | Precision | Double throughout, or single for queries and later for kernels | Double for now; see decision T11 in the [materials note](materials.md) | Warp team | "Not yet implemented" below |
@@ -340,8 +342,9 @@ first two derivatives vanish at `R_out`.
 
 ## Not yet implemented
 
-* Element-pair activation for `w_tol` and `R0_min`, and `check_intersections`,
-  from `FEContactPotential` (reference tier only).
+* `check_intersections` from `FEContactPotential` (reference tier only).
+  Element-pair activation for `w_tol` and `R0_min` is built for a run
+  (November 30, 2026).
 * `SlidingContact` (penalty and augmented Lagrangian with Coulomb friction,
   `wp.Mesh` closest-point queries) and `TiedContact`, behind
   `ContactInterface`. Sticky contact is built in its penalty form, as a term
