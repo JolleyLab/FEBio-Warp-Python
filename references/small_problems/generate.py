@@ -820,6 +820,118 @@ def body_force_block():
     )
 
 
+def beam_cantilever_3d():
+    """FEBio's beam, `linear-beam`, bent and twisted out of its plane.
+
+    Two cantilevers, each clamped at one end (displacement and rotation
+    fixed) and loaded at the other by nodal forces and moments that ramp up
+    over ten static steps:
+
+    - "Straight2": four line2 elements along (2, 1, 0.5) / |.|, length 2;
+      a force (0, 0.16, -0.24) and a moment (0.16, 0, 0.24) at the tip.
+    - "Straight3": two line3 elements along z, length 2; a force
+      (0.24, -0.16, 0) and a moment (0.08, 0.16, 0.16) at the tip. The tips
+      turn by about a radian.
+
+    The section has different stiffnesses in every direction (E = 10,
+    G = 4, A = 1, A1 = 0.8, A2 = 0.7, I1 = 0.05, I2 = 0.08), so bending
+    about the two axes, shear, extension and torsion all act, and the
+    rotations of the cross sections are about axes that change along the
+    beam and from iterate to iterate. The suite problems bt02 and bt03 bend
+    in one plane, where rotations add like numbers; here they do not. The
+    elements are not along a coordinate axis in the first part, so the rule
+    for the element frame matters too.
+
+    The stiffness of the beam is not symmetric, so FEBio needs a linear
+    solver that takes a non-symmetric matrix (Pardiso): this reference is
+    made with a FEBio build with MKL. The plot file is stored with it, for
+    the nodal rotation and the four beam variables.
+    """
+    def unit(v):
+        length = math.sqrt(sum(c * c for c in v))
+        return [c / length for c in v]
+
+    a = unit((2.0, 1.0, 0.5))
+    first = [(0.5 * k * a[0], 0.5 * k * a[1], 0.5 * k * a[2]) for k in range(5)]
+    second = [(1.0, 2.0, 0.5 * k) for k in range(5)]
+    nodes = first + second
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i + 1}">{x:.15g},{y:.15g},{z:.15g}</node>' for i, (x, y, z) in enumerate(nodes)
+    )
+    line2 = "\n".join(f'\t\t\t<elem id="{k + 1}">{k + 1},{k + 2}</elem>' for k in range(4))
+    # line3: the two ends, then the middle (FEBio's order).
+    line3 = "\n".join(
+        f'\t\t\t<elem id="{5 + k}">{6 + 2 * k},{8 + 2 * k},{7 + 2 * k}</elem>' for k in range(2)
+    )
+    material = (
+        '\t\t<material id="1" name="wire" type="linear-beam">\n'
+        "\t\t\t<density>1</density>\n\t\t\t<E>10</E>\n\t\t\t<G>4</G>\n"
+        "\t\t\t<A>1</A>\n\t\t\t<A1>0.8</A1>\n\t\t\t<A2>0.7</A2>\n"
+        "\t\t\t<I1>0.05</I1>\n\t\t\t<I2>0.08</I2>\n\t\t</material>"
+    )
+
+    def load(name, node_set, dof, value):
+        return (
+            f'\t\t<nodal_load name="{name}" node_set="{node_set}" type="nodal_load">\n'
+            f"\t\t\t<relative>0</relative>\n\t\t\t<dof>{dof}</dof>\n"
+            f'\t\t\t<scale lc="1">{value:g}</scale>\n\t\t</nodal_load>'
+        )
+
+    loads = [
+        load("f2y", "tip2", "y", 0.16), load("f2z", "tip2", "z", -0.24),
+        load("m2u", "tip2", "u", 0.16), load("m2w", "tip2", "w", 0.24),
+        load("f3x", "tip3", "x", 0.24), load("f3y", "tip3", "y", -0.16),
+        load("m3u", "tip3", "u", 0.08), load("m3v", "tip3", "v", 0.16), load("m3w", "tip3", "w", 0.16),
+    ]  # fmt: skip
+    text = deck(
+        inspect.cleandoc(beam_cantilever_3d.__doc__),
+        [
+            control(steps=10, dt=0.1).replace(
+                "<symmetric_stiffness>symmetric</symmetric_stiffness>",
+                "<symmetric_stiffness>non-symmetric</symmetric_stiffness>",
+            ),
+            section("Material", material),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="line2" name="Straight2">\n{line2}\n\t\t</Elements>',
+                f'\t\t<Elements type="line3" name="Straight3">\n{line3}\n\t\t</Elements>',
+                nodeset("clamped", (1, 6)),
+                nodeset("tip2", (5,)),
+                nodeset("tip3", (10,)),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<BeamDomain name="Straight2" mat="wire" type="linear-beam"/>',
+                '\t\t<BeamDomain name="Straight3" mat="wire" type="linear-beam"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="clamped" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp" node_set="clamped" type="zero rotation">\n'
+                "\t\t\t<u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof>\n\t\t</bc>",
+            ),
+            section("Loads", *loads),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                + "".join(
+                    f'\t\t\t<var type="{name}"/>\n'
+                    for name in (
+                        "displacement", "rotation", "beam stress", "beam stress couple", "beam strain",
+                        "beam curvature",
+                    )
+                )
+                + "\t\t</plotfile>",
+                '\t\t<logfile>\n\t\t\t<node_data data="ux;uy;uz" delim=","/>\n\t\t</logfile>',
+            ),
+        ],
+    )
+    return text
+
+
 def surface_reaction_block():
     """The plot variable `surface reaction force` on a fixed face.
 
@@ -3026,6 +3138,8 @@ def main() -> None:
         tet4_damped_block(), 2, ["tet4", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
     cases["bk_surface_reaction_force"] = (
         surface_reaction_block(), 2, ["surface reaction force", "plot variables", "const", "nodal_load"])  # fmt: skip
+    cases["bm_cantilever_3d"] = (
+        beam_cantilever_3d(), 2, ["linear-beam", "line2", "line3", "zero rotation", "nodal_load", "plot variables"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip

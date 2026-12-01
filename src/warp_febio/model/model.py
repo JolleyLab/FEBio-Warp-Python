@@ -49,6 +49,7 @@ ELEMENT_NODES = {
     "quad4": 4,
     "tri3": 3,
     "line2": 2,
+    "line3": 3,
 }
 
 # Facet type strings used inside <Surface>.

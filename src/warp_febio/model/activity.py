@@ -66,16 +66,20 @@ OPEN, FIXED, PRESCRIBED = 0, 1, 2
 
 # Components in the order of the last axis of `ActivityTable.kind`: the
 # displacement, then the shell displacement (FEBio's x, y, z, sx, sy, sz).
-COMPONENTS = ("x", "y", "z", "sx", "sy", "sz")
+COMPONENTS = ("x", "y", "z", "sx", "sy", "sz", "u", "v", "w")
 
 # Conditions the replay understands, with the components each may name.
 FIXED_CONDITIONS = {
     "zero displacement": ("x", "y", "z"),
     "zero shell displacement": ("sx", "sy", "sz"),
+    # FEFixedRotation: the rotation vector of a beam node.
+    "zero rotation": ("u", "v", "w"),
 }
 PRESCRIBED_CONDITIONS = {
     "prescribed displacement": ("x", "y", "z"),
     "prescribed shell displacement": ("sx", "sy", "sz"),
+    # FEPrescribedRotation.
+    "prescribed rotation": ("u", "v", "w"),
 }
 # Prescribed conditions on a surface that name the three displacement
 # components of every node of it (constraints/normal_displacement.py).

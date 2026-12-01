@@ -614,10 +614,12 @@ def _inspect_control(control, rep, where, dynamic_support=None):
 _BC_FLAGS = {
     "zero displacement": ("x_dof", "y_dof", "z_dof"),
     "zero shell displacement": ("sx_dof", "sy_dof", "sz_dof"),
+    "zero rotation": ("u_dof", "v_dof", "w_dof"),
 }
 _BC_PRESCRIBED = {
     "prescribed displacement": ("x", "y", "z"),
     "prescribed shell displacement": ("sx", "sy", "sz"),
+    "prescribed rotation": ("u", "v", "w"),
 }
 
 

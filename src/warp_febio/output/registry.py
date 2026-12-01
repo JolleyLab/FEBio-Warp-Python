@@ -271,6 +271,19 @@ def _surface_reaction_note(model) -> str:
     return "; ".join(notes)
 
 
+def _rotation(model, state):
+    return state.rotation
+
+
+def _beam(variable: str):
+    """Producer for a beam variable kept by part name."""
+
+    def values(model, state):
+        return {name: kept[variable] for name, kept in state.beam.items() if variable in kept}
+
+    return values
+
+
 # FEPlotNodeDisplacement(PLT_VEC3F, FMT_NODE).
 register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC3F, FMT_NODE, _displacement))
 # FEPlotElementStress(PLT_MAT3FS, FMT_ITEM): the mean over the integration
@@ -309,6 +322,21 @@ register(
         named_surface_only=True,
     )
 )
+# FEPlotNodeRotation(PLT_VEC3F, FMT_NODE): the nodal rotation vector u, v, w
+# of a model with beams, as FEBio holds it (zero at a node without one).
+register(PlotVariable("rotation", "FEPlotNodeRotation", "nodal", PLT_VEC3F, FMT_NODE, _rotation))
+# The beam variables (FEPlotBeamStress, FEPlotBeamStressCouple,
+# FEPlotBeamStrain, FEPlotBeamCurvature; PLT_VEC3F, FMT_ITEM), on beam
+# domains only: the mean over the two integration points of the spatial
+# stress t, the stress couple m, and the strain and curvature measures
+# turned to the current frame, R Gamma and R Kappa (elements/beam_domain.py).
+for _name, _class in (
+    ("beam stress", "FEPlotBeamStress"),
+    ("beam stress couple", "FEPlotBeamStressCouple"),
+    ("beam strain", "FEPlotBeamStrain"),
+    ("beam curvature", "FEPlotBeamCurvature"),
+):
+    register(PlotVariable(_name, _class, "domain", PLT_VEC3F, FMT_ITEM, _beam(_name)))
 # FEPlotDiscreteElementForce(PLT_VEC3F, FMT_ITEM): the force vector of each
 # spring, F e (FEDiscreteElasticMaterialPoint::m_Ft), on the discrete
 # domains only; Save returns false for every other domain. The log variable

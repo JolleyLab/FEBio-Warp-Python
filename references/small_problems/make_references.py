@@ -40,7 +40,13 @@ from pathlib import Path
 HERE = Path(__file__).parent
 
 #: Cases whose plot file and log data files are kept (see the docstring).
-KEEP_FILES = ("vo_fold_with_chords", "ch_truss_chords", "ch_spring_zero_lengths", "bk_surface_reaction_force")
+KEEP_FILES = (
+    "vo_fold_with_chords",
+    "ch_truss_chords",
+    "ch_spring_zero_lengths",
+    "bk_surface_reaction_force",
+    "bm_cantilever_3d",
+)
 
 RECORD = re.compile(
     r"Data Record #(\d+)\n=+\nStep = \d+\nTime = ([^\n]+)\nData = ([^\n]+)\n((?:[^\n]+\n)*)"

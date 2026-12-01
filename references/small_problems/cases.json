@@ -173,6 +173,18 @@
   ]
  },
  {
+  "case": "bm_cantilever_3d",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "line3",
+   "zero rotation",
+   "nodal_load",
+   "plot variables"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [

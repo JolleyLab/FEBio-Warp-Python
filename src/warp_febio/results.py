@@ -83,6 +83,10 @@ class StateResult:
     reaction_force: np.ndarray | None = None
     #: Nodal velocity (N, 3) in a dynamic step (FEBio's vx, vy, vz), else None.
     velocity: np.ndarray | None = None
+    #: FEBio's nodal rotation vectors (N, 3) of a model with beams, else None.
+    rotation: np.ndarray | None = None
+    #: Beam plot variables by part name: {"beam stress": (E, 3), ...}.
+    beam: dict = field(default_factory=dict)
     truss_stretch: dict = field(default_factory=dict)
     axial_force: dict = field(default_factory=dict)
     discrete: dict = field(default_factory=dict)

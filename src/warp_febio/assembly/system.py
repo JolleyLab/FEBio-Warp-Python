@@ -81,6 +81,11 @@ class State:
     # Index of the analysis step the state was solved in (System.set_step).
     # The reverse sweep sets the system to it before it linearizes.
     step: int = 0
+    # A model with beams only: the entries the next time step starts from,
+    # which differ from `u` at the rotation of a beam node once it has
+    # turned by more than 2 pi (solvers/nonlinear/newton.py,
+    # `_rotation_totals`). None otherwise, and then `u` is what it starts from.
+    rotation_total: wp.array | None = None
 
 
 @dataclass
@@ -178,6 +183,13 @@ class Term:
         pairing for contact, current facet geometry for a follower load).
         Returns a status code from materials/status.py."""
         return OK
+
+    def begin_time_step(self) -> None:
+        """Called once before the first iterate of every time step attempt.
+        FEBio counterpart: the PreSolveUpdate of a domain, which moves the
+        history of its material points on. Nothing for most terms; the beam
+        domain takes the rotations of the last converged state as those the
+        time step starts from (elements/beam_domain.py)."""
 
     def activate(self, state: State) -> None:
         """Called once when an analysis step in which the term starts to act

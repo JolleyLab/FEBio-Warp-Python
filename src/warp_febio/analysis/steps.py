@@ -49,7 +49,8 @@ from ..contact import sliding_elastic, sticky
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
-from ..discretization.fields import FIXED, PRESCRIBED, build_field_table
+from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
+from ..elements import beam_domain
 from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
@@ -82,8 +83,39 @@ def domain_support(kind, element_type, domain_type) -> bool:
     return kind == "SolidDomain" and element_type in FEM_ELEMENTS and domain_type in (None, "elastic-solid")
 
 
+def is_beam(model, block, dom) -> bool:
+    """A part FEBio runs as FEElasticBeamDomain: a line part whose material
+    is "linear-beam" (FEBio chooses the domain from the material class)."""
+    return dom.kind == "BeamDomain" and block.febio_type in beam_domain.ELEMENTS and is_beam_material(model, dom)
+
+
+def beam_coverage(model, block, dom) -> list:
+    """Coverage rows of a beam part: the domain, its settings, its material."""
+    where = f"part {block.name}"
+    material = model.material(dom.material)
+    rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, "")]
+    if dom.params.attrs.get("type") not in (None, beam_domain.TYPE):
+        rows.append(("domain", str(dom.params.attrs.get("type")), NOT_SUPPORTED, where, "with a linear-beam material"))
+    for c in dom.params.children:
+        rows.append(("domain setting", c.tag, NOT_SUPPORTED, where, ""))
+    dynamic = is_dynamic(model)
+    rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
+    for c in material.params.children:
+        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)) or c.attrs.get("lc"):
+            rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", ""))
+        elif c.tag == "density" and not dynamic:
+            rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
+        else:
+            rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
+    if dynamic:
+        rows.append(("analysis", "DYNAMIC with a beam", NOT_SUPPORTED, where, "the inertia of the beam"))
+    return rows
+
+
 def line_support(model, block, dom):
-    """Coverage rows of a truss part, or None for any other part."""
+    """Coverage rows of a truss or a beam part, or None for any other part."""
+    if is_beam(model, block, dom):
+        return beam_coverage(model, block, dom)
     return truss_coverage(model, block, dom) if is_truss(block, dom) else None
 
 
@@ -157,6 +189,21 @@ def select_domain(
     dom = model.domain_of(block.name)
     if rigid.is_geometry_rigid_part(model, block.name):
         return rigid.RigidGeometryPart(block.name)
+    if is_beam(model, block, dom):
+        material = model.material(dom.material)
+        # FEElasticBeamMaterial: density 1 and everything else 0 unless given.
+        defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
+        params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
+        return beam_domain.BeamDomain(
+            block.name,
+            block.febio_type,
+            model.mesh.nodes[block.connectivity],
+            fields.entries_of("displacement", block.connectivity),
+            fields.entries_of("rotation", block.connectivity),
+            params,
+            fields.count,
+            device,
+        )
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
     bound, _ = bind_material(model.material(dom.material), model)
@@ -586,6 +633,11 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     out.reaction_force = reaction[fields.entries_of("displacement")]
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]
+    turned = fields.entries_of("rotation")
+    if (turned >= 0).any():
+        # FEBio's nodal variable "rotation": zero at a node without one.
+        out.rotation = np.zeros((len(turned), 3))
+        out.rotation[turned >= 0] = u[turned[turned >= 0]]
     shell = fields.entries_of("shell displacement")
     if (shell >= 0).any():
         out.shell_displacement = np.zeros((len(shell), 3))
@@ -630,6 +682,11 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             ):
                 for name, values in term.plot_by_set(variable).items():
                     out.discrete.setdefault(name, {})[variable] = values
+            continue
+        if getattr(term, "febio_type", "") == beam_domain.TYPE:
+            # A beam has section resultants, kept under FEBio's plot
+            # variable names, and no stress tensor here.
+            out.beam[term.name] = {name: term.plot(name) for name in beam_domain.PLOT_VARIABLES}
             continue
         if term.element_type == "line2":
             out.truss_stretch[term.name] = term.plot("truss stretch")
