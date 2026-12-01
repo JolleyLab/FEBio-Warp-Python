@@ -24,13 +24,14 @@ e4df3f8, GCC 11.5, no MKL, skyline, one thread), at the last state. The
 comparison is to FEBio's convergence tolerances over 100 dynamic steps with
 contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
-at the test. It is in the full tier on a GPU only. On a Quadro RTX 8000 the
-run takes about 2.5 minutes with cuDSS, which the test uses when nvmath-python
-and CuPy can be imported (the linear solver "cudss-padded"), and about 18
-minutes without it, where the "direct" solve is SciPy's sparse LU on one CPU
-core; on CPU it takes 34 minutes (FEBio: 2 hours 42 minutes on one thread).
-cuDSS is not a dependency of the project (docs/design/linear_solve.md,
-section 6). The test prints a line every 50 time steps.
+at the test. It is in the full tier, on a GPU with cuDSS only (the linear
+solver "cudss-padded"; nvmath-python and CuPy, which are not dependencies of
+the project: CONTRIBUTING, "Writing and running tests"), and is skipped
+without it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without
+cuDSS the "direct" solve is SciPy's sparse LU on one CPU core and the same
+run takes about 18 minutes on that GPU and 34 on CPU (FEBio: 2 hours 42
+minutes on one thread), which is why the test does not run that way. It
+prints a line every 50 time steps.
 """
 
 import hashlib
@@ -54,7 +55,7 @@ from febio_warp.loads import mass_damping
 wp.config.quiet = True
 
 REPOSITORY = os.environ.get("FEBIO_MODEL_REPOSITORY")
-#: cuDSS is optional and not a dependency of the project; found as in tests/test_cudss_reuse.py.
+#: cuDSS is not a dependency of the project; found as in tests/test_cudss_reuse.py.
 HAVE_CUDSS = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references" / "model_repository"
 PROJECT_153 = (
@@ -109,7 +110,11 @@ class Project153(unittest.TestCase):
         self.assertTrue(system.report.runnable)
 
     @full_tier("Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact")
-    @unittest.skipUnless(wp.get_device(DEVICE).is_cuda, "on a GPU only: the run takes far longer on CPU")
+    @unittest.skipUnless(
+        wp.get_device(DEVICE).is_cuda and HAVE_CUDSS,
+        "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N: about 2.5 minutes with cuDSS on a GPU, "
+        "18 without it and 34 on CPU",
+    )
     def test_parametric_mitral_against_febio(self):
         path = project_file(153, "Parametric_Mitral.feb")
         ref = json.loads((REFERENCES / "project_153_Parametric_Mitral.json").read_text())
@@ -117,18 +122,17 @@ class Project153(unittest.TestCase):
             self.skipTest(f"{path} is not the file the reference was made from")
         model = read_feb(path)
         # The linear solver. The pattern of the tangent changes as contact
-        # pairs come and go. With cuDSS at hand (optional: nvmath-python and
-        # CuPy, as tests/test_cudss_reuse.py looks for them) the tangent is
-        # factored by cuDSS on the device, on the pattern that only grows
-        # ("cudss-padded", solvers/linear/cudss_reuse.py), so that the
-        # analysis is repeated only when a block appears that was never
-        # seen: 157 analyses for 1,119 factorizations here. Without cuDSS it
-        # is "direct", which for a model of this size is SciPy's sparse LU
-        # on one CPU core. Measured on one Quadro RTX 8000, December 1,
-        # 2026: 142 s against about 18 minutes, with the same step and
-        # iteration counts and the same differences from FEBio to the digits
-        # given below (docs/design/verification.md).
-        solver = "cudss-padded" if HAVE_CUDSS else "direct"
+        # pairs come and go, so the tangent is factored by cuDSS on the
+        # pattern that only grows ("cudss-padded", solvers/linear/
+        # cudss_reuse.py): the analysis is repeated only when a block
+        # appears that was never seen, 157 analyses for 1,119 factorizations
+        # here. Measured on one Quadro RTX 8000, December 1, 2026: 142 s,
+        # against about 18 minutes with "direct" (SciPy's sparse LU on one
+        # CPU core), with the same step and iteration counts and the same
+        # differences from FEBio to the digits given below
+        # (docs/design/verification.md). The test is skipped without cuDSS
+        # and does not fall back to "direct".
+        solver = "cudss-padded"
         # A line every 50 time steps, so that a long run is seen to move.
         count = {"steps": 0, "iterations": 0}
         start = time.perf_counter()
