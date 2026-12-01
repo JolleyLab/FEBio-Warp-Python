@@ -316,7 +316,7 @@ Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12b
 
 ## 10. Where the next features attach
 
-The table is the plan as first written. Built since, each as its row says and described in its own note: `mass damping`, nodal forces, chordae, the contact potential, several steps and dynamic analysis. Not built: penta6, tri3 and three-field domains, `pressure` on tri3 facets, beams, and rigid bodies that move.
+The table is the plan as first written. Built since, each as its row says and described in its own note: `mass damping`, nodal forces, chordae, the contact potential, several steps and dynamic analysis. Also built since (the notes of each say when): penta6, tri3 and three-field domains, `pressure` on tri3 facets (December 1, 2026), beams, and rigid bodies the input moves.
 
 | Feature | Attaches as | In |
 | --- | --- | --- |

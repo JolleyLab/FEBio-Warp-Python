@@ -241,6 +241,43 @@
   ]
  },
  {
+  "case": "sh_tri3_pressure",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sh_tri3_pressure_bottom",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "pressure",
+   "shell_bottom"
+  ]
+ },
+ {
+  "case": "sh_mixed_pressure",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "quad4",
+   "elastic-shell",
+   "pressure"
+  ]
+ },
+ {
+  "case": "bk_tet4_pressure",
+  "tier": 2,
+  "tags": [
+   "tet4",
+   "pressure"
+  ]
+ },
+ {
   "case": "sh_tri3_dynamic",
   "tier": 2,
   "tags": [

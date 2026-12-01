@@ -31,7 +31,9 @@ of `552138d`; where a case has been remade with the pinned build its values did
 not change (`ch_truss_chords`). They are not remade for the build string alone.
 
 FEBio-Warp is compared with these references in `tests/`. Compared today: the
-material point inputs (`mp_`); the three chord inputs (`ch_`); the two dynamic
+material point inputs (`mp_`); a pressure on tri3 facets, `sh_tri3_pressure`, `sh_tri3_pressure_bottom`,
+`sh_mixed_pressure` and `bk_tet4_pressure` (`tests/test_tri3_pressure.py`, the pinned build;
+docs/design/elements.md, section 6); the three chord inputs (`ch_`); the two dynamic
 inputs, `bk_mass_damping` and `sh_lee_sacks_pressure` (`tests/test_dynamics.py`);
 the constant body force, `bk_body_force` (`tests/test_body_force.py`; its reference
 is from the build at `e4df3f8` on the GPU workstation, GCC 11.5);
