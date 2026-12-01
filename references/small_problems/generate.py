@@ -706,6 +706,68 @@ def hgo_three_field_block():
     )
 
 
+def hgo_element_axes_block():
+    """Material axes per element, from <ElementData type="mat_axis">.
+
+    A 2 x 2 x 2 hex8 block of HGO unconstrained. The face x = 0 is held, the
+    face x = 1 is pulled 5 percent in x and held in y and z, and the other
+    nodes are free. Each of the eight elements has its own vectors a and d:
+    a turns about z by 20 degrees from one element to the next and tips out
+    of the plane, d is neither a unit vector nor perpendicular to a, so the
+    construction of the frame (e1 = a, e3 = a x d, e2 = e3 x e1, normalized)
+    is part of the comparison. The material also has a <mat_axis> of its
+    own, along the global axes: FEBio sets the element map as the material's
+    mat_axis, which replaces it (FEBioMeshDataSection4::ParseMaterialAxes).
+    With the free nodes, the displacements depend on the frames.
+    """
+    grid = Grid((2, 2, 2), (1, 1, 1))
+    rows = []
+    for lid in range(1, len(grid.elems) + 1):
+        angle = math.radians(20.0 * (lid - 1))
+        a = (1.5 * math.cos(angle), 1.5 * math.sin(angle), 0.1 * (lid - 4))
+        d = (-0.7 * math.sin(angle) + 0.2, 0.7 * math.cos(angle), 0.3)
+        rows.append(
+            f'\t\t\t<e lid="{lid}">\n'
+            f"\t\t\t\t<a>{a[0]:.12g},{a[1]:.12g},{a[2]:.12g}</a>\n"
+            f"\t\t\t\t<d>{d[0]:.12g},{d[1]:.12g},{d[2]:.12g}</d>\n"
+            "\t\t\t</e>"
+        )
+    return deck(
+        inspect.cleandoc(hgo_element_axes_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "hgo_unconstrained")),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("x0", grid.face_nodes(0, 0)),
+                nodeset("x1", grid.face_nodes(0, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "MeshData",
+                '\t\t<ElementData type="mat_axis" elem_set="Part1">\n' + "\n".join(rows) + "\n\t\t</ElementData>",
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="hold" node_set="x0" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="guide" node_set="x1" type="zero displacement">\n'
+                "\t\t\t<x_dof>0</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="pull" node_set="x1" type="prescribed displacement">\n'
+                '\t\t\t<dof>x</dof>\n\t\t\t<value lc="1">0.05</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output(
+                f'<element_data data="{S_VARS}" delim=","/>',
+                '<node_data data="ux;uy;uz;Rx;Ry;Rz" delim=","/>',
+            ),
+        ],
+    )
+
+
 def damped_block(doc=None, damping="<C>2</C>", curves=(), steps=200):
     """Mass damping on a solid element.
 
@@ -3531,6 +3593,8 @@ def main() -> None:
         ["linear spring", "tension-only linear spring", "nonlinear spring"])  # fmt: skip
     cases["bk_hgo_three_field"] = (
         hgo_three_field_block(), 2, ["Holzapfel-Gasser-Ogden", "three-field-solid"])  # fmt: skip
+    cases["bk_hgo_element_axes"] = (
+        hgo_element_axes_block(), 2, ["HGO unconstrained", "ElementData mat_axis"])  # fmt: skip
     cases["bk_mass_damping"] = (damped_block(), 2, ["mass damping", "dynamic"])
     cases["bk_body_force"] = (body_force_block(), 2, ["const", "body force"])
     cases["bk_mass_damping_ramped"] = (

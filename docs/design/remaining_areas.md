@@ -43,7 +43,7 @@ What follows from this, with the state on November 28:
 - **What both applications share** is dynamic analysis, mass damping and the contact potential. All three exist as first templates. Pressure is a valve load.
 - **Both inputs set `rhoi` to 0**, which in FEBio gives alpha_f = 1, alpha_m = 2, beta = 1, gamma = 1.5. That case is the one built.
 - **The second open valve input** (`Dilation_Mitral.feb`, a clip) needs rigid bodies, joints, sticky contact and an interface declared in a step. All four are built for what its published step uses: a `contact potential` declared in a step, rigid bodies that the input moves read as geometry (the joints as the motion they prescribe), and `sticky` in its penalty form. The coverage report reads the public input and gives its published step as runnable (checked by hand on November 29, 2026; the input is not stored here, so no test holds it). No run of it is part of the tests and no comparison of a valve run with FEBio is claimed here: what the tiers hold are the small cases and the suite case of the pieces ([contact.md](contact.md#sticky-contact-penalty-form), [constraints.md](constraints.md)). The last step of the published clip procedure needs rigid bodies as unknowns, which are not built.
-- **Device elements.** The tri3 shell, penta6 and the three-field solid (in its penalty form) are built ([elements.md](elements.md), section 6). Per-element material axes are needed by TPVR and are not built. `normal displacement` is, since November 30 ([constraints.md](constraints.md)). Several steps, which TPVR also needs, are ([steps.md](steps.md)).
+- **Device elements.** The tri3 shell, penta6 and the three-field solid (in its penalty form) are built ([elements.md](elements.md), section 6). Per-element material axes are built too ([materials.md](materials.md)). `normal displacement` is, since November 30 ([constraints.md](constraints.md)). Several steps, which TPVR also needs, are ([steps.md](steps.md)).
 
 ## 2. The path
 
@@ -58,7 +58,7 @@ flowchart TB
     con["Contact in the run<br/>term, own matrix<br/><i>template</i>"]
     lin["Linear solve and<br/>nonlinear strategy<br/>sparse LU, cuDSS,<br/>FEBio's quasi-Newton<br/><i>template; preconditioners<br/>not studied</i>"]
     out["Output registry<br/>plot and log variables<br/><i>template; the closure's<br/>outputs are written</i>"]
-    mat["Material layer<br/>tangent_scale built;<br/>per-element axes not yet<br/><i>pull request 2</i>"]
+    mat["Material layer<br/>tangent_scale and<br/>per-element axes built<br/><i>pull request 2</i>"]
 
     valve(["Valve closure<br/>quad4 shells, chordae, self-contact<br/><i>the open mitral input runs</i>"])
 
@@ -109,7 +109,7 @@ In the order of the path. Each note's decision points are linked.
 
 Not given a note of their own:
 
-- **Material items.** Per-element `mat_axis` (open item 3 of [integration.md](integration.md)) and a mixture's own `mat_axis` (open item 6) belong to the material layer and are not built. `tangent_scale` ("Found on the way" in the same note) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
+- **Material items.** Per-element `mat_axis` (open item 3 of [integration.md](integration.md)) is built for a single material. A mixture's own `mat_axis` (open item 6) belongs to the material layer and is not built. `tangent_scale` ("Found on the way" in the same note) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
 - **Assembly.** Decided on November 24 (full assembly). The record is [assembly.md](assembly.md).
 - **Sliding contact with friction, the superelastic nitinol law.** Design shells. FEBio's elastic beam is built since November 30, 2026, static and dynamic ([beams.md](beams.md)). The others: (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
 

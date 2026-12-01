@@ -77,6 +77,8 @@ a second step) and an elastic block held to an elastic slab, without release (`s
 `max_traction` and `snap_tol` (`st_block_released`), with nodes that come off and attach again
 (`st_block_reattached`), and declared in a second step with `snap_tol` (`st_block_snap_in_step`)
 (`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
+material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
+eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
 (`tests/test_contact_in_run.py`), and `bk_contact_potential_w_tol`, the first with `w_tol` 0.97, where
 FEBio's normal test per element pair and a test per point pair differ (same test file, the build at
