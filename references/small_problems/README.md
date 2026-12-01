@@ -70,8 +70,10 @@ rewrites those inputs with an indented comment, which changes their hashes and
 nothing else; restore them (`git checkout -- inputs`) and keep only the new
 input. The newer functions pass their docstring through `inspect.cleandoc` and
 give the same file under both. The others wait on the features they need:
-`bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on a
-prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
+`bk_hgo_three_field` on the three-field element, `bk_ring_in_tube` on the contact
+stiffness in the first right-hand side of a time step in which a prescribed surface moves
+(it is compared through t = 1.5, `tests/test_prescribed_deformation.py`, which also runs the
+`mp_` inputs through the run path), `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
 chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs, `vl_` valve-like cases.

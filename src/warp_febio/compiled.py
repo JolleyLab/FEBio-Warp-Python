@@ -30,7 +30,7 @@ except ImportError as err:  # the model and I/O layers work without Warp
         "(warp_febio.io, warp_febio.model) does not need it."
     ) from err
 
-from .constraints import normal_displacement
+from .constraints import normal_displacement, prescribed_deformation
 from .constraints.prescribed import PrescribedValueError, nodal_scale
 from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
@@ -115,6 +115,7 @@ def inspect(
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
     surface_conditions: bool = False,
+    deformation_conditions: bool = False,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -137,6 +138,8 @@ def inspect(
     with more than one step is not supported.
     surface_conditions: True if the run path reads the prescribed conditions
     on a surface (`normal displacement`, constraints/normal_displacement.py).
+    deformation_conditions: True if the run path reads the boundary condition
+    `prescribed deformation` (constraints/prescribed_deformation.py).
     tied_rigid_nodes: True if the run path reads the boundary condition
     "rigid", which ties a node set to a rigid body that is fixed or moved by
     the input.
@@ -406,7 +409,14 @@ def inspect(
         )
     tied = rigid_moved if tied_rigid_nodes else None
     for r in model.boundary:
-        _inspect_bc(r, model, rep, tied=tied, vector_conditions=surface_conditions)
+        _inspect_bc(
+            r,
+            model,
+            rep,
+            tied=tied,
+            vector_conditions=surface_conditions,
+            deformation_conditions=deformation_conditions,
+        )
     for step in model.steps:
         for r in step.boundary:
             # With several steps, the row says which step declares it.
@@ -418,6 +428,7 @@ def inspect(
                 tied=tied,
                 in_step=True,
                 vector_conditions=surface_conditions,
+                deformation_conditions=deformation_conditions,
             )
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
@@ -640,22 +651,34 @@ def _tied_support(r, model, tied, in_step) -> tuple:
     return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
 
 
-def _inspect_bc(r, model, rep, prefix="", tied=None, in_step=False, vector_conditions=False):
+def _inspect_bc(
+    r, model, rep, prefix="", tied=None, in_step=False, vector_conditions=False, deformation_conditions=False
+):
     where = prefix + (r.name or "")
     if r.tag == "bc" and r.type == RIGID_TIED:
         status, note = _tied_support(r, model, tied, in_step)
         rep.add("boundary condition", r.type, status, where, note)
         return
-    if r.tag == "bc" and r.type == normal_displacement.TYPE:
-        if not vector_conditions:
+    # Prescribed conditions with a module of their own: the condition's type
+    # -> (module, whether the run path reads it).
+    own_module = {
+        normal_displacement.TYPE: (normal_displacement, vector_conditions),
+        prescribed_deformation.TYPE: (prescribed_deformation, deformation_conditions),
+    }
+    if r.tag == "bc" and r.type in own_module:
+        module, read = own_module[r.type]
+        if not read:
             # A run path that does not read the condition.
             rep.add("boundary condition", r.type, NOT_SUPPORTED, where)
             return
-        supported, note = normal_displacement.inspect_condition(r, model)
+        supported, note = module.inspect_condition(r, model)
         if supported:
             # As for a prescribed displacement: FEBio stops with "Rigid
             # nodes cannot be prescribed".
-            nodes = normal_displacement.surface_nodes(normal_displacement.surface_of(model, r))
+            if module is normal_displacement:
+                nodes = normal_displacement.surface_nodes(normal_displacement.surface_of(model, r))
+            else:
+                nodes = model.mesh.node_set_indices(r.attrs["node_set"])
             for material, rigid_nodes in rigid_part_nodes(model).items():
                 shared = int(np.isin(nodes, rigid_nodes).sum())
                 if shared:

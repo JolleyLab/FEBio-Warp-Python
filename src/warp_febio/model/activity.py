@@ -33,6 +33,9 @@ Same as FEBio
     `normal displacement` (FEPrescribedNormalDisplacement, an
     FEPrescribedSurface) writes the same as a prescribed displacement, to the
     three displacement components of every node of its surface.
+    `prescribed deformation` (FEBCPrescribedDeformation, an
+    FEPrescribedNodeSet) writes the same as a prescribed displacement, to the
+    three displacement components of every node of its node set.
 
     So a condition of a step is released when the step ends, and a component
     that a top-level condition fixes and a step's condition prescribes is
@@ -77,12 +80,20 @@ PRESCRIBED_CONDITIONS = {
 # Prescribed conditions on a surface that name the three displacement
 # components of every node of it (constraints/normal_displacement.py).
 SURFACE_CONDITIONS = ("normal displacement",)
+# Prescribed conditions that have no `dof`: they name the three displacement
+# components of every node of their node set
+# (constraints/prescribed_deformation.py).
+ALL_COMPONENT_CONDITIONS = ("prescribed deformation",)
 
 
 def is_prescribed(record) -> bool:
     """True for a condition that makes components prescribed when it is
     activated (FEPrescribedNodeSet::Activate, FEPrescribedSurface::Activate)."""
-    return record.type in PRESCRIBED_CONDITIONS or record.type in SURFACE_CONDITIONS
+    return (
+        record.type in PRESCRIBED_CONDITIONS
+        or record.type in SURFACE_CONDITIONS
+        or record.type in ALL_COMPONENT_CONDITIONS
+    )
 
 
 @dataclass
@@ -226,6 +237,9 @@ def _named_components(model, record) -> np.ndarray | None:
         for tag in FIXED_CONDITIONS[record.type]:
             if record.get(tag + "_dof", 0):
                 named[nodes, COMPONENTS.index(tag)] = True
+        return named
+    if record.type in ALL_COMPONENT_CONDITIONS:
+        named[nodes, :3] = True
         return named
     if record.type in PRESCRIBED_CONDITIONS:
         dof = record.get("dof")
