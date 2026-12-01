@@ -394,6 +394,15 @@ class System:
         self.device = device
         self.n = n = fields.count
         self.free = wp.array(fields.free, dtype=vec3d, device=device)
+        # Parameters of the prescribed conditions (the `scale` of a `normal
+        # displacement`): from here on device arrays of one number each, as
+        # the parameters of the terms are, so that a gradient has a place.
+        # They act through the targets of the prescribed components and not
+        # through the residual (FieldTable.prescribed_parameter_gradients).
+        for name in list(fields.parameters):
+            fields.parameters[name] = wp.array(
+                [fields.parameter_value(name)], dtype=wp.float64, device=device, requires_grad=True
+            )
 
         # One block buffer for the whole system: a slice per term, then one
         # diagonal block per entry for the constraints.
@@ -796,4 +805,9 @@ class System:
             if name in out:
                 raise ValueError(f"two parameter arrays are named {name!r}; give the mass damping loads names")
             out[name] = load.C
+        # The parameters of the prescribed conditions, held by the field table.
+        for name, array in self.fields.parameters.items():
+            if name in out:
+                raise ValueError(f"two parameter arrays are named {name!r}; give the boundary conditions names")
+            out[name] = array
         return out

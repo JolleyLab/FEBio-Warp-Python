@@ -2023,6 +2023,99 @@ def two_step_block_fix():
     )
 
 
+def normal_displacement_tube():
+    """`normal displacement` on a tube, in two steps, the second with `relative`.
+
+    A short neo-Hookean tube (E = 1, v = 0.3) of 12 x 2 hex8, one through the
+    wall, with an elliptic section: the outer surface has half axes 1.2 and
+    1, the inner surface is the outer one scaled by 0.8, and the length is 1.
+    The section is elliptic so that the nodal normals are not simply radial:
+    FEBio sums, at every corner of every facet, the cross product of the two
+    edges there, so a node's normal weights its facets by their size
+    (FEPrescribedNormalDisplacement::Activate).
+
+    Step 1 (static, to t = 1): a `normal displacement` on the outer surface,
+    declared in the step, with scale -0.1 on a ramp. The facets have their
+    normals outward, so the surface is pressed inward by 0.1. All three
+    displacement components of the outer nodes are prescribed; the inner
+    surface is free.
+
+    Step 2 (static, to t = 2): the condition of step 1 has ended, and a
+    second one on the same surface, with scale -0.05 on a ramp from 0 at
+    t = 1 and `relative` 1, presses 0.05 further from where the nodes are.
+    Without `relative` the surface would return to its reference position at
+    the start of the step.
+    """
+    count, layers = 12, 2
+    nodes, node_id = [], {}
+    for k in range(layers + 1):
+        for j in range(count):
+            angle = 2.0 * math.pi * j / count
+            for i, factor in enumerate((0.8, 1.0)):
+                node_id[i, j, k] = len(nodes) + 1
+                nodes.append((factor * 1.2 * math.cos(angle), factor * math.sin(angle), k / layers))
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{n + 1}">{x:.12g},{y:.12g},{z:.12g}</node>' for n, (x, y, z) in enumerate(nodes)
+    )
+    elems, outer = [], []
+    for k in range(layers):
+        for j in range(count):
+            jn = (j + 1) % count
+            # r x theta = z: FEBio's hex8 order, bottom face then top face.
+            elems.append(
+                [node_id[0, j, k], node_id[1, j, k], node_id[1, jn, k], node_id[0, jn, k],
+                 node_id[0, j, k + 1], node_id[1, j, k + 1], node_id[1, jn, k + 1], node_id[0, jn, k + 1]]
+            )  # fmt: skip
+            # theta x z = r: the normal of the outer facet points outward.
+            outer.append([node_id[1, j, k], node_id[1, jn, k], node_id[1, jn, k + 1], node_id[1, j, k + 1]])
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{e + 1}">{",".join(map(str, c))}</elem>' for e, c in enumerate(elems)
+    )
+
+    def press(name, scale, lc, relative):
+        return (
+            f'\t\t<bc name="{name}" surface="outer" type="normal displacement">\n'
+            f'\t\t\t<scale lc="{lc}">{scale:g}</scale>\n'
+            "\t\t\t<surface_hint>0</surface_hint>\n"
+            f"\t\t\t<relative>{relative}</relative>\n\t\t</bc>"
+        )
+
+    return deck(
+        inspect.cleandoc(normal_displacement_tube.__doc__),
+        [
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="hex8" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                surface("outer", outer),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Step",
+                step_xml(
+                    1, "press", control("STATIC", steps=5, dt=0.2),
+                    section("Boundary", press("press", -0.1, 1, 0)),
+                ),
+                step_xml(
+                    2, "further", control("STATIC", steps=5, dt=0.2),
+                    section("Boundary", press("further", -0.05, 2, 1)),
+                ),
+            ),  # fmt: skip
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 1)]),
+                load_curve(2, [(1, 0), (2, 1)]),
+            ),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def two_step_contact_potential():
     """A contact potential declared in the second step.
 
@@ -2867,6 +2960,8 @@ def main() -> None:
         two_step_shell_patch(), 2, ["several steps", "elastic-shell", "pressure", "nodal_force", "release"])  # fmt: skip
     cases["bk_two_step_fix"] = (
         two_step_block_fix(), 2, ["several steps", "zero displacement", "prescribed displacement", "overlap"])  # fmt: skip
+    cases["bk_normal_displacement_tube"] = (
+        normal_displacement_tube(), 2, ["normal displacement", "relative", "several steps"])  # fmt: skip
     cases["bk_two_step_contact"] = (
         two_step_contact_potential(), 2, ["several steps", "contact potential"])  # fmt: skip
     cases["sh_two_step_held_map"] = (

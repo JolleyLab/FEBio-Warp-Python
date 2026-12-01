@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..constraints import normal_displacement
 from ..constraints.prescribed import nodal_scale
 from ..constraints.rigid_parts import fixed_rigid_materials, fixed_rigid_nodes, moving_rigid_nodes, rigid_motions
 from ..model import activity as model_activity
@@ -82,6 +83,20 @@ class Prescribed:
     component: int  # 0, 1 or 2
     scale: np.ndarray  # (n,) value at each entry, before the load curve
     load_controller: int | None  # FEBio load controller id, or None
+    # Name of a parameter of the table (`FieldTable.parameters`) that
+    # multiplies `scale`, or None. For a `normal displacement`, `scale` here
+    # holds the components of the nodal normals and the parameter is FEBio's
+    # `scale` of the condition, one number that gradients reach.
+    parameter: str | None = None
+    # FEBio's `relative`: the value a component has when the condition is
+    # activated is added to its target (FEPrescribedNodeSet::Activate and
+    # FEPrescribedSurface::Activate keep it in m_rval). `offset` holds it,
+    # one number per entry, once `FieldTable.activate` has run for the step
+    # that declares the condition (`declared`; None for the top level of
+    # the input, activated at time zero, where it is zero).
+    relative: bool = False
+    declared: int | None = None
+    offset: np.ndarray | None = None
 
 
 @dataclass
@@ -141,6 +156,58 @@ class FieldTable:
     # (material name -> RigidMotion). The same in every step.
     rigid: list = field(default_factory=list)
     rigid_motions: dict = field(default_factory=dict)
+    # Factors of prescribed conditions that are parameters (`Prescribed.parameter`):
+    # name -> array of one number. A host array when the table is built; the
+    # System replaces each by a device array with a gradient
+    # (`System.parameters`), which is then what `prescribed_values` reads.
+    parameters: dict = field(default_factory=dict)
+
+    def parameter_value(self, name: str) -> float:
+        return float(self.parameters[name].numpy()[0])
+
+    def activate(self, step: int, u: np.ndarray) -> None:
+        """Called when analysis step `step` starts, with the (count, 3)
+        displacement it starts from: a condition with `relative` that the
+        step declares takes the displacement of its components as its
+        offset (FEPrescribedNodeSet::Activate, FEPrescribedSurface::Activate,
+        called from FEAnalysis::Activate). A condition at the top level of
+        the input is activated once, at time zero, where the displacement is
+        zero, and keeps a zero offset."""
+        for p in self.steps[step].prescribed:
+            if p.relative and p.declared == step:
+                p.offset = np.asarray(u, dtype=np.float64)[p.entries, p.component].copy()
+
+    def relative_in_a_step(self) -> bool:
+        """True if a condition with `relative` is declared in a step after
+        the first: its target then depends on the state the step starts
+        from, which the gradients through a run do not follow yet."""
+        return any(p.relative and p.declared for fields in self.steps for p in fields.prescribed)
+
+    def prescribed_parameter_gradients(self, model, time: float, g: np.ndarray) -> dict:
+        """Derivative of an output with respect to each parameter of the
+        prescribed conditions of the current step, through their targets at
+        `time`: sum over the components a condition holds of g times the
+        derivative of the target, which is `scale` times the load curve.
+
+        Args:
+            model: The Model, for the load curves.
+            time: The time of the state.
+            g: (count, 3) derivative of the output with respect to the
+                displacement of the state, with the free components solved
+                for: at a prescribed component, the direct derivative less
+                what the tangent passes from the free ones (the adjoint).
+
+        Returns:
+            name -> float, for every parameter of the table (zero for one
+            whose condition does not act in the step).
+        """
+        out = dict.fromkeys(self.parameters, 0.0)
+        for p in self.prescribed:
+            if p.parameter is None:
+                continue
+            f = 1.0 if p.load_controller is None else model.load_controller(p.load_controller).value(time)
+            out[p.parameter] += float(np.dot(g[p.entries, p.component], p.scale) * f)
+        return out
 
     def set_step(self, step: int, first_time_step: bool = False) -> None:
         """Make `step` the current analysis step: `bc`, `free`, `prescribed`
@@ -182,7 +249,11 @@ class FieldTable:
         target = np.zeros((self.count, 3))
         for p in self.prescribed:
             f = 1.0 if p.load_controller is None else model.load_controller(p.load_controller).value(time)
+            if p.parameter is not None:
+                f *= self.parameter_value(p.parameter)
             target[p.entries, p.component] = p.scale * f
+            if p.offset is not None:
+                target[p.entries, p.component] += p.offset
         for body in self.rigid:
             motion = self.rigid_motions[body.material]
             target[body.entries] = motion.displacement(model, self.rigid_motions, self.step, time, body.reference)
@@ -300,7 +371,12 @@ def build_field_table(model) -> FieldTable:
         _on_entries(table, activity.kind[s] == model_activity.FIXED, table.steps[s].bc, FIXED)
         for index, a in enumerate(activity.records):
             r = a.record
-            if a.named is None or s not in a.steps or r.type not in _PRESCRIBED_BC:
+            if a.named is None or s not in a.steps:
+                continue
+            if r.type == normal_displacement.TYPE:
+                _add_normal_displacement(model, table, activity, s, index)
+                continue
+            if r.type not in _PRESCRIBED_BC:
                 continue
             nodes = mesh.node_set_indices(r.attrs["node_set"])
             dof = r.get("dof")
@@ -324,6 +400,8 @@ def build_field_table(model) -> FieldTable:
             for p in table.steps[s].prescribed:
                 keep = ~np.isin(p.entries, e)
                 p.entries, p.scale = p.entries[keep], p.scale[keep]
+                if p.offset is not None:
+                    p.offset = p.offset[keep]
         zeroed = table.steps[s].zeroed
         if s > 0 and zeroed.any():
             # The first time step of the step: see FieldTable.set_step.
@@ -336,6 +414,56 @@ def build_field_table(model) -> FieldTable:
             table.steps[s].first = first
     table.set_step(0)
     return table
+
+
+class _HostParameter:
+    """One number with the `numpy` and `assign` of a device array: what a
+    parameter of the table is until a System gives it a device array."""
+
+    def __init__(self, value: float):
+        self._value = np.array([float(value)])
+
+    def numpy(self) -> np.ndarray:
+        return self._value
+
+    def assign(self, value) -> None:
+        self._value = np.array(value, dtype=np.float64).reshape(1)
+
+
+def _add_normal_displacement(model, table: FieldTable, activity, s: int, index: int) -> None:
+    """Lay one `normal displacement` on step s: three prescribed
+    displacements, one per component, whose value at a node is the component
+    of its reference normal, times the `scale` of the condition (a parameter
+    of the table) and its load curve (constraints/normal_displacement.py)."""
+    a = activity.records[index]
+    r = a.record
+    nodes, normals = normal_displacement.condition_normals(model, r)
+    entries = table.entries_of("displacement", nodes)
+    scale = r.child("scale")
+    lc = scale.attrs.get("lc")
+    name = f"{r.name or r.attrs['surface']}.scale"
+    known = table.parameters.setdefault(name, _HostParameter(scale.value))
+    if known.numpy()[0] != float(scale.value):
+        raise ValueError(f"two prescribed conditions are named {name!r}; give them names")
+    relative = bool(int(r.get("relative", 0)))
+    for comp in range(3):
+        # The components this condition holds in the step: all three of
+        # every node, less any a later prescribed condition took over.
+        held = activity.holder[s][nodes, comp] == index
+        e = entries[held]
+        table.steps[s].bc[e, comp] = PRESCRIBED
+        table.steps[s].prescribed.append(
+            Prescribed(
+                e,
+                comp,
+                normals[held, comp].copy(),
+                int(lc) if lc else None,
+                parameter=name,
+                relative=relative,
+                declared=a.declared,
+                offset=np.zeros(len(e)) if relative else None,
+            )
+        )
 
 
 def _on_entries(table: FieldTable, per_node: np.ndarray, bc: np.ndarray | None = None, value: int = 0):

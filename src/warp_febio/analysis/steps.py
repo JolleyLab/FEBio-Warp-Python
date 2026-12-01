@@ -131,6 +131,7 @@ def inspect_model(model):
         constraint_support=slide_line.inspect_constraint,
         several_steps=True,
         tied_rigid_nodes=True,
+        surface_conditions=True,
     )
     return report
 
@@ -788,6 +789,10 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             for term in system.terms:
                 if term.steps is not None and index in term.steps and index - 1 not in term.steps:
                     term.activate(state)
+            # A prescribed condition of the step with `relative` keeps the
+            # displacement its components have now (FieldTable.activate).
+            if any(p.relative for p in system.fields.steps[index].prescribed):
+                system.fields.activate(index, state.u.numpy())
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step).
         first_time_step = index > 0 and system.fields.steps[index].first is not None
