@@ -163,6 +163,16 @@
   ]
  },
  {
+  "case": "bk_surface_reaction_force",
+  "tier": 2,
+  "tags": [
+   "surface reaction force",
+   "plot variables",
+   "const",
+   "nodal_load"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [

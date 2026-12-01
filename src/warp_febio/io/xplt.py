@@ -506,7 +506,9 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
     # A variable the results hold no data for is not listed.
     variables, kept = {}, {}
     for variable, per_state in produced(model, results):
-        kept[variable.name] = per_state
+        # By object: a surface variable requested for two surfaces is two
+        # entries of one name (output/registry.py, `requested`).
+        kept[id(variable)] = per_state
         variables.setdefault(variable.category, []).append(variable)
         pf.dictionary.setdefault(variable.category, []).append(
             DictionaryItem(variable.name, variable.type, variable.fmt)
@@ -606,7 +608,7 @@ def plot_file_from_results(model: Model, results: Results) -> PlotFile:
             numbers = {"nodal": None, "domain": domain_numbers, "surface": surface_numbers}[category]
             per_var = []
             for variable in group:
-                values = kept[variable.name][index]
+                values = kept[id(variable)][index]
                 if values is None and numbers is None:
                     # A nodal variable some states hold and this one does not.
                     values = np.zeros((len(mesh.nodes), variable.size))

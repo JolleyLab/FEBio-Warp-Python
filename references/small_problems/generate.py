@@ -820,6 +820,85 @@ def body_force_block():
     )
 
 
+def surface_reaction_block():
+    """The plot variable `surface reaction force` on a fixed face.
+
+    A neo-Hookean block of 2 x 2 x 2 hex8 (E = 1, v = 0.3, density = 2) with
+    its bottom face held by prescribed displacements of zero. A nodal force
+    of 0.004 in z on each of the nine top nodes and a body force of type
+    "const" of 0.02 per unit mass in x ramp up over ten static steps. Both
+    are dead loads, so the bottom face carries all of them: FEBio applies a
+    body force f as -density f, a load of -0.02 x 2 x 8 = -0.32 in x, and
+    the top carries 0.036 in z. FEBio reports as the reaction of a node the
+    load its neighbors put on it (minus its internal force), so the sum
+    over the face is the applied load, (-0.32, 0, 0.036) times the load
+    curve.
+
+    The face is held by `prescribed displacement` and not by `zero
+    displacement` because FEBio keeps a reaction only where a component has
+    an equation number: at a fixed component the nodal reaction it reports
+    is zero, and so is the sum over a fixed face.
+
+    The plot file asks for `surface reaction force` on the surface "bottom"
+    (FEPlotNetSurfaceReactionForce: the sum of the nodal reaction loads over
+    the nodes of the surface, one vector per surface) and on the surface
+    "side", the face x = 0, which shares an edge with the bottom face: its
+    sum has the reactions of the three held nodes of that edge and the
+    nodal loads FEBio reports at its free nodes. The log has the reaction
+    of every node, in double precision.
+    """
+    grid = Grid((2, 2, 2), (2, 2, 2))
+    return deck(
+        inspect.cleandoc(surface_reaction_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("base", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+                surface("bottom", grid.face_quads(2, 0)),
+                surface("side", grid.face_quads(0, 0)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                *(
+                    f'\t\t<bc name="hold{d}" node_set="base" type="prescribed displacement">\n'
+                    f"\t\t\t<dof>{d}</dof>\n\t\t\t<value>0</value>\n"
+                    "\t\t\t<relative>0</relative>\n\t\t</bc>"
+                    for d in "xyz"
+                ),
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="lift" node_set="top" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+                '\t\t\t<scale lc="1">0.004</scale>\n\t\t</nodal_load>',
+                '\t\t<body_load name="push" type="const">\n'
+                '\t\t\t<x lc="1">0.02</x>\n\t\t\t<y>0</y>\n\t\t\t<z>0</z>\n'
+                "\t\t</body_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section(
+                "Output",
+                '\t\t<plotfile type="febio">\n'
+                '\t\t\t<var type="displacement"/>\n'
+                '\t\t\t<var type="reaction forces"/>\n'
+                '\t\t\t<var type="surface reaction force" surface="bottom"/>\n'
+                '\t\t\t<var type="surface reaction force" surface="side"/>\n'
+                "\t\t</plotfile>",
+                "\t\t<logfile>\n"
+                '\t\t\t<node_data data="ux;uy;uz" delim=","/>\n'
+                '\t\t\t<node_data data="Rx;Ry;Rz" delim=","/>\n'
+                "\t\t</logfile>",
+            ),
+        ],
+    )
+
+
 def tet4_damped_block():
     """Mass of tet4 solids: a dynamic step with mass damping and a body force.
 
@@ -2945,6 +3024,8 @@ def main() -> None:
         element_set_loads(), 2, ["mass damping", "const", "element set", "dynamic"])  # fmt: skip
     cases["bk_tet4_mass_damping"] = (
         tet4_damped_block(), 2, ["tet4", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
+    cases["bk_surface_reaction_force"] = (
+        surface_reaction_block(), 2, ["surface reaction force", "plot variables", "const", "nodal_load"])  # fmt: skip
     cases["lc_extend_modes"] = (load_curve_extend_modes(), 1, ["load curve", "extend"])
     cases["bk_modulus_load_curve"] = (
         modulus_step_block(), 2, ["material load curve"])  # fmt: skip
