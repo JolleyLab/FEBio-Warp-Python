@@ -88,16 +88,31 @@ from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size,
 from .potential import ContactPotential, from_febio_block
 
 TYPE = "contact potential"
+#: The smooth form of the law as a type of its own in an input. FEBio-Warp
+#: only: FEBio has no such interface and will not read an input that names
+#: it. The settings are those of `contact potential` (kc, p, R_in, R_out,
+#: R0_min), without the normal test: w_tol above zero is refused.
+SMOOTH_TYPE = "smooth contact potential"
+TYPES = (TYPE, SMOOTH_TYPE)
+#: What the coverage report says of an interface of SMOOTH_TYPE.
+FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will not read this input"
 
 #: The two forms of the law a run can use (decisions K6 and K7 of
 #: docs/design/contact_in_run.md).
 #:
-#: A run takes "smooth" unless told otherwise (analysis/choices.py).
+#: The input decides (`tier_of`): a `contact potential` runs "febio" and a
+#: `smooth contact potential` runs "smooth". A run built with
+#: contact="smooth", or an input with the line <?febio_warp
+#: contact="smooth"?>, runs every contact potential as "smooth"
+#: (analysis/choices.py). The smooth form is the best in this code and
+#: FEBio's law is the default, since an input is run as FEBio runs it
+#: (issue 70). From November 28 to December 1, 2026 a `contact potential`
+#: ran "smooth" unless told otherwise.
 #:
 #:   "febio"   FEBio's: the normal test w_tol, and weights from the current
-#:             configuration that are not differentiated. For comparisons
-#:             with FEBio.
-#:   "smooth"  The default of a run. For a GPU and for gradients. No normal test: a pair is excluded by topology
+#:             configuration that are not differentiated. What a `contact
+#:             potential` of an input runs.
+#:   "smooth"  For a GPU and for gradients. No normal test: a pair is excluded by topology
 #:             (elements that share a node) and by the distance of its points
 #:             in the reference configuration, at least SMOOTH_EXCLUSION
 #:             times R_out, as the original formulation does for self-contact
@@ -149,10 +164,23 @@ def _surface_pair(record, model):
     return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
 
+def tier_of(record, contact: str = "febio") -> str:
+    """The form of the law one interface runs: "smooth" where the input names
+    the smooth type or the run is built with contact="smooth", else
+    FEBio's."""
+    return "smooth" if record.type == SMOOTH_TYPE or contact == "smooth" else "febio"
+
+
 def inspect_contact(record, model):
     """Coverage of one contact record: (status, note)."""
-    if record.type != TYPE:
+    if record.type not in TYPES:
         return NOT_SUPPORTED, ""
+    smooth = record.type == SMOOTH_TYPE
+    if smooth and float(record.get("w_tol", 0.0)) != 0.0:
+        return NOT_SUPPORTED, (
+            "w_tol: the smooth form of the law has no normal test; leave it out or set it to 0 "
+            '(FEBio\'s form with the test is the type "contact potential")'
+        )
     names = _surface_pair(record, model)
     if names is None or any(n not in model.mesh.surfaces for n in names):
         return NOT_SUPPORTED, model.mesh.surface_pair_problem(record.attrs.get("surface_pair"))
@@ -172,7 +200,13 @@ def inspect_contact(record, model):
     if int(float(record.get("check_intersections", 0))) != 0:
         return NOT_SUPPORTED, "check_intersections"
     note = "pairs found at every iterate; tangent in a matrix of its own"
-    if float(record.get("w_tol", 0.0)) > 0.0 or float(record.get("R0_min", 0.0)) > 0.0:
+    if smooth:
+        note = (
+            FEBIO_WARP_ONLY + ". The smooth form of the contact potential: no normal test, pairs excluded by "
+            "neighbors and by reference distance, weights of the reference configuration, contact points by facet "
+            "size; " + note
+        )
+    elif float(record.get("w_tol", 0.0)) > 0.0 or float(record.get("R0_min", 0.0)) > 0.0:
         note += (
             "; with FEBio's form of the law, w_tol and R0_min decide which element pairs are active, as in FEBio "
             "(one passing point pair of the primary element activates the pair)"
@@ -221,17 +255,35 @@ def _mask_rows_and_columns(
 
 
 class ContactPotentialInRun(Term):
-    """One `contact potential` interface of a model, as a Term."""
+    """One `contact potential` or `smooth contact potential` interface of a
+    model, as a Term.
+
+    Args:
+        record: The contact record of the input.
+        model: The model it belongs to.
+        fields: The field table of the system.
+        device: The Warp device.
+        tier: The form of the law, "febio" or "smooth" (TIERS). When it is
+            not given, the type of the record decides (`tier_of`).
+    """
 
     internal = False
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
-    def __init__(self, record, model, fields, device, tier: str = "smooth"):
+    def __init__(self, record, model, fields, device, tier: str | None = None):
+        if tier is None:
+            tier = tier_of(record)
         if tier not in TIERS:
             raise ValueError(f"contact tier must be one of {TIERS}, got {tier!r}")
         self.name = record.name or record.attrs.get("surface_pair", "contact")
         self.tier = tier
+        #: Whether a step in which a node moves farther than R_out in one
+        #: iterate is rejected (`max_move`). A rule of this code, not of
+        #: FEBio: on for the smooth form and off for FEBio's, where the line
+        #: search decides the step as in FEBio. `build_system` turns it on
+        #: for every interface with contact_step_limit="R_out".
+        self.step_rule = tier == "smooth"
         self.device = device
         self.n = fields.count
         primary, secondary = _surface_pair(record, model)
@@ -416,11 +468,12 @@ class ContactPotentialInRun(Term):
 
     # -- beyond Term ---------------------------------------------------------
 
-    #: The largest move of a node in one iterate that the interface accepts.
-    #: Beyond R_out a point can pass through a surface unseen (contact note).
+    #: The largest move of a node in one iterate that the interface accepts,
+    #: or None where it has no such limit (`step_rule`). Beyond R_out a point
+    #: can pass through a surface unseen (contact note).
     @property
-    def max_move(self) -> float:
-        return self.r_out
+    def max_move(self) -> float | None:
+        return self.r_out if self.step_rule else None
 
     def contact_matrix(self, free: wp.array):
         """K_c = d2E_c/dx2 over the current pairs as a block matrix with the

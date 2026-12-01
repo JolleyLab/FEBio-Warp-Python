@@ -946,7 +946,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     # FEBio's total of a beam rotation before this time step (m_Ut), which
     # the total after it is composed from.
     total_start = u_start if state0.rotation_total is None else state0.rotation_total
-    moves = [t.max_move for t in system.terms if hasattr(t, "max_move")]
+    moves = [t.max_move for t in system.terms if getattr(t, "max_move", None) is not None]
     max_move = min(moves) if moves else None
 
     def reform():
@@ -993,6 +993,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             # A rule of the contact potential made a rule of the step: no
             # node moves farther than R_out in one iterate, or a point could
             # pass through a surface unseen. The step is rejected and cut.
+            # Not a rule of FEBio: only the interfaces that have it give a
+            # limit (the smooth contact potential, and every contact potential
+            # of a run built with contact_step_limit="R_out").
             # One number comes back to the host, not the increment.
             moved = wp.zeros(1, dtype=wp.float64, device=device)
             wp.launch(_largest_move, dim=n, inputs=[du], outputs=[moved], device=device)

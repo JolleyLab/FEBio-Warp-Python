@@ -6,7 +6,8 @@
 
     NONLINEAR       "input", "newton" or "reuse" (analysis/choices.py)
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py
-    --contact       "smooth" (the default of a run) or "febio"
+    --contact       "smooth" (the default of this tool) or "febio" (the
+                    default of a run: the interfaces as the input has them)
     --febio         FEBio's value in every other area as well
     --material-tangent   "febio" (the default of a run: a material's
                     tangent_scale applied) or "exact"; given, it also
