@@ -748,6 +748,26 @@ class BeamDomain(Term):
         wp.copy(self.k, self._committed_k)
         wp.copy(self.kn, self._committed_k)
 
+    def restart_data(self) -> dict | None:
+        """The rotation and the curvature of every integration point at the
+        last converged state: the history of the beam (FEBio:
+        FEElasticBeamMaterialPoint::Serialize). `begin_time_step` makes them
+        R_p and the curvature of the next time step."""
+        return {"R": self._committed_R.numpy().copy(), "k": self._committed_k.numpy().copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        """The history of the converged `state`, as committed and as
+        current; without data, that of the reference state."""
+        if data is None:
+            wp.copy(self._committed_R, self._identity)
+            self._committed_k.zero_()
+        else:
+            self._committed_R.assign(np.asarray(data["R"], dtype=np.float64).reshape(self._committed_R.shape + (3, 3)))
+            self._committed_k.assign(np.asarray(data["k"], dtype=np.float64).reshape(self._committed_k.shape + (3,)))
+        self.rollback()
+        wp.copy(self.Rp, self._committed_R)
+        wp.copy(self.Ri, self._identity)
+
     # -- beyond Term ---------------------------------------------------------
 
     def plot(self, variable: str) -> np.ndarray:

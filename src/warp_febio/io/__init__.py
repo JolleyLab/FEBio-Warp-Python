@@ -7,6 +7,7 @@ Status (November 2026): draft. See docs/design/model.md.
     read_xplt, write_xplt      FEBio plot files, version 0x0035     (xplt.py)
     write_vtkhdf               results as VTKHDF, double precision  (vtkhdf.py)
     vtk_adapter                Model and results as VTK data, for 3D Slicer
+    state_file                 One State with its restart record, to continue a run (needs Warp)
 
 The first two need only NumPy and the standard library.
 """

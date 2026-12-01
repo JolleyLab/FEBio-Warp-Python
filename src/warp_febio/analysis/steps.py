@@ -42,7 +42,7 @@ from __future__ import annotations
 import numpy as np
 import warp as wp
 
-from ..assembly.system import SolveError, State, System
+from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import rigid, slide_line
 from ..contact import edge_to_surface, sliding_elastic, sticky
@@ -844,10 +844,50 @@ def enter_step(system: System, state: State) -> State:
     return state
 
 
-def run(system: System, log=None, linear_solver: str = "direct", keep_states: bool = False):
+def restart_record(system: System, completed: int, iterations: int, step_end: float, controller) -> RestartRecord:
+    """The restart record of a State that has just converged, with the
+    system and the time step controller as that time step left them
+    (docs/design/restart.md, section 3)."""
+    values = None
+    if controller is not None:
+        # Plain numbers, so the record can go to a file as it is.
+        plain = lambda value: value.item() if hasattr(value, "item") else value
+        values = {name: plain(getattr(controller, name)) for name in CONTROLLER_STATE}
+    terms = {}
+    for term in system.terms:
+        data = term.restart_data()
+        if data is not None:
+            terms[term.name] = data
+    return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
+
+
+#: What a time step controller keeps from one time step to the next
+#: (FETimeStepController::Serialize: m_dtp, m_ddt, m_next_must; `at_must` is
+#: FEBio's m_nmust >= 0).
+CONTROLLER_STATE = ("dtp", "ddt", "next_must", "at_must")
+
+
+def check_start(system: System, start: State) -> RestartRecord:
+    """That `start` can start a run of `system`; returns its restart record."""
+    record = start.restart
+    if record is None:
+        raise ValueError(
+            "start: the State has no restart record. A run continues from a State kept by "
+            "run(system, keep_states=True), returned by equilibrate, or read by read_state"
+        )
+    if start.u.shape[0] != system.n:
+        raise ValueError(f"start: the State has {start.u.shape[0]} entries and the system {system.n}")
+    if start.u.device != system.device:
+        raise ValueError(f"start: the State is on {start.u.device} and the system on {system.device}")
+    if not 0 <= start.step < len(system.model.steps):
+        raise ValueError(f"start: the State is of step index {start.step}; the model has {len(system.model.steps)}")
+    return record
+
+
+def run(system: System, log=None, linear_solver: str = "direct", keep_states: bool = False, start: State | None = None):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot); with keep_states=True, also the list of converged device
-    States, each with the index of its step.
+    States, each with the index of its step and a restart record.
 
     FEBio counterpart: FEModel::Solve, which activates each step, solves it
     and deactivates it, and FEAnalysis::Solve for the time steps of one step.
@@ -856,7 +896,23 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
 
     The Newton strategy is the system's choice `nonlinear` (build_system).
     With nonlinear="reuse" the linear solver is "cudss-reuse", whatever
-    `linear_solver` says."""
+    `linear_solver` says.
+
+    start: a State an earlier run of this system kept (keep_states=True), or
+    one from `equilibrate` (analysis/restart.py) or `read_state`
+    (io/state_file.py). The run then continues from it to the end of the
+    model's steps, and the Results and the States hold what follows it.
+    FEBio counterpart: a restart
+    (FEBioRestart, `febio4 -r`), for which FEModel::Solve starts at the
+    current step and does not activate it again, and FEAnalysis::Solve asks
+    the time step controller for the next step size with the iterations of
+    the last time step. Carried by the State: time, step, displacement,
+    velocity and acceleration, the time steps completed, the controller's
+    values, the history of the terms that have any. Computed again: point
+    data, contact pairing, the tangent and its factors, and the updates of a
+    quasi-Newton strategy, so that with nonlinear="input" the iteration
+    counts of a continued run can differ from those of the run it continues
+    (docs/design/restart.md)."""
     say = log or (lambda *_: None)
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
@@ -871,33 +927,62 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     states = []
     state = None
     time = 0.0
+    resumed = check_start(system, start) if start is not None else None
     for index, step in enumerate(model.steps):
+        if resumed is not None and index < start.step:
+            continue  # solved before the start
+        resume = resumed is not None and index == start.step
         system.set_step(index)
         control = step.control
         settings = NewtonSettings.from_record(control.child("solver"))
         # One strategy object per step, as FEBio has one solver per step: it
         # keeps factors, and its request for a reformation after a failed
         # time step, from one time step to the next, and starts afresh with
-        # the mask and the terms of a new step.
+        # the mask and the terms of a new step. A continued run starts with
+        # a new one too (FEBio makes its solver again at a restart).
         strategy, linear_solver = newton_strategy(system, settings, asked_solver)
         nsteps = int(control.get("time_steps", 10))
         dt0 = float(control.get("step_size", 0.1))
+        if resume:
+            state, time = start, start.time
         # FEAnalysis::Activate: the step ends time_steps * step_size after
         # its start; FEAnalysis::Solve takes its tolerance from the end time.
-        tend = time + nsteps * dt0
+        # A continued step keeps the end time it had (FEBio's m_tend).
+        tend = resumed.step_end if resume else time + nsteps * dt0
         eps = tend * 1e-12
         must_only = str(control.get("plot_level", "PLOT_MAJOR_ITRS")) == "PLOT_MUST_POINTS"
         stepper = control.child("time_stepper")
         controller = TimeStepController(stepper, model, dt0, tend) if stepper is not None else None
 
-        if index == 0:
+        if resume:
+            say(f"continuing step {step.id} from time {time:.6g}")
+            # The history of the terms, as it was at the start state.
+            for term in system.all_terms:
+                term.set_restart_data(resumed.terms.get(term.name), state)
+            # And the offsets of the step's `relative` conditions, which
+            # were taken where the step started.
+            system.fields.set_offsets(index, resumed.offsets)
+            if system.time_integration is not None and not system._blocks_placed:
+                # A system that has not run yet (the State came from a
+                # file): the mass goes through the block positions, which
+                # the terms write when they first linearize.
+                system.update(state)
+                system.tangent(state)
+        elif index == 0:
             if system.time_integration is not None:
                 # At rest, with FEBio's initial accelerations if a load acts at time 0.
                 state = initial_state(system, linear_solver)
             else:
                 state = system.state()
             states.append(state)
+            # A system that has run before: a term with history returns to
+            # how it was built (sticky contact would otherwise start with
+            # the attachments the last run ended with).
+            for term in system.all_terms:
+                term.set_restart_data(None, state)
             system.update(state)  # stresses of the reference state (zero)
+            # After the update, which activates an interface with history.
+            state.restart = restart_record(system, 0, 0, tend, None)
             results.states.append(collect(system, state))
             # In the state at time zero FEBio's "shell thickness" is the
             # thickness of the input (FEShellElement::m_ht starts as m_h0),
@@ -932,15 +1017,26 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             if any(p.relative for p in system.fields.steps[index].prescribed):
                 system.fields.activate(index, state.u.numpy())
         # Components a fixed condition of this step has just taken are
-        # brought to zero in its first time step (FieldTable.set_step).
-        first_time_step = index > 0 and system.fields.steps[index].first is not None
+        # brought to zero in its first time step (FieldTable.set_step). A
+        # step that is continued has had its first time step.
+        first_time_step = index > 0 and not resume and system.fields.steps[index].first is not None
         if first_time_step:
             system.set_step(index, first_time_step=True)
 
         dt = dt0
-        if controller is not None:
-            dt = controller.auto(0, time, dt)
         completed = 0  # time steps of this analysis step (FEBio's m_ntimesteps)
+        if resume and resumed.completed > 0:
+            # FEAnalysis::Solve, "if we restarted we need to update the
+            # timestep before continuing": the controller as the last time
+            # step left it, and the call a run makes after that time step.
+            completed = resumed.completed
+            if controller is not None:
+                for name, value in (resumed.controller or {}).items():
+                    setattr(controller, name, value)
+                if time + eps < tend:
+                    dt = controller.auto(resumed.iterations, time, dt)
+        elif controller is not None:
+            dt = controller.auto(0, time, dt)
         while tend - time > eps:
             new_time = min(time + dt, tend)
             try:
@@ -966,6 +1062,9 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
             if not must_only or at_must:
                 results.states.append(collect(system, state, iterations=iterations))
                 results.states[-1].time_step = completed
+                # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before
+                # the controller chooses the next step size.
+                state.restart = restart_record(system, completed, iterations, tend, controller)
                 states.append(state)
             if controller is not None:
                 controller.retries = 0

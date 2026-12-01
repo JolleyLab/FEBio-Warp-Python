@@ -62,6 +62,36 @@ class SolveError(RuntimeError):
 
 
 @dataclass
+class RestartRecord:
+    """What a converged State needs, beside its arrays, for a run to continue
+    from it as if it had not stopped (docs/design/restart.md, section 3).
+
+    FEBio counterpart: the parts of its dump file that are not nodal or
+    material point data: FEAnalysis::Serialize (m_ntimesteps, m_tend),
+    FESolver::Serialize (m_niter) and FETimeStepController::Serialize
+    (m_dtp, m_ddt, m_next_must). Taken where FEBio writes its dump: after
+    the time step converged and before the time step controller chooses the
+    next step size, which a restart then asks for again (FEAnalysis::Solve).
+    """
+
+    completed: int = 0  # time steps completed in the analysis step (m_ntimesteps)
+    iterations: int = 0  # Newton iterations of the last time step (m_niter)
+    step_end: float = 0.0  # end time of the analysis step (m_tend)
+    # Values of the time step controller (analysis/static.py), by attribute
+    # name; None for a step without one, and for the state at time zero.
+    controller: dict | None = None
+    # History of the terms that have any, {term name: {key: host array}}
+    # (Term.restart_data).
+    terms: dict = field(default_factory=dict)
+    # The displacements that the prescribed conditions with `relative` of
+    # the analysis step took when the step started, {position of the
+    # condition among those of the step: host array}
+    # (FieldTable.offsets; FEBio: m_rval of FEPrescribedNodeSet and
+    # FEPrescribedSurface, which it serializes).
+    offsets: dict = field(default_factory=dict)
+
+
+@dataclass
 class State:
     """The solution at one time, on the device.
 
@@ -81,6 +111,9 @@ class State:
     # Index of the analysis step the state was solved in (System.set_step).
     # The reverse sweep sets the system to it before it linearizes.
     step: int = 0
+    # Set by `run` on the States it keeps: what `run(system, start=state)`
+    # needs to continue from this one.
+    restart: RestartRecord | None = None
     # A model with beams only: the entries the next time step starts from,
     # which differ from `u` at the rotation of a beam node once it has
     # turned by more than 2 pi (solvers/nonlinear/newton.py,
@@ -242,6 +275,21 @@ class Term:
 
     def rollback(self) -> None:
         """Discard trial history on a rejected step. No history yet."""
+
+    def restart_data(self) -> dict | None:
+        """What the term keeps from one converged state to the next, as host
+        arrays by key, or None for a term that keeps nothing (most: point
+        data and contact pairing are computed from the State). Called by
+        `run` after a converged time step, for the restart record of the
+        State. FEBio counterpart: the term's Serialize, of which only the
+        history is needed here."""
+        return None
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        """Put back what `restart_data` gave, for a run that continues from
+        the converged `state`. None for a term that did not act at `state`:
+        a term with history then returns to how it was built, since the
+        system may have run past `state` before."""
 
     def parameters(self) -> dict:
         """Device arrays that hold differentiable parameters, by name."""

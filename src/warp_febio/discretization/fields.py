@@ -188,6 +188,26 @@ class FieldTable:
             if p.relative and p.declared == step:
                 p.offset = np.asarray(u, dtype=np.float64)[p.entries, p.component].copy()
 
+    def offsets(self, step: int) -> dict:
+        """The offsets the `relative` conditions of analysis step `step`
+        hold, by their position among the prescribed conditions of the
+        step: what a run that continues inside the step must put back
+        (`set_offsets`), since `activate` is called only where a step
+        starts."""
+        return {
+            k: p.offset.copy() for k, p in enumerate(self.steps[step].prescribed) if p.relative and p.offset is not None
+        }
+
+    def set_offsets(self, step: int, offsets: dict) -> None:
+        """Put back what `offsets` gave for `step`. A `relative` condition
+        without an entry returns to a zero offset."""
+        for k, p in enumerate(self.steps[step].prescribed):
+            if p.relative and p.offset is not None:
+                kept = offsets.get(k)
+                if kept is not None and np.shape(kept) != p.offset.shape:
+                    raise ValueError(f"start: the offset of prescribed condition {k} does not fit the system")
+                p.offset = np.zeros_like(p.offset) if kept is None else np.asarray(kept, dtype=np.float64).copy()
+
     def relative_in_a_step(self) -> bool:
         """True if a condition with `relative` is declared in a step after
         the first: its target then depends on the state the step starts

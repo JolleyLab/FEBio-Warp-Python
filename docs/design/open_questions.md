@@ -6,7 +6,7 @@ One page that lists what is open and who is asked. It is an index: each question
 
 **How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
 
-Status of every row on November 29, 2026: open.
+Status of every row on November 30, 2026: open.
 
 ## 1. For the FEBio team
 
@@ -28,6 +28,7 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 19 | The projection of a sticky interface has no search radius: a node behind the secondary surface attaches however far away it is. Is the distance meant to be the user's care? | Possibly unintended | Open |
 | 20 | When the closest point projection ends at the nearest node, the facet coordinates are left at (0, 0) and the sticky interface then holds the node to the center of that facet. Is it intended? | Possibly unintended | Open |
 | 21 | In `FEEdgeToSurfaceContactPotential::Update` the reference distance of a point pair is compared with `R0_min` as its square (`L12 = (R2 - R1).norm2()`), where `FEContactPotential` compares the distance, and the reference positions of the facet points it reads are not set by the class. Is either intended? Until answered, `R0_min` above zero is refused for this interface | Possibly unintended | Open |
+| 22 | A restart, by our reading, does not carry the stiffness, its factors or the quasi-Newton updates and starts with a reformation, so a restarted BFGS run would agree with the uninterrupted one within the convergence tolerances and not in iteration counts. Is the reading right? And would FEBio want another code to read or write its dump file ([restart.md](restart.md), RS3 and RS6)? | Is our reading right? | Open |
 | 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
 | 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
@@ -89,5 +90,6 @@ Each note ends with its decision points; these are the ones the work of November
 | B1. The route for linear constraints, if the suture needs them | Eliminate, as FEBio's `linear constraint` boundary condition does; or a penalty or multiplier term, as FEBio's constraint set and `node distance` are | None built; refused by the coverage report | Steve, MJ | [constraints.md](constraints.md#7-what-masking-reserves), [valve_workflow.md](valve_workflow.md#42-what-the-published-repairs-use) |
 | C12 to C14. The chord tension in FEBio's plot file; the nonlinear chord law; how a rest length is given outside code | See the note | Outside FEBio's files only; one-term Ogden, built November 29 on MJ's go-ahead for G5; in code only | MJ | [trusses_and_springs.md](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) |
 | AH1, AH2. Whether a FEBio plugin is how additions are offered to FEBio; who decides that an addition goes ahead of FEBio | See the note | No plugin; MJ decided the truss additions of November 29 | MJ, Steve | [beyond_febio.md](beyond_febio.md#4-decisions) |
+| RS1 to RS9. Starting a run from a given state: the interface, where the restart record lives, the strategy at a restart, solving again after a parameter change, a dynamic end state, the file, what a restart may change, added steps, the command line | See the note | `run(system, start=state)` with a record on each kept State; a new strategy at a restart, as FEBio by our reading; `equilibrate` as an addition, static when the state is at rest and dynamic otherwise; a file of this package's own; no added steps and no command line option | MJ, Steve, Warp team | [restart.md](restart.md#7-decision-points) |
 
 Decided, for the record: a body load with an element set keeps FEBio's meaning (question 7 above asks whether FEBio intends it); a load on some elements only would come as one value per element ([dynamics.md, section 4](dynamics.md#4-proposed)).

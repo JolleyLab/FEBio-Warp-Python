@@ -172,7 +172,7 @@ That last-but-one row is the point of the interim rule: steps are kept out of th
 - An `Initial` section in a later step: refused (neither application input has one).
 - A static step entered with nonzero velocity (ST6).
 - Different `solids`, `contact` or other choices per step: one set of choices for the run.
-- Restart.
+- Restart: since built, in [restart.md](restart.md).
 
 ## 10. Verification
 
