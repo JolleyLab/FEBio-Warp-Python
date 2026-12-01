@@ -217,7 +217,7 @@ def inspect(
         elif domain_support is not None and domain_support(dom.kind, block.febio_type, dtype):
             rep.add(
                 "domain",
-                f"{dtype or 'elastic-solid'}, {block.febio_type}",
+                f"{dtype or ('elastic-shell' if dom.kind == 'ShellDomain' else 'elastic-solid')}, {block.febio_type}",
                 IMPLEMENTED,
                 where,
             )

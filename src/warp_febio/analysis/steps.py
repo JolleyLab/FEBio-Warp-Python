@@ -81,6 +81,10 @@ from .static import TimeStepController
 def domain_support(kind, element_type, domain_type) -> bool:
     """Element types this run path has beyond the fixture's hex8 and quad4."""
     solid = element_type in FEM_ELEMENTS or element_type == "penta6"
+    if kind == "ShellDomain":
+        # A tri3 shell with a coupled material runs as "elastic-shell", the
+        # domain quad4 uses (an uncoupled one is refused by the material binding).
+        return element_type == "tri3" and domain_type in (None, "elastic-shell")
     return kind == "SolidDomain" and solid and domain_type in (None, "elastic-solid")
 
 
@@ -187,6 +191,7 @@ def select_domain(
     from the element shape, the material class and the domain settings.
 
         quad4 shell   BrickDomain (warp.fem has no thick shell)
+        tri3 shell    BrickDomain with the wedge's tables
         hex8 solid    BrickDomain, or FemSolidDomain with solids="warp.fem"
         penta6 solid  BrickDomain with the wedge's tables (warp.fem has no wedge)
         tet4 solid    FemSolidDomain
@@ -264,7 +269,10 @@ def select_domain(
             axis=1,
         )
         febio_type = "elastic-shell"
-    return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device)
+    # quad4 as the brick of its two faces; tri3 as their wedge (FEShellTri3G6
+    # has the points of FEPenta6G6).
+    element = "penta6" if block.febio_type == "tri3" else "hex8"
+    return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element=element)
 
 
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.

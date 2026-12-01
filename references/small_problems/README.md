@@ -59,6 +59,9 @@ FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a b
 penta6 solids, `bk_penta6_block` (static) and `bk_penta6_dynamic` (with mass damping), 16 wedges under a
 nodal force and a body force with every node above the base free (`tests/test_penta6.py`, same build;
 docs/design/elements.md, section 6);
+tri3 shells, `sh_tri3_patch` (static) and `sh_tri3_dynamic` (with mass damping), a curved patch of 18
+elements under a nodal force and a body force (`tests/test_tri3_shell.py`, same build;
+docs/design/elements.md, section 6);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
