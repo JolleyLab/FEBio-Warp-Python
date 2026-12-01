@@ -1121,6 +1121,26 @@ def contact_potential_patch(doc=None, kc="<kc>1e-2</kc>", curves=()):
     )
 
 
+def contact_potential_w_tol():
+    """The normal test of the contact potential, as a test of element pairs.
+
+    The two blocks of bk_contact_potential_patch with `w_tol` 0.97. FEBio
+    makes an element of the lower surface an active element of an element of
+    the upper (primary) surface when one pair of their integration points is
+    within R_out and the unit vector between the two has a component of at
+    least `w_tol` along the normal at the primary point; every point pair of
+    an active element pair is then summed (FEContactPotential::Update,
+    ElementForce). The surface meshes do not match (2 x 2 facets over
+    3 x 3), so within an element pair some point pairs are nearly along the
+    normal and others are not: at 0.97 most point pairs fail the test on
+    their own while their element pair is active. A test per point pair
+    gives another model, which does not reach the end of this input.
+    """
+    text = contact_potential_patch(inspect.cleandoc(contact_potential_w_tol.__doc__))
+    assert text.count("<w_tol>0</w_tol>") == 1
+    return text.replace("<w_tol>0</w_tol>", "<w_tol>0.97</w_tol>")
+
+
 def contact_potential_ramped_kc():
     """The contact potential with kc on a load curve.
 
@@ -2931,6 +2951,8 @@ def main() -> None:
     cases["bk_contact_potential_patch"] = (
         contact_potential_patch(), 2, ["contact potential"])  # fmt: skip
 
+    cases["bk_contact_potential_w_tol"] = (
+        contact_potential_w_tol(), 2, ["contact potential", "w_tol"])  # fmt: skip
     cases["bk_contact_potential_ramped_kc"] = (
         contact_potential_ramped_kc(), 2, ["contact potential", "parameter load curve"])  # fmt: skip
     cases["sh_lee_sacks_pressure"] = (

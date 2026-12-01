@@ -25,7 +25,10 @@ each pair's force to both elements; when one surface is both primary and
 secondary (leaflet self-contact in the CardioFEM and Aslan decks) the pair
 (A, B) is also activated from B's side, so every self-contact pair enters
 twice. ``PotentialParams(scale=2)`` on that pair class reproduces FEBio;
-the default is 1. This is flagged for review in docs/design/contact.md.
+the default is 1. With FEBio's normal test or reference distance above zero
+each of the two directions is active on its own terms, and the count is per
+pair: the search writes it to ``pair_on`` (search.py, ``element_gate``), and
+the scale of the class is then 1. This is flagged for review in docs/design/contact.md.
 
 Weights. By default the integration weights are the reference ones carried by
 ``ContactPoints`` and the force is exactly minus the energy gradient. With
@@ -169,7 +172,8 @@ def from_febio_block(block, scale: float = 1.0):
     ``quad_facet_points(n_per_edge=...)`` and ``tri_facet_points(order=...)``.
     Pass ``scale=2`` when the block's primary and secondary surfaces are the
     same surface (module notes on pair multiplicity). search.py lists where
-    ``w_tol`` and ``R0_min`` are applied differently from FEBio.
+    ``w_tol`` and ``R0_min`` are applied differently from FEBio unless the
+    search is given ``element_gate``.
     """
     if hasattr(block, "children"):
         # A model Record: parameters are child records under FEBio's tags.
@@ -274,7 +278,9 @@ def pair_energy_force(
     # switched off by the normal test (search.py, pair_on)
     if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         return
-    C = weight[i] * weight[j]
+    # pair_on is 1, or with FEBio's element-pair rule the number of ordered
+    # element pairs of the two points that are active (search.py): 1 or 2.
+    C = weight[i] * weight[j] * f64(pair_on[k])
     wp.atomic_add(energy, 0, C * r_out[c] * kcs[c] * G_energy(s, p[c], s_in[c], c1[c], c2[c]))
     fmag = C * kcs[c] * g_force(s, p[c], s_in[c], c1[c], c2[c])  # repulsive
     n = d / dist
@@ -314,7 +320,7 @@ def pair_hessian_blocks(
     if s >= f64(1.0) or r <= f64(0.0) or pair_on[k] == 0:
         H[k] = mat33d()
         return
-    C = weight[i] * weight[j]
+    C = weight[i] * weight[j] * f64(pair_on[k])
     n = d / dist
     nn = wp.outer(n, n)
     phi1 = -kcs[c] * g_force(s, p[c], s_in[c], c1[c], c2[c])  # phi'(r)

@@ -59,7 +59,9 @@ a second step) and an elastic block held to an elastic slab, without release (`s
 (`st_block_reattached`), and declared in a second step with `snap_tol` (`st_block_snap_in_step`)
 (`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
-(`tests/test_contact_in_run.py`);
+(`tests/test_contact_in_run.py`), and `bk_contact_potential_w_tol`, the first with `w_tol` 0.97, where
+FEBio's normal test per element pair and a test per point pair differ (same test file, the build at
+`e4df3f8`, GCC 11.5);
 and the outputs of the open mitral closure input on a small case, `vo_fold_with_chords`
 (`tests/test_valve_outputs.py`, `tests/test_log_data.py`; docs/design/output.md), whose reference also
 holds FEBio's plot file and the data files its log records name (`febio/vo_fold_with_chords.xplt`,

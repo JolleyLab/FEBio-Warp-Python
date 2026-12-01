@@ -185,6 +185,14 @@
   ]
  },
  {
+  "case": "bk_contact_potential_w_tol",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "w_tol"
+  ]
+ },
+ {
   "case": "bk_contact_potential_ramped_kc",
   "tier": 2,
   "tags": [
