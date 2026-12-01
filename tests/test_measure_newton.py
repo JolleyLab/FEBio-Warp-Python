@@ -49,7 +49,7 @@ class MeasureNewton(unittest.TestCase):
     def test_full_newton_counts(self):
         out = measure("newton", "sparse")
         self.assertEqual(
-            (out["nonlinear"], out["material_tangent"], out["linear_solver"]), ("newton", "exact", "sparse")
+            (out["nonlinear"], out["material_tangent"], out["linear_solver"]), ("newton", "febio", "sparse")
         )
         self.assertEqual((out["steps"], out["failed_steps"], out["stopped"]), (10, 0, None))
         # Full Newton: one factorization and one back substitution per iteration.

@@ -118,20 +118,21 @@ CHOICES = (
     Choice(
         area="material tangent",
         argument="material_tangent",
-        default="exact",
+        default="febio",
         febio="febio",
         values={
-            "exact": "the derivative of the stress: a material's tangent_scale is not applied",
+            "exact": "the derivative of the stress: a material's tangent_scale is not applied, whatever its value",
             "febio": (
                 "FEBio's tangent: the exact one, and for a material with tangent_scale (isotropic Lee-Sacks) "
                 "FEBio's scaled term in the tangent of the iteration; the adjoint keeps the exact one"
             ),
         },
         why=(
-            "one tangent for the iteration and for the adjoint, and fewer iterations where it was measured: the "
-            "shell patch takes 1,397 iterations with the exact tangent and 1,702 with tangent_scale 2 "
-            "(docs/design/materials.md, T14 as built), and with tangent_scale 10 the valve closure takes about "
-            "ten iterations a step and nearly twice the time (docs/design/linear_solve.md, section 6)"
+            "FEBio's value: a tangent_scale the input states is applied, and one it does not state is 1, with "
+            "which the two tangents are one. Where it was measured the setting costs iterations (the shell patch: "
+            "1,397 with the exact tangent and 1,702 with tangent_scale 2, docs/design/materials.md, T14 as built; "
+            "the valve closure with 10: about ten iterations a step and nearly twice the time, "
+            "docs/design/linear_solve.md, section 6), so a model of our own leaves it at 1"
         ),
     ),
     Choice(

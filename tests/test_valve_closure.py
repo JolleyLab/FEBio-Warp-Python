@@ -11,8 +11,11 @@ hand; what was measured there is in docs/design/contact_in_run.md.
 This test runs the same model to time 0.0045 of 0.02, which is past the time
 the leaflets first meet (0.003), with the defaults of a run and the cuDSS
 solver, and compares a few numbers of the run with the values stored below.
-The defaults follow the input's Newton strategy, BFGS with max_ups 10, with
-the exact material tangent and the smooth contact form. It is a check that
+The defaults follow the input's Newton strategy, BFGS with max_ups 10, and
+the input's `tangent_scale`, with the smooth contact form. The input sets
+`tangent_scale` to 10, which costs iterations; the test sets it to 1 in the
+model, as Steve Maas recommends for a model of one's own (issue 70), and
+with 1 FEBio's tangent is the exact one. It is a check that
 nothing changed, not a comparison with FEBio: the stored values are this
 code's own, of December 1, 2026, on a Quadro RTX 8000 (three runs gave the
 same counts and the same norm to 12 digits). Until that day the default was
@@ -57,7 +60,10 @@ class FirstContactOfTheOpenMitralInput(unittest.TestCase):
 
         model = read_feb(MITRAL)
         model.steps[0].control.set("time_steps", TIME_STEPS)
+        (leaflet,) = [m for m in model.materials if m.params.get("tangent_scale") is not None]
+        leaflet.params.set("tangent_scale", 1)  # 10 in the input; see the module docstring
         system = build_system(model, device=DEVICE)
+        self.assertEqual(system.choices["material_tangent"], "febio")
         results = run(system, linear_solver="cudss")
 
         times = np.asarray(results.times)
