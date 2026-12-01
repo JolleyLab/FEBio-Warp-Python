@@ -72,12 +72,13 @@ def main(argv=None):
         wp.config.deterministic_max_records = args.max_records
 
     from febio_warp.analysis.choices import FEBIO
-    from febio_warp.analysis.steps import build_system, run
+    from febio_warp.analysis.steps import build_system, check_linear_solver, run
     from febio_warp.assembly.system import SolveError
     from febio_warp.io import read_feb
     from febio_warp.solvers.linear import warp_linear
     from febio_warp.solvers.nonlinear import newton
 
+    check_linear_solver(None, args.linear_solver, args.nonlinear)  # before the model is built
     cudss = cudss_reuse = None
     if args.linear_solver.startswith("cudss") or args.nonlinear == "reuse":
         from febio_warp.solvers.linear import cudss, cudss_reuse

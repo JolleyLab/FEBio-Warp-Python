@@ -11,13 +11,20 @@ LinearSolver::Factor and LinearSolver::BackSolve). The second form is what a
 quasi-Newton strategy needs, which solves many right-hand sides with the
 factors of one tangent (solvers/nonlinear/newton.py). What is here
 is what Warp 1.19 provides (warp.optim.linear: CG, BiCGSTAB, GMRES with a
-diagonal preconditioner, all on the device), a direct solve on the host
-("direct": the sparse LU where SciPy is installed, a dense solve without
-it), the sparse LU by name ("sparse", SciPy)
+diagonal preconditioner, all on the device), a sparse direct solve on the
+host ("direct", and the same by the name "sparse": the sparse LU of SciPy)
 and, where nvmath-python is installed, a sparse direct solve on the device
 with NVIDIA cuDSS ("cudss", cudss.py). The interface does not assume
 symmetry: the verification note records that the open device and dilation
 models give a non-symmetric stiffness.
+
+No method solves with a dense matrix. "direct" once did where SciPy was not
+installed, without saying so, and a dense stiffness matrix of N unknowns
+takes 8 N^2 bytes: 59 GB at 86,000 unknowns, before LAPACK's copy of it.
+Without SciPy "direct" and "sparse" now stop with SolverUnavailable, which
+says what to install or choose instead; `check_available` gives the same
+answer before a model is built. `dense` remains for the tests, which compare
+small matrices with it.
 """
 
 from __future__ import annotations
@@ -32,14 +39,6 @@ import warp.optim.linear
 from ...assembly.system import SolveError
 
 METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse")
-# Unknowns above which "direct" uses the sparse LU instead of a dense matrix,
-# where SciPy is installed. Zero: always. The dense solve goes through the
-# threaded BLAS of NumPy, which on a machine with many cores and no thread
-# limit set can take a minute for a matrix of a few hundred unknowns that the
-# sparse LU solves in milliseconds (measured on 28 cores, November 28, 2026:
-# a run of 2 s took more than 120 s). The dense solve remains for machines
-# without SciPy, and for the checks that ask for it by size.
-DENSE_LIMIT = 0
 
 #: Counters of `factor` and `back_solve`, for measurements: how many of each,
 #: and the seconds spent in them. On a CUDA device the seconds include a wait
@@ -52,8 +51,41 @@ def reset_stats() -> None:
         STATS[k] = 0 if isinstance(value, int) else 0.0
 
 
+class SolverUnavailable(ImportError):
+    """The linear solver asked for needs a package that is not installed."""
+
+
+def _needs_scipy(method: str) -> SolverUnavailable:
+    return SolverUnavailable(
+        f'the "{method}" linear solver is the sparse LU of SciPy, which is not installed. '
+        'Install SciPy (pip install scipy, or uv pip install scipy; the "warp" extra of this package '
+        'includes it: pip install "febio_warp[warp]"), or choose another linear solver: "cudss" '
+        "(NVIDIA cuDSS, a sparse direct solve on a CUDA device), or one of the iterative solvers "
+        '"cg", "bicgstab" and "gmres". There is no dense solve to fall back on: a dense stiffness '
+        "matrix of N unknowns takes 8 N^2 bytes."
+    )
+
+
+def check_available(method: str) -> None:
+    """Raise now if `method` cannot run in this environment, so that a caller
+    can ask before it builds a model: ValueError for a name that is not a
+    method, SolverUnavailable where "direct" or "sparse" has no SciPy,
+    cudss.CudssUnavailable where a cuDSS method has no nvmath-python or CuPy.
+    The iterative methods are Warp's and always there. `run` asks this when
+    it starts (analysis/steps.py)."""
+    if method not in METHODS:
+        raise ValueError(f"linear solver must be one of {METHODS}")
+    if method in ("direct", "sparse") and importlib.util.find_spec("scipy") is None:
+        raise _needs_scipy(method)
+    if method.startswith("cudss"):
+        from . import cudss
+
+        cudss.check_installed()
+
+
 def dense(A) -> np.ndarray:
-    """Host dense copy of a BSR matrix with 3x3 blocks. For checks only."""
+    """Host dense copy of a BSR matrix with 3x3 blocks. For the tests, which
+    compare small matrices and solves with it; no solver uses it."""
     n = A.nrow
     nnz = A.nnz_sync()
     offsets = A.offsets.numpy()[: n + 1]
@@ -65,15 +97,16 @@ def dense(A) -> np.ndarray:
     return K.reshape(3 * n, 3 * A.ncol)
 
 
-def sparse_host_factor(A):
-    """The sparse LU of A on the host (SciPy SuperLU), for models too large
-    for the dense check solve on machines without cuDSS. Returns SciPy's
-    factor object, whose `solve` takes and returns host arrays."""
+def sparse_host_factor(A, method: str = "sparse"):
+    """The sparse LU of A on the host (SciPy SuperLU): the direct solve on
+    machines without cuDSS. Returns SciPy's factor object, whose `solve`
+    takes and returns host arrays. `method` is the name the caller asked
+    for, for the message where SciPy is not installed."""
     try:
         import scipy.sparse
         import scipy.sparse.linalg
     except ImportError as err:
-        raise ImportError('the "sparse" linear solver needs SciPy, which is not installed') from err
+        raise _needs_scipy(method) from err
 
     n = A.nrow
     nnz = A.nnz_sync()
@@ -88,9 +121,9 @@ def sparse_host_factor(A):
     return scipy.sparse.linalg.splu(matrix, permc_spec="MMD_AT_PLUS_A")
 
 
-def sparse_host_solve(A, b: wp.array) -> np.ndarray:
+def sparse_host_solve(A, b: wp.array, method: str = "sparse") -> np.ndarray:
     """A x = b by the sparse LU on the host. Returns a host array."""
-    return sparse_host_factor(A).solve(b.numpy().reshape(-1))
+    return sparse_host_factor(A, method).solve(b.numpy().reshape(-1))
 
 
 # ---------------------------------------------------------------------------
@@ -155,44 +188,27 @@ class Factors:
 
 
 class _HostFactors(Factors):
-    """The sparse LU on the host (SciPy), or without SciPy the dense matrix
-    itself, which is then solved anew for each right-hand side: NumPy alone
-    has no factor object, and that path is for small checks."""
+    """The sparse LU on the host (SciPy): "direct" and "sparse"."""
 
     def __init__(self, A, method: str):
         self.method = method
         try:
-            self.lu = sparse_host_factor(A) if method == "sparse" else None
+            self.lu = sparse_host_factor(A, method)
         except RuntimeError as err:  # SuperLU: exactly singular
             raise SolveError(f"the sparse direct solve failed: {err}") from err
-        self.dense = dense(A) if method == "direct" else None
 
     def _back_solve(self, b):
-        rhs = b.numpy().reshape(-1)
-        if self.lu is not None:
-            x = self.lu.solve(rhs)
-            if not np.isfinite(x).all():
-                raise SolveError("the sparse direct solve returned a non-finite solution")
-        else:
-            try:
-                x = np.linalg.solve(self.dense, rhs)
-            except np.linalg.LinAlgError as err:
-                raise SolveError(f"the dense direct solve failed: {err}") from err
+        x = self.lu.solve(b.numpy().reshape(-1))
+        if not np.isfinite(x).all():
+            raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
 
     def _back_solve_many(self, B):
-        # SuperLU and LAPACK take a matrix right-hand side, one column each.
+        # SuperLU takes a matrix right-hand side, one column each.
         k = B.shape[0]
-        rhs = B.numpy().reshape(k, -1).T
-        if self.lu is not None:
-            X = self.lu.solve(np.asfortranarray(rhs))
-            if not np.isfinite(X).all():
-                raise SolveError("the sparse direct solve returned a non-finite solution")
-        else:
-            try:
-                X = np.linalg.solve(self.dense, rhs)
-            except np.linalg.LinAlgError as err:
-                raise SolveError(f"the dense direct solve failed: {err}") from err
+        X = self.lu.solve(np.asfortranarray(B.numpy().reshape(k, -1).T))
+        if not np.isfinite(X).all():
+            raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(np.ascontiguousarray(X.T).reshape(k, -1, 3), dtype=wp.vec3d, device=B.device)
 
 
@@ -255,7 +271,8 @@ def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> F
     """Factor A once, for `back_solve` on what is returned.
 
     FEBio counterpart: LinearSolver::Factor. The methods are those of
-    `solve`. "cudss" analyses the pattern when it differs from the last one;
+    `solve`; "direct" and "sparse" are both the sparse LU of SciPy on the
+    host, and stop with SolverUnavailable where it is not installed. "cudss" analyses the pattern when it differs from the last one;
     "cudss-padded" and "cudss-reuse" factor on the pattern that only grows
     (cudss_reuse.py; the reuse of older factors by a Krylov solve belongs to
     `solve` and has no part here, where the caller decides when to factor).
@@ -276,8 +293,6 @@ def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> F
         raise ValueError(f"linear solver must be one of {METHODS}")
     t = time.perf_counter()
     if method in ("direct", "sparse"):
-        if method == "direct" and 3 * A.nrow > DENSE_LIMIT and importlib.util.find_spec("scipy") is not None:
-            method = "sparse"  # as in `solve`; see DENSE_LIMIT
         factors = _HostFactors(A, method)
     elif method == "cudss":
         from . import cudss
@@ -301,25 +316,16 @@ def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
     if method not in METHODS:
         raise ValueError(f"linear solver must be one of {METHODS}")
     n = b.shape[0]
-    if method == "direct" and 3 * n > DENSE_LIMIT and importlib.util.find_spec("scipy") is not None:
-        # The same direct answer from the sparse LU on the host, where SciPy
-        # is installed (it is not a dependency of the package); see
-        # DENSE_LIMIT for why also for small models.
-        method = "sparse"
     # A solve that fails numerically (a singular matrix, a non-finite result)
     # is a failed step: SolveError, so the time stepper can cut the step. A
-    # method that is not installed is not: that error is passed on as it is.
-    if method == "direct":
+    # method that is not installed is not: that error is passed on as it is
+    # (SolverUnavailable, CudssUnavailable), and ends the run.
+    if method in ("direct", "sparse"):
+        # Sparse LU on the host (SciPy); the matrix makes one round trip.
+        # There is no dense solve where SciPy is missing (see the module
+        # text): sparse_host_solve then raises SolverUnavailable.
         try:
-            x = np.linalg.solve(dense(A), b.numpy().reshape(-1))
-        except np.linalg.LinAlgError as err:
-            raise SolveError(f"the dense direct solve failed: {err}") from err
-        return wp.array(x.reshape(n, 3), dtype=wp.vec3d, device=b.device), 1
-    if method == "sparse":
-        # Sparse LU on the host (SciPy). A direct solve for models beyond
-        # the dense check solve; the matrix makes one round trip.
-        try:
-            x = sparse_host_solve(A, b)
+            x = sparse_host_solve(A, b, method)
         except RuntimeError as err:  # SuperLU: exactly singular
             raise SolveError(f"the sparse direct solve failed: {err}") from err
         if not np.isfinite(x).all():

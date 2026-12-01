@@ -71,6 +71,7 @@ from ..materials.febio import bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
+from ..solvers.linear.warp_linear import check_available
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from .choices import DEFAULTS, FEBIO
 from .choices import check as check_choice
@@ -809,6 +810,21 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     return out
 
 
+def check_linear_solver(system: System | None, linear_solver: str, nonlinear: str | None = None) -> None:
+    """Stop now if the linear solver of a run is not installed, and not at
+    the first solve, after the model has been built and its kernels compiled
+    (warp_linear.check_available: "direct" needs SciPy, the cuDSS methods
+    nvmath-python and CuPy; there is no dense solve to fall back on).
+
+    `run` and `equilibrate` ask with their system. A caller that has not
+    built one yet passes None and the choice `nonlinear` it will build with,
+    because with nonlinear="reuse" the solver is "cudss-reuse" whatever
+    `linear_solver` says (newton_strategy)."""
+    if nonlinear is None:
+        nonlinear = getattr(system, "nonlinear", DEFAULTS["nonlinear"])
+    check_available("cudss-reuse" if nonlinear == "reuse" else linear_solver)
+
+
 def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
     """The Strategy object of a run, from the system's choice `nonlinear`
     (analysis/choices.py), and the linear solver it runs with."""
@@ -898,6 +914,13 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     With nonlinear="reuse" the linear solver is "cudss-reuse", whatever
     `linear_solver` says.
 
+    linear_solver: a method of solvers/linear/warp_linear.py. The default,
+    "direct", is the sparse LU of SciPy on the host. A method whose package
+    is not installed stops the run here, before anything is solved, with an
+    error that says what to install or choose instead (SolverUnavailable,
+    CudssUnavailable); no method falls back on a dense matrix. To ask before
+    the model is built: `check_linear_solver(None, linear_solver, nonlinear)`.
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -914,6 +937,7 @@ def run(system: System, log=None, linear_solver: str = "direct", keep_states: bo
     counts of a continued run can differ from those of the run it continues
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
+    check_linear_solver(system, linear_solver)
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.

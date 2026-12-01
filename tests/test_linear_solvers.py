@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
 """The linear solve call on small matrices: the direct methods agree, a
-singular matrix is a failed step, and "direct" changes method with size.
+singular matrix is a failed step, and "direct" is the sparse LU of SciPy,
+with a clear error and no dense solve where SciPy is not installed.
 The same in two parts, `factor` and then `back_solve` for several right-hand
 sides, as a quasi-Newton strategy uses it.
 
@@ -9,7 +10,9 @@ DRAFT (linear solve template, November 2026). Runs against FEBio references
 are in test_run_path.py.
 """
 
+import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 import warp as wp
@@ -18,7 +21,18 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.assembly.system import SolveError
 from febio_warp.solvers.linear import warp_linear
-from febio_warp.solvers.linear.warp_linear import dense, factor, solve
+from febio_warp.solvers.linear.warp_linear import SolverUnavailable, check_available, dense, factor, solve
+
+
+def without_scipy():
+    """As on a machine where SciPy is not installed: its import fails and
+    importlib finds no such package."""
+    return mock.patch.dict(sys.modules, {"scipy": None, "scipy.sparse": None, "scipy.sparse.linalg": None})
+
+
+def no_dense_solve():
+    """Any dense solve by NumPy fails while this is in force."""
+    return mock.patch("numpy.linalg.solve", side_effect=AssertionError("a dense solve was called"))
 
 
 def block_matrix(n=12, seed=0, symmetric=True, singular=False):
@@ -70,28 +84,116 @@ class Methods(unittest.TestCase):
             with self.subTest(method=method), self.assertRaises(SolveError):
                 solve(A, b, method)
 
-    def test_direct_uses_the_sparse_solve_above_the_limit(self):
+    def test_direct_is_the_sparse_solve_at_every_size(self):
+        """Also on a matrix of 36 unknowns, and with no dense solve: the
+        expected values are computed before NumPy's is taken away."""
         A, K = block_matrix()
         b = np.random.default_rng(2).normal(size=(A.nrow, 3))
         expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
-        calls = []
-        original, limit = warp_linear.sparse_host_solve, warp_linear.DENSE_LIMIT
-        warp_linear.sparse_host_solve = lambda *args: calls.append(1) or original(*args)
-        try:
-            # Where SciPy is installed, "direct" is the sparse LU at every
-            # size: the dense solve can take a minute on a small matrix on
-            # a machine with many cores and no thread limit (DENSE_LIMIT).
-            self.assertEqual(limit, 0)
+        with no_dense_solve():
             x, _ = solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), "direct")
-            self.assertEqual(calls, [1])
-            np.testing.assert_allclose(x.numpy(), expected, rtol=1e-10, atol=1e-12)
-            # Below a limit the dense solve is used, as it is without SciPy.
-            warp_linear.DENSE_LIMIT = 1000
-            x, _ = solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), "direct")
-            self.assertEqual(calls, [1])  # 36 unknowns: the dense solve, no further sparse call
-        finally:
-            warp_linear.sparse_host_solve, warp_linear.DENSE_LIMIT = original, limit
-        np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-10 * abs(expected).max())
+            factors = factor(A, "direct")
+            y = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
+            Y = factors.back_solve_many(wp.array(b[None], dtype=wp.vec3d, device=DEVICE))
+        self.assertIsNotNone(factors.lu)
+        for found in (x.numpy(), y.numpy(), Y.numpy()[0]):
+            np.testing.assert_allclose(found, expected, rtol=1e-10, atol=1e-12)
+
+    def test_the_older_static_path_solves_direct_with_the_sparse_solve(self):
+        """analysis/static.py, on a scalar matrix: its "direct" was a dense
+        solve at every size."""
+        from febio_warp.analysis import static
+
+        rng = np.random.default_rng(8)
+        n = 30
+        K = rng.normal(size=(n, n)) * (rng.random((n, n)) < 0.2) + 10.0 * np.eye(n)
+        rows, cols = np.nonzero(K)
+        A = warp.sparse.bsr_from_triplets(
+            n,
+            n,
+            wp.array(rows, dtype=int, device=DEVICE),
+            wp.array(cols, dtype=int, device=DEVICE),
+            wp.array(K[rows, cols], dtype=wp.float64, device=DEVICE),
+        )
+        b = rng.normal(size=n)
+        expected = np.linalg.solve(K, b)
+        with no_dense_solve():
+            x, iterations = static.solve_linear(A, wp.array(b, dtype=wp.float64, device=DEVICE), "direct")
+        self.assertEqual(iterations, 1)
+        np.testing.assert_allclose(x.numpy(), expected, rtol=1e-10, atol=1e-12)
+        # A singular matrix is a failed step there too.
+        A.values.zero_()
+        with self.assertRaises(static.SolveError):
+            static.solve_linear(A, wp.array(b, dtype=wp.float64, device=DEVICE), "direct")
+
+
+class WithoutSciPy(unittest.TestCase):
+    """ "direct" and "sparse" need SciPy. Without it they stop with an error
+    that says what to install or choose, and nothing solves with a dense
+    matrix in their place (which for a model of 86,000 unknowns is 59 GB)."""
+
+    def stops(self, call):
+        with without_scipy(), no_dense_solve(), mock.patch.object(warp_linear, "dense", side_effect=AssertionError):
+            with self.assertRaises(SolverUnavailable) as raised:
+                call()
+        text = str(raised.exception)
+        for part in ("SciPy", "not installed", "pip install scipy", '"cudss"', '"cg"', "no dense solve"):
+            self.assertIn(part, text)
+        self.assertIsInstance(raised.exception, ImportError)
+        self.assertNotIsInstance(raised.exception, SolveError)  # not a failed step: the time stepper must not retry
+        return text
+
+    def test_solve_and_factor_stop_with_a_clear_error(self):
+        A, _ = block_matrix()
+        b = wp.array(np.ones((A.nrow, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in ("direct", "sparse"):
+            with self.subTest(method=method):
+                self.assertIn(f'the "{method}" linear solver', self.stops(lambda: solve(A, b, method)))
+                self.assertIn(f'the "{method}" linear solver', self.stops(lambda: factor(A, method)))
+
+    def test_the_check_before_a_model_is_built(self):
+        from febio_warp.analysis.steps import check_linear_solver
+
+        for method in ("direct", "sparse"):
+            with self.subTest(method=method):
+                self.stops(lambda: check_available(method))
+                self.stops(lambda: check_linear_solver(None, method))
+        with without_scipy():
+            for method in ("cg", "bicgstab", "gmres"):
+                check_available(method)  # Warp's own: nothing to install
+            with self.assertRaises(ValueError):
+                check_available("pardiso")
+        # With nonlinear="reuse" the solver is cuDSS whatever was asked, so
+        # SciPy is not needed (cuDSS's own packages are, where missing).
+        from febio_warp.solvers.linear.cudss import CudssUnavailable
+
+        with without_scipy():
+            try:
+                check_linear_solver(None, "direct", nonlinear="reuse")
+            except CudssUnavailable:
+                pass
+
+    def test_a_run_stops_before_it_touches_the_system(self):
+        """`run` and `equilibrate` ask first: an object that is no system at
+        all is enough to get the error, so nothing was assembled or solved."""
+        from febio_warp.analysis import static
+        from febio_warp.analysis.restart import equilibrate
+        from febio_warp.analysis.steps import run
+
+        self.stops(lambda: run(object()))  # "direct" is the default
+        self.stops(lambda: run(object(), linear_solver="sparse"))
+        self.stops(lambda: equilibrate(object(), object()))
+        self.stops(lambda: static.run(object(), linear_solver="direct"))
+        self.stops(lambda: static.check_linear_solver("direct"))
+
+    def test_with_scipy_the_checks_pass(self):
+        from febio_warp.analysis import static
+
+        check_available("direct")
+        check_available("sparse")
+        static.check_linear_solver("direct")
+        with self.assertRaises(ValueError):
+            static.check_linear_solver("sparse")  # not a method of the older path
 
 
 class FactorThenBackSolve(unittest.TestCase):
@@ -140,19 +242,6 @@ class FactorThenBackSolve(unittest.TestCase):
                 x = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
                 np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-9 * abs(expected).max())
 
-    def test_without_scipy_the_dense_solve_stands_in(self):
-        A, K = block_matrix()
-        b = np.random.default_rng(5).normal(size=(A.nrow, 3))
-        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
-        limit, warp_linear.DENSE_LIMIT = warp_linear.DENSE_LIMIT, 1000
-        try:
-            factors = factor(A, "direct")
-        finally:
-            warp_linear.DENSE_LIMIT = limit
-        self.assertIsNone(factors.lu)
-        x = factors.back_solve(wp.array(b, dtype=wp.vec3d, device=DEVICE))
-        np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-10 * abs(expected).max())
-
     def test_a_singular_matrix_is_a_failed_step(self):
         A, _ = block_matrix(singular=True)
         with self.assertRaises(SolveError):
@@ -186,14 +275,9 @@ class FactorThenBackSolve(unittest.TestCase):
         method, which solves the rows one after the other."""
         self.many_right_hand_sides([(True, ("direct", "sparse", "cg"))])
 
-    @full_tier("every method on a symmetric and a non-symmetric matrix, and the dense solve; about 5 s on CPU")
+    @full_tier("every method on a symmetric and a non-symmetric matrix; about 5 s on CPU")
     def test_many_right_hand_sides_with_every_method(self):
         self.many_right_hand_sides([(True, ("bicgstab", "gmres")), (False, ("direct", "sparse", "bicgstab", "gmres"))])
-        limit, warp_linear.DENSE_LIMIT = warp_linear.DENSE_LIMIT, 1000
-        try:  # without SciPy: the dense solve takes the matrix right-hand side
-            self.many_right_hand_sides([(False, ("direct",))])
-        finally:
-            warp_linear.DENSE_LIMIT = limit
 
     def test_many_right_hand_sides_need_one_row_each(self):
         A, _ = block_matrix()

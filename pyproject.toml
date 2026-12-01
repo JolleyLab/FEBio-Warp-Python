@@ -9,11 +9,13 @@ description = "GPU-accelerated, differentiable finite element mechanics on Warp,
 requires-python = ">=3.11"
 # The model and the file readers and writers need only NumPy, so they install
 # in 3D Slicer and other environments without Warp. Compiling and running a
-# model needs the "warp" extra.
+# model needs the "warp" extra. SciPy is in that extra for the default linear
+# solver of a run ("direct": its sparse LU); there is no dense solve to stand
+# in where it is missing (solvers/linear/warp_linear.py).
 dependencies = ["numpy>=1.24,<3"]
 
 [project.optional-dependencies]
-warp = ["warp-lang==1.19.0"]
+warp = ["warp-lang==1.19.0", "scipy>=1.11"]
 hdf = ["h5py>=3.8"]
 # VTK meshes in, VTKHDF results out (io/vtk_adapter.py). A prebuilt wheel.
 vtk = ["vtk>=9.3"]

@@ -246,6 +246,12 @@ def main():
     p.add_argument("--json", help="write the rows to this file")
     p.add_argument("--compare", help="a file written by --json earlier: print what changed")
     a = p.parse_args()
+
+    # Once, before any input: run_input tries "direct" and then "cg" and goes
+    # on after any error, so without SciPy every row would be a "cg" row.
+    from febio_warp.solvers.linear.warp_linear import check_available
+
+    check_available("direct")
     if not a.suite:
         p.error("give --suite or set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
     import warp as wp
