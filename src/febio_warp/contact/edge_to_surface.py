@@ -174,10 +174,10 @@ class EdgeToSurfacePotential(Term):
         return self.candidates
 
     #: Whether a step in which a node moves farther than R_out in one iterate
-    #: is rejected. A rule of this code, not of FEBio. On; `build_system`
-    #: turns it off with contact_step_limit="febio": the interface is
+    #: is rejected. A rule of this code, not of FEBio, and off unless
+    #: `build_system` is given contact_step_limit="R_out": the interface is
     #: FEBio's, and FEBio leaves the step to the line search.
-    step_rule = True
+    step_rule = False
 
     #: The largest move of a node in one iterate that the interface accepts,
     #: or None without the rule. Beyond R_out an edge point could pass

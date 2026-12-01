@@ -991,8 +991,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             # node moves farther than R_out in one iterate, or a point could
             # pass through a surface unseen. The step is rejected and cut.
             # Not a rule of FEBio: only the interfaces that have it give a
-            # limit (every contact potential, unless the run was built with
-            # contact_step_limit="febio", which leaves it to the smooth form).
+            # limit (the smooth contact potential, and every contact potential
+            # of a run built with contact_step_limit="R_out").
             # One number comes back to the host, not the increment.
             moved = wp.zeros(1, dtype=wp.float64, device=device)
             wp.launch(_largest_move, dim=n, inputs=[du], outputs=[moved], device=device)

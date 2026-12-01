@@ -100,16 +100,18 @@ FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will no
 #: The two forms of the law a run can use (decisions K6 and K7 of
 #: docs/design/contact_in_run.md).
 #:
-#: A `smooth contact potential` of an input runs "smooth" (`tier_of`). A
-#: `contact potential` runs "smooth" too unless the run is built with
-#: contact="febio" (analysis/choices.py): the smooth form is what works
-#: here, and it is the default until FEBio's form is robust in this code
-#: (issue 70; docs/design/contact_in_run.md, "What changed from v0.9").
+#: The input decides (`tier_of`): a `contact potential` runs "febio" and a
+#: `smooth contact potential` runs "smooth". A run built with
+#: contact="smooth", or an input with the line <?febio_warp
+#: contact="smooth"?>, runs every contact potential as "smooth"
+#: (analysis/choices.py). The smooth form is the best in this code and
+#: FEBio's law is the default, since an input is run as FEBio runs it
+#: (issue 70). From November 28 to December 1, 2026 a `contact potential`
+#: ran "smooth" unless told otherwise.
 #:
 #:   "febio"   FEBio's: the normal test w_tol, and weights from the current
 #:             configuration that are not differentiated. What a `contact
-#:             potential` runs with contact="febio", for comparisons with
-#:             FEBio.
+#:             potential` of an input runs.
 #:   "smooth"  For a GPU and for gradients. No normal test: a pair is excluded by topology
 #:             (elements that share a node) and by the distance of its points
 #:             in the reference configuration, at least SMOOTH_EXCLUSION
@@ -162,10 +164,10 @@ def _surface_pair(record, model):
     return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
 
-def tier_of(record, contact: str = "smooth") -> str:
+def tier_of(record, contact: str = "febio") -> str:
     """The form of the law one interface runs: "smooth" where the input names
-    the smooth type or the run is built with contact="smooth" (the default),
-    else FEBio's."""
+    the smooth type or the run is built with contact="smooth", else
+    FEBio's."""
     return "smooth" if record.type == SMOOTH_TYPE or contact == "smooth" else "febio"
 
 
@@ -262,7 +264,7 @@ class ContactPotentialInRun(Term):
         fields: The field table of the system.
         device: The Warp device.
         tier: The form of the law, "febio" or "smooth" (TIERS). When it is
-            not given it is "smooth", as in a run (`tier_of`).
+            not given, the type of the record decides (`tier_of`).
     """
 
     internal = False
@@ -278,10 +280,10 @@ class ContactPotentialInRun(Term):
         self.tier = tier
         #: Whether a step in which a node moves farther than R_out in one
         #: iterate is rejected (`max_move`). A rule of this code, not of
-        #: FEBio. On; `build_system` turns it off for FEBio's form with
-        #: contact_step_limit="febio", where the line search then decides
-        #: the step as in FEBio.
-        self.step_rule = True
+        #: FEBio: on for the smooth form and off for FEBio's, where the line
+        #: search decides the step as in FEBio. `build_system` turns it on
+        #: for every interface with contact_step_limit="R_out".
+        self.step_rule = tier == "smooth"
         self.device = device
         self.n = fields.count
         primary, secondary = _surface_pair(record, model)

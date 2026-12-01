@@ -17,6 +17,7 @@ Uses only the Python standard library and NumPy, so it runs inside
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -212,18 +213,53 @@ def _note_row_attributes(elems, where, model):
 # reading
 
 
+#: The target of the processing instruction that carries settings for this
+#: code in an input: <?febio_warp contact="smooth" material_tangent="exact"?>.
+#: FEBio skips processing instructions, before the root element and inside
+#: it (FECore/XMLReader.cpp; checked by running FEBio 4.13.0 on an input with
+#: one in each place), so such a file runs in FEBio as it did. An unknown
+#: attribute or element, by contrast, stops FEBio.
+RUN_SETTINGS_TARGET = "febio_warp"
+_SETTING = re.compile(r'([A-Za-z_][\w.-]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
+
+
+class _TreeWithInstructions(ET.TreeBuilder):
+    """ElementTree's builder, keeping the processing instructions meant for
+    this code. It does not put them in the tree."""
+
+    def __init__(self):
+        super().__init__()
+        self.run_settings = {}
+
+    def pi(self, target, text=None):
+        if target == RUN_SETTINGS_TARGET:
+            text = text or ""
+            found = _SETTING.findall(text)
+            if _SETTING.sub("", text).strip():
+                raise FebFormatError(
+                    f'<?{RUN_SETTINGS_TARGET} {text.strip()}?>: expected settings written as name="value"'
+                )
+            for name, double, single in found:
+                self.run_settings[name] = double or single
+        return super().pi(target, text)
+
+
 def read_feb(path) -> Model:
     """Read a FEBio spec 4.0 input file into a Model."""
-    root = ET.parse(str(path)).getroot()
-    return _read_root(root)
+    builder = _TreeWithInstructions()
+    root = ET.parse(str(path), parser=ET.XMLParser(target=builder)).getroot()
+    return _read_root(root, builder.run_settings)
 
 
 def read_feb_string(text: str) -> Model:
     """Read a FEBio spec 4.0 input from a string. Same result as `read_feb`."""
-    return _read_root(ET.fromstring(text))
+    builder = _TreeWithInstructions()
+    parser = ET.XMLParser(target=builder)
+    parser.feed(text)
+    return _read_root(parser.close(), builder.run_settings)
 
 
-def _read_root(root) -> Model:
+def _read_root(root, run_settings: dict | None = None) -> Model:
     if root.tag != "febio_spec":
         raise FebFormatError(f"root element is <{root.tag}>, expected <febio_spec>")
     version = root.get("version")
@@ -231,7 +267,7 @@ def _read_root(root) -> Model:
         raise FebFormatError(
             f"febio_spec version {version!r}: only {SUPPORTED_SPEC} is read. FEBio Studio can convert older files."
         )
-    model = Model(spec_version=version)
+    model = Model(spec_version=version, run_settings=dict(run_settings or {}))
     top_control = None
     for sec in root:
         tag = sec.tag
@@ -594,8 +630,15 @@ def write_feb(model: Model, path) -> None:
     if model.output is not None:
         root.append(_element(model.output))
     ET.indent(root, space="\t")
+    # The settings for this code, if the model carries any, in one processing
+    # instruction before the root element, where FEBio skips it.
+    settings = ""
+    if model.run_settings:
+        pairs = " ".join(f'{name}="{value}"' for name, value in model.run_settings.items())
+        settings = f"<?{RUN_SETTINGS_TARGET} {pairs}?>\n"
     Path(path).write_bytes(
         b'<?xml version="1.0" encoding="ISO-8859-1"?>\n'
+        + settings.encode("ISO-8859-1")
         + ET.tostring(root, encoding="ISO-8859-1", xml_declaration=False)
         + b"\n"
     )
