@@ -274,13 +274,17 @@ def _resolve(record, issues, path=""):
     return model, values, curves, geometry, density
 
 
-def bind_material(material, model=None):
+def bind_material(material, model=None, uncoupled: bool = False):
     """Resolve one material of the central model.
 
     material   a warp_febio.model Material (its `params` record is read), or a
                Record with a `type` attribute
     model      the central Model, needed only when a parameter has an `lc`
                attribute, to find the load controller
+
+    uncoupled  True where the material is for an element that combines the
+               deviatoric response with the volumetric one (the three-field
+               solid). An uncoupled material is refused otherwise.
 
     Returns (BoundMaterial or None, issues). The bound material is None when
     the type, a parameter or a range check stops it from being evaluated; the
@@ -324,7 +328,7 @@ def bind_material(material, model=None):
     except ValueError as err:
         issues.append(MaterialIssue("material parameter", febio_type, NOT_SUPPORTED, str(err)))
         return None, issues
-    if resolved.formulation != "coupled":
+    if resolved.formulation != "coupled" and not uncoupled:
         issues.append(
             MaterialIssue(
                 "material",

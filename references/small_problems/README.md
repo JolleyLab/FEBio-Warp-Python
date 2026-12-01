@@ -62,6 +62,10 @@ docs/design/elements.md, section 6);
 tri3 shells, `sh_tri3_patch` (static) and `sh_tri3_dynamic` (with mass damping), a curved patch of 18
 elements under a nodal force and a body force (`tests/test_tri3_shell.py`, same build;
 docs/design/elements.md, section 6);
+FEBio's three-field solid in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
+Holzapfel-Gasser-Ogden stretched with the sides free; `bk_hgo_three_field` without `laugon`) and
+`bk_three_field_wedges` (16 penta6 of the same material under a nodal force and a body force)
+(`tests/test_three_field.py`, same build; docs/design/elements.md, section 6);
 a rigid body moved by the input: by prescribed components through four steps, by conditions
 of the model beside those of steps, through a dynamic step, and by a revolute joint with a
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
@@ -91,6 +95,8 @@ give the same file under both. The others wait on the features they need:
 stiffness in the first right-hand side of a time step in which a prescribed surface moves
 (it is compared through t = 1.5, `tests/test_prescribed_deformation.py`, which also runs the
 `mp_` inputs through the run path), `bk_modulus_load_curve` on its comparison being written.
+`bk_hgo_three_field` on the augmented Lagrangian of the three-field element (its domain has `laugon` 1), `bk_ring_in_tube` on a
+prescribed deformation, `bk_modulus_load_curve` on its comparison being written.
 
 Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
 chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs, `vl_` valve-like cases.

@@ -148,7 +148,7 @@ FEBio throws on a non-positive Jacobian and the solver cuts the step. A kernel c
 | HGO, unconstrained | `HGO unconstrained` | Outflow tract wall, coupled form | Implemented |
 | Nitinol, effective modulus | `isotropic elastic` with a step load curve on `E` | Published TPVR device model | Implemented |
 | Nitinol, superelastic, uniaxial | none | Beam-element devices | Shell: interface and tests in place, law to be refined later |
-| HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Deviatoric part implemented; needs a three-field element to run |
+| HGO, uncoupled | `Holzapfel-Gasser-Ogden` | Outflow tract as published | Runs on the three-field solid of hex8 and penta6, penalty form ([elements.md](elements.md), section 6) |
 | Chordae spring | `nonlinear spring` | Valve and patch chordae, tension only | Implemented |
 | Linear springs | `linear spring`, `tension-only linear spring` | Chordae with the slack length and the stiffness as parameters | Implemented, with a smooth form of the second that is not a FEBio material ([trusses and springs note](trusses_and_springs.md)) |
 | Linear truss | `linear truss` | Chordae as trusses, which is current practice in the lab's valve models | Law implemented, and used by the truss domain, with a tension-only form that is not a FEBio material, and a one-term `Ogden truss` law for the nonlinear response of chordae, also not a FEBio material and checked against FEBio's solid `Ogden` in uniaxial stress ([trusses and springs note](trusses_and_springs.md), section 13) |
@@ -353,7 +353,7 @@ Each question was checked before being asked: against the FEBio source (develop,
 
 1. Verification harness: in place for material points, elements and small problems ([verification.md](verification.md)).
 2. Assembly: decided, full assembly ([assembly.md](assembly.md)).
-3. A three-field element, so the uncoupled HGO can run (element work). Not built.
+3. A three-field element, so the uncoupled HGO can run (element work). Built November 30, 2026, in the penalty form.
 4. A truss domain on the `linear truss` law and a discrete spring domain: built ([trusses and springs note](trusses_and_springs.md)). A nonlinear chord material waits on question 7.
 5. `tangent_scale` as a Newton tangent: built (T14 as built, above). Per-element material axes: not built.
 6. The timings on a GPU. The tests have been run there (November 27).

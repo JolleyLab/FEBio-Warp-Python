@@ -116,6 +116,7 @@ def inspect(
     tied_rigid_nodes: bool = False,
     surface_conditions: bool = False,
     deformation_conditions: bool = False,
+    three_field_support=None,
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -140,6 +141,8 @@ def inspect(
     on a surface (`normal displacement`, constraints/normal_displacement.py).
     deformation_conditions: True if the run path reads the boundary condition
     `prescribed deformation` (constraints/prescribed_deformation.py).
+    three_field_support: optional function (model, block, domain) -> bool,
+    True for a part the run path runs as FEBio's three-field solid.
     tied_rigid_nodes: True if the run path reads the boundary condition
     "rigid", which ties a node set to a rigid body that is fixed or moved by
     the input.
@@ -210,7 +213,12 @@ def inspect(
             for row in rows:
                 rep.add(*row)
             continue
-        if dom.kind == "SolidDomain" and block.febio_type == "hex8" and dtype in (None, "elastic-solid"):
+        three_field = three_field_support is not None and three_field_support(model, block, dom)
+        if three_field:
+            # An uncoupled material on hex8 or penta6: FEBio's three-field
+            # solid, by default or by name (elements/three_field_domain.py).
+            rep.add("domain", f"three-field-solid, {block.febio_type}", IMPLEMENTED, where)
+        elif dom.kind == "SolidDomain" and block.febio_type == "hex8" and dtype in (None, "elastic-solid"):
             rep.add("domain", "elastic-solid, hex8", IMPLEMENTED, where)
         elif dom.kind == "ShellDomain" and block.febio_type == "quad4" and dtype in (None, "elastic-shell"):
             rep.add("domain", "elastic-shell, quad4", IMPLEMENTED, where)
@@ -229,7 +237,19 @@ def inspect(
                 where,
             )
         for c in dom.params.children:
-            if dom.kind == "ShellDomain" and c.tag == "shell_thickness":
+            if three_field and c.tag in ("laugon", "atol", "minaug", "maxaug"):
+                # The settings of the augmented Lagrangian. Off (laugon 0,
+                # FEBio's default) they have no effect; on, the run path has
+                # no augmentation loop.
+                on = int(float(dom.params.get("laugon", 0))) != 0
+                rep.add(
+                    "domain setting",
+                    c.tag,
+                    NOT_SUPPORTED if on else NO_EFFECT,
+                    where,
+                    "augmented Lagrangian (no augmentation loop in the run path)" if on else "laugon is 0",
+                )
+            elif dom.kind == "ShellDomain" and c.tag == "shell_thickness":
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
             elif dom.kind == "ShellDomain" and c.tag == "shell_normal_nodal" and c.value == 1:
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
@@ -251,7 +271,7 @@ def inspect(
         # One interpretation of a FEBio material, shared with the tests and
         # with compile: materials/febio.py. A solid mixture is reported with
         # its children's parameters under FEBio-style names (solid[0].E).
-        _, issues = bind_material(mat, model)
+        _, issues = bind_material(mat, model, uncoupled=bool(three_field))
         for issue in issues:
             rep.add(
                 issue.category,

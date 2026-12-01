@@ -244,6 +244,23 @@
   ]
  },
  {
+  "case": "bk_three_field_penalty",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "bk_three_field_wedges",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "penta6"
+  ]
+ },
+ {
   "case": "lc_extend_modes",
   "tier": 1,
   "tags": [
