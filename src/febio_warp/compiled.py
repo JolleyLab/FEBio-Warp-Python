@@ -60,7 +60,7 @@ from .coverage import (
     CoverageReport,
 )
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
-from .materials.febio import ELEMENT_AXES, bind_material, element_axes, with_element_axes
+from .materials.febio import ELEMENT_AXES, bind_material, element_axes, element_maps, with_element_axes
 from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
@@ -149,6 +149,7 @@ def inspect(
     """
     rep = CoverageReport()
     axis_parts = set()  # parts whose mat_axis element data is reported with their material
+    map_records = set()  # (ElementData name, part) of the maps a material reads, reported the same way
     for issue in model.issues:
         rep.add("input", issue.where, NOT_SUPPORTED, issue.where, issue.message)
     # Part lists. A sound list needs no entry: it is read where an input
@@ -298,6 +299,9 @@ def inspect(
         # Axes per element from mesh data, for this part (materials/febio.py,
         # element_axes).
         _, axis_issues = element_axes(model, block, bound)
+        axis_issues = axis_issues + element_maps(model, block, bound)[1]
+        if bound is not None:
+            map_records.update((name, block.name) for name in bound.maps.values())
         axis_parts.add(block.name)
         for issue in issues + axis_issues:
             rep.add(
@@ -367,6 +371,8 @@ def inspect(
             )
         elif r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") in axis_parts:
             pass  # reported with the part's material, above
+        elif r.tag == "ElementData" and (r.attrs.get("name"), r.attrs.get("elem_set")) in map_records:
+            pass  # a map a material reads (a prestrain gradient): reported with the part's material, above
         else:
             rep.add("mesh data", f"{r.tag} {r.attrs.get('type') or r.attrs.get('name')}", NOT_SUPPORTED)
     for r in model.mesh.other:

@@ -201,8 +201,8 @@ class MaterialModel:
         """Geometry array of shape (count, geometry_size) from named fields.
 
         Each field is an array of shape (count, size) or (size,) to repeat at
-        every point. A "mat_axis" field that is not supplied defaults to the
-        identity. Any other missing field is an error.
+        every point. A "mat_axis" or "prestrain" field that is not supplied
+        defaults to the identity. Any other missing field is an error.
         """
         out = np.zeros((count, self.geometry_size))
         unknown = set(fields) - {f.name for f in self.geometry}
@@ -212,7 +212,9 @@ class MaterialModel:
         for f in self.geometry:
             if f.name in fields:
                 value = np.asarray(fields[f.name], dtype=np.float64).reshape(-1, f.size)
-            elif f.name.endswith("mat_axis"):
+            elif f.name.endswith(("mat_axis", "prestrain")):
+                # Material axes, and a prestrain gradient F0: the identity
+                # where an input gives none, as in FEBio.
                 value = np.asarray(IDENTITY_AXES).reshape(1, 9)
             else:
                 raise ValueError(f"{self.name}: geometry field {f.name!r} is required")
