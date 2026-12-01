@@ -80,7 +80,8 @@ from .static import TimeStepController
 
 def domain_support(kind, element_type, domain_type) -> bool:
     """Element types this run path has beyond the fixture's hex8 and quad4."""
-    return kind == "SolidDomain" and element_type in FEM_ELEMENTS and domain_type in (None, "elastic-solid")
+    solid = element_type in FEM_ELEMENTS or element_type == "penta6"
+    return kind == "SolidDomain" and solid and domain_type in (None, "elastic-solid")
 
 
 def is_beam(model, block, dom) -> bool:
@@ -187,6 +188,7 @@ def select_domain(
 
         quad4 shell   BrickDomain (warp.fem has no thick shell)
         hex8 solid    BrickDomain, or FemSolidDomain with solids="warp.fem"
+        penta6 solid  BrickDomain with the wedge's tables (warp.fem has no wedge)
         tet4 solid    FemSolidDomain
         line2 truss   TrussDomain
 
@@ -218,6 +220,23 @@ def select_domain(
     conn = block.connectivity
     nodes = model.mesh.nodes
     if dom.kind == "SolidDomain":
+        if block.febio_type == "penta6":
+            # The six-node wedge on the dedicated kernel, with FEBio's six
+            # points (FEPenta6G6): warp.fem has no wedge mesh. With a coupled
+            # material FEBio runs it as "elastic-solid"; an uncoupled one,
+            # which FEBio runs on the three-field domain, is refused by the
+            # material binding.
+            return BrickDomain(
+                block.name,
+                "elastic-solid",
+                bound,
+                nodes[conn],
+                fields.entries_of("displacement", conn),
+                fields.count,
+                model,
+                device,
+                element="penta6",
+            )
         if block.febio_type != "hex8" or solids == "warp.fem":
             return FemSolidDomain(
                 block.name,
