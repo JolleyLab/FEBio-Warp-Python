@@ -147,15 +147,45 @@ def discrete_support(model):
 
 
 def dynamic_support(control):
-    """Coverage of a DYNAMIC step: (status, note). FEBio's scheme with
-    alpha_f = 1, which the defaults and rhoi = 0 or -1 give. Below 1 the
-    stress is evaluated at an interpolated deformation (decision D3 of
-    docs/design/dynamics.md), which is reserved."""
+    """Coverage of a DYNAMIC step: (status, note). FEBio's scheme, for every
+    alpha_f its rules give (TimeIntegration): 1 with the defaults and with
+    rhoi = 0 or -1, below 1 with rhoi above 0 or with `alpha` below 1. Below
+    1 the elastic domains and the trusses are evaluated at an interpolated
+    configuration (analysis/dynamics.py, `interpolate`)."""
     ti = TimeIntegration.from_control(control)
     note = f"alpha_f {ti.alpha_f:g}, alpha_m {ti.alpha_m:g}, beta {ti.beta:g}, gamma {ti.gamma:g}"
-    if ti.alpha_f != 1.0:
-        return NOT_SUPPORTED, note + ": alpha_f below 1 is not yet supported"
+    if ti.alpha_f == 0.5:
+        note += (
+            ": the midpoint rule, with FEBio's stress correction that conserves the strain energy; no gradients "
+            "through such a step (the correction is in no tangent)"
+        )
+    elif ti.alpha_f != 1.0:
+        note += ": domains at the configuration alpha_f x + (1 - alpha_f) x_n, as FEBio"
     return IMPLEMENTED, note
+
+
+def midpoint_rows(model) -> list:
+    """Coverage rows for what the midpoint rule (alpha_f = 1/2, rhoi = 1)
+    is not built for: a solid through warp.fem, which has no place for
+    FEBio's energy-conserving stress (elements/fem_domain.py). Empty for a
+    model without such a step."""
+    midpoint = any(
+        ti is not None and ti.alpha_f == 0.5 for ti in (TimeIntegration.from_control(s.control) for s in model.steps)
+    )
+    if not midpoint:
+        return []
+    return [
+        (
+            "analysis",
+            "DYNAMIC",
+            NOT_SUPPORTED,
+            f"part {block.name}",
+            "alpha_f = 1/2 (rhoi = 1) on tet4: FEBio's energy-conserving stress of the midpoint rule is not built "
+            "for solids through warp.fem. rhoi below 1 runs",
+        )
+        for block in model.mesh.blocks
+        if block.febio_type == "tet4"
+    ]
 
 
 def contact_support(record, model):
@@ -199,6 +229,8 @@ def inspect_model(model):
         deformation_conditions=True,
         three_field_support=is_three_field,
     )
+    for row in midpoint_rows(model):
+        report.add(*row)
     return report
 
 

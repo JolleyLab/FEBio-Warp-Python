@@ -388,13 +388,18 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         c: wp.array2d(dtype=mat66d),
         grad: wp.array3d(dtype=vec3d),
         w: wp.array2d(dtype=wp.float64),
+        scale: wp.float64,
         rows: wp.array(dtype=wp.int32),
         cols: wp.array(dtype=wp.int32),
         vals: wp.array(dtype=mat33d),
     ):
         """One 3x3 block per element node pair: material part
         (grad N_i . c . grad N_j, FEBio's vdotTdotv) plus geometric part
-        (grad N_i . sigma grad N_j) I. Not taped."""
+        (grad N_i . sigma grad N_j) I, times `scale`: alpha_f, which FEBio
+        puts on the weight of both parts (ElementGeometricalStiffness,
+        ElementMaterialStiffness), and which is the derivative of the
+        configuration the point data is at with respect to the displacement
+        of the time step. 1 unless alpha_f is below 1. Not taped."""
         e, i, j = wp.tid()
         nq = w.shape[1]
         k = mat33d()
@@ -415,12 +420,152 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         t = (e * NODES + i) * NODES + j
         rows[t] = emap[e, i]
         cols[t] = emap[e, j]
-        vals[t] = k
+        vals[t] = scale * k
 
     functions = (update if history else update_elastic, internal_force, stiffness)
     kernels = tuple(wp.kernel(f, module="unique") for f in functions)
     _KERNELS[key] = kernels
     return kernels
+
+
+_GRADIENT_KERNELS = {}
+
+
+def _make_gradient_kernel(nodes: int):
+    """Spatial gradients of the shape functions at a displacement, for one
+    number of element nodes: what `update` writes to `grad`, alone."""
+    if nodes in _GRADIENT_KERNELS:
+        return _GRADIENT_KERNELS[nodes]
+    NODES = nodes
+
+    def spatial_gradients(
+        X: wp.array2d(dtype=vec3d),
+        emap: wp.array2d(dtype=wp.int32),
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),
+        grad: wp.array3d(dtype=vec3d),  # (E, Q, nodes)
+    ):
+        e, q = wp.tid()
+        Jt = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Jt = Jt + wp.outer(X[e, i] + u[emap[e, i]], dn)
+        if wp.determinant(Jt) > wp.float64(0.0):
+            JtiT = wp.transpose(wp.inverse(Jt))
+            for i in range(NODES):
+                grad[e, q, i] = JtiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+
+    kernel = wp.kernel(spatial_gradients, module="unique")
+    _GRADIENT_KERNELS[nodes] = kernel
+    return kernel
+
+
+_MIDPOINT_KERNELS = {}
+
+#: std::numeric_limits<double>::epsilon(), FEBio's threshold on D : D below.
+_EPSILON = float(np.finfo(np.float64).eps)
+
+
+def _make_midpoint_kernel(bound, nodes: int = 8, points: int = 8):
+    """The update kernel of a brick domain for the midpoint rule, alpha_f =
+    1/2 (FEBio's rhoi = 1), for one material tree. Built only for a system
+    that has such a step."""
+    key = (bound.model.name, nodes, points)
+    if key in _MIDPOINT_KERNELS:
+        return _MIDPOINT_KERNELS[key]
+    NODES = nodes
+    POINTS = points
+    stress_and_tangent = bound.stress_and_tangent()
+    energy = bound.model.energy
+    pvec = bound.model.param_vector(wp.float64)
+    gvec = bound.model.geometry_vector(wp.float64)
+    EPSILON = wp.constant(wp.float64(_EPSILON))
+
+    def update_midpoint(
+        X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+        emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
+        u_alpha: wp.array(dtype=vec3d),  # (u + u_n) / 2
+        u: wp.array(dtype=vec3d),  # at the end of the time step
+        u_n: wp.array(dtype=vec3d),  # at its start
+        dN: wp.array3d(dtype=wp.float64),
+        gw: wp.array(dtype=wp.float64),
+        params: wp.array(dtype=pvec),
+        geom: wp.array(dtype=gvec),
+        by_point: int,  # 0: one geometry row per element; 1: one per integration point
+        dt: wp.float64,
+        energy_reference: int,  # 1 if FEBio holds the strain energy of the start
+        sigma: wp.array2d(dtype=mat33d),
+        c: wp.array2d(dtype=mat66d),
+        grad: wp.array3d(dtype=vec3d),
+        w: wp.array2d(dtype=wp.float64),
+        status: wp.array2d(dtype=wp.int32),
+    ):
+        """Point data at the midpoint configuration, with FEBio's stress
+        correction that conserves the strain energy over the time step
+        (FEElasticSolidDomain::UpdateElementStress and
+        FEElasticShellDomain::UpdateElementStress, "adjust stress for
+        strain energy conservation", applied only when alpha_f == 0.5):
+
+            F   = (F_t + F_p) / 2,   J = det F     the midpoint deformation
+            L   = (F_t - F_p) F^-1 / dt,   D = sym L
+            s   = sigma(F)
+            s  += D ((W(F_t) - W_p) / (dt J) - s : D) / (D : D)
+                                                   if D : D > epsilon
+
+        so that s : D J dt = W(F_t) - W_p: the work of the stress over the
+        time step is the change of the strain energy. W_p is FEBio's stored
+        energy of the start of the time step (State.energy_reference). The
+        tangent is that of the material at F, as FEBio's: the correction is
+        not linearized, by FEBio or here."""
+        e, q = wp.tid()
+        J0 = mat33d()
+        Ja = mat33d()
+        Jt = mat33d()
+        Jp = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            k = emap[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Ja = Ja + wp.outer(Xi + u_alpha[k], dn)
+            Jt = Jt + wp.outer(Xi + u[k], dn)
+            Jp = Jp + wp.outer(Xi + u_n[k], dn)
+        detJ0 = wp.determinant(J0)
+        detJa = wp.determinant(Ja)
+        # FEBio throws NegativeJacobian from defgrad (F_t) and from invjact
+        # at the midpoint.
+        if detJ0 > wp.float64(0.0) and detJa > wp.float64(0.0) and wp.determinant(Jt) > wp.float64(0.0):
+            J0i = wp.inverse(J0)
+            F = Ja * J0i
+            Ft = Jt * J0i
+            Fp = Jp * J0i
+            JaiT = wp.transpose(wp.inverse(Ja))
+            g = geom[e * (1 + by_point * (POINTS - 1)) + q * by_point]
+            s, cc = stress_and_tangent(F, g, params[0])
+            Wt = energy(Ft, g, params[0])
+            Wp = wp.float64(0.0)
+            if energy_reference == 1:
+                Wp = energy(Fp, g, params[0])
+            L = (Ft - Fp) * wp.inverse(F) / dt
+            D = wp.float64(0.5) * (L + wp.transpose(L))
+            D2 = wp.ddot(D, D)
+            if D2 > EPSILON:
+                s = s + D * (((Wt - Wp) / (dt * wp.determinant(F)) - wp.ddot(s, D)) / D2)
+            if wp.isfinite(s) and wp.isfinite(cc):
+                sigma[e, q] = s
+                c[e, q] = cc
+                w[e, q] = detJa * gw[q]
+                for i in range(NODES):
+                    grad[e, q, i] = JaiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+                status[e, q] = wp.static(OK)
+            else:
+                status[e, q] = wp.static(NON_FINITE)
+        else:
+            status[e, q] = wp.static(NEGATIVE_JACOBIAN)
+
+    kernel = wp.kernel(update_midpoint, module="unique")
+    _MIDPOINT_KERNELS[key] = kernel
+    return kernel
 
 
 def _make_newton_tangent_kernel(bound):
@@ -491,6 +636,10 @@ class BrickDomain(Term):
     """
 
     internal = True
+    #: At alpha_f = 1/2 the stress has FEBio's energy-conserving correction,
+    #: whose derivative is in no tangent: the adjoint refuses such a step
+    #: (sensitivity/adjoint.py).
+    midpoint_correction = True
 
     def __init__(self, name, febio_type, bound, X, emap, n_entries, model, device, element: str = "hex8"):
         self.name = name
@@ -567,6 +716,7 @@ class BrickDomain(Term):
         self.apply_tangent_scale = False
         self._newton_tangent = _make_newton_tangent_kernel(bound) if self.tangent_scale != 1.0 else None
         self.c_newton = None
+        self._grad_end = None  # a shell with alpha_f below 1 (`linearize`)
         #: True for a material with history at the integration points
         #: (materials/history.py). See the module docstring.
         self.history = has_history(bound.model)
@@ -601,18 +751,47 @@ class BrickDomain(Term):
         each starting as the row of its element."""
         use_point_geometry(self)
 
+    def _midpoint(self, state: State) -> bool:
+        """Whether `state` is of a time step at alpha_f = 1/2, where FEBio
+        corrects the stress (`update_midpoint`)."""
+        return state.alpha_f == 0.5 and state.u_previous is not None and state.dt > 0.0
+
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
         if self.history:
             return self._update_with_history(state)
+        if self._midpoint(state):
+            wp.launch(
+                _make_midpoint_kernel(self.material, self.nodes, self.points),
+                dim=(self.count, self.points),
+                inputs=[
+                    self.X,
+                    self.emap,
+                    state.u_alpha,
+                    state.u,
+                    state.u_previous,
+                    self.dN,
+                    self.gw,
+                    self.params,
+                    self.geom,
+                    self.geometry_by_point,
+                    state.dt,
+                    int(state.energy_reference),
+                ],
+                outputs=[self.sigma, self.c, self.grad, self.w, self.status],
+                device=self.device,
+            )
+            return int(self.status.numpy().max()) if self.count else OK
         wp.launch(
             self._update,
             dim=(self.count, self.points),
             inputs=[
                 self.X,
                 self.emap,
-                state.u,
+                # Where FEBio evaluates the domain: the end of the time step,
+                # or alpha_f x + (1 - alpha_f) x_n when alpha_f is below 1.
+                state.domain_u,
                 self.dN,
                 self.gw,
                 self.params,
@@ -637,7 +816,10 @@ class BrickDomain(Term):
             inputs=[
                 self.X,
                 self.emap,
-                state.u,
+                # As the elastic update: FEBio's material point has the deformation
+                # gradient of alpha_f x + (1 - alpha_f) x_n when alpha_f is below 1,
+                # and the history that is kept is the one computed there.
+                state.domain_u,
                 self.dN,
                 self.gw,
                 self.params,
@@ -704,7 +886,7 @@ class BrickDomain(Term):
                 inputs=[
                     self.X,
                     self.emap,
-                    state.u,
+                    state.domain_u,
                     self.dN,
                     self.params,
                     self.geom,
@@ -717,10 +899,34 @@ class BrickDomain(Term):
                 device=self.device,
             )
             c = self.c_newton
+        grad = self.grad
+        if state.alpha_f != 1.0 and self.febio_type == "elastic-shell" and not exact:
+            # FEBio's shell stiffness takes the gradients of the shape
+            # functions at the end of the time step, also when alpha_f is
+            # below 1 (FEElasticShellDomain::ElementStiffness calls
+            # ContraBaseVectors(el, n, gcnt) without alpha), with the weight,
+            # the stress and the tangent of the intermediate configuration;
+            # its internal force takes them at the intermediate
+            # configuration (ElementInternalForce). So FEBio's Newton tangent
+            # of a shell is not the derivative there. Newton gets FEBio's,
+            # which gives FEBio's iterates (suite dy13 and dy14 to round-off;
+            # 2e-6 on the norm with the derivative, same counts); the
+            # adjoint gets the derivative (exact). The solid domain has the
+            # gradients of the intermediate configuration in both.
+            if self._grad_end is None:
+                self._grad_end = wp.zeros_like(self.grad, requires_grad=False)
+            wp.launch(
+                _make_gradient_kernel(self.nodes),
+                dim=(self.count, self.points),
+                inputs=[self.X, self.emap, state.u, self.dN],
+                outputs=[self._grad_end],
+                device=self.device,
+            )
+            grad = self._grad_end
         wp.launch(
             self._stiffness,
             dim=(self.count, self.nodes, self.nodes),
-            inputs=[self.emap, self.sigma, c, self.grad, self.w],
+            inputs=[self.emap, self.sigma, c, grad, self.w, state.alpha_f],
             outputs=[self.rows, self.cols, self.vals],
             device=self.device,
         )
@@ -741,7 +947,10 @@ class BrickDomain(Term):
     def lagrange_strain(self, state: State):
         """Green-Lagrange strain and its principal values at every
         integration point of `state`, on the device: ((E, Q) mat33d,
-        (E, Q) vec3d). Arrays that can sit on a tape."""
+        (E, Q) vec3d). Arrays that can sit on a tape. Like the stress, at
+        the deformation the domain was evaluated at (State.domain_u): FEBio
+        takes its strain and relative volume from the m_F and m_J of the
+        material point, which are those of alpha_f F_t + (1 - alpha_f) F_p."""
         Q = self.points
         dev = dict(device=self.device, requires_grad=True)
         strain = wp.zeros((self.count, Q), dtype=mat33d, **dev)
@@ -749,7 +958,7 @@ class BrickDomain(Term):
         wp.launch(
             _make_state_kernels(self.nodes)[0],
             dim=(self.count, Q),
-            inputs=[self.X, self.emap, state.u, self.dN],
+            inputs=[self.X, self.emap, state.domain_u, self.dN],
             outputs=[strain, principal],
             device=self.device,
         )
@@ -763,7 +972,7 @@ class BrickDomain(Term):
         wp.launch(
             _make_state_kernels(self.nodes)[1],
             dim=(self.count, Q),
-            inputs=[self.X, self.emap, state.u, self.dN],
+            inputs=[self.X, self.emap, state.domain_u, self.dN],
             outputs=[J],
             device=self.device,
         )

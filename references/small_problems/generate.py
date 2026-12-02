@@ -3999,6 +3999,10 @@ def main() -> None:
     from generate_viscoelastic import cases as viscoelastic_cases
 
     cases.update(viscoelastic_cases())
+    # Dynamic steps with alpha_f below 1 (generate_alpha_f.py).
+    from generate_alpha_f import cases as alpha_f_cases
+
+    cases.update(alpha_f_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

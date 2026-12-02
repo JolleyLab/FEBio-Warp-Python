@@ -8,6 +8,8 @@ Template for discussion, November 27, 2026 (v0.3). Nothing here is settled.
 
 **Added November 30, 2026 (tet4 mass).** Solids through `warp.fem` give their mass: tet4, and hex8 on request. For tet4 it is the mass of FEBio's default one-point rule, which is not the textbook consistent mass (sections 4 and 6, `bk_tet4_mass_damping`). A dynamic step and a body force on tet4 are no longer refused. The first dynamic comparison also showed that the internal force of tet4 was 3/4 of FEBio's, from the one-point rule `warp.fem` builds for a tetrahedron; that is corrected ([run_path.md](run_path.md), section 5).
 
+**Added December 2, 2026 (alpha_f below 1).** A dynamic step with `rhoi` above 0, or `alpha` below 1, runs: FEBio's elastic domains and trusses at the configuration alpha_f x + (1 - alpha_f) x_n, mass damping at the velocity interpolated the same way, the stiffness scaled as FEBio scales it, and at alpha_f = 1/2 FEBio's stress correction that conserves the strain energy. Section 12 has what FEBio does term by term, what was built and what was measured: suite `dy10`, `dy11`, `dy13` and `dy14` and nine new small inputs agree with FEBio 4.13.0 at `e4df3f8`. Decision D3 is thereby taken up; gradients exist for alpha_f other than 1/2.
+
 **Scope.** Implicit dynamic analysis as FEBio's solid solver does it: mass, time integration, the `mass damping` load, and several steps with features switched on by step, which [steps.md](steps.md) now covers. Both application inputs need all of it.
 
 ## 1. Summary
@@ -110,7 +112,7 @@ In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`), against FE
 | Suite `sh58` (40 quad4 shells, nodal force on at time zero, automatic time stepping) | Without a line search: the first 14 steps have FEBio's step sizes and iteration counts, and displacements equal to the precision of the plot file; from step 15 FEBio's line search shortens steps, and the paths part (final norm 2 percent away). With FEBio's line search, built since: FEBio's 105 steps and 435 iterations, final norm to 3e-7 | `tests/test_febio_suite.py` |
 | Initial accelerations on shells (`sh58`: a load on at time zero, both faces of the shell in M a = F) | Step 1 agrees with FEBio to 1e-8 | Same check |
 | The kinematic update against FEBio's formulas; the parameter rules for `rhoi` -1, 0, 1 and the defaults | Agree | Same |
-| A model with `rhoi` 1 (alpha_f = 1/2) | Refused by the coverage report, with the reason | Same |
+| A model with `rhoi` 1 (alpha_f = 1/2) | Refused by the coverage report until December 2, 2026; it runs since (section 12) | `tests/test_alpha_f.py` |
 | FEBio's parameter rules, kinematic update, mass scaling and damping stiffness | Read from source and written out in section 3 | `FESolidSolver2.cpp`, `FEMassDamping.cpp` at `e4df3f8` |
 | Time integration settings of the two application inputs | Both `rhoi` 0 | The input files |
 | Time integration settings across the suite | Of 44 dynamic problems in the solid module, 25 use the default parameters; `rhoi` is 1 in eight, four of them one-element problems; `rhoi` is 0 in four, all with rigid bodies | Suite at `986005f` |
@@ -122,7 +124,7 @@ In double precision, on CPU and on a GPU (Quadro RTX 8000, `cuda:0`), against FE
 | --- | --- | --- | --- | --- |
 | D1 | Mass | (a) Consistent, as FEBio. (b) Lumped | (a) for the reference tier. (b) as an option of the faster tier later | Steve; Warp team for (b) |
 | D2 | Where velocity and acceleration live | (a) In `State`, as arrays per entry. (b) On nodes of the model, as FEBio | (a). It is what lets a step be replayed for the adjoint | Steve, Warp team |
-| D3 | Stress at an interpolated deformation (alpha_f below 1) | (a) Build it now, to use suite problems `dy10`, `dy11`, `dy13`, `dy14`. (b) Reserve it; start with suite problems at default parameters | (b) first, then (a). The applications do not need it; the suite does | Steve |
+| D3 | Stress at an interpolated deformation (alpha_f below 1) | (a) Build it now, to use suite problems `dy10`, `dy11`, `dy13`, `dy14`. (b) Reserve it; start with suite problems at default parameters | (b) first, then (a). The applications do not need it; the suite does. (a) is built since December 2, 2026 (section 12) | Steve |
 | D4 | The stiffness Newton uses for mass damping. FEBio's is C/dt per unit mass, which is not the derivative of the damping force, C gamma/(beta dt); and FEBio's shell domain adds it with the opposite sign of its solid and truss domains (section 3) | (a) FEBio's form, per domain, for Newton; the derivative for the adjoint. (b) C/dt with one sign for all domains. (c) The derivative for both | (c) as the default: one tangent for Newton and the adjoint, and 325 iterations where the form of FEBio 4.13.0 takes 1400 on the shell case (416 against 902 on the solid). **Settled, December 2, 2026:** FEBio has (c) since its commit `95263fa` (Steve Maas, issue 70: the sign in the shell domain was not intended, and the stiffness is now the derivative), so (c) is FEBio's value and no longer a deviation; confirmed with a build at `e71ed38` ([below](#febio-with-the-corrected-damping-stiffness)). (a) stays available as `System.damping_tangent = "febio-4.13"` and is what the comparisons of iteration counts with the stored references of 4.13.0 use. Against 4.13.0 the automatic time stepper, which follows iteration counts, can choose other step sizes with (c) | Steve, Jeff |
 | D5 | Step sizes in the adjoint | The time step controller's choices are treated as fixed when differentiating | As stated | Warp team |
 
@@ -157,7 +159,8 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 | `sh34`, `sh58` | Suite | 40 quad4 shells, body force or nodal force. Both pass, `sh58` with the line search (section 6) | Default |
 | `dy16`, `dy17` | Suite | Trusses; `dy17` has mass damping ([trusses_and_springs.md](trusses_and_springs.md)). Both pass (section 6); `dy17` on the solution norm with full Newton, and on FEBio's counts with FEBio's value in every area | Default |
 | `ms01`, `ms02`, `ms03`, `ms05` | Suite | Two steps, one static and one dynamic. All four pass ([steps.md](steps.md#12-what-was-built-and-measured)) | Default |
-| `dy10`, `dy11`, `dy13`, `dy14` | Suite | One hex8 or one quad4 shell | `rhoi` 1 (needs D3) |
+| `dy10`, `dy11`, `dy13`, `dy14` | Suite | One hex8 or one quad4 shell under a constant body force. All four pass (section 12) | `rhoi` 1 |
+| `bk_mass_damping_rhoi05`, `bk_mass_damping_midpoint`, `bk_three_field_rhoi05`, `bk_three_field_midpoint`, `ch_truss_chords_rhoi05`, `ch_truss_chords_midpoint`, `sh_lee_sacks_pressure_rhoi05`, `sh_lee_sacks_pressure_midpoint`, `bk_tet4_mass_damping_rhoi05` | `references/small_problems` (`generate_alpha_f.py`) | What the four suite problems do not reach: a surface load, mass damping, the three-field solid, trusses, tet4, and alpha_f between 1/2 and 1 (section 12) | `rhoi` 0.5 and 1 |
 | `bk_mass_damping`, `sh_lee_sacks_pressure` | `references/small_problems` | Mass damping on a solid and on Lee-Sacks shells with pressure. The suite has mass damping only on trusses | Default |
 | A copy of `bk_mass_damping` with `rhoi` 0 | To add | The setting both application inputs use. No simple suite problem has it | `rhoi` 0 |
 | `sh_two_step_pressure`, `bk_two_step_fix`, `bk_two_step_contact` | `references/small_problems` | Activation by step, which the `ms` problems exercise only through the analysis type: a load, a fixed condition and a contact potential that start in step 2 ([steps.md](steps.md)) | Default |
@@ -175,10 +178,81 @@ A step solves R_n(u_n; u_{n-1}, v_{n-1}, a_{n-1}, p) = 0. The reverse sweep is i
 
 ## 10. Reserved
 
-- alpha_f below 1 (stress at an interpolated deformation), until decision D3. The domains would take alpha_f as an input to `update`.
+- Built since (section 12): alpha_f below 1.
 - Rigid body inertia, for the dilation model.
 - Initial velocity conditions. Neither application input has an `Initial` section.
 
 ## 11. Depends on
 
 Numbering by (node, variable), and the `Term` contract. Both are points for review in the run path note.
+
+## 12. alpha_f below 1
+
+Built December 2, 2026 (Handoff K, K3-1), to FEBio at `e4df3f8`. With `rhoi` in (0, 1], or `alpha` below 1 and `rhoi` outside [0, 1] and not -1, alpha_f is below 1 (section 3). `rhoi` 1 gives alpha_f = alpha_m = 1/2, beta = 1/4, gamma = 1/2: the midpoint rule.
+
+### What FEBio does, term by term
+
+Read where `tp.alphaf` and each domain's `m_alphaf` are used. Everything not in this table is evaluated at the end of the time step, as at alpha_f = 1.
+
+| Term | FEBio at alpha_f below 1 | Source |
+| --- | --- | --- |
+| Elastic solid (hex8, penta6, tet4) | Nodes at alpha_f x + (1 - alpha_f) x_n, so F = alpha_f F_t + (1 - alpha_f) F_p; the internal force with the shape gradients, the volume and the stress of that configuration. Stiffness: the material and geometric parts of that configuration times alpha_f | `FEElasticSolidDomain::UpdateElementStress`, `ElementInternalForce`, `ElementGeometricalStiffness`, `ElementMaterialStiffness` |
+| Elastic shell (quad4, tri3) | The same for both faces. Stiffness: weight, stress and tangent of the intermediate configuration times alpha_f, but the shape gradients of the end of the time step (`ContraBaseVectors(el, n, gcnt)` without alpha), where the internal force has those of the intermediate configuration | `FEElasticShellDomain::UpdateElementStress`, `ElementInternalForce`, `ElementStiffness`; `FESSIShellDomain::CoBaseVectors` with alpha |
+| Three-field solid | The element volume, the pressure U'(eJ) and the point data at the intermediate configuration. Stiffness: alpha_f on the material and geometric parts, alpha_f squared on the dilatational part (each g_a is formed with a weight of alpha_f, and they enter as a product) | `FE3FieldElasticSolidDomain::UpdateElementStress`, `ElementDilatationalStiffness` |
+| Truss | Length and axis at the interpolated ends; stiffness times alpha_f | `FELinearTrussDomain::Update`, `ElementInternalForces`, `ElementStiffness` |
+| Inertial force | On alpha_m a + (1 - alpha_m) a_n, as before | The domains' `InertialForces` |
+| Mass damping | The force reads the velocity of the material point, alpha_f v + (1 - alpha_f) v_n. Its stiffness, C/dt per unit mass, is times alpha_f in the solid and shell domains and not in the truss domain | `FEMassDamping::force`; `BodyForceStiffness` of the three domains |
+| Constant body force | No configuration and no velocity: unchanged | |
+| Surface loads (pressure), nodal loads, prescribed values, load curves | At the end of the time step. `FESurface::m_alpha` stays 1 in the solid module (`SetAlpha` is called by the fluid solvers only), and `FESolidSolver2::InitStep` evaluates the load curves at the current time (the intermediate time is commented out) | `FECore/FESurface.cpp`, `FESolidSolver2::InitStep` |
+| Springs, beams, contact, constraints | At the end of the time step: no alpha in `FEDiscreteElasticDomain`, `FEElasticBeamDomain`, the contact interfaces or the nonlinear constraints of this code. A linear constraint set with Lagrange multipliers interpolates its multiplier (`FELinearConstraintSet::LoadVector`); rigid bodies and joints interpolate too (`FEResidualVector`, the connectors), which is K1's part | |
+| alpha_f = 1/2 exactly: the stress | After the stress s of the material at F: with L = (F_t - F_p) F^-1 / dt and D = sym L, s += D ((W(F_t) - W_p) / (dt J) - s : D) / (D : D) if D : D exceeds machine epsilon. Then s : D J dt = W(F_t) - W_p: the work of the stress over the time step is the change of the strain energy. W_p is the stored energy of the start of the time step, which is zero until a time step at alpha_f = 1/2 has converged. The stiffness is not changed | The same `UpdateElementStress` functions, "adjust stress for strain energy conservation"; `PreSolveUpdate` (`m_Wp = m_Wt`) |
+| alpha_f = 1/2 exactly: the three-field solid | The same correction on the deviatoric stress with the deviatoric energy, and in place of the pressure U'(eJ): (U(eJt) - U(eJp)) / (eJ (eJt - eJp)) if eJt and eJp differ by more than machine epsilon, and no pressure at all if they do not. eJt and eJp are the element's dilatation at the end and at the start of the time step. The W_p it subtracts is stored as the deviatoric energy plus U(eJt) of the step before, while the W it is subtracted from is deviatoric only. The stiffness keeps U'(eJ) and U''(eJ) | `FE3FieldElasticSolidDomain::UpdateElementStress` |
+
+### What was built
+
+| Piece | How |
+| --- | --- |
+| The interpolated configuration and velocity | One kernel after the update of v and a (`analysis/dynamics.py`, `interpolate`) writes `State.u_alpha` and `State.v_alpha`. The domains of the table read `State.domain_u`, the system's damping force `State.domain_v`; with alpha_f = 1 these are `u` and `v` themselves and nothing is formed, so a run at alpha_f = 1 launches what it launched before |
+| Stiffness | `State.alpha_f` scales the blocks of the brick, three-field, tet4 and truss domains. Newton gets FEBio's tangent: for a shell the shape gradients of the end of the time step, for the three-field solid alpha_f squared on the dilatational part. `linearize(exact=True)` gives the derivative in both |
+| Mass damping | Force at `v_alpha`. Newton tangent with `damping_tangent="febio-4.13"`: the C/dt of FEBio 4.13.0 with its sign per domain, times alpha_f for solids and shells and not for trusses. `"exact"`: the derivative, alpha_f C gamma/(beta dt), for every domain |
+| The midpoint rule | A kernel of its own per material for the brick domain (`elements/brick_domain.py`, `update_midpoint`) and for the point pass of the three-field domain, launched only for a time step at alpha_f = 1/2. The strain energy is the `energy` every material model already has. W_p is evaluated from the displacement the time step started from, when FEBio holds it (`State.energy_reference`), and is zero otherwise |
+| Outputs | Stress, strain and relative volume are those of the material points, so of the intermediate configuration, as FEBio's are (its `m_s`, `m_F`, `m_J`) |
+| Coverage | `inspect` reports alpha_f and its consequences for the step. Refused: alpha_f = 1/2 on tet4, since the solid through `warp.fem` has no place for the stress correction (rhoi below 1 runs there) |
+
+### What was measured
+
+FEBio 4.13.0 at `e4df3f8` (skyline). On CPU and on `cuda:6` (Tesla P100, cuDSS), December 2, 2026. Iterations are totals over the run, with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`).
+
+| Input | What it adds | Iterations, here and FEBio | Agreement |
+| --- | --- | --- | --- |
+| Suite `dy10`, `dy11` (one hex8, isotropic elastic and neo-Hookean, constant body force, `rhoi` 1, 80 steps) | The midpoint rule and its stress correction on a solid | 160 and 160 | Solution norm to 1e-12 |
+| Suite `dy13`, `dy14` (the same on one quad4 shell) | The same on a shell | 160 and 160 | Norm to 3e-12 with FEBio's shell stiffness; with the derivative in its place the counts are the same and the norm is 2e-6 away (both codes stop at `dtol` 1e-3 after two iterations a step) |
+| `bk_mass_damping_rhoi05`, `_midpoint` (one hex8, a pressure stepped on at time zero, mass damping) | A surface load at the end of the step beside damping at the interpolated velocity | 277 and 277; 272 and 272 | Displacement, velocity and stress to 1e-11 |
+| `bk_three_field_rhoi05`, `_midpoint` (the same block, uncoupled Mooney-Rivlin) | The three-field solid; at the midpoint its difference quotient for the pressure | 363 and 363; 1,907 and 1,907 | To 6e-11 |
+| `ch_truss_chords_rhoi05`, `_midpoint` (a block on four trusses, damping on both) | Trusses, and damping on a truss | 150 and 150 for both | To 4e-12 |
+| `bk_tet4_mass_damping_rhoi05` | tet4 through `warp.fem` | 595 and 595 | To 3e-12 |
+| `sh_lee_sacks_pressure_rhoi05`, `_midpoint` (36 quad4 shells, pressure ramp, mass damping, 40 steps) | The shell patch of the valve setting | 810 and 810; 927 and 926 | Displacement to 3e-9 and stress to 1e-7, at `dtol` 1e-7 on a linearly converging iteration |
+| The exact tangent against central differences of the residual, alpha_f = 2/3: solid with pressure and damping, three-field solid, trusses, shell patch, tet4 | | | 1e-7 relative, the accuracy of the differences |
+| The gradient of a displacement with respect to every parameter through five time steps at alpha_f = 2/3, reverse sweep against central differences of the run | | | Within 1e-6 relative |
+
+Three things in FEBio that these runs showed, for Steve. None is followed differently here: Newton gets FEBio's tangent in each case.
+
+- **The shell stiffness at alpha_f below 1 is not the derivative of the shell's internal force**: the shape gradients are those of the end of the time step in one and of the intermediate configuration in the other. At the tolerances of the small inputs (`dtol` 1e-7, `etol` 1e-12) FEBio's iteration on the shell patch then converges linearly and stops with "Max nr of reformations reached" in the second time step with `max_refs` 25; with 2,000 allowed it takes 810 iterations for 40 time steps. The three inputs this affects set `max_refs` to 2000.
+- **The dilatational stiffness of the three-field solid has alpha_f squared.** The derivative has alpha_f once.
+- **The midpoint rule on the three-field solid** subtracts a stored energy that holds the volumetric part from one that does not, and its stiffness is far from the derivative of its stress: 1,907 iterations for 40 time steps of one element, and "Max nr of reformations reached" in time step 14 with `max_refs` 25.
+
+### Gradients
+
+- **alpha_f other than 1/2.** The interpolation is a kernel that a tape passes through, and the exact tangent is the derivative, so the reverse sweep covers such a run: the residual of a step now reads the state before it through the configuration of the domains and the velocity of the damping as well as through the inertia, and the tape of the step passes all three back (`sensitivity/over_steps.py`). The adjoint needs the State the run made, which carries the intermediate configuration; a State read from a file does not, and is refused.
+- **alpha_f = 1/2.** No gradient: the stress correction is in no tangent, FEBio's or this code's, so there is no exact tangent to solve the adjoint with, and `run_gradient` refuses. On a neo-Hookean block the tangent without the correction is 1e-5 relative from the derivative, so a gradient computed with it would be close and not right; it is not offered.
+- **Forward sensitivities** (`run_sensitivity`) are not built for alpha_f below 1 and say so: their columns carry the dependence on the state before through the inertia and the damping only.
+
+### FEBio `develop`, and what it changes here
+
+At `e71ed382`, four commits past the pin. Of these, `95263fae` touches this section, and since December 2, 2026 its two changes are FEBio's value in this code (`damping_tangent="exact"`, decision D4), with the forms of 4.13.0 kept as `"febio-4.13"`:
+
+- `FEMassDamping::stiffness` becomes gamma C / (beta dt), and the shell domain adds the body force stiffness with the sign of the solid. With the alpha_f the solid and shell domains already have on it at the pin, FEBio's Newton tangent for mass damping is then alpha_f gamma C / (beta dt) per unit mass on solids and shells, which is the derivative and what `"exact"` gives. On trusses it is gamma C / (beta dt), without alpha_f, so not the derivative when alpha_f is below 1: there `"exact"` has the derivative and is not FEBio's.
+- The alpha_f that the commit adds to a body force stiffness is in the EAS and ANS shell domains, which this code does not have. The elastic shell domain, the one built here, has that factor at the pin already.
+- The shell stiffness, the dilatational stiffness and the midpoint correction are as at the pin.
+
+The references of this section are of 4.13.0 and are compared with `"febio-4.13"`. FEBio at `e71ed382` was not run on them.

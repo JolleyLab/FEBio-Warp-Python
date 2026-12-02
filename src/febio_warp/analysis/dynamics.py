@@ -31,9 +31,18 @@ Built for the device
     host round trip. It reads the previous state and writes each element of
     its outputs once, so a tape can pass through it.
 
+alpha_f below 1 (generalized alpha, and the midpoint rule at 1/2)
+    FEBio evaluates its elastic domains and its truss domain at
+    alpha_f x + (1 - alpha_f) x_n and a body force at the velocity
+    alpha_f v + (1 - alpha_f) v_n, and scales their stiffness with alpha_f;
+    everything else (surface loads, contact, springs, beams, constraints)
+    stays at the end of the time step. `interpolate` forms the two arrays
+    once per iterate, in one kernel, and the State carries them
+    (State.u_alpha, State.v_alpha, State.domain_u). At alpha_f = 1 nothing
+    is formed and every term reads what it read before.
+
 Reserved
-    alpha_f below 1 (stress at an interpolated deformation, decision D3):
-    refused by the coverage report. Rigid body inertia. Initial velocities.
+    Rigid body inertia. Initial velocities.
 """
 
 from __future__ import annotations
@@ -174,6 +183,75 @@ def _rotation_kinematics(
     a_mass[i] = a[i]
 
 
+@wp.kernel
+def _interpolate(
+    u: wp.array(dtype=vec3d),
+    u_n: wp.array(dtype=vec3d),
+    v: wp.array(dtype=vec3d),
+    v_n: wp.array(dtype=vec3d),
+    alpha_f: wp.float64,
+    u_alpha: wp.array(dtype=vec3d),
+    v_alpha: wp.array(dtype=vec3d),
+):
+    """The configuration and the velocity FEBio's domains are evaluated at
+    when alpha_f is below 1:
+
+        x_alpha = alpha_f x + (1 - alpha_f) x_n
+            FESolidDomain::GetCurrentNodalCoordinates(el, r, alpha), and the
+            same lines of FEElasticShellDomain, FE3FieldElasticSolidDomain
+            and FELinearTrussDomain
+        v_alpha = alpha_f v + (1 - alpha_f) v_n
+            UpdateElementStress of the same domains, into
+            FEElasticMaterialPoint::m_v, which FEMassDamping::force reads
+
+    The reference positions are the same in both, so the displacement is
+    interpolated. Every element is written once: a tape passes through."""
+    i = wp.tid()
+    rest = wp.float64(1.0) - alpha_f
+    u_alpha[i] = alpha_f * u[i] + rest * u_n[i]
+    v_alpha[i] = alpha_f * v[i] + rest * v_n[i]
+
+
+def interpolate(system: System, state: State, before: State) -> None:
+    """Give `state` what a time step with alpha_f below 1 needs, from its
+    own u and v and the State `before` it was stepped from: `u_alpha`,
+    `v_alpha`, `alpha_f`, and for the midpoint rule `u_previous` and
+    `energy_reference`. Nothing is done when alpha_f = 1.
+
+    Called after every update of v and a (`update_kinematics`), and by
+    whatever replays a step outside the Newton loop (the reverse sweep, the
+    forward sensitivities, the tangent check), after its own launch of
+    `_kinematics` and inside its tape if it has one.
+    """
+    ti = system.time_integration
+    if ti is None or ti.alpha_f == 1.0 or state.v is None:
+        return
+    n, device = system.n, system.device
+    if state.u_alpha is None:
+        state.u_alpha = wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
+        state.v_alpha = wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
+    v_before = before.v if before.v is not None else wp.zeros(n, dtype=vec3d, device=device)
+    wp.launch(
+        _interpolate,
+        dim=n,
+        inputs=[state.u, before.u, state.v, v_before, ti.alpha_f],
+        outputs=[state.u_alpha, state.v_alpha],
+        device=device,
+    )
+    state.alpha_f = ti.alpha_f
+    state.u_previous = before.u
+    # FEBio's strain energy of the state before (FEElasticMaterialPoint::m_Wp,
+    # set from m_Wt in PreSolveUpdate) is that of its deformation only if
+    # the time step that reached it was itself at alpha_f = 1/2, the one
+    # case in which UpdateElementStress evaluates m_Wt. Otherwise it is the
+    # value the material point was made with, zero.
+    per_step = system.step_time_integration
+    ti_before = per_step[before.step] if per_step is not None else ti
+    state.energy_reference = bool(
+        before.v is not None and before.dt > 0.0 and ti_before is not None and ti_before.alpha_f == 0.5
+    )
+
+
 def new_dynamic_state(system: System, state0: State, time: float) -> State:
     """The trial State of a step from `state0` to `time`: u copied, v and a
     to be filled by `update_kinematics`."""
@@ -213,6 +291,7 @@ def update_kinematics(system: System, state: State, state0: State) -> None:
             outputs=[state.v, state.a, state.a_mass],
             device=system.device,
         )
+    interpolate(system, state, state0)
 
 
 def initial_state(system: System, linear_solver: str = "auto") -> State:

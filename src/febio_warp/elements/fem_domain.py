@@ -61,7 +61,7 @@ import numpy as np
 import warp as wp
 import warp.fem as fem
 
-from ..assembly.system import BlockTangent, State, Term
+from ..assembly.system import BlockTangent, State, Term, scale_blocks
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from .brick8 import consistent_mass
 
@@ -305,10 +305,17 @@ class FemSolidDomain(Term):
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
+        if state.alpha_f == 0.5 and state.dt > 0.0:
+            # The coverage report refuses the input before a run gets here.
+            raise NotImplementedError(
+                f"part {self.name!r}: FEBio's energy-conserving stress of the midpoint rule (alpha_f = 1/2, rhoi = 1) "
+                "is not built for a solid through warp.fem"
+            )
         wp.launch(
             _gather,
             dim=self.entry.shape[0],
-            inputs=[state.u, self.entry],
+            # Where FEBio evaluates the domain (State.domain_u).
+            inputs=[state.domain_u, self.entry],
             outputs=[self.u.dof_values],
             device=self.device,
         )
@@ -340,6 +347,7 @@ class FemSolidDomain(Term):
         # Always the exact derivative of the internal force.
         self._integrate_stiffness(self.K)
         wp.copy(self.vals, self.K.values, count=self.block_count)
+        scale_blocks(self.vals, state.alpha_f)  # FEBio's alpha_f on the stiffness
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 
     def parameters(self) -> dict:

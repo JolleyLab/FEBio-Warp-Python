@@ -91,7 +91,7 @@ import itertools
 import numpy as np
 import warp as wp
 
-from ..analysis.dynamics import _kinematics
+from ..analysis.dynamics import _kinematics, interpolate
 from ..assembly.system import State, System
 from ..solvers.linear.warp_linear import solve
 from .adjoint import add_prescribed_parameter_gradients, adjoint_solve
@@ -284,6 +284,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
                 outputs=[trial.v, trial.a, trial.a_mass],
                 device=device,
             )
+            # alpha_f below 1: the configuration the domains read, which
+            # depends on this step's displacement and on the state before.
+            interpolate(system, trial, prev)
             system.update(trial)
             R = system.residual(trial, requires_grad=True)
         # With history: what the history of this step passes to its

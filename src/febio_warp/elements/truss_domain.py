@@ -62,7 +62,7 @@ from typing import Any
 import numpy as np
 import warp as wp
 
-from ..assembly.system import BlockTangent, State, Term
+from ..assembly.system import BlockTangent, State, Term, scale_blocks
 from ..materials.models.linear_truss import LINEAR_TRUSS
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from ..materials.uniaxial import UniaxialModel
@@ -194,6 +194,9 @@ class TrussDomain(AxialOutputs, Term):
     internal = True
     febio_type = "linear-truss"
     element_type = "line2"
+    # FELinearTrussDomain::BodyForceStiffness has no alpha_f, where the
+    # solid and shell domains have one (read at e4df3f8).
+    body_force_stiffness_alpha_f = False
 
     def __init__(
         self,
@@ -261,7 +264,9 @@ class TrussDomain(AxialOutputs, Term):
         wp.launch(
             self._update,
             dim=self.count,
-            inputs=[self.X, self.emap, state.u, self.rest_length, self.area, self.region, self.params],
+            # FELinearTrussDomain::Update: the ends at alpha_f x + (1 - alpha_f) x_n
+            # (State.domain_u; the end of the time step when alpha_f = 1).
+            inputs=[self.X, self.emap, state.domain_u, self.rest_length, self.area, self.region, self.params],
             outputs=[
                 data["length"],
                 data["axis"],
@@ -300,6 +305,9 @@ class TrussDomain(AxialOutputs, Term):
             outputs=[self.rows, self.cols, self.vals],
             device=self.device,
         )
+        # FELinearTrussDomain::ElementStiffness multiplies by alpha_f, the
+        # derivative of the ends above with respect to the displacement.
+        scale_blocks(self.vals, state.alpha_f)
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 
     def parameters(self) -> dict:
