@@ -77,6 +77,10 @@ PARAMETERS = {
     "fiber_exp_pow_uncoupled": dict(alpha=3.0, beta=2.5, ksi=50.0, mu=8.0, k=5000.0),
     "fiber_pow_linear": dict(E=300.0, lam0=1.08, beta=2.5),
     "fiber_pow_linear_uncoupled": dict(E=300.0, lam0=1.08, beta=2.5, k=5000.0),
+    # Ground substance and one fiber (kPa; not a fit to data). lam_max is
+    # inside the range of the sampled states, so both branches are used.
+    "coupled_trans_iso_mooney_rivlin": dict(c1=120.0, c2=35.0, c3=40.0, c4=12.0, c5=900.0, lam_max=1.06, k=5000.0),
+    "trans_iso_mooney_rivlin": dict(c1=120.0, c2=35.0, c3=40.0, c4=12.0, c5=900.0, lam_max=1.06, k=5000.0),
 }
 
 # Material axes for models that need them: an arbitrary rotation, so that no
@@ -92,6 +96,8 @@ GEOMETRY = {
     "fung_ortho_compressible": {"mat_axis": AXES.reshape(9)},
     "fung_orthotropic": {"mat_axis": AXES.reshape(9)},
     **{name: {"mat_axis": AXES.reshape(9), "fiber": FIBER} for name in FIBER_MODELS},
+    "trans_iso_mooney_rivlin": {"mat_axis": AXES.reshape(9), "fiber": FIBER},
+    "coupled_trans_iso_mooney_rivlin": {"fiber": FIBER},
 }
 
 # Models compared with FEBio through stored FEBio runs
@@ -108,7 +114,9 @@ def closed_form_for(name):
     if name in ("hgo_unconstrained", "fung_ortho_compressible", "fung_orthotropic"):
         form = getattr(febio_closed_forms, name)
         return lambda F, **params: form(F, AXES, **params)
-    if name in FIBER_MODELS:
+    if name == "coupled_trans_iso_mooney_rivlin":
+        return lambda F, **params: febio_closed_forms.coupled_trans_iso_mooney_rivlin(F, FIBER, **params)
+    if name in (*FIBER_MODELS, "trans_iso_mooney_rivlin"):
         form = getattr(febio_closed_forms, name)
         return lambda F, **params: form(F, AXES, FIBER, **params)
     return febio_closed_forms.CLOSED_FORMS.get(name)
@@ -192,7 +200,12 @@ class MaterialInterfaceTests(unittest.TestCase):
         for model in model_api.all_models():
             with self.subTest(model=model.name):
                 states = None
-                if model.name in ("hgo_uncoupled", "fiber_exp_pow_uncoupled", "fiber_pow_linear_uncoupled"):
+                if model.name in (
+                    "hgo_uncoupled",
+                    "fiber_exp_pow_uncoupled",
+                    "fiber_pow_linear_uncoupled",
+                    "trans_iso_mooney_rivlin",
+                ):
                     # Under a pure volume change the deviatoric deformation is a
                     # rotation, so both fiber strains are exactly zero: the
                     # point where the fibers switch on. The stress is continuous

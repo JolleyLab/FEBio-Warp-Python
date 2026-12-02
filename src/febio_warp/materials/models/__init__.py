@@ -13,12 +13,14 @@ from .mooney_rivlin import COUPLED_MOONEY_RIVLIN, MOONEY_RIVLIN
 from .neo_hookean import NEO_HOOKEAN
 from .nonlinear_spring import nonlinear_spring
 from .ogden import OGDEN_UNCONSTRAINED, OGDEN_UNCOUPLED
+from .trans_iso_mooney_rivlin import COUPLED_TRANS_ISO_MOONEY_RIVLIN, TRANS_ISO_MOONEY_RIVLIN
 from .veronda_westmann import COUPLED_VERONDA_WESTMANN, VERONDA_WESTMANN
 from .yeoh import YEOH
 
 __all__ = [
     "ARRUDA_BOYCE",
     "COUPLED_MOONEY_RIVLIN",
+    "COUPLED_TRANS_ISO_MOONEY_RIVLIN",
     "COUPLED_VERONDA_WESTMANN",
     "FIBER_EXP_POW",
     "FIBER_EXP_POW_UNCOUPLED",
@@ -39,6 +41,7 @@ __all__ = [
     "SMOOTH_TENSION_ONLY_LINEAR_SPRING",
     "TENSION_ONLY_LINEAR_SPRING",
     "TENSION_ONLY_LINEAR_TRUSS",
+    "TRANS_ISO_MOONEY_RIVLIN",
     "VERONDA_WESTMANN",
     "YEOH",
     "nonlinear_spring",
