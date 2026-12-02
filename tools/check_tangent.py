@@ -7,6 +7,8 @@ assemble is the derivative of the residual.
 
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py, for the run
     --contact       "smooth" (the default of a run) or "febio"
+    --solids        "dedicated" (the default: hex8 and tet4 on the kernels of
+                    the brick domain) or "warp.fem"
     --newton        check the tangent Newton uses in place of the exact one:
                     how far it is from the derivative
     --step H        the step of the differences, a displacement in the units
@@ -42,13 +44,14 @@ def main(argv=None):
     parser.add_argument("device")
     parser.add_argument("linear_solver")
     parser.add_argument("--contact", default="smooth")
+    parser.add_argument("--solids", default="dedicated")
     parser.add_argument("--newton", action="store_true")
     parser.add_argument("--step", type=float, default=1e-6)
     parser.add_argument("--tape", action="store_true")
     args = parser.parse_args(argv)
     wp.config.quiet = True
     check_linear_solver(None, args.linear_solver)  # before the model is built
-    system = build_system(read_feb(args.input), device=args.device, contact=args.contact)
+    system = build_system(read_feb(args.input), device=args.device, contact=args.contact, solids=args.solids)
     start = time.perf_counter()
     _, states = run(system, linear_solver=args.linear_solver, keep_states=True)
     seconds_run = time.perf_counter() - start
@@ -61,6 +64,7 @@ def main(argv=None):
     out = {
         "input": args.input,
         "device": args.device,
+        "solids": args.solids,
         "unknowns": 3 * system.n,
         "states": len(states) - 1,
         "seconds_run": round(seconds_run, 2),

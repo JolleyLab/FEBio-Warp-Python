@@ -112,20 +112,48 @@ def penta6_shape_derivatives(points=PENTA6_GAUSS_POINTS):
     return out
 
 
+# FETet4G1 (FECore/FEElementTraits.cpp), FEBio's default rule for tet4
+# (FEModelBuilder: m_ntet4 = FE_TET4G1): one point at the centroid,
+# r = s = t = 1/4, with weight 1/6, the volume of the reference tetrahedron
+# (r, s, t >= 0, r + s + t <= 1). It integrates a constant to the element
+# volume, and the deformation gradient of a tet4 is one constant per element,
+# so the internal force and the stiffness are exact with it. The mass is not:
+# see `consistent_mass`.
+TET4_GAUSS_POINTS = np.full((1, 3), 0.25)
+TET4_GAUSS_WEIGHTS = np.full(1, 1.0 / 6.0)
+
+
+def tet4_shape_values(points=TET4_GAUSS_POINTS):
+    """N_i at each point for FEBio's tet4 (FETet4::shape_fnc,
+    FECore/FESolidElementShape.cpp): N = (1 - r - s - t, r, s, t), in FEBio's
+    node order. Array of shape (points, 4)."""
+    r, s, t = (np.asarray(points, dtype=np.float64)[:, k] for k in range(3))
+    return np.stack([1 - r - s - t, r, s, t], axis=1)
+
+
+def tet4_shape_derivatives(points=TET4_GAUSS_POINTS):
+    """dN_i/d(r,s,t) at each point (FETet4::shape_deriv): constants, the same
+    at every point. Array of shape (points, 4, 3)."""
+    d = np.array([[-1.0, -1.0, -1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    return np.repeat(d[None], len(np.asarray(points)), axis=0)
+
+
 def element_tables(element: str) -> tuple:
     """(shape values (Q, n), shape derivatives (Q, n, 3), weights (Q,)) of an
-    element the brick domain runs: "hex8" (FEHex8G8) or "penta6"
-    (FEPenta6G6), at FEBio's integration points in FEBio's order."""
+    element the brick domain runs: "hex8" (FEHex8G8), "penta6" (FEPenta6G6)
+    or "tet4" (FETet4G1), at FEBio's integration points in FEBio's order."""
     if element == "hex8":
         return shape_values(), shape_derivatives(), GAUSS_WEIGHTS
     if element == "penta6":
         return penta6_shape_values(), penta6_shape_derivatives(), PENTA6_GAUSS_WEIGHTS
+    if element == "tet4":
+        return tet4_shape_values(), tet4_shape_derivatives(), TET4_GAUSS_WEIGHTS
     raise KeyError(f"no tables for element {element!r}")
 
 
 def consistent_mass(X, density: float, element: str = "hex8") -> np.ndarray:
     """Consistent mass of each element as (E, n, n) numbers (n = 8 for hex8,
-    6 for penta6):
+    6 for penta6, 4 for tet4):
     m_ab = density * sum over points of N_a N_b det(J0) w, the block of a node
     pair being m_ab times the identity.
 
@@ -133,6 +161,17 @@ def consistent_mass(X, density: float, element: str = "hex8") -> np.ndarray:
     FEElasticShellDomain::ElementMassMatrix for a quad4 shell, whose shape
     functions M_i (1 +- eta) / 2 for the two faces are the eight of the brick
     the shell is run as here.
+
+    tet4. FEBio integrates the mass at the points of the element's own rule
+    (MassMatrix goes through FESolidDomain::LoadStiffness, a loop over the
+    element's integration points with mp.m_shape and mp.m_J0), which for
+    tet4 is the one point of FE_TET4G1. There every N_a is 1/4 and
+    det(J0) w is the element volume V, so every entry of an element's mass
+    is density V / 16. That is FEBio's mass, followed here, and not the
+    textbook consistent mass of a linear tetrahedron (density V / 10 on the
+    diagonal and density V / 20 off it), which needs a rule exact for
+    quadratics. The row sums (density V / 4 per node) and the total are the
+    same for both.
     """
     N, dN, weights = element_tables(element)  # (Q, n), (Q, n, 3), (Q,)
     J = np.einsum("eia,qib->eqab", np.asarray(X, dtype=np.float64), dN)

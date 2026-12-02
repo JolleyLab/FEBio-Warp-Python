@@ -214,7 +214,8 @@ def select_domain(
         tri3 shell    BrickDomain with the wedge's tables
         hex8 solid    BrickDomain, or FemSolidDomain with solids="warp.fem"
         penta6 solid  BrickDomain with the wedge's tables (warp.fem has no wedge)
-        tet4 solid    FemSolidDomain
+        tet4 solid    BrickDomain with the tables of FEBio's one-point rule
+                      (FE_TET4G1), or FemSolidDomain with solids="warp.fem"
         line2 truss   TrussDomain
 
     penta6, tri3 and three-field domains are further branches that return
@@ -276,7 +277,10 @@ def select_domain(
                 device,
                 element="penta6",
             )
-        if block.febio_type != "hex8" or solids == "warp.fem":
+        if solids == "warp.fem":
+            # hex8 or tet4 through warp.fem: the second implementation of
+            # the same element, kept as the cross-check of the dedicated
+            # kernels (tests/test_run_path_fem.py, tests/test_tet4_dedicated.py).
             return FemSolidDomain(
                 block.name,
                 block.febio_type,
@@ -287,9 +291,15 @@ def select_domain(
                 fields.count,
                 device,
             )
-        X = nodes[conn]  # (E, 8, 3)
+        X = nodes[conn]  # (E, 8, 3), or (E, 4, 3) for tet4
         emap = fields.entries_of("displacement", conn)
         febio_type = "elastic-solid"
+        if block.febio_type == "tet4":
+            # tet4 on the dedicated kernels, with FEBio's default rule of one
+            # point (FE_TET4G1; elements/brick8.py, element_tables): what
+            # gives a tet4 part FEBio's `tangent_scale`, material geometry at
+            # the integration point and the strain outputs, as hex8 has them.
+            return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element="tet4")
     else:
         # Shell as a brick: nodes 0..3 are the back face (X - d0, shell
         # displacement), nodes 4..7 the front face (X, displacement).
@@ -367,8 +377,10 @@ def build_system(
     (analysis/choices.py lists them; `build_system(model, **FEBIO)` gives
     FEBio's in every area):
 
-    solids: "dedicated" (hex8 by the hand-written brick kernel) or
-    "warp.fem" (hex8 through warp.fem). tet4 always goes through warp.fem.
+    solids: "dedicated" (the default: hex8 and tet4 on the kernels of
+    elements/brick_domain.py, tet4 with FEBio's one-point rule) or
+    "warp.fem" (hex8 and tet4 through warp.fem, the second implementation
+    that cross-checks the first). penta6 and the shells are dedicated only.
     contact: "febio" (the default: the interfaces as the input has them. A
     `contact potential` runs FEBio's law, and a `smooth contact potential`,
     a type of this code, the smooth form) or "smooth" (every contact
@@ -417,8 +429,8 @@ def build_system(
     whatever the input states). It is independent of `nonlinear`:
     any strategy runs with either tangent. BrickDomain.apply_tangent_scale. The
     converged states agree within the convergence tolerances, and the
-    adjoint always has the exact tangent. Solids through warp.fem (tet4,
-    and hex8 with solids="warp.fem") have the exact tangent only; the
+    adjoint always has the exact tangent. Solids through warp.fem (hex8
+    and tet4 with solids="warp.fem") have the exact tangent only; the
     coverage report says so where a material sets `tangent_scale`.
 
     rest_length: rest lengths of trusses and springs other than their node
@@ -703,7 +715,7 @@ def build_system(
                 NO_EFFECT,
                 term.name,
                 f"tangent_scale {scale:g} is not applied in this part, whatever material_tangent is: solids through "
-                'warp.fem (tet4, and hex8 with solids="warp.fem") have the exact tangent only. The same solution '
+                'warp.fem (hex8 and tet4 with solids="warp.fem") have the exact tangent only. The same solution '
                 "within the convergence tolerances; iteration counts and automatic step sizes can differ from FEBio's",
             )
     if is_dynamic(model):

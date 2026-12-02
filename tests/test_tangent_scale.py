@@ -82,7 +82,7 @@ def hex8_block(tangent_scale):
     material.params.children = [c for c in material.params.children if c.tag == "density"]
     for tag, value in dict(c0=200, c1=2968.4, c2=0.2661, k=5000, tangent_scale=tangent_scale).items():
         material.params.set(tag, value)
-    model.steps[0].control.set("analysis", "STATIC")  # warp.fem solids have no mass
+    model.steps[0].control.set("analysis", "STATIC")
     return model
 
 

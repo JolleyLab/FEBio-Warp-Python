@@ -52,7 +52,7 @@ Type and format are FEBio's, read from the constructor of each class in `FEBioMe
 | `stress` | yes | yes | `FEPlotElementStress` | symmetric tensor, element | Domain point data, mean over points |
 | `reaction forces` | | yes | `FEPlotNodeReactionForces` | vector, node | The system, kept per state |
 | `relative volume` | yes | yes | `FEPlotRelativeVolume` | scalar, element | Brick domain (kernel on the State) and solids through `warp.fem`: mean of det F over the points |
-| `Lagrange strain` | yes | yes | `FEPlotLagrangeStrain` | symmetric tensor, element | Brick domain (hex8, quad4 shells). Not for tet4 yet: the part is left out and the coverage report says so |
+| `Lagrange strain` | yes | yes | `FEPlotLagrangeStrain` | symmetric tensor, element | Brick domain (hex8, penta6, tet4 since December 2, 2026, and the shells). Not for a solid through `warp.fem` (`solids="warp.fem"`): the part is left out |
 | `shell thickness` | yes | yes | `FEPlotShellThickness` | scalar, element and node (`FMT_MULT`) | Brick domain: length of the current director at each node |
 | `contact gap` | yes | yes | `FEPlotContactGap` | scalar, facet | Contact term: contact potential and `sliding-elastic` |
 | `contact pressure` | yes | yes | `FEPlotContactPressure` | scalar, facet | As `contact gap` |
@@ -199,7 +199,7 @@ With FEBio's form of the contact potential (`contact="febio"`, 286 steps) the sa
 
 - **More names.** Not written, and each needs a value the terms do not hold yet: `nodal acceleration` and the log names `ax`, `ay`, `az`; `strain energy density` and `sed`; `contact traction` and `contact force`; `discrete element strain energy`; the deformation gradient and the other stress and strain measures of the log (`Fxx`, `Sx`, `Pxx`, `hx`); `fiber stretch`. A name that is not written is reported by `inspect`, and the run proceeds.
 - **A file has not been opened in FEBio Studio** (section 3.5).
-- **`Lagrange strain` of tet4 parts**, and of hex8 through `warp.fem`.
+- **`Lagrange strain` of solids through `warp.fem`** (`solids="warp.fem"`). On the default route a tet4 part has it since December 2, 2026 (against the closed form of one deformation gradient per element, `tests/test_tet4_dedicated.py`; not against a FEBio plot file).
 - **Streaming** results to the writer (O3).
 - `beam stress` and other beam variables; variables of sticky contact; `rigid_body_data` and the other record kinds.
 - Output to OpenUSD, which the model note mentions.

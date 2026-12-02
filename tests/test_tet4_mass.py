@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Mass of solids that run through warp.fem: tet4, and hex8 on request
-(elements/fem_domain.py).
+"""Mass of tet4 solids, on the dedicated kernels (the default) and through
+warp.fem, and of hex8 through warp.fem (elements/fem_domain.py). The two
+routes of tet4 side by side: tests/test_tet4_dedicated.py.
 
 FEBio counterpart: FEElasticSolidDomain::MassMatrix, whose entry for a node
 pair is density * sum over the integration points of H_a H_b J0 w. tet4 has
@@ -86,9 +87,14 @@ class OneTetTests(unittest.TestCase):
         self.term = self.system.terms[0]
 
     def test_every_entry_is_density_volume_over_sixteen(self):
-        self.assertIsInstance(self.term, FemSolidDomain)
+        self.assertIsInstance(self.term, BrickDomain)
         self.assertGreater(self.volume, 0.1)
-        m = self.term.element_mass()
+        m = self.term.mass_coefficients().reshape(1, 4, 4)
+        np.testing.assert_allclose(m, DENSITY * self.volume / 16.0, rtol=1e-14)
+        # The same from the domain on warp.fem.
+        fem_term = build_system(self.model, device=DEVICE, solids="warp.fem").terms[0]
+        self.assertIsInstance(fem_term, FemSolidDomain)
+        m = fem_term.element_mass()
         self.assertEqual(m.shape, (1, 4, 4))
         np.testing.assert_allclose(m, DENSITY * self.volume / 16.0, rtol=1e-14)
         # Not the textbook consistent mass, whose diagonal is density V / 10.
@@ -120,7 +126,7 @@ class AssembledMassTests(unittest.TestCase):
         np.testing.assert_allclose(M, expected, rtol=0, atol=1e-15)
         np.testing.assert_allclose(M.sum(), DENSITY * tet_volumes(model).sum(), rtol=1e-14)
         # The row sums a body force acts through are those of this matrix.
-        rows, sums = system.terms[0].lumped_mass()
+        rows, sums = body_force.lumped_mass(system.terms[0])
         lumped = np.zeros(system.n)
         np.add.at(lumped, rows, sums)
         np.testing.assert_allclose(lumped, M.sum(axis=1), rtol=1e-14)
