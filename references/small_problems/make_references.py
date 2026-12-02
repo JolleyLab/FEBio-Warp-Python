@@ -69,7 +69,10 @@ def read_log(text: str) -> list[dict]:
         rows = [
             [float(x) for x in re.split(r"[,\s]+", line.strip())]
             for line in m.group(4).splitlines()
-            if line.strip()
+            # A row starts with the id of its item. Anything else is a line
+            # FEBio wrote into the log after the record (the time stepper's
+            # "MUST POINT CONTROLLER: adjusting time step").
+            if line.strip()[:1].isdigit()
         ]
         rec = records.setdefault(
             int(m.group(1)),

@@ -135,7 +135,7 @@ def _residual_function(system: System, state: State, before: State | None):
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device)
 
     def residual(u):
-        trial = State(state.time, wp.array(u, dtype=vec3d, device=device), dt=state.dt, step=state.step)
+        trial = state.at(wp.array(u, dtype=vec3d, device=device))
         if state.v is not None:
             ti = system.time_integration
             trial.v, trial.a, trial.a_mass = zeros(), zeros(), zeros()
@@ -263,7 +263,7 @@ def tangent_by_tape(system: System, state: State, before: State | None = None, p
         group_of[members] = g
 
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
-    trial = State(state.time, wp.clone(state.u, requires_grad=True), dt=state.dt, step=state.step)
+    trial = state.at(wp.clone(state.u, requires_grad=True))
     tape = wp.Tape()
     with tape:
         if state.v is not None:
@@ -362,7 +362,7 @@ def _with_kinematics(system: System, state: State, before: State) -> State:
     n, device = system.n, system.device
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device)
     ti = system.time_integration
-    out = State(state.time, state.u, v=zeros(), a=zeros(), a_mass=zeros(), dt=state.dt, step=state.step)
+    out = state.at(state.u, v=zeros(), a=zeros(), a_mass=zeros())
     wp.launch(
         _kinematics,
         dim=n,

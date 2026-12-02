@@ -114,7 +114,7 @@ def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, 
     prescribed = bool(system.fields.parameters)
     if prescribed:
         # The same state with a displacement the tape gives a gradient to.
-        trial = State(state.time, wp.clone(state.u, requires_grad=True), dt=state.dt, step=state.step)
+        trial = state.at(wp.clone(state.u, requires_grad=True))
     else:
         trial = state
     inner = wp.Tape()

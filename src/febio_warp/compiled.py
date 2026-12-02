@@ -307,6 +307,16 @@ def inspect(
         # element_axes).
         _, axis_issues = element_axes(model, block, bound)
         axis_issues = axis_issues + element_maps(model, block, bound)[1]
+        if bound is not None and bound.has_history and block.febio_type not in ("hex8", "penta6", "quad4", "tri3"):
+            # History at the integration points is in the dedicated kernels
+            # only (elements/brick_domain.py); tet4 runs through warp.fem.
+            rep.add(
+                "material",
+                f"{bound.febio_type} on {block.febio_type}",
+                NOT_SUPPORTED,
+                where,
+                "a material with history runs on hex8, penta6 and shell parts only",
+            )
         if bound is not None:
             map_records.update((name, block.name) for name in map_record_names(bound))
         axis_parts.add(block.name)
