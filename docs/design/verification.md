@@ -87,6 +87,8 @@ The ten inputs that became runnable are `dy01`, `dy02`, `dy17`, `sh10`, `sh32` a
 
 **December 2, 2026, third part: two more.** With history at the integration points and FEBio's `viscoelastic` material ([materials.md](materials.md), "History at the integration points"), `ma05` and `ma06` are runnable and compared, both in the `counts` row on CPU: FEBio's steps and iterations (25 and 30, with the time steps of FEBio's time stepper; 14 and 19) and its norm to 5e-14 and 5e-12. The third suite input with the material, `bp18`, is of the biphasic module.
 
+**December 2, 2026: `co26`.** With `tied-node-on-facet` ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)), `co26`, the suite's one input with that interface, is runnable (55 inputs are). It is in the `counts` row on CPU and on a Tesla P100: FEBio's 10 steps and 30 iterations and its norm to 2.6e-13. It is in `FEBIO_STRATEGY`, and in `tests/test_tied.py` for the quick tier.
+
 How far the suite covers what the valve and device models use (problems in scope):
 
 | Feature | Used by | Suite problems | Examples |
