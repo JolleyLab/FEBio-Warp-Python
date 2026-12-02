@@ -24,10 +24,8 @@ Cases (each at both values: `_rhoi05` and `_midpoint`)
                              FEBio's difference quotient in its place
     sh_lee_sacks_pressure_*  36 quad4 shells of isotropic Lee-Sacks under a
                              pressure ramp with mass damping, 40 time steps
-    bk_tet4_mass_damping_rhoi05
-                             tet4 solids with mass damping, a body force and
-                             a nodal load (rhoi = 0.5 only: the midpoint
-                             correction is not built for tet4 here)
+    bk_tet4_mass_damping_*   tet4 solids with mass damping, a body force and
+                             a nodal load
     ch_truss_chords_*        a block held by four trusses, as a dynamic step
                              with mass damping on the block and the trusses,
                              whose density is raised to 1 so that their mass
@@ -180,7 +178,7 @@ def cases() -> dict:
         out[f"bk_three_field_{key}"] = (three_field(rhoi), 2, [*tags, "three-field-solid", "Mooney-Rivlin"])
         out[f"sh_lee_sacks_pressure_{key}"] = (shell_patch(rhoi), 2, [*tags, "elastic-shell", "mass damping"])
         out[f"ch_truss_chords_{key}"] = (trusses(rhoi), 2, [*tags, "linear-truss", "mass damping"])
-    out["bk_tet4_mass_damping_rhoi05"] = (tet4(0.5), 2, ["dynamic", "rhoi", "alpha_f", "tet4", "mass damping"])
+        out[f"bk_tet4_mass_damping_{key}"] = (tet4(rhoi), 2, [*tags, "tet4", "mass damping"])
     out["ve_block_creep_rhoi05"] = (
         viscoelastic(0.5),
         2,

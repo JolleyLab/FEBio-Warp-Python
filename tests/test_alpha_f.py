@@ -74,6 +74,7 @@ SMALL = {
     "ch_truss_chords_rhoi05": (150, 0, "Chords", 1e-9),
     "ch_truss_chords_midpoint": (150, 0, "Chords", 1e-9),
     "bk_tet4_mass_damping_rhoi05": (595, 0, "Part1", 1e-9),
+    "bk_tet4_mass_damping_midpoint": (588, 0, "Part1", 1e-9),
     # The shell patch: FEBio's shell stiffness takes the gradients of the
     # shape functions at the end of the time step when alpha_f is below 1,
     # so its iteration converges linearly here too; both codes stop at dtol
@@ -138,16 +139,16 @@ class Rules(unittest.TestCase):
                 entry = next(e for e in report.entries if e.category == "analysis")
                 self.assertIn(note, entry.note)
 
-    def test_the_midpoint_rule_on_tet4_is_refused(self):
+    def test_the_midpoint_rule_through_warp_fem_is_refused(self):
         """FEBio's energy-conserving stress is not built for a solid through
-        warp.fem: the coverage report says so, and the domain refuses if it
-        is reached all the same."""
-        _, model = load("bk_tet4_mass_damping_rhoi05")
+        warp.fem, the second implementation of hex8 and tet4 that the caller
+        chooses: the domain says so. On the dedicated kernels, the default,
+        tet4 runs at the midpoint (`bk_tet4_mass_damping_midpoint`)."""
+        _, model = load("bk_tet4_mass_damping_midpoint")
         self.assertTrue(inspect_model(model).runnable)
-        model.steps[0].control.child("solver").set("rhoi", 1)
-        report = inspect_model(model)
-        self.assertFalse(report.runnable)
-        self.assertTrue(any("tet4" in e.note and "midpoint" in e.note for e in report.entries))
+        system = build_system(model, device=DEVICE, solids="warp.fem")
+        with self.assertRaisesRegex(NotImplementedError, "warp.fem"):
+            run(system)
 
     def test_the_midpoint_rule_with_a_material_with_history_is_refused(self):
         """FEBio's energy-conserving stress needs the strain energy of the

@@ -1087,6 +1087,17 @@
   ]
  },
  {
+  "case": "bk_tet4_mass_damping_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "tet4",
+   "mass damping"
+  ]
+ },
+ {
   "case": "bk_mass_damping_midpoint",
   "tier": 2,
   "tags": [
@@ -1131,7 +1142,7 @@
   ]
  },
  {
-  "case": "bk_tet4_mass_damping_rhoi05",
+  "case": "bk_tet4_mass_damping_midpoint",
   "tier": 2,
   "tags": [
    "dynamic",

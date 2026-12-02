@@ -200,10 +200,13 @@ def beam_alpha_rows(model) -> list:
 
 def midpoint_rows(model) -> list:
     """Coverage rows for what the midpoint rule (alpha_f = 1/2, rhoi = 1)
-    is not built for: a solid through warp.fem, which has no place for
-    FEBio's energy-conserving stress (elements/fem_domain.py), and a part
-    whose material has history at the integration points. Empty for a model
-    without such a step.
+    is not built for: a part whose material has history at the integration
+    points. Empty for a model without such a step. (A solid through
+    warp.fem has no place for FEBio's energy-conserving stress either; that
+    path is a choice of `build_system`, solids="warp.fem", not of the
+    input, so the report does not know of it and the domain raises,
+    elements/fem_domain.py. On the dedicated kernels hex8, penta6, tet4 and
+    the shells have the correction.)
 
     FEBio corrects the stress of the midpoint rule with the strain energy
     density of the material at the end of the time step and of the one
@@ -219,18 +222,7 @@ def midpoint_rows(model) -> list:
     )
     if not midpoint:
         return []
-    rows = [
-        (
-            "analysis",
-            "DYNAMIC",
-            NOT_SUPPORTED,
-            f"part {block.name}",
-            "alpha_f = 1/2 (rhoi = 1) on tet4: FEBio's energy-conserving stress of the midpoint rule is not built "
-            "for solids through warp.fem. rhoi below 1 runs",
-        )
-        for block in model.mesh.blocks
-        if block.febio_type == "tet4"
-    ]
+    rows = []
     for domain in model.domains:
         try:
             bound, _ = bind_material(model.material(domain.material), model)

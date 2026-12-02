@@ -306,10 +306,10 @@ class FemSolidDomain(Term):
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
         if state.alpha_f == 0.5 and state.dt > 0.0:
-            # The coverage report refuses the input before a run gets here.
+            # Not in the coverage report: this path is chosen by the caller.
             raise NotImplementedError(
                 f"part {self.name!r}: FEBio's energy-conserving stress of the midpoint rule (alpha_f = 1/2, rhoi = 1) "
-                "is not built for a solid through warp.fem"
+                'is not built for a solid through warp.fem; the dedicated kernels (solids="dedicated") have it'
             )
         wp.launch(
             _gather,
