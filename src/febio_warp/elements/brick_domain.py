@@ -44,9 +44,11 @@ History at the integration points
     (FEMaterialPointData::Update, called from PreSolveUpdate); the two
     orders give the same values to every evaluation.
 
-    Gradients through history are not built yet (the reverse sweep needs
-    the adjoint of the history, docs/design/nitinol.md, section 5), so such
-    a domain is marked `adjoint_ready = False` and the adjoint refuses it.
+    Gradients: the reverse sweep over the steps of a run carries the
+    sensitivity of the history from step to step
+    (sensitivity/over_steps.py; docs/design/nitinol.md, section 5). It reads
+    `trial`, the array `update` writes, and the pair each State holds. The
+    adjoint of one state alone and the forward sweep refuse such a domain.
 """
 
 # No `from __future__ import annotations` here: the kernels below are built in a
@@ -575,8 +577,6 @@ class BrickDomain(Term):
             # The State of the last update and the history it was evaluated
             # from, for `commit`.
             self._evaluated = None
-            # The reverse sweep does not carry the adjoint of the history yet.
-            self.adjoint_ready = False
 
     def _virgin(self) -> wp.array:
         """The history of virgin material at every integration point."""

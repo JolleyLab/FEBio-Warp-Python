@@ -448,6 +448,11 @@ def _check_terms(system: System) -> None:
             raise NotImplementedError(
                 f"{term.name!r}: sensitivities through this term are not built (its history is not kept per state)"
             )
+        if getattr(term, "history", False):
+            raise NotImplementedError(
+                f"{term.name!r}: its material has history, which the forward sweep does not carry yet; the "
+                "reverse sweep does (sensitivity.over_steps.run_gradient)"
+            )
 
 
 def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.array) -> None:
