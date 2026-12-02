@@ -111,7 +111,7 @@ Not given a note of their own:
 
 - **Material items.** Per-element `mat_axis` (open item 3 of [integration.md](integration.md)) is built for a single material. A mixture's own `mat_axis` (open item 6) belongs to the material layer and is not built. `tangent_scale` ("Found on the way" in the same note) is built as the Newton tangent of isotropic Lee-Sacks ([materials.md](materials.md), T14 as built). Uncoupled HGO as a material of a run is not built either; it waits for the three-field solid.
 - **Assembly.** Decided on November 24 (full assembly). The record is [assembly.md](assembly.md).
-- **Sliding contact with friction, the superelastic nitinol law.** Design shells. FEBio's elastic beam is built since November 30, 2026, static and dynamic ([beams.md](beams.md)). The others: (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
+- **Sliding contact with friction, the superelastic nitinol law.** Design shells. The nitinol law has a design note since December 2, 2026 ([nitinol.md](nitinol.md)). FEBio's elastic beam is built since November 30, 2026, static and dynamic ([beams.md](beams.md)). The others: (sliding contact without friction against a fixed rigid target is built, [shape_enforcement.md](shape_enforcement.md)). Each note says what it reserves for them.
 
 ## 4. Verification: the FEBio test suite first
 
