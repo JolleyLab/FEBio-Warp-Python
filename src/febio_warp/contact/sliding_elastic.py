@@ -2,6 +2,12 @@
 
 TEMPLATE (shape enforcement draft, November 2026). Structure for discussion, not final.
 
+A `sliding-elastic` record whose secondary surface is not a fixed rigid body
+(two deformable bodies, or a rigid body the input moves) is read by
+contact/sliding_pair.py, which has forces on both surfaces, FEBio's
+stiffness, two passes, `auto_penalty` and `tension` 0; `inspect_contact` and
+`term` of this module choose between the two.
+
 FEBio counterpart
     FESlidingElasticInterface (type "sliding-elastic"), in the one case that
     FEBio FINESSE uses for shape enforcement (Laurence et al., Ann Biomed Eng
@@ -71,9 +77,10 @@ Different, and why
     instead and chooses the same one.
 
 Not implemented
-    A secondary surface that can move; tri3 primary facets; friction; two passes;
-    AUGLAG; auto_penalty; offset; shell bottoms; seg_up; `tension` 0, which
-    the kernels carry but no FEBio reference here has checked.
+    For a fixed rigid target: tri3 primary facets; two passes; auto_penalty;
+    offset; `tension` 0, which the kernels carry but no FEBio reference here
+    has checked (contact/sliding_pair.py has these for a secondary surface
+    that can move). For either: friction; AUGLAG; shell bottoms; seg_up.
 """
 
 from __future__ import annotations
@@ -135,13 +142,16 @@ def inspect_contact(record, model):
     if names is None or any(n not in model.mesh.surfaces for n in names):
         return NOT_SUPPORTED, model.mesh.surface_pair_problem(record.attrs.get("surface_pair"))
     primary, secondary = (model.mesh.surfaces[n] for n in names)
+    rigid = set(fixed_rigid_nodes(model).tolist())
+    if not set(np.unique(np.concatenate(secondary.facets)).tolist()) <= rigid:
+        # A secondary surface that can move: the term of contact/sliding_pair.py.
+        from . import sliding_pair
+
+        return sliding_pair.inspect_contact(record, model)
     if any(t != "quad4" for t in primary.facet_types):
         return NOT_SUPPORTED, "primary facets other than quad4"
     if any(t not in ("tri3", "quad4") for t in secondary.facet_types):
         return NOT_SUPPORTED, "secondary facets other than tri3 and quad4"
-    rigid = set(fixed_rigid_nodes(model).tolist())
-    if not set(np.unique(np.concatenate(secondary.facets)).tolist()) <= rigid:
-        return NOT_SUPPORTED, "the secondary surface is not a fixed rigid body"
     if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
         return NOT_SUPPORTED, "augmented Lagrangian"
     for c in record.children:
@@ -153,6 +163,17 @@ def inspect_contact(record, model):
     if record.child("penalty") is None:
         return NOT_SUPPORTED, "no penalty"
     return IMPLEMENTED, ("penalty with tension against a fixed rigid surface; exact tangent, not FEBio's stiffness")
+
+
+def term(record, model, fields, device):
+    """The term that reads a sliding-elastic record: `SlidingElastic` for a
+    secondary surface on a fixed rigid body, and
+    `sliding_pair.SlidingElasticPair` for one that can move."""
+    from . import sliding_pair
+
+    if sliding_pair.secondary_is_fixed_rigid(record, model):
+        return SlidingElastic(record, model, fields, device)
+    return sliding_pair.SlidingElasticPair(record, model, fields, device)
 
 
 @wp.func

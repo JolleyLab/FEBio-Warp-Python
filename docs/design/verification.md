@@ -89,6 +89,8 @@ The ten inputs that became runnable are `dy01`, `dy02`, `dy17`, `sh10`, `sh32` a
 
 **December 2, 2026: `co26`.** With `tied-node-on-facet` ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)), `co26`, the suite's one input with that interface, is runnable (55 inputs are). It is in the `counts` row on CPU and on a Tesla P100: FEBio's 10 steps and 30 iterations and its norm to 2.6e-13. It is in `FEBIO_STRATEGY`, and in `tests/test_tied.py` for the quick tier.
 
+**December 2, 2026: `co07`, `co41` and `sh28`.** With `sliding-elastic` between two deformable bodies ([contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)), `co07`, `co41` and `sh28` (shells against a rigid body that the input moves) are runnable. All three are in the `counts` row on CPU and on a Tesla P100: FEBio's steps and iterations (40 and 182, 10 and 46, 10 and 32) and its norm to 3e-13, 2e-12 and 3e-13. They are in `FEBIO_STRATEGY`; `co41` is also in the quick tier of `tests/test_sliding_pair.py`. `co07` takes the stored 182 iterations only with the stiffness of the interface stored as FEBio's symmetric format stores it; `co51`, the same interface on shells, waits on shell bottoms.
+
 How far the suite covers what the valve and device models use (problems in scope):
 
 | Feature | Used by | Suite problems | Examples |

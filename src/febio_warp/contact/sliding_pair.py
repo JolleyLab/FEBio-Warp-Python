@@ -1,0 +1,1000 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Sliding-elastic contact between two surfaces that both move, as a term of a run.
+
+FEBio's `sliding-elastic` interface in its penalty form without friction,
+where the secondary surface is on a deformable body (or on a rigid body the
+input moves): compared with FEBio 4.13.0 on co07 and co41 of FEBio's test
+suite and on stored cases (tests/test_sliding_pair.py). Design note:
+docs/design/contact.md, "Sliding-elastic between two deformable bodies".
+
+The case of a fixed rigid target, which shape enforcement uses, is
+contact/sliding_elastic.py (docs/design/shape_enforcement.md); this module
+is what that one leaves out: forces on the secondary nodes, the stiffness
+that couples the two surfaces, two passes, `auto_penalty`, an `offset`, and
+the release of a point in tension when `tension` is 0.
+
+FEBio counterpart
+    FESlidingElasticInterface (type "sliding-elastic"), read at `e4df3f8`.
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESlidingElasticInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEContactInterface.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FENormalProjection.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FESurface.cpp
+
+    A pass has a primary and a secondary surface; with `two_pass` 1 a second
+    pass has the two exchanged, and its forces and stiffness are added. At
+    every integration point of a primary facet (2x2 Gauss on a quad4), with
+    r the point, g_1 and g_2 its covariant vectors, J = |g_1 x g_2| and
+    nu = g_1 x g_2 / J the current normal:
+
+      projection   (ProjectSurface, called from Update in every update of the
+                   model.) If the point has a secondary facet and the ray
+                   from r along nu still meets it (FESurface::Intersect,
+                   within `search_tol` in facet coordinates), that facet is
+                   kept. Otherwise, of the facets the ray meets at a ray
+                   parameter above -`search_radius`, the one with the
+                   smallest parameter is taken (FENormalProjection::Project).
+      gap          g = nu . (r - q) + `offset`, with q the point of the
+                   facet at the facet coordinates of the intersection:
+                   positive where the surfaces overlap.
+      penalty      eps = `penalty` times, with `auto_penalty` 1, a number per
+                   primary facet (FEContactInterface::AutoPenalty): E A / V,
+                   with A the reference area of the facet, V the reference
+                   volume of the element under it and E the stiffness of
+                   that element's material along the facet normal at no
+                   strain as FEBio computes it (`_isotropic_modulus`: the
+                   Young's modulus for a normal along an axis, less for an
+                   oblique one); for a rigid body E / (1 - v^2). Computed
+                   at activation.
+      release      the point has no secondary facet after an update in which
+                   g > `search_radius`, or, unless `tension` is 1, the
+                   normal traction eps g is negative (ReleaseContactPoint).
+                   It is then projected anew in the next update.
+      force        t = -(eps g) nu. On node k of the primary facet
+                   H_k t J w, on node l of the secondary facet
+                   -H_l(r, s) t J w, with the current J (ContactTraction,
+                   LoadVector). nu, g and (r, s) are those of the update.
+      stiffness    the slip branch of StiffnessMatrix with `fric_coeff` 0 and
+                   `knmult` 0. With N = (H_k, -H_l(r, s)) over the nodes of
+                   the two facets, t_n = -eps g, A_c = ([g_2]x G_r,c -
+                   [g_1]x G_s,c) / J for a primary node c, and
+                   P_d = n (g^1 G_r,d + g^2 G_s,d)^T for a secondary node d,
+                   with g^a the contravariant vectors of the secondary facet
+                   at (r, s) and n its unit normal:
+
+                       K_ab  = J w eps N_a N_b nu nu^T
+                       K_ac += t_n J w N_a A_c          (c on the primary)
+                       K_da -= t_n J w N_a P_d          (d on the secondary)
+
+                   It is not symmetric and not the exact derivative of the
+                   force (it leaves out how nu and the projection turn with
+                   the secondary surface). The interface's own
+                   `symmetric_stiffness` is read by FEBio and not used.
+
+    The stiffness in a symmetric matrix. The solver of a step has its own
+    `symmetric_stiffness`, "symmetric" by default, and FEBio then assembles
+    into a symmetric matrix format, which keeps one triangle of whatever it
+    is given. With MKL Pardiso that is CompactSymmMatrix, whose Assemble
+    adds the entries with row >= column: Newton factors L + L^T - D, with L
+    the lower triangle and D the diagonal of the assembled matrix. The
+    converged state is not affected; the iterations are. On co07 (two
+    passes, a symmetric solver): the suite's stored 182 iterations with the
+    lower triangle mirrored and the norm to 3e-13; 185 with the stiffness as
+    computed; and 188 with the upper triangle mirrored, which is what
+    FEBio's skyline solver takes on the same commit and input (run December
+    2, 2026). The right-hand side of a prescribed increment uses the
+    element matrix as computed in every case (FELinearSystem::Assemble).
+    Here the term mirrors the lower triangle of its own blocks in such a
+    step (`febio_symmetric_storage`), with the equations in the order of the
+    field table; every other term of a model of solids has a symmetric
+    stiffness, for which that changes nothing.
+
+Same as FEBio
+    All of the above; the parameter names; a penalty on a load curve; the
+    facets found at the last converged state when a time step is tried
+    again (FEBio writes the surface data before a time step and reads it
+    back after a failure).
+
+Different, and why
+    The candidates of a new projection. FEBio takes them from an octree of
+    the secondary surface, the leaves the ray crosses within the search
+    radius; here every secondary facet is tried on the device, and one
+    counts if its ray parameter lies within the search radius on both sides
+    (decision F3 of docs/design/shape_enforcement.md). The facet chosen is
+    the same wherever one is in reach; where two facets are met at the same
+    ray parameter (a ray through a shared edge of a flat surface) the lower
+    index wins here, and FEBio's choice follows the order of its octree.
+
+    The tangent is not in the system's block buffer: its pattern follows the
+    projections. It is a matrix of its own (`contact_matrix`), as for the
+    contact potential and the anchored-point term.
+
+Not built (refused by the coverage report)
+    Friction (`fric_coeff`), where `knmult` is 1; augmented Lagrangian;
+    `seg_up`; `node_reloc`; shell bottoms; facets other than quad4;
+    `auto_penalty` on a material other than neo-Hookean, isotropic elastic
+    and rigid body, and on a shell.
+
+Gradients
+    Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative
+    of the force, and the exact one is not built for this case (it is for a
+    fixed rigid target, contact/sliding_elastic.py). The facet of each point
+    is an event, held as found, and the release of a point in tension is a
+    kink of the force.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import warp as wp
+import warp.sparse
+
+from ..assembly.system import State, Term
+from ..constraints.rigid_parts import fixed_rigid_nodes
+from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from ..materials.status import OK
+from .in_run import _mask_rows_and_columns
+from .sliding_elastic import _GR, _GS, _H, _ray_quad
+
+vec3d = wp.vec3d
+mat33d = wp.mat33d
+
+TYPE = "sliding-elastic"
+
+# Settings that are read, with the only value accepted where one is fixed.
+_FIXED_SETTINGS = {
+    "seg_up": 0,
+    "node_reloc": 0,
+    "fric_coeff": 0,
+    "knmult": 0,
+    "shell_bottom_primary": 0,
+    "shell_bottom_secondary": 0,
+}
+_READ = ("penalty", "auto_penalty", "two_pass", "tension", "offset", "search_tol", "search_radius",
+         "flip_primary", "flip_secondary")  # fmt: skip
+# No effect here: augmentation settings with PENALTY, the friction
+# regularization without friction, FEBio's own choice of stiffness storage
+# (which its StiffnessMatrix does not read), and `update_penalty`, which
+# computes the same numbers again (the auto penalty is a property of the
+# reference configuration and of the material at no strain).
+_NO_EFFECT = ("tolerance", "gaptol", "minaug", "maxaug", "smooth_aug", "update_penalty", "slip_tol",
+              "symmetric_stiffness")  # fmt: skip
+
+
+def _isotropic_modulus(params, n: np.ndarray) -> float:
+    """FEBio's "normal component of the compliance" for an isotropic
+    material at no strain, as FEContactInterface::AutoPenalty computes it.
+
+    FEBio takes the tangent c at F = I (for neo-Hookean and isotropic
+    elastic: lambda and mu of E and v), inverts it with tens4ds::inverse and
+    contracts the result with the facet normal four times. That inverse is
+    the inverse of the 6 x 6 matrix of the components c_ijkl in the order
+    (xx, yy, zz, xy, yz, xz), read back as tensor components: it has no
+    factors for the shear rows. The contraction is therefore
+    m . M^-1 . m with m = (n_x^2, n_y^2, n_z^2, 2 n_x n_y, 2 n_y n_z,
+    2 n_x n_z), which is 1 / E for a normal along an axis and smaller for
+    an oblique one (the shear compliance enters four times over), where the
+    compliance tensor itself gives 1 / E in every direction. Followed as it
+    is, since the penalty of every facet that is not aligned with an axis
+    depends on it (question 28 of docs/design/open_questions.md).
+    """
+    E, v = float(params.get("E")), float(params.get("v", 0.0))
+    lam = v * E / ((1.0 + v) * (1.0 - 2.0 * v))
+    mu = 0.5 * E / (1.0 + v)
+    M = np.zeros((6, 6))
+    M[:3, :3] = lam
+    M[np.arange(3), np.arange(3)] = lam + 2.0 * mu
+    M[np.arange(3, 6), np.arange(3, 6)] = mu
+    m = np.array([n[0] ** 2, n[1] ** 2, n[2] ** 2, 2.0 * n[0] * n[1], 2.0 * n[1] * n[2], 2.0 * n[0] * n[2]])
+    return 1.0 / float(m @ np.linalg.solve(M, m))
+
+
+#: Materials whose auto penalty is built: FEBio type -> a function of the
+#: material's parameters and the unit normal of the facet at its center in
+#: the reference configuration.
+_NORMAL_MODULUS = {
+    "neo-Hookean": _isotropic_modulus,
+    "isotropic elastic": _isotropic_modulus,
+    # FEContactInterface::AutoPenalty for a rigid material: E / (1 - v^2).
+    "rigid body": lambda p, n: float(p.get("E", 1.0)) / (1.0 - float(p.get("v", 0.0)) ** 2),
+}
+
+
+def _surface_pair(record, model):
+    return model.mesh.surface_pair(record.attrs.get("surface_pair"))
+
+
+def _flag(record, tag, default=0):
+    return bool(int(float(record.get(tag, default))))
+
+
+def secondary_is_fixed_rigid(record, model) -> bool:
+    """True where the secondary surface of the record lies on a fixed rigid
+    body: the case of contact/sliding_elastic.py."""
+    names = _surface_pair(record, model)
+    if names is None or any(n not in model.mesh.surfaces for n in names):
+        return False
+    secondary = model.mesh.surfaces[names[1]]
+    rigid = set(fixed_rigid_nodes(model).tolist())
+    return set(np.unique(np.concatenate(secondary.facets)).tolist()) <= rigid
+
+
+def _parents(model, surface):
+    """For each facet of a surface: (block, row of the element in the block)
+    of the element that has all its nodes, the first in the order of the
+    mesh (FEBio: FESurfaceElement::m_elem[0])."""
+    out = []
+    for facet in surface.facets:
+        found = None
+        for block in model.mesh.blocks:
+            has = np.isin(block.connectivity, np.asarray(facet)).sum(axis=1) == len(facet)
+            if has.any():
+                found = (block, int(np.nonzero(has)[0][0]))
+                break
+        out.append(found)
+    return out
+
+
+_G = 1.0 / np.sqrt(3.0)
+
+
+def _hex8_volume(x: np.ndarray) -> float:
+    """Reference volume of a hex8 by its 2x2x2 Gauss rule (FESolidDomain::Volume)."""
+    c = np.array(
+        [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
+        dtype=float,
+    )
+    volume = 0.0
+    for r, s, t in c * _G:
+        derivatives = 0.125 * np.stack(
+            [
+                c[:, 0] * (1 + c[:, 1] * s) * (1 + c[:, 2] * t),
+                c[:, 1] * (1 + c[:, 0] * r) * (1 + c[:, 2] * t),
+                c[:, 2] * (1 + c[:, 0] * r) * (1 + c[:, 1] * s),
+            ],
+            axis=1,
+        )
+        volume += float(np.linalg.det(x.T @ derivatives))  # the Jacobian dx_i / dxi_a, weight 1
+    return volume
+
+
+def _quad_area(x: np.ndarray) -> float:
+    """Reference area of a quad4 by its 2x2 Gauss rule (FESurface::FaceArea)."""
+    return float(sum(np.linalg.norm(np.cross(_GR[j] @ x, _GS[j] @ x)) for j in range(4)))
+
+
+def auto_penalty(model, surface) -> tuple:
+    """FEContactInterface::AutoPenalty for every facet of a surface.
+
+    Returns:
+        (values, problem): one number per facet, E A / V (module docstring),
+        and None; or (None, the reason it cannot be computed here).
+    """
+    values = np.zeros(len(surface.facets))
+    for k, (facet, parent) in enumerate(zip(surface.facets, _parents(model, surface))):
+        if parent is None:
+            continue  # FEBio: no element, a penalty of zero
+        block, row = parent
+        material = model.material(model.domain_of(block.name).material)
+        if material.type not in _NORMAL_MODULUS:
+            return None, f"auto_penalty on material {material.type!r}"
+        if block.febio_type != "hex8":
+            return None, f"auto_penalty on {block.febio_type} elements"
+        volume = _hex8_volume(model.mesh.nodes[block.connectivity[row]])
+        x = model.mesh.nodes[np.asarray(facet)]
+        # The normal at the parametric center (FESurface::CoBaseVectors0 at (0, 0)).
+        normal = np.cross(0.25 * (-x[0] + x[1] + x[2] - x[3]), 0.25 * (-x[0] - x[1] + x[2] + x[3]))
+        normal /= np.linalg.norm(normal)
+        values[k] = _NORMAL_MODULUS[material.type](material.params, normal) * _quad_area(x) / volume
+    return values, None
+
+
+def inspect_contact(record, model):
+    """Coverage of a sliding-elastic record whose secondary surface is not a
+    fixed rigid body: (status, note)."""
+    names = _surface_pair(record, model)
+    if names is None or any(n not in model.mesh.surfaces for n in names):
+        return NOT_SUPPORTED, model.mesh.surface_pair_problem(record.attrs.get("surface_pair"))
+    surfaces = [model.mesh.surfaces[n] for n in names]
+    for which, surface in zip(("primary", "secondary"), surfaces):
+        if any(t != "quad4" for t in surface.facet_types):
+            return NOT_SUPPORTED, f"{which} facets other than quad4 (with a secondary surface that can move)"
+    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
+        return NOT_SUPPORTED, "augmented Lagrangian"
+    for c in record.children:
+        if c.tag in _FIXED_SETTINGS:
+            if float(c.value) != _FIXED_SETTINGS[c.tag]:
+                return NOT_SUPPORTED, f"{c.tag} = {c.value} (with a secondary surface that can move)"
+        elif c.tag not in _READ and c.tag not in _NO_EFFECT and c.tag != "laugon":
+            return NOT_SUPPORTED, f"setting {c.tag!r}"
+        if c.tag in _READ and c.tag != "penalty" and c.attrs.get("lc"):
+            return NOT_SUPPORTED, f"a load curve on {c.tag!r} (only the penalty's is read)"
+    if _flag(record, "auto_penalty"):
+        sides = surfaces if _flag(record, "two_pass") else surfaces[:1]
+        for surface in sides:
+            _, problem = auto_penalty(model, surface)
+            if problem:
+                return NOT_SUPPORTED, problem
+    return IMPLEMENTED, (
+        "penalty form without friction between two surfaces that move: forces on both, "
+        + ("two passes, " if _flag(record, "two_pass") else "one pass, ")
+        + ("auto_penalty, " if _flag(record, "auto_penalty") else "")
+        + ("tension, " if _flag(record, "tension") else "released in tension, ")
+        + "FEBio's stiffness, which is not symmetric; tangent in a matrix of its own"
+    )
+
+
+# ---------------------------------------------------------------------------
+# kernels
+
+
+@wp.func
+def _corner(X: wp.array(dtype=vec3d), u: wp.array(dtype=vec3d), facet: wp.vec4i, k: int):
+    return X[facet[k]] + u[facet[k]]
+
+
+@wp.func
+def _quad_shape(r: wp.float64, s: wp.float64):
+    one = wp.float64(1.0)
+    q = wp.float64(0.25)
+    return wp.vec4d(
+        q * (one - r) * (one - s), q * (one + r) * (one - s), q * (one + r) * (one + s), q * (one - r) * (one + s)
+    )
+
+
+@wp.func
+def _quad_shape_r(s: wp.float64):
+    one = wp.float64(1.0)
+    q = wp.float64(0.25)
+    return wp.vec4d(-q * (one - s), q * (one - s), q * (one + s), -q * (one + s))
+
+
+@wp.func
+def _quad_shape_s(r: wp.float64):
+    one = wp.float64(1.0)
+    q = wp.float64(0.25)
+    return wp.vec4d(-q * (one - r), -q * (one + r), q * (one + r), q * (one - r))
+
+
+@wp.kernel
+def _project(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    facets: wp.array(dtype=wp.vec4i),  # (F,) entries of the nodes of each primary facet
+    H: wp.array(dtype=wp.vec4d),
+    Gr: wp.array(dtype=wp.vec4d),
+    Gs: wp.array(dtype=wp.vec4d),
+    targets: wp.array(dtype=wp.vec4i),  # (T,) the same for the secondary facets
+    tol: wp.float64,
+    radius: wp.float64,
+    offset: wp.float64,
+    tension: int,
+    eps: wp.float64,  # the penalty at this time
+    eps_facet: wp.array(dtype=wp.float64),  # (F,) the auto penalty of each primary facet, 1 without
+    hit: wp.array(dtype=wp.int32),  # (4 F,) the secondary facet of each integration point, -1 for none
+    where: wp.array(dtype=wp.vec2d),
+    gap: wp.array(dtype=wp.float64),
+    normal: wp.array(dtype=vec3d),
+):
+    """FESlidingElasticInterface::ProjectSurface for every integration point
+    of the primary surface of a pass. Selection only: never differentiated."""
+    f, j = wp.tid()
+    p = 4 * f + j
+    r = vec3d(wp.float64(0.0))
+    g1 = vec3d(wp.float64(0.0))
+    g2 = vec3d(wp.float64(0.0))
+    for k in range(4):
+        x = _corner(X, u, facets[f], k)
+        r += H[j][k] * x
+        g1 += Gr[j][k] * x
+        g2 += Gs[j][k] * x
+    nu = wp.normalize(wp.cross(g1, g2))
+    normal[p] = nu
+    found = int(-1)
+    rs = wp.vec2d(wp.float64(0.0), wp.float64(0.0))
+    old = hit[p]
+    if old >= 0:
+        # "first see if the old intersected face is still good enough"
+        t = targets[old]
+        ok, _g, c0, c1 = _ray_quad(r, nu, _corner(X, u, t, 0), _corner(X, u, t, 1), _corner(X, u, t, 2), _corner(X, u, t, 3), tol)  # fmt: skip
+        if ok == 1:
+            found = old
+            rs = wp.vec2d(c0, c1)
+    if found < 0:
+        # FENormalProjection::Project: the smallest ray parameter above
+        # -radius; the lowest index wins a tie (k rises).
+        best_g = wp.float64(0.0)
+        for k in range(targets.shape[0]):
+            t = targets[k]
+            ok, g, c0, c1 = _ray_quad(r, nu, _corner(X, u, t, 0), _corner(X, u, t, 1), _corner(X, u, t, 2), _corner(X, u, t, 3), tol)  # fmt: skip
+            if ok == 1 and g > -radius and g < radius:
+                if found < 0 or g < best_g:
+                    found = k
+                    best_g = g
+                    rs = wp.vec2d(c0, c1)
+    if found < 0:
+        hit[p] = -1
+        gap[p] = wp.float64(0.0)
+        return
+    t = targets[found]
+    Hm = _quad_shape(rs[0], rs[1])
+    q = Hm[0] * _corner(X, u, t, 0) + Hm[1] * _corner(X, u, t, 1) + Hm[2] * _corner(X, u, t, 2) + Hm[3] * _corner(X, u, t, 3)  # fmt: skip
+    g = wp.dot(nu, r - q) + offset
+    Ln = eps * eps_facet[f] * g
+    # "m_gap = (g <= m_srad ? g : 0)", and the gap stays where the point is released.
+    if g <= radius:
+        gap[p] = g
+    else:
+        gap[p] = wp.float64(0.0)
+    if g > radius or (tension == 0 and Ln < wp.float64(0.0)):
+        hit[p] = -1
+        return
+    hit[p] = found
+    where[p] = rs
+
+
+@wp.kernel
+def _add_forces(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    active: wp.array(dtype=wp.int32),  # indices 4 f + j of the points with a secondary facet
+    facets: wp.array(dtype=wp.vec4i),
+    H: wp.array(dtype=wp.vec4d),
+    Gr: wp.array(dtype=wp.vec4d),
+    Gs: wp.array(dtype=wp.vec4d),
+    weight: wp.array(dtype=wp.float64),
+    targets: wp.array(dtype=wp.vec4i),
+    hit: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    gap: wp.array(dtype=wp.float64),
+    normal: wp.array(dtype=vec3d),
+    tension: int,
+    penalty: wp.array(dtype=wp.float64),
+    factor: wp.array(dtype=wp.float64),
+    eps_facet: wp.array(dtype=wp.float64),
+    residual: wp.array(dtype=vec3d),
+    pressure: wp.array(dtype=wp.float64),
+):
+    """residual += the forces of every point in contact (LoadVector with the
+    slip branch of ContactTraction at `fric_coeff` 0): H_k t J w on the
+    primary facet and -H_l(r, s) t J w on the secondary, t = -(eps g) nu."""
+    p = active[wp.tid()]
+    f = p / 4
+    j = p - 4 * f
+    pn = penalty[0] * factor[0] * eps_facet[f] * gap[p]
+    if tension == 0 and pn <= wp.float64(0.0):
+        return
+    pressure[p] = pn
+    g1 = vec3d(wp.float64(0.0))
+    g2 = vec3d(wp.float64(0.0))
+    for k in range(4):
+        x = _corner(X, u, facets[f], k)
+        g1 += Gr[j][k] * x
+        g2 += Gs[j][k] * x
+    force = -(pn * wp.length(wp.cross(g1, g2)) * weight[j]) * normal[p]
+    Hm = _quad_shape(where[p][0], where[p][1])
+    t = targets[hit[p]]
+    for k in range(4):
+        wp.atomic_add(residual, facets[f][k], H[j][k] * force)
+        wp.atomic_sub(residual, t[k], Hm[k] * force)
+
+
+@wp.kernel
+def _stiffness(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    active: wp.array(dtype=wp.int32),
+    facets: wp.array(dtype=wp.vec4i),
+    H: wp.array(dtype=wp.vec4d),
+    Gr: wp.array(dtype=wp.vec4d),
+    Gs: wp.array(dtype=wp.vec4d),
+    weight: wp.array(dtype=wp.float64),
+    targets: wp.array(dtype=wp.vec4i),
+    hit: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    gap: wp.array(dtype=wp.float64),
+    normal: wp.array(dtype=vec3d),
+    tension: int,
+    penalty: wp.array(dtype=wp.float64),
+    factor: wp.array(dtype=wp.float64),
+    eps_facet: wp.array(dtype=wp.float64),
+    base: int,  # where this pass starts in the triplet arrays
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    vals: wp.array(dtype=mat33d),
+):
+    """64 blocks per point in contact: the slip branch of
+    FESlidingElasticInterface::StiffnessMatrix with `fric_coeff` 0 and
+    `knmult` 0 (module docstring)."""
+    a = wp.tid()
+    p = active[a]
+    f = p / 4
+    j = p - 4 * f
+    start = base + 64 * a
+    facet = facets[f]
+    t = targets[hit[p]]
+    eps = penalty[0] * factor[0] * eps_facet[f]
+    pn = eps * gap[p]
+    nu = normal[p]
+    g1 = vec3d(wp.float64(0.0))
+    g2 = vec3d(wp.float64(0.0))
+    for k in range(4):
+        x = _corner(X, u, facet, k)
+        g1 += Gr[j][k] * x
+        g2 += Gs[j][k] * x
+    J = wp.length(wp.cross(g1, g2))
+    Jw = J * weight[j]
+    Hm = _quad_shape(where[p][0], where[p][1])
+    Gmr = _quad_shape_r(where[p][1])
+    Gms = _quad_shape_s(where[p][0])
+    # Covariant and contravariant vectors and the unit normal of the
+    # secondary facet at (r, s) (FESurface::ContraBaseVectors).
+    m1 = vec3d(wp.float64(0.0))
+    m2 = vec3d(wp.float64(0.0))
+    for k in range(4):
+        y = _corner(X, u, t, k)
+        m1 += Gmr[k] * y
+        m2 += Gms[k] * y
+    a11 = wp.dot(m1, m1)
+    a12 = wp.dot(m1, m2)
+    a22 = wp.dot(m2, m2)
+    det = a11 * a22 - a12 * a12
+    c1 = (a22 * m1 - a12 * m2) / det
+    c2 = (a11 * m2 - a12 * m1) / det
+    n = wp.normalize(wp.cross(c1, c2))
+    zero = mat33d(wp.float64(0.0))
+    live = int(1)
+    if tension == 0 and pn <= wp.float64(0.0):
+        live = int(0)  # "only evaluate stiffness matrix if contact traction is non-zero"
+    tn = -pn
+    NN = eps * Jw * wp.outer(nu, nu)
+    for row in range(8):
+        node_row = facet[0]
+        N_row = wp.float64(0.0)
+        if row < 4:
+            node_row = facet[row]
+            N_row = H[j][row]
+        else:
+            node_row = t[row - 4]
+            N_row = -Hm[row - 4]
+        for col in range(8):
+            node_col = facet[0]
+            N_col = wp.float64(0.0)
+            if col < 4:
+                node_col = facet[col]
+                N_col = H[j][col]
+            else:
+                node_col = t[col - 4]
+                N_col = -Hm[col - 4]
+            block = zero
+            if live == 1:
+                # a. the N x N term
+                block = (N_row * N_col) * NN
+                if col < 4:
+                    # b. the change of the area vector of the primary facet:
+                    # t_n J w N_a A_c, A_c = ([g_2]x G_r,c - [g_1]x G_s,c) / J
+                    block += (tn * weight[j] * N_row) * (Gr[j][col] * wp.skew(g2) - Gs[j][col] * wp.skew(g1))
+                if row >= 4:
+                    # c. the motion of the point on the secondary facet:
+                    # -t_n J w N_a P_d, P_d = n (g^1 G_r,d + g^2 G_s,d)^T
+                    mb = Gmr[row - 4] * c1 + Gms[row - 4] * c2
+                    block -= (tn * Jw * N_col) * wp.outer(n, mb)
+            rows[start + 8 * row + col] = node_row
+            cols[start + 8 * row + col] = node_col
+            vals[start + 8 * row + col] = block
+
+
+@wp.kernel
+def _apply_triplets(
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    vals: wp.array(dtype=mat33d),
+    x: wp.array(dtype=vec3d),
+    alpha: wp.float64,
+    y: wp.array(dtype=vec3d),
+):
+    i = wp.tid()
+    wp.atomic_add(y, rows[i], alpha * (vals[i] * x[cols[i]]))
+
+
+@wp.kernel
+def _lower_triangle_mirrored(
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    vals: wp.array(dtype=mat33d),
+    out_rows: wp.array(dtype=wp.int32),  # twice as long
+    out_cols: wp.array(dtype=wp.int32),
+    out_vals: wp.array(dtype=mat33d),
+):
+    """The triplets of L + L^T - D, with L the lower triangle and D the
+    diagonal of the matrix of the triplets given: what FEBio's symmetric
+    matrix format holds of a matrix that is not symmetric
+    (CompactSymmMatrix::Assemble adds the entries with row >= column).
+    Equations are ordered by entry of the field table and by component."""
+    i = wp.tid()
+    r = rows[i]
+    c = cols[i]
+    B = vals[i]
+    zero = mat33d(wp.float64(0.0))
+    out_rows[2 * i] = r
+    out_cols[2 * i] = c
+    out_rows[2 * i + 1] = c
+    out_cols[2 * i + 1] = r
+    if r > c:
+        out_vals[2 * i] = B
+        out_vals[2 * i + 1] = wp.transpose(B)
+    elif r < c:
+        out_vals[2 * i] = zero
+        out_vals[2 * i + 1] = zero
+    else:
+        out_vals[2 * i] = mat33d(
+            B[0, 0], B[1, 0], B[2, 0],
+            B[1, 0], B[1, 1], B[2, 1],
+            B[2, 0], B[2, 1], B[2, 2],
+        )  # fmt: skip
+        out_vals[2 * i + 1] = zero
+
+
+def _symmetric_storage_by_step(model) -> list:
+    """Per analysis step, True where FEBio's solver stores the stiffness in
+    its symmetric format: `symmetric_stiffness` of the step's solver is
+    "symmetric" (1), which is also FEBio's default (FESolver: m_msymm)."""
+    out = []
+    for step in model.steps:
+        solver = step.control.child("solver") if step.control is not None else None
+        value = (
+            str(solver.get("symmetric_stiffness", "symmetric")).strip().lower() if solver is not None else "symmetric"
+        )
+        out.append(value in ("symmetric", "1"))
+    return out
+
+
+class _Pass:
+    """One pass: the integration points of one surface against the facets of the other."""
+
+    def __init__(self, facets, targets, eps_facet, device):
+        on = dict(device=device)
+        self.count = len(facets)
+        self.facets = wp.array(facets, dtype=wp.vec4i, **on)
+        self.targets = wp.array(targets, dtype=wp.vec4i, **on)
+        self.eps_facet = wp.array(eps_facet, dtype=wp.float64, **on)
+        points = 4 * self.count
+        self.hit = wp.full(points, -1, dtype=wp.int32, **on)
+        self.where = wp.zeros(points, dtype=wp.vec2d, **on)
+        self.gap = wp.zeros(points, dtype=wp.float64, **on)
+        self.normal = wp.zeros(points, dtype=vec3d, **on)
+        self.pressure = wp.zeros(points, dtype=wp.float64, **on)
+        self.kept = (wp.clone(self.hit), wp.clone(self.where))
+        self.active_host = np.zeros(0, dtype=np.int32)
+        self.active = wp.zeros(0, dtype=wp.int32, **on)
+
+    def set_active(self, device) -> None:
+        index = np.nonzero(self.hit.numpy() >= 0)[0].astype(np.int32)
+        if not np.array_equal(index, self.active_host):
+            self.active_host = index
+            self.active = wp.array(index, dtype=wp.int32, device=device)
+
+
+class SlidingElasticPair(Term):
+    """One "sliding-elastic" interface between two surfaces that move, in
+    its penalty form without friction.
+
+    Args:
+        record: The <contact type="sliding-elastic"> Record.
+        model: The Model, for the surface pair, the materials and the load curve.
+        fields: The field table; surface points move with the `displacement` entries of their nodes.
+        device: The Warp device.
+    """
+
+    internal = False
+    block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
+    element_type = "contact"
+    #: The adjoint refuses a system with this term (module docstring, "Gradients").
+    adjoint_ready = False
+    #: In a step whose solver asks for a symmetric stiffness, give Newton the
+    #: stiffness as FEBio's symmetric matrix format holds it (module
+    #: docstring). False: the stiffness as FEBio computes it, in every step.
+    febio_symmetric_storage = True
+
+    def __init__(self, record, model, fields, device):
+        self.name = record.name or record.attrs.get("surface_pair", TYPE)
+        self.model = model
+        self.device = device
+        self.n = fields.count
+        self.surface_names = _surface_pair(record, model)
+        surfaces = [model.mesh.surfaces[n] for n in self.surface_names]
+        entry = fields.entries_of("displacement")
+        X = np.zeros((self.n, 3))
+        X[entry] = model.mesh.nodes
+        on = dict(device=device)
+        self.X = wp.array(X, dtype=vec3d, **on)
+        # flip_primary and flip_secondary reverse the facets of a surface
+        # (FESurface::Invert), for both of its roles.
+        flips = (_flag(record, "flip_primary"), _flag(record, "flip_secondary"))
+        facets = []
+        for surface, flip in zip(surfaces, flips):
+            nodes = entry[np.array(surface.facets, dtype=np.int32)].astype(np.int32)
+            facets.append(nodes[:, ::-1].copy() if flip else nodes)
+        self.two_pass = _flag(record, "two_pass")
+        self.auto_penalty = _flag(record, "auto_penalty")
+        scale = []
+        for surface in surfaces:
+            values = auto_penalty(model, surface)[0] if self.auto_penalty else np.ones(len(surface.facets))
+            scale.append(values)
+        self.passes = [_Pass(facets[0], facets[1], scale[0], device)]
+        if self.two_pass:
+            self.passes.append(_Pass(facets[1], facets[0], scale[1], device))
+        self._facet_counts = tuple(len(s.facets) for s in surfaces)
+        self.H = wp.array(_H, dtype=wp.vec4d, **on)
+        self.Gr = wp.array(_GR, dtype=wp.vec4d, **on)
+        self.Gs = wp.array(_GS, dtype=wp.vec4d, **on)
+        self.weight = wp.array(np.ones(4), dtype=wp.float64, **on)
+        self.search_tol = float(record.get("search_tol", 0.01))
+        self.search_radius = float(record.get("search_radius", 1.0))
+        self.offset = float(record.get("offset", 0.0))
+        self.tension = int(_flag(record, "tension"))
+        # Without a penalty in the input FEBio's is 1 (the constructor of FESlidingElasticInterface).
+        penalty = record.child("penalty")
+        lc = penalty.attrs.get("lc") if penalty is not None else None
+        self.load_controller = int(lc) if lc else None
+        self.penalty = wp.array(
+            [float(penalty.value) if penalty is not None else 1.0], dtype=wp.float64, requires_grad=True, **on
+        )
+        self.factor = wp.array([1.0], dtype=wp.float64, **on)
+        self._factor = 1.0
+        self._time = None
+        self._triplets = None
+        self._mirrored = None
+        self._blocks = 0
+        # Per analysis step, whether the matrix Newton factors holds this
+        # term's stiffness as FEBio's symmetric format would (module
+        # docstring, "The stiffness in a symmetric matrix").
+        self._symmetric_by_step = _symmetric_storage_by_step(model)
+        self._symmetric = False
+        #: Calls of `update`, and how many of them changed which points are
+        #: in contact with which facet: the pattern of the tangent changes
+        #: with it (docs/design/contact.md has what that costs).
+        self.updates = 0
+        self.pattern_changes = 0
+        self._pattern = None
+
+    @property
+    def active_points(self) -> int:
+        return int(sum(len(p.active_host) for p in self.passes))
+
+    # -- projection state ------------------------------------------------------
+
+    def _restore(self) -> None:
+        for each in self.passes:
+            wp.copy(each.hit, each.kept[0])
+            wp.copy(each.where, each.kept[1])
+            each.set_active(self.device)
+
+    def commit(self, trial_history: Any) -> None:
+        """Keep the facets of a converged step."""
+        for each in self.passes:
+            wp.copy(each.kept[0], each.hit)
+            wp.copy(each.kept[1], each.where)
+
+    def rollback(self) -> None:
+        self._restore()
+
+    def restart_data(self) -> dict | None:
+        """The facet and the facet coordinates of every integration point at
+        the last converged state, the points of the first pass and then those
+        of the second: the layout of the anchored-point term
+        (contact/anchored.py, "The anchors and the State")."""
+        return {
+            "facet": np.concatenate([p.kept[0].numpy() for p in self.passes]),
+            "where": np.concatenate([p.kept[1].numpy() for p in self.passes]),
+        }
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        start = 0
+        for each in self.passes:
+            points = 4 * each.count
+            if data is None:
+                each.kept[0].fill_(-1)
+            else:
+                each.kept[0].assign(data["facet"][start : start + points])
+                each.kept[1].assign(data["where"][start : start + points])
+            start += points
+        self._restore()
+        self._time = None if data is None else state.time
+
+    # -- Term ----------------------------------------------------------------
+
+    def update(self, state: State) -> int:
+        """The penalty at this time and the projection of each pass
+        (FESlidingElasticInterface::Update). A first update at a new time
+        starts from the facets of the last converged state."""
+        if self.load_controller is not None:
+            self._factor = float(self.model.load_controller(self.load_controller).value(state.time))
+            self.factor.assign([self._factor])
+        first = self._time is None
+        if not first and state.time != self._time:
+            self._restore()
+        self._time = state.time
+        eps = float(self.penalty.numpy()[0]) * self._factor
+        for each in self.passes:
+            wp.launch(
+                _project,
+                dim=(each.count, 4),
+                inputs=[
+                    self.X,
+                    state.u,
+                    each.facets,
+                    self.H,
+                    self.Gr,
+                    self.Gs,
+                    each.targets,
+                    self.search_tol,
+                    self.search_radius,
+                    self.offset,
+                    self.tension,
+                    eps,
+                    each.eps_facet,
+                ],
+                outputs=[each.hit, each.where, each.gap, each.normal],
+                device=self.device,
+            )
+            each.set_active(self.device)
+        self.updates += 1
+        pattern = tuple(p.hit.numpy().tobytes() for p in self.passes)
+        if pattern != self._pattern:
+            self.pattern_changes += self._pattern is not None
+            self._pattern = pattern
+        if first:
+            self.commit(None)  # FESlidingElasticInterface::Activate updates the interface once
+        return OK
+
+    def _law(self, each):
+        return [each.targets, each.hit, each.where, each.gap, each.normal, self.tension, self.penalty, self.factor,
+                each.eps_facet]  # fmt: skip
+
+    def residual(self, state: State, history: Any, out: wp.array) -> None:
+        for each in self.passes:
+            each.pressure.zero_()
+            if not len(each.active_host):
+                continue
+            wp.launch(
+                _add_forces,
+                dim=len(each.active_host),
+                inputs=[
+                    self.X,
+                    state.u,
+                    each.active,
+                    each.facets,
+                    self.H,
+                    self.Gr,
+                    self.Gs,
+                    self.weight,
+                    *self._law(each),
+                ],
+                outputs=[out, each.pressure],
+                device=self.device,
+            )
+
+    def linearize(self, state: State, history: Any, exact: bool = False):
+        """The blocks of FEBio's stiffness at `state`, kept as triplets for
+        `contact_matrix` and `apply_own_tangent`. Returns None: nothing of
+        this term is in the system's block buffer."""
+        count = 64 * self.active_points
+        self._blocks = count
+        self._symmetric = self.febio_symmetric_storage and self._symmetric_by_step[state.step] and not exact
+        if count == 0:
+            return None
+        if self._triplets is None or self._triplets[0].shape[0] != count:
+            on = dict(device=self.device)
+            self._triplets = (
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=mat33d, **on),
+            )
+        base = 0
+        for each in self.passes:
+            points = len(each.active_host)
+            if points:
+                wp.launch(
+                    _stiffness,
+                    dim=points,
+                    inputs=[
+                        self.X,
+                        state.u,
+                        each.active,
+                        each.facets,
+                        self.H,
+                        self.Gr,
+                        self.Gs,
+                        self.weight,
+                        *self._law(each),
+                        base,
+                    ],
+                    outputs=list(self._triplets),
+                    device=self.device,
+                )
+            base += 64 * points
+        return None
+
+    def parameters(self) -> dict:
+        return {"penalty": self.penalty}
+
+    # -- beyond Term ---------------------------------------------------------
+
+    def contact_matrix(self, free: wp.array):
+        """FEBio's stiffness of the points in contact at the last
+        `linearize`, as a block matrix with the constrained rows and columns
+        zeroed, or None while no point is in contact."""
+        if self._blocks == 0:
+            return None
+        triplets = self._triplets
+        if self._symmetric:
+            count = 2 * self._blocks
+            if self._mirrored is None or self._mirrored[0].shape[0] != count:
+                on = dict(device=self.device)
+                self._mirrored = (
+                    wp.zeros(count, dtype=wp.int32, **on),
+                    wp.zeros(count, dtype=wp.int32, **on),
+                    wp.zeros(count, dtype=mat33d, **on),
+                )
+            wp.launch(
+                _lower_triangle_mirrored,
+                dim=self._blocks,
+                inputs=list(self._triplets),
+                outputs=list(self._mirrored),
+                device=self.device,
+            )
+            triplets = self._mirrored
+        K = warp.sparse.bsr_from_triplets(self.n, self.n, *triplets, prune_numerical_zeros=False)
+        nnz = K.nnz_sync()
+        wp.launch(
+            _mask_rows_and_columns,
+            dim=nnz,
+            inputs=[K.uncompress_rows()[:nnz], K.columns[:nnz], free, K.values[:nnz]],
+            device=self.device,
+        )
+        return K
+
+    def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+        """y += alpha K x with the unconstrained stiffness of the last `linearize`."""
+        if self._blocks == 0:
+            return
+        wp.launch(
+            _apply_triplets, dim=self._blocks, inputs=[*self._triplets, x, alpha], outputs=[y], device=self.device
+        )
+
+    def results(self) -> dict:
+        """Per primary facet, the mean over its integration points of the gap
+        and of the contact pressure of the first pass, and the number of
+        points in contact over all passes."""
+        first = self.passes[0]
+        return {
+            "contact gap": first.gap.numpy().reshape(first.count, 4).mean(axis=1),
+            "contact pressure": first.pressure.numpy().reshape(first.count, 4).mean(axis=1),
+            "active points": self.active_points,
+        }
+
+    def surface_data(self, state: State | None = None) -> dict:
+        """Gap and pressure per facet by surface name: those of the pass in
+        which the surface is the primary, zeros for the secondary of a single
+        pass. With two passes FEBio adds to the pressure of each point the
+        pressure of the other surface where it projects
+        (UpdateContactPressures); that sum is not built, and the pressure
+        here is that of the surface's own pass."""
+        if state is not None:
+            self.update(state)
+            self.residual(state, None, wp.zeros(self.n, dtype=wp.vec3d, device=self.device))
+        out = {}
+        for k, name in enumerate(self.surface_names):
+            if k < len(self.passes):
+                each = self.passes[k]
+                out[name] = {
+                    "contact gap": each.gap.numpy().reshape(each.count, 4).mean(axis=1),
+                    "contact pressure": each.pressure.numpy().reshape(each.count, 4).mean(axis=1),
+                }
+            else:
+                zeros = np.zeros(self._facet_counts[k])
+                out[name] = {"contact gap": zeros, "contact pressure": zeros.copy()}
+        return out
