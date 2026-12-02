@@ -1,0 +1,299 @@
+# Rigid bodies as unknowns, joints under load, and the rigid wall
+
+Design note, December 2, 2026 (v0.1). Design only: there is no code for this note yet. Nothing here is settled. It is the first deliverable of thread K1 of Handoff K, written before the code so that it can be read and corrected first.
+
+**Scope.** A rigid body that responds to load (up to six unknowns per body), the nodes that follow it, its mass and inertia in a dynamic step, the loads and conditions of FEBio's `Rigid` section, the connectors between two bodies, and the `rigid_wall` constraint, all in FEBio's formulation (decision W1 of [valve_workflow.md](valve_workflow.md), taken by MJ on December 2: FEBio's rigid system). It also fixes the mechanism by which unknowns are eliminated, which the linear constraints of thread K3 share (decision B1 of [constraints.md](constraints.md), route A). A rigid body that the input fixes or moves in all six components stays as it is: geometry, without unknowns (`constraints/rigid_parts.py`).
+
+**Not in scope.** Newton, the physics library: no code, conversion or choice for it is planned here (MJ, December 2). Section 7 writes down FEBio's conventions of the body state, which a later conversion would need.
+
+**What this rests on.** FEBio's source at `e4df3f8`, read in full for this note: `FEBioMech/FERigidSolver.cpp` and `.h`, `FERigidBody.cpp` and `.h`, `FERigidSystem.cpp`, `RigidBC.cpp`, `FERigidRotationVector.cpp`, `FERigidEulerAngles.cpp`, `FERigidMaterial.cpp`, `FERigidSolidDomain.cpp`, `FERigidNodeSet.cpp`, `FERigidForce.cpp`, `FERigidConnector.cpp`, `FERigidLock.cpp`, `FERigidWallInterface.cpp` and `.h`, `FESolidLinearSystem.cpp`, `FEResidualVector.cpp`, the rigid parts of `FESolidSolver2.cpp` (`InitEquations`, `InitAccelerations`, `PrepStep`, `UpdateKinematics`, `UpdateIncrements`), and the quaternion functions of `FECore/quatd.h` and `quatd.cpp` that these call. Not yet read in full, and read before each is built: the joints other than the lock, the rigid springs and dampers, `FERigidShellDomain.cpp`, `FERigidCable.cpp`, the follower loads, and the rigid plot and log classes. The same files were compared with FEBio `develop` at `e71ed382` (section 9). The coverage of the suite at `986005f` on `main` `b3876c0`. Nothing was run for this note.
+
+## 1. Summary
+
+- **A body has two entries of the field table**, `rigid displacement` and `rigid rotation`, each a 3-vector, after the entries of the nodes. Each component is free, fixed or prescribed per analysis step, as every other component is. The matrix keeps its 3x3 blocks.
+- **A node of a body keeps its displacement entry and becomes a dependent entry**: it is not solved for, its value is set from the body after every update, and what the terms assemble on it is carried to the body's entries. No term changes: a term still sees nodes with displacements.
+- **The elimination is done once, at the level of the system**, on the block buffer and the residual that the terms have filled, by three small kernels (carry the residual, carry the blocks, spread an increment). It is FEBio's `RigidStiffnessSolid` and `FEResidualVector::Assemble` applied after assembly instead of during it. No matrix product is needed for the terms with a fixed pattern.
+- **The matrix pattern stays fixed.** The blocks that the elimination adds are known when the system is built, from which term blocks touch a dependent entry in any step.
+- **The rotation of a body is a quaternion, kept in the State.** Within a time step FEBio composes the rotation increments through the Cayley transform and applies the total to the rotation at the start of the time step. The entry `rigid rotation` holds FEBio's rotation vector, which is what a prescribed rotation sets and what the solution norm counts.
+- **The same mechanism serves linear constraints** (K3): a dependent entry with constant coefficients in place of the arm of a rigid node.
+- **Nearly every joint input of the suite uses augmented Lagrangian**, and the run path has no augmentation loop. This is the largest item the handoff did not name (section 9, decision R4).
+- **The rigid wall is a plane, and independent of all of this**: a penalty force on the nodes of a surface, with a constant normal.
+- **Gradients.** The rigid wall in penalty form is differentiable. A system with a body that has unknowns is not, at first: it says so (`adjoint_ready` False) and the adjoint refuses it. Section 8 says what a gradient through a body would need and where the result depends on the iterates.
+
+## 2. How a body enters a solve
+
+```mermaid
+flowchart TD
+    input["Input<br/>rigid body materials, Rigid section,<br/>bc rigid, connectors"] --> table["Field table<br/>node entries, and per body:<br/>rigid displacement, rigid rotation<br/>free, fixed or prescribed per step"]
+    input --> dep["Dependent entries<br/>node of a body -> its body, arm z"]
+    table --> terms["Terms assemble as today<br/>residual and blocks on node entries"]
+    dep --> reduce["Reduction (system level)<br/>residual: F += f, M += z x f<br/>blocks: K -> body rows and columns"]
+    terms --> reduce
+    body["Rigid system term<br/>inertia, rigid loads"] --> solve
+    conn["Connector terms<br/>lock, joints, springs"] --> solve
+    reduce --> solve["Mask and linear solve<br/>pattern unchanged"]
+    solve --> update["Update<br/>translation: add<br/>rotation: Cayley, quaternion in the State"]
+    update --> nodes["Dependent entries set from the body<br/>u = r + Q a - X"]
+    nodes --> terms
+```
+
+## 3. What the suite inputs need
+
+From the coverage report on `main` (`b3876c0`) and the inputs. All are refused today.
+
+| Need | Inputs where nothing else is missing |
+| --- | --- |
+| A body with free components, `bc rigid`, `rigid_force` | `ri01` |
+| The same with `rigid_fixed`, `rigid_displacement`, `rigid_rotation` | `ri03`, `ri07`, `co42`, `ms04`, `sh16`; `dy05` (dynamic) |
+| `rigid_moment` | `sh42`, `sh44` |
+| A rigid shell part (quad4) | `ri09`, `sh01` |
+| `bc rigid` alone reported missing (to be read before they are counted) | `sh08`, `sh09` |
+| `rigid_rotation_vector`, `rigid_euler_angles` | `ri10`, `ri11` |
+| `rigid_cable` | `ri08` |
+| `rigid joint` (the older joint, `FERigidJoint`), augmented Lagrangian | `ri02`, `ri04`, `ri05`, `ri06`, `sh46` |
+| Revolute and prismatic joints, augmented Lagrangian | `rj01`, `rj05`; `rj02` (dynamic); `rj04` (with initial velocities); `sh47` |
+| Cylindrical joint, augmented Lagrangian | `rj06`, `rj15` |
+| Prismatic joint with a `rigid spring` | `rj08`, `rj09` |
+| Spherical joint | `rj10` (dynamic) |
+| `rigid lock` with revolute and prismatic joints, augmented Lagrangian, tet4 | `rj16` (dynamic) |
+| `rigid_wall`, penalty | `co08`, `co10`, `tu03`; `dy03` (dynamic); `co27` (also a body) |
+
+Every `rigid_force` and `rigid_moment` of the suite has `load_type` `LOAD` and `relative` 0, so `FOLLOW` and `TARGET` (which the clip procedure uses) need generated cases with a FEBio reference. The planes of the walls are along a coordinate axis in all but one input (`-1,0,-0.1,-0.6`), and `co08` has its `offset` on a load curve: the wall moves.
+
+## 4. What FEBio does
+
+At `e4df3f8`. "Body" is `FERigidBody`; "arm" is the vector from the center of mass of a body to one of its nodes, z = x - r.
+
+### 4.1 Bodies, nodes and equations
+
+| Item | FEBio |
+| --- | --- |
+| Which bodies exist | One per `rigid body` material; materials that share an element are merged into one body (`FERigidSystem::CreateObjects`). The body takes the name and the data of its first material |
+| Which nodes follow a body | The nodes of its parts (`m_rid`), and the nodes of a node set under the boundary condition `rigid` (`FERigidNodeSet`), from its activation to its deactivation. At activation the node's reference in the body is taken from where it is then: a = r0 + Q^T (x - r). With `clamp_shells` (the default) a shell node also has its back face follow the body |
+| Mass, center, inertia | Mass: the integral of the density over the parts. Center of mass: the density-weighted integral of the reference positions, unless `center_of_mass` is given. Inertia about the center, in the reference orientation, by the parallel axis theorem from the inertia about the origin, which is integrated with the product of two shape functions (`FERigidSolidDomain::CalculateMOI`) |
+| Equations | After those of the nodes: up to six per body. An open component gets an equation; a prescribed one gets a coded number and a unit diagonal; a fixed one none (`FERigidSolver::InitEquations`). A node of a body gets the coded numbers of its body in place of its own |
+| Residual | A nodal force f on a node of a body adds f to the force equations of the body and z x f to its moment equations. The arm is interpolated with alpha_f between the last converged state and the current one when an element residual is assembled (`FEResidualVector::Assemble`), and is the current one when a single component is assembled (`FERigidSolver::AssembleResidual`, used by nodal loads). The same sums, with the opposite sign, are the body's reaction force and torque (`m_Fr`, `m_Mr`) |
+| Stiffness | An element matrix block K_ij between nodes i and j is carried to the body rows and columns: with Z the skew matrix of an arm, a column node of a body gives [K, -K Z_j], a row node gives [K; Z_i K], and both give the four blocks K, -K Z_j, Z_i K, -Z_i K Z_j (`RigidStiffnessSolid`). Z_j is the current arm and Z_i the arm interpolated with alpha_f. A prescribed body component moves K times its increment to the right-hand side |
+| What the stiffness leaves out | The change of the arm with the rotation (a term f x z on the rotation block of the body). So FEBio's tangent of a body is not the derivative of its residual; the lock does carry such a term for its own force |
+| Rigid parts | A rigid solid domain has no stiffness, no internal force, no element mass and no inertial force. It does take a body force |
+| Clamped shell nodes | The back face has the arm b = z - d with d the director, and `RigidStiffnessShell` carries the shell displacement blocks with it |
+
+### 4.2 The update of a body
+
+| Item | FEBio |
+| --- | --- |
+| Solution vector | For a body, the translation increments add. The rotation increments of a time step are composed: with q(v) the rotation of angle 2 atan(\|v\| / 2) about v (Cayley), Ui takes the Cayley vector of q(ui) q(Ui) (`FERigidSolverNew::UpdateIncrements`). Only components with an equation are read and written |
+| Position | r = r_p + Ui + ui for an open component, the prescribed value less its value at the last state for a prescribed one, unchanged for a fixed one (`UpdateRigidBodies`) |
+| Rotation, open or fixed components | Q = q(ui) q(Ui) Q_p, with Q_p the quaternion at the last converged state. The rotation vector `m_Ut[3..5]` is read back from Q |
+| Rotation, all three prescribed or fixed (`m_bpofr`) | Q is the rotation of the vector of the prescribed values, with zero for a fixed component, whatever the rotation was (question 14 of [open_questions.md](open_questions.md)). `relative` on some and not all is an error |
+| Rotation, prescribed and open mixed | An error: "Rigid body rotations cannot mix prescribed and free components" |
+| Nodes | x = r + Q (a - r0) for every node of a body, and its displacement x - X; the back face of a clamped shell node from the rotated director (`FERigidSystem::UpdateMesh`, `UpdateRigidBodies`) |
+| When | In every update of the model, also at each trial of the line search, from the accepted increments Ui and the trial increment ui |
+| Hierarchy | A body may have a parent body (`m_prb`), with its motion given relative to the parent. An older solver (`FERigidSolverOld`) is kept beside the new one |
+
+### 4.3 Dynamics
+
+| Item | FEBio |
+| --- | --- |
+| Translation | Newmark on the center of mass: a = (r - r_p) / (beta dt^2) - v_p / (beta dt) + (1 - 1 / (2 beta)) a_p, v from gamma. Inertial force -m (alpha_m a + (1 - alpha_m) a_p) |
+| Rotation | With vq the Cayley vector of Q Q_p^-1: w = (gamma / (beta dt)) vq - w_p + (2 - gamma / beta) (w_p + alpha_p dt / 2), rotated by Q Q_p^-1, and the same form for the angular acceleration. Angular momentum h = J w with J = R J0 R^T; its rate dh = w x h + J alpha. Inertial moment -(alpha_m dh + (1 - alpha_m) dh_p) (`InertialForces`) |
+| Mass matrix | m alpha_m / (beta dt^2) on the translations, and a 3x3 matrix on the rotations built from J, w, h, dh and the tangent of the Cayley map (`RigidMassMatrix`). Not symmetric |
+| Start of a time step | The kinematics are predicted with the position unchanged (`PrepStep`) |
+| Initial accelerations | Solved with the mass matrix, bodies included, when a dynamic step starts at time zero (`InitAccelerations`) |
+| Initial conditions | `initial_rigid_velocity` sets v; `initial_rigid_angular_velocity` sets w and h = J0 w |
+| Nodes of a body | Their velocity and acceleration follow from their positions by the same Newmark formulas as every node, so the mass of an elastic element attached to a body acts on the body through its nodes |
+
+### 4.4 Conditions and loads
+
+| Item | FEBio |
+| --- | --- |
+| `rigid_fixed` | Fixes the open ones of the components it names when activated; opens those that are fixed when deactivated |
+| `rigid_displacement`, `rigid_rotation` | Prescribes one component: value times load curve, plus with `relative` the value at activation. Opens the component when deactivated. The order of activation and its consequences are those already replayed in `rigid_parts.rigid_motions` ([constraints.md](constraints.md), section 6) |
+| `rigid_rotation_vector` | Prescribes all three rotation components from `vx`, `vy`, `vz` |
+| `rigid_euler_angles` | The same from `Ex`, `Ey`, `Ez`, in degrees, through `quatd::SetEuler` |
+| `rigid_force` | `dof` one of the three translations. `LOAD`: the value, plus with `relative` the reaction force of the body at activation. `FOLLOW`: the value along the axis rotated with the body, and no stiffness. `TARGET`: a line from the reaction force of the body at activation to the value, over the analysis step |
+| `rigid_moment` | The same for a rotation component, with `LOAD` and `TARGET`; `FOLLOW` is an error at initialization |
+| `rigid_axial_force` | A force along the line between a point of each of two bodies, with a stiffness that assumes the points are the centers of mass |
+
+### 4.5 Connectors
+
+| Item | FEBio |
+| --- | --- |
+| Form | Each connector is a nonlinear constraint between two bodies (`FERigidConnector`): a force and a moment on each body, and a 12 x 12 stiffness on the equations of the two bodies, assembled directly. The stiffness is not symmetric; FEBio warns if the input asks for a symmetric matrix |
+| `rigid lock` | Holds the joint origin of body B on that of body A (gap c = r_b + z_b - r_a - z_a) and the two joint frames aligned (angle vector the half sum of e_a x e_b over the three axes). Force F = L + eps c, moment M = U + ups ksi, with L and U the multipliers. Positions and frames are interpolated with alpha_f |
+| `laugon` of the lock | Three values: `PENALTY`, `AUGLAG` (the default) and `LAGMULT`, which adds nine multiplier equations to the system |
+| Augmentation | L and U take the trial values until the changes of force and moment are below `tolerance` and the gap and angle below `gaptol` and `angtol`, between `minaug` and `maxaug` augmentations. `auto_penalty` multiplies the penalties inside this check, by at least 100, while the gap or the angle is above its tolerance; so it acts only where augmentations are made, and only with `gaptol` or `angtol` |
+| Reaction | A connector subtracts its forces from the reaction force and torque of the two bodies |
+
+### 4.6 The rigid wall
+
+| Item | FEBio |
+| --- | --- |
+| Class | `FERigidWallInterface`, a surface constraint of the `Constraints` section, on one surface. No rigid body is involved |
+| Parameters | `laugon` (`PENALTY` or `AUGLAG`), `tolerance`, `penalty`, `offset` (may follow a load curve), `plane` (a, b, c, d) |
+| Gap | Per node of the surface, at every update: the node is projected on the plane a . x = d, the projection is moved by `offset` along the normal n = a / \|a\|, and gap = -n . (x - q). The projection itself uses a as given, so the two agree for a unit normal |
+| Force | Per facet and per node of it: (L + eps gap) if positive, times the reference area the facet gives the node, along n. L is the multiplier of the node |
+| Stiffness | eps times that area times n n^T on the node, where L + eps gap is positive or zero. Exact for a plane |
+| Shell thickness | An offset of half the thickness is taken for the nodes of the old shell domain only; for the shells built here it is zero |
+| Augmentation | L takes max(L + eps gap, 0) until the relative change of its norm is below `tolerance` |
+
+## 5. Proposed
+
+### 5.1 The field table
+
+| Topic | Proposal | Why |
+| --- | --- | --- |
+| Body entries | Two variables, `rigid displacement` (FEBio's `Rx`, `Ry`, `Rz`) and `rigid rotation` (`Ru`, `Rv`, `Rw`), one entry each per body with an unknown in some step, numbered after the node entries | FEBio numbers the body equations after the nodal ones. An entry is a 3-vector, so the blocks stay 3x3 and the solvers are untouched |
+| Their state per step | Free, fixed or prescribed per component and per analysis step, from the replay of activation that `rigid_parts.rigid_motions` already makes; a component that no condition holds is free | The same three states and the same per-step masks as every other entry ([steps.md](steps.md)) |
+| Nodes of a body | Keep their `displacement` entry (and `shell displacement`, where clamped), marked dependent: not free, not prescribed, value set from the body | The pattern does not change and every term, output and contact search keeps reading nodal displacements |
+| Which bodies | A body is given unknowns if a component is open in any step, or if a connector other than the placed revolute joint acts on it. A body with no open component in any step stays on the path of November 29 (geometry, nodes prescribed) | Every test of bodies as moving geometry stays as it is. Decision R3 |
+| Refused, with the reason | A parent body, the older rigid solver, prescribed and open rotations mixed (an error in FEBio), `LAGMULT` of a connector | Decisions R5 and R7 |
+
+### 5.2 The elimination: dependent entries
+
+One table, held by the system, built when the system is built:
+
+- For each dependent entry i: its master entries m and, for each, two 3x3 matrices, T_im for columns and L_im for rows. For a node of a body the masters are the two entries of the body, with T = [I, -Z] and L = [I, -Z_alpha], Z the skew matrix of the current arm and Z_alpha that of the arm interpolated with alpha_f. With alpha_f = 1, which is all the code has until K3-1 lands, the two are the same.
+- For a linear constraint (K3), the masters are the child entries and the matrices are the constant coefficients on the components concerned; the other components of the parent stay free. The offset of the constraint is a constant beside the table.
+
+Three operations, each one kernel launch, applied by `System` after the terms have assembled:
+
+| Operation | What it does | FEBio counterpart |
+| --- | --- | --- |
+| Carry the residual | R_m += L_im^T R_i for every dependent entry; for a body also the reaction force and torque. The dependent entries are then masked | `FEResidualVector::Assemble`, `FERigidSolver::AssembleResidual`; `FELinearConstraintManager::AssembleResidual` |
+| Carry the blocks | Every block (i, j) of the buffer with a dependent row or column adds L^T K T to the blocks of the masters: two blocks if one side is dependent, four if both. The targets are slots of an extra slice of the block buffer with fixed (row, column) pairs | `RigidStiffnessSolid`, `RigidStiffnessShell`; `FELinearConstraintManager::AssembleStiffness` |
+| Spread a vector | x_i = sum of T_im x_m, used before K is applied to an increment (the prescribed increment of the first right-hand side; a matrix-free product) | The loop over `ui` in `RigidStiffnessSolid` |
+
+This is choice (a) of decision R1. It gives FEBio's reduced matrix entry for entry, costs work only on the blocks that touch a dependent entry, and needs no change in a term. Two other forms were considered:
+
+- **A matrix product L^T K T with `warp.sparse.bsr_mm`**, as [constraints.md](constraints.md), section 7, first outlined. It is the same matrix. It multiplies the whole stiffness at every reformation to change the few rows of the bodies, and it needs the two transformation matrices built as block matrices. It is the natural form for a matrix whose pattern follows the solution, so it is kept for exactly that: the blocks of a contact term that are in a matrix of their own (`contact_matrix`) are carried by a product when a surface lies on a body with unknowns (K1-5). What K1 needs of `contact/` for that is one place where the system may transform that matrix; nothing inside a contact term.
+- **Assembly straight into body rows, as FEBio does it.** Every kernel that writes a block would have to know about bodies. Rejected.
+
+### 5.3 The matrix pattern
+
+| Topic | Proposal |
+| --- | --- |
+| Pattern | Fixed for the run, as today. Added to it: one diagonal block per body entry (always present, as for every entry), the blocks between the two entries of a body, the carried blocks of section 5.2, and 16 blocks per connector between the entries of its two bodies |
+| Steps | The dependent entries of a `rigid` condition declared in a step exist from the start; in a step where the condition does not act their carried blocks hold zeros and the nodes are ordinary entries. The same rule as for a term that does not act in a step |
+| Density | A body is coupled to every free node that shares an element, a spring or a contact block with one of its nodes, so its six rows and columns are as full as its interface is large. FEBio's matrix has the same rows. What that costs the direct solvers is to be measured on `ri01` and on the clip arms, and reported |
+| Symmetry | The reduced matrix is not symmetric with a connector, with rotational inertia, or with alpha_f below 1. The linear solvers here take a general matrix already |
+
+### 5.4 The body state and the update
+
+| Topic | Proposal | Why |
+| --- | --- | --- |
+| In the State | A small record of device arrays, one row per body: position r, quaternion Q, and in a dynamic step v, a, w, alpha, h, dh; the reaction force and torque. Section 7 has the conventions | FEBio keeps exactly these on the body. A State must be enough to evaluate the residual again, and to continue a run ([restart.md](restart.md)) |
+| The entries | `rigid displacement` holds r - r0. `rigid rotation` holds FEBio's rotation vector of Q (`m_Ut[3..5]`), or the prescribed values where all three are known | What FEBio prescribes, logs (`thx`) and counts in its norms. The quaternion is the state; the vector is read from it, with an angle in [0, 2 pi] |
+| Update rule | `UPDATE_RULE` gains "cayley" for `rigid rotation`: the increments of a time step are composed as FEBio composes them, on the free components only. The body is then moved to r_p + Ui + s ui and Q = q(s ui) q(Ui) Q_p at every trial, and the dependent entries are written from it | `FERigidSolverNew::UpdateIncrements` and `UpdateRigidBodies`. The solution norm then counts what FEBio's counts, so the iteration counts can agree |
+| Where it is called | Through `Term.incremental_update` of one term, the rigid system, as the beam does: called for every trial and for the increment taken. The one addition to `newton.py` beside it is the composition of the accepted increments of the `rigid rotation` entries, in the place where those of beam rotations are composed | The coordination table of the handoff. K3-1 lands in that file first |
+| The first right-hand side | K times the increment of the prescribed body components, spread to the nodes linearly in the rotation increment and carried back | As FEBio. It is what `FieldTable.rigid_first_increments` does today for a moved body |
+| Rotations all known | Q from the prescribed values alone, zero for a fixed component | Question 14, followed as it is. The coverage report already names such a step |
+
+### 5.5 The terms
+
+| Term | What it adds | Notes |
+| --- | --- | --- |
+| Rigid system | The inertial force and moment and the mass blocks of every body (dynamic steps); `rigid_force`, `rigid_moment` and the other rigid loads; the update of section 5.4 | One term for all bodies, on the device, a row per body. The rotational mass block is not a number times the identity, so it is written by the term, as the beam writes its rotational inertia |
+| A rigid part | Nothing, as today's geometry part: no stiffness and no element mass. Mass, center and inertia of the body are integrated once on the host when the system is built, by FEBio's formulas | `FERigidSolidDomain` |
+| Connector | One term per connector type, with its 16 blocks between two bodies, its multipliers as history (committed with the time step), and `augment` (decision R4) | The lock first; then revolute and prismatic. Each is read in full before it is built |
+| Rigid wall | One term on the node entries of its surface: the gap, the force and the n n^T blocks on the diagonal of each node; the nodal area from the reference geometry by FEBio's rule; `offset` on a load curve | Independent of the rest and built first (K1-4). Goes through the `Constraints` section, refused today, which is lifted for this type; K3 lifts it for its own types |
+
+### 5.6 Conditions by step
+
+The replay of activation exists (`rigid_parts.rigid_motions`). What changes is the last column of its table in [constraints.md](constraints.md), section 6: a component that is open in a step is an unknown and the body runs, where today it is refused. Each such row gets a comparison with FEBio when it is built (K1-2), starting with the two the notes say were seen in FEBio and are not stored: a body fixed by the model and prescribed in step 1 that springs back in step 2, and a prescribed component that a step-declared condition opens.
+
+## 6. The order of work
+
+As the handoff has it, with what the reading adds.
+
+| # | Piece | First checked on |
+| --- | --- | --- |
+| K1-4 | The rigid wall, penalty form | `co08`, `co10`, `tu03`, `dy03` |
+| K1-1a | Dependent entries and the three operations, with a test that needs no rigid body: a hand-built table on a small elastic problem against the matrix product L^T K T | Itself. This is what K3's elimination builds on, so it lands on `main` on its own, early |
+| K1-1b | Bodies with free components, static: the entries, the update, `rigid_force` and `rigid_moment` with `LOAD` | `ri01`, `ri03`, `ri07`, `sh42`, `sh44`; and `bk_rigid_lid_moved` run on the new path, which must give what the geometry path gives |
+| K1-1c | Dynamics: mass, inertia, initial conditions; `FOLLOW` and `TARGET` | `dy05`; a generated block on an elastic one against FEBio |
+| K1-2 | Conditions by step | `ms04`; a generated two-step input, released in step 2 |
+| K1-3 | The augmentation loop; the lock; revolute, prismatic and the older `rigid joint` | `rj01`, `rj05`, `ri02`, `ri04` to `ri06`, then the rest |
+| K1-5 to K1-7 | Contact against a body with unknowns; the clip's last stage; outputs | As the handoff |
+
+## 7. The conventions of the body state, as FEBio has them
+
+For whoever converts or exports the state later. All from `FERigidBody.h` and the functions that write its members.
+
+| Quantity | FEBio member | Convention |
+| --- | --- | --- |
+| Reference point | `m_r0` | The center of mass in the reference configuration, in global coordinates: computed from the density and the reference geometry, or the `center_of_mass` of the material where given. A given point is used as it is, also for the inertia, whether or not it is the true center |
+| Position | `m_rt`, `m_rp` | The current position of that point, global coordinates; the value at the last converged state |
+| Orientation | `m_qt`, `m_qp` | A unit quaternion (x, y, z, w in `quatd`) that takes a reference vector to its current direction: a point of the body is at x = r + Q (X - r0). The identity at the start. Applied on the left: an increment dq gives dq Q |
+| Total displacement and rotation | `m_Ut[0..5]` | r - r0, and the rotation vector of Q (axis times angle, angle in [0, 2 pi] as `quatd::GetAngle` returns it), or the prescribed values where all three rotations are known |
+| Velocity, acceleration | `m_vt`, `m_at` | Of the center of mass, global frame |
+| Angular velocity, acceleration | `m_wt`, `m_alt` | Spatial (global) frame |
+| Mass, inertia | `m_mass`, `m_moi` | The inertia about the reference point in the reference orientation, global axes; the current one is R J0 R^T |
+| Angular momentum and its rate | `m_ht`, `m_dht` | Spatial frame, about the center of mass |
+| Reaction | `m_Fr`, `m_Mr` | Force, and torque about the center of mass, global frame: minus what the nodes of the body and its connectors assemble on its equations. Zeroed at every residual |
+| Euler angles | `m_euler` | From `quatd::GetEuler`: X, Y, Z with Q = Rz(Z) Ry(Y) Rx(X), radians, Y in [-pi/2, pi/2], recomputed from Q at every update and so wrapped. The `rigid_euler_angles` condition takes degrees |
+| Units | | Those of the input; FEBio has no unit system of its own. Angles in radians, with the one exception above |
+| Body index | `m_nID` | In the order of the rigid materials, after merging |
+
+## 8. Gradients
+
+Stated plainly, as the handoff asks.
+
+| Piece | Differentiable | Why, and what it would take |
+| --- | --- | --- |
+| A body fixed or moved by the input (the path of November 29) | As today: the nodes are prescribed entries and the adjoint treats them so | Unchanged |
+| The rigid wall, penalty form | Yes. The force is linear in the displacement along a constant normal while a node is in contact, and its tangent is exact. Built with a gradient check, with `penalty` as a parameter | A node entering or leaving contact is a kink, as in every contact here |
+| The rigid wall, augmented Lagrangian | No (`adjoint_ready` False) | The multipliers are history of the augmentations |
+| The three operations of section 5.2 | Written as kernels with inputs and outputs, so a tape passes through them | Needed by K3's linear constraints, whose table is constant: with them the reduced tangent is the exact derivative and nothing else is needed |
+| A body with unknowns, static | Not at first: the rigid system says `adjoint_ready` False and the adjoint refuses the system. In principle it is differentiable where the state is a function of the converged solution: the converged Q does not depend on the path when all three rotations are free, when one is free, or when all are known | It needs the term FEBio's tangent leaves out (section 4.1), under `exact=True` only, the adjoint solved in the reduced unknowns and spread to the nodes, and a gradient check. Decision R6 |
+| A body with two free rotation components and one fixed | No, and not only for lack of code | Rotations about two axes do not commute, and FEBio composes the increments of the two free components as rotations and stores only those two. The orientation reached then depends on the sequence of iterates, as a beam's does. Followed as FEBio does it; the coverage report will say so |
+| A body in a dynamic step | No | The reverse sweep over time steps would need the body's kinematics in its chain |
+| `TARGET` loads, `relative` loads | No | They read the reaction of the body when their step starts: history across a step boundary |
+| Connectors with augmentations | No | Multipliers, and `auto_penalty`, are history of the augmentations |
+
+## 9. Where the reading differs from the handoff, and FEBio `develop`
+
+None of these contradicts the handoff's plan; each changes a detail of it.
+
+- **The `ri` problems need more than free components.** `ri02`, `ri04`, `ri05` and `ri06` need the older `rigid joint` with augmented Lagrangian, `ri08` needs `rigid_cable`, `ri10` and `ri11` the two rotation conditions that the reading refuses today. With bodies alone: `ri01`, `ri03`, `ri07`, and `ri09` once a rigid shell part is read.
+- **The joints of the suite are augmented Lagrangian.** Every joint input that sets `laugon` sets it to 1, and the default of the lock is `AUGLAG`. The run path has no augmentation loop (`slide_line.py` refuses augmented Lagrangian for that reason). So "penalty form, then augmented Lagrangian" still holds as an order of building, but no suite input verifies a joint before the loop exists. The lock also has a third form, `LAGMULT`, with multipliers as equations.
+- **`auto_penalty` of the lock acts only in the augmentation check**, and only with `gaptol` or `angtol`. The published clip step names penalties of 100 with `auto_penalty`, so it depends on the loop too.
+- **`rigid_moment` has two load types that run.** `FOLLOW` is an error at initialization. `rigid_force` with `FOLLOW` has no stiffness.
+- **The arms follow alpha_f.** Rows use the arm interpolated between the last state and the current one; columns use the current arm. With `alpha_f` below 1 (K3-1) the left and right matrices of section 5.2 differ, which the table allows for.
+- **The wall can move** (`offset` on a load curve in `co08`), and its normal is normalized where its projection is not.
+- **FEBio `develop` (`e71ed382`).** In the files read, the only change since the pin is commit `df85bbae`: `FERigidBody::SetRotation` unwraps the Euler angles against their previous values and treats gimbal lock; `quatd::GetEuler` and `rot2euler` handle gimbal lock; the `Euler angle` plot variable and the `EulerX` to `EulerZ` log variables read the unwrapped angles; two plot variables gain a unit. No formula of the rigid solver, the conditions, the loads, the connectors or the wall changed. The Euler angles are built as the pin has them, and moved with the pin (decision 5 of the handoff).
+
+## 10. Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| R1 | How the elimination is done on the device | (a) At the level of the system, on the block buffer and the residual, by kernels over the dependent entries; a matrix product only for a matrix whose pattern changes. (b) A matrix product L^T K T for everything. (c) Every term assembles into body rows | (a). FEBio's matrix, a fixed pattern, no change in a term, and the same table serves K3 | MJ, Warp team |
+| R2 | How body unknowns enter the field table | Two entries per body after the node entries, masked per step like every entry. Or a system of their own beside the nodal one | Two entries | MJ, Steve |
+| R3 | Bodies with no open component | Keep them on the geometry path of November 29. Or move every body to the new path, where a fully prescribed body is a body whose six components are prescribed | Keep, so that every existing test is unchanged and such a body costs nothing. One test runs a moved body on both paths. The revolute joint placed at its angle ([deviations.md](deviations.md), row 8d) stays on the geometry path only | MJ |
+| R4 | The augmentation loop | K1 builds it once, in the step driver after FEBio's `FENewtonSolver`, as a hook of a term (`Term.augment`), and K2-5 uses it. Or each thread waits for the other. Or joints in penalty form only, with generated references and no suite input | K1 builds it, when K1-3 starts; it touches the file K3 also edits, so it lands as its own short branch | MJ |
+| R5 | `LAGMULT`: multipliers as equations | Build; refuse | Refuse for now. It adds unknowns of a third kind; no input in hand needs it | MJ |
+| R6 | A gradient through a body with unknowns | Within K1, after K1-3, for static steps (section 8). Or later, with K3-4 | Later. The reduction is written so that it does not stand in the way | MJ, Warp team |
+| R7 | Parent bodies and the older rigid solver | Build; refuse | Refuse. No suite input among those named uses them | Steve |
+| R8 | Two free rotations beside a fixed one | Follow FEBio, whose result then depends on its iterates. Or ask whether it is intended | Follow, and say so in the coverage report. Not raised as a question unless a case shows a visible effect | Steve |
+| R9 | The tangent of a body | FEBio's, which leaves out the change of the arm and the stiffness of a follower force. Or the derivative | FEBio's for Newton, so that the iterations are FEBio's; the derivative only under `exact=True`, when R6 is taken up | Steve |
+
+## 11. Verification
+
+FEBio's test suite first (`986005f`), on CPU and on a GPU as each test is written; a generated input, with a reference from FEBio 4.13.0 at `e4df3f8`, only where the suite has no case.
+
+| What | Against |
+| --- | --- |
+| The three operations | The matrix product L^T K T and L^T R on a hand-built table; the reduced tangent against differences of the reduced residual with a constant table |
+| Mass, center of mass and inertia of a body | Closed forms for a hex8 block and a tet4 body; FEBio's log of `ri01` if it prints them |
+| A body with free components | The suite inputs of section 3 as each need is met: steps, iterations and the solution norm, with `tools/suite_scoreboard.py`; then the displacement of every node against a FEBio log on one of them |
+| The new path against the old | `bk_rigid_lid_moved` with the lid given entries by force: the same displacements, to round-off |
+| `FOLLOW`, `TARGET`, a release in step 2, the clip's last stage | Generated inputs, FEBio references |
+| The rigid wall | `co08`, `co10`, `tu03`, `dy03`; the gap and the nodal area on one facet written out; a gradient check |
+| Connectors | The `rj` inputs; the gap and angle of a lock against its tolerances |
+| What is refused | A test per reason, as `tests/test_rigid_refusals.py` does |
+
+Every test of `tests/test_rigid_moved.py` and `tests/test_rigid_refusals.py` stays as it is, except the refusals that become runs, which are replaced by a comparison in the same change.
+
+## 12. Depends on
+
+Masking and steps ([run_path.md](run_path.md), [steps.md](steps.md)); the replay of rigid conditions ([constraints.md](constraints.md), section 6); the hook of the beam ([beams.md](beams.md)); `alpha_f` (K3-1) for the interpolated arm; the pattern that grows, for contact against a body ([linear_solve.md](linear_solve.md)).
