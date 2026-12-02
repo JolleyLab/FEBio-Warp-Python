@@ -1,6 +1,8 @@
 # Superelastic nitinol: a material with history, built around the gradients
 
-Design note, December 2, 2026 (v0.2). Design only: no constitutive code comes with it, and nothing here is settled. It continues "Nitinol at two levels" of [materials.md](materials.md) and "A gradient through material history: not explored" of [sensitivity.md](sensitivity.md), section 5.
+Design note, December 2, 2026 (v0.3). Design only: no constitutive code comes with it, and nothing here is settled. It continues "Nitinol at two levels" of [materials.md](materials.md) and "A gradient through material history: not explored" of [sensitivity.md](sensitivity.md), section 5.
+
+**What changed from v0.2.** MJ, December 2, 2026: document the choices so that everyone can review them, do what makes sense for a first version, outline how it can be made more advanced, and go ahead with a first implementation. Section 9 now records each proposal as the choice taken for the first version, open to review; section 9.1 is the outline of what could come after; the first implementation is stage 1 of section 8, in a pull request of its own.
 
 **What changed from v0.1.** No commercial code is available to the project, so no reference solution from one is expected. Section 7 is rewritten: which label a piece carries, verification from first principles, and what was found in the open (exact solutions, benchmarks, data, constants, codes). Stages 5 to 8, decision NT10 and section 10 follow it.
 
@@ -306,7 +308,9 @@ Not in the plan: a fiber section and gradients for the beam (NT4); friction; a s
 
 ## 9. Decision points
 
-| ID | Question | Proposal | For |
+The third column is what the first version does. Each was a proposal until December 2, 2026, and was taken on MJ's word to proceed with documented choices; none was discussed with the reviewer named, so each stays open to review, and a different answer changes the stage named in section 8 and not the mechanism of section 5.
+
+| ID | Question | Taken for the first version | To review |
 | --- | --- | --- | --- |
 | NT1 | Is the first target for use (a) a solid frame (as the open inputs are) or a wire frame as beams? | Solid: it is what the public examples are and needs nothing past FEBio in the element | MJ |
 | NT2 | Is the cheaper route of 5.6 wanted as a result in its own right, or only as a check of the history sweep? | Both: it is nearly free once stage 7 exists, and the test of 5.6 says when it may be used | MJ |
@@ -319,13 +323,33 @@ Not in the plan: a fiber section and gradients for the beam (NT4); friction; a s
 | NT9 | Two reverse passes over one recorded tape per step (5.2): is replaying a tape with different seeds the intended use, and is it as cheap as one pass each? | As proposed, measured at stage 2. The same question as G3 of the sensitivity note | Warp team |
 | NT10 | The labels of section 7.1: may a piece with no FEBio equivalent be called "verified against exact solutions of the published law", and on what evidence? | As in 7.1: three labels, and consistency checks alone never lift "unverified" | MJ, Steve |
 
+### 9.1 How the first version can be made more advanced
+
+The first version is the smallest law and plumbing that give use (a) a gradient on a public example. What it leaves out, in the order the applications are likely to ask for it, with what each needs. None is planned until something measured asks for it.
+
+| Beyond the first version | When it would be wanted | What it needs |
+| --- | --- | --- |
+| Tension-compression asymmetry switched on; two moduli | A device result: struts bend, and the two plateaus differ in real alloys | A value for the parameter of the loading function, from a compression or bending test (Reedlunn et al. 2014 show the size of the effect). The parameter exists from the start (NT6) |
+| Exponential kinetic rules | A measured loop whose plateaus are visibly curved | A local iteration, so the custom adjoint of 5.4; the step-refinement check then shows a convergence order, not exactness, and the cheaper route of 5.6 holds only to that order |
+| Plateaus that follow temperature | Crimp at one temperature and release at another (a chilled catheter) | Temperature as a field the law reads, on a load curve; the constants' slope with temperature (Pelton et al. 2000). No heat equation |
+| Permanent set and cyclic drift of the loop | Over-crimp, repeated loading, fatigue life | A plastic internal variable beside the fraction: a longer state vector and a second active set. The history mechanism is unchanged |
+| A law with a tensor internal variable (Souza et al. 1998; Auricchio and Petrini 2004) | Strongly non-proportional loading, where the transformation direction must reorient | A constrained local problem with its custom adjoint. The contract of section 4 already carries a state of any length |
+| A multiplicative finite-strain form in place of the law on the logarithmic strain | Transformation strains large enough for the two to differ visibly; to be measured on a strut at 8 to 10 percent | A different wrapper around the same update |
+| tet4 frames | The open device inputs as they are | Point data in `fem_domain`, or a dedicated tet4 kernel (stage 7) |
+| A beam with a fiber section and gradients | A wire or braided device (NT4) | Two additions past FEBio; decision BM2 of the beam note |
+| A smoothed law | A fit that stalls at a switch (NT5) | A second form beside the sharp one, reducing to it at zero smoothing, as the smooth chord laws do |
+| Friction between frame and vessel | Migration, foreshortening, anchoring | Contact with history; not built in any form |
+| Checkpointing of the stored histories | A model whose states no longer fit a GPU | Recompute between checkpoints (decision S7) |
+| Parameters by element; a prior; second derivatives | Regional vessel properties and their uncertainty in use (a) | A per-element material map (decision G4); regularization in the fit; Gauss-Newton curvature from the Jacobian that exists |
+| An independent same-law reference | To lift the label of the frame in contact (7.4) | An open code confirmed to hold the law, or a FEBio material (NT7) |
+
 ## 10. What is needed from the user
 
 1. **Nitinol constants and a test curve**: a uniaxial loop (loading and unloading) of the material of a device, at body temperature, with the alloy's plateau stresses, transformation strain and moduli. Public or publishable, since this repository is open; anything lab-private goes to the private repository with its fit. Without one, the open wire data of section 7.3 are used, and the constants are then not those of a device.
 2. **A word on the labels of section 7.1** (NT10), since they set what the project will call verified where neither FEBio nor a commercial code can be the reference.
 3. **The target device**: solid (laser-cut) or wire, which decides NT1 and NT4; and whether its crimp is one monotonic step followed by one release, which decides how far the cheaper route goes.
 4. **One example of what a deployment gives as observations**: which points or diameters of the frame are seen, in what image, with what accuracy, and whether two pressures or two sizes are ever available. A description is enough; no patient data.
-5. **A word on NT1, NT2 and NT3**, which set the order of the first stages.
+5. **A word on any choice of section 9** that should be different. The first stages go ahead on them as recorded.
 
 ## 11. References
 
