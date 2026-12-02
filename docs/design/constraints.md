@@ -190,6 +190,24 @@ FEBio 4.13.0 at `e4df3f8`, on CPU and on `cuda:6` (Tesla P100, cuDSS), December 
 - **Augmented forms**: refused by the adjoint (`adjoint_ready` False). The multipliers are what the iteration left, and they are not carried by the State. Carrying them, held as found in the forward run, is the same step as for the anchors of sticky contact (K3-4, [sensitivity.md](sensitivity.md)).
 - **A node distance with `relative` that a later step declares** is refused too: its distance at activation is that of an earlier state.
 
+### The boundary condition by elimination: what it needs of the shared table
+
+Not built. FEBio's `<bc type="linear constraint">` (`FELinearConstraint`, `FELinearConstraintManager`; suite `mi04`, `mi05`, `mi37`) removes the parent degree of freedom from the equations, which is the mechanism the rigid bodies need too, so it is to use the table of dependent entries of the rigid bodies note of Handoff K (`rigid_bodies.md`, section 5.2: for each dependent entry its master entries with a 3 x 3 matrix for columns and one for rows, and three operations: carry the residual, carry the blocks, spread a vector) and not a second one. That table is not on `main` at this date. Read at `e4df3f8`, this is what the linear constraint asks of it, beyond what a rigid node asks:
+
+| Point | FEBio | What the table needs |
+| --- | --- | --- |
+| One component | The parent is one degree of freedom, u_p = offset + sum of a_k u_k. It is marked fixed so that it gets no equation (`FELinearConstraint::Activate`); the other components of the node keep theirs | A dependent entry of which one component depends and two stay free: the row of the 3 x 3 matrices for that component, and the mask on that component only |
+| A child of another component | `mi05` ties z of one node to x of another, with -1 | Off-diagonal entries in the 3 x 3 matrix of a master |
+| Rows and columns | The same coefficients carry the residual (`AssembleResidual`: R_k += a_k R_p) and both sides of the stiffness (`AssembleStiffness`: a_k K a_l) | T = L, with both constant in the displacement: the reduced tangent is the derivative |
+| Coefficients on a load curve | `mi37` puts `value` of a child on a load curve; the manager reads the current value wherever it assembles | The matrices of a dependent entry refreshed at every time, as the arm of a rigid node is at every iterate |
+| The parent's value | Written after every update, u_p = offset + sum of a_k u_k with the current coefficients (`Update`) | "Spread" applied to the solution with the offset, not only to an increment |
+| The first right-hand side | `PrepStep` takes the increment the parent has to make, m_up = offset + sum of a_k u_k - u_p, and `AssembleStiffness` moves K m_up to the right-hand side only if the offset of the constraint is not zero. With an offset of zero and a coefficient that has changed with its load curve (`mi37`) the parent takes its new value at the first update and the right-hand side has nothing of it | The spread of a prescribed increment, as for the nodes of a body the input moves, switched by the offset |
+| Children that are prescribed | Their increment times the carried stiffness goes to the right-hand side | Nothing new: the carried blocks are in the buffer `apply_tangent` reads |
+| Chains | A parent may not be a child of an active constraint (`FELinearConstraintManager::Activate` fails) | None: one level, refused by the coverage report otherwise |
+| Steps | The constraint is a step component: the parent is fixed while it acts and open after | The same rule as a `rigid` condition declared in a step |
+
+Gradients: with a table that is constant in the displacement the three operations are linear maps, so the adjoint needs only their transposes, which the same kernels give with rows and columns exchanged.
+
 ## 9. Depends on
 
 Masking of constrained components (run path, section 4). Step activation is in [steps.md](steps.md).
