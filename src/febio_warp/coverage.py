@@ -107,7 +107,7 @@ SOLVER_NO_EFFECT = {
     "alpha": "static analysis",
     "beta": "static analysis",
     "gamma": "static analysis",
-    "logSolve": "not used",
+    "logSolve": "0 only",
     "arc_length": "0 only",
     "arc_length_scale": "arc length is off",
 }

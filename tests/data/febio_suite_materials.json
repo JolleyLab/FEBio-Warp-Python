@@ -284,6 +284,526 @@
     }
    ]
   },
+  "mooney_rivlin": {
+   "febio_type": "Mooney-Rivlin",
+   "parameters": [
+    "c1",
+    "c2",
+    "k"
+   ],
+   "uses_in_suite": 85,
+   "uses_skipped_not_plain_numbers": 6,
+   "sets": [
+    {
+     "values": [
+      2.5e-07,
+      0.0,
+      0.0
+     ],
+     "problems": [
+      "ma63",
+      "ma65"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.0325,
+      0.0,
+      0.0
+     ],
+     "problems": [
+      "dm12",
+      "dm13",
+      "dm14",
+      "dm15",
+      "dm16"
+     ],
+     "problem_count": 5,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.1863,
+      0.00979,
+      100.0
+     ],
+     "problems": [
+      "mi30"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.2,
+      0.0,
+      0.0
+     ],
+     "problems": [
+      "sh37"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.25,
+      0.0,
+      0.0
+     ],
+     "problems": [
+      "ma60"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      0.0
+     ],
+     "problems": [
+      "ma21",
+      "ma23",
+      "ma25"
+     ],
+     "problem_count": 3,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      1.0
+     ],
+     "problems": [
+      "tu02"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      1.33333
+     ],
+     "problems": [
+      "co04",
+      "co27"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      100.0
+     ],
+     "problems": [
+      "co31",
+      "mi27"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi09",
+      "sh21",
+      "te01"
+     ],
+     "problem_count": 3,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.2,
+      20.0
+     ],
+     "problems": [
+      "ri08"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.5,
+      0.0
+     ],
+     "problems": [
+      "ma31"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      10.0,
+      100.0
+     ],
+     "problems": [
+      "mi03"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.666667,
+      0.0,
+      1666.667
+     ],
+     "problems": [
+      "dy12",
+      "dy15"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      2.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi26"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      4.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi26"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      6.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi26"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      8.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi26"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      10.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "mi26"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      20.0,
+      0.0,
+      100.0
+     ],
+     "problems": [
+      "tu01"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      40.12,
+      0.0,
+      40094.0
+     ],
+     "problems": [
+      "te04"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      100.0,
+      0.0,
+      933.333
+     ],
+     "problems": [
+      "co02",
+      "sh19",
+      "sh20"
+     ],
+     "problem_count": 3,
+     "load_curve": false
+    },
+    {
+     "values": [
+      100.0,
+      0.0,
+      10000.0
+     ],
+     "problems": [
+      "sh21"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      100.0,
+      0.0,
+      100000.0
+     ],
+     "problems": [
+      "sh21"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1000.0,
+      0.0,
+      19333.3
+     ],
+     "problems": [
+      "ri07"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      10000.0,
+      0.0,
+      93333.3
+     ],
+     "problems": [
+      "sh19",
+      "sh20"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      100000.0,
+      0.0,
+      133333.0
+     ],
+     "problems": [
+      "co04"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      100000.0,
+      0.0,
+      50000000.0
+     ],
+     "problems": [
+      "bi08",
+      "bi09",
+      "bi10",
+      "fs04",
+      "fs05",
+      "fs08"
+     ],
+     "problem_count": 11,
+     "load_curve": false
+    },
+    {
+     "values": [
+      167000.0,
+      0.0,
+      166670000.0
+     ],
+     "problems": [
+      "te05"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "coupled_mooney_rivlin": {
+   "febio_type": "coupled Mooney-Rivlin",
+   "parameters": [
+    "c1",
+    "c2",
+    "k"
+   ],
+   "uses_in_suite": 2,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      0.5,
+      0.0,
+      50.0
+     ],
+     "problems": [
+      "ma57"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      100.0
+     ],
+     "problems": [
+      "ar05"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "veronda_westmann": {
+   "febio_type": "Veronda-Westmann",
+   "parameters": [
+    "c1",
+    "c2",
+    "k"
+   ],
+   "uses_in_suite": 3,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      0.01,
+      0.11,
+      100.0
+     ],
+     "problems": [
+      "oi01",
+      "oi03"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.1,
+      50.0,
+      100.0
+     ],
+     "problems": [
+      "mi35"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "coupled_veronda_westmann": {
+   "febio_type": "coupled Veronda-Westmann",
+   "parameters": [
+    "c1",
+    "c2",
+    "k"
+   ],
+   "uses_in_suite": 0,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": []
+  },
+  "arruda_boyce": {
+   "febio_type": "Arruda-Boyce",
+   "parameters": [
+    "mu",
+    "N",
+    "k"
+   ],
+   "uses_in_suite": 1,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      1.0,
+      26.5,
+      100.0
+     ],
+     "problems": [
+      "ma14"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "yeoh": {
+   "febio_type": "Yeoh",
+   "parameters": [
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "k"
+   ],
+   "uses_in_suite": 1,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      0.57382,
+      -0.074744,
+      0.011321,
+      0.0,
+      0.0,
+      0.0,
+      1000.0
+     ],
+     "problems": [
+      "ma61"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
   "neo_hookean": {
    "febio_type": "neo-Hookean",
    "parameters": [

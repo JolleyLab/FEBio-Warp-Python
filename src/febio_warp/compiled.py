@@ -649,6 +649,11 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                     rep.add("solver setting", s.tag, IMPLEMENTED, where, "time integration")
                 elif s.tag == "arc_length" and s.value != 0:
                     rep.add("solver setting", "arc_length", NOT_SUPPORTED, where)
+                elif s.tag == "logSolve" and s.value != 0:
+                    # FESolidSolver2::Residual: a transformation of the
+                    # residual from the second step on (Aggarwal's method),
+                    # which lets FEBio take steps this code cannot.
+                    rep.add("solver setting", "logSolve", NOT_SUPPORTED, where, "the residual transformation")
                 elif s.tag in SOLVER_NO_EFFECT:
                     rep.add(
                         "solver setting",
