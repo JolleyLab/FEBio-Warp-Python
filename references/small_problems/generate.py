@@ -3926,6 +3926,32 @@ def rigid_spin(from_zero=False):
     )
 
 
+def sticky_grasp_free_arm():
+    """`st_grasp_tri3` with its arm free to turn: sticky contact on a rigid
+    body with unknowns.
+
+    The prescribed rotation of the arm is taken out, so its rotation about
+    x is open, and a `rigid_moment` of 400 about x on the same curve turns
+    it into the patch. The step is dynamic: before a node attaches nothing
+    but its inertia resists the arm. Twelve time steps pass before the arm
+    reaches the patch; then 16 of its nodes attach and the patch is carried
+    along. The stiffness of the interface acts on nodes of the arm, which
+    have no unknowns of their own, so it has to reach the unknowns of the
+    body.
+    """
+    text = _without_rigid_bc(sticky_grasp(), "turn")
+    load = (
+        '\t\t<rigid_load name="press" type="rigid_moment">\n\t\t\t<rb>arm</rb>\n\t\t\t<dof>Ru</dof>\n'
+        '\t\t\t<value lc="1">400</value>\n\t\t\t<load_type>LOAD</load_type>\n'
+        "\t\t\t<relative>0</relative>\n\t\t</rigid_load>\n"
+    )
+    for old, new in (("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>"), ("\t</Rigid>", load + "\t</Rigid>")):
+        if text.count(old) != 1:
+            raise ValueError(f"expected one {old!r}")
+        text = text.replace(old, new)
+    return text
+
+
 def _without_rigid_bc(text: str, name: str) -> str:
     """An input without its first rigid condition of the given name."""
     changed, count = re.subn(
@@ -4066,6 +4092,8 @@ def main() -> None:
         rigid_spin(), 2, ["rigid body", "unknowns", "DYNAMIC", "rigid_moment", "rigid_force"])  # fmt: skip
     cases["rb_spin_from_zero"] = (
         rigid_spin(from_zero=True), 2, ["rigid body", "unknowns", "DYNAMIC", "initial accelerations", "non-symmetric"])  # fmt: skip
+    cases["st_grasp_free_arm"] = (
+        sticky_grasp_free_arm(), 2, ["sticky", "rigid body", "unknowns", "DYNAMIC", "rigid_moment"])  # fmt: skip
     cases["bk_rigid_tied_free"] = (
         _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).

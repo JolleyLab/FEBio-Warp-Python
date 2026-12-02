@@ -668,15 +668,18 @@ class CoverageTests(unittest.TestCase):
         """With the arm's prescribed rotation taken out, that component is
         free and the body has unknowns (since December 2, 2026 such a body
         is solved for, constraints/rigid_system.py). The sticky surface is
-        then on a body with unknowns, and the report refuses the interface:
-        its stiffness is not carried to the body yet."""
+        then on a body with unknowns, and the interface is read: the system
+        carries its stiffness to the body. `st_grasp_free_arm` is this
+        input with a moment on the arm, in a dynamic step, against FEBio
+        (tests/test_rigid_contact.py). The method keeps its name from when
+        this was refused."""
         _, model = load("st_grasp_tri3")
         changed = copy.deepcopy(model)
         section = next(r for r in changed.other_sections if r.tag == "Rigid")
         section.children = [c for c in section.children if c.name != "turn"]
         report = inspect_model(changed)
-        self.assertFalse(report.runnable)
-        self.assertIn("which has unknowns: the contact stiffness is not carried to the body yet", report.table())
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("rigid body with unknowns", report.table())
 
     def test_the_adjoint_refuses_the_term(self):
         _, model = load("st_grasp_tri3")

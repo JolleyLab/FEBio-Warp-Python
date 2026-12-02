@@ -876,6 +876,17 @@
   ]
  },
  {
+  "case": "st_grasp_free_arm",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "unknowns",
+   "DYNAMIC",
+   "rigid_moment"
+  ]
+ },
+ {
   "case": "bk_rigid_tied_free",
   "tier": 2,
   "tags": [

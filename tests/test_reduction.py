@@ -169,6 +169,38 @@ class OperationTests(unittest.TestCase):
         expected = y0.ravel() - 0.7 * (Lm @ K @ Tm @ x.ravel())
         np.testing.assert_allclose(y.numpy().ravel(), expected, atol=EXACT * abs(expected).max())
 
+    def test_a_matrix_outside_the_block_buffer(self):
+        """`Reduction.transform`: a matrix a term keeps for itself (contact)
+        comes back as L K T with the constrained components of the masters
+        zeroed, when the term has masked it with the mask that keeps the
+        dependent components."""
+        import warp.sparse
+
+        system, Tm, Lm, _ = build()
+        n = system.n
+        rng = np.random.default_rng(9)
+        count = 40
+        rows, cols = rng.integers(0, n, count), rng.integers(0, n, count)
+        blocks = rng.standard_normal((count, 3, 3))
+        keep = system.reduction.keep_mask(system.fields.free)
+        # Not the mask of the system: the dependent components are kept.
+        self.assertEqual(int((keep != system.fields.free).sum()), 4)
+        masked = keep[rows][:, :, None] * blocks * keep[cols][:, None, :]
+        on = dict(device=DEVICE)
+        K = warp.sparse.bsr_from_triplets(
+            n,
+            n,
+            wp.array(rows.astype(np.int32), dtype=wp.int32, **on),
+            wp.array(cols.astype(np.int32), dtype=wp.int32, **on),
+            wp.array(masked, dtype=wp.mat33d, **on),
+            prune_numerical_zeros=False,
+        )
+        F = np.diag(system.fields.free.ravel())
+        expected = F @ Lm @ dense(K) @ Tm @ F
+        found = dense(system.reduction.transform(K, system.free))
+        np.testing.assert_allclose(found, expected, atol=EXACT * abs(expected).max())
+        self.assertGreater(abs(expected - F @ dense(K) @ F).max(), 1e-2)
+
     def test_spread(self):
         system, Tm, _, _ = build()
         x = np.random.default_rng(2).standard_normal((system.n, 3))

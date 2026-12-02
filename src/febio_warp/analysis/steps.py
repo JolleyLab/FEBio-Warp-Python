@@ -324,7 +324,10 @@ def contact_support(record, model):
             break
     if known is None:
         known = inspect_contact(record, model)
-    if known is not None and known[0] == IMPLEMENTED:
+    if known is not None and known[0] == IMPLEMENTED and record.type != sticky.TYPE:
+        # Carried for every term (System.constrained_matrix), and compared
+        # with FEBio for the sticky interface (`st_grasp_free_arm`); the
+        # other interfaces are refused on such a body until each is compared.
         on_body = _surface_on_a_body_with_unknowns(record, model)
         if on_body:
             return NOT_SUPPORTED, on_body
@@ -334,11 +337,11 @@ def contact_support(record, model):
 def _surface_on_a_body_with_unknowns(record, model) -> str:
     """The reason a contact interface is refused for a rigid body with
     unknowns, or "". The nodes of such a body are dependent entries
-    (assembly/reduction.py). The contact terms keep their stiffness in a
-    matrix of their own, which the system does not carry to the entries of
-    the body yet, so an interface with a surface on such a body would run
-    with a tangent that leaves the body out
-    (docs/design/rigid_bodies.md, section 5.2; piece K1-5)."""
+    (assembly/reduction.py), and the stiffness a contact term keeps in a
+    matrix of its own is carried to the entries of the body by the system
+    (Reduction.transform). That is compared with FEBio for the sticky
+    interface; an interface of another type with a surface on such a body
+    is refused until it is (docs/design/rigid_bodies.md, piece K1-5)."""
     unknowns = rigid_unknowns(model)
     if not unknowns:
         return ""
@@ -353,8 +356,8 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
         for body, of_body in bodies.items():
             if np.isin(nodes, of_body).any():
                 return (
-                    f"surface {name!r} is on rigid body {body!r}, which has unknowns: the contact stiffness is "
-                    "not carried to the body yet"
+                    f"surface {name!r} is on rigid body {body!r}, which has unknowns: this interface is not yet "
+                    "compared with FEBio on such a body"
                 )
     return ""
 
