@@ -965,5 +965,48 @@
    "trans iso Mooney-Rivlin",
    "in-situ stretch"
   ]
+ },
+ {
+  "case": "ve_neo_hookean_point",
+  "tier": 0,
+  "tags": [
+   "viscoelastic",
+   "neo-Hookean"
+  ]
+ },
+ {
+  "case": "ve_three_terms_point",
+  "tier": 0,
+  "tags": [
+   "viscoelastic",
+   "isotropic elastic"
+  ]
+ },
+ {
+  "case": "ve_block_relax",
+  "tier": 2,
+  "tags": [
+   "viscoelastic",
+   "neo-Hookean"
+  ]
+ },
+ {
+  "case": "ve_block_creep",
+  "tier": 2,
+  "tags": [
+   "viscoelastic",
+   "neo-Hookean",
+   "nodal_force"
+  ]
+ },
+ {
+  "case": "ve_block_creep_cut",
+  "tier": 2,
+  "tags": [
+   "viscoelastic",
+   "neo-Hookean",
+   "nodal_force",
+   "time_stepper"
+  ]
  }
 ]

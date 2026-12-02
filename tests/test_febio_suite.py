@@ -12,14 +12,15 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 62 of those (December 2, 2026). Of these, 52
+and the coverage report accepts 64 of those (December 2, 2026). Of these, 54
 are compared with FEBio: the 24 of the two groups below here with full Newton, five in
 other test modules, dy02 with FEBio's strategy only, the four with two
 analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, the four
 of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48) and the
 seven of Mooney-Rivlin (mi03, mi09, mi26, mi27, mi30, tu01, tu02), the
-three of trans iso Mooney-Rivlin (fi02, fi04, fi08) and the four of prestrain
-(ps01 to ps04), with FEBio's strategy only. Three more that the new materials
+three of trans iso Mooney-Rivlin (fi02, fi04, fi08), the four of prestrain
+(ps01 to ps04) and the two of the viscoelastic material (ma05, ma06), with
+FEBio's strategy only. Three more that the new materials
 make runnable, oi01, oi03 and oi04, are tests of FEBio's output with no
 stored norm. The 18 of the first groups that FEBio ran with BFGS
 are run with FEBio's strategy as well (analysis/choices.py, `nonlinear`).
@@ -233,6 +234,13 @@ FEBIO_STRATEGY = {
     "fi02": ("direct", 1e-10),
     "fi04": ("direct", 1e-10),
     "fi08": ("direct", 1e-10),
+    # Added with history at the integration points (materials/history.py):
+    # "viscoelastic" around neo-Hookean. ma05 is one hex8 under a force that
+    # is put on and held, followed over 25 time steps chosen by the time
+    # stepper; ma06 a block of 300 hex8 under a pressure. FEBio's steps and
+    # iterations on CPU (25 and 30; 14 and 19), the norm to 5e-14 and 5e-12.
+    "ma05": ("direct", 1e-10),
+    "ma06": ("direct", 1e-10),
 }
 # dy02 is here only: an undamped beam swinging under a constant body force,
 # followed over 168 dynamic steps at dtol 1e-3, so what each step leaves at
@@ -375,7 +383,7 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other 33 problems FEBio ran with BFGS, with FEBio's strategy; about 45 s on CPU")
+    @full_tier("the other 35 problems FEBio ran with BFGS, with FEBio's strategy; about 45 s on CPU")
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

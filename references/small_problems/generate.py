@@ -3995,6 +3995,10 @@ def main() -> None:
     from generate_prestrain import cases as prestrain_cases
 
     cases.update(prestrain_cases())
+    # FEBio's viscoelastic material: history at the integration points (generate_viscoelastic.py).
+    from generate_viscoelastic import cases as viscoelastic_cases
+
+    cases.update(viscoelastic_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

@@ -194,6 +194,12 @@ class FemSolidDomain(Term):
 
     def __init__(self, name, element_type, bound, nodes, connectivity, entry, n_entries, device):
         geometry, order, points = ELEMENTS[element_type]
+        if getattr(bound, "has_history", False):
+            # No per-point history in the warp.fem forms yet (docs/design/nitinol.md, stage 7).
+            raise NotImplementedError(
+                f"{name}: a material with history ({bound.febio_type}) runs on the hex8, penta6 and shell kernels "
+                "only, not through warp.fem"
+            )
         self.name = name
         self.element_type = element_type
         self.material = bound

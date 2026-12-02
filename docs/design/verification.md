@@ -85,6 +85,8 @@ The ten inputs that became runnable are `dy01`, `dy02`, `dy17`, `sh10`, `sh32` a
 
 **December 2, 2026, second part: six more.** With the two transversely isotropic Mooney-Rivlin materials, a fiber per element and the `in-situ stretch` generator, 60 inputs are runnable. Five are compared and are in the `counts` row on CPU: `fi02`, `fi04` and `fi08` (`trans iso Mooney-Rivlin` on the three-field solid; 10 steps and 55, 30 and 30 iterations) and `ps01` and `ps03` (prestrain around `coupled trans-iso Mooney-Rivlin`; one step and 5 and 4 iterations), each with FEBio's norm to 2e-12 or better. `oi04` runs and has no stored norm. `ps02` and `ps04`, which add the `in-situ stretch` and `prestrain` constraints ([prestrain_constraints.md](prestrain_constraints.md)), followed the same day: one step and FEBio's 15 iterations each, the norm to 2e-12 and (for `ps04`, which ends where it started, with a norm of 1.6e-7) to 6e-10. That makes 62 runnable and 52 compared. The other inputs with these materials on active contraction (`fi01`), other fiber generators (`fi06`, `fi10`, `mi53`), viscoelasticity (`ma07`) and uncoupled materials on shells (`sh40`, `sh41`).
 
+**December 2, 2026, third part: two more.** With history at the integration points and FEBio's `viscoelastic` material ([materials.md](materials.md), "History at the integration points"), `ma05` and `ma06` are runnable and compared, both in the `counts` row on CPU: FEBio's steps and iterations (25 and 30, with the time steps of FEBio's time stepper; 14 and 19) and its norm to 5e-14 and 5e-12. The third suite input with the material, `bp18`, is of the biphasic module.
+
 How far the suite covers what the valve and device models use (problems in scope):
 
 | Feature | Used by | Suite problems | Examples |

@@ -141,7 +141,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             passed = u_bar.copy()  # dJ/du_n with the free components solved for
             if g.any():
                 lam = adjoint_solve(system, state, g, linear_solver)
-                trial = State(state.time, clone(state.u), dt=dt, step=state.step)
+                trial = state.at(clone(state.u))
                 tape = wp.Tape()
                 with tape:
                     system.update(trial)
@@ -178,7 +178,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             v=zeros() if after_static else clone(before.v),
             a=zeros() if after_static else clone(before.a),
         )
-        trial = State(state.time, clone(state.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=dt, step=state.step)
+        trial = state.at(clone(state.u), v=zeros(), a=zeros(), a_mass=zeros())
         tape = wp.Tape()
         with tape:
             wp.launch(

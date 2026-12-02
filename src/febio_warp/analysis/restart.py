@@ -187,6 +187,17 @@ def equilibrate(
     dynamic_state = time_integration is not None and state.v is not None
     if method == "dynamic" and not dynamic_state:
         raise ValueError('method "dynamic": the state is of a static step')
+    for term in system.terms:
+        if getattr(term, "history", False):
+            # The material remembers its path, so "the equilibrium at this
+            # load" is not defined by the State alone: a solve from here
+            # would be one more time step of the history, with a step size
+            # the State does not give. Not built; refused and not guessed.
+            raise NotImplementedError(
+                f"equilibrate: {term.name!r} has a material with history ({term.material.febio_type}); solving "
+                "again after a parameter change is not built for it. Run the steps again from a kept State "
+                "(run(system, start=state))"
+            )
     _restore_terms(system, state)
     before = rest_measures(system, state)
     if method == "auto":

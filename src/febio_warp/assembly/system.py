@@ -114,6 +114,14 @@ class State:
     # Set by `run` on the States it keeps: what `run(system, start=state)`
     # needs to continue from this one.
     restart: RestartRecord | None = None
+    # A converged State of a model with history at integration points
+    # (materials/history.py): {term name: (start, end)}, the committed
+    # history the time step started from and the one it ended with, as
+    # references to device arrays that are never written again. With the
+    # first the State can be evaluated again on its own (an output, a
+    # reverse sweep); the second is the first of the next State. Empty for
+    # the state at time zero and for a model without history.
+    history: dict = field(default_factory=dict)
     # A model with beams only: the entries the next time step starts from,
     # which differ from `u` at the rotation of a beam node once it has
     # turned by more than 2 pi (solvers/nonlinear/newton.py,
@@ -124,6 +132,15 @@ class State:
     # (FEBio's rn in FESolidSolver2::UpdateKinematics). The angular velocity
     # and acceleration of the entry follow from it (analysis/dynamics.py).
     rotation_increment: wp.array | None = None
+
+    def at(self, u: wp.array, **fields) -> State:
+        """This State at other displacements: the same time, step size and
+        analysis step, and the same history, so that a term whose material
+        has history evaluates it from where this State's time step started.
+        For a perturbed or a taped copy of a converged State (a tangent
+        check, a reverse pass). `fields` sets v, a and a_mass, which a copy
+        of a dynamic State computes again from `u`."""
+        return State(self.time, u, dt=self.dt, step=self.step, history=self.history, **fields)
 
 
 @dataclass
@@ -271,10 +288,14 @@ class Term:
         return False
 
     def commit(self, trial_history: Any) -> None:
-        """Accept trial history on a converged step. No history yet."""
+        """Accept trial history on a converged step. Nothing for most
+        terms; a solid domain whose material has history makes the trial
+        array the committed one (elements/brick_domain.py)."""
 
     def rollback(self) -> None:
-        """Discard trial history on a rejected step. No history yet."""
+        """Discard trial history on a rejected step. Nothing for most
+        terms, and nothing for a material with history either: its committed
+        array is not touched until `commit`."""
 
     def restart_data(self) -> dict | None:
         """What the term keeps from one converged state to the next, as host

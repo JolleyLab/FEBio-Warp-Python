@@ -656,15 +656,7 @@ def run_sensitivity(
                 v_before, a_before = before.v, before.a
             # The step again: its velocity and acceleration from its
             # displacement and the state before, as the run computed them.
-            trial = State(
-                state.time,
-                state.u,
-                v=zero_vector(),
-                a=zero_vector(),
-                a_mass=zero_vector(),
-                dt=dt,
-                step=state.step,
-            )
+            trial = state.at(state.u, v=zero_vector(), a=zero_vector(), a_mass=zero_vector())
             wp.launch(
                 _kinematics,
                 dim=n,

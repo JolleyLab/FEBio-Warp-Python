@@ -93,7 +93,7 @@ def chord_tension_gradient(system: System, states: list, weights: dict, linear_s
     # with respect to the displacements seeds the adjoint, and its direct
     # derivative with respect to the truss parameters is added at the end.
     u = wp.clone(last.u, requires_grad=True)
-    at_end = State(last.time, u, dt=last.dt, step=last.step)
+    at_end = last.at(u)
     J = wp.zeros(1, dtype=wp.float64, device=system.device, requires_grad=True)
     tape = wp.Tape()
     with tape:
