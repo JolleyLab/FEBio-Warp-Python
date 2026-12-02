@@ -445,11 +445,11 @@ Readings, and what was not obtained.
 
 ## 14. Gradients through history
 
-Design only, December 2, 2026 (Handoff K, K3-4). There is no code for this section. It says what the reverse sweep of section 2 needs once a step reads something that an earlier step left and that is not the displacement, velocity or acceleration: where the anchors of a tied or sticky interface go, and what a material with history would need of the State and of the terms. The first case to build is the anchors, once the State carries them (thread K2 of Handoff K); the material part stays design until a material with history is wanted.
+Design only, December 2, 2026 (Handoff K, K3-4). There is no code for this section. It says what the reverse sweep of section 2 needs once a step reads something that an earlier step left and that is not the displacement, velocity or acceleration: where the anchors of a tied or sticky interface go, and what a material with history would need of the State and of the terms. The first case to build is the anchors, once the State carries them (thread K2 of Handoff K); the material part was design when this was written. Since then the first material with history is on `main` (FEBio's `viscoelastic`, [materials.md](materials.md), "History at the integration points"): its history is in device arrays of the brick domain, a committed and a trial one, and every converged State holds the pair its time step started from and ended with (`State.history`). That is the split the tables below ask for, for that one kind of history, with the arrays owned by the term and referenced by the State. The reverse sweep through it is on `main` as well (section 5, "Through material history"): it carries q_bar, which is the hbar of this section for that one kind of history, with two reverse passes of the tape of a step. What stays design here is the rest of the table below: the anchors, the multipliers, the kept velocity, and the question of where history lives (S11), which that work answers for a material with arrays owned by the term and referenced by the State.
 
 ### What history there is
 
-"History" here is anything a term keeps from one converged state to the next. Today each such term keeps it itself, between calls, and gives a host copy to the restart record (`Term.restart_data`). The adjoint refuses every one of them (`adjoint_ready` False, or a refusal of its own), because linearizing at a stored State would bring the term to that State with the history of whichever state it saw last.
+"History" here is anything a term keeps from one converged state to the next. Today each such term keeps it itself, between calls, and gives a host copy to the restart record (`Term.restart_data`). The adjoint refuses every one of them but the last (`adjoint_ready` False, or a refusal of its own), because linearizing at a stored State would bring the term to that State with the history of whichever state it saw last.
 
 | History | Where | How it is set | Kind |
 | --- | --- | --- | --- |
@@ -459,7 +459,7 @@ Design only, December 2, 2026 (Handoff K, K3-4). There is no code for this secti
 | The distance of a `node distance` at activation; the offset of a `relative` condition | `constraints/`, `discretization/fields.py` | From the state a step starts from | A function of one earlier state |
 | The rotation of a beam's sections | `elements/beam_domain.py` | Composed from the increments of every iterate | A function of the iterates |
 | The velocity a static step keeps after a dynamic one | [steps.md](steps.md), section 13 | From the last dynamic state, and by the predictor | A function of earlier states |
-| The internal variables of a material (viscoelastic stresses, plastic strain, damage) | Not built for solids and shells | At the converged state of every time step, from the one before | A function of the state and of the history before it |
+| The internal variables of a material (viscoelastic stresses, plastic strain, damage) | `elements/brick_domain.py`, `materials/history.py`: FEBio's `viscoelastic` on hex8, penta6 and shells | At the converged state of every time step, from the one before. In a dynamic step with alpha_f below 1 from the deformation at alpha_f x + (1 - alpha_f) x_n, as FEBio ([dynamics.md](dynamics.md), section 12) | A function of the state and of the history before it |
 
 ### The sweep with history
 
@@ -476,8 +476,8 @@ K_n = -dR_n/du_n at fixed h_{n-1}: the exact tangent of the step, as now. Nothin
 
 | Need | Why | Today |
 | --- | --- | --- |
-| History in the State, as device arrays by term and name, with `requires_grad` | The sweep linearizes each stored State with the history that State was solved with, and seeds and reads the gradient of every history array | In the terms; host copies in `State.restart.terms` for a restart |
-| Two sets per time step: the history a step starts from (read only) and the one it leaves | A step is then a function from one State to the next, also for history, and a failed time step leaves nothing to undo. It is the split of trial and committed history that section 3 asks of the material layer, moved to the State | `commit` and `rollback` on the term |
+| History in the State, as device arrays by term and name, with `requires_grad` | The sweep linearizes each stored State with the history that State was solved with, and seeds and reads the gradient of every history array | In the terms; host copies in `State.restart.terms` for a restart. For a material with history: device arrays of the domain, referenced by `State.history` |
+| Two sets per time step: the history a step starts from (read only) and the one it leaves | A step is then a function from one State to the next, also for history, and a failed time step leaves nothing to undo. It is the split of trial and committed history that section 3 asks of the material layer, moved to the State | `commit` and `rollback` on the term. For a material with history: a committed and a trial array, and the pair in every converged State |
 | Events stored with the State | Which facet a node is attached to, which pairs are in contact: integers, held as found in the forward run (decision S3) | Contact pairs are frozen per converged State; attachments are not stored per State |
 
 The restart record then needs nothing of its own for these terms: what a restart writes is the history of the State.
@@ -505,7 +505,7 @@ The restart record then needs nothing of its own for these terms: what a restart
 | 1 | The anchors of a tied or sticky interface in the State (thread K2), read by the reverse sweep as found; the term's `adjoint_ready` lifted between events | The gradient of a grasp on `st_grasp_quad4` with respect to the penalty and the material, away from an event, against central differences of the run; and a statement of how the differences move when the attachment state changes within the step of the difference |
 | 2 | The projection on the tape at the step of the event, for a tied anchor | A tied block whose anchor position matters to the output, against central differences that move the state of the event |
 | 3 | The multipliers of the augmented constraints in the State, held as found | `bk_node_distance` and `bk_linear_constraint_set`, with the augmentation tolerance tightened until the differences stop moving |
-| 4 | History arrays for a material, with one material that has an internal variable | A relaxation test on one element against the closed form, then central differences through several time steps |
+| 4 | History arrays for a material, with one material that has an internal variable. Done on `main` for FEBio's `viscoelastic` (section 5), also at alpha_f below 1 | A relaxation test on one element against the closed form, then central differences through several time steps |
 
 ### Decision points
 
