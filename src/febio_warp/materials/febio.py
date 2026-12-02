@@ -586,8 +586,8 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
                         "material parameter",
                         f"{where}.tangent_scale",
                         IMPLEMENTED if built else NO_EFFECT,
-                        "scales the Newton tangent only, in FEBio; applied by the brick domain (hex8 solids, quad4 "
-                        'shells) in a run, as in FEBio. A run built with material_tangent="exact" uses the exact '
+                        "scales the Newton tangent only, in FEBio; applied by the brick domain (hex8, penta6 and tet4 "
+                        'solids, shells) in a run, as in FEBio. A run built with material_tangent="exact" uses the exact '
                         "tangent in its place, and iteration counts and step sizes can then differ"
                         if built
                         else "scales the Newton tangent only in FEBio; the exact tangent is used here, "

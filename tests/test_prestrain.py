@@ -36,6 +36,13 @@ too. Three more blocks have a constraint:
     ps_gpa_uncoupled_block       the uncoupled in-situ block with the
                                  "prestrain" constraint
 
+And three of tet4, each hex8 of a block above split into six (the one point
+of FETet4G1, on the dedicated kernels):
+
+    ps_tet4_block_held                ps_block_held, on both routes of tet4
+    ps_gpa_tet4_block                 ps_gpa_block
+    ps_in_situ_constraint_tet4_block  ps_in_situ_constraint_block
+
 Without FEBio: the wrapper is the child at F Fp; its energy, stress and
 tangent are consistent; gradients with respect to the ramp, the child's
 parameters and F0; what the binding reads and what it refuses.
@@ -496,6 +503,54 @@ class ConstraintTests(unittest.TestCase):
         free = run(build_system(model, device=DEVICE))
         self.assertGreater(abs(free.states[-1].displacement).max(), 0.05)
         self.assertLess(moved, 1e-3 * abs(free.states[-1].displacement).max())
+
+    def test_tet4_against_febio(self):
+        """`ps_gpa_tet4_block`: the "prestrain" constraint on tet4 parts, with
+        FEBio's 13 iterations over its 4 augmentations; one correction per
+        element, tet4 having one point."""
+        ref, model = load("ps_gpa_tet4_block")
+        self.assertTrue(inspect_model(model).runnable)
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
+        results = run(system)
+        (constraint,) = system.augmentations
+        self.assertEqual(constraint.correction().shape, (72, 1, 3, 3))
+        self.assertGreater(abs(constraint.correction() - np.eye(3)).max(), 0.01)
+        self.assertLess(constraint.errors[0], constraint.tolerance)
+        self.assertEqual([state.iterations for state in results.states[1:]], [13])
+        _, u_ref = record_of(ref, "ux")
+        _, s_ref = record_of(ref, "sx")
+        u = results.states[-1].displacement
+        s = np.asarray(results.states[-1].stress["Part1"]).reshape(s_ref[-1].shape)
+        np.testing.assert_allclose(u, u_ref[-1], rtol=0, atol=1e-11)
+        np.testing.assert_allclose(s, s_ref[-1], rtol=0, atol=1e-9 * abs(s_ref).max())
+        # The mesh as given stays put, against the same block without the update.
+        _, model = load("ps_gpa_tet4_block")
+        next(s for s in model.other_sections if s.tag == "Constraints").children[0].child("update").value = 0
+        free = run(build_system(model, device=DEVICE))
+        self.assertLess(abs(u).max(), 1e-3 * abs(free.states[-1].displacement).max())
+
+    @full_tier("the in-situ stretch constraint on tet4, and the tet4 block without a constraint on both routes")
+    def test_tet4_the_other_two_against_febio(self):
+        ref, model = load("ps_in_situ_constraint_tet4_block")
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
+        self.assertEqual([state.iterations for state in results.states[1:]], [27])
+        self.compare("ps_in_situ_constraint_tet4_block")
+        for solids in ("dedicated", "warp.fem"):
+            ref, model = load("ps_tet4_block_held")
+            results = run(build_system(model, device=DEVICE, **{**FEBIO_4_13, "solids": solids}))
+            self.assertEqual([state.iterations for state in results.states[1:]], [3] * 10)
+            _, s_ref = record_of(ref, "sx")
+            s = np.stack([state.stress["Part1"] for state in results.states]).reshape(s_ref.shape)
+            np.testing.assert_allclose(s[1:], s_ref[1:], rtol=0, atol=1e-9 * abs(s_ref).max(), err_msg=solids)
+
+    def test_the_warp_fem_route_is_refused_by_name(self):
+        """The `warp.fem` domain keeps its geometry by element, so a
+        constraint cannot write a prestrain per point there: the build says
+        so instead of running the input with the prestrain as given."""
+        for case in ("ps_gpa_tet4_block", "ps_gpa_block"):
+            _, model = load(case)
+            with self.assertRaisesRegex(ValueError, "warp.fem"):
+                build_system(model, device=DEVICE, solids="warp.fem")
 
     def test_settings_and_what_is_refused(self):
         _, model = load("ps_gpa_block")

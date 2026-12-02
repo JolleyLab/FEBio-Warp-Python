@@ -200,11 +200,6 @@ def _by_part(field: str):
     return values
 
 
-def _strain_note(model) -> str:
-    missing = [b.name for b in model.mesh.blocks if b.febio_type == "tet4"]
-    return f"not for tet4 part(s) {', '.join(missing)}: not produced for tet4 yet" if missing else ""
-
-
 def _reaction_forces(model, state):
     return state.reaction_force
 
@@ -294,8 +289,9 @@ register(PlotVariable("displacement", "FEPlotNodeDisplacement", "nodal", PLT_VEC
 # points (writeAverageElementValue). Not written for a rigid part.
 register(PlotVariable("stress", "FEPlotElementStress", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("stress")))
 # FEPlotLagrangeStrain(PLT_MAT3FS, FMT_ITEM): the mean over the integration
-# points of E = (F^T F - 1) / 2. Produced by the brick domain (hex8 and quad4
-# shells); other parts are left out.
+# points of E = (F^T F - 1) / 2. Produced by the brick domain (hex8, penta6
+# and tet4 solids and the shells); other parts are left out: a rigid part, and
+# a solid through warp.fem (build_system(model, solids="warp.fem")).
 register(
     PlotVariable(
         "Lagrange strain",
@@ -304,7 +300,6 @@ register(
         PLT_MAT3FS,
         FMT_ITEM,
         _by_part("lagrange_strain"),
-        note=_strain_note,
     )
 )
 # FEPlotNodeReactionForces(PLT_VEC3F, FMT_NODE): the nodal load of the

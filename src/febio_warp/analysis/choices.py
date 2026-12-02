@@ -248,15 +248,22 @@ CHOICES = (
         ),
     ),
     Choice(
-        area="hex8 solids",
+        area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",
         febio="dedicated",
         values={
-            "dedicated": "the hand-written brick kernel, as FEBio's elastic solid domain",
-            "warp.fem": "the same element through warp.fem (static only)",
+            "dedicated": (
+                "the kernels of the brick domain, as FEBio's elastic solid domain: hex8 with FEBio's eight "
+                "points, tet4 with its one point (FE_TET4G1)"
+            ),
+            "warp.fem": "the same elements through warp.fem, the second implementation that cross-checks the first",
         },
-        why="both follow FEBio's formulation; the dedicated kernel also has the mass",
+        why=(
+            "both follow FEBio's formulation and give the same residual, tangent and mass to round-off; the "
+            "dedicated kernels also have FEBio's tangent_scale, material geometry at the integration point "
+            "(prestrain constraints) and the strain outputs (docs/design/elements.md, section 3)"
+        ),
     ),
 )
 

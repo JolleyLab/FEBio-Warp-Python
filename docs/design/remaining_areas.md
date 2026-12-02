@@ -275,7 +275,7 @@ Four choices made in the open drafts carry through every note. If review changes
 | --- | --- | --- |
 | Unknowns numbered by (node, variable), 3x3 blocks, constrained components masked | Run path, point 1 for review | All; most of all dynamics (velocity and acceleration arrays), constraints and the linear solve |
 | FEBio's residual sign (external minus internal) in every term | Run path, point 3 | Contact in the run |
-| Dedicated kernels for hex8 (the default since November 28) and quad4 shells; `warp.fem` for tet4, and for hex8 on request | Run path, section 5 | Elements |
+| Dedicated kernels for hex8 (the default since November 28), tet4 (the default since December 2) and quad4 shells; `warp.fem` for hex8 and tet4 on request | Run path, section 5 | Elements |
 | One `Term` contract for domains, loads, trusses, springs and contact | Run path, point 2 | Dynamics, chordae, contact in the run |
 
 ## 9. What was found while writing these

@@ -9,6 +9,8 @@
     --contact       "smooth" (the default of this tool) or "febio" (the
                     default of a run: the interfaces as the input has them)
     --febio         FEBio's value in every other area as well
+    --solids        "dedicated" (the default of a run: hex8 and tet4 on the
+                    kernels of the brick domain) or "warp.fem"
     --material-tangent   "febio" (the default of a run: a material's
                     tangent_scale applied) or "exact"; given, it also
                     overrides --febio
@@ -54,6 +56,7 @@ def main(argv=None):
     parser.add_argument("nonlinear")
     parser.add_argument("linear_solver")
     parser.add_argument("--contact", default="smooth")
+    parser.add_argument("--solids", default=None)
     parser.add_argument("--febio", action="store_true")
     parser.add_argument("--material-tangent", default=None)
     parser.add_argument("--stop", type=float, default=None)
@@ -104,6 +107,8 @@ def main(argv=None):
     chosen.update(contact=args.contact, nonlinear=args.nonlinear)
     if args.material_tangent is not None:
         chosen.update(material_tangent=args.material_tangent)
+    if args.solids is not None:
+        chosen.update(solids=args.solids)
     system = build_system(model, device=args.device, **chosen)
     tangent_scale = sorted(
         {t.tangent_scale for t in system.terms if getattr(t, "apply_tangent_scale", False) and t.tangent_scale != 1.0}
@@ -138,6 +143,7 @@ def main(argv=None):
         device=args.device,
         nonlinear=args.nonlinear,
         material_tangent=system.choices["material_tangent"],
+        solids=system.choices["solids"],
         linear_solver=args.linear_solver,
         contact=args.contact,
         tangent_scale_applied=tangent_scale,

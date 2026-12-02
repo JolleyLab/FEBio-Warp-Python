@@ -8,8 +8,12 @@ Why this exists
     quadrature, integration of a linear form to a nodal vector and of a
     bilinear form to a block sparse matrix, in double precision, and it is
     differentiable under wp.Tape. This domain uses those pieces and adds only
-    the two integrands. It gives tet4 without a hand-written element, and for
-    hex8 it is an independent second implementation next to BrickDomain.
+    the two integrands. For hex8 and for tet4 it is an independent second
+    implementation next to BrickDomain, which is the default for both (tet4
+    since December 2, 2026; until then this was the only tet4): asked for
+    with build_system(model, solids="warp.fem"), and the cross-check of the
+    dedicated kernels in tests/test_run_path_fem.py and
+    tests/test_tet4_dedicated.py.
 
 FEBio counterpart
     FEElasticSolidDomain. FEBio's node order for hex8 and tet4 is the order
@@ -42,7 +46,9 @@ Mass
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEElasticSolidDomain.cpp
 
 Limits
-    One element type per domain. No per-point history. Shells are not
+    One element type per domain. No per-point history, no `tangent_scale`,
+    no material geometry per integration point and no strain output: the
+    dedicated kernels have those. Shells are not
     covered: warp.fem has no thick shell element. tet4 with FEBio's
     four-point rule (`tet_integration` GAUSS4) is not built, in the
     stiffness or in the mass.

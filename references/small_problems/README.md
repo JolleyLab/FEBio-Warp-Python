@@ -37,7 +37,9 @@ the pinned build; docs/design/materials.md); five material point inputs of
 FEBio's two transversely isotropic Mooney-Rivlin forms (`mp_coupled_trans_iso_mooney_rivlin_*`,
 `mp_trans_iso_mooney_rivlin_*`) and two blocks with the prestrain generator `in-situ stretch`
 (`ps_in_situ_block`, `ps_in_situ_uncoupled_block`; `tests/test_prestrain.py`), and three with a prestrain
-constraint (`ps_gpa_block`, `ps_in_situ_constraint_block`, `ps_gpa_uncoupled_block`); sixteen material point
+constraint (`ps_gpa_block`, `ps_in_situ_constraint_block`, `ps_gpa_uncoupled_block`), and three of these
+blocks with every hex8 split into six tet4 (`ps_tet4_block_held`, `ps_gpa_tet4_block`,
+`ps_in_situ_constraint_tet4_block`; the pinned build); sixteen material point
 inputs added December 2 for leaflet and patch materials (the pinned build): `mp_mooney_rivlin_*`,
 `mp_coupled_mooney_rivlin_*`, `mp_veronda_westmann_general`, `mp_coupled_veronda_westmann_general`,
 `mp_arruda_boyce_general`, `mp_yeoh_*`, a fiber on its own (`mp_fiber_exp_pow_uniaxial`) and fibers in

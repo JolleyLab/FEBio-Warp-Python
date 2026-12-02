@@ -967,6 +967,39 @@
   ]
  },
  {
+  "case": "ps_tet4_block_held",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "neo-Hookean",
+   "prestrain gradient",
+   "ElementData mat3",
+   "tet4"
+  ]
+ },
+ {
+  "case": "ps_gpa_tet4_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "neo-Hookean",
+   "prestrain gradient",
+   "constraint prestrain",
+   "tet4"
+  ]
+ },
+ {
+  "case": "ps_in_situ_constraint_tet4_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "coupled trans-iso Mooney-Rivlin",
+   "in-situ stretch",
+   "constraint in-situ stretch",
+   "tet4"
+  ]
+ },
+ {
   "case": "ve_neo_hookean_point",
   "tier": 0,
   "tags": [

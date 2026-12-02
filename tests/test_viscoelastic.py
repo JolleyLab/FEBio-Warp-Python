@@ -331,8 +331,8 @@ class BindingTests(unittest.TestCase):
                 self.assertIn(expected, {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
 
     def test_a_part_of_tet4_is_refused(self):
-        """History is in the hex8, penta6 and shell kernels; tet4 runs
-        through warp.fem, which has none."""
+        """History is compared with FEBio on hex8, penta6 and shell parts;
+        tet4 is refused until it has a comparison of its own."""
         _, model = load("ve_block_relax")
         self.assertTrue(inspect_model(model).runnable)
         model.mesh.blocks[0].febio_type = "tet4"

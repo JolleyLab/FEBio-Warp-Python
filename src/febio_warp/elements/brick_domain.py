@@ -1,4 +1,4 @@
-"""Brick domain: hex8 solids and quad4 shells as one term.
+"""Brick domain: hex8, penta6 and tet4 solids and quad4 and tri3 shells as one term.
 
 TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 The element mathematics is that of the fixture in elements/brick8.py, which
@@ -469,15 +469,16 @@ def _make_newton_tangent_kernel(bound):
 
 
 class BrickDomain(Term):
-    """One element block with one material: FEBio "elastic-solid" on hex8 or
-    on penta6, or "elastic-shell" on quad4 or tri3 (front and back face as
+    """One element block with one material: FEBio "elastic-solid" on hex8,
+    on penta6 or on tet4, or "elastic-shell" on quad4 or tri3 (front and back face as
     the two faces of the brick or of the wedge).
 
     The kernels are those of an isoparametric solid with n nodes and Q
     integration points; the element gives the tables (elements/brick8.py,
     `element_tables`). hex8 and the quad4 shell: FEHex8G8, 8 nodes and 8
     points. penta6 and the tri3 shell: FEPenta6G6, 6 nodes and 6 points (the
-    dedicated wedge kernel of docs/design/elements.md, section 6).
+    dedicated wedge kernel of docs/design/elements.md, section 6). tet4:
+    FETet4G1, 4 nodes and FEBio's default of one point.
 
     A tri3 shell as a wedge. FEBio's shell interpolates the position through
     the thickness between the back face and the front face of the element,
