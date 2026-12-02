@@ -7,29 +7,27 @@ this code has a form that suits a GPU and gradients better than FEBio's, and
 FEBio's form beside it. Each such area has one argument of `build_system`
 with FEBio's behavior as one of its values. This module is the one list of
 them: the argument, the values, which is the default, which is FEBio's and
-which is the best here.
+which is the one of the preset of this code.
 
     build_system(model)                          the defaults below
     build_system(model, contact="smooth")        the smooth contact potential
     build_system(model, **FEBIO)                 FEBio's value in every area
-    build_system(model, **BEST)                  the best value here in every area
+    build_system(model, **FEBIO_WARP)            the preset of this code
 
-The rule (issue 70). An input is run as FEBio would run it: a default
-differs from FEBio's value only where the input is silent, the converged
-solution is the same, and the difference was measured and written down
-(docs/design/deviations.md, "Defaults, and FEBio's value for each"). What
-works best in this code is not always what works best in FEBio, so the best
-values are a set of their own, BEST, and an input can ask for them, or for
-any single value, in a line that FEBio skips:
+The rule (issue 70, with Steve Maas). An existing FEBio input is run as
+FEBio would run it: a default differs from FEBio's value only where the
+input is silent, the converged solution is the same, and the difference was
+measured and written down (docs/design/deviations.md, "Defaults, and
+FEBio's value for each"). A formulation that differs substantially has a
+name of its own (the contact type `smooth contact potential`). The settings
+that suit this code, where they are not FEBio's, are a preset of the run,
+FEBIO_WARP: `--preset febio_warp` on the command line. They are not written
+into the input, which should not need to know which solver runs it.
 
-    <?febio_warp preset="best"?>
-    <?febio_warp contact="smooth" material_tangent="exact"?>
-
-`settings_of_input` reads that line. An argument given to `build_system`
-comes before the input's line, and the line before the defaults. The
-coverage report of the system has a row for each setting taken from the
-input and for each value in use that is not FEBio's, and `describe` prints
-the choices of a system.
+Which settings a run uses is said where it is run: `describe` prints the
+choices of a system, with the ones that change the model first, and the
+coverage report of the system has a row for each value in use that is not
+FEBio's.
 """
 
 from __future__ import annotations
@@ -48,8 +46,11 @@ class Choice:
         febio: The value that gives FEBio's behavior.
         values: Each value with one line on what it is.
         why: Why the default is what it is, with where it was measured.
-        best: The value that works best in this code, where that is not the
-            default (an input or a run asks for it; BEST).
+        febio_warp: The value of the preset of this code, where that is not
+            the default (FEBIO_WARP; a run asks for it).
+        changes_model: The values that change the model, and so the
+            converged solution, and not only the path to it. `describe`
+            puts them first.
     """
 
     area: str
@@ -58,7 +59,8 @@ class Choice:
     febio: str
     values: dict
     why: str
-    best: str | None = None
+    febio_warp: str | None = None
+    changes_model: tuple = ()
 
 
 CHOICES = (
@@ -67,7 +69,8 @@ CHOICES = (
         argument="contact",
         default="febio",
         febio="febio",
-        best="smooth",
+        febio_warp="smooth",
+        changes_model=("smooth",),
         values={
             "febio": (
                 "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential (the normal "
@@ -81,11 +84,11 @@ CHOICES = (
             ),
         },
         why=(
-            "FEBio's law is the default: the smooth form is another model, so an input or a run has to ask for it. "
-            "It is the best here: a smooth contact energy with an exact tangent, which gradients through closure "
-            "need, and the open mitral input closes with it in 58 s on a Tesla P100, where FEBio's law stops near "
-            "time 0.0135 in this code as it does in FEBio 4.13.0 (docs/design/contact_in_run.md, 'What changed "
-            "from v0.9')"
+            "FEBio's law is the default: the smooth form is another model, so it has a name of its own and has to be "
+            "asked for. It is the form of the preset of this code: a smooth contact energy with an exact tangent, "
+            "which gradients through closure need, and the open mitral input closes with it in 58 s on a Tesla "
+            "P100, where FEBio's law stops near time 0.0135 in this code as it does in FEBio 4.13.0 "
+            "(docs/design/contact_in_run.md, 'What changed from v0.9')"
         ),
     ),
     Choice(
@@ -165,7 +168,7 @@ CHOICES = (
         argument="material_tangent",
         default="febio",
         febio="febio",
-        best="exact",
+        febio_warp="exact",
         values={
             "exact": "the derivative of the stress: a material's tangent_scale is not applied, whatever its value",
             "febio": (
@@ -186,6 +189,7 @@ CHOICES = (
         argument="springs",
         default="febio",
         febio="febio",
+        changes_model=("smooth",),
         values={
             "febio": "the springs as the input has them",
             "smooth": (
@@ -200,6 +204,7 @@ CHOICES = (
         argument="trusses",
         default="febio",
         febio="febio",
+        changes_model=("tension-only", "smooth"),
         values={
             "febio": "the trusses as the input has them: FEBio's linear truss carries compression",
             "tension-only": (
@@ -234,13 +239,14 @@ CHOICES = (
 FEBIO = {c.argument: c.febio for c in CHOICES}
 #: The defaults: what build_system(model) uses.
 DEFAULTS = {c.argument: c.default for c in CHOICES}
-#: The values that work best in this code: build_system(model, **BEST), the
-#: option --best of the runner, or <?febio_warp preset="best"?> in an input.
-#: Where FEBio's settings and the best here differ (the smooth contact
-#: potential; the exact material tangent in place of a `tangent_scale`).
-BEST = {c.argument: c.best or c.default for c in CHOICES}
-#: The named sets an input or a run can ask for.
-PRESETS = {"febio": FEBIO, "best": BEST}
+#: The preset of this code: build_system(model, **FEBIO_WARP), or
+#: `--preset febio_warp` of the runner. The values that suit this code where
+#: they are not FEBio's: the smooth contact potential, and the exact material
+#: tangent in place of a `tangent_scale`. Not "the best": which settings are
+#: best depends on the model (Steve Maas, issue 70).
+FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
+#: The named sets a run can ask for.
+PRESETS = {"febio": FEBIO, "febio_warp": FEBIO_WARP}
 
 
 def choice(argument: str) -> Choice:
@@ -257,43 +263,58 @@ def check(argument: str, value: str) -> str:
     return value
 
 
-def settings_of_input(run_settings: dict) -> dict:
-    """The choices an input asks for in its <?febio_warp ...?> line, as
-    {argument: value}: a preset first, if it names one, then each single
-    setting over it.
-
-    Args:
-        run_settings: `Model.run_settings`, the names and values as written.
-
-    Raises:
-        ValueError: A name that is not `preset` or the argument of a choice,
-            or a value the area does not have. The message lists what there is.
-    """
-    chosen = {}
-    preset = run_settings.get("preset")
-    if preset is not None:
-        if preset not in PRESETS:
-            listed = ", ".join(f'"{p}"' for p in PRESETS)
-            raise ValueError(f"<?febio_warp preset={preset!r}?> in the input: preset must be one of {listed}")
-        chosen.update(PRESETS[preset])
-    for name, value in run_settings.items():
-        if name == "preset":
-            continue
-        if name not in DEFAULTS:
-            listed = ", ".join(["preset", *DEFAULTS])
-            raise ValueError(f"<?febio_warp {name}=...?> in the input: not a setting of a run (there are: {listed})")
-        chosen[name] = check(name, value)
-    return chosen
+def changes_model(chosen: dict | None = None) -> list:
+    """The areas in which the values in use change the model, and so the
+    converged solution: [(Choice, value)]."""
+    chosen = {**DEFAULTS, **(chosen or {})}
+    return [(c, chosen[c.argument]) for c in CHOICES if chosen[c.argument] in c.changes_model]
 
 
 def describe(chosen: dict | None = None) -> str:
     """The areas as text, one per line: the value in use (the defaults when
-    `chosen` is not given), and FEBio's value where it is another."""
+    `chosen` is not given), and FEBio's value where it is another. The areas
+    whose value changes the model come first and say so."""
     chosen = {**DEFAULTS, **(chosen or {})}
     lines = []
-    for c in CHOICES:
+    for c in sorted(CHOICES, key=lambda c: chosen[c.argument] not in c.changes_model):
         value = chosen[c.argument]
-        same = value == c.febio
-        tail = "FEBio's" if same else f"not FEBio's; for FEBio's: {c.argument}=\"{c.febio}\""
+        if value == c.febio:
+            tail = "FEBio's"
+        elif value in c.changes_model:
+            tail = f"CHANGES THE MODEL, not FEBio's; for FEBio's: {c.argument}=\"{c.febio}\""
+        else:
+            tail = f"not FEBio's; for FEBio's: {c.argument}=\"{c.febio}\""
         lines.append(f'{c.area}: {c.argument}="{value}" ({tail}). {c.values[value]}')
     return "\n".join(lines)
+
+
+def summary(chosen: dict | None = None, preset: str | None = None) -> str:
+    """What a run prints before it starts: which set of settings is in use,
+    by name (the defaults, or a preset, with any single setting changed from
+    it), what differs from FEBio, and first of all whether the model itself
+    is changed. Then `describe`, one line per area.
+
+    Args:
+        chosen: The values in use, `system.choices`; the defaults if not given.
+        preset: The preset the run was asked for, a key of PRESETS, if any.
+            Without it the values are named as a preset where they are
+            exactly one, and as the defaults with changes otherwise.
+    """
+    chosen = {**DEFAULTS, **(chosen or {})}
+    named = {"the defaults": DEFAULTS, **{f"preset {name}": values for name, values in PRESETS.items()}}
+    base = f"preset {preset}" if preset else next((n for n, v in named.items() if chosen == v), "the defaults")
+    changed = ", ".join(f'{a}="{chosen[a]}"' for a in chosen if chosen[a] != named[base][a])
+    if changed:
+        base = f"{base}, with {changed}"
+    other = [c for c in CHOICES if chosen[c.argument] != c.febio]
+    lines = [f"Settings of this run: {base}."]
+    if not other:
+        lines.append("FEBio's value in every area.")
+    else:
+        lines.append(f"Not FEBio's value in {len(other)} of {len(CHOICES)} areas: {', '.join(c.area for c in other)}.")
+    for c, value in changes_model(chosen):
+        lines.append(
+            f"NOT FEBIO'S MODEL: {c.area}, {c.argument}=\"{value}\". Results differ from FEBio's by more than the "
+            f'path of the iteration. For FEBio\'s: {c.argument}="{c.febio}".'
+        )
+    return "\n".join([*lines, describe(chosen)])

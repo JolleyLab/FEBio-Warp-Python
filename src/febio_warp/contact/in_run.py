@@ -102,11 +102,10 @@ FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will no
 #:
 #: The input decides (`tier_of`): a `contact potential` runs "febio" and a
 #: `smooth contact potential` runs "smooth". A run built with
-#: contact="smooth", or an input with the line <?febio_warp
-#: contact="smooth"?>, runs every contact potential as "smooth"
-#: (analysis/choices.py). The smooth form is the best in this code and
-#: FEBio's law is the default, since an input is run as FEBio runs it
-#: (issue 70). From November 28 to December 1, 2026 a `contact potential`
+#: contact="smooth", which the preset of this code includes
+#: (`--preset febio_warp`; analysis/choices.py), runs every contact
+#: potential as "smooth". FEBio's law is the default, since an input is run
+#: as FEBio runs it (issue 70). From November 28 to December 1, 2026 a `contact potential`
 #: ran "smooth" unless told otherwise.
 #:
 #:   "febio"   FEBio's: the normal test w_tol, and weights from the current

@@ -9,10 +9,10 @@ examples/valve/mitral_closure.py, which takes a minute or more and is run by
 hand; what was measured there is in docs/design/contact_in_run.md.
 
 This test runs the same model to time 0.0045 of 0.02, which is past the time
-the leaflets first meet (0.003), with the best settings of this code (BEST of
-analysis/choices.py, what <?febio_warp preset="best"?> in an input asks for)
-and the cuDSS solver, and compares a few numbers of the run with the values
-stored below. The best settings follow the input's Newton strategy, BFGS with
+the leaflets first meet (0.003), with the preset of this code (FEBIO_WARP of
+analysis/choices.py; `--preset febio_warp` of the runner) and the cuDSS
+solver, and compares a few numbers of the run with the values stored below.
+The preset follows the input's Newton strategy, BFGS with
 max_ups 10, with the smooth contact form and the exact material tangent: the
 input's `tangent_scale` of 10, which costs iterations, is not applied. It is a check that
 nothing changed, not a comparison with FEBio: the stored values are this
@@ -54,13 +54,13 @@ STORED = dict(
 class FirstContactOfTheOpenMitralInput(unittest.TestCase):
     @full_tier("the open mitral input to its first leaflet contact with cuDSS; about 20 s on a GPU")
     def test_run_to_first_contact_is_unchanged(self):
-        from febio_warp.analysis.choices import BEST
+        from febio_warp.analysis.choices import FEBIO_WARP
         from febio_warp.analysis.steps import build_system, run
         from febio_warp.io import read_feb
 
         model = read_feb(MITRAL)
         model.steps[0].control.set("time_steps", TIME_STEPS)
-        system = build_system(model, device=DEVICE, **BEST)
+        system = build_system(model, device=DEVICE, **FEBIO_WARP)
         self.assertEqual((system.choices["contact"], system.choices["material_tangent"]), ("smooth", "exact"))
         results = run(system, linear_solver="cudss")
 

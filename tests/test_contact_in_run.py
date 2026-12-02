@@ -28,7 +28,7 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import SolveError
-from febio_warp.io import read_feb, write_feb
+from febio_warp.io import read_feb
 from febio_warp.solvers.nonlinear.newton import NewtonSettings, solve_step
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
@@ -140,9 +140,9 @@ class SmoothTierTests(unittest.TestCase):
     decisions K6 and K7): no normal test, exclusion by neighbors and by
     reference distance, reference weights. Not FEBio's model: FEBio's form
     is what a `contact potential` runs and what the comparisons with FEBio
-    use. The smooth form is contact="smooth" of a run, the line
-    <?febio_warp contact="smooth"?> of an input, or the type `smooth
-    contact potential`."""
+    use. The smooth form is the type `smooth contact potential` of an
+    input, or contact="smooth" of a run, which the preset of this code
+    includes."""
 
     def at_the_end(self, case, tier):
         _, model = load(case)
@@ -195,36 +195,6 @@ class SmoothTierTests(unittest.TestCase):
         path = pathlib.Path(folder) / "smooth.feb"
         path.write_text(text)
         return read_feb(path)
-
-    def test_a_line_of_the_input_chooses_the_form(self):
-        """The fold input as FEBio reads it, with one line more that FEBio
-        skips (checked with FEBio 4.13.0, which runs such a file to normal
-        termination): <?febio_warp contact="smooth"?> before the root
-        element. The run of that file is the run built with
-        contact="smooth", and the file written back keeps the line."""
-        ref = json.loads((CASES / "febio" / "sh_self_contact_fold.json").read_text())
-        text = (CASES / ref["input"]).read_text()
-        at = text.index("<febio_spec")
-        with tempfile.TemporaryDirectory() as folder:
-            path = pathlib.Path(folder) / "with_line.feb"
-            path.write_text(text[:at] + '<?febio_warp contact="smooth"?>\n' + text[at:])
-            model = read_feb(path)
-            write_feb(model, pathlib.Path(folder) / "again.feb")
-            again = read_feb(pathlib.Path(folder) / "again.feb")
-        self.assertEqual(model.run_settings, {"contact": "smooth"})
-        self.assertEqual(again.run_settings, model.run_settings)
-        self.assertEqual(model.contact[0].type, "contact potential")  # the model is FEBio's own
-        system = build_system(model, device=DEVICE)
-        (contact,) = contact_terms(system)
-        self.assertEqual((system.choices["contact"], contact.tier), ("smooth", "smooth"))
-        results = run(system)
-        _, plain = load("sh_self_contact_fold")
-        self.assertEqual(plain.run_settings, {})
-        by_argument = run(build_system(plain, device=DEVICE, contact="smooth"))
-        self.assertEqual([s.iterations for s in results.states], [s.iterations for s in by_argument.states])
-        np.testing.assert_allclose(
-            results.states[-1].displacement, by_argument.states[-1].displacement, rtol=0, atol=1e-12
-        )
 
     def test_the_type_of_the_input_chooses_the_form(self):
         """An input that names `smooth contact potential` runs the smooth
