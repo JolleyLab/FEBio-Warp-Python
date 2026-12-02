@@ -4103,6 +4103,10 @@ def main() -> None:
     from generate_sliding import cases as sliding_cases
 
     cases.update(sliding_cases())
+    # Tied-elastic contact (generate_tied_elastic.py).
+    from generate_tied_elastic import cases as tied_elastic_cases
+
+    cases.update(tied_elastic_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

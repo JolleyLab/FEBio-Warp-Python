@@ -47,7 +47,7 @@ from ..compiled import inspect, shell_directors, shell_thickness
 from ..constraints import linear_constraint_set, node_distance, rigid, rigid_system, rigid_wall, slide_line
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import body_nodes, rigid_unknowns
-from ..contact import edge_to_surface, sliding_elastic, sticky, tied
+from ..contact import edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
@@ -310,7 +310,7 @@ def part_nodal_mass(model, block, fields) -> tuple:
 def contact_support(record, model):
     """Coverage of one contact record, by its type."""
     known = None
-    for module in (sliding_elastic, sticky, tied):
+    for module in (sliding_elastic, sticky, tied, tied_elastic):
         known = module.inspect_contact(record, model)
         if known is not None:
             break
@@ -849,6 +849,10 @@ def build_system(
             continue
         if record.type == tied.TYPE:
             terms.append(tied.TiedNodeOnFacet(record, model, fields, device))
+            terms[-1].steps = steps
+            continue
+        if record.type == tied_elastic.TYPE:
+            terms.append(tied_elastic.TiedElastic(record, model, fields, device))
             terms[-1].steps = steps
             continue
         terms.append(ContactPotentialInRun(record, model, fields, device, tier=tier_of(record, contact)))

@@ -66,6 +66,7 @@ flowchart TB
 | `contact/sticky.py` | Added November 29; since December 2 a setting of the anchored-point term. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
 | `contact/sliding_pair.py` | Added December 2. `SlidingElasticPair`: the same interface where the secondary surface can move: forces on both surfaces, FEBio's stiffness, two passes, `auto_penalty`, `offset`, `tension` 0 or 1. See [Sliding-elastic between two deformable bodies](#sliding-elastic-between-two-deformable-bodies) below. |
 | `contact/sticky.py` | Added November 29. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
+| `contact/tied_elastic.py` | Added December 2. `TiedElastic`: FEBio's `tied-elastic` interface in its penalty form: the integration points of the primary surface are tied to the points of the secondary they project on at activation, at the separation they have then. See [Tied-elastic contact](#tied-elastic-contact) below. |
 | `tests/test_contact_potential.py` | Law continuity; force against finite differences of the energy and tangent action against finite differences of the force, in the blend region, in the stiff core, and with radius offsets; assembled symmetry; PSD projection; tape gradient in both weight modes; parameter adjoint against finite differences; exclusion rules; guards for coincident and overlapping points; pair classes; current weights; pair multiplicity; BSR against the matrix-free action; FEBio block translation; FEBio's contact diagnostic check; metrics. FP64. Run on CPU and on a GPU: `FEBIO_WARP_TEST_DEVICE=cuda:0` runs the same checks on a GPU, and one graph-capture test runs only there. |
 | `tests/test_contact_from_model.py`, `tests/test_contact_in_run.py`, `tests/test_contact_objectives.py`, `tests/test_contact_intersections.py`, `tests/test_sliding_elastic.py` | The tests of the files added November 28: a FEBio record to contact parameters, contact in a run against FEBio, the smooth measures, the intersection test, and the sliding-elastic interface. `tests/test_sticky.py`: the sticky interface against FEBio on seven small cases, its forces, stiffness and attachment state. `tests/test_tied.py`: the tied interface against FEBio on suite `co26` and six small cases. |
 | `examples/contact/point_spacing.py` | The lattice sums behind the point-spacing rule. |
@@ -313,6 +314,40 @@ So nearly every factorization of a sliding pair comes with an analysis under pla
 **Not built.** Friction and `knmult` 1; augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on other materials. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
 
 **Gradients.** Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative of the force, and the exact one is not built for this case; the facet of a point is an event, held as found, and the release in tension is a kink of the force. The penalty is a device array and would carry a gradient once the exact tangent exists.
+## Tied-elastic contact
+
+Added December 2, 2026 (Handoff K, K2-3): `contact/tied_elastic.py`, `tests/test_tied_elastic.py`. FEBio's `tied-elastic` in its penalty form: two surfaces held at the separation they have when the interface is activated. It is the anchored-point force of [valve_workflow.md](valve_workflow.md#41-the-same-contacts-read-from-febios-source-and-its-test-suite), section 4.1, with the points at the integration points of the primary facets.
+
+**What FEBio does** (`FEBioMech/FETiedElasticInterface.cpp`, `FECore/FENormalProjection.cpp` at `e4df3f8`). At every integration point of a primary facet, with r the point, J the current area factor and nu the current normal:
+
+| | FEBio | Where |
+| --- | --- | --- |
+| Activation | Once, when the step in which the interface starts to act begins. Of the secondary facets the ray from r along nu meets at a ray parameter of absolute value below `search_radius`, the one with the smallest absolute value. The facet, its coordinates (r, s) and the gap vector G = q(r, s) - r are kept for good | `Activate`, `InitialProjection`, `FENormalProjection::Project2` |
+| Gap | dg = q(r, s) - r - G: the change of the separation since activation, a vector | `ProjectSurface` |
+| Force | t = eps dg; H_k t J w on node k of the primary facet and -H_l(r, s) t J w on node l of the secondary | `LoadVector` |
+| Stiffness | eps J w N N^T (x) I with N = (H_k, -H_l), and a part for the change of J. With the interface's `symmetric_stiffness` 0 that is the exact derivative of the force, not symmetric; with 1, FEBio's default for this interface, the second part is replaced by its symmetric part | `StiffnessMatrix` |
+| Release | None | |
+| Two passes | A second pass with the surfaces exchanged | |
+| `knmult` | Declared by the class and not used | |
+
+**What is built.** `TiedElastic`: one or two passes; the anchors (facet, facet coordinates, gap vector) found at the first update, or when the step of the interface starts, and never changed; FEBio's forces; both forms of FEBio's stiffness, in a matrix of its own; a penalty that may be on a load curve. In a step whose solver asks for a symmetric matrix the term gives Newton the lower triangle of its stiffness mirrored, which is what FEBio's symmetric format with MKL Pardiso holds of a stiffness that is not symmetric (`CompactSymmMatrix::Assemble` adds the entries with row >= column). The anchors are in the restart record of a kept State under `facet`, `where` and `gap`, per integration point, the first pass and then the second.
+
+**Checked against FEBio 4.13.0** (`references/small_problems`, written by `generate_tied_elastic.py`; `tests/test_tied_elastic.py`; the build with MKL Pardiso; CPU and a Tesla P100, December 2, 2026). The anchors are chosen before the first iterate, so the result does not depend on the iterates.
+
+| Case | What it is | Displacement | Iterations |
+| --- | --- | --- | --- |
+| `te_blocks` | Two blocks whose faces do not match (36 points on 4 facets), 0.1 apart, tied and then sheared and pulled; one pass, the non-symmetric stiffness, a non-symmetric solver | 1.6e-12 | FEBio's in all 10 (3 each) |
+| `te_blocks_two_pass` | Two passes and the symmetric stiffness, under a symmetric solver | 1.7e-12 | FEBio's in all 10 |
+| `te_blocks_stored` | One pass and the non-symmetric stiffness under a solver that asks for a symmetric matrix | 1.7e-12 | FEBio's in all 10: 5, 6, 7, ... 14 |
+| `te_blocks_in_step` | The interface declared in the second of two steps, penalty on a load curve: the separation kept is that of the step's start | 1.7e-12 | FEBio's in all 10 |
+
+The third case shows what the stored triangle costs: the same input converges in 3 iterations per time step with the stiffness as computed, to the same states, and in 5 to 14 with one triangle of it, in FEBio as here.
+
+**The suite's inputs.** Six have this interface: `co52` and `co53` (a rigid body with free components, two steps, augmented Lagrangian), two with a fluid and two with shells on solids. None runs yet; the coverage report names what each needs.
+
+**Not built.** Augmented Lagrangian; `auto_penalty`, which is built with `sliding-elastic` between two deformable bodies and is to be shared from there; facets other than quad4. **Not compared with FEBio:** the surface outputs (zeros for `contact gap` and `contact pressure`, by our reading of `FETiedElasticSurface`).
+
+**Gradients.** Refused (`adjoint_ready` False), as for sticky contact: the anchors are kept for the state being solved and the reverse sweep does not yet put them back per state. After activation nothing here is an event, and with `symmetric_stiffness` 0 the stiffness is the exact derivative of the force, so this interface is ready for the reverse sweep once the anchors are.
 
 ## Initial explorations
 
