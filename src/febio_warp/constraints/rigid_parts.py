@@ -250,9 +250,21 @@ class _Component:
 
 @dataclass
 class RigidLoad:
-    """One `rigid_force` or `rigid_moment` with `load_type` LOAD: the value
-    times its load curve on one component of a body (FERigidBodyForce,
-    FERigidBodyMoment)."""
+    """One `rigid_force` or `rigid_moment` on one component of a body
+    (FERigidBodyForce, FERigidBodyMoment), with `load_type` LOAD or TARGET.
+
+    LOAD      the value times its load curve; with `relative`, plus the
+              reaction of the body on that component when the load was
+              activated
+    TARGET    a line over the analysis step, from the reaction of the body
+              on that component when the load was activated to the value
+              times its load curve: f0 (1 - w) + f1 w with
+              w = (t - t0) / (t1 - t0)
+
+    The reaction is FERigidBody::m_Fr or m_Mr (constraints/rigid_system.py,
+    `reaction`). A load is activated when its step starts; a load of the
+    model at time zero, where the reaction is zero.
+    """
 
     material: str
     component: int  # 0 to 5: x, y, z, Ru, Rv, Rw
@@ -262,6 +274,15 @@ class RigidLoad:
     # Indices of the analysis steps in which the load acts; None for every
     # step (a load of the model).
     steps: tuple | None = None
+    kind: str = "LOAD"  # or "TARGET"
+    relative: bool = False
+    # The reaction taken at activation (FEBio's m_force0, m_value0): set by
+    # the rigid system when the step of the load starts.
+    reference: float = 0.0
+
+    @property
+    def uses_reaction(self) -> bool:
+        return self.kind == "TARGET" or self.relative
 
 
 @dataclass
@@ -300,13 +321,16 @@ def _read_load(model, r) -> tuple:
     c = _LOAD_DOF[r.type].get(str(r.get("dof")))
     if name is None or c is None or value is None or not isinstance(value.value, (int, float)):
         return None, None, None
-    kind = str(r.get("load_type", "LOAD")).upper()
-    if kind not in ("LOAD", "0"):
+    # FEBio's enum: LOAD, FOLLOW, TARGET, by name or by number; LOAD if not given.
+    given = str(r.get("load_type", "LOAD")).strip().upper()
+    kind = {"0": "LOAD", "1": "FOLLOW", "2": "TARGET"}.get(given, given)
+    if kind not in ("LOAD", "TARGET"):
         return None, name, f"{r.type} {r.name or ''}: load_type {kind} is not built"
-    if int(float(r.get("relative", 0))) != 0:
-        return None, name, f"{r.type} {r.name or ''}: relative is not built"
+    # FEBio reads `relative` for LOAD only (FERigidBodyForce::Activate).
+    relative = kind == "LOAD" and int(float(r.get("relative", 0))) != 0
     lc = value.attrs.get("lc")
-    return RigidLoad(name, c, float(value.value), int(lc) if lc else None, r.name or ""), None, None
+    load = RigidLoad(name, c, float(value.value), int(lc) if lc else None, r.name or "", kind=kind, relative=relative)
+    return load, None, None
 
 
 @dataclass

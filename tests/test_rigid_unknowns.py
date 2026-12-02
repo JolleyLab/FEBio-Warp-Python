@@ -36,7 +36,7 @@ the rotation. What is covered:
                 dependent entries, the coverage report naming the open
                 components per step; and what is refused: a prescribed
                 rotation beside an open one (an error in FEBio), a dynamic
-                step after a static one, the load types that are not built,
+                step after a static one, the load type that is not built,
                 gradients
 
 Tolerances. Suite: observed on CPU and on a Tesla P100 (December 2, 2026)
@@ -197,6 +197,43 @@ class FebioAgreementTests(unittest.TestCase):
     def test_tied_nodes_and_a_free_rotation(self):
         self.against_febio("bk_rigid_tied_free", 26)
 
+    def test_released_by_target_loads(self):
+        """`bk_rigid_lid_target`: the lid is moved in x and turned about z
+        in step 1; in step 2 those components are open and a `rigid_force`
+        and a `rigid_moment` of load_type TARGET go from the reaction of
+        the lid at the start of the step to -0.01 and to 0; in step 3 a
+        `rigid_force` with `relative` adds 0.005 to the reaction at the
+        start of that step. Observed 2.7e-12 against FEBio, with FEBio's
+        iterations in every time step (3 3 3 3 3, 6 6 5 4 5, 3 1 1 1 1), on
+        CPU and on a Tesla P100."""
+        ref = json.loads((CASES / "febio" / "bk_rigid_lid_target.json").read_text())
+        model = read_feb(CASES / ref["input"])
+        report = inspect_model(model)
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("load_type TARGET", report.table())
+        self.assertIn("(relative)", report.table())
+        system = build_system(model, device=DEVICE)
+        results, states = run(system, keep_states=True)
+        record = next(r for r in ref["records"] if "ux" in r["data"])
+        logged = np.array(record["values"])
+        u = np.stack([s.displacement[model.mesh.node_index(record["items"])] for s in results.states])
+        self.assertLess(abs(u - logged).max() / abs(logged).max(), 1e-9)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 48), 2)
+        # What the loads read. The TARGET loads took the force and the
+        # torque that held the lid at the end of step 1, which are not
+        # zero; the relative load took the reaction at the end of step 2,
+        # which on an open component in equilibrium is the load applied
+        # there, -0.01.
+        loads = {load.name: load for load in system.rigid._loads}
+        self.assertGreater(abs(loads["let go x"].reference), 1e-3)
+        self.assertGreater(abs(loads["let go w"].reference), 1e-3)
+        self.assertAlmostEqual(loads["more x"].reference, -0.01, delta=1e-8)
+        # And where the lid ends: with the moment gone the rotation about z
+        # is back at zero, and the force in x is -0.005.
+        body = system.fields.bodies[0]
+        self.assertAlmostEqual(states[10].u.numpy()[body.rotation][2], 0.0, delta=1e-8)
+        self.assertAlmostEqual(system.rigid.reaction[0, 0], -0.005, delta=1e-8)
+
 
 def as_unknowns(reading):
     """The reading of rigid_parts with every body that the input moves given
@@ -339,11 +376,7 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("with a rigid body that has open components: built for alpha_f = 1", report.table())
         # Load types that are not built, and a load that is not read.
         base = self.freed()
-        for extra, reason in (
-            ([Record("load_type", {}, "FOLLOW")], "load_type FOLLOW is not built"),
-            ([Record("load_type", {}, "TARGET")], "load_type TARGET is not built"),
-            ([Record("relative", {}, 1)], "relative is not built"),
-        ):
+        for extra, reason in (([Record("load_type", {}, "FOLLOW")], "load_type FOLLOW is not built"),):
             model = copy.deepcopy(base)
             load = Record(
                 "rigid_load",

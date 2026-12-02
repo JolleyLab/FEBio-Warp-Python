@@ -46,9 +46,20 @@ Same as FEBio (source at e4df3f8)
                 (FERigidSolver::RigidStiffnessSolid, FEResidualVector::
                 Assemble), at alpha_f = 1. FEBio's tangent leaves out the
                 change of the arm with the rotation, and so does this one
-    loads       `rigid_force` and `rigid_moment` with load_type LOAD: the
-                value times its load curve on the equation of one component
-                (FERigidBodyForce::LoadVector, FERigidBodyMoment::LoadVector)
+    loads       `rigid_force` and `rigid_moment` on the equation of one
+                component (FERigidBodyForce::LoadVector, FERigidBodyMoment::
+                LoadVector). load_type LOAD: the value times its load curve,
+                plus, with `relative`, the reaction of the body on that
+                component when the load was activated. load_type TARGET: a
+                line over the analysis step from that reaction to the value,
+                which is how the published clip procedure releases its clip
+    reaction    FERigidBody::m_Fr and m_Mr: minus what the terms assemble on
+                the nodes of a body, as a force and as a moment about its
+                center, at the last residual. A nodal load is not counted
+                (FEBio assembles it by another path), nor the loads and the
+                inertia of the body itself. So on a component that is held
+                it is the force that holds it, and on an open one in
+                equilibrium it is the load applied to it
     rigid parts no stiffness, no internal force and no element mass
                 (FERigidSolidDomain); the part is in the term list as
                 geometry (constraints/rigid.py), and carries a body force to
@@ -92,8 +103,8 @@ Different, and why
 Reserved, not implemented
     Initial conditions (`initial_rigid_velocity`,
     `initial_rigid_angular_velocity`), the velocities FEBio gives a body in
-    a static step (a dynamic step after a static one is refused for such a
-    body), the load types FOLLOW and TARGET and `relative` loads,
+    a static step (static and dynamic steps in one run are refused for
+    such a body), the load type FOLLOW,
     connectors, clamped shell nodes, a parent body, the interpolation of the
     row arm with alpha_f below 1, and the body state in the State (it is
     held by this term and committed with the time step, as the beam domain
@@ -231,6 +242,12 @@ def _arms(
 
 
 @wp.kernel
+def _subtract(x: wp.array(dtype=vec3d), y: wp.array(dtype=vec3d)):
+    i = wp.tid()
+    y[i] = y[i] - x[i]
+
+
+@wp.kernel
 def _add_at(
     entries: wp.array(dtype=wp.int32),
     values: wp.array(dtype=vec3d),
@@ -314,6 +331,17 @@ class RigidSystem(Term):
         self.w, self.al, self.h, self.dh = zeros(), zeros(), zeros(), zeros()
         self._vq = zeros()
         self._moved = False  # an update of the bodies was made in this time step
+        # The reaction force and torque of each body (m_Fr, m_Mr), rows as
+        # the entries: at the last converged state, and at the last
+        # residual. Taken only where a load reads it.
+        from ..model.activity import step_spans
+
+        self._spans = step_spans(model)
+        self._loads = [load for b in bodies for load in b.unknown.loads]
+        self._uses_reaction = any(load.uses_reaction for load in self._loads)
+        self.reaction = np.zeros((2 * count, 3))
+        self._reaction_trial = np.zeros((2 * count, 3))
+        self._load_step = None  # the analysis step whose loads were last activated
         self.system = None  # set by build_system: for the time integration of the step
 
     # -- the state of the bodies ---------------------------------------------
@@ -324,7 +352,7 @@ class RigidSystem(Term):
 
     def _entries(self, array: wp.array) -> np.ndarray:
         """(2 bodies, 3) host copy of the entries of the bodies."""
-        return array[self.first : self.first + 2 * len(self.bodies)].numpy()
+        return array[self.first : self.first + 2 * len(self.bodies)].numpy().copy()
 
     def _write_entries(self, array: wp.array, values: np.ndarray) -> None:
         host = wp.array(values, dtype=vec3d, device=self.device)
@@ -332,7 +360,51 @@ class RigidSystem(Term):
 
     # -- Term ----------------------------------------------------------------
 
+    def _take_reaction(self, state: State, assembled: wp.array) -> None:
+        """The reaction force and torque of every body at this residual
+        (FERigidBody::m_Fr, m_Mr): minus what the terms assemble on the
+        nodes of the body, as a force and as a moment about its center
+        (FEResidualVector::Assemble, which FEBio's domains, surface loads
+        and contact interfaces go through). Not counted, as in FEBio: a
+        nodal load, which is assembled component by component
+        (FERigidSolver::AssembleResidual), and the loads and the inertia of
+        the body itself.
+
+        Args:
+            state: The state of the residual.
+            assembled: What the terms before this one have added to the
+                residual: the rigid system is the last term of a system.
+        """
+        from ..loads.nodal_load import NodalLoad
+
+        R = wp.clone(assembled)
+        nodal = [t for t in self.system.terms if isinstance(t, NodalLoad)]
+        if nodal:
+            own = wp.zeros_like(R)
+            for term in nodal:
+                term.residual(state, None, own)
+            wp.launch(_subtract, dim=self.n, inputs=[own], outputs=[R], device=self.device)
+        if self._dynamic(state) is not None and state.a_mass is not None:
+            # The inertial force of the elements, and mass damping.
+            self.system._dynamic_residual(state, R)
+        before = self._entries(
+            R
+        ).copy()  # nothing of the bodies' own is in it yet (a copy: on the host the array is a view)
+        self.reduction.carry_residual(R)
+        self._reaction_trial = -(self._entries(R) - before)
+
     def begin_time_step(self) -> None:
+        if self._uses_reaction and self._load_step != self.fields.step:
+            # A step starts: its loads are activated, and those that read
+            # the reaction take the one of the last converged state
+            # (FERigidBodyForce::Activate; zero at the start of a run).
+            for k, body in enumerate(self.bodies):
+                for load in body.unknown.loads:
+                    starts = load.steps is None and self._load_step is None
+                    starts = starts or (load.steps is not None and load.steps[0] == self.fields.step)
+                    if starts and load.uses_reaction:
+                        load.reference = float(self.reaction[2 * k + load.component // 3, load.component % 3])
+            self._load_step = self.fields.step
         self.Q = self.Qp.copy()
         self.Ui[:] = 0.0
         self.w, self.al, self.h, self.dh = self.wp_.copy(), self.alp.copy(), self.hp.copy(), self.dhp.copy()
@@ -340,6 +412,7 @@ class RigidSystem(Term):
 
     def commit(self, trial_history: Any) -> None:
         self.Qp = self.Q.copy()
+        self.reaction = self._reaction_trial.copy()
         self.wp_, self.alp, self.hp, self.dhp = self.w.copy(), self.al.copy(), self.h.copy(), self.dh.copy()
 
     def rollback(self) -> None:
@@ -352,6 +425,9 @@ class RigidSystem(Term):
             "al": self.alp.copy(),
             "h": self.hp.copy(),
             "dh": self.dhp.copy(),
+            "reaction": self.reaction.copy(),
+            "references": np.array([load.reference for load in self._loads]),
+            "load_step": np.array([-1 if self._load_step is None else self._load_step]),
         }
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
@@ -360,6 +436,13 @@ class RigidSystem(Term):
         self.Q = self.Qp.copy()
         get = lambda key: np.zeros((count, 3)) if data is None else np.array(data[key], dtype=np.float64)
         self.wp_, self.alp, self.hp, self.dhp = get("w"), get("al"), get("h"), get("dh")
+        self.reaction = np.zeros((2 * count, 3)) if data is None else np.array(data["reaction"], dtype=np.float64)
+        self._reaction_trial = self.reaction.copy()
+        references = np.zeros(len(self._loads)) if data is None else np.array(data["references"])
+        for load, reference in zip(self._loads, references):
+            load.reference = float(reference)
+        step = -1 if data is None else int(np.array(data["load_step"]).ravel()[0])
+        self._load_step = None if step < 0 else step
         if data is None and state.a is not None:
             # The start of a run: the angular acceleration of each body is
             # what the initial accelerations gave its rotation entry
@@ -527,9 +610,14 @@ class RigidSystem(Term):
         return OK
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
-        """The rigid loads: a value times its load curve on one component of
-        a body (load_type LOAD)."""
+        """The rigid loads on one component of a body (FERigidBodyForce::
+        LoadVector, FERigidBodyMoment::LoadVector), and in a dynamic step
+        the inertial moment. Where a load reads the reaction of a body, the
+        reaction at this residual is taken first (`_take_reaction`)."""
+        if self._uses_reaction:
+            self._take_reaction(state, out)
         values = np.zeros((2 * len(self.bodies), 3))
+        span = self._spans[self.fields.step]
         for k, body in enumerate(self.bodies):
             for load in body.unknown.loads:
                 if load.steps is not None and self.fields.step not in load.steps:
@@ -539,7 +627,15 @@ class RigidSystem(Term):
                     if load.load_controller is None
                     else self.model.load_controller(load.load_controller).value(state.time)
                 )
-                values[2 * k + load.component // 3, load.component % 3] += load.value * factor
+                value = load.value * factor
+                if load.kind == "TARGET":
+                    # A line over the analysis step from the reaction at
+                    # activation to the value.
+                    w = (state.time - span.start) / (span.end - span.start)
+                    value = load.reference * (1.0 - w) + value * w
+                elif load.relative:
+                    value += load.reference
+                values[2 * k + load.component // 3, load.component % 3] += value
         ti = self._dynamic(state)
         if ti is not None:
             # The inertial moment (InertialForces). The inertial force of
