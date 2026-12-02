@@ -36,7 +36,8 @@ the rotation. What is covered:
                 dependent entries, the coverage report naming the open
                 components per step; and what is refused: a prescribed
                 rotation beside an open one (an error in FEBio), a dynamic
-                step, the load types that are not built, gradients
+                step after a static one, the load types that are not built,
+                gradients
 
 Tolerances. Suite: observed on CPU and on a Tesla P100 (December 2, 2026)
 steps and iterations equal to FEBio's and the norm within 4e-13 (`ri01`),
@@ -321,16 +322,21 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn("lid", rigid_parts.rigid_unknowns(model))
         self.assertIn("cannot mix prescribed and free components", rigid_parts.rigid_motions(model)[1]["lid"])
         self.assertFalse(inspect_model(model).runnable)
-        # A dynamic step: the mass and inertia of the body are not built.
-        model = small("bk_rigid_lid_dynamic")
-        section = next(r for r in model.other_sections if r.tag == "Rigid")
-        for c in section.children:
-            if c.type == rigid_parts.FIXED:
-                c.set("Ry_dof", 0)
+        # Static and dynamic steps in one run: FEBio gives a rigid body
+        # velocities in a static step, which are not built
+        # (tests/test_rigid_dynamics.py has the dynamic steps that run).
+        model = small("bk_rigid_lid_released")
+        model.steps[2].control.set("analysis", "DYNAMIC")
         self.assertIn("lid", rigid_parts.rigid_unknowns(model))
         report = inspect_model(model)
         self.assertFalse(report.runnable)
-        self.assertIn("its mass and inertia are not built", report.table())
+        self.assertIn("static and dynamic steps in one run with a rigid body", report.table())
+        # A dynamic step with alpha_f below 1 (rhoi 0.5).
+        damped = small("rb_spin")
+        damped.steps[0].control.child("solver").children.append(Record("rhoi", {}, 0.5))
+        report = inspect_model(damped)
+        self.assertFalse(report.runnable)
+        self.assertIn("with a rigid body that has open components: built for alpha_f = 1", report.table())
         # Load types that are not built, and a load that is not read.
         base = self.freed()
         for extra, reason in (

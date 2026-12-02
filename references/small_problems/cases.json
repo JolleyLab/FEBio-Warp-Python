@@ -854,6 +854,28 @@
   ]
  },
  {
+  "case": "rb_spin",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "DYNAMIC",
+   "rigid_moment",
+   "rigid_force"
+  ]
+ },
+ {
+  "case": "rb_spin_from_zero",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "DYNAMIC",
+   "initial accelerations",
+   "non-symmetric"
+  ]
+ },
+ {
   "case": "bk_rigid_tied_free",
   "tier": 2,
   "tags": [

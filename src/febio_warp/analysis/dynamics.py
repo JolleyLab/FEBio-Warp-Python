@@ -361,6 +361,9 @@ def initial_state(system: System, linear_solver: str = "auto") -> State:
     for term in system.terms:
         if not term.internal:
             term.residual(state, None, F)
+    if system.reduction is not None:
+        # A load on a node of a rigid body acts on the body.
+        system.reduction.carry_residual(F)
     system.mask(F)
     if float(wp.utils.array_inner(F, F)) > 0.0:
         A = system.mass_matrix()
@@ -375,6 +378,12 @@ def initial_state(system: System, linear_solver: str = "auto") -> State:
             a0 = wp.array(host, dtype=vec3d, device=device)
         state.a = a0
         state.a_mass = wp.clone(a0)
+        for term in system.terms:
+            # A term with accelerations of its own takes them (the rigid
+            # system: the angular acceleration of a body, and the
+            # acceleration of the nodes that follow one).
+            if hasattr(term, "take_initial_accelerations"):
+                term.take_initial_accelerations(state)
     return state
 
 

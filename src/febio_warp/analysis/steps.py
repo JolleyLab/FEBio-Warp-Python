@@ -244,6 +244,69 @@ def midpoint_rows(model) -> list:
     return rows
 
 
+def rigid_body_rows(model) -> list:
+    """Coverage rows for what a rigid body with unknowns
+    (constraints/rigid_system.py) is not built for in time: refused.
+
+    Static and dynamic steps in one run. FEBio's rigid solver updates the
+    velocities and accelerations of a body in every step, static ones
+    included (FERigidSolverNew::UpdateRigidBodies has no test of the
+    analysis type), so a dynamic step that follows a static one starts with
+    them, and a static step after a dynamic one changes them. The nodes
+    have FEBio's rule for a static step after a dynamic one
+    (analysis/dynamics.py, `static_predictor`); the bodies do not yet.
+
+    alpha_f below 1. FEBio assembles the residual of a rigid node with the
+    arm interpolated between the last state and the current one
+    (FEResidualVector::Assemble), and the rigid terms would take alpha_f as
+    the domains do. Built at alpha_f = 1 only."""
+    unknowns = rigid_unknowns(model)
+    if not unknowns:
+        return []
+    rows = []
+    integration = [TimeIntegration.from_control(s.control) for s in model.steps]
+    dynamic = [ti is not None for ti in integration]
+    for name in unknowns:
+        if any(dynamic) and not all(dynamic):
+            rows.append(
+                (
+                    "analysis",
+                    "DYNAMIC",
+                    NOT_SUPPORTED,
+                    f"rigid body {name}",
+                    "static and dynamic steps in one run with a rigid body that has open components: the "
+                    "velocities FEBio gives a rigid body in a static step are not built",
+                )
+            )
+        for step, ti in zip(model.steps, integration):
+            if ti is not None and ti.alpha_f != 1.0:
+                rows.append(
+                    (
+                        "analysis",
+                        "DYNAMIC",
+                        NOT_SUPPORTED,
+                        f"step {step.id}: rigid body {name}",
+                        f"alpha_f {ti.alpha_f:g} with a rigid body that has open components: built for alpha_f = 1 "
+                        "only (FEBio takes the arm of a rigid node at the interpolated configuration)",
+                    )
+                )
+    return rows
+
+
+def part_nodal_mass(model, block, fields) -> tuple:
+    """(entries, nodal mass) of one part of a rigid body with unknowns: the
+    integral of the density times each shape function
+    (rigid_parts.mass_properties, restricted to the part)."""
+    from ..constraints.rigid_parts import _quadrature
+
+    density = float(model.material(model.domain_of(block.name).material).params.get("density", 1.0))
+    _, H, w = _quadrature(block, model.mesh.nodes)
+    nodal = np.zeros(len(model.mesh.nodes))
+    np.add.at(nodal, block.connectivity, density * np.einsum("eq,qn->en", w, H))
+    nodes = np.unique(block.connectivity)
+    return fields.entries_of("displacement", nodes), nodal[nodes]
+
+
 def contact_support(record, model):
     """Coverage of one contact record, by its type."""
     known = None
@@ -352,7 +415,9 @@ def inspect_model(model):
         three_field_support=is_three_field,
         step_constraints=STEP_CONSTRAINTS,
     )
-    for row in midpoint_rows(model) + beam_alpha_rows(model) + static_after_dynamic_rows(model):
+    for row in (
+        midpoint_rows(model) + beam_alpha_rows(model) + static_after_dynamic_rows(model) + rigid_body_rows(model)
+    ):
         report.add(*row)
     return report
 
@@ -378,10 +443,12 @@ def select_domain(
     Discrete section.
     """
     dom = model.domain_of(block.name)
-    if rigid.is_geometry_rigid_part(model, block.name) or dom.material in rigid_unknowns(model):
-        # A part of a rigid body adds nothing of its own, whether the body
-        # is geometry or has unknowns (constraints/rigid_system.py).
+    if rigid.is_geometry_rigid_part(model, block.name):
         return rigid.RigidGeometryPart(block.name)
+    if dom.material in rigid_unknowns(model):
+        # A part of a rigid body with unknowns: nothing of its own but the
+        # mass a body force acts through (constraints/rigid_system.py).
+        return rigid.RigidBodyPart(block.name, *part_nodal_mass(model, block, fields))
     if is_beam(model, block, dom):
         material = model.material(dom.material)
         # FEElasticBeamMaterial: density 1 and everything else 0 unless given.
@@ -754,6 +821,9 @@ def build_system(
     # body force, which acts in a static step too.
     domains = {}
     for term, block in zip(terms, model.mesh.blocks):
+        if isinstance(term, rigid.RigidBodyPart):
+            domains[block.name] = term  # carries a body force to its body
+            continue
         if isinstance(term, rigid.FixedRigidPart):
             continue  # no mass: the body is fixed, or placed by the input
         material = model.material(model.domain_of(block.name).material)
@@ -848,6 +918,7 @@ def build_system(
     system = System(model, fields, terms, device)
     if fields.bodies:
         system.rigid = terms[-1]
+        system.rigid.system = system
         system.set_reduction(system.rigid.reduction)
     #: What the Newton loop calls after a converged iteration (FEBio's
     #: augmentations): the prestrain constraints of the input.

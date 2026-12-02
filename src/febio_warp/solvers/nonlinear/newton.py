@@ -1088,6 +1088,12 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         # The increment taken, for the terms that keep it (du is scaled).
         for term in incremental:
             term.incremental_update(du, 1.0, True, it == 0, system.free, u_start, u)
+            # A term whose unknowns do not add writes the total increment
+            # of the time step as FEBio's solution vector holds it, since
+            # the convergence norms count it (a rigid body: its rotation
+            # increments are composed, FERigidSolverNew::UpdateIncrements).
+            if hasattr(term, "write_total_increment"):
+                term.write_total_increment(Ui)
         # FESolidSolver2::Quasin: the solution norm of the scaled increment,
         # the energy norm |ls (ui . R1)|.
         normR1, normu, normU = inner(R1, R1), inner(du, du), inner(Ui, Ui)

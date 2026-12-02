@@ -228,15 +228,6 @@ def inspect(
     fixed_rigid = fixed_rigid_materials(model)
     rigid_moved, rigid_problems = rigid_motions(model)
     unknown_bodies = rigid_unknowns(model) if rigid_body_unknowns else {}
-    if unknown_bodies and any(str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps):
-        for name in unknown_bodies:
-            rep.add(
-                "material",
-                "rigid body",
-                NOT_SUPPORTED,
-                f"material {name}",
-                "a body with open components in a dynamic step: its mass and inertia are not built",
-            )
     for block in model.mesh.blocks:
         try:
             dom = model.domain_of(block.name)
@@ -280,7 +271,7 @@ def inspect(
                 if fixed
                 else "only center_of_mass is used: the body has no unknowns, so no mass"
                 if moved
-                else "center_of_mass, or the centroid of its parts; no mass in a static step"
+                else "density, and center_of_mass or the center of mass of its parts"
                 if unknown
                 else "",
             )
