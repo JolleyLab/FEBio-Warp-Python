@@ -44,8 +44,8 @@ import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
+from ..constraints import linear_constraint_set, node_distance, rigid, slide_line
 from ..constraints import prestrain as prestrain_constraint
-from ..constraints import rigid, slide_line
 from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -255,11 +255,16 @@ def contact_support(record, model):
 def constraint_support(record, model):
     """Coverage of one record of a Constraints section: (status, note), or
     None for a constraint this run path does not know."""
-    for module in (slide_line, edge_to_surface, prestrain_constraint):
+    for module in (slide_line, edge_to_surface, prestrain_constraint, node_distance, linear_constraint_set):
         known = module.inspect_constraint(record, model)
         if known is not None:
             return known
     return None
+
+
+#: The constraint types that may be declared in a step: activated when the
+#: step starts, at the state it starts from, and not acting after it.
+STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE)
 
 
 def contact_records(model) -> list:
@@ -283,6 +288,7 @@ def inspect_model(model):
         surface_conditions=True,
         deformation_conditions=True,
         three_field_support=is_three_field,
+        step_constraints=STEP_CONSTRAINTS,
     )
     for row in midpoint_rows(model) + beam_alpha_rows(model):
         report.add(*row)
@@ -753,6 +759,18 @@ def build_system(
                             "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
                             f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
                         )
+    # The node distance and the linear constraint set (FEDistanceConstraint,
+    # FELinearConstraintSet), at the top level or declared in a step: with
+    # the steps in which each acts (model/activity.py).
+    for r, steps in records_and_steps(model, "constraint"):
+        made = None
+        if r.type == node_distance.TYPE:
+            made = node_distance.NodeDistance(r, model, fields, device)
+        elif r.type == linear_constraint_set.TYPE:
+            made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)
+        if made is not None:
+            made.steps = steps
+            terms.append(made)
     if rest_length:
         set_rest_lengths(terms, rest_length)
         for row in rest_length_rows(terms):

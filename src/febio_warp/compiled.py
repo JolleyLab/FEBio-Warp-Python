@@ -124,6 +124,7 @@ def inspect(
     surface_conditions: bool = False,
     deformation_conditions: bool = False,
     three_field_support=None,
+    step_constraints: tuple = (),
 ) -> CoverageReport:
     """Coverage report for a Model. Allocates nothing on the device.
 
@@ -138,6 +139,9 @@ def inspect(
     not a solid material.
     discrete_support: optional function (model) -> list of report rows for the
     Discrete section (springs). Without it the section is not supported.
+    step_constraints: the types of constraint a run path can activate in a
+    step (a Constraints section inside a <step>). A type not named is
+    reported as not supported there, and with none named the whole section is.
     dynamic_support: optional function (control record) -> (status, note), by
     which a run path says whether it can run a DYNAMIC step with that step's
     time integration settings. Without it a dynamic step is not supported.
@@ -468,6 +472,18 @@ def inspect(
                 for c in r.children:
                     status, note = _rigid_support(c, model, rigid_moved, fixed_rigid)
                     rep.add("Rigid", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
+                continue
+            if r.tag == "Constraints" and step_constraints:
+                # A Constraints section in a step: each constraint is
+                # activated when the step starts and deactivated when it
+                # ends (FEStepComponent). Built for the types the run path
+                # names in `step_constraints`.
+                for c in r.children:
+                    known = constraint_support(c, model) if constraint_support else None
+                    status, note = known if known is not None else (NOT_SUPPORTED, "")
+                    if status == IMPLEMENTED and c.type not in step_constraints:
+                        status, note = NOT_SUPPORTED, "declared in a step: activation by step is not built for it"
+                    rep.add("Constraints", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
                 continue
             rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
     for name, step_id, lost in rotations_returned_to_zero(model):

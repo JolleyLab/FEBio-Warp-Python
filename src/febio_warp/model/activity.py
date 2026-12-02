@@ -295,6 +295,12 @@ def record_activities(model) -> list:
             records.append(RecordActivity(r, "contact", s, (s,)))
         for r in step.other:
             records.append(RecordActivity(r, r.tag, s, (s,)))
+            if r.tag == "Constraints":
+                # The constraints of a step's Constraints section, one by
+                # one, as those of the top-level section are listed above.
+                # The section keeps its own row before them.
+                for c in r.children:
+                    records.append(RecordActivity(c, "constraint", s, (s,)))
     return records
 
 
