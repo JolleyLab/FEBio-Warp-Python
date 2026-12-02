@@ -12,14 +12,14 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 60 of those (December 2, 2026). Of these, 50
+and the coverage report accepts 62 of those (December 2, 2026). Of these, 52
 are compared with FEBio: the 24 of the two groups below here with full Newton, five in
 other test modules, dy02 with FEBio's strategy only, the four with two
 analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, the four
 of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48) and the
 seven of Mooney-Rivlin (mi03, mi09, mi26, mi27, mi30, tu01, tu02), the
-three of trans iso Mooney-Rivlin (fi02, fi04, fi08) and the two of prestrain
-(ps01, ps03), with FEBio's strategy only. Three more that the new materials
+three of trans iso Mooney-Rivlin (fi02, fi04, fi08) and the four of prestrain
+(ps01 to ps04), with FEBio's strategy only. Three more that the new materials
 make runnable, oi01, oi03 and oi04, are tests of FEBio's output with no
 stored norm. The 18 of the first groups that FEBio ran with BFGS
 are run with FEBio's strategy as well (analysis/choices.py, `nonlinear`).
@@ -40,9 +40,9 @@ solution norm at the end agrees to FEBio's convergence tolerance. Two of
 them, di03 and sh06, need the line search to run at all: without it they
 stop on a negative Jacobian.
 
-FEBIO_STRATEGY: 34 problems FEBio ran with BFGS (the 18 described here,
+FEBIO_STRATEGY: 36 problems FEBio ran with BFGS (the 18 described here,
 the four of the Ogden and Fung orthotropic materials, the seven of
-Mooney-Rivlin, the three of trans iso Mooney-Rivlin and the two of
+Mooney-Rivlin, the three of trans iso Mooney-Rivlin and the four of
 prestrain), with FEBio's value in
 every area (`**FEBIO`: its strategy, and its tangents, which dy17 needs for
 its mass damping): the twelve of NORM, dy02, and the five that the default
@@ -220,6 +220,13 @@ FEBIO_STRATEGY = {
     # as a map (ps03). One step each; FEBio's 5 and 4 iterations.
     "ps01": ("direct", 1e-10),
     "ps03": ("direct", 1e-10),
+    # The same two with a constraint that corrects the prestrain after the
+    # step has converged and iterates it again: the in-situ stretch
+    # constraint (ps02) and the prestrain constraint (ps04). FEBio's 15
+    # iterations each. ps04 ends back where it started: its norm is 1.6e-7,
+    # of which FEBio prints 12 digits, and it agrees to 6e-10 of that.
+    "ps02": ("direct", 1e-10),
+    "ps04": ("direct", 1e-8),
     # trans iso Mooney-Rivlin (uncoupled) on the three-field solid, the
     # fiber a vector (fi02, fi08) or per element (fi04): FEBio's counts.
     "fi02": ("direct", 1e-10),
@@ -367,7 +374,7 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other 31 problems FEBio ran with BFGS, with FEBio's strategy; about 45 s on CPU")
+    @full_tier("the other 33 problems FEBio ran with BFGS, with FEBio's strategy; about 45 s on CPU")
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

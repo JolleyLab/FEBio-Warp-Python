@@ -927,6 +927,37 @@
   ]
  },
  {
+  "case": "ps_gpa_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "neo-Hookean",
+   "prestrain gradient",
+   "ElementData mat3",
+   "constraint prestrain"
+  ]
+ },
+ {
+  "case": "ps_in_situ_constraint_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "coupled trans-iso Mooney-Rivlin",
+   "in-situ stretch",
+   "constraint in-situ stretch"
+  ]
+ },
+ {
+  "case": "ps_gpa_uncoupled_block",
+  "tier": 2,
+  "tags": [
+   "uncoupled prestrain elastic",
+   "trans iso Mooney-Rivlin",
+   "in-situ stretch",
+   "constraint prestrain"
+  ]
+ },
+ {
   "case": "ps_in_situ_uncoupled_block",
   "tier": 2,
   "tags": [

@@ -84,6 +84,7 @@ CONTROL_NO_EFFECT = {
     "adaptor_re_solve": "no mesh adaptor",
 }
 SOLVER_IMPLEMENTED = {
+    "reform_augment",
     "dtol",
     "etol",
     "rtol",
@@ -102,7 +103,6 @@ SOLVER_NO_EFFECT = {
     "check_zero_diagonal": "not checked",
     "zero_diagonal_tol": "not checked",
     "force_partition": "single partition",
-    "reform_augment": "no augmentations",
     "rhoi": "static analysis",
     "alpha": "static analysis",
     "beta": "static analysis",

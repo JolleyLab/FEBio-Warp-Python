@@ -106,7 +106,19 @@ def prestrain_point(key):
     )
 
 
-def prestrain_block_held():
+def _constraint(kind, extra=""):
+    """A prestrain constraint: three augmentations at least, then until the
+    correction changes by less than 1e-3."""
+    return section(
+        "Constraints",
+        f'\t\t<constraint name="c" type="{kind}">\n'
+        "\t\t\t<update>1</update>\n\t\t\t<tolerance>0.001</tolerance>\n"
+        f"\t\t\t<min_iters>3</min_iters>\n\t\t\t<max_iters>-1</max_iters>\n{extra}"
+        "\t\t</constraint>",
+    )
+
+
+def prestrain_block_held(constraint=False):
     """A block held at both ends while a prestrain is ramped on.
 
     A 3 x 2 x 2 block of hex8 (3 x 1 x 1 in size), "prestrain elastic"
@@ -133,14 +145,25 @@ def prestrain_block_held():
         F = ((lam, shear, 0.0), (0.0, lam**-0.5, 0.0), (0.0, 0.0, lam**-0.5))
         rows.append(f'\t\t\t<e lid="{lid}">{_matrix(F)}</e>')
     prestrain = '\t\t\t\t<ramp lc="1">1</ramp>\n\t\t\t\t<F0 type="map">F0_map</F0>\n'
+    comment = inspect.cleandoc(prestrain_block_held.__doc__)
+    if constraint:
+        # The prestrain is on from the start, in one step, and the
+        # "prestrain" constraint (FEGPAConstraint) corrects it until the
+        # block stays where it is.
+        prestrain = prestrain.replace(' lc="1"', "")
+        comment += (
+            "\n\nThis variant: the ramp is 1 from the start, one static step, and a"
+            '\n"prestrain" constraint updates the prestrain until the mesh as given is'
+            "\nin equilibrium, so the displacements end near zero."
+        )
     fix = lambda name: (
         f'\t\t<bc name="fix_{name}" node_set="{name}" type="zero displacement">\n'
         "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>"
     )
     return deck(
-        inspect.cleandoc(prestrain_block_held.__doc__),
+        comment,
         [
-            control(steps=10, dt=0.1),
+            control(steps=1, dt=1) if constraint else control(steps=10, dt=0.1),
             section("Material", _material("prestrain elastic", "neo-Hookean", "<E>10</E><v>0.3</v>", "", prestrain)),
             section(
                 "Mesh",
@@ -157,7 +180,7 @@ def prestrain_block_held():
                 + "\n\t\t</ElementData>",
             ),
             section("Boundary", fix("x0"), fix("x1")),
-            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            *([_constraint("prestrain")] if constraint else [section("LoadData", load_curve(1, [(0, 0), (1, 1)]))]),
             output(
                 '<node_data data="ux;uy;uz" delim=","/>',
                 f'<element_data data="{S_VARS}" delim=","/>',
@@ -166,7 +189,7 @@ def prestrain_block_held():
     )
 
 
-def prestrain_in_situ_block(uncoupled=False):
+def prestrain_in_situ_block(uncoupled=False, constraint=False):
     """A block held at both ends with an in-situ stretch along its fibers.
 
     The block of `ps_block_held`, of transversely isotropic Mooney-Rivlin
@@ -232,6 +255,17 @@ def prestrain_in_situ_block(uncoupled=False):
             section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
             *data,
             section("Boundary", fix("x0"), fix("x1")),
+            *(
+                [_constraint("prestrain")]
+                if constraint == "prestrain"
+                else [
+                    _constraint(
+                        "in-situ stretch", "\t\t\t<max_stretch>0</max_stretch>\n\t\t\t<isochoric>1</isochoric>\n"
+                    )
+                ]
+                if constraint
+                else []
+            ),
             output(
                 '<node_data data="ux;uy;uz" delim=","/>',
                 f'<element_data data="{S_VARS}" delim=","/>',
@@ -255,6 +289,21 @@ def cases() -> dict:
         prestrain_in_situ_block(),
         2,
         ["prestrain elastic", "coupled trans-iso Mooney-Rivlin", "in-situ stretch", "fiber local"],
+    )
+    out["ps_gpa_block"] = (
+        prestrain_block_held(constraint=True),
+        2,
+        ["prestrain elastic", "neo-Hookean", "prestrain gradient", "ElementData mat3", "constraint prestrain"],
+    )
+    out["ps_in_situ_constraint_block"] = (
+        prestrain_in_situ_block(constraint=True),
+        2,
+        ["prestrain elastic", "coupled trans-iso Mooney-Rivlin", "in-situ stretch", "constraint in-situ stretch"],
+    )
+    out["ps_gpa_uncoupled_block"] = (
+        prestrain_in_situ_block(uncoupled=True, constraint="prestrain"),
+        2,
+        ["uncoupled prestrain elastic", "trans iso Mooney-Rivlin", "in-situ stretch", "constraint prestrain"],
     )
     out["ps_in_situ_uncoupled_block"] = (
         prestrain_in_situ_block(uncoupled=True),
