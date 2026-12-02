@@ -1,0 +1,278 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Dependent entries: unknowns that follow other unknowns, eliminated after assembly.
+
+TEMPLATE (Handoff K, thread K1, December 2026). Structure for discussion, not
+final. docs/design/rigid_bodies.md, section 5.2 (decision R1).
+
+FEBio counterpart
+    Two places where FEBio gives a degree of freedom no equation of its own
+    and carries what is assembled on it to other equations:
+
+    a node of a rigid body   FERigidSolver::RigidStiffnessSolid and
+                             FEResidualVector::Assemble carry the stiffness
+                             and the residual to the six equations of the body
+    a linear constraint      FELinearConstraintManager::AssembleStiffness and
+                             AssembleResidual carry them to the child
+                             degrees of freedom
+
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidSolver.cpp
+    https://github.com/febiosoftware/FEBio/blob/develop/FECore/FELinearConstraintManager.cpp
+
+Same as FEBio
+    The reduced matrix and residual. With u_i = sum over masters m of
+    T_im u_m for a dependent entry i (to first order, for a rigid node),
+    and A_im the matrix that carries a residual, FEBio's reduced system is
+
+        R_m += A_im R_i                       residual
+        K_mj += A_im K_ij                     a dependent row
+        K_in += K_ij T_jn                     a dependent column
+        K_mn += A_im K_ij T_jn                both
+
+    For a node of a rigid body at the arm z from the center of mass, with Z
+    the skew matrix of z (Z f = z x f), the masters are the two entries of
+    the body and T = [I, -Z], A = [I; Z]. FEBio takes the arm of A
+    interpolated with alpha_f and that of T current, so the two are kept
+    apart. For a linear constraint both hold the coefficient on the
+    components concerned and are constant.
+
+Different, and why
+    FEBio does this while it assembles each element matrix. Here the terms
+    assemble on the node entries as they always do, and the system carries
+    the blocks and the residual afterwards, in three kernels. The terms do
+    not change, the work is only on the blocks that touch a dependent entry,
+    and the matrix pattern stays fixed: the carried blocks have (row,
+    column) pairs that are known once the terms have placed theirs.
+
+What this module is, and is not
+    The table and the three operations. It does not know what a rigid body
+    or a constraint is: an owner (the rigid system; a linear constraint
+    term) fills the table, keeps its matrices current, and writes the values
+    of the dependent entries after every update of the solution. The
+    components of a dependent entry that stay unknowns of their own (`own`,
+    for a linear constraint on one component) are left to the mask of the
+    system as free components.
+
+Rules
+    A master is not a dependent entry (FEBio: a parent may not be a child).
+    The dependent components of an entry are marked DEPENDENT in the field
+    table, so the mask of the system takes their rows and columns out.
+
+Gradients
+    The three operations are kernels with inputs and outputs. The adjoint
+    does not yet spread its solution to the dependent entries, so
+    sensitivity/adjoint.py and forward.py refuse a system with a reduction
+    (docs/design/rigid_bodies.md, section 8).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import warp as wp
+
+vec3d = wp.vec3d
+mat33d = wp.mat33d
+
+
+@wp.kernel
+def _carry_residual(
+    link_dependent: wp.array(dtype=wp.int32),
+    link_master: wp.array(dtype=wp.int32),
+    A: wp.array(dtype=mat33d),
+    R: wp.array(dtype=vec3d),
+):
+    """R_m += A_im R_i for every link of a dependent entry i to a master m."""
+    k = wp.tid()
+    wp.atomic_add(R, link_master[k], A[k] * R[link_dependent[k]])
+
+
+@wp.kernel
+def _keep_own(dependent: wp.array(dtype=wp.int32), own: wp.array(dtype=vec3d), x: wp.array(dtype=vec3d)):
+    """x_i = own_i x_i: the components of a dependent entry that follow masters start from zero."""
+    k = wp.tid()
+    x[dependent[k]] = wp.cw_mul(own[k], x[dependent[k]])
+
+
+@wp.kernel
+def _spread(
+    link_dependent: wp.array(dtype=wp.int32),
+    link_master: wp.array(dtype=wp.int32),
+    T: wp.array(dtype=mat33d),
+    x: wp.array(dtype=vec3d),
+):
+    """x_i += T_im x_m."""
+    k = wp.tid()
+    wp.atomic_add(x, link_dependent[k], T[k] * x[link_master[k]])
+
+
+@wp.kernel
+def _carry_blocks(
+    source: wp.array(dtype=wp.int32),
+    left: wp.array(dtype=wp.int32),
+    right: wp.array(dtype=wp.int32),
+    A: wp.array(dtype=mat33d),
+    T: wp.array(dtype=mat33d),
+    vals: wp.array(dtype=mat33d),
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    free: wp.array(dtype=vec3d),
+    out: wp.array(dtype=mat33d),
+):
+    """One carried block: A K T of its source block, with A or T the
+    identity where that side is not carried, and the constrained rows and
+    columns of the target zeroed (as `_constrain_blocks` of the system)."""
+    k = wp.tid()
+    block = vals[source[k]]
+    if left[k] >= 0:
+        block = A[left[k]] * block
+    if right[k] >= 0:
+        block = block * T[right[k]]
+    out[k] = wp.diag(free[rows[k]]) * block * wp.diag(free[cols[k]])
+
+
+class Reduction:
+    """The dependent entries of a system and the three operations on them.
+
+    Args:
+        n: Number of entries of the field table.
+        dependent: (d,) entry index of each dependent entry, each once.
+        own: (d, 3) 1 for the components of each that stay unknowns of
+            their own, 0 for those that follow masters.
+        link_dependent: (l,) for each link, the position of its dependent
+            entry in `dependent`.
+        link_master: (l,) the master entry of each link.
+        device: The Warp device.
+
+    `T` and `A` are device arrays of one 3x3 matrix per link, zero when the
+    Reduction is made; the owner writes them (`set_matrices`, or a kernel of
+    its own on the arrays) before the operations are used and whenever they
+    change.
+    """
+
+    def __init__(self, n: int, dependent, own, link_dependent, link_master, device):
+        dependent = np.asarray(dependent, dtype=np.int32)
+        link_position = np.asarray(link_dependent, dtype=np.int32)
+        link_master = np.asarray(link_master, dtype=np.int32)
+        own = np.asarray(own, dtype=np.float64).reshape(len(dependent), 3)
+        if len(np.unique(dependent)) != len(dependent):
+            raise ValueError("a dependent entry is listed twice")
+        if np.isin(link_master, dependent).any():
+            raise ValueError("a master entry is itself dependent (FEBio: a parent may not be a child)")
+        self.n = n
+        self.device = device
+        self.count = len(dependent)
+        self.links = len(link_master)
+        self._dependent = dependent
+        self._own = own
+        self._link_position = link_position
+        self._link_master = link_master
+        self.dependent = wp.array(dependent, dtype=wp.int32, device=device)
+        self.own = wp.array(own, dtype=vec3d, device=device)
+        self.link_dependent = wp.array(dependent[link_position], dtype=wp.int32, device=device)
+        self.link_master = wp.array(link_master, dtype=wp.int32, device=device)
+        self.T = wp.zeros(self.links, dtype=mat33d, device=device)
+        self.A = wp.zeros(self.links, dtype=mat33d, device=device)
+        # The carried blocks, laid out when the terms have placed theirs.
+        self.carried = 0
+        self.rows = self.cols = None
+        self._source = self._left = self._right = None
+
+    def set_matrices(self, T: np.ndarray, A: np.ndarray | None = None) -> None:
+        """Write the matrices of every link from host arrays (l, 3, 3). With
+        A None the residual is carried by the transpose of T, which is the
+        case of a constant table and of a rigid node at alpha_f = 1."""
+        T = np.asarray(T, dtype=np.float64).reshape(self.links, 3, 3)
+        A = np.transpose(T, (0, 2, 1)) if A is None else np.asarray(A, dtype=np.float64).reshape(self.links, 3, 3)
+        self.T.assign(T)
+        self.A.assign(A)
+
+    # -- the three operations ------------------------------------------------
+
+    def carry_residual(self, R: wp.array) -> None:
+        """R_m += A_im R_i. The values at the dependent entries are left in
+        place; the mask of the system takes them out."""
+        wp.launch(
+            _carry_residual,
+            dim=self.links,
+            inputs=[self.link_dependent, self.link_master, self.A],
+            outputs=[R],
+            device=self.device,
+        )
+
+    def spread(self, x: wp.array) -> None:
+        """x_i = own_i x_i + sum of T_im x_m at every dependent entry: an
+        increment of the unknowns, as the nodes see it."""
+        wp.launch(_keep_own, dim=self.count, inputs=[self.dependent, self.own], outputs=[x], device=self.device)
+        wp.launch(
+            _spread,
+            dim=self.links,
+            inputs=[self.link_dependent, self.link_master, self.T],
+            outputs=[x],
+            device=self.device,
+        )
+
+    def lay_out(self, rows: np.ndarray, cols: np.ndarray) -> None:
+        """Find the carried blocks of a block list: for each block (i, j)
+        with a dependent row or column, the blocks (m, j), (i, n) and (m, n)
+        of the masters. Called once, by the system, when the terms have
+        written their (row, column) pairs.
+
+        A target whose row or column entry is dependent in all three
+        components would be zeroed by the mask, and is left out.
+        """
+        rows = np.asarray(rows, dtype=np.int32)
+        cols = np.asarray(cols, dtype=np.int32)
+        # Links per entry, as a start and a count (the links sorted by entry).
+        order = np.argsort(self._link_position, kind="stable")
+        per_dependent = np.bincount(self._link_position, minlength=self.count)
+        first = np.concatenate([[0], np.cumsum(per_dependent)[:-1]])
+        count = np.zeros(self.n, dtype=np.int64)
+        start = np.zeros(self.n, dtype=np.int64)
+        count[self._dependent] = per_dependent
+        start[self._dependent] = first
+        follows_fully = np.zeros(self.n, dtype=bool)
+        follows_fully[self._dependent] = ~self._own.any(axis=1)
+
+        def expand(blocks, entries):
+            """Each block once per link of its entry: (block, link)."""
+            c = count[entries]
+            repeated = np.repeat(np.arange(len(blocks)), c)
+            within = np.arange(c.sum()) - np.repeat(np.cumsum(c) - c, c)
+            return repeated, order[start[entries][repeated] + within]
+
+        none = np.zeros(0, dtype=np.int64)
+        row_side = np.flatnonzero((count[rows] > 0) & ~follows_fully[cols])
+        k, link = expand(row_side, rows[row_side])
+        source, left, right = [row_side[k]], [link], [np.full(len(k), -1)]
+        col_side = np.flatnonzero((count[cols] > 0) & ~follows_fully[rows])
+        k, link = expand(col_side, cols[col_side])
+        source.append(col_side[k])
+        left.append(np.full(len(k), -1))
+        right.append(link)
+        both = np.flatnonzero((count[rows] > 0) & (count[cols] > 0))
+        k, link_left = expand(both, rows[both])
+        k2, link_right = expand(both[k], cols[both[k]]) if len(k) else (none, none)
+        source.append(both[k][k2])
+        left.append(link_left[k2])
+        right.append(link_right)
+        source, left, right = (np.concatenate(x).astype(np.int32) for x in (source, left, right))
+        self.carried = len(source)
+        target_rows = np.where(left >= 0, self._link_master[np.maximum(left, 0)], rows[source])
+        target_cols = np.where(right >= 0, self._link_master[np.maximum(right, 0)], cols[source])
+        as_array = lambda x: wp.array(x.astype(np.int32), dtype=wp.int32, device=self.device)
+        self.rows, self.cols = as_array(target_rows), as_array(target_cols)
+        self._source, self._left, self._right = as_array(source), as_array(left), as_array(right)
+
+    def carry_blocks(self, vals: wp.array, free: wp.array, out: wp.array) -> None:
+        """The values of the carried blocks, from the blocks the terms have
+        written (`vals`), with the constrained rows and columns of each
+        zeroed (`free`), into `out` (one block per carried block)."""
+        if self.carried == 0:
+            return
+        wp.launch(
+            _carry_blocks,
+            dim=self.carried,
+            inputs=[self._source, self._left, self._right, self.A, self.T, vals, self.rows, self.cols, free],
+            outputs=[out],
+            device=self.device,
+        )
