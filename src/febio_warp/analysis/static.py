@@ -235,7 +235,7 @@ def solve_linear(A, b, method: str, tol: float = 1e-13):
         return x, 0
     M = warp.optim.linear.preconditioner(A, "diag")
     maxiter = max(200, 20 * n)
-    iterations, error, atol = solver(A, b, x, tol=tol, maxiter=maxiter, M=M, check_every=1, use_cuda_graph=False)
+    iterations, error, atol = solver(A, b, x, tol=tol, maxiter=maxiter, M=M, check_every=1, use_graph=False)
     if not np.isfinite(error) or error > max(atol, 10 * tol * bnorm):
         raise SolveError(f"linear solver {method} stopped at residual {error:.3e} after {iterations} iterations")
     return x, int(iterations)

@@ -44,18 +44,43 @@ Several analysis steps (docs/design/steps.md)
     input, held as found in the forward run, as contact pairs are.
 
     A state of a static step solves R_n(u_n; p) = 0 and reads nothing of the
-    state before it, so the sweep passes nothing back from it. A dynamic
+    state before it, so the sweep passes nothing back from it, unless a
+    material has history (below). A dynamic
     step that follows a static one starts with velocity and acceleration
     zero (analysis/steps.py, enter_step), which depend on nothing: their
     sensitivities end at the boundary, and that of the displacement passes
     through.
 
+Materials with history (docs/design/nitinol.md, section 5)
+    A part whose material has history at its integration points
+    (materials/history.py) adds a second unknown to every step, static or
+    dynamic: the history q_n it ends with, q_n = Q_n(u_n; q_{n-1}, p), and
+    its residual reads q_{n-1}. With q_bar the sensitivity of J to the
+    history in hand, the lines above become
+
+        g      = (as above) + (dQ_n/du_n)^T q_bar_n
+        K_n^T lambda_n = g
+        dJ/dp       += lambda_n . dR_n/dp + q_bar_n . dQ_n/dp
+        q_bar_{n-1}  = dJ/dq_{n-1} + (dR_n/dq_{n-1})^T lambda_n + (dQ_n/dq_{n-1})^T q_bar_n
+
+    (Michaleris, Tortorelli and Vidal 1994). K_n already has the consistent
+    tangent of the update in it. The tape of the step is run backward twice:
+    first seeded with q_bar_n at the trial history the update wrote, which
+    gives the three products with q_bar; then, after the solve, seeded with
+    lambda_n at the residual. Each State holds the history its time step
+    started from and ended with (`State.history`), and the array a step
+    ended with is the array the next started from, which is where q_bar is
+    read. A static step no longer ends the sweep: q_bar passes through it.
+
+    What a term with history must offer: `history = True`; `trial`, the
+    array its `update` writes; and the pair (start, end) under its name in
+    the `history` of every State that converged with it.
+
 Limits of this template
     The mass of a truss follows its area and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
     system, and no density is a parameter. The C of a mass damping load
-    does carry a gradient. Materials with
-    history are not covered. Contact with FEBio's form of the law gives a
+    does carry a gradient. Contact with FEBio's form of the law gives a
     gradient that is off, as for one solve; use the smooth tier.
 """
 
@@ -81,8 +106,13 @@ def _seed(seeds, k, shape):
     return np.zeros(shape) if value is None else np.asarray(value, dtype=np.float64)
 
 
-def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None):
-    """dJ/dp for every parameter array of the system, through a dynamic run.
+def _history_terms(system: System) -> list:
+    return [term for term in system.terms if getattr(term, "history", False)]
+
+
+def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
+    """dJ/dp for every parameter array of the system, through a dynamic run,
+    or through any run of a model whose materials have history.
 
     Args:
         system: The system that was run.
@@ -95,11 +125,16 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             the end in a dict.
         linear_solver: As for the forward run.
         say: Optional callable for one line per step.
+        dJ_dq: For an output that reads the history of a material directly:
+            a dict from the index of a state to {term name: (points, state
+            size) host array}, the derivative with respect to the history
+            that state ended with.
 
     Returns:
         A dict keyed like `system.parameters()`.
     """
-    if all(s.v is None for s in states):
+    with_history = _history_terms(system)
+    if all(s.v is None for s in states) and not with_history:
         raise ValueError(
             "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
             "last state"
@@ -109,11 +144,21 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     count = len(states)
     if isinstance(dJ_du, dict):
         dJ_du = {k % count: v for k, v in dJ_du.items()}
+    dJ_dq = {k % count: v for k, v in (dJ_dq or {}).items()}
     for a, b in itertools.pairwise(states):
         # A state of a dynamic step reads the one before it, so none may be
         # missing. A state of a static step reads none.
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
+        for term in with_history:
+            # The history a state started from is the one the state before
+            # ended with: the same array.
+            ended, started = a.history.get(term.name), b.history.get(term.name)
+            if ended is not None and started is not None and started[0] is not ended[1]:
+                raise ValueError(
+                    f"run_gradient needs every converged state of the run, in order: the history of {term.name!r} "
+                    "does not pass from one state to the next"
+                )
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
@@ -125,49 +170,100 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     clone = lambda array: wp.clone(array, requires_grad=True)
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
 
+    def history_seed(k) -> dict:
+        """dJ/dq of the history state k ended with, by term name."""
+        return {name: np.asarray(v, dtype=np.float64).copy() for name, v in dJ_dq.get(k, {}).items()}
+
+    def add_history(q_bar: dict, more: dict) -> dict:
+        for name, value in more.items():
+            q_bar[name] = q_bar[name] + value if name in q_bar else value
+        return q_bar
+
+    def first_pass(tape, trial, held, q_bar: dict):
+        """The reverse pass seeded with q_bar at the trial history of the
+        terms in `held`. Returns (dQ/du)^T q_bar and what passes to the
+        history before, or (None, {}) where q_bar is zero; adds
+        q_bar . dQ/dp to the totals. Leaves the tape zeroed for the second
+        pass."""
+        seeds = {}
+        for term in held:
+            value = q_bar.get(term.name)
+            if value is not None and value.any():
+                seeds[term.trial] = wp.array(value, dtype=term.trial.dtype, device=device)
+        if not seeds:
+            return None, {}
+        tape.backward(grads=seeds)
+        return collect(tape, trial, held)
+
+    def collect(tape, trial, held):
+        """After a reverse pass of the tape of the step of `trial`: add the
+        gradients of the parameters to the totals, return what reached the
+        displacement of the step and the history the step started from, and
+        zero the tape."""
+        for key, array in params.items():
+            totals[key] += array.grad.numpy()
+        to_u = trial.u.grad.numpy().copy()
+        to_q = {}
+        for term in held:
+            start = trial.history[term.name][0]
+            to_q[term.name] = start.grad.numpy().copy()
+            start.grad.zero_()
+        tape.zero()
+        return to_u, to_q
+
     # Sensitivities of J to the state in hand, as host arrays.
     u_bar = _seed(dJ_du, count - 1, shape)
     v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+    q_bar = history_seed(count - 1)  # to the history the state ended with, by term name
     for k in range(count - 1, 0, -1):
         state, before = states[k], states[k - 1]
         dt = state.dt
         # The analysis step of this state: its mask, terms, time integration.
         system.set_step(state.step)
         ti, free = system.time_integration, system.fields.free
+        # The terms whose history this state moved on. The history of a
+        # term that did not act in the step passes through unchanged.
+        held = [term for term in with_history if term.name in state.history]
+        live = any(q_bar[term.name].any() for term in held if term.name in q_bar)
         if state.v is None:
-            # A state of a static step: R_n(u_n; p) = 0, with nothing read
-            # from the state before.
-            g = u_bar * free
+            # A state of a static step: R_n(u_n; q_{n-1}, p) = 0, with
+            # nothing but the history read from the state before.
             passed = u_bar.copy()  # dJ/du_n with the free components solved for
-            if g.any():
-                lam = adjoint_solve(system, state, g, linear_solver)
-                trial = State(state.time, clone(state.u), dt=dt, step=state.step)
+            to_q = {}
+            if (u_bar * free).any() or live:
+                trial = state.at(clone(state.u))
                 tape = wp.Tape()
                 with tape:
                     system.update(trial)
                     R = system.residual(trial, requires_grad=True)
-                tape.backward(grads={R: lam})
-                for key, array in params.items():
-                    totals[key] += array.grad.numpy()
-                passed += trial.u.grad.numpy()
-                tape.zero()
+                to_u, to_q = first_pass(tape, trial, held, q_bar)
+                if to_u is not None:
+                    passed += to_u
+                g = passed * free
+                if g.any():
+                    lam = adjoint_solve(system, state, g, linear_solver, through_history=True)
+                    tape.backward(grads={R: lam})
+                    to_u, more = collect(tape, trial, held)
+                    passed += to_u
+                    add_history(to_q, more)
             if prescribed:
                 # Through the targets of the prescribed components of this state.
                 add_prescribed_parameter_gradients(system, state.time, passed, totals)
             u_bar = _seed(dJ_du, k - 1, shape)
             v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+            q_bar = add_history({**q_bar, **to_q}, history_seed(k - 1))
             continue
         # What v_n and a_n pass to u_n (the kinematics update is linear in u_n):
         # da/du = 1 / (beta dt^2), dv/du = gamma / (beta dt).
         g = (u_bar + a_bar / (ti.beta * dt * dt) + v_bar * ti.gamma / (ti.beta * dt)) * free
-        if not g.any() and not v_bar.any() and not a_bar.any():
+        if not g.any() and not v_bar.any() and not a_bar.any() and not live:
             # Nothing after this step reads it: nothing to pass back, but for
             # an output that reads a prescribed component of this state.
             if prescribed and u_bar.any():
                 add_prescribed_parameter_gradients(system, state.time, u_bar, totals)
             u_bar = _seed(dJ_du, k - 1, shape)
+            q_bar = add_history(q_bar, history_seed(k - 1))
             continue
-        lam = adjoint_solve(system, state, g, linear_solver)
 
         # The step again, on a tape: kinematics, update, residual. After a
         # static step, the velocity and acceleration before it are zero.
@@ -178,7 +274,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             v=zeros() if after_static else clone(before.v),
             a=zeros() if after_static else clone(before.a),
         )
-        trial = State(state.time, clone(state.u), v=zeros(), a=zeros(), a_mass=zeros(), dt=dt, step=state.step)
+        trial = state.at(clone(state.u), v=zeros(), a=zeros(), a_mass=zeros())
         tape = wp.Tape()
         with tape:
             wp.launch(
@@ -190,22 +286,31 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             )
             system.update(trial)
             R = system.residual(trial, requires_grad=True)
+        # With history: what the history of this step passes to its
+        # displacements, before the solve. The update reads neither the
+        # velocity nor the state before, so nothing else comes of this pass.
+        from_q, to_q = first_pass(tape, trial, held, q_bar)
+        if from_q is not None:
+            g = g + from_q * free
+        lam = adjoint_solve(system, state, g, linear_solver, through_history=True)
         tape.backward(grads={R: lam, trial.v: grad_array(v_bar), trial.a: grad_array(a_bar)})
-        for key, array in params.items():
-            totals[key] += array.grad.numpy()
+        prev_u, prev_v, prev_a = prev.u.grad.numpy().copy(), prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
+        to_u, more = collect(tape, trial, held)
+        add_history(to_q, more)
         if prescribed:
             # dJ/du_n with the free components solved for: the direct part,
-            # and what the reverse pass gives the displacement of the step
-            # (lambda . dR/du_n, and what v_n and a_n pass to u_n). Through
-            # the targets of the prescribed components it reaches their
-            # parameters.
-            add_prescribed_parameter_gradients(system, state.time, u_bar + trial.u.grad.numpy(), totals)
-        u_bar = prev.u.grad.numpy() + _seed(dJ_du, k - 1, shape)
+            # and what the reverse passes give the displacement of the step
+            # (lambda . dR/du_n, what v_n and a_n pass to u_n, and what the
+            # history of the step passes to it). Through the targets of the
+            # prescribed components it reaches their parameters.
+            reached = u_bar + to_u + (from_q if from_q is not None else 0.0)
+            add_prescribed_parameter_gradients(system, state.time, reached, totals)
+        u_bar = prev_u + _seed(dJ_du, k - 1, shape)
         if after_static:
             v_bar, a_bar = np.zeros(shape), np.zeros(shape)  # zeros that depend on nothing
         else:
-            v_bar, a_bar = prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
-        tape.zero()
+            v_bar, a_bar = prev_v, prev_a
+        q_bar = add_history({**q_bar, **to_q}, history_seed(k - 1))
         if say is not None:
             say(f"reverse step {k}: time {state.time:.6g}, |lambda| {np.linalg.norm(lam.numpy()):.3e}")
 

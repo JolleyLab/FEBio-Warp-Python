@@ -40,8 +40,8 @@ Limits of this template
     Static equilibrium at the final state of a path-independent model.
     Outputs that read parameters or point data directly (a stress, say) need
     the explicit term dJ/dp, which is not wired here. Gradients through the
-    steps of a dynamic run, also with contact, are in over_steps.py
-    (docs/design/sensitivity.md); material history is not implemented.
+    steps of a dynamic run, also with contact, and through the history of
+    a material are in over_steps.py (docs/design/sensitivity.md).
 """
 
 from __future__ import annotations
@@ -60,8 +60,15 @@ def adjoint_solve(
     dJ_du,
     linear_solver: str = "auto",
     exact: bool = True,
+    through_history: bool = False,
 ) -> wp.array:
     """lambda from K^T lambda = dJ/du at a converged state.
+
+    `through_history` is for the sweep over steps, which carries the
+    sensitivity of the history of a material from step to step
+    (over_steps.py). Without it a part whose material has history is
+    refused: the adjoint of one state holds the history that state started
+    from fixed, which is not the derivative of the run.
 
     The tangent is taken in its exact form: a tangent that Newton may
     approximate (FEBio's symmetrized pressure stiffness) would give a wrong
@@ -83,6 +90,11 @@ def adjoint_solve(
         if not getattr(term, "adjoint_ready", True):
             raise NotImplementedError(
                 f"{term.name!r}: gradients through this term are not built (its history is not kept per state)"
+            )
+        if getattr(term, "history", False) and not through_history:
+            raise NotImplementedError(
+                f"{term.name!r}: its material has history, so the gradient at one state is not the gradient of "
+                "the run; use sensitivity.over_steps.run_gradient with every state of the run"
             )
     system.update(state)
     system.tangent(state, exact=exact)
@@ -114,7 +126,7 @@ def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, 
     prescribed = bool(system.fields.parameters)
     if prescribed:
         # The same state with a displacement the tape gives a gradient to.
-        trial = State(state.time, wp.clone(state.u, requires_grad=True), dt=state.dt, step=state.step)
+        trial = state.at(wp.clone(state.u, requires_grad=True))
     else:
         trial = state
     inner = wp.Tape()

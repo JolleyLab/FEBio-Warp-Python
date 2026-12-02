@@ -60,8 +60,10 @@ import warp as wp
 from . import model as material_model
 from . import models  # noqa: F401  (registers the models)
 from . import prestrain as prestrain_material
+from . import viscoelastic as viscoelastic_material
 from .compose import UNCOUPLED_MIXTURE_TYPE, solid_mixture, uncoupled_solid_mixture
 from .geometry import axes_from_element_vectors, axes_from_vectors
+from .history import has_history
 from .voigt import VI, VJ, zeros66
 
 NOT_SUPPORTED = "not yet supported"
@@ -130,6 +132,12 @@ class BoundMaterial:
         """Cauchy stress and 6x6 spatial tangent in one call, for an element."""
         return one_pass(self.model)
 
+    @property
+    def has_history(self) -> bool:
+        """True for a material an element calls through `model.update`, with
+        a committed state per integration point (materials/history.py)."""
+        return has_history(self.model)
+
 
 _ONE_PASS = {}
 
@@ -141,6 +149,8 @@ def one_pass(model: material_model.MaterialModel) -> Callable:
     built from six tangent actions, as the exchange kernel does; the
     conformance checks compare the two routes for models that have both.
     """
+    if has_history(model):
+        raise TypeError(f"{model.name}: a model with history has no stress without a committed state; call its update")
     if model.stress_and_tangent is not None:
         return model.stress_and_tangent
     if model.name in _ONE_PASS:
@@ -165,6 +175,65 @@ def one_pass(model: material_model.MaterialModel) -> Callable:
     func = wp.func(stress_and_tangent, name=f"one_pass_{model.name}")
     _ONE_PASS[model.name] = func
     return func
+
+
+def _resolve_viscoelastic(record, issues, where, maps):
+    """A "viscoelastic" record: the child under <elastic>, g0, and the
+    relaxation terms g1..g6 and t1..t6, of which the model keeps those up to
+    the last one whose coefficient is not zero (materials/viscoelastic.py)."""
+    values, curves, geometry, density = {}, {}, {}, 0.0
+    failed = None, values, curves, geometry, density
+    label = viscoelastic_material.CHILD
+    child = record.child(label)
+    if child is None:
+        issues.append(MaterialIssue("material", where, NOT_SUPPORTED, "no <elastic> material"))
+        return failed
+    inner: dict = {}
+    cm, cv, cc, cg, _ = _resolve(child, issues, path=f"{label}.", maps=inner)
+    if cm is None:
+        return failed
+    if has_history(cm) or cm.formulation != "coupled":
+        issues.append(
+            MaterialIssue(
+                "material",
+                where,
+                NOT_SUPPORTED,
+                "the <elastic> material must be a coupled material without history",
+            )
+        )
+        return failed
+    maps.update({name: (f"{label}.{geometry_field}", source) for name, (geometry_field, source) in inner.items()})
+    own = {"g0": 1.0}
+    own.update({f"g{i}": 0.0 for i in range(1, viscoelastic_material.MAX_TERMS + 1)})
+    own.update({f"t{i}": 1.0 for i in range(1, viscoelastic_material.MAX_TERMS + 1)})
+    given = {}
+    for c in record.children:
+        if c.tag == label:
+            continue
+        if c.tag == "density":
+            density = float(c.value)
+        elif c.tag in own:
+            if c.attrs.get("type"):
+                # g0 may be a mapped parameter in FEBio (FEParamDouble).
+                issues.append(MaterialIssue("material parameter", f"{where}.{c.tag}", NOT_SUPPORTED, "a map"))
+                continue
+            given[c.tag] = float(c.value)
+            if "lc" in c.attrs:
+                curves[c.tag] = int(c.attrs["lc"])
+        else:
+            issues.append(MaterialIssue("material parameter", f"{where}.{c.tag}", NOT_SUPPORTED))
+    own.update(given)
+    # The terms kept: up to the last with a coefficient that is not zero, or
+    # that follows a load curve. At least one, so that the state has a shape.
+    used = [i for i in range(1, viscoelastic_material.MAX_TERMS + 1) if own[f"g{i}"] != 0.0 or f"g{i}" in curves]
+    terms = max(used) if used else 1
+    model = viscoelastic_material.viscoelastic(cm, terms)
+    values.update({name: own[name] for name in model.param_names if name in own})
+    curves = {name: lc for name, lc in curves.items() if name in values}
+    values.update({f"{label}.{k}": v for k, v in cv.items()})
+    curves.update({f"{label}.{k}": v for k, v in cc.items()})
+    geometry.update({f"{label}.{k}": v for k, v in cg.items()})
+    return model, values, curves, geometry, density
 
 
 def _resolve_prestrain(record, issues, where, maps):
@@ -390,6 +459,8 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
 
     if febio_type in prestrain_material.TYPES:
         return _resolve_prestrain(record, issues, where, maps)
+    if febio_type == viscoelastic_material.TYPE:
+        return _resolve_viscoelastic(record, issues, where, maps)
 
     if febio_type in ("solid mixture", UNCOUPLED_MIXTURE_TYPE):
         uncoupled = febio_type == UNCOUPLED_MIXTURE_TYPE

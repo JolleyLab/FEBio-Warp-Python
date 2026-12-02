@@ -448,6 +448,11 @@ def _check_terms(system: System) -> None:
             raise NotImplementedError(
                 f"{term.name!r}: sensitivities through this term are not built (its history is not kept per state)"
             )
+        if getattr(term, "history", False):
+            raise NotImplementedError(
+                f"{term.name!r}: its material has history, which the forward sweep does not carry yet; the "
+                "reverse sweep does (sensitivity.over_steps.run_gradient)"
+            )
 
 
 def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.array) -> None:
@@ -656,15 +661,7 @@ def run_sensitivity(
                 v_before, a_before = before.v, before.a
             # The step again: its velocity and acceleration from its
             # displacement and the state before, as the run computed them.
-            trial = State(
-                state.time,
-                state.u,
-                v=zero_vector(),
-                a=zero_vector(),
-                a_mass=zero_vector(),
-                dt=dt,
-                step=state.step,
-            )
+            trial = state.at(state.u, v=zero_vector(), a=zero_vector(), a_mass=zero_vector())
             wp.launch(
                 _kinematics,
                 dim=n,

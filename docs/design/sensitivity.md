@@ -58,7 +58,7 @@ The kernels are the forward ones. `linearize` is never taped.
 | --- | --- | --- |
 | Run path | `linearize(exact=True)`; `parameters()` per term; the solve as one taped step | In the template |
 | Dynamics | The update of v and a as a kernel, so the tape gives its derivatives; the mass term in the exact tangent | [dynamics.md](dynamics.md) |
-| Materials with history | Trial and committed history kept apart, so a step can be revisited | In the material layer for uniaxial models; `commit` and `rollback` are called and do nothing in the run path |
+| Materials with history | Trial and committed history kept apart, so a step can be revisited | In the material layer for uniaxial models. For solid models since December 2, 2026: committed and trial history at the integration points of the brick domain, committed when a time step converges, with each converged State holding the history it started from and ended with ([materials.md](materials.md), "History at the integration points"). The reverse sweep carries the adjoint of the history since December 2, 2026 (section 7, "Through material history"); the adjoint of one state and the forward sweep refuse such a part |
 | Contact | Pairs frozen at each converged State and stored with it | Built: done at every converged state of a run (section 5) |
 | Time step controller | Step sizes treated as fixed in the reverse sweep | The run path note states this |
 | Springs, pressure, mass damping, boundary values | Their parameters as device arrays | Pressure, spring and truss parameters exist, as do the `C` of a mass damping load, the vector of a constant body force, the scale of a nodal load, `kc` of a contact potential and the penalties of a `sliding-elastic` interface and a `slide-line` constraint. The mass carries no gradient yet; boundary values are proposed in the constraints note, and the values of a rigid motion the input prescribes are not parameters either ([constraints.md](constraints.md), section 6: gradients with respect to material parameters are checked with such a body in the model) |
@@ -90,7 +90,7 @@ Point 4 of the run path note asks Steve and Jeff whether there are others. The t
 | Gradients of material stress with respect to parameters | Tested | Materials draft |
 | A gradient through the steps of a dynamic run, also with contact | Built and checked; below | `sensitivity/over_steps.py` |
 | Forward sensitivities: every displacement with respect to a set of parameter directions, static and through dynamic steps | Built and checked against the adjoint and against differences of runs; section 11 | `sensitivity/forward.py` |
-| A gradient through material history | Not explored | |
+| A gradient through material history | Built and checked against differences of runs, static and dynamic, on FEBio's `viscoelastic`; section 7 | `sensitivity/over_steps.py`, `tests/test_history_adjoint.py` |
 
 ### The reverse sweep, as built
 
@@ -125,7 +125,20 @@ Three readings of this.
 
 For trusses, which law and which parameter is checked through a solve and through dynamic steps is stated in one table: [trusses_and_springs.md](trusses_and_springs.md), section 13, "Extent of the gradients".
 
-Limits of the template: the mass of solids and shells carries no gradient (a density is not a parameter; the mass of a truss, and a constant body force on it, follow its area and pass a gradient to it, since November 29; the `C` of a mass damping load, `kc` of a contact potential and the vector of a constant body force are parameters with gradients); materials with history are not covered; a static step after a dynamic one is not covered (the reverse sweep does cross the other boundaries between analysis steps, [steps.md](steps.md)); the transpose solve repeats the analysis of the matrix at every step, where the transpose solve mode of cuDSS on the factors of a Newton iteration would not ([linear_solve.md](linear_solve.md), decision L5).
+Limits of the template: the mass of solids and shells carries no gradient (a density is not a parameter; the mass of a truss, and a constant body force on it, follow its area and pass a gradient to it, since November 29; the `C` of a mass damping load, `kc` of a contact potential and the vector of a constant body force are parameters with gradients); a static step after a dynamic one is not covered (the reverse sweep does cross the other boundaries between analysis steps, [steps.md](steps.md)); the transpose solve repeats the analysis of the matrix at every step, where the transpose solve mode of cuDSS on the factors of a Newton iteration would not ([linear_solve.md](linear_solve.md), decision L5).
+
+**Through material history (December 2, 2026).** A part whose material has history at its integration points ([materials.md](materials.md), "History at the integration points") adds a second unknown to every step, static or dynamic: the history q_n the step ends with, q_n = Q_n(u_n; q_{n-1}, p), while its residual reads q_{n-1}. `run_gradient` carries q_bar, the sensitivity of the output to the history in hand, beside those of u, v and a ([nitinol.md](nitinol.md), section 5; Michaleris, Tortorelli and Vidal 1994, [doi:10.1002/nme.1620371408](https://doi.org/10.1002/nme.1620371408)):
+
+    g_n          = (as before) + (dQ_n/du_n)^T q_bar_n
+    K_n^T lam_n  = g_n
+    dJ/dp       += lam_n . dR_n/dp + q_bar_n . dQ_n/dp
+    q_bar_{n-1}  = dJ/dq_{n-1} + (dR_n/dq_{n-1})^T lam_n + (dQ_n/dq_{n-1})^T q_bar_n
+
+- **In Warp.** The tape of the step (kinematics, `update`, residual) is run backward twice: first seeded with q_bar_n at the trial history the update wrote, then, after the transpose solve, with lam_n at the residual. Both passes replay one recorded tape; the gradients are read and the tape zeroed between them. q_bar is read from the gradient of the array the State's time step started from, which is the array the State before ended with. Per step: the one transpose solve as before, and a second reverse pass only while q_bar is not zero.
+- **Static steps.** A static step no longer ends the sweep: nothing of u, v, a passes back from it, and q_bar does. `run_gradient` therefore also serves a run with no dynamic step when a material has history, where `parameter_gradient` at the last state would hold the history fixed and is refused.
+- **Outputs.** Of the displacements of any stored states, as before, and of the history a state ended with (`dJ_dq`).
+- **Evidence** (`tests/test_history_adjoint.py`; no FEBio counterpart, so consistency only): on a block of 12 hex8 of FEBio's `viscoelastic`, 12 time steps, an output of two states. Every material parameter (g0, coefficients, relaxation times, E, v) and every nodal force against central differences of the whole run to 1e-6 of the largest entry: static and driven by displacements, static and driven by forces, and dynamic. An output of the final history the same way. The run with two cut time steps and converged steps of several sizes (`ve_block_creep_cut`) the same way. With the history lines left out, the gradients of the relaxation times are wrong by more than a tenth of their size. CPU and GPU.
+- **Not built.** History in the forward sweep (stage 3 of the nitinol note). The cheaper route for a monotonic release (the adjoint of one state from a chosen committed history, nitinol note 5.6). The initial history as a parameter. Storage is every history array of the run, kept by the States; no checkpointing.
 
 ## 6. Decision points
 
@@ -321,7 +334,7 @@ Not measured: a model with truss chords at this size (the public valve inputs wi
 - **The transposed solve of cuDSS 1.0** would help the reverse sweep, not this one, and is not built on: nvmath-python 1.0.1 does not load cuDSS 1.0.
 - **Sharing for directions over several arrays, or over arrays that are not per element.** A direction that moves two arrays is differenced on its own, as is a material parameter of a part.
 - **Outputs that read the velocity or the acceleration**, and second derivatives.
-- **Material history, a density as a parameter, sticky contact**: as for the reverse sweep.
+- **Material history**: not carried by the forward sweep yet (the reverse sweep carries it), and refused. **A density as a parameter, sticky contact**: as for the reverse sweep.
 
 ## 12. Reach and coloring, as a shared tool
 

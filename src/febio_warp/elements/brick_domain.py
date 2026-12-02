@@ -25,6 +25,30 @@ Different, and why
     (lesson 1 of the assembly note). The force path (`update`, `residual`) is
     written for reverse mode, so the adjoint gets d(residual)/d(parameters)
     from a tape without a second implementation of the element.
+
+History at the integration points
+    A material with history (materials/history.py; FEBio: material point
+    data with Init and Update) has two more arrays here, one row per
+    integration point: `committed`, the state at the last converged time
+    step, and `trial`, the state of the iterate. `update` reads the first
+    and writes the second, at every iterate from the same committed array.
+    `commit`, which the Newton loop calls when a time step has converged,
+    makes the trial array the committed one and takes a new trial array; a
+    time step that is cut leaves the committed array as it was, so
+    `rollback` has nothing to do. The converged State gets references to
+    the array its time step started from and the one it ended with
+    (`State.history`), and an `update` with that State reads the first
+    again, whatever the domain has moved on to: a converged State can be
+    evaluated on its own. FEBio keeps both sets of values at the material
+    point and copies current to previous at the start of the next time step
+    (FEMaterialPointData::Update, called from PreSolveUpdate); the two
+    orders give the same values to every evaluation.
+
+    Gradients: the reverse sweep over the steps of a run carries the
+    sensitivity of the history from step to step
+    (sensitivity/over_steps.py; docs/design/nitinol.md, section 5). It reads
+    `trial`, the array `update` writes, and the pair each State holds. The
+    adjoint of one state alone and the forward sweep refuse such a domain.
 """
 
 # No `from __future__ import annotations` here: the kernels below are built in a
@@ -35,6 +59,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import BlockTangent, State, Term
+from ..materials.history import has_history
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from .brick8 import consistent_mass, element_tables, voigt
 
@@ -233,11 +258,72 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         return _KERNELS[key]
     NODES = nodes
     POINTS = points
-    stress_and_tangent = bound.stress_and_tangent()
+    history = has_history(bound.model)
     pvec = bound.model.param_vector(wp.float64)
     gvec = bound.model.geometry_vector(wp.float64)
 
-    def update(
+    if history:
+        material_update = bound.model.update
+        svec = bound.model.state_vector()
+
+        def update(
+            X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
+            emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
+            u: wp.array(dtype=vec3d),  # solution, one 3-vector per entry
+            dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3) shape derivatives
+            gw: wp.array(dtype=wp.float64),  # (Q,) weights
+            params: wp.array(dtype=pvec),  # material parameters of the batch
+            geom: wp.array(dtype=gvec),  # (E,) material axes and fibers, or (E Q,) by point
+            by_point: int,  # 0: one geometry row per element; 1: one per integration point
+            dt: wp.float64,  # size of the time step being solved
+            committed: wp.array(dtype=svec),  # (E Q,) history at the last converged time step
+            sigma: wp.array2d(dtype=mat33d),  # (E, Q) Cauchy stress
+            c: wp.array2d(dtype=mat66d),  # (E, Q) spatial tangent, tens4ds order
+            grad: wp.array3d(dtype=vec3d),  # (E, Q, 8) spatial gradient of N_i
+            w: wp.array2d(dtype=wp.float64),  # (E, Q) current volume weight
+            status: wp.array2d(dtype=wp.int32),  # (E, Q)
+            trial: wp.array(dtype=svec),  # (E Q,) history of this iterate
+        ):
+            """Point data at one integration point of a material with
+            history. The only call to the material. A point that fails
+            keeps its committed history, so the trial array is always
+            defined; the status stops the time step from being committed."""
+            e, q = wp.tid()
+            row = e * POINTS + q
+            J0 = mat33d()
+            Jt = mat33d()
+            for i in range(NODES):
+                dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+                Xi = X[e, i]
+                J0 = J0 + wp.outer(Xi, dn)
+                Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+            detJ0 = wp.determinant(J0)
+            detJt = wp.determinant(Jt)
+            if detJ0 > wp.float64(0.0) and detJt > wp.float64(0.0):
+                F = Jt * wp.inverse(J0)
+                JtiT = wp.transpose(wp.inverse(Jt))
+                s, cc, new_state = material_update(
+                    F, geom[e * (1 + by_point * (POINTS - 1)) + q * by_point], params[0], committed[row], dt
+                )
+                if wp.isfinite(s) and wp.isfinite(cc) and wp.isfinite(new_state):
+                    sigma[e, q] = s
+                    c[e, q] = cc
+                    w[e, q] = detJt * gw[q]
+                    for i in range(NODES):
+                        grad[e, q, i] = JtiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+                    trial[row] = new_state
+                    status[e, q] = wp.static(OK)
+                else:
+                    trial[row] = committed[row]
+                    status[e, q] = wp.static(NON_FINITE)
+            else:
+                trial[row] = committed[row]
+                status[e, q] = wp.static(NEGATIVE_JACOBIAN)
+
+    else:
+        stress_and_tangent = bound.stress_and_tangent()
+
+    def update_elastic(
         X: wp.array2d(dtype=vec3d),  # (E, 8) reference positions
         emap: wp.array2d(dtype=wp.int32),  # (E, 8) entry of each brick node
         u: wp.array(dtype=vec3d),  # solution, one 3-vector per entry
@@ -330,7 +416,8 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         cols[t] = emap[e, j]
         vals[t] = k
 
-    kernels = tuple(wp.kernel(f, module="unique") for f in (update, internal_force, stiffness))
+    functions = (update if history else update_elastic, internal_force, stiffness)
+    kernels = tuple(wp.kernel(f, module="unique") for f in functions)
     _KERNELS[key] = kernels
     return kernels
 
@@ -479,6 +566,27 @@ class BrickDomain(Term):
         self.apply_tangent_scale = False
         self._newton_tangent = _make_newton_tangent_kernel(bound) if self.tangent_scale != 1.0 else None
         self.c_newton = None
+        #: True for a material with history at the integration points
+        #: (materials/history.py). See the module docstring.
+        self.history = has_history(bound.model)
+        if self.history:
+            self._svec = bound.model.state_vector()
+            #: (E Q,) row e Q + q. `committed` is never written after it is
+            #: made: the States of the run hold references to it.
+            self.committed = self._virgin()
+            self.trial = wp.zeros(E * Q, dtype=self._svec, **grad_on)
+            # The State of the last update and the history it was evaluated
+            # from, for `commit`.
+            self._evaluated = None
+
+    def _virgin(self) -> wp.array:
+        """The history of virgin material at every integration point."""
+        return wp.array(
+            self.material.model.initial_states(self.count * self.points),
+            dtype=self._svec,
+            requires_grad=True,
+            device=self.device,
+        )
 
     def mass_coefficients(self) -> np.ndarray:
         """Consistent mass, one number per stiffness block, in the order of
@@ -495,6 +603,8 @@ class BrickDomain(Term):
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
+        if self.history:
+            return self._update_with_history(state)
         wp.launch(
             self._update,
             dim=(self.count, self.points),
@@ -513,6 +623,63 @@ class BrickDomain(Term):
         )
         # One small device-to-host read per update, where FEBio would throw.
         return int(self.status.numpy().max()) if self.count else OK
+
+    def _update_with_history(self, state: State) -> int:
+        # A converged State is evaluated from the history its time step
+        # started from, which it holds; a State that is being solved for,
+        # from the committed history of the domain.
+        held = state.history.get(self.name)
+        start = self.committed if held is None else held[0]
+        wp.launch(
+            self._update,
+            dim=(self.count, self.points),
+            inputs=[
+                self.X,
+                self.emap,
+                state.u,
+                self.dN,
+                self.gw,
+                self.params,
+                self.geom,
+                self.geometry_by_point,
+                float(state.dt),
+                start,
+            ],
+            outputs=[self.sigma, self.c, self.grad, self.w, self.status, self.trial],
+            device=self.device,
+        )
+        self._evaluated = None if held is not None else (state, start)
+        return int(self.status.numpy().max()) if self.count else OK
+
+    def commit(self, trial_history: Any) -> None:
+        """A time step has converged: the history of its last iterate is
+        the committed one from here on, and the State that converged holds
+        the history it started from and the one it ended with. FEBio:
+        FEMaterialPointData::Update at the start of the next time step."""
+        if not self.history or self._evaluated is None:
+            return
+        state, start = self._evaluated
+        state.history[self.name] = (start, self.trial)
+        self.committed = self.trial
+        self.trial = wp.zeros(self.count * self.points, dtype=self._svec, requires_grad=True, device=self.device)
+        self._evaluated = None
+
+    def restart_data(self) -> dict | None:
+        """The committed history, for a run that continues from the State
+        that has just converged (FEBio: the Serialize of the material
+        points)."""
+        if not self.history:
+            return None
+        return {"committed": self.committed.numpy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        if not self.history:
+            return
+        self._evaluated = None
+        if data is None:
+            self.committed = self._virgin()
+        else:
+            self.committed = wp.array(data["committed"], dtype=self._svec, requires_grad=True, device=self.device)
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         wp.launch(

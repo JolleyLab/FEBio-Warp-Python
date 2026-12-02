@@ -432,7 +432,7 @@ def _krylov(A, b: wp.array, method: str, tol: float, M):
         maxiter=max(200, 60 * n),
         M=M,
         check_every=1,
-        use_cuda_graph=False,
+        use_graph=False,
     )
     if not np.isfinite(error) or error > max(atol, 10 * tol * bnorm):
         raise SolveError(f"linear solver {method} stopped at residual {error:.3e} after {iterations} iterations")
