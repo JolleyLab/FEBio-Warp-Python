@@ -84,6 +84,76 @@
   ]
  },
  {
+  "case": "mp_ogden_uncoupled_uniaxial",
+  "tier": 0,
+  "tags": [
+   "Ogden"
+  ]
+ },
+ {
+  "case": "mp_ogden_uncoupled_biaxial",
+  "tier": 0,
+  "tags": [
+   "Ogden"
+  ]
+ },
+ {
+  "case": "mp_ogden_uncoupled_general",
+  "tier": 0,
+  "tags": [
+   "Ogden"
+  ]
+ },
+ {
+  "case": "mp_ogden_unconstrained_uniaxial",
+  "tier": 0,
+  "tags": [
+   "Ogden unconstrained"
+  ]
+ },
+ {
+  "case": "mp_ogden_unconstrained_biaxial",
+  "tier": 0,
+  "tags": [
+   "Ogden unconstrained"
+  ]
+ },
+ {
+  "case": "mp_ogden_unconstrained_general",
+  "tier": 0,
+  "tags": [
+   "Ogden unconstrained"
+  ]
+ },
+ {
+  "case": "mp_fung_orthotropic_biaxial",
+  "tier": 0,
+  "tags": [
+   "Fung orthotropic"
+  ]
+ },
+ {
+  "case": "mp_fung_orthotropic_general",
+  "tier": 0,
+  "tags": [
+   "Fung orthotropic"
+  ]
+ },
+ {
+  "case": "mp_fung_ortho_compressible_biaxial",
+  "tier": 0,
+  "tags": [
+   "Fung-ortho-compressible"
+  ]
+ },
+ {
+  "case": "mp_fung_ortho_compressible_general",
+  "tier": 0,
+  "tags": [
+   "Fung-ortho-compressible"
+  ]
+ },
+ {
   "case": "ch_chord_slack_tension",
   "tier": 1,
   "tags": [
@@ -639,6 +709,14 @@
  },
  {
   "case": "ch_ogden_uniaxial",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "prescribed displacement"
+  ]
+ },
+ {
+  "case": "ch_ogden3_uniaxial",
   "tier": 2,
   "tags": [
    "Ogden",

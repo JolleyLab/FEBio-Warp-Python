@@ -36,6 +36,12 @@ except ImportError:
 # Parameter sets. Lee-Sacks: adult mitral values (kPa) from the valve deck in
 # references/febio/originals/cardiofem/valve_pressurization. The others match
 # the existing unit tests.
+_OGDEN_TERMS = dict(
+    c1=30.0, m1=4.5, c2=-8.0, m2=-2.0, c3=3.0, m3=9.0, c4=5.0, m4=1.3, c5=-2.0, m5=-4.0, c6=1.5, m6=6.0
+)  # fmt: skip
+_FUNG = dict(
+    E1=120.0, E2=60.0, E3=30.0, G12=25.0, G23=12.0, G31=15.0, v12=0.3, v23=0.25, v31=0.1, c=40.0, k=900.0
+)  # fmt: skip
 PARAMETERS = {
     "lee_sacks_isotropic": dict(c0=200.0, c1=2968.4, c2=0.2661, k=5000.0),
     "neo_hookean": dict(E=1.0e6, v=0.45),
@@ -46,6 +52,15 @@ PARAMETERS = {
     # The same values with the uncoupled form the paper names. Only the
     # deviatoric part is checked here; k does not enter it.
     "hgo_uncoupled": dict(c=200.0, k1=13480.0, k2=1.06, kappa=0.33, gamma=18.85, k=1500.0),
+    # Ogden with all six terms in use, two of them with negative exponents,
+    # so that every entry of the parameter vector is exercised (kPa; not a
+    # fit to data). An input may give fewer: the others take FEBio's
+    # defaults, which tests/test_material_binding.py covers.
+    "ogden_unconstrained": dict(cp=500.0, **_OGDEN_TERMS),
+    "ogden_uncoupled": dict(k=1000.0, **_OGDEN_TERMS),
+    # Fung orthotropic with three different moduli (kPa; not a fit to data).
+    "fung_ortho_compressible": _FUNG,
+    "fung_orthotropic": _FUNG,
 }
 
 # Material axes for models that need them: an arbitrary rotation, so that no
@@ -54,6 +69,8 @@ AXES = np.array([[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]])
 GEOMETRY = {
     "hgo_unconstrained": {"mat_axis": AXES.reshape(9)},
     "hgo_uncoupled": {"mat_axis": AXES.reshape(9)},
+    "fung_ortho_compressible": {"mat_axis": AXES.reshape(9)},
+    "fung_orthotropic": {"mat_axis": AXES.reshape(9)},
 }
 
 # Models compared with FEBio through stored FEBio runs
@@ -67,8 +84,9 @@ PILOT = ("lee_sacks_isotropic", "neo_hookean", "isotropic_elastic")
 
 def closed_form_for(name):
     """FEBio closed form for a model, with its geometry bound, or None."""
-    if name == "hgo_unconstrained":
-        return lambda F, **params: febio_closed_forms.hgo_unconstrained(F, AXES, **params)
+    if name in ("hgo_unconstrained", "fung_ortho_compressible", "fung_orthotropic"):
+        form = getattr(febio_closed_forms, name)
+        return lambda F, **params: form(F, AXES, **params)
     return febio_closed_forms.CLOSED_FORMS.get(name)
 
 
@@ -197,6 +215,10 @@ class MaterialInterfaceTests(unittest.TestCase):
         self.assertEqual(model_api.by_febio_type("neo-Hookean").name, "neo_hookean")
         self.assertEqual(model_api.by_febio_type("isotropic elastic").name, "isotropic_elastic")
         self.assertEqual(model_api.by_febio_type("HGO unconstrained").name, "hgo_unconstrained")
+        self.assertEqual(model_api.by_febio_type("Ogden").name, "ogden_uncoupled")
+        self.assertEqual(model_api.by_febio_type("Ogden unconstrained").name, "ogden_unconstrained")
+        self.assertEqual(model_api.by_febio_type("Fung orthotropic").name, "fung_orthotropic")
+        self.assertEqual(model_api.by_febio_type("Fung-ortho-compressible").name, "fung_ortho_compressible")
         with self.assertRaises(KeyError):
             model_api.by_febio_type("not a material")
 

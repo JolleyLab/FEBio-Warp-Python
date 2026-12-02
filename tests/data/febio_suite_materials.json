@@ -3,6 +3,287 @@
  "suite_commit": "986005fc1865f5de7f2c789b8153d6f8fe2c0acd",
  "note": "Parameter values only. See extract_febio_suite_materials.py.",
  "models": {
+  "ogden_uncoupled": {
+   "febio_type": "Ogden",
+   "parameters": [
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "m1",
+    "m2",
+    "m3",
+    "m4",
+    "m5",
+    "m6",
+    "k"
+   ],
+   "uses_in_suite": 6,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      0.001,
+      0.001,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      8.0,
+      -8.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.1
+     ],
+     "problems": [
+      "bf01"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.0329,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      6.82,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      100.0
+     ],
+     "problems": [
+      "co28",
+      "co29",
+      "co37"
+     ],
+     "problem_count": 3,
+     "load_curve": false
+    },
+    {
+     "values": [
+      0.658,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      6.83,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1000.0
+     ],
+     "problems": [
+      "ma01"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      3.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      0.0
+     ],
+     "problems": [
+      "ma16"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "ogden_unconstrained": {
+   "febio_type": "Ogden unconstrained",
+   "parameters": [
+    "cp",
+    "c1",
+    "c2",
+    "c3",
+    "c4",
+    "c5",
+    "c6",
+    "m1",
+    "m2",
+    "m3",
+    "m4",
+    "m5",
+    "m6"
+   ],
+   "uses_in_suite": 4,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      0.1,
+      0.0329,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      6.82,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "problems": [
+      "co38",
+      "co39"
+     ],
+     "problem_count": 2,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.0329,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      6.82,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "problems": [
+      "co40"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    },
+    {
+     "values": [
+      1.0,
+      0.658,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      6.83,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "problems": [
+      "ma02"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "fung_orthotropic": {
+   "febio_type": "Fung orthotropic",
+   "parameters": [
+    "E1",
+    "E2",
+    "E3",
+    "G12",
+    "G23",
+    "G31",
+    "v12",
+    "v23",
+    "v31",
+    "c",
+    "k"
+   ],
+   "uses_in_suite": 1,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      3.0,
+      3.0,
+      3.0,
+      0.2,
+      0.2,
+      0.2,
+      1.0,
+      100.0
+     ],
+     "problems": [
+      "ma12"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
+  "fung_ortho_compressible": {
+   "febio_type": "Fung-ortho-compressible",
+   "parameters": [
+    "E1",
+    "E2",
+    "E3",
+    "G12",
+    "G23",
+    "G31",
+    "v12",
+    "v23",
+    "v31",
+    "c",
+    "k"
+   ],
+   "uses_in_suite": 1,
+   "uses_skipped_not_plain_numbers": 0,
+   "sets": [
+    {
+     "values": [
+      1.0,
+      1.0,
+      1.0,
+      3.0,
+      3.0,
+      3.0,
+      0.2,
+      0.2,
+      0.2,
+      1.0,
+      100.0
+     ],
+     "problems": [
+      "ma48"
+     ],
+     "problem_count": 1,
+     "load_curve": false
+    }
+   ]
+  },
   "neo_hookean": {
    "febio_type": "neo-Hookean",
    "parameters": [

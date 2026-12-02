@@ -18,7 +18,7 @@ by each of the six truss laws, and the step is run as static and as dynamic
 
     law          linear truss (FEBio's), tension-only, smooth tension-only,
                  and the three Ogden forms.
-    parameter    the material row (E and v, or c1 and m1; the smoothing
+    parameter    the material row (E and v, or c1 ... c6 and m1 ... m6; the smoothing
                  strain of a smooth law), the area, the rest length, the
                  reference position of both ends of every truss (the anchor
                  of a chord, with its rest length kept), and the loads.
@@ -191,7 +191,11 @@ def gradients_and_differences(system, scalars=None, tension=False):
             # A position or a length: 1e-6 of its value and 1e-6 (mm) at
             # least, since a coordinate may be zero. The rest (moduli,
             # areas, loads, the smoothing strain): 1e-4 of the value.
-            h = 1e-6 * max(abs(base[index]), 1.0) if length else 1e-4 * max(abs(base[index]), 1e-3)
+            # An entry that is exactly zero (an Ogden term the input does
+            # not give has c = 0) is stepped by the size of its array:
+            # 1e-7 would leave only round-off in the difference.
+            size = abs(base[index]) if base[index] != 0.0 else np.abs(base).max()
+            h = 1e-6 * max(abs(base[index]), 1.0) if length else 1e-4 * max(size, 1e-3)
             pair = []
             for sign in (1.0, -1.0):
                 trial = base.copy()
@@ -208,9 +212,13 @@ def quick_scalars(law):
     """A few scalars of each kind of parameter: every material value, and
     for the first truss its area, its rest length and one component of each
     of its ends (a fixed anchor and the junction)."""
-    width = 3 if law.startswith("smooth") else 2
+    # The Ogden row is c1 ... c6, m1 ... m6: the term the input gives is
+    # entries 0 and 6. The smoothing strain is the last entry of a smooth row.
+    material = [0, 6] if "Ogden" in law else [0, 1]
+    if law.startswith("smooth"):
+        material.append(12 if "Ogden" in law else 2)
     return {
-        "Chords.material": [(0, k) for k in range(width)],
+        "Chords.material": [(0, k) for k in material],
         "Chords.area": [(0,)],
         "Chords.rest_length": [(0,)],
         "Chords.reference_position": [(0, 0, 0), (0, 1, 2)],
@@ -248,7 +256,7 @@ class TrussGradientTableTests(unittest.TestCase):
             # The stretched trusses are inside the band, so the smoothing
             # strain enters the output.
             self.assertTrue(np.all((np.delete(strain, SLACK) > 0.0) & (np.delete(strain, SLACK) < W)), msg=tag)
-            self.assertNotEqual(whole["Chords.material"][0, 2], 0.0, msg=tag)
+            self.assertNotEqual(whole["Chords.material"][0, -1], 0.0, msg=tag)
         if dynamic:
             # A truss that is slack at the end carried load earlier in the
             # run and has mass: its area and its rest length still matter.

@@ -191,7 +191,9 @@ class MaterialBinding(unittest.TestCase):
                 febio_c = np.array(c_rec["values"])[1:, 0, :]
                 self.assertLess(abs(mine_c - febio_c).max() / abs(febio_c).max(), 1e-10)
                 compared += 1
-        self.assertEqual(compared, 9)
+        # Nine of the first models, three of Ogden unconstrained and two of
+        # Fung-ortho-compressible.
+        self.assertEqual(compared, 14)
 
     def test_what_is_not_interpreted_is_reported(self):
         for record, expected in (
@@ -208,6 +210,52 @@ class MaterialBinding(unittest.TestCase):
         bound, issues = bind_material(material("neo-Hookean", E=1.0, v=0.5))
         self.assertIsNone(bound)
         self.assertTrue(any("out of range" in i.note for i in issues))
+
+    def test_febio_defaults_for_the_ogden_terms(self):
+        """An input gives the Ogden terms it uses. The others take FEBio's
+        defaults, c = 0 and m = 1 (FEOgdenMaterial's constructor), and the
+        result is the stress of the terms given."""
+        one, issues = bind_material(material("Ogden unconstrained", cp=10.0, c1=3.0, m1=5.0))
+        self.assertIsNotNone(one, issues)
+        values = dict(zip(one.model.param_names, one.param_values()))
+        self.assertEqual([values[f"c{j}"] for j in range(2, 7)], [0.0] * 5)
+        self.assertEqual([values[f"m{j}"] for j in range(2, 7)], [1.0] * 5)
+        # The same term given as the fourth: the terms are interchangeable.
+        other, _ = bind_material(material("Ogden unconstrained", cp=10.0, c4=3.0, m4=5.0))
+        s_one, c_one = one_pass_at_points(one, F)
+        s_other, c_other = one_pass_at_points(other, F)
+        np.testing.assert_allclose(s_other, s_one, rtol=1e-13, atol=1e-13)
+        np.testing.assert_allclose(c_other, c_one, rtol=1e-12, atol=1e-12)
+        # cp has no default in FEBio's constructor: it must be given.
+        bound, issues = bind_material(material("Ogden unconstrained", c1=3.0, m1=5.0))
+        self.assertIsNone(bound)
+        self.assertIn("Ogden unconstrained.cp", {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        # FEBio refuses an exponent of zero (FE_RANGE_NOT_EQUAL).
+        bound, issues = bind_material(material("Ogden unconstrained", cp=10.0, c1=3.0, m1=0.0))
+        self.assertIsNone(bound)
+        self.assertTrue(any("m1 != 0" in i.note for i in issues))
+        # The uncoupled form is for an element that adds the volumetric part.
+        bound, issues = bind_material(material("Ogden", k=100.0, c1=3.0, m1=5.0))
+        self.assertTrue(any("uncoupled" in i.note for i in issues if i.status == NOT_SUPPORTED))
+        bound, issues = bind_material(material("Ogden", k=100.0, c1=3.0, m1=5.0), uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+
+    def test_fung_checks_of_validate(self):
+        """FEFungOrthotropic::Validate refuses v12 > sqrt(E1 / E2) and its
+        two companions; the single-parameter ranges apply as well."""
+        fung = dict(E1=1.0, E2=4.0, E3=1.0, G12=1.0, G23=1.0, G31=1.0, v12=0.2, v23=0.2, v31=0.2, c=1.0, k=10.0)
+        bound, issues = bind_material(material("Fung-ortho-compressible", **fung))
+        self.assertIsNotNone(bound, issues)
+        # No mat_axis in the input: the identity, as in FEBio.
+        np.testing.assert_array_equal(bound.geometry_array(1), [[1, 0, 0, 0, 1, 0, 0, 0, 1]])
+        bound, issues = bind_material(material("Fung-ortho-compressible", **{**fung, "v12": 0.6}))
+        self.assertIsNone(bound)
+        self.assertTrue(any("v12 <= sqrt(E1/E2)" in i.note for i in issues))
+        bound, issues = bind_material(material("Fung-ortho-compressible", **{**fung, "c": 0.0}))
+        self.assertIsNone(bound)
+        # The uncoupled form refuses a negative shear modulus; the compressible one does not check it.
+        bound, issues = bind_material(material("Fung orthotropic", **{**fung, "G12": -1.0}), uncoupled=True)
+        self.assertIsNone(bound)
 
     def test_element_and_material_share_status_codes(self):
         from febio_warp.elements import brick8
