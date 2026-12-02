@@ -128,6 +128,7 @@ Measured, on CPU and on a Quadro RTX 8000 (`tests/test_tet4_dedicated.py`, `test
 - The tangent equals central differences of the residual to 1e-7 of the largest entry (measured 5e-11) and the tape's derivative to 1e-12 (`assembly.coloring.check_tangent`; `tools/check_tangent.py --solids` runs it on an input from the command line: on `bk_tet4_pressure` at its last state, with `--tape`, 4e-16 or less on both routes, CPU and GPU).
 - The adjoint gradient of a displacement with respect to the material parameters equals central differences to 1e-6 (measured 3e-9) on both routes, and the two routes' gradients agree to 1e-9 (`sensitivity/check.py`).
 - The Lagrange strain of one element equals the closed form to 1e-13.
+- Prestrain on tet4 (`tests/test_prestrain.py`; [prestrain_constraints.md](prestrain_constraints.md)): three blocks of 72 tet4, each a stored hex8 prestrain block with every hex8 split into six. `ps_tet4_block_held` (a prestrain gradient ramped on, no constraint) on both routes: FEBio's 3 iterations at each of 10 steps, stress to 2e-12 of the largest value. `ps_gpa_tet4_block` (the `prestrain` constraint): FEBio's 13 iterations over 4 augmentations, stress to 2e-12. `ps_in_situ_constraint_tet4_block` (the `in-situ stretch` constraint): FEBio's 27 iterations over 8 augmentations, stress to 4e-12. The constraints need the geometry by integration point of the dedicated kernels; with `solids="warp.fem"` the build refuses a prestrain constraint by name, for hex8 as for tet4.
 
 Timing, with `tools/measure_newton.py` (`input` nonlinear settings, `auto` linear solver, `--solids` naming the route). The input is `tet4_block` refined: n cubes a side over the unit cube, each split into six tet4 as the stored input splits its one cube; neo-Hookean, bottom fixed, top pulled 0.3 in 10 steps. Both routes take the same 30 iterations and 30 factorizations and end at the same displacement norm. Wall time is the middle of three runs; the parts are from a fourth run with `--timing`, over the whole run.
 
@@ -148,7 +149,6 @@ Not measured, or not built:
 - No tet4 input of the FEBio test suite runs yet (17 inputs have tet4; those of the solid module need the ut4 domain, rigid bodies, Mooney-Rivlin with tractions or mesh adaptors), so the comparison with FEBio is on the three stored inputs above.
 - The Lagrange strain of tet4 is checked against the closed form, not against a FEBio plot file.
 - The generator of the timed block is not in the repository.
-- A prestrain constraint on a tet4 part is still refused by the coverage report (`constraints/prestrain.py` names hex8 and penta6); lifting it needs a FEBio reference.
 - The four-point rule `FETet4G4` and the ut4 domain are not built; FEBio's default for tet4 is the one-point rule built here.
 
 ## 7. Decision points

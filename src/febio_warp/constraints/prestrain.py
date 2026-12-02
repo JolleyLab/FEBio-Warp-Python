@@ -64,8 +64,9 @@ Gradients
 Not carried over
     A prestrain material inside a mixture (FEBio looks at the properties of
     a part's material too); a ramp other than 1 on the prestrain gradient;
-    parts on other domains than the hex8 and penta6 ones; the correction in
-    a restart record.
+    parts on shell domains, or on the `warp.fem` route of hex8 and tet4
+    (solids="warp.fem": its geometry is by element, so `build` raises); the
+    correction in a restart record.
 """
 
 import numpy as np
@@ -82,7 +83,7 @@ NO_EFFECT = "no effect here"
 
 _SETTINGS = {"update", "tolerance", "min_iters", "max_iters"}
 _IN_SITU_SETTINGS = _SETTINGS | {"max_stretch", "isochoric"}
-_ELEMENTS = ("hex8", "penta6")
+_ELEMENTS = ("hex8", "penta6", "tet4")
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -116,7 +117,7 @@ def inspect_constraint(record, model):
         return NO_EFFECT, "no part has a prestrain material"
     for block, material in parts:
         if block.febio_type not in _ELEMENTS:
-            return NOT_SUPPORTED, f"part {block.name}: {block.febio_type} (hex8 and penta6 are built)"
+            return NOT_SUPPORTED, f"part {block.name}: {block.febio_type} (hex8, penta6 and tet4 are built)"
         generator = material.child("prestrain")
         ramp = generator.child("ramp") if generator is not None else None
         if ramp is not None and ("lc" in ramp.attrs or float(ramp.value) != 1.0):
@@ -320,7 +321,15 @@ def build(record, model, terms, device):
     """The constraint of a record, on the domains among `terms` whose part
     has a prestrain material; None when there is none."""
     names = {block.name for block, _ in _prestrain_parts(model)}
-    domains = [t for t in terms if getattr(t, "name", None) in names and hasattr(t, "use_point_geometry")]
+    domains = [t for t in terms if getattr(t, "name", None) in names]
+    by_element = [t.name for t in domains if not hasattr(t, "use_point_geometry")]
+    if by_element:
+        # Dropping the constraint here would run the input with the prestrain
+        # as given, which is another problem than the one asked for.
+        raise ValueError(
+            f"constraint {record.type!r}: part(s) {', '.join(by_element)} are on a domain without geometry by "
+            'integration point (solids="warp.fem"); use the dedicated kernels (solids="dedicated")'
+        )
     return PrestrainConstraint(record, domains, device) if domains else None
 
 

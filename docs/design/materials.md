@@ -365,7 +365,7 @@ Each row summarizes a question below, where the full text and what was checked a
 | T9 | What the MFEM exchange returns | Cauchy stress and the full 6x6; whether a secant form is also needed | Open | Ryan | Question 9 |
 | T10 | How kernels are grouped and shipped | One module per material tree, or a named module per model; ahead-of-time compilation | Open | Warp team | Question 10 |
 | T11 | Precision by domain | (a) Double everywhere. (b) Double for stiff parts, single for tissue and for contact queries | (a) for the reference tier; (b) to plan for | Warp team | Question 11 |
-| T12 | `warp.fem` for nonlinear solids | Point data stored once and indexed in the integrand, or a faster route | The run path uses this route for tet4, and for hex8 with `solids="warp.fem"`; by default hex8 goes to the dedicated kernel. Still open | Warp team | Question 12 |
+| T12 | `warp.fem` for nonlinear solids | Point data stored once and indexed in the integrand, or a faster route | The run path uses this route for hex8 and tet4 with `solids="warp.fem"`; by default both go to the dedicated kernels (tet4 since December 2, 2026). Still open | Warp team | Question 12 |
 | T13 | Shells | Dedicated kernels here, or a shell element in `warp.fem` | See decision E2 in the [elements note](elements.md#7-decision-points) | Warp team | Question 13 |
 | T14 | Tangents that Newton and the adjoint do not share | `tangent_scale` on isotropic Lee-Sacks scales the tangent only. (a) Carry both the scaled and the true tangent. (b) Drop the scaling | (a). Newton then matches FEBio and the adjoint stays exact; see decision S2 in the [sensitivity note](sensitivity.md#6-decision-points). Built as (a), described below; still open | Steve, Jeff | Integration note |
 
