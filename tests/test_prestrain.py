@@ -17,10 +17,16 @@ Against FEBio (4.13.0 at e4df3f8) on four inputs of references/small_problems:
     ps_block_held             12 hex8 held at both ends, F0 as a map over
                               the elements, ramp on a load curve
 
-The suite's own prestrain inputs (ps01 to ps04) have a child material that is
-not implemented ("coupled trans-iso Mooney-Rivlin"), and two of them the
-generator "in-situ stretch" or the "prestrain" constraint, so they do not
-run.
+    ps_in_situ_block          the same block of "coupled trans-iso
+                              Mooney-Rivlin" with the generator "in-situ
+                              stretch": the stretch a map, the fiber
+                              <fiber type="local">, isochoric
+    ps_in_situ_uncoupled_block  the uncoupled form around "trans iso
+                              Mooney-Rivlin", one stretch, not isochoric
+
+Of the suite's own prestrain inputs, ps01 and ps03 run and are compared in
+tests/test_febio_suite.py; ps02 and ps04 have the "in-situ stretch" and
+"prestrain" constraints, which are not built.
 
 Without FEBio: the wrapper is the child at F Fp; its energy, stress and
 tangent are consistent; gradients with respect to the ramp, the child's
@@ -237,8 +243,8 @@ class BindingTests(unittest.TestCase):
         cases = (
             ([gradient(1.0, F0)], "prestrain elastic"),  # no <elastic>
             (
-                [neo_hookean(), gradient(1.0, F0, kind="in-situ stretch")],
-                "prestrain elastic.prestrain type 'in-situ stretch'",
+                [neo_hookean(), gradient(1.0, F0, kind="no such generator")],
+                "prestrain elastic.prestrain type 'no such generator'",
             ),
             ([ogden, gradient(1.0, F0)], "prestrain elastic"),  # an uncoupled child in the coupled form
             ([neo_hookean(), gradient(1.0, F0), Record("extra", value=1.0)], "prestrain elastic.extra"),
@@ -284,6 +290,63 @@ class BindingTests(unittest.TestCase):
         self.assertTrue(any("no row for some elements" in e.note for e in report.missing()))
         model.mesh_data.remove(data)
         self.assertTrue(any("no record of that name" in e.note for e in inspect_model(model).missing()))
+
+
+class InSituStretchTests(unittest.TestCase):
+    def test_fiber_per_element_and_the_gradient_built_from_it(self):
+        """<fiber type="local">n1,n2</fiber> is the unit vector from node n1
+        to node n2 of each element (FELocalVectorGenerator), and "in-situ
+        stretch" the gradient lam A + li (I - A) along it
+        (FEInSituStretchGradient::Prestrain)."""
+        _, model = load("ps_in_situ_block")
+        block = model.mesh.blocks[0]
+        bound, issues = bind_material(model.materials[0], model)
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(bound.maps["elastic.fiber"], ("local", 1, 2))
+        fields, found = element_maps(model, block, bound)
+        nodes = model.mesh.nodes
+        expected = nodes[block.connectivity[:, 1]] - nodes[block.connectivity[:, 0]]
+        expected /= np.linalg.norm(expected, axis=1, keepdims=True)
+        np.testing.assert_allclose(fields["elastic.fiber"], expected, atol=1e-15)
+        np.testing.assert_allclose(fields["elastic.fiber"], np.tile([1.0, 0.0, 0.0], (12, 1)), atol=1e-15)
+        # Isochoric: lam along the fiber and 1 / sqrt(lam) across it.
+        lam = np.array([1.03, 1.05, 1.07])
+        F0 = fields["prestrain"]
+        np.testing.assert_allclose(F0[[0, 1, 2], 0, 0], lam, rtol=1e-15)
+        np.testing.assert_allclose(F0[[0, 1, 2], 1, 1], lam**-0.5, rtol=1e-15)
+        np.testing.assert_allclose(np.linalg.det(F0), 1.0, rtol=1e-14)
+        self.assertTrue(all(i.status != NOT_SUPPORTED for i in found))
+        # Another pair of nodes turns the fiber; a node the element lacks is refused.
+        model.materials[0].params.child("elastic").child("fiber").child("local").value = [1, 4]
+        bound, _ = bind_material(model.materials[0], model)
+        np.testing.assert_allclose(
+            element_maps(model, block, bound)[0]["elastic.fiber"][0], [0.0, 1.0, 0.0], atol=1e-15
+        )
+        model.materials[0].params.child("elastic").child("fiber").child("local").value = [1, 9]
+        self.assertFalse(inspect_model(model).runnable)
+
+    def test_constant_stretch_not_isochoric_and_what_is_refused(self):
+        _, model = load("ps_in_situ_uncoupled_block")
+        block = model.mesh.blocks[0]
+        bound, issues = bind_material(model.materials[0], model, uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+        F0 = element_maps(model, block, bound)[0]["prestrain"]
+        a = np.array([1.0, 0.2, 0.1]) / np.linalg.norm([1.0, 0.2, 0.1])
+        A = np.outer(a, a)
+        np.testing.assert_allclose(F0, np.tile(1.04 * A + (np.eye(3) - A), (12, 1, 1)), atol=1e-15)
+        # FEBio divides the density by det Fp; said in the report, not done.
+        self.assertTrue(any("density" in i.febio_name for i in issues))
+        # A map without its record, and a child without a fiber, are refused.
+        _, model = load("ps_in_situ_block")
+        model.mesh_data.clear()
+        self.assertFalse(inspect_model(model).runnable)
+        _, model = load("ps_block_held")
+        prestrain = model.materials[0].params.child("prestrain")
+        prestrain.attrs["type"] = "in-situ stretch"
+        prestrain.children = [Record("stretch", value=1.1)]
+        bound, issues = bind_material(model.materials[0], model)
+        self.assertIsNone(bound)
+        self.assertTrue(any("needs an <elastic> material with a fiber" in i.note for i in issues))
 
 
 class FebioAgreementTests(unittest.TestCase):
@@ -350,13 +413,29 @@ class FebioAgreementTests(unittest.TestCase):
         """`ps_block_held`: the displacement of every node and the stress of
         every element at every state, with F0 from a map over the elements
         and the ramp on a load curve, to 1e-9 of the largest value."""
-        ref, model = load("ps_block_held")
+        self.block("ps_block_held")
+
+    def test_in_situ_stretch_along_a_fiber_per_element(self):
+        """`ps_in_situ_block`: FEBio's generator "in-situ stretch", with the
+        stretch from a map and the fiber from two nodes of each element."""
+        self.block("ps_in_situ_block", least=0.005)
+
+    @full_tier("the in-situ stretch around an uncoupled material, on the three-field solid; a few seconds")
+    def test_in_situ_stretch_uncoupled(self):
+        self.block("ps_in_situ_uncoupled_block", least=0.005)
+
+    def block(self, case, least=0.05):
+        ref, model = load(case)
         results = run(build_system(model, device=DEVICE))
         _, u_ref = record_of(ref, "ux")
         _, s_ref = record_of(ref, "sx")
         u = np.stack([state.displacement for state in results.states])
         s = np.stack([state.stress["Part1"] for state in results.states]).reshape(s_ref.shape)
-        self.assertGreater(abs(u_ref).max(), 0.05)
+        # The stress of the first state is left out: FEBio writes that state
+        # before it evaluates the material (zero in its log), and with a
+        # prestrain that is on from the start the mesh as given is stressed.
+        s, s_ref = s[1:], s_ref[1:]
+        self.assertGreater(abs(u_ref).max(), least)
         np.testing.assert_allclose(u, u_ref, rtol=0, atol=1e-9 * abs(u_ref).max())
         np.testing.assert_allclose(s, s_ref, rtol=0, atol=1e-9 * abs(s_ref).max())
 

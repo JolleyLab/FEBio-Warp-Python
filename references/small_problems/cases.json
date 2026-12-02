@@ -266,6 +266,41 @@
   ]
  },
  {
+  "case": "mp_coupled_trans_iso_mooney_rivlin_uniaxial",
+  "tier": 0,
+  "tags": [
+   "coupled trans-iso Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_coupled_trans_iso_mooney_rivlin_general",
+  "tier": 0,
+  "tags": [
+   "coupled trans-iso Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_trans_iso_mooney_rivlin_uniaxial",
+  "tier": 0,
+  "tags": [
+   "trans iso Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_trans_iso_mooney_rivlin_general",
+  "tier": 0,
+  "tags": [
+   "trans iso Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_trans_iso_mooney_rivlin_c3_uniaxial",
+  "tier": 0,
+  "tags": [
+   "trans iso Mooney-Rivlin"
+  ]
+ },
+ {
   "case": "ch_chord_slack_tension",
   "tier": 1,
   "tags": [
@@ -879,6 +914,25 @@
    "neo-Hookean",
    "prestrain gradient",
    "ElementData mat3"
+  ]
+ },
+ {
+  "case": "ps_in_situ_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "coupled trans-iso Mooney-Rivlin",
+   "in-situ stretch",
+   "fiber local"
+  ]
+ },
+ {
+  "case": "ps_in_situ_uncoupled_block",
+  "tier": 2,
+  "tags": [
+   "uncoupled prestrain elastic",
+   "trans iso Mooney-Rivlin",
+   "in-situ stretch"
   ]
  }
 ]

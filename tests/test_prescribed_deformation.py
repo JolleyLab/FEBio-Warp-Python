@@ -65,6 +65,8 @@ FULL = (
     "mp_mix_fiber_exp_pow_general",
     "mp_mix_fiber_pow_linear_uniaxial",
     "mp_mix_fiber_pow_linear_general",
+    "mp_coupled_trans_iso_mooney_rivlin_uniaxial",
+    "mp_coupled_trans_iso_mooney_rivlin_general",
 )
 UNCOUPLED = (
     "mp_hgo_uncoupled_biaxial",
@@ -83,6 +85,9 @@ UNCOUPLED = (
     "mp_yeoh_general",
     "mp_mix_uncoupled_fibers_uniaxial",
     "mp_mix_uncoupled_fibers_general",
+    "mp_trans_iso_mooney_rivlin_uniaxial",
+    "mp_trans_iso_mooney_rivlin_general",
+    "mp_trans_iso_mooney_rivlin_c3_uniaxial",
 )
 
 

@@ -60,7 +60,14 @@ from .coverage import (
     CoverageReport,
 )
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
-from .materials.febio import ELEMENT_AXES, bind_material, element_axes, element_maps, with_element_axes
+from .materials.febio import (
+    ELEMENT_AXES,
+    bind_material,
+    element_axes,
+    element_maps,
+    map_record_names,
+    with_element_axes,
+)
 from .model import Model
 from .model.activity import build_activity
 from .model.activity import coverage_rows as activity_rows
@@ -301,7 +308,7 @@ def inspect(
         _, axis_issues = element_axes(model, block, bound)
         axis_issues = axis_issues + element_maps(model, block, bound)[1]
         if bound is not None:
-            map_records.update((name, block.name) for name in bound.maps.values())
+            map_records.update((name, block.name) for name in map_record_names(bound))
         axis_parts.add(block.name)
         for issue in issues + axis_issues:
             rep.add(

@@ -57,11 +57,19 @@ Not in FEBio
     the mesh's reference configuration, of which the stress above is the
     derivative. The conformance checks need it; it changes no stress.
 
+The generator "in-situ stretch"
+    FEInSituStretchGradient gives Fp = lam A + li (I - A), with A = a (x) a
+    for the fiber a of the child and li = 1 / sqrt(lam) when `isochoric`
+    (FEBio's default) or 1. It is the gradient above with ramp = 1 and
+    that F0, so the binding builds F0 from the stretch (a number, or one
+    per element from a map) and the fiber, and this file needs nothing
+    more. A gradient with respect to the stretch goes through F0.
+
 Not carried over
-    The other prestrain generators ("in-situ stretch") and the "prestrain"
-    constraint (FEGPAConstraint), which updates a correction to Fp during
-    the run. Without that constraint the correction is the identity, which
-    is what is implemented.
+    The "prestrain" and "in-situ stretch" constraints (FEGPAConstraint,
+    FEInSituStretchConstraint), which replace a correction to Fp at every
+    integration point after a solve and solve again. Without one the
+    correction is the identity, which is what is implemented.
 """
 
 from dataclasses import replace
@@ -76,6 +84,9 @@ UNCOUPLED_TYPE = "uncoupled prestrain elastic"
 TYPES = (COUPLED_TYPE, UNCOUPLED_TYPE)
 #: The prestrain generator that is read (FEConstPrestrainGradient).
 GRADIENT_TYPE = "prestrain gradient"
+#: The generator that is turned into a prestrain gradient when the material
+#: is bound (FEInSituStretchGradient; materials/febio.py).
+IN_SITU_TYPE = "in-situ stretch"
 #: The geometry field that holds F0, and the label of the child.
 FIELD = "prestrain"
 CHILD = "elastic"
