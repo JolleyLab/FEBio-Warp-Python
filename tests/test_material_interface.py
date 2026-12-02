@@ -61,6 +61,14 @@ PARAMETERS = {
     # Fung orthotropic with three different moduli (kPa; not a fit to data).
     "fung_ortho_compressible": _FUNG,
     "fung_orthotropic": _FUNG,
+    # The isotropic laws (kPa; not fits to data). c2 of Mooney-Rivlin is
+    # nonzero so that the I2 terms are exercised, and Yeoh has all six terms.
+    "mooney_rivlin": dict(c1=120.0, c2=35.0, k=5000.0),
+    "coupled_mooney_rivlin": dict(c1=120.0, c2=35.0, k=5000.0),
+    "veronda_westmann": dict(c1=40.0, c2=1.7, k=5000.0),
+    "coupled_veronda_westmann": dict(c1=40.0, c2=1.7, k=5000.0),
+    "arruda_boyce": dict(mu=90.0, N=3.5, k=5000.0),
+    "yeoh": dict(c1=60.0, c2=-9.0, c3=14.0, c4=2.0, c5=-0.6, c6=0.3, k=5000.0),
 }
 
 # Material axes for models that need them: an arbitrary rotation, so that no

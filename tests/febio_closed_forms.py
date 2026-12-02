@@ -238,12 +238,116 @@ def fung_orthotropic(F, Q, E1, E2, E3, G12, G23, G31, v12, v23, v31, c, k):
     return _dev(s), _voigt(_dev_tangent(c4, s))
 
 
+def _invariant_dev(F, W1, W2, W11):
+    """FEMooneyRivlin::DevStress and ::DevTangent for given dW/dI1~ (W1),
+    dW/dI2~ (W2) and d2W/dI1~^2 (W11); FEVerondaWestmann and FEArrudaBoyce
+    are the same lines with their own three numbers."""
+    J = np.linalg.det(F)
+    B = J ** (-2.0 / 3.0) * (F @ F.T)
+    B2 = B @ B
+    I1 = np.trace(B)
+    I2 = 0.5 * (I1 * I1 - np.trace(B2))
+    devs = _dev(B * (W1 + W2 * I1) - B2 * W2) * (2.0 / J)
+    WC = W1 * I1 + 2.0 * W2 * I2
+    CWWC = W11 * I1 * I1 + 2.0 * I2 * W2
+    WCCxC = B * (I1 * (W11 + W2)) - B2 * W2
+    IxI = _dyad1s(_I)
+    cw = (
+        _dyad1s(B) * ((W11 + W2) * 4.0 / J)
+        - _dyad4s(B) * (W2 * 4.0 / J)
+        - _dyad1s_pair(WCCxC, _I) * (4.0 / 3.0 / J)
+        + IxI * (4.0 / 9.0 / J * CWWC)
+    )
+    c4 = _dyad1s_pair(devs, _I) * (-2.0 / 3.0) + (_dyad4s(_I) - IxI / 3.0) * (4.0 / 3.0 / J * WC) + cw
+    return devs, _voigt(c4)
+
+
+def _dev_i1(F):
+    return np.linalg.det(F) ** (-2.0 / 3.0) * np.trace(F @ F.T)
+
+
+def mooney_rivlin(F, c1, c2, k):
+    """FEMooneyRivlin::DevStress and ::DevTangent (the deviatoric part; k is not used)."""
+    return _invariant_dev(F, c1, c2, 0.0)
+
+
+def coupled_mooney_rivlin(F, c1, c2, k):
+    """FECoupledMooneyRivlin::Stress and ::Tangent."""
+    J = np.linalg.det(F)
+    B = F @ F.T
+    I1 = np.trace(B)
+    s = (B * (c1 + I1 * c2) - B @ B * c2 - _I * (c1 + 2.0 * c2)) * (2.0 / J) + _I * (k * np.log(J) / J)
+    c4 = (
+        _dyad1s(B) * (4.0 * c2 / J)
+        - _dyad4s(B) * (4.0 * c2 / J)
+        + _dyad4s(_I) * (4.0 * (c1 + 2.0 * c2) / J)
+        + _dyad1s(_I) * (k / J)
+        - _dyad4s(_I) * (2.0 * k * np.log(J) / J)
+    )
+    return s, _voigt(c4)
+
+
+def veronda_westmann(F, c1, c2, k):
+    """FEVerondaWestmann::DevStress and ::DevTangent (the deviatoric part; k is not used)."""
+    W1 = c1 * c2 * np.exp(c2 * (_dev_i1(F) - 3.0))
+    return _invariant_dev(F, W1, -0.5 * c1 * c2, c2 * W1)
+
+
+def coupled_veronda_westmann(F, c1, c2, k):
+    """FECoupledVerondaWestmann::Stress and ::Tangent."""
+    J = np.linalg.det(F)
+    B = F @ F.T
+    I1 = np.trace(B)
+    ex = np.exp(c2 * (I1 - 3.0))
+    s = B * (c1 * c2 * (2.0 * ex - I1) / J) + B @ B * (c1 * c2 / J) + _I * (k * np.log(J) / J)
+    c4 = (
+        _dyad1s(B) * (2.0 * c1 * c2 * (2.0 * c2 * ex - 1.0) / J)
+        + _dyad4s(B) * (2.0 * c1 * c2 / J)
+        + _dyad1s(_I) * (k / J)
+        - _dyad4s(_I) * (2.0 * k * np.log(J) / J)
+    )
+    return s, _voigt(c4)
+
+
+def arruda_boyce(F, mu, N, k):
+    """FEArrudaBoyce::DevStress and ::DevTangent (the deviatoric part; k is not used)."""
+    a = (0.5, 0.1, 11.0 / 350.0, 19.0 / 1750.0, 519.0 / 134750.0)
+    f = _dev_i1(F) / N
+    W1 = mu * (a[0] + (2.0 * a[1] + (3 * a[2] + (4 * a[3] + 5 * a[4] * f) * f) * f) * f)
+    W11 = 2.0 * mu * (a[1] + (3 * a[2] + (6 * a[3] + 10 * a[4] * f) * f) * f) / N
+    return _invariant_dev(F, W1, 0.0, W11)
+
+
+def yeoh(F, k, febio_tangent=False, **c):
+    """FEYeoh::DevStress and ::DevTangent (the deviatoric part; k is not used).
+
+    FEBio's tangent starts from dyad1s(b~) * (2 W11 / J); the derivative of
+    its stress has 4 W11 / J there. `febio_tangent=True` gives FEBio's line
+    as written, and the default the derivative, which the model implements
+    (docs/design/deviations.md)."""
+    c = [c[f"c{i}"] for i in range(1, 7)]
+    J = np.linalg.det(F)
+    B = J ** (-2.0 / 3.0) * (F @ F.T)
+    x = np.trace(B) - 3.0
+    total = sum((i + 1) * c[i] * x**i for i in range(6))
+    csum = sum((i + 1) * i * c[i] * x ** (i - 1) for i in range(1, 6))
+    sd = B * (total * 2.0 / J)
+    c4 = _dyad1s(B) * (csum * (2.0 if febio_tangent else 4.0) / J)
+    return _dev(sd), _voigt(_dev_tangent(c4, sd))
+
+
 CLOSED_FORMS = {
     "lee_sacks_isotropic": lee_sacks_isotropic,
     "neo_hookean": neo_hookean,
     "isotropic_elastic": isotropic_elastic,
     "ogden_unconstrained": ogden_unconstrained,
     "ogden_uncoupled": ogden_uncoupled,
+    "mooney_rivlin": mooney_rivlin,
+    "coupled_mooney_rivlin": coupled_mooney_rivlin,
+    "veronda_westmann": veronda_westmann,
+    "coupled_veronda_westmann": coupled_veronda_westmann,
+    "arruda_boyce": arruda_boyce,
+    "yeoh": yeoh,
 }
 
 

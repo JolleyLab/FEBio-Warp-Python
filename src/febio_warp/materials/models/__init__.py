@@ -1,5 +1,6 @@
 """Models written against the common interface. Importing this package registers them."""
 
+from .arruda_boyce import ARRUDA_BOYCE
 from .fung_orthotropic import FUNG_ORTHO_COMPRESSIBLE, FUNG_ORTHOTROPIC
 from .hgo_unconstrained import HGO_UNCONSTRAINED
 from .hgo_uncoupled import HGO_UNCOUPLED
@@ -7,11 +8,17 @@ from .isotropic_elastic import ISOTROPIC_ELASTIC
 from .lee_sacks_isotropic import LEE_SACKS_ISOTROPIC
 from .linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .linear_truss import LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+from .mooney_rivlin import COUPLED_MOONEY_RIVLIN, MOONEY_RIVLIN
 from .neo_hookean import NEO_HOOKEAN
 from .nonlinear_spring import nonlinear_spring
 from .ogden import OGDEN_UNCONSTRAINED, OGDEN_UNCOUPLED
+from .veronda_westmann import COUPLED_VERONDA_WESTMANN, VERONDA_WESTMANN
+from .yeoh import YEOH
 
 __all__ = [
+    "ARRUDA_BOYCE",
+    "COUPLED_MOONEY_RIVLIN",
+    "COUPLED_VERONDA_WESTMANN",
     "FUNG_ORTHOTROPIC",
     "FUNG_ORTHO_COMPRESSIBLE",
     "HGO_UNCONSTRAINED",
@@ -20,11 +27,14 @@ __all__ = [
     "LEE_SACKS_ISOTROPIC",
     "LINEAR_SPRING",
     "LINEAR_TRUSS",
+    "MOONEY_RIVLIN",
     "NEO_HOOKEAN",
     "OGDEN_UNCONSTRAINED",
     "OGDEN_UNCOUPLED",
     "SMOOTH_TENSION_ONLY_LINEAR_SPRING",
     "TENSION_ONLY_LINEAR_SPRING",
     "TENSION_ONLY_LINEAR_TRUSS",
+    "VERONDA_WESTMANN",
+    "YEOH",
     "nonlinear_spring",
 ]
