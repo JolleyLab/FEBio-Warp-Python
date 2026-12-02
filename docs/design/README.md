@@ -18,6 +18,8 @@ What is open, and who is asked, is on one page that is kept current: [open quest
 | Verification | [verification.md](verification.md) ([decisions](verification.md#decision-points)) | On `main`: material points, single elements, small meshes, small problems, 31 suite problems, and the open mitral closure as an example. A runner that compares fields with a pinned FEBio build is not built |
 | Central model, input and output | [model.md](model.md) ([decisions](model.md#9-decision-points)), with [PR #5](https://github.com/JolleyLab/FEBio-Warp-Python/pull/5) | On `main` |
 
+[web01_p100.md](web01_p100.md) is a handoff note of December 2, 2026: what it takes to keep the Tesla P100 machine in use with Warp 1.20.0 (the `+cu12` wheel of Warp), with what was measured there.
+
 [integration.md](integration.md) says how these drafts were made to fit together before they were merged to `main` on November 27, 2026, and what is left open.
 
 ## Areas after the first drafts
