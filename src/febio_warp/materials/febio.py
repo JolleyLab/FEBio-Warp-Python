@@ -27,7 +27,9 @@ What is interpreted
                         the <elastic> child at F Fp (prestrain.py), with the
                         generator "prestrain gradient": `ramp`, and `F0` as
                         nine numbers or as a map of one matrix per element
-                        (<ElementData data_type="mat3">). The child's
+                        (<ElementData data_type="mat3">); or the generator
+                        "in-situ stretch", a stretch along the fiber of the
+                        child, one number or one per element. The child's
                         parameters are named "elastic.E"
     float parameters    by FEBio tag; range-checked as FEBio does at Init. One
                         an input leaves out takes FEBio's default where the
@@ -38,7 +40,8 @@ What is interpreted
     mat_axis            type "vector" (a, d), built as FEMat3dVectorMap does
     fiber               of a fiber material: type "vector" (<vector>) or
                         "angles" (<theta>, <phi> in degrees), a unit vector in
-                        the frame of mat_axis
+                        the frame of mat_axis; or "local", from one node of
+                        each element to another
     options             int / bool / enum parameters such as pressure_model must
                         match the option the model was built with
 
@@ -175,9 +178,12 @@ def _resolve_prestrain(record, issues, where, maps):
         issues.append(MaterialIssue("material", where, NOT_SUPPORTED, "no <elastic> material"))
         return failed
     label = prestrain_material.CHILD
-    cm, cv, cc, cg, _ = _resolve(child, issues, path=f"{label}.", maps=maps)
+    inner: dict = {}
+    cm, cv, cc, cg, _ = _resolve(child, issues, path=f"{label}.", maps=inner)
     if cm is None:
         return failed
+    # A field the child takes per element is the child's, under its label.
+    maps.update({name: (f"{label}.{geometry_field}", source) for name, (geometry_field, source) in inner.items()})
     if (cm.formulation == "uncoupled") != uncoupled:
         issues.append(
             MaterialIssue(
@@ -213,6 +219,50 @@ def _resolve_prestrain(record, issues, where, maps):
                         f"{c.value!r}; this model is built with {options[c.tag]!r}",
                     )
                 )
+        elif c.tag == "prestrain" and c.attrs.get("type") == prestrain_material.IN_SITU_TYPE:
+            # FEInSituStretchGradient: Fp = lam A + li (I - A), A = a (x) a
+            # with a the fiber of the child, li = 1 / sqrt(lam) when
+            # isochoric (FEBio's default) and 1 otherwise. It is a prestrain
+            # gradient F0 with ramp 1, built here from the stretch and the
+            # fiber: per part where either differs by element (element_maps).
+            fiber_field = f"{label}.fiber"
+            if fiber_field not in geometry:
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.prestrain",
+                        NOT_SUPPORTED,
+                        "in-situ stretch needs an <elastic> material with a fiber",
+                    )
+                )
+                continue
+            stretch, isochoric, bad = 1.0, True, False
+            for g in c.children:
+                if g.tag == "stretch" and g.attrs.get("type") == "map":
+                    stretch = str(g.value).strip()
+                elif g.tag == "stretch" and not g.attrs.get("type") and "lc" not in g.attrs:
+                    stretch = float(g.value)
+                elif g.tag == "isochoric":
+                    isochoric = bool(int(g.value))
+                else:
+                    issues.append(MaterialIssue("material parameter", f"{where}.prestrain.{g.tag}", NOT_SUPPORTED))
+                    bad = True
+            if bad:
+                continue
+            maps[f"{where}.prestrain"] = (
+                prestrain_material.FIELD,
+                (prestrain_material.IN_SITU_TYPE, stretch, isochoric, fiber_field),
+            )
+            if not isochoric and density:
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.density",
+                        NO_EFFECT,
+                        "FEBio divides the density by det Fp, the in-situ stretch; it is not divided here, which "
+                        "matters only with inertia or a body force",
+                    )
+                )
         elif c.tag == "prestrain":
             kind = c.attrs.get("type")
             if kind != prestrain_material.GRADIENT_TYPE:
@@ -221,7 +271,7 @@ def _resolve_prestrain(record, issues, where, maps):
                         "material parameter",
                         f"{where}.prestrain type {kind!r}",
                         NOT_SUPPORTED,
-                        f'only "{prestrain_material.GRADIENT_TYPE}" is read',
+                        f'only "{prestrain_material.GRADIENT_TYPE}" and "{prestrain_material.IN_SITU_TYPE}" are read',
                     )
                 )
                 continue
@@ -273,6 +323,10 @@ def _resolve_prestrain(record, issues, where, maps):
     return model, values, curves, geometry, density
 
 
+#: Marks a fiber given by two nodes of each element (<fiber type="local">).
+LOCAL_FIBER = "local"
+
+
 def _fiber_vector(record):
     """The unit vector of a <fiber> property, or None with the reason.
 
@@ -297,8 +351,24 @@ def _fiber_vector(record):
         theta = np.radians(float(record.get("theta", 0.0)))
         phi = np.radians(float(record.get("phi", 90.0)))
         vector = np.array([np.cos(theta) * np.sin(phi), np.sin(theta) * np.sin(phi), np.cos(phi)])
+    elif kind == "local":
+        # FELocalVectorGenerator: from node n1 to node n2 of each element
+        # (one-based, in the element's node order), 1 and 2 where both are
+        # left at zero. It differs by element, so it is filled per part
+        # (element_maps).
+        try:
+            nodes = [int(v) for v in np.asarray(record.get("local", [0, 0])).ravel()]
+        except (TypeError, ValueError):
+            return None, "two node numbers are expected"
+        if len(nodes) != 2:
+            return None, "two node numbers are expected"
+        if nodes[0] <= 0 and nodes[1] <= 0:
+            nodes = [1, 2]
+        if nodes[0] <= 0 or nodes[1] <= 0 or nodes[0] == nodes[1]:
+            return None, "two different node numbers from 1 are expected"
+        return (LOCAL_FIBER, nodes[0], nodes[1]), ""
     else:
-        return None, 'only "vector" and "angles" are read'
+        return None, 'only "vector", "angles" and "local" are read'
     norm = np.linalg.norm(vector)
     if norm == 0.0:
         return None, "a zero vector"
@@ -331,11 +401,8 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
             sub = _resolve(child, issues, path=f"{label}.", maps=inner, bulk_modulus_optional=uncoupled)
             if sub[0] is None:
                 return None, values, curves, geometry, density
-            for febio_name in inner:
-                # A map names its geometry field without the solid's label.
-                issues.append(
-                    MaterialIssue("material parameter", febio_name, NOT_SUPPORTED, "a map inside a solid mixture")
-                )
+            # A field a solid takes per element is that solid's, under its label.
+            maps.update({name: (f"{label}.{field_}", source) for name, (field_, source) in inner.items()})
             cm, cv, cc, cg, _ = sub
             parts.append((label, cm))
             values.update({f"{label}.{k}": v for k, v in cv.items()})
@@ -422,6 +489,11 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
             if vector is None:
                 kind = c.attrs.get("type")
                 issues.append(MaterialIssue("material parameter", f"{where}.fiber type {kind!r}", NOT_SUPPORTED, note))
+            elif isinstance(vector, tuple):
+                # One direction per element: a placeholder here, the values
+                # from the mesh for each part the material is on.
+                geometry["fiber"] = np.array([1.0, 0.0, 0.0])
+                maps[f"{where}.fiber"] = ("fiber", vector)
             else:
                 geometry["fiber"] = vector
         elif tag in model.param_names:
@@ -685,6 +757,21 @@ def element_axes(model, block, bound):
     ]
 
 
+def _is_in_situ(source) -> bool:
+    return isinstance(source, tuple) and source[0] == prestrain_material.IN_SITU_TYPE
+
+
+def map_record_names(bound) -> list:
+    """The names of the <ElementData> records the maps of a bound material read."""
+    names = []
+    for source in bound.maps.values():
+        if isinstance(source, str):
+            names.append(source)
+        elif _is_in_situ(source) and isinstance(source[1], str):
+            names.append(source[1])
+    return names
+
+
 def element_maps(model, block, bound):
     """The geometry fields a material takes from a map over the elements of
     one part: today the prestrain gradient, <F0 type="map">name</F0>.
@@ -701,7 +788,62 @@ def element_maps(model, block, bound):
     if bound is None:
         return fields, issues
     count = block.count
-    for geometry_field, name in bound.maps.items():
+    # The in-situ stretch is built from the fiber, so it comes after it.
+    ordered = sorted(bound.maps.items(), key=lambda item: _is_in_situ(item[1]))
+    for geometry_field, name in ordered:
+        if _is_in_situ(name):
+            _, stretch, isochoric, fiber_field = name
+            where = f"in-situ stretch, part {block.name}"
+            lam = np.full(count, stretch if not isinstance(stretch, str) else np.nan)
+            if isinstance(stretch, str):
+                where = f"ElementData {stretch}, part {block.name}"
+                records = [
+                    r
+                    for r in model.mesh_data
+                    if r.tag == "ElementData"
+                    and r.attrs.get("name") == stretch
+                    and r.attrs.get("elem_set") == block.name
+                ]
+                rows = np.asarray(records[0].value, dtype=float).ravel() if len(records) == 1 else np.zeros(0)
+                if len(records) == 1 and not isinstance(records[0].value, np.ndarray):
+                    rows = np.full(count, np.nan)
+                    for row in records[0].children:
+                        lid = int(row.attrs.get("lid", 0)) - 1
+                        if 0 <= lid < count:
+                            rows[lid] = float(row.value)
+                if len(rows) != count or np.isnan(rows).any():
+                    issues.append(
+                        MaterialIssue("mesh data", where, NOT_SUPPORTED, "one number per element of the part is expected")
+                    )
+                    continue
+                lam = rows
+            fiber = np.asarray(fields.get(fiber_field, bound.geometry[fiber_field]), dtype=float)
+            fiber = np.broadcast_to(fiber.reshape(-1, 3), (count, 3))
+            axes_field = fiber_field[: -len("fiber")] + "mat_axis"
+            if axes_field in bound.geometry:
+                # The fiber is given in the frame of the material: a = Q f.
+                Q = np.asarray(bound.geometry[axes_field], dtype=float).reshape(3, 3)
+                fiber = fiber @ Q.T
+            A = np.einsum("ei,ej->eij", fiber, fiber)
+            li = 1.0 / np.sqrt(lam) if isochoric else np.ones(count)
+            fields[geometry_field] = lam[:, None, None] * A + li[:, None, None] * (np.eye(3) - A)
+            issues.append(
+                MaterialIssue("mesh data", where, IMPLEMENTED, f"one stretch per element, for {geometry_field}")
+            )
+            continue
+        if isinstance(name, tuple):
+            # <fiber type="local">: the unit vector from one node of each
+            # element to another, in the reference configuration.
+            _, n1, n2 = name
+            where = f"fiber local {n1},{n2}, part {block.name}"
+            if max(n1, n2) > block.connectivity.shape[1]:
+                issues.append(MaterialIssue("mesh data", where, NOT_SUPPORTED, "the element has fewer nodes"))
+                continue
+            nodes = np.asarray(model.mesh.nodes, dtype=float)
+            vector = nodes[block.connectivity[:, n2 - 1]] - nodes[block.connectivity[:, n1 - 1]]
+            fields[geometry_field] = vector / np.linalg.norm(vector, axis=1, keepdims=True)
+            issues.append(MaterialIssue("mesh data", where, IMPLEMENTED, f"one direction per element, for {geometry_field}"))
+            continue
         where = f"ElementData {name}, part {block.name}"
         records = [
             r
