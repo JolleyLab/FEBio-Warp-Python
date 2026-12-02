@@ -316,6 +316,9 @@ FEBio 4.13.0 at `e4df3f8`, on CPU and on `cuda:6` (Tesla P100, cuDSS), December 
 | `sh_two_step_dynamic_static`: the Lee-Sacks shell patch, pressure ramp, mass damping C = 3000 | Dynamic (10 time steps, ending in motion), static (3) | 218 and 23; 218 and 23, the same in every time step | Displacement, velocity and acceleration of the center node and the stress of every element, at every state, to 3e-12 |
 | `bk_three_field_dynamic_then_static`: one three-field hex8, pressure, mass damping | Dynamic (10), static (4) | 70 and 136; 70 and 136 | To 2e-12 |
 | `ch_truss_dynamic_static_dynamic`: a block on four trusses, mass damping on both | Dynamic (8), static (4), dynamic (8) | 47, 248 and 48; 47, 248 and 48 | To 2e-12 |
+| `ve_block_dynamic_then_static`: 12 hex8 of FEBio's `viscoelastic` under a held force, no damping (`cuda:7`) | Dynamic (6, ending in motion), static (6) | 18 and 22; 18 and 22, the same in every time step | To 2e-12 |
+
+The last row is a material with history at the integration points ([materials.md](materials.md)). Nothing in the static predictor touches that history: the domain commits it at the end of every converged time step, of either kind of step, and the first static time step starts from what the last dynamic one committed, with its own time step size in the update. That is FEBio's order too (`FEMaterialPointData::Update` in `PreSolveUpdate`), and no code was needed for it.
 
 Two static steps take many iterations (34 and 62 a time step): the tangent of FEBio 4.13.0 has the damping stiffness there (question 8 of [open_questions.md](open_questions.md)) while the force does not depend on the displacement, so the iteration converges linearly, and with the 25 reformations the other small inputs allow FEBio stops in the first static time step. Those two steps set `max_refs` to 2000.
 

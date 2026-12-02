@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and thirty-nine small FEBio 4.0 input files for features the FEBio test suite
+One hundred and forty small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -30,7 +30,7 @@ refined as needed). Older references name a GCC 13 build of the same commit or
 of `552138d`; where a case has been remade with the pinned build its values did
 not change (`ch_truss_chords`). They are not remade for the build string alone.
 
-FEBio-Warp is compared with these references in `tests/`. Compared today: three inputs added December 2 with a static step after a dynamic one (the pinned build), written by `generate_static_after_dynamic.py` from inputs of this folder: `sh_two_step_dynamic_static`, `bk_three_field_dynamic_then_static` and `ch_truss_dynamic_static_dynamic` (`tests/test_static_after_dynamic.py`; docs/design/steps.md, section 13; two of them set `max_refs` to 2000 in the static step, where FEBio's own iteration converges linearly);
+FEBio-Warp is compared with these references in `tests/`. Compared today: four inputs added December 2 with a static step after a dynamic one (the pinned build), written by `generate_static_after_dynamic.py` from inputs of this folder: `sh_two_step_dynamic_static`, `bk_three_field_dynamic_then_static`, `ch_truss_dynamic_static_dynamic`, and `ve_block_dynamic_then_static`, the viscoelastic block under a held force (`tests/test_static_after_dynamic.py`; docs/design/steps.md, section 13; two of them set `max_refs` to 2000 in the static step, where FEBio's own iteration converges linearly);
 three static inputs added December 2 for the constraints that are terms (the pinned build), written by `generate_constraints.py`: `bk_node_distance`, `bk_linear_constraint_set` and `bk_constraints_in_step` (`tests/test_constraint_terms.py`; docs/design/constraints.md, section 8);
 eleven dynamic inputs with `rhoi` 0.5 and 1 added December 2 (alpha_f below 1 and the midpoint rule; the pinned build), written by `generate_alpha_f.py` from inputs of this folder: `bk_mass_damping_rhoi05`, `bk_mass_damping_midpoint`, `bk_three_field_rhoi05`, `bk_three_field_midpoint`, `ch_truss_chords_rhoi05`, `ch_truss_chords_midpoint`, `sh_lee_sacks_pressure_rhoi05`, `sh_lee_sacks_pressure_midpoint`, `bk_tet4_mass_damping_rhoi05`, `bk_tet4_mass_damping_midpoint`, and `ve_block_creep_rhoi05`, the viscoelastic block under a held force as a dynamic step (`tests/test_alpha_f.py`; docs/design/dynamics.md, section 12; three of them set `max_refs` to 2000 because FEBio's own iteration converges linearly there);
 five inputs of FEBio's `viscoelastic`

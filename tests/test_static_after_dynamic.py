@@ -22,6 +22,9 @@ references/small_problems/generate_static_after_dynamic.py:
                                         and mass damping
     ch_truss_dynamic_static_dynamic     a block on four trusses with mass
                                         damping on both, in three steps
+    ve_block_dynamic_then_static        a block of FEBio's viscoelastic
+                                        material (history at the integration
+                                        points) under a held force
 """
 
 import hashlib
@@ -54,6 +57,8 @@ SMALL = {
     "sh_two_step_dynamic_static": ([25, 25, 25, 24, 23, 20, 19, 19, 19, 19, 8, 8, 7], 11, "Part1"),
     "bk_three_field_dynamic_then_static": ([7] * 10 + [34] * 4, 11, "Part1"),
     "ch_truss_dynamic_static_dynamic": ([5] + [6] * 7 + [63, 62, 62, 61] + [6] * 8, 9, "Chords"),
+    # FEBio's viscoelastic material: history at the integration points.
+    "ve_block_dynamic_then_static": ([3] * 6 + [5, 4, 4, 3, 3, 3], 7, "Part1"),
 }
 #: Iterations allowed to differ in one time step. The static steps converge
 #: linearly, since the tangent of FEBio 4.13.0 has the damping stiffness there: 34 and
@@ -132,6 +137,18 @@ class FebioAgreement(unittest.TestCase):
         the static step left on the nodes."""
         _, compared = self.compare("ch_truss_dynamic_static_dynamic")
         self.assertEqual(compared, {"u", "stress"})
+
+    def test_a_material_with_history(self):
+        """FEBio's viscoelastic material: the static step goes on from the
+        history the dynamic step committed. The block is in motion when the
+        dynamic step ends and jumps when the inertia is gone, and then
+        creeps under the held force."""
+        results, compared = self.compare("ve_block_dynamic_then_static")
+        self.assertEqual(compared, {"u", "stress"})
+        first = SMALL["ve_block_dynamic_then_static"][1]
+        size = [abs(s.displacement).max() for s in results.states]
+        self.assertGreater(size[first], 2.0 * size[first - 1])
+        self.assertGreater(size[-1], 1.5 * size[first])
 
 
 class StateOfAStaticStep(unittest.TestCase):
