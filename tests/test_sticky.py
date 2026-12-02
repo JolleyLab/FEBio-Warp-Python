@@ -665,17 +665,18 @@ class CoverageTests(unittest.TestCase):
         self.assertTrue(inspect_model(model).runnable)  # the penalty's is read
 
     def test_a_primary_on_a_body_that_can_move_is_refused(self):
-        """What keeps the suite's three sticky inputs from running as
-        published, without the suite: with the arm's prescribed rotation
-        taken out, that component is free, the body is an unknown of FEBio's
-        rigid solver, and the report refuses the input for it."""
+        """With the arm's prescribed rotation taken out, that component is
+        free and the body has unknowns (since December 2, 2026 such a body
+        is solved for, constraints/rigid_system.py). The sticky surface is
+        then on a body with unknowns, and the report refuses the interface:
+        its stiffness is not carried to the body yet."""
         _, model = load("st_grasp_tri3")
         changed = copy.deepcopy(model)
         section = next(r for r in changed.other_sections if r.tag == "Rigid")
         section.children = [c for c in section.children if c.name != "turn"]
         report = inspect_model(changed)
         self.assertFalse(report.runnable)
-        self.assertIn("a rigid body that can move", report.table())
+        self.assertIn("which has unknowns: the contact stiffness is not carried to the body yet", report.table())
 
     def test_the_adjoint_refuses_the_term(self):
         _, model = load("st_grasp_tri3")
@@ -686,31 +687,35 @@ class CoverageTests(unittest.TestCase):
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
     def test_suite_sticky_inputs(self):
         """The three sticky inputs of the FEBio test suite (commit 986005f)
-        as published. Each is refused for the rigid body that pulls, which
-        is free in two components. In co42 that is all: its sticky interface
-        (with `max_traction` and `snap_tol`) and the node set tied to the
-        body are read. sh30 also joins shells to solid elements, and sh31
-        has quad8 facets and quadratic elements."""
-        for name, sticky_reads, others in (
-            ("co42", True, ()),
-            ("sh30", True, ("shell attached to solid elements",)),
-            ("sh31", False, ("shell attached to solid elements", "hex20", "quad8")),
+        as published. In each the rigid body that pulls is free in two
+        components. Until December 2, 2026 that refused all three; since
+        then such a body has unknowns (constraints/rigid_system.py), and
+        co42 runs as published and agrees with FEBio
+        (tests/test_rigid_unknowns.py): its sticky interface (with
+        `max_traction` and `snap_tol`) and the node set tied to the body are
+        read. sh30 also joins shells to solid elements, and sh31 has quad8
+        facets and quadratic elements; both tie nodes of a shell part."""
+        for name, runs, sticky_reads, others in (
+            ("co42", True, True, ()),
+            ("sh30", False, True, ("shell attached to solid elements",)),
+            ("sh31", False, False, ("shell attached to solid elements", "hex20", "quad8")),
         ):
             with self.subTest(name):
                 model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
                 report = inspect_model(model)
-                self.assertFalse(report.runnable)
+                self.assertEqual(report.runnable, runs, report.table())
                 row = next(e for e in report.entries if e.febio_name == "sticky")
                 if sticky_reads:
                     self.assertIn("released above max_traction", row.note)
                 else:
                     self.assertIn("primary facets other than tri3 and quad4", row.note)
                 table = report.table()
-                self.assertIn("a rigid body that can move", table)
                 for other in others:
                     self.assertIn(other, table)
                 tied = next(e for e in report.entries if e.febio_name == "rigid" and e.category == "boundary condition")
-                self.assertIn("can move under the loads", tied.note)
+                if runs:
+                    self.assertIn("rigid body with unknowns", table)
+                    self.assertIn("which has unknowns", tied.note)
         # With the body held nothing else of co42 is refused.
         model = held(read_feb(pathlib.Path(SUITE) / "Verify" / "co42.feb"))
         report = inspect_model(model)

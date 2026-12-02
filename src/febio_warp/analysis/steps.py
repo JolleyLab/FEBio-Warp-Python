@@ -44,8 +44,9 @@ import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
-from ..constraints import linear_constraint_set, node_distance, rigid, rigid_wall, slide_line
+from ..constraints import linear_constraint_set, node_distance, rigid, rigid_system, rigid_wall, slide_line
 from ..constraints import prestrain as prestrain_constraint
+from ..constraints.rigid_parts import body_nodes, rigid_unknowns
 from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -245,11 +246,46 @@ def midpoint_rows(model) -> list:
 
 def contact_support(record, model):
     """Coverage of one contact record, by its type."""
+    known = None
     for module in (sliding_elastic, sticky):
         known = module.inspect_contact(record, model)
         if known is not None:
-            return known
-    return inspect_contact(record, model)
+            break
+    if known is None:
+        known = inspect_contact(record, model)
+    if known is not None and known[0] == IMPLEMENTED:
+        on_body = _surface_on_a_body_with_unknowns(record, model)
+        if on_body:
+            return NOT_SUPPORTED, on_body
+    return known
+
+
+def _surface_on_a_body_with_unknowns(record, model) -> str:
+    """The reason a contact interface is refused for a rigid body with
+    unknowns, or "". The nodes of such a body are dependent entries
+    (assembly/reduction.py). The contact terms keep their stiffness in a
+    matrix of their own, which the system does not carry to the entries of
+    the body yet, so an interface with a surface on such a body would run
+    with a tangent that leaves the body out
+    (docs/design/rigid_bodies.md, section 5.2; piece K1-5)."""
+    unknowns = rigid_unknowns(model)
+    if not unknowns:
+        return ""
+    names = model.mesh.surface_pair(record.attrs.get("surface_pair")) or ()
+    names = [*names, record.attrs.get("surface")]
+    bodies = body_nodes(model, list(unknowns))
+    for name in names:
+        surface = model.mesh.surfaces.get(name) if name else None
+        if surface is None or not surface.facets:
+            continue
+        nodes = np.unique(np.concatenate(surface.facets))
+        for body, of_body in bodies.items():
+            if np.isin(nodes, of_body).any():
+                return (
+                    f"surface {name!r} is on rigid body {body!r}, which has unknowns: the contact stiffness is "
+                    "not carried to the body yet"
+                )
+    return ""
 
 
 def constraint_support(record, model):
@@ -310,6 +346,7 @@ def inspect_model(model):
         constraint_support=constraint_support,
         several_steps=True,
         tied_rigid_nodes=True,
+        rigid_body_unknowns=True,
         surface_conditions=True,
         deformation_conditions=True,
         three_field_support=is_three_field,
@@ -341,7 +378,9 @@ def select_domain(
     Discrete section.
     """
     dom = model.domain_of(block.name)
-    if rigid.is_geometry_rigid_part(model, block.name):
+    if rigid.is_geometry_rigid_part(model, block.name) or dom.material in rigid_unknowns(model):
+        # A part of a rigid body adds nothing of its own, whether the body
+        # is geometry or has unknowns (constraints/rigid_system.py).
         return rigid.RigidGeometryPart(block.name)
     if is_beam(model, block, dom):
         material = model.material(dom.material)
@@ -802,7 +841,14 @@ def build_system(
         set_rest_lengths(terms, rest_length)
         for row in rest_length_rows(terms):
             report.add(*row)
+    if fields.bodies:
+        # Rigid bodies with unknowns: one term for all of them, which also
+        # owns the dependent entries (their nodes).
+        terms.append(rigid_system.RigidSystem(model, fields, device))
     system = System(model, fields, terms, device)
+    if fields.bodies:
+        system.rigid = terms[-1]
+        system.set_reduction(system.rigid.reduction)
     #: What the Newton loop calls after a converged iteration (FEBio's
     #: augmentations): the prestrain constraints of the input.
     system.augmentations = augmentations

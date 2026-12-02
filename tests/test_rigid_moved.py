@@ -312,10 +312,12 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(inspect_model(tied).runnable)
         section = next(r for r in tied.other_sections if r.tag == "Rigid")
         section.children = [c for c in section.children if c.name != "twist"]
+        # Refused until December 2, 2026; since then the body has unknowns
+        # and the tie is read (`bk_rigid_tied_free`, tests/test_rigid_unknowns.py).
         report = inspect_model(tied)
-        self.assertFalse(report.runnable)
+        self.assertTrue(report.runnable, report.table())
         entry = next(e for e in report.entries if e.where == "tie")
-        self.assertIn("rigid body 'lid' can move under the loads", entry.note)
+        self.assertIn("rigid body 'lid', which has unknowns", entry.note)
 
     def test_what_is_refused(self):
         _, model = load("bk_rigid_lid_moved")
@@ -326,9 +328,13 @@ class ReadingTests(unittest.TestCase):
         motions, problems = rigid_parts.rigid_motions(loose)
         self.assertNotIn("lid", motions)
         self.assertIn("neither fixed nor prescribed in step 2", problems["lid"])
+        # Not geometry: since December 2, 2026 a body with unknowns, compared
+        # with FEBio on this very change (`bk_rigid_lid_released`,
+        # tests/test_rigid_unknowns.py).
+        self.assertIn("lid", rigid_parts.rigid_unknowns(loose))
         report = inspect_model(loose)
-        self.assertFalse(report.runnable)
-        self.assertIn("a rigid body that can move", report.table())
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("rigid body with unknowns", report.table())
         # A joint whose origin is not the center of mass of the body it turns.
         _, hinged = load("bk_rigid_lid_joint")
         hinged = copy.deepcopy(hinged)
@@ -353,8 +359,10 @@ class ReadingTests(unittest.TestCase):
         (FERigidPrescribedBC::Deactivate, FERigidFixedBCNew::Deactivate).
         Seen in FEBio 4.13.0: with a rigid_fixed of the model on all six
         components and a displacement prescribed in step 1 only, the lid is
-        back at zero at the end of step 2. Free rigid motion is not built,
-        so such a body is refused."""
+        back at zero at the end of step 2. Such a body is not geometry;
+        since December 2, 2026 it has unknowns in the step where a
+        component is open (`bk_rigid_lid_reopened`,
+        tests/test_rigid_unknowns.py, against FEBio)."""
         _, model = load("bk_rigid_lid_top_level")
         # Without the fixed condition of step 2, Rw is open there.
         freed = copy.deepcopy(model)
@@ -364,9 +372,10 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn("lid", motions)
         self.assertIn("Rw is neither fixed nor prescribed in step 2", problems["lid"])
         self.assertIn("open since 'twist' of step 1 ended", problems["lid"])
+        self.assertIn("lid", rigid_parts.rigid_unknowns(freed))
         report = inspect_model(freed)
-        self.assertFalse(report.runnable)
-        self.assertIn("FEBio leaves it open whatever a condition of the model says", report.table())
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("open components, step 1: none; step 2: Rw", report.table())
         # A condition of step 1 on a component that a prescribed condition
         # of the model holds: when step 1 ends, FEBio opens it as well.
         twice = copy.deepcopy(model)
