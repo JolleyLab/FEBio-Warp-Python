@@ -1,6 +1,6 @@
 # Rigid bodies as unknowns, joints under load, and the rigid wall
 
-Design note, December 2, 2026 (v0.1). Design only: there is no code for this note yet. Nothing here is settled. It is the first deliverable of thread K1 of Handoff K, written before the code so that it can be read and corrected first.
+Design note, December 2, 2026 (v0.2). Design only for the bodies: the rigid wall is built (section 13), nothing else. v0.2: `main` gained an augmentation loop the same day, which changes decision R4; the wall's area rule is corrected in section 4.6. Nothing here is settled. It is the first deliverable of thread K1 of Handoff K, written before the code so that it can be read and corrected first.
 
 **Scope.** A rigid body that responds to load (up to six unknowns per body), the nodes that follow it, its mass and inertia in a dynamic step, the loads and conditions of FEBio's `Rigid` section, the connectors between two bodies, and the `rigid_wall` constraint, all in FEBio's formulation (decision W1 of [valve_workflow.md](valve_workflow.md), taken by MJ on December 2: FEBio's rigid system). It also fixes the mechanism by which unknowns are eliminated, which the linear constraints of thread K3 share (decision B1 of [constraints.md](constraints.md), route A). A rigid body that the input fixes or moves in all six components stays as it is: geometry, without unknowns (`constraints/rigid_parts.py`).
 
@@ -16,7 +16,7 @@ Design note, December 2, 2026 (v0.1). Design only: there is no code for this not
 - **The matrix pattern stays fixed.** The blocks that the elimination adds are known when the system is built, from which term blocks touch a dependent entry in any step.
 - **The rotation of a body is a quaternion, kept in the State.** Within a time step FEBio composes the rotation increments through the Cayley transform and applies the total to the rotation at the start of the time step. The entry `rigid rotation` holds FEBio's rotation vector, which is what a prescribed rotation sets and what the solution norm counts.
 - **The same mechanism serves linear constraints** (K3): a dependent entry with constant coefficients in place of the arm of a rigid node.
-- **Nearly every joint input of the suite uses augmented Lagrangian**, and the run path has no augmentation loop. This is the largest item the handoff did not name (section 9, decision R4).
+- **Nearly every joint input of the suite uses augmented Lagrangian.** When this note was first written the run path had no augmentation loop; `main` has one since December 2 (`System.augmentations`, added with the prestrain constraints), and the connectors are planned on it (section 9, decision R4).
 - **The rigid wall is a plane, and independent of all of this**: a penalty force on the nodes of a surface, with a constant normal.
 - **Gradients.** The rigid wall in penalty form is differentiable. A system with a body that has unknowns is not, at first: it says so (`adjoint_ready` False) and the adjoint refuses it. Section 8 says what a gradient through a body would need and where the result depends on the iterates.
 
@@ -132,8 +132,8 @@ At `e4df3f8`. "Body" is `FERigidBody`; "arm" is the vector from the center of ma
 | Class | `FERigidWallInterface`, a surface constraint of the `Constraints` section, on one surface. No rigid body is involved |
 | Parameters | `laugon` (`PENALTY` or `AUGLAG`), `tolerance`, `penalty`, `offset` (may follow a load curve), `plane` (a, b, c, d) |
 | Gap | Per node of the surface, at every update: the node is projected on the plane a . x = d, the projection is moved by `offset` along the normal n = a / \|a\|, and gap = -n . (x - q). The projection itself uses a as given, so the two agree for a unit normal |
-| Force | Per facet and per node of it: (L + eps gap) if positive, times the reference area the facet gives the node, along n. L is the multiplier of the node |
-| Stiffness | eps times that area times n n^T on the node, where L + eps gap is positive or zero. Exact for a plane |
+| Force | Per facet and per node of it: (L + eps gap) if positive, times the reference area the facet gives the node, along n. L is the multiplier of the node. The facets are integrated at their nodes (the base class `FESurfaceConstraint` asks for nodal integration), not by a Gauss rule: the two differ on a curved quad4 surface |
+| Stiffness | eps times that area times n n^T on the node, where L + eps gap is positive or zero. For a plane with a unit vector this is the derivative; for another vector the derivative has its squared length as a factor |
 | Shell thickness | An offset of half the thickness is taken for the nodes of the old shell domain only; for the shells built here it is zero |
 | Augmentation | L takes max(L + eps gap, 0) until the relative change of its norm is below `tolerance` |
 
@@ -213,7 +213,7 @@ As the handoff has it, with what the reading adds.
 | K1-1b | Bodies with free components, static: the entries, the update, `rigid_force` and `rigid_moment` with `LOAD` | `ri01`, `ri03`, `ri07`, `sh42`, `sh44`; and `bk_rigid_lid_moved` run on the new path, which must give what the geometry path gives |
 | K1-1c | Dynamics: mass, inertia, initial conditions; `FOLLOW` and `TARGET` | `dy05`; a generated block on an elastic one against FEBio |
 | K1-2 | Conditions by step | `ms04`; a generated two-step input, released in step 2 |
-| K1-3 | The augmentation loop; the lock; revolute, prismatic and the older `rigid joint` | `rj01`, `rj05`, `ri02`, `ri04` to `ri06`, then the rest |
+| K1-3 | The lock, on the augmentation loop `main` now has; revolute, prismatic and the older `rigid joint` | `rj01`, `rj05`, `ri02`, `ri04` to `ri06`, then the rest |
 | K1-5 to K1-7 | Contact against a body with unknowns; the clip's last stage; outputs | As the handoff |
 
 ## 7. The conventions of the body state, as FEBio has them
@@ -256,7 +256,7 @@ Stated plainly, as the handoff asks.
 None of these contradicts the handoff's plan; each changes a detail of it.
 
 - **The `ri` problems need more than free components.** `ri02`, `ri04`, `ri05` and `ri06` need the older `rigid joint` with augmented Lagrangian, `ri08` needs `rigid_cable`, `ri10` and `ri11` the two rotation conditions that the reading refuses today. With bodies alone: `ri01`, `ri03`, `ri07`, and `ri09` once a rigid shell part is read.
-- **The joints of the suite are augmented Lagrangian.** Every joint input that sets `laugon` sets it to 1, and the default of the lock is `AUGLAG`. The run path has no augmentation loop (`slide_line.py` refuses augmented Lagrangian for that reason). So "penalty form, then augmented Lagrangian" still holds as an order of building, but no suite input verifies a joint before the loop exists. The lock also has a third form, `LAGMULT`, with multipliers as equations.
+- **The joints of the suite are augmented Lagrangian.** Every joint input that sets `laugon` sets it to 1, and the default of the lock is `AUGLAG`. So "penalty form, then augmented Lagrangian" holds as an order of building, but no suite input verifies a joint in penalty form. The loop the connectors need was added to `main` on December 2 with the prestrain constraints (`solvers/nonlinear/newton.py`, after `FENewtonSolver::DoAugmentations`: an object with `augment(state, naug)` in `System.augmentations`, a reformation where FEBio makes one, `reform_augment` read). The lock also has a third form, `LAGMULT`, with multipliers as equations.
 - **`auto_penalty` of the lock acts only in the augmentation check**, and only with `gaptol` or `angtol`. The published clip step names penalties of 100 with `auto_penalty`, so it depends on the loop too.
 - **`rigid_moment` has two load types that run.** `FOLLOW` is an error at initialization. `rigid_force` with `FOLLOW` has no stiffness.
 - **The arms follow alpha_f.** Rows use the arm interpolated between the last state and the current one; columns use the current arm. With `alpha_f` below 1 (K3-1) the left and right matrices of section 5.2 differ, which the table allows for.
@@ -270,7 +270,7 @@ None of these contradicts the handoff's plan; each changes a detail of it.
 | R1 | How the elimination is done on the device | (a) At the level of the system, on the block buffer and the residual, by kernels over the dependent entries; a matrix product only for a matrix whose pattern changes. (b) A matrix product L^T K T for everything. (c) Every term assembles into body rows | (a). FEBio's matrix, a fixed pattern, no change in a term, and the same table serves K3 | MJ, Warp team |
 | R2 | How body unknowns enter the field table | Two entries per body after the node entries, masked per step like every entry. Or a system of their own beside the nodal one | Two entries | MJ, Steve |
 | R3 | Bodies with no open component | Keep them on the geometry path of November 29. Or move every body to the new path, where a fully prescribed body is a body whose six components are prescribed | Keep, so that every existing test is unchanged and such a body costs nothing. One test runs a moved body on both paths. The revolute joint placed at its angle ([deviations.md](deviations.md), row 8d) stays on the geometry path only | MJ |
-| R4 | The augmentation loop | K1 builds it once, in the step driver after FEBio's `FENewtonSolver`, as a hook of a term (`Term.augment`), and K2-5 uses it. Or each thread waits for the other. Or joints in penalty form only, with generated references and no suite input | K1 builds it, when K1-3 starts; it touches the file K3 also edits, so it lands as its own short branch | MJ |
+| R4 | The augmentation loop | Settled by `main` on December 2: the Newton loop calls `augment(state, naug)` of every object in `System.augmentations` after a converged iteration. Left to decide: whether a connector, and the wall with `AUGLAG`, join that list as they are | Use it as it is; a connector term is also an entry of the list. Nothing is added to `newton.py` for this | MJ |
 | R5 | `LAGMULT`: multipliers as equations | Build; refuse | Refuse for now. It adds unknowns of a third kind; no input in hand needs it | MJ |
 | R6 | A gradient through a body with unknowns | Within K1, after K1-3, for static steps (section 8). Or later, with K3-4 | Later. The reduction is written so that it does not stand in the way | MJ, Warp team |
 | R7 | Parent bodies and the older rigid solver | Build; refuse | Refuse. No suite input among those named uses them | Steve |
@@ -297,3 +297,17 @@ Every test of `tests/test_rigid_moved.py` and `tests/test_rigid_refusals.py` sta
 ## 12. Depends on
 
 Masking and steps ([run_path.md](run_path.md), [steps.md](steps.md)); the replay of rigid conditions ([constraints.md](constraints.md), section 6); the hook of the beam ([beams.md](beams.md)); `alpha_f` (K3-1) for the interpolated arm; the pattern that grows, for contact against a body ([linear_solve.md](linear_solve.md)).
+
+
+## 13. What is built and measured
+
+**The rigid wall (K1-4), December 2, 2026**, on branch `mattjolley/rigid-wall` (`constraints/rigid_wall.py`, `tests/test_rigid_wall.py`), penalty form. Suite inputs against the suite's stored values, with FEBio's strategy and the stiffness of FEBio 4.13.0 (`FEBIO_4_13`), on CPU and on a Tesla P100 with cuDSS:
+
+| Input | Steps (FEBio) | Iterations (FEBio) | Norm, CPU | Norm, GPU |
+| --- | --- | --- | --- | --- |
+| `co08` (the wall moves by its `offset`) | 12 (12) | 105 (105) | 3.7e-9 | 3.8e-10 |
+| `co10` | 10 (10) | 48 (48) | 3.2e-13 | 3.2e-13 |
+| `tu03` | 11 (11) | 88 (88) | 2.2e-12 | 2.2e-12 |
+| `dy03` (a ball falling on a wall, dynamic) | 40 (40) | 167 (167) | 1.0e-11 | 1.2e-11 |
+
+With a Gauss rule for the nodal area, `co08`, `co10` and `tu03` gave the same counts (their surfaces are flat and regular) and `dy03` gave 165 iterations and a norm 7 percent away; FEBio run on the same input showed the two part at the first iterate in contact, which is how the rule was found. The gradient with respect to `penalty` agrees with central differences on a small block. Not built: augmented Lagrangian for the wall, a wall declared in a step, facets other than quad4 and tri3. The wall force at a prescribed component is not added to the nodal reaction force, and that is not compared with FEBio.
