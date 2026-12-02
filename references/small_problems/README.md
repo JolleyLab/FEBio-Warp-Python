@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Eighty small FEBio 4.0 input files for features the FEBio test suite
+Eighty-four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -34,7 +34,9 @@ FEBio-Warp is compared with these references in `tests/`. Compared today: the
 material point inputs (`mp_`), which since December 1 include FEBio's two Ogden forms
 under three deformations each and its two Fung orthotropic forms under two each (the pinned
 build), and `ch_ogden3_uniaxial`, the cube of `ch_ogden_uniaxial` with three Ogden terms
-(`tests/test_ogden_truss.py`); the three chord inputs (`ch_`); the two dynamic
+(`tests/test_ogden_truss.py`); a pressure on tri3 facets, `sh_tri3_pressure`, `sh_tri3_pressure_bottom`,
+`sh_mixed_pressure` and `bk_tet4_pressure` (`tests/test_tri3_pressure.py`, the pinned build;
+docs/design/elements.md, section 6); the three chord inputs (`ch_`); the two dynamic
 inputs, `bk_mass_damping` and `sh_lee_sacks_pressure` (`tests/test_dynamics.py`);
 the constant body force, `bk_body_force` (`tests/test_body_force.py`; its reference
 is from the build at `e4df3f8` on the GPU workstation, GCC 11.5);

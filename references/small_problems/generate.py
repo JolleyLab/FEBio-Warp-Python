@@ -1586,6 +1586,153 @@ def tet4_damped_block():
     )
 
 
+def _facet_surface(name, facets):
+    """A <Surface> of quad4 and tri3 facets, each by its number of nodes."""
+    rows = "\n".join(
+        f'\t\t\t<{"tri3" if len(f) == 3 else "quad4"} id="{i + 1}">{",".join(map(str, f))}</{"tri3" if len(f) == 3 else "quad4"}>'
+        for i, f in enumerate(facets)
+    )
+    return f'\t\t<Surface name="{name}">\n{rows}\n\t\t</Surface>'
+
+
+def tri3_shell_pressure(mixed=False, bottom=False):
+    """Pressure on tri3 facets of a shell: {how}.
+
+    The curved sheet of sh_tri3_patch (z = 0.2 x^2 + 0.1 x y over the unit
+    square, 3 x 3 cells, neo-Hookean with E = 1 and v = 0.3, thickness 0.1,
+    the edge x = 0 clamped on both faces), under a follower pressure of
+    1e-3 on every facet, ramped over ten static steps. {what}
+
+    A pressure on a facet is the load of FEPressureLoad integrated by
+    FESurface with the facet's own rule, three points for a tri3
+    (FETri3G3). The sheet bends by about a third of its size, so the load
+    follows the facets and its stiffness matters to the iteration.
+    """
+    n = 3
+    sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
+    quads, triangles = [], []
+    for e, c in sheet.elems.items():
+        if mixed and (e - 1) % n == 0:  # the column of cells at the clamped edge stays quad4
+            quads.append(list(c))
+        else:
+            triangles.append([c[0], c[1], c[2]])
+            triangles.append([c[0], c[2], c[3]])
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in sheet.nodes.items()
+    )
+
+    def elements(kind, part, cells, first):
+        rows = "\n".join(f'\t\t\t<elem id="{first + k}">{",".join(map(str, t))}</elem>' for k, t in enumerate(cells))
+        return f'\t\t<Elements type="{kind}" name="{part}">\n{rows}\n\t\t</Elements>'
+
+    def domain(part):
+        return (
+            f'\t\t<ShellDomain name="{part}" mat="m" type="elastic-shell">\n'
+            "\t\t\t<shell_thickness>0.1</shell_thickness>\n\t\t</ShellDomain>"
+        )
+
+    blocks, domains = [], []
+    if quads:
+        blocks.append(elements("quad4", "Quads", quads, 1))
+        domains.append(domain("Quads"))
+    blocks.append(elements("tri3", "Part1", triangles, 1 + len(quads)))
+    domains.append(domain("Part1"))
+    if mixed:
+        how = "tri3 and quad4 facets on one surface"
+        what = (
+            "The three cells at the clamped edge are quad4 shells and the other six are cut into\n"
+            "two tri3 each; one surface holds the 3 quad4 and the 12 tri3 facets."
+        )
+    elif bottom:
+        how = "on the back face (shell_bottom)"
+        what = (
+            "The 18 tri3 facets are loaded on the back face of the shell (shell_bottom = 1), where\n"
+            "the load acts on the shell displacement and its sign is reversed."
+        )
+    else:
+        how = "on the front face"
+        what = "The 18 tri3 facets are loaded on the front face."
+    doc = inspect.cleandoc(tri3_shell_pressure.__doc__).format(how=how, what=what)
+    return deck(
+        doc,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean", {"density": 2})),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                *blocks,
+                nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
+                _facet_surface("loaded", quads + triangles),
+            ),
+            section("MeshDomains", *domains),
+            section(
+                "Boundary",
+                '\t\t<bc name="clamp_front" node_set="clamped" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+                '\t\t<bc name="clamp_back" node_set="clamped" type="zero shell displacement">\n'
+                "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<surface_load name="inflate" surface="loaded" type="pressure">\n'
+                '\t\t\t<pressure lc="1">1e-3</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                f"\t\t\t<shell_bottom>{int(bottom)}</shell_bottom>\n\t\t</surface_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+def tet4_pressure_block():
+    """Pressure on the tri3 faces of tet4 solids.
+
+    The distorted cube of bk_tet4_mass_damping, six neo-Hookean tet4 (E = 1,
+    v = 0.3), bottom face fixed, under a follower pressure of 0.05 on the two
+    triangles of its top face, ramped over ten static steps. A positive
+    pressure pushes against the outward normal, so the block is compressed
+    by about 5 percent and its top face tilts with the distortion.
+    """
+    nodes = [
+        (0, 0, 0), (1, 0, 0), (1.1, 1, 0), (0, 0.9, 0),
+        (0.05, 0, 1), (1, 0.1, 1.1), (1, 1, 1), (0, 1, 0.95),
+    ]  # fmt: skip
+    tets = [(1, 2, 3, 7), (1, 3, 4, 7), (1, 4, 8, 7), (1, 8, 5, 7), (1, 5, 6, 7), (1, 6, 2, 7)]
+    node_rows = "\n".join(f'\t\t\t<node id="{i + 1}">{x:g},{y:g},{z:g}</node>' for i, (x, y, z) in enumerate(nodes))
+    elem_rows = "\n".join(f'\t\t\t<elem id="{i + 1}">{",".join(map(str, t))}</elem>' for i, t in enumerate(tets))
+    return deck(
+        inspect.cleandoc(tet4_pressure_block.__doc__),
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tet4" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("bottom", (1, 2, 3, 4)),
+                # The faces of tets (1,5,6,7) and (1,8,5,7) opposite node 1, outward normal up.
+                _facet_surface("top", [(5, 6, 7), (5, 7, 8)]),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Boundary",
+                '\t\t<bc name="fix" node_set="bottom" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<surface_load name="press" surface="top" type="pressure">\n'
+                '\t\t\t<pressure lc="1">0.05</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n\t\t</surface_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
 def element_set_loads():
     """Body loads on element sets that are half of a part.
 
@@ -3658,6 +3805,12 @@ def main() -> None:
     cases["bk_penta6_dynamic"] = (
         penta6_block(dynamic=True), 2, ["penta6", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip
     cases["sh_tri3_patch"] = (tri3_shell_patch(), 2, ["tri3", "elastic-shell", "const", "nodal_load"])
+    cases["sh_tri3_pressure"] = (tri3_shell_pressure(), 2, ["tri3", "elastic-shell", "pressure"])
+    cases["sh_tri3_pressure_bottom"] = (
+        tri3_shell_pressure(bottom=True), 2, ["tri3", "elastic-shell", "pressure", "shell_bottom"])  # fmt: skip
+    cases["sh_mixed_pressure"] = (
+        tri3_shell_pressure(mixed=True), 2, ["tri3", "quad4", "elastic-shell", "pressure"])  # fmt: skip
+    cases["bk_tet4_pressure"] = (tet4_pressure_block(), 2, ["tet4", "pressure"])
     cases["sh_tri3_dynamic"] = (
         tri3_shell_patch(dynamic=True), 2, ["tri3", "elastic-shell", "mass damping", "const", "dynamic"])  # fmt: skip
     cases["bk_three_field_penalty"] = (
