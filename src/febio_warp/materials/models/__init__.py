@@ -1,6 +1,7 @@
 """Models written against the common interface. Importing this package registers them."""
 
 from .arruda_boyce import ARRUDA_BOYCE
+from .fiber import FIBER_EXP_POW, FIBER_EXP_POW_UNCOUPLED, FIBER_POW_LINEAR, FIBER_POW_LINEAR_UNCOUPLED
 from .fung_orthotropic import FUNG_ORTHO_COMPRESSIBLE, FUNG_ORTHOTROPIC
 from .hgo_unconstrained import HGO_UNCONSTRAINED
 from .hgo_uncoupled import HGO_UNCOUPLED
@@ -19,6 +20,10 @@ __all__ = [
     "ARRUDA_BOYCE",
     "COUPLED_MOONEY_RIVLIN",
     "COUPLED_VERONDA_WESTMANN",
+    "FIBER_EXP_POW",
+    "FIBER_EXP_POW_UNCOUPLED",
+    "FIBER_POW_LINEAR",
+    "FIBER_POW_LINEAR_UNCOUPLED",
     "FUNG_ORTHOTROPIC",
     "FUNG_ORTHO_COMPRESSIBLE",
     "HGO_UNCONSTRAINED",

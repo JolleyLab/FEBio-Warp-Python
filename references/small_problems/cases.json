@@ -154,6 +154,118 @@
   ]
  },
  {
+  "case": "mp_mooney_rivlin_uniaxial",
+  "tier": 0,
+  "tags": [
+   "Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_mooney_rivlin_general",
+  "tier": 0,
+  "tags": [
+   "Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_coupled_mooney_rivlin_biaxial",
+  "tier": 0,
+  "tags": [
+   "coupled Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_coupled_mooney_rivlin_general",
+  "tier": 0,
+  "tags": [
+   "coupled Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "mp_veronda_westmann_general",
+  "tier": 0,
+  "tags": [
+   "Veronda-Westmann"
+  ]
+ },
+ {
+  "case": "mp_coupled_veronda_westmann_general",
+  "tier": 0,
+  "tags": [
+   "coupled Veronda-Westmann"
+  ]
+ },
+ {
+  "case": "mp_arruda_boyce_general",
+  "tier": 0,
+  "tags": [
+   "Arruda-Boyce"
+  ]
+ },
+ {
+  "case": "mp_yeoh_uniaxial",
+  "tier": 0,
+  "tags": [
+   "Yeoh"
+  ]
+ },
+ {
+  "case": "mp_yeoh_general",
+  "tier": 0,
+  "tags": [
+   "Yeoh"
+  ]
+ },
+ {
+  "case": "mp_fiber_exp_pow_uniaxial",
+  "tier": 0,
+  "tags": [
+   "fiber-exp-pow"
+  ]
+ },
+ {
+  "case": "mp_mix_fiber_exp_pow_uniaxial",
+  "tier": 0,
+  "tags": [
+   "solid mixture"
+  ]
+ },
+ {
+  "case": "mp_mix_fiber_exp_pow_general",
+  "tier": 0,
+  "tags": [
+   "solid mixture"
+  ]
+ },
+ {
+  "case": "mp_mix_fiber_pow_linear_uniaxial",
+  "tier": 0,
+  "tags": [
+   "solid mixture"
+  ]
+ },
+ {
+  "case": "mp_mix_fiber_pow_linear_general",
+  "tier": 0,
+  "tags": [
+   "solid mixture"
+  ]
+ },
+ {
+  "case": "mp_mix_uncoupled_fibers_uniaxial",
+  "tier": 0,
+  "tags": [
+   "uncoupled solid mixture"
+  ]
+ },
+ {
+  "case": "mp_mix_uncoupled_fibers_general",
+  "tier": 0,
+  "tags": [
+   "uncoupled solid mixture"
+  ]
+ },
+ {
   "case": "ch_chord_slack_tension",
   "tier": 1,
   "tags": [

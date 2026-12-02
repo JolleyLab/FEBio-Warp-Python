@@ -17,6 +17,11 @@ The chord case (``ch_chord_slack_tension``) is compared the same way: FEBio
 logged the elongation and force of one nonlinear spring through slack and
 tension, and the FEBio-Warp spring is evaluated at the logged elongations.
 
+A material with materials inside it (a mixture, a fiber material with its
+<fiber> property) is resolved by the binding of the run path
+(materials/febio.py) from the same input. Yeoh is compared in its stress, and
+in its tangent up to the one known difference from FEBio (models/yeoh.py).
+
 These are the comparisons of FEBio-Warp with FEBio that need no input
 reader or solver. It is skipped where the material interface
 (``febio_warp.materials.model``) is not present, and for FEBio material
@@ -92,7 +97,8 @@ def read_input(path):
     bc = root.find("Boundary/bc[@type='prescribed deformation']")
     F = np.array([float(x) for x in bc.find("F").text.split(",")]).reshape(3, 3)
     points = [tuple(float(x) for x in pt.text.split(",")) for pt in root.find("LoadData/load_controller/points")]
-    return mat.get("type"), params, F, np.array(points)
+    nested = mat.find("solid") is not None or mat.find("fiber") is not None
+    return mat.get("type"), params, F, np.array(points), nested
 
 
 def evaluate_here(febio_type, params, F):
@@ -109,6 +115,27 @@ def evaluate_here(febio_type, params, F):
     if any(f.name == "mat_axis" for f in model.geometry):
         # Material axes as FEBio builds them from the input's a and d vectors.
         geometry = {"mat_axis": np.tile(params["mat_axis"].ravel(), (len(F), 1))}
+    name = params.get("pressure_model", dict(model.options).get("pressure_model"))
+    return evaluate_model(model, values, geometry, F, name)
+
+
+def evaluate_bound(deck, F):
+    """The same for a material with materials inside it (a mixture, a fiber
+    with its <fiber> property), which the binding of the run path resolves
+    (materials/febio.py): the model, its values and its geometry come from
+    `bind_material`."""
+    from febio_warp.io import read_feb
+    from febio_warp.materials.febio import bind_material
+
+    bound, issues = bind_material(read_feb(deck).materials[0], uncoupled=True)
+    assert bound is not None, [f"{i.febio_name}: {i.note}" for i in issues]
+    model = bound.model
+    values = dict(zip(model.param_names, bound.param_values()))
+    geometry = {k: np.tile(np.asarray(v, dtype=float).ravel(), (len(F), 1)) for k, v in bound.geometry.items()}
+    return evaluate_model(model, values, geometry or None, F, dict(model.options).get("pressure_model"))
+
+
+def evaluate_model(model, values, geometry, F, pressure_model):
     sigma = api.evaluate(model, F, values, geometry=geometry)["cauchy"]
     c = np.zeros((len(F), 6, 6))
     for b, (k, l) in enumerate(VOIGT):
@@ -122,8 +149,7 @@ def evaluate_here(febio_type, params, F):
     if model.formulation == "uncoupled":
         # FEUncoupledMaterial: sigma = dev + p I,
         # c = c_dev + p (dyad1s(I) - 2 dyad4s(I)) + J U''(J) dyad1s(I), p = U'(J).
-        name = params.get("pressure_model", dict(model.options)["pressure_model"])
-        dU, d2U = PRESSURE[name]
+        dU, d2U = PRESSURE[pressure_model]
         J = np.linalg.det(F)
         p = dU(J, values["k"])
         sigma = sigma + p[:, None, None] * np.eye(3)
@@ -132,6 +158,22 @@ def evaluate_here(febio_type, params, F):
         np.array([[s[i, j] for i, j in VOIGT] for s in sigma]),
         np.array([[m[a, b] for a, b in C_INDEX] for m in c]),
     )
+
+
+def yeoh_tangent_difference(params, F):
+    """FEBio's Yeoh tangent minus the derivative of its stress, as the 21
+    logged entries: FEYeoh::DevTangent has 2 W11 / J where the derivative
+    has 4 W11 / J (models/yeoh.py), so the difference is the deviatoric
+    projection of -(2 W11 / J) dyad1s(b~)."""
+    import febio_closed_forms
+
+    terms = {f"c{i}": params.get(f"c{i}", 0.0) for i in range(1, 7)}
+    out = []
+    for f in F:
+        febio = febio_closed_forms.yeoh(f, params["k"], febio_tangent=True, **terms)[1]
+        exact = febio_closed_forms.yeoh(f, params["k"], **terms)[1]
+        out.append([(febio - exact)[a, b] for a, b in C_INDEX])
+    return np.array(out)
 
 
 def relative(value, reference):
@@ -151,17 +193,28 @@ class MaterialPointAgreementTest(unittest.TestCase):
                     ref["input_sha256"],
                     "reference was not generated from this input file",
                 )
-                febio_type, params, target, curve = read_input(deck)
+                febio_type, params, target, curve, nested = read_input(deck)
                 f_rec, s_rec, c_rec = ref["records"]
                 times = np.array(f_rec["times"])[1:]  # skip the undeformed state
                 scale = np.interp(times, curve[:, 0], curve[:, 1])
                 F = np.eye(3) + scale[:, None, None] * (target - np.eye(3))
-                result = evaluate_here(febio_type, params, F)
+                if nested:
+                    result = evaluate_bound(deck, F)
+                else:
+                    result = evaluate_here(febio_type, params, F)
                 if result is None:
                     self.skipTest(f"no FEBio-Warp model of type {febio_type!r}")
                 stress, tangent = result
                 s_febio = np.array(s_rec["values"])[1:, 0, :]
                 c_febio = np.array(c_rec["values"])[1:, 0, :]
+                if febio_type == "Yeoh":
+                    # The one model whose tangent is not FEBio's: FEBio's is
+                    # not the derivative of its stress. What FEBio logged is
+                    # the tangent here plus the known difference, which must
+                    # be there for the comparison to mean anything.
+                    difference = yeoh_tangent_difference(params, F)
+                    self.assertGreater(relative(tangent + difference, tangent), 1e5 * TOLERANCE)
+                    tangent = tangent + difference
                 self.assertLess(relative(stress, s_febio), TOLERANCE)
                 self.assertLess(relative(tangent, c_febio), TOLERANCE)
                 compared += 1

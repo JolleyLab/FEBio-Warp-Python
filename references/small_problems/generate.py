@@ -153,6 +153,59 @@ MATERIALS = {
          "v12": 0.3, "v23": 0.25, "v31": 0.1, "c": 50, "k": 2000},  # fmt: skip
         '<mat_axis type="vector"><a>1,2,0.5</a><d>-1,0.3,2</d></mat_axis>',
     ),
+    # The isotropic laws for leaflet and patch ground substance (kPa; not
+    # fits to data). c2 of Mooney-Rivlin is not zero, so the I2 terms count.
+    "mooney_rivlin": ("Mooney-Rivlin", {"density": 1, "k": 5000, "c1": 120, "c2": 35}, ""),
+    "coupled_mooney_rivlin": ("coupled Mooney-Rivlin", {"density": 1, "c1": 120, "c2": 35, "k": 5000}, ""),
+    "veronda_westmann": ("Veronda-Westmann", {"density": 1, "k": 5000, "c1": 40, "c2": 1.7}, ""),
+    "coupled_veronda_westmann": (
+        "coupled Veronda-Westmann",
+        {"density": 1, "c1": 40, "c2": 1.7, "k": 5000},
+        "",
+    ),
+    "arruda_boyce": ("Arruda-Boyce", {"density": 1, "k": 5000, "mu": 90, "N": 3.5}, ""),
+    # Yeoh with three of its six terms; the others take FEBio's default, zero.
+    "yeoh": ("Yeoh", {"density": 1, "k": 5000, "c1": 60, "c2": -9, "c3": 14}, ""),
+    # One fiber family on its own: the exponential-power law with a shear
+    # modulus mu and a fiber that switches on above the stretch lam0, the
+    # fiber given by angles. (FEBio reads no mat_axis on a fiber material.)
+    "fiber_exp_pow": (
+        "fiber-exp-pow",
+        {"density": 1, "alpha": 3, "beta": 2.5, "ksi": 50, "mu": 8, "lam0": 1.02},
+        '<fiber type="angles"><theta>20</theta><phi>75</phi></fiber>',
+    ),
+    # A leaflet-like mixture: a coupled Mooney-Rivlin ground substance and
+    # that fiber, in material axes of the mixture away from the global frame.
+    "mix_fiber_exp_pow": (
+        "solid mixture",
+        {"density": 1},
+        '<solid type="coupled Mooney-Rivlin"><c1>120</c1><c2>35</c2><k>5000</k></solid>'
+        '<solid type="fiber-exp-pow"><alpha>3</alpha><beta>2.5</beta><ksi>50</ksi><mu>8</mu><lam0>1.02</lam0>'
+        '<fiber type="angles"><theta>20</theta><phi>75</phi></fiber></solid>'
+        '<mat_axis type="vector"><a>1,0.2,0.1</a><d>-0.2,1,0.3</d></mat_axis>',
+    ),
+    # A neo-Hookean ground substance and a fiber with a toe region and a
+    # linear continuation; the uniaxial path takes it through both.
+    "mix_fiber_pow_linear": (
+        "solid mixture",
+        {"density": 1},
+        '<solid type="neo-Hookean"><E>300</E><v>0.3</v></solid>'
+        '<solid type="fiber-pow-linear"><E>3000</E><lam0>1.08</lam0><beta>2.5</beta>'
+        '<fiber type="vector"><vector>1,0.3,0.1</vector></fiber></solid>',
+    ),
+    # The uncoupled mixture: Mooney-Rivlin and the two uncoupled fibers,
+    # along different directions, in material axes of the mixture. The bulk
+    # modulus is the mixture's.
+    "mix_uncoupled_fibers": (
+        "uncoupled solid mixture",
+        {"density": 1, "k": 5000},
+        '<solid type="Mooney-Rivlin"><c1>120</c1><c2>35</c2><k>0</k></solid>'
+        '<solid type="fiber-exp-pow-uncoupled"><alpha>3</alpha><beta>2.5</beta><ksi>50</ksi><mu>8</mu><k>0</k>'
+        '<fiber type="angles"><theta>20</theta><phi>75</phi></fiber></solid>'
+        '<solid type="fiber-pow-linear-uncoupled"><E>3000</E><lam0>1.08</lam0><beta>2.5</beta>'
+        '<fiber type="vector"><vector>1,0.3,0.1</vector></fiber></solid>'
+        '<mat_axis type="vector"><a>1,0.2,0.1</a><d>-0.2,1,0.3</d></mat_axis>',
+    ),
 }
 
 
@@ -218,6 +271,26 @@ MATERIAL_POINT_CASES = [
     ("fung_orthotropic", "general"),
     ("fung_ortho_compressible", "biaxial"),
     ("fung_ortho_compressible", "general"),
+    # Isotropic laws, coupled and uncoupled.
+    ("mooney_rivlin", "uniaxial"),
+    ("mooney_rivlin", "general"),
+    ("coupled_mooney_rivlin", "biaxial"),
+    ("coupled_mooney_rivlin", "general"),
+    ("veronda_westmann", "general"),
+    ("coupled_veronda_westmann", "general"),
+    ("arruda_boyce", "general"),
+    ("yeoh", "uniaxial"),
+    ("yeoh", "general"),
+    # Fibers: on their own, and in the two kinds of mixture. The uniaxial
+    # path stretches the fibers through their switch (and the toe region of
+    # the power-linear one); on the general path some are slack.
+    ("fiber_exp_pow", "uniaxial"),
+    ("mix_fiber_exp_pow", "uniaxial"),
+    ("mix_fiber_exp_pow", "general"),
+    ("mix_fiber_pow_linear", "uniaxial"),
+    ("mix_fiber_pow_linear", "general"),
+    ("mix_uncoupled_fibers", "uniaxial"),
+    ("mix_uncoupled_fibers", "general"),
 ]
 
 # The fiber term of the ma34 parameters (k2 = 524.6) stiffens very quickly, so

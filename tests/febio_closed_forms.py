@@ -336,6 +336,66 @@ def yeoh(F, k, febio_tangent=False, **c):
     return _dev(sd), _voigt(_dev_tangent(c4, sd))
 
 
+def _fiber_exp_pow(F, J, n0, alpha, beta, ksi, mu, lam0, eps):
+    """FEFiberExpPow::FiberStress and ::FiberTangent at the deformation F
+    (FEFiberExpPowUC has the same lines on the deviatoric F, with lam0 = 1)."""
+    C = F.T @ F
+    x = n0 @ C @ n0 - lam0 * lam0
+    if x < eps:
+        return np.zeros((3, 3)), np.zeros((3, 3, 3, 3))
+    nt = F @ n0
+    N = np.outer(nt, nt)
+    B = F @ F.T
+    Wl = ksi * x ** (beta - 1.0) * np.exp(alpha * x**beta)
+    tmp = alpha * x**beta
+    Wll = ksi * x ** (beta - 2.0) * ((tmp + 1.0) * beta - 1.0) * np.exp(tmp)
+    M = N @ (B - _I)
+    s = N * (2.0 * Wl / J) + 0.5 * (M + M.T) * (mu / J)
+    c4 = _dyad1s(N) * (4.0 * Wll / J) + _dyad4s_pair(N, B) * (mu / J)
+    return s, c4
+
+
+def fiber_exp_pow(F, Q, f, alpha, beta, ksi, mu, lam0):
+    """FEElasticFiberExpPow: Stress and Tangent, with the fiber n0 = Q f."""
+    s, c4 = _fiber_exp_pow(F, np.linalg.det(F), Q @ f, alpha, beta, ksi, mu, lam0, np.finfo(float).eps)
+    return s, _voigt(c4)
+
+
+def fiber_exp_pow_uncoupled(F, Q, f, alpha, beta, ksi, mu, k):
+    """FEUncoupledFiberExpPow: DevStress and DevTangent (the deviatoric part; k is not used)."""
+    J = np.linalg.det(F)
+    s, c4 = _fiber_exp_pow(J ** (-1.0 / 3.0) * F, J, Q @ f, alpha, beta, ksi, mu, 1.0, 0.0)
+    return _dev(s), _voigt(_dev_tangent(c4, s))
+
+
+def _fiber_pow_linear(F, J, n0, E, lam0, beta):
+    """FEFiberPowLinear::FiberStress and ::FiberTangent at the deformation F, tension only."""
+    I0 = lam0 * lam0
+    ksi = E / 4.0 / (beta - 1.0) * I0 ** (-1.5) * (I0 - 1.0) ** (2.0 - beta)
+    b = ksi * (I0 - 1.0) ** (beta - 1.0) + E / 2.0 / np.sqrt(I0)
+    In = n0 @ F.T @ F @ n0
+    if In - 1.0 < 0.0:
+        return np.zeros((3, 3)), np.zeros((3, 3, 3, 3))
+    nt = F @ n0 / np.sqrt(In)
+    N = np.outer(nt, nt)
+    sn = 2.0 * In * ksi * (In - 1.0) ** (beta - 1.0) if In < I0 else 2.0 * b * In - E * np.sqrt(In)
+    cn = 4.0 * In * In * ksi * (beta - 1.0) * (In - 1.0) ** (beta - 2.0) if In < I0 else E * np.sqrt(In)
+    return N * (sn / J), _dyad1s(N) * (cn / J)
+
+
+def fiber_pow_linear(F, Q, f, E, lam0, beta):
+    """FEElasticFiberPowLinear: Stress and Tangent, with the fiber n0 = Q f."""
+    s, c4 = _fiber_pow_linear(F, np.linalg.det(F), Q @ f, E, lam0, beta)
+    return s, _voigt(c4)
+
+
+def fiber_pow_linear_uncoupled(F, Q, f, E, lam0, beta, k):
+    """FEUncoupledFiberPowLinear: DevStress and DevTangent (the deviatoric part; k is not used)."""
+    J = np.linalg.det(F)
+    s, c4 = _fiber_pow_linear(J ** (-1.0 / 3.0) * F, J, Q @ f, E, lam0, beta)
+    return _dev(s), _voigt(_dev_tangent(c4, s))
+
+
 CLOSED_FORMS = {
     "lee_sacks_isotropic": lee_sacks_isotropic,
     "neo_hookean": neo_hookean,
