@@ -12,6 +12,7 @@ are in test_run_path.py.
 
 import sys
 import unittest
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -28,6 +29,11 @@ def without_scipy():
     """As on a machine where SciPy is not installed: its import fails and
     importlib finds no such package."""
     return mock.patch.dict(sys.modules, {"scipy": None, "scipy.sparse": None, "scipy.sparse.linalg": None})
+
+
+def without_cudss():
+    """As on a machine where nvmath-python and CuPy are not installed."""
+    return mock.patch.object(warp_linear, "cudss_installed", return_value=False)
 
 
 def no_dense_solve():
@@ -180,9 +186,14 @@ class WithoutSciPy(unittest.TestCase):
         from febio_warp.analysis.restart import equilibrate
         from febio_warp.analysis.steps import run
 
-        self.stops(lambda: run(object()))  # "direct" is the default
+        self.stops(lambda: run(object(), linear_solver="direct"))
+        with without_cudss():  # the default, "auto", is then "direct" on any device
+            self.stops(lambda: run(object()))
+            self.stops(lambda: equilibrate(object(), object()))
+            self.stops(lambda: check_available("auto"))
+            self.stops(lambda: check_available("auto", DEVICE))
         self.stops(lambda: run(object(), linear_solver="sparse"))
-        self.stops(lambda: equilibrate(object(), object()))
+        self.stops(lambda: equilibrate(object(), object(), linear_solver="direct"))
         self.stops(lambda: static.run(object(), linear_solver="direct"))
         self.stops(lambda: static.check_linear_solver("direct"))
 
@@ -194,6 +205,87 @@ class WithoutSciPy(unittest.TestCase):
         static.check_linear_solver("direct")
         with self.assertRaises(ValueError):
             static.check_linear_solver("sparse")  # not a method of the older path
+
+
+class Auto(unittest.TestCase):
+    """The default method, "auto": cuDSS on a CUDA device where it is
+    installed, the sparse LU of SciPy on the host otherwise, and a warning
+    where a CUDA device has no cuDSS."""
+
+    def setUp(self):
+        patch = mock.patch.object(warp_linear, "_warned_slow", False)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_named_method_is_never_replaced(self):
+        for method in warp_linear.METHODS[1:]:
+            for device in ("cpu", DEVICE):
+                self.assertEqual(warp_linear.resolve(method, device), method)
+
+    def test_on_the_cpu_it_is_the_sparse_lu(self):
+        for installed in (True, False):
+            with mock.patch.object(warp_linear, "cudss_installed", return_value=installed), warnings.catch_warnings():
+                warnings.simplefilter("error")  # no warning on the CPU
+                self.assertEqual(warp_linear.resolve("auto", "cpu"), "direct")
+
+    def test_on_a_cuda_device_it_is_cudss_where_installed(self):
+        # The names only: no CUDA device is needed to ask.
+        device = mock.Mock(is_cuda=True)
+        with mock.patch.object(wp, "get_device", return_value=device):
+            with mock.patch.object(warp_linear, "cudss_installed", return_value=True), warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.assertEqual(warp_linear.resolve("auto", "cuda:0"), "cudss")
+            with without_cudss():
+                with self.assertWarns(warp_linear.SlowSolverWarning) as caught:
+                    self.assertEqual(warp_linear.resolve("auto", "cuda:0"), "direct")
+                text = str(caught.warning)
+                for part in ("cuDSS is not installed", "one CPU core", "febio_warp[gpu]", 'linear_solver="direct"'):
+                    self.assertIn(part, text)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")  # said once per process
+                    self.assertEqual(warp_linear.resolve("auto", "cuda:0"), "direct")
+
+    def test_the_check_does_not_warn(self):
+        device = mock.Mock(is_cuda=True)
+        with mock.patch.object(wp, "get_device", return_value=device), without_cudss(), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            check_available("auto", "cuda:0")
+            check_available("auto")
+
+    def test_the_default_solves_on_the_test_device(self):
+        """With whatever is installed here, and without cuDSS (the host
+        solve, also for a matrix on a CUDA device)."""
+        A, K = block_matrix(symmetric=False)
+        b = np.random.default_rng(3).normal(size=(A.nrow, 3))
+        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
+        rhs = wp.array(b, dtype=wp.vec3d, device=DEVICE)
+
+        def check():
+            x, _ = solve(A, rhs)
+            y = factor(A).back_solve(rhs)
+            for found in (x.numpy(), y.numpy()):
+                np.testing.assert_allclose(found, expected, rtol=0, atol=1e-9 * abs(expected).max())
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", warp_linear.SlowSolverWarning)
+            check()
+            with without_cudss():
+                check()
+
+    def test_a_run_names_the_solver_it_chose(self):
+        from febio_warp.analysis.steps import chosen_linear_solver
+
+        system, lines = mock.Mock(device=wp.get_device(DEVICE), nonlinear="input"), []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", warp_linear.SlowSolverWarning)
+            chosen = chosen_linear_solver(system, "auto", lines.append)
+        self.assertIn(chosen, ("direct", "cudss"))
+        self.assertEqual(chosen == "cudss", wp.get_device(DEVICE).is_cuda and warp_linear.cudss_installed())
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f'linear solver: "{chosen}"', lines[0])
+        lines.clear()
+        self.assertEqual(chosen_linear_solver(system, "gmres", lines.append), "gmres")
+        self.assertEqual(lines, [])  # a method asked for by name needs no line
 
 
 class FactorThenBackSolve(unittest.TestCase):
