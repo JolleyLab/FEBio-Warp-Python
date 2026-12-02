@@ -164,7 +164,7 @@ class Beams(unittest.TestCase):
         0.5, made once and not stored: 585 iterations there and here, and
         the displacements of the last state to 2e-12. Here the run is held
         to its iteration count."""
-        system = build_system(self.model(0.5), device=DEVICE, **FEBIO)
+        system = build_system(self.model(0.5), device=DEVICE, **FEBIO_4_13)
         results = run(system)
         self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 585), 3)
 
@@ -337,8 +337,15 @@ class Gradients(unittest.TestCase):
         output = largest_displacement(system, states[-1].u.numpy())
         parameters = [key for key in system.parameters() if not key.endswith(tuple(skip))] if skip else None
         rows = check_parameter_gradients(system, output, rel_step=1e-4, parameters=parameters)
-        self.assertGreater(max(abs(r.finite_difference) for r in rows), 0.0)
+        largest = max(abs(r.adjoint) for r in rows)
+        self.assertGreater(largest, 0.0)
         for r in rows:
+            # A parameter with no effect (Poisson's ratio of a truss) has an
+            # adjoint of exactly zero, and its differences are the round-off
+            # of two runs, which on a GPU is not zero: such a row is held to
+            # the size of the other gradients, not to its own.
+            if abs(r.adjoint) < 1e-9 * largest and abs(r.finite_difference) < 1e-9 * largest:
+                continue
             self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
         return rows
 

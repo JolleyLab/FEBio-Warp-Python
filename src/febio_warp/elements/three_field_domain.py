@@ -376,7 +376,17 @@ class ThreeFieldDomain(BrickDomain):
             wp.launch(
                 self._point_pass,
                 dim=(self.count, self.points),
-                inputs=[self.X, self.emap, u, self.dN, self.gw, self.params, self.geom, self.geometry_by_point, self.ep],
+                inputs=[
+                    self.X,
+                    self.emap,
+                    u,
+                    self.dN,
+                    self.gw,
+                    self.params,
+                    self.geom,
+                    self.geometry_by_point,
+                    self.ep,
+                ],
                 outputs=[self.sigma, self.c, self.grad, self.w, self.status],
                 device=self.device,
             )
