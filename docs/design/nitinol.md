@@ -292,6 +292,8 @@ By 7.1, with what was found: the law at a point can reach "verified against exac
 
 Each stage is a pull request of its own with its tests, and none starts before the one above it is merged. Stages 1 to 3 contain no nitinol and are useful without it.
 
+**Status, December 2, 2026.** Stage 1 is on `main` (pull request 98; [materials.md](materials.md), "History at the integration points"): `ma05` and `ma06` of the suite and five generated inputs against FEBio, one of them with cut time steps. `bp18` is not among the suite problems compared yet. Stage 2 is built (pull request 99; [sensitivity.md](sensitivity.md), section 7, "Through material history"): gradients against differences of whole runs, static, dynamic and through cut time steps. Two reverse passes over one recorded tape give gradients that agree with differences (NT9); what they cost against one pass has not been measured. Stages 3 to 9 are not started.
+
 | # | Piece | Done looks like |
 | --- | --- | --- |
 | 1 | History at hex8 integration points: committed and trial arrays, commit, rollback on a cut step, the State's reference, the restart record. First law: FEBio's `viscoelastic` around a solid model | Those of the suite inputs `ma05`, `ma06` and `bp18` that the coverage report then finds runnable, with FEBio's steps and iterations; a generated hex8 block, stress and displacement against a FEBio run at the tolerances of the other materials; a run with a cut step gives the result of the run without one; a restart continues to the same end state. CPU and GPU |
