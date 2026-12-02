@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sliding-elastic contact between two surfaces that both move (contact/sliding_pair.py).
 
-FEBio's `sliding-elastic` interface in its penalty form without friction,
-with the secondary surface on a deformable body: forces on both surfaces,
-FEBio's stiffness, two passes, `auto_penalty`, `tension` 0 and 1, `offset`.
+FEBio's `sliding-elastic` interface in its penalty form, with the secondary
+surface on a deformable body: forces on both surfaces, FEBio's stiffness,
+two passes, `auto_penalty`, `tension` 0 and 1, `offset`, and friction
+(`fric_coeff`, `slip_tol`, `knmult`; contact/sliding_friction.py).
 The case of a fixed rigid target is tests/test_sliding_elastic.py. What is
 covered:
 
@@ -25,14 +26,24 @@ covered:
                 FEBio keeps the lower triangle of the interface's stiffness
     tension     `sd_blocks_tension`: `tension` 1 and an `offset`; the points
                 act from the start and hold on as the blocks are pulled apart
+    friction    `sd_blocks_friction` (one pass, `fric_coeff` 0.3) and
+                `sd_blocks_friction_two_pass` (two passes, `auto_penalty`,
+                0.5), both with `slip_tol`: the points stick while the block
+                is pressed down, each held to where it was at the end of the
+                time step before, and slip when it is dragged. co47 of the
+                suite (full tier): friction 0.5 without `slip_tol`, two
+                passes, Broyden; the stored 51 steps, 292 iterations and norm
+    knmult      `sd_blocks_knmult`: no friction and `knmult` 1, the
+                higher-order terms of FEBio's stiffness; FEBio's iterations,
+                which are fewer, and the result of `sd_blocks_one_pass`
     the term    forces of a point and its facet sum to zero; the auto penalty
                 written out, for a facet along an axis and an oblique one;
                 the lower triangle mirrored; the facets of the last
                 converged state restored when a time step is tried again,
                 and kept for a restart; a point released in tension
     coverage    the inputs are runnable, and which class reads a record;
-                refused with the reason: friction, augmented Lagrangian,
-                `knmult`, shell bottoms, facets other than quad4,
+                refused with the reason: friction with `tension`, augmented
+                Lagrangian, shell bottoms, facets other than quad4,
                 `auto_penalty` on a material that is not built; the adjoint
                 refuses the term
 
@@ -46,6 +57,11 @@ Observed on CPU and on a Tesla P100 (December 2, 2026): 5.3e-13 of the
 largest displacement on the three cases with FEBio's iterations in every
 time step; compared at 1e-9. co41: the stored 10 steps and 46 iterations and
 the norm to 1.7e-12. co07: the stored 40 and 182 and the norm to 2.7e-13.
+With friction: 5.6e-13 and 2.7e-12 of the largest stress on the two cases,
+with FEBio's iterations in every time step; co47: the stored 51 and 292, the
+same iterations as FEBio in each of the 51 steps, and the norm to 2.2e-12.
+Which branch a point takes, stick or slip, is decided in every residual, so
+this agreement too needs FEBio's iterates.
 """
 
 import ast
@@ -78,6 +94,9 @@ FEBIO_ITERATIONS = {
     "sd_blocks_one_pass": [1, 1, 5, 3, 5, 5, 6, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 5, 5],
     "sd_blocks_two_pass": [1, 1, 6, 6, 6, 6, 7, 7, 8, 8, 8, 7, 8, 8, 8, 7, 9, 9, 8, 8],
     "sd_blocks_tension": [8, 6, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 7, 7],
+    "sd_blocks_friction": [1, 1, 7, 3, 5, 3, 6, 3, 3, 3, 4, 6, 5, 6, 6, 5, 5, 5, 5, 5],
+    "sd_blocks_friction_two_pass": [1, 1, 6, 3, 4, 3, 8, 3, 3, 3, 3, 5, 5, 6, 6, 6, 6, 6, 5, 5],
+    "sd_blocks_knmult": [1, 1, 5, 3, 4, 3, 4, 3, 3, 3, 3, 3, 3, 4, 3, 3, 3, 4, 4, 3],
 }
 
 
@@ -169,6 +188,51 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertEqual(counts, [24] * 21)
         self.assertEqual(term_of(system).pattern_changes, 0)
 
+    def test_friction_stick_then_slip(self):
+        system, results = self.agree("sd_blocks_friction")
+        term = term_of(system)
+        self.assertEqual((term.fric_coeff, term.knmult, term.slip_tol), (0.3, 1.0, 0.001))
+        stick = [s.contact["slide"]["stick points"] for s in results.states]
+        active = [s.contact["slide"]["active points"] for s in results.states]
+        # A point slips in the time step in which it first touches (it has
+        # no anchor yet) and sticks from the next: while the block is pressed
+        # down every point that was in contact a time step before sticks.
+        self.assertEqual(stick[:11], [0] + active[:10])
+        self.assertEqual(stick[10], 24)
+        # Dragged along, the points let go within three time steps and slip.
+        self.assertEqual(stick[13:], [0] * 8)
+        self.assertEqual(active[13:], [24] * 8)
+
+    def test_friction_with_two_passes(self):
+        system, results = self.agree("sd_blocks_friction_two_pass")
+        self.assertEqual(len(term_of(system).passes), 2)
+        stick = [s.contact["slide"]["stick points"] for s in results.states]
+        self.assertEqual(max(stick), 40)
+        self.assertEqual(stick[-1], 0)
+
+    def test_friction_changes_the_result(self):
+        """FEBio's own results with and without friction differ by 15
+        percent of the largest displacement, so the agreement tests the
+        friction force and not only that it is small."""
+        with_friction, without = (
+            np.array(next(r for r in load(n)[0]["records"] if "ux" in r["data"])["values"])
+            for n in ("sd_blocks_friction", "sd_blocks_one_pass")
+        )
+        self.assertGreater(abs(with_friction - without).max() / abs(without).max(), 0.1)
+
+    def test_knmult_without_friction(self):
+        system, _ = self.agree("sd_blocks_knmult")
+        term = term_of(system)
+        self.assertEqual((term.fric_coeff, term.knmult), (0.0, 1.0))
+        # The same forces, so the same result as without knmult, to the
+        # convergence tolerance of the inputs, by other iterations.
+        a, b = (
+            np.array(next(r for r in load(n)[0]["records"] if "ux" in r["data"])["values"])
+            for n in ("sd_blocks_knmult", "sd_blocks_one_pass")
+        )
+        self.assertLess(abs(a - b).max() / abs(a).max(), 1e-8)
+        self.assertNotEqual(FEBIO_ITERATIONS["sd_blocks_knmult"], FEBIO_ITERATIONS["sd_blocks_one_pass"])
+
     def suite(self, name, tolerance=AGREE):
         text = (pathlib.Path(SUITE) / "code" / "linuxGoldStandards.py").read_text()
         row = ast.literal_eval(re.search(rf"'{name}':\s*(\[[^\]]*\])", text).group(1))
@@ -210,6 +274,21 @@ class FebioAgreementTests(unittest.TestCase):
         primary is the front face of quad4 shells. Observed on CPU and on a
         Tesla P100: the stored 10 steps and 32 iterations, the norm to 3e-13."""
         self.suite("sh28")
+
+    @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
+    @full_tier("co34 of the suite: knmult 1 without friction, two passes, auto_penalty; about 8 s on CPU")
+    def test_suite_co34_knmult(self):
+        """`knmult` 1 without friction, on an input of the suite: the
+        stored 20 steps and 42 iterations, the norm to 1.2e-12 (CPU and a
+        Tesla P100)."""
+        system = self.suite("co34")
+        self.assertEqual((term_of(system).fric_coeff, term_of(system).knmult), (0.0, 1.0))
+
+    @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
+    @full_tier("co47 of the suite: friction, 2,016 nodes, 51 steps, Broyden; about half a minute on CPU")
+    def test_suite_co47_with_friction(self):
+        system = self.suite("co47")
+        self.assertEqual(term_of(system).fric_coeff, 0.5)
 
 
 class TermTests(unittest.TestCase):
@@ -299,6 +378,74 @@ class TermTests(unittest.TestCase):
         term.febio_symmetric_storage = True
         term.linearize(state, None, exact=True)
         self.assertFalse(term._symmetric)
+
+    def test_friction_kernels_reduce_to_the_frictionless_ones(self):
+        """With `fric_coeff` 0 and `knmult` 0 the kernels of
+        contact/sliding_friction.py give the forces and the stiffness of
+        this module's: FEBio's slip branch without its terms in mu and in
+        the gap."""
+        model, system, term = self.system()
+        state = pressed(system, model)
+        n = system.n
+        ones = wp.array(np.ones((n, 3)), dtype=wp.vec3d, device=DEVICE)
+        rng = np.random.default_rng(4)
+        x = wp.array(rng.standard_normal((n, 3)), dtype=wp.vec3d, device=DEVICE)
+        out = []
+        for general in (False, True):
+            term._general = general
+            term.update(state)
+            R = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+            term.residual(state, None, R)
+            term.linearize(state, None)
+            Kx = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+            wp.sparse.bsr_mv(term.contact_matrix(ones), x, Kx, alpha=1.0, beta=0.0)
+            out.append((R.numpy(), Kx.numpy()))
+        np.testing.assert_allclose(out[1][0], out[0][0], atol=1e-13 * abs(out[0][0]).max())
+        np.testing.assert_allclose(out[1][1], out[0][1], atol=1e-12 * abs(out[0][1]).max())
+
+    def test_stick_and_its_anchor(self):
+        """A point with an anchor sticks while the shear part of the trial
+        traction is below `fric_coeff` times its pressure, and is then held
+        to the anchor; the anchor of the next time step is the projection of
+        the converged state, not the anchor it had."""
+        model, system, term = self.system("sd_blocks_friction")
+        rest = State(0.0, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+        term.update(rest)  # activation
+        down = pressed(system, model, time=0.1)
+        n = system.n
+        R = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+        term.update(down)
+        term.residual(down, None, R)
+        # First contact: no anchors, every point slips.
+        self.assertGreater(term.active_points, 0)
+        self.assertEqual(term.stick_points, 0)
+        term.commit(None)
+        anchors = term.passes[0].kept[1].numpy().copy()
+        # The next time step, moved sideways by a little: the anchors hold.
+        u = down.u.numpy().copy()
+        upper = np.unique(next(b for b in model.mesh.blocks if b.name == "Upper").connectivity)
+        u[system.fields.entries_of("displacement")[upper], 0] += 1e-3
+        aside = State(0.2, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+        term.update(aside)
+        R = wp.zeros(n, dtype=wp.vec3d, device=DEVICE)
+        term.residual(aside, None, R)
+        self.assertEqual(term.stick_points, term.active_points)
+        held = term.passes[0].hit.numpy() >= 0
+        np.testing.assert_array_equal(term.passes[0].where.numpy()[held], anchors[held])
+        # A shear force on the upper block against its motion, in balance with the lower.
+        R = R.numpy()
+        self.assertLess(R[system.fields.entries_of("displacement")[upper], 0].sum(), 0.0)
+        np.testing.assert_allclose(R.sum(axis=0), 0.0, atol=1e-12 * abs(R).max())
+        # Converged there: the next anchors are where the points are now.
+        term.commit(None)
+        moved = term.passes[0].kept[1].numpy()[held]
+        self.assertGreater(abs(moved - anchors[held]).max(), 1e-5)
+        # Far aside in one time step: the shear exceeds the limit and every point slips.
+        u[system.fields.entries_of("displacement")[upper], 0] += 0.3
+        far = State(0.3, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+        term.update(far)
+        term.residual(far, None, wp.zeros(n, dtype=wp.vec3d, device=DEVICE))
+        self.assertEqual(term.stick_points, 0)
 
     def test_auto_penalty_written_out(self):
         """FEContactInterface::AutoPenalty: E A / V for a facet along an
@@ -403,8 +550,13 @@ class CoverageTests(unittest.TestCase):
         def setting(tag, value):
             return lambda m: setattr(m.contact[0].child(tag), "value", value)
 
-        refused(setting("fric_coeff", 0.5), "fric_coeff = 0.5")
-        refused(setting("knmult", 1), "knmult = 1")
+        # Friction is read; FEBio stops an input that has it with tension.
+        def friction_and_tension(m):
+            m.contact[0].child("fric_coeff").value = 0.5
+            m.contact[0].child("tension").value = 1
+
+        refused(friction_and_tension, "fric_coeff with tension 1")
+        refused(setting("knmult", 2), "knmult = 2")
         refused(setting("laugon", "AUGLAG"), "augmented Lagrangian")
         refused(setting("seg_up", 2), "seg_up = 2")
         refused(setting("node_reloc", 1), "node_reloc = 1")
