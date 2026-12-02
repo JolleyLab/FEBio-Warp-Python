@@ -29,7 +29,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 
 from febio_warp.analysis.steps import build_system, inspect_model
 from febio_warp.compiled import inspect
-from febio_warp.coverage import NOT_SUPPORTED, CoverageError
+from febio_warp.coverage import IMPLEMENTED, CoverageError
 from febio_warp.io import read_feb
 from febio_warp.model import Record
 from febio_warp.model.activity import (
@@ -282,14 +282,16 @@ class CoverageReportPerStep(unittest.TestCase):
         missing = [(e.category, e.febio_name, e.where) for e in inspect_model(model).missing()]
         self.assertEqual(missing, [("load", "no such load", "step 2: odd")])
 
-    def test_a_static_step_after_a_dynamic_one_is_refused(self):
+    def test_a_static_step_after_a_dynamic_one_is_reported(self):
+        """Refused until December 2026 (this test then asserted the
+        refusal, decision ST6); built since: tests/test_static_after_dynamic.py."""
         model = block(3)
         report = inspect_model(model)
         entry = next(e for e in report.entries if e.febio_name == "STATIC after DYNAMIC")
-        self.assertEqual((entry.status, entry.where), (NOT_SUPPORTED, "step 3"))
-        with self.assertRaises(CoverageError):
-            build_system(model, device=DEVICE)
-        # The other orders are not refused.
+        self.assertEqual((entry.status, entry.where), (IMPLEMENTED, "step 3"))
+        self.assertIn("predictor", entry.note)
+        build_system(model, device=DEVICE)
+        # The other orders have no such row.
         for analysis in (("STATIC", "STATIC"), ("STATIC", "DYNAMIC"), ("DYNAMIC", "DYNAMIC")):
             names = [e.febio_name for e in inspect_model(block(2, analysis=analysis)).entries]
             self.assertNotIn("STATIC after DYNAMIC", names)

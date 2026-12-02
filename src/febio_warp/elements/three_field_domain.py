@@ -340,6 +340,11 @@ def _make_kernels(bound, nodes: int, points: int):
 class ThreeFieldDomain(BrickDomain):
     """FEBio "three-field-solid" on hex8 or penta6, with an uncoupled material."""
 
+    # FE3FieldElasticSolidDomain::UpdateElementStress sets the velocity of a
+    # material point in every analysis type, where the solid domain it
+    # derives from does so in a dynamic step only (Term.static_velocity_update).
+    static_velocity_update = True
+
     def __init__(self, name, bound, X, emap, n_entries, model, device, element: str = "hex8"):
         if bound.model.formulation != "uncoupled":
             raise ValueError("the three-field solid is for an uncoupled material")

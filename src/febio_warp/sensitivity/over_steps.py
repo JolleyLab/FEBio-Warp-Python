@@ -143,6 +143,11 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
             "last state"
         )
+    if any(s.v_material is not None for s in states):
+        raise NotImplementedError(
+            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
+            "the dynamic step left (State.v_material), which a mass damping load reads"
+        )
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)

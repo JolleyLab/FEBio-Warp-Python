@@ -83,6 +83,14 @@ def adjoint_solve(
             "gradients through a prescribed condition with relative = 1 that is declared in a later step are "
             "not built (its offset is the state the step starts from)"
         )
+    if state.v_material is not None:
+        # A static step after a dynamic one (analysis/dynamics.py,
+        # `static_predictor`): the residual may read a velocity that
+        # earlier states set, a dependence no sweep follows yet.
+        raise NotImplementedError(
+            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
+            "the dynamic step left (State.v_material), which a mass damping load reads"
+        )
     for term in system.terms:
         # A term with state that an update changes (the attachments of sticky
         # contact) would be brought to this state with the history of

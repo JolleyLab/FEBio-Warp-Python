@@ -161,6 +161,13 @@ class State:
         (FEElasticMaterialPoint::m_v): alpha_f v + (1 - alpha_f) v_n."""
         return self.v if self.v_alpha is None else self.v_alpha
 
+    # A static step that follows a dynamic one (analysis/dynamics.py,
+    # `static_predictor`): `v` and `a` are then FEBio's nodal values, which
+    # its predictor goes on changing, and this is the velocity its solid and
+    # shell material points keep from the last dynamic time step, which a
+    # `mass damping` load of the static step reads. None in every other State.
+    v_material: wp.array | None = None
+
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
         analysis step, and the same history, so that a term whose material
@@ -251,6 +258,13 @@ class Term:
     #: FEElasticShellDomain::ElementBodyForceStiffness do, at e4df3f8;
     #: FELinearTrussDomain::BodyForceStiffness does not).
     body_force_stiffness_alpha_f: bool = True
+    #: Whether FEBio's domain of this kind updates the velocity of its
+    #: material points in a static step. FEElasticSolidDomain and
+    #: FEElasticShellDomain do not (`m_update_dynamic` is false there), so a
+    #: body force that reads it sees the velocity of the last dynamic time
+    #: step; FE3FieldElasticSolidDomain and FELinearTrussDomain do, from
+    #: the nodal velocity, which the predictor has changed.
+    static_velocity_update: bool = False
     #: Number of 3x3 blocks the term contributes to the tangent. Fixed for
     #: the life of the system, with fixed (row, column) pairs.
     block_count: int = 0
@@ -478,6 +492,26 @@ def _apply_damping(
 
 
 @wp.kernel
+def _apply_damping_where(
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    coefficient: wp.array(dtype=wp.float64),
+    live: wp.array(dtype=wp.float64),  # 1 on the blocks of domains that update their velocity in a static step
+    want: wp.float64,  # 1: those blocks; 0: the others
+    C: wp.array(dtype=wp.float64),
+    factor: wp.float64,
+    v: wp.array(dtype=vec3d),
+    y: wp.array(dtype=vec3d),
+):
+    """y -= (C factor) M v over the blocks of one mass damping load whose
+    domain is of the kind `want` (`System._static_damping_residual`)."""
+    k = wp.tid()
+    c = coefficient[k]
+    if c != wp.float64(0.0) and live[k] == want:
+        wp.atomic_sub(y, rows[k], (C[0] * factor * c) * v[cols[k]])
+
+
+@wp.kernel
 def _add_damping_blocks(
     coefficient: wp.array(dtype=wp.float64),
     C: wp.array(dtype=wp.float64),
@@ -646,6 +680,7 @@ class System:
         mass = np.zeros(self.block_count)
         sign = np.zeros(self.block_count)
         scaled = np.zeros(self.block_count)
+        live = np.zeros(self.block_count)
         slices = {}
         offset = 0
         for term in self.all_terms:
@@ -655,6 +690,7 @@ class System:
                 mass[offset:end] = m
                 sign[offset:end] = term.body_force_stiffness_sign
                 scaled[offset:end] = 1.0 if term.body_force_stiffness_alpha_f else 0.0
+                live[offset:end] = 1.0 if term.static_velocity_update else 0.0
                 slices[term.name] = slice(offset, end)
             offset = end
         self.time_integration = time_integration
@@ -662,6 +698,9 @@ class System:
         # 1 on the blocks of the domains whose body force stiffness FEBio
         # scales with alpha_f (Term.body_force_stiffness_alpha_f).
         self._damping_alpha_f = wp.array(scaled, dtype=wp.float64, device=self.device)
+        # 1 on the blocks of the domains whose material points follow the
+        # nodal velocity in a static step (Term.static_velocity_update).
+        self._velocity_live = wp.array(live, dtype=wp.float64, device=self.device)
         # Terms whose mass follows their parameters (Term.write_mass), with
         # the place of their blocks: the mass is brought up to date at every
         # `update`, so it follows a changed parameter and carries a gradient.
@@ -784,7 +823,37 @@ class System:
             term.residual(state, None, R)
         if self.time_integration is not None and state.a_mass is not None:
             self._dynamic_residual(state, R)
+        elif self.time_integration is None and state.v_material is not None and self.damping_loads:
+            self._static_damping_residual(state, R)
         return R
+
+    def _static_damping_residual(self, state: State, R: wp.array) -> None:
+        """R -= C M v for the `mass damping` loads of a static step that
+        follows a dynamic one.
+
+        FEBio adds every active body load to the residual of a static step
+        (FESolidSolver2::Residual), and FEMassDamping::force reads the
+        velocity of the material point. In a static step that velocity is
+        not zero if a dynamic step went before: the solid and shell domains
+        do not update it there, so it is that of the last dynamic time
+        step (State.v_material), a constant force for the whole step; the
+        three-field solid and the truss domain update it from the nodal
+        velocity (State.v), which FEBio's predictor changes in every time
+        step. Followed as FEBio has it (seen in a FEBio 4.13.0 run of
+        sh_two_step_dynamic_static: docs/design/steps.md, decision ST6)."""
+        if not self._blocks_placed:
+            self.tangent(state)
+        total = self.block_count
+        rows, cols = self.rows[:total], self.cols[:total]
+        for load in self.damping_loads:
+            for want, v in ((0.0, state.v_material), (1.0, state.v)):
+                wp.launch(
+                    _apply_damping_where,
+                    dim=total,
+                    inputs=[rows, cols, load.coefficient, self._velocity_live, want, load.C, load.factor, v],
+                    outputs=[R],
+                    device=self.device,
+                )
 
     def _dynamic_residual(self, state: State, R: wp.array) -> None:
         """R -= M (alpha_m a + (1 - alpha_m) a_n) + C M v: FEBio's inertial

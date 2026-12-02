@@ -410,9 +410,11 @@ def coverage_rows(model, table: ActivityTable) -> list:
                 (
                     "analysis",
                     "STATIC after DYNAMIC",
-                    False,
+                    True,
                     where,
-                    "a static step that starts with the velocity of a dynamic one (decision ST6)",
+                    "the nodes keep a velocity and an acceleration, which FEBio's predictor changes in every time "
+                    "step (with the defaults the velocity changes sign); a mass damping load that acts in the step "
+                    "pushes with the velocity the dynamic step left, as in FEBio (decision ST6)",
                 )
             )
     # A component that an acting prescribed condition names and that is not

@@ -927,6 +927,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         # in a static step too (System.tangent).
         state = State(time, u, dt=time - state0.time)
         kinematics = lambda: None
+        if state0.v is not None:
+            # A static step after a dynamic one: FEBio's nodes keep a
+            # velocity and an acceleration, which its predictor changes
+            # once per time step and nothing corrects.
+            from ...analysis.dynamics import static_predictor
+
+            static_predictor(system, state, state0)
     u_start = wp.clone(u)
 
     # Prescribed components: target values at this time, and their increment.

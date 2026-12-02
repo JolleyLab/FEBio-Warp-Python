@@ -272,6 +272,31 @@ def contact_records(model) -> list:
     return [record for record, _ in records_and_steps(model, "contact")]
 
 
+def static_after_dynamic_rows(model) -> list:
+    """Coverage rows for what a static step after a dynamic one is not built
+    for: a model with beams, whose nodes would keep an angular velocity
+    that FEBio's predictor changes by a rule of its own
+    (FESolidSolver2::PrepStep, "beams"). Empty for any other model."""
+    analyses = [str(s.control.get("analysis", "STATIC")).upper() for s in model.steps]
+    if not any(a == "STATIC" and "DYNAMIC" in analyses[:k] for k, a in enumerate(analyses)):
+        return []
+    rows = []
+    for block in model.mesh.blocks:
+        dom = model.domain_of(block.name)
+        if dom is not None and is_beam(model, block, dom):
+            rows.append(
+                (
+                    "analysis",
+                    "STATIC after DYNAMIC",
+                    NOT_SUPPORTED,
+                    f"part {block.name}",
+                    "a static step after a dynamic one is not built for beams (the angular velocity of a beam "
+                    "node under FEBio's predictor)",
+                )
+            )
+    return rows
+
+
 def inspect_model(model):
     """The coverage report of this run path: what `build_system` can build."""
     report = inspect(
@@ -290,7 +315,7 @@ def inspect_model(model):
         three_field_support=is_three_field,
         step_constraints=STEP_CONSTRAINTS,
     )
-    for row in midpoint_rows(model) + beam_alpha_rows(model):
+    for row in midpoint_rows(model) + beam_alpha_rows(model) + static_after_dynamic_rows(model):
         report.add(*row)
     return report
 
@@ -885,6 +910,12 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         dynamic = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         system._dynamic_residual(state, dynamic)
         reaction[prescribed] += dynamic.numpy()[prescribed]
+    elif state.v_material is not None and system.damping_loads and prescribed.any():
+        # A static step after a dynamic one: the mass damping force FEBio's
+        # domains still assemble there (System._static_damping_residual).
+        damping = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
+        system._static_damping_residual(state, damping)
+        reaction[prescribed] += damping.numpy()[prescribed]
     out.reaction_force = reaction[fields.entries_of("displacement")]
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]

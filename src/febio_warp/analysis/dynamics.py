@@ -294,6 +294,53 @@ def update_kinematics(system: System, state: State, state0: State) -> None:
     interpolate(system, state, state0)
 
 
+def static_predictor(system: System, state: State, state0: State) -> None:
+    """Velocity and acceleration of a static time step that follows a
+    dynamic step: what FEBio's nodes hold after it.
+
+    FESolidSolver2::PrepStep applies the predictor of the time integration
+    in every analysis type,
+
+        a = (1 - 1/(2 beta)) a_n - v_n / (beta dt)
+        v = v_n + ((1 - gamma) a_n + gamma a) dt
+
+    and UpdateKinematics, which would correct both for the displacement of
+    the time step, is inside `if DYNAMIC`. So in a static step the nodal
+    velocity and acceleration are these values, from one time step to the
+    next: with the defaults (beta 1/4, gamma 1/2) the velocity changes sign
+    in every time step, v = -v_n, and a = -a_n - 4 v_n / dt. They enter no
+    force of a static step but that of `mass damping` on a three-field
+    solid or a truss (System._static_damping_residual), and a dynamic step
+    that follows starts from them. beta and gamma are the solver's own
+    parameters of the static step (FESolidSolver2::Init applies the rules
+    of `rhoi` only to a dynamic step): the input's `beta` and `gamma`, or
+    1/4 and 1/2.
+
+    The formulas are those of `_kinematics` with the displacement of the
+    start of the time step, which is how they are evaluated.
+    """
+    n, device = system.n, system.device
+    solver = system.model.steps[system.step].control.child("solver")
+    beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
+    gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
+    zeros = lambda: wp.zeros(n, dtype=vec3d, device=device)
+    state.v, state.a = zeros(), zeros()
+    wp.launch(
+        _kinematics,
+        dim=n,
+        inputs=[state0.u, state0.u, state0.v, state0.a, state.dt, beta, gamma, 1.0],
+        outputs=[state.v, state.a, zeros()],
+        device=device,
+    )
+    # The velocity FEBio's solid and shell material points keep: that of
+    # the last dynamic update, carried through the static step. With alpha_f
+    # below 1 it is the interpolated one (State.domain_v), which is what
+    # UpdateElementStress last wrote to m_v: on the shell patch with rhoi
+    # 0.5 in its dynamic step the static states are FEBio's to 1e-12 with
+    # it, and 3e-3 off with the velocity of the end of the step.
+    state.v_material = state0.v_material if state0.v_material is not None else state0.domain_v
+
+
 def initial_state(system: System, linear_solver: str = "auto") -> State:
     """The State at time zero of a dynamic step: at rest, with FEBio's
     initial accelerations.
