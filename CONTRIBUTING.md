@@ -97,11 +97,14 @@ Comments should be reasonably verbose. Many readers will be checking the code ag
 uvx pre-commit run --all-files
 ```
 
-To run the checks automatically on every commit:
+To run the checks automatically on every commit, install pre-commit as a uv tool and then install the hooks:
 
 ```bash
-uvx pre-commit install
+uv tool install pre-commit
+pre-commit install
 ```
+
+Do not install the hooks with `uvx pre-commit install`: the hooks would point into uv's cache and stop working when the cache is cleaned.
 
 Some lint findings cannot be fixed automatically and need a manual change. The same checks run on every pull request. Code under `pilots/` and `references/` is excluded.
 
