@@ -74,7 +74,7 @@ from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.linear.warp_linear import check_available, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
-from .choices import DEFAULTS, FEBIO
+from .choices import DEFAULTS, FEBIO, FEBIO_4_13
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
@@ -394,11 +394,13 @@ def build_system(
     elements/line_builders.py, TRUSS_MODES. Not FEBio's model: the coverage
     report lists the parts it changes.
     damping_tangent: "exact" (the default: the derivative of the mass
-    damping force) or "febio" (FEBio's stiffness for it, which reproduces
-    FEBio's iteration counts); System.damping_tangent.
+    damping force, FEBio's stiffness since its commit 95263fa) or
+    "febio-4.13" (the stiffness of FEBio through 4.13.0, which reproduces
+    the iteration counts of that version); System.damping_tangent.
     slide_line_tangent: "exact" (the default: the second derivative of the
-    energy of a slide-line constraint) or "febio" (FEBio's stiffness for
-    it); SlideLine.tangent. The adjoint always has the exact one.
+    energy of a slide-line constraint, FEBio's stiffness since its commit
+    e71ed38) or "febio-4.13" (the stiffness of FEBio through 4.13.0);
+    SlideLine.tangent. The adjoint always has the exact one.
     nonlinear: the strategy of the Newton loop, which `run` follows.
     "input" (the default: what the input asks in `qn_method`, as FEBio runs
     it: BFGS or Broyden updates between reformations with FEBio's rules,
@@ -492,10 +494,19 @@ def build_system(
             "Newton tangent",
             f'damping_tangent="{damping_tangent}"'
             + (" (the default)" if damping_tangent == DEFAULTS["damping_tangent"] else "")
-            + ": the same solution as FEBio's in fewer iterations. For FEBio's iteration path: "
-            'build_system(model, damping_tangent="febio")',
+            + (
+                ": the stiffness of FEBio through 4.13.0, for the iteration counts of that version. "
+                if damping_tangent == FEBIO_4_13["damping_tangent"]
+                else ": not FEBio's stiffness. "
+            )
+            + "The same solution as with FEBio's stiffness since its commit 95263fa, which takes fewer iterations: "
+            f'build_system(model, damping_tangent="{FEBIO["damping_tangent"]}")',
         )
-    if damping_tangent == FEBIO["damping_tangent"] and not is_dynamic(model) and mass_damping.damping_by_part(model):
+    if (
+        damping_tangent == FEBIO_4_13["damping_tangent"]
+        and not is_dynamic(model)
+        and mass_damping.damping_by_part(model)
+    ):
         # FEBio asks every active body load for its stiffness whatever the
         # analysis type, so mass damping adds C M / dt to the tangent of a
         # static step although its force is zero there. With a dynamic step
@@ -507,9 +518,29 @@ def build_system(
             mass_damping.TYPE,
             NO_EFFECT,
             "Newton tangent",
-            'damping_tangent="febio" in a model without a dynamic step: FEBio adds the stiffness of mass damping '
+            'damping_tangent="febio-4.13" in a model without a dynamic step: FEBio adds the stiffness of mass damping '
             "to the tangent of a static step, which is not built here without the mass. The same solution; "
             "iteration counts can differ from FEBio's",
+        )
+    if (
+        damping_tangent != FEBIO_4_13["damping_tangent"]
+        and mass_damping.damping_by_part(model)
+        and any(str(s.control.get("analysis", "STATIC")).upper() != "DYNAMIC" for s in model.steps)
+    ):
+        # What is left of the difference after FEBio's commit 95263fa. The
+        # derivative of the damping force is zero in a static step, and that
+        # is what "exact" adds. FEBio, before and after that commit, adds
+        # the stiffness of the load there too (question 8 of
+        # docs/design/deviations.md): on sh_two_step_pressure its static
+        # step takes 54 iterations at e71ed38 and 33 here, to the same state.
+        report.add(
+            "load",
+            mass_damping.TYPE,
+            NO_EFFECT,
+            "Newton tangent, static step",
+            f'damping_tangent="{damping_tangent}": in a static step the damping force is zero and nothing is added '
+            "to the tangent. FEBio adds the stiffness of the load there too. The same solution; the iteration "
+            "counts of a static step can differ from FEBio's",
         )
     # Each step has its own solver settings (FEBio: its own solver object).
     every_step = [NewtonSettings.from_record(step.control.child("solver")) for step in model.steps]
@@ -611,8 +642,9 @@ def build_system(
                             terms[-1].name,
                             f'slide_line_tangent="{slide_line_tangent}"'
                             + (" (the default)" if slide_line_tangent == DEFAULTS["slide_line_tangent"] else "")
-                            + ": the same solution as with FEBio's stiffness, in fewer iterations. For FEBio's "
-                            'iteration path: build_system(model, slide_line_tangent="febio")',
+                            + ": the stiffness of FEBio through 4.13.0, for the iteration counts of that version. "
+                            "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
+                            f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
                         )
     if rest_length:
         set_rest_lengths(terms, rest_length)

@@ -58,7 +58,7 @@ class FebioAgreementTests(unittest.TestCase):
         time zero, so the run starts from FEBio's initial accelerations."""
         ref, model = load("bk_mass_damping")
         system = build_system(model, device=DEVICE)
-        system.damping_tangent = "febio"  # FEBio's Newton tangent, to follow its iterations
+        system.damping_tangent = "febio-4.13"  # the Newton tangent of FEBio 4.13.0, to follow its iterations
         results = run(system)
         # FEBio 4.13.0 at e4df3f8 takes 902 equilibrium iterations on this input.
         self.assertEqual(sum(s.iterations for s in results.states[1:]), 902)
@@ -81,7 +81,7 @@ class FebioAgreementTests(unittest.TestCase):
         with FEBio; not a stored reference)."""
         ref, model = load("sh_lee_sacks_pressure")
         system = build_system(model, device=DEVICE)
-        system.damping_tangent = "febio"
+        system.damping_tangent = "febio-4.13"
         results = run(system)
         # FEBio's shell domain adds the damping stiffness with the opposite
         # sign of its solid domain (brick_domain.py). Following it, the
@@ -173,7 +173,17 @@ class SuiteTests(unittest.TestCase):
 class DampingTangentTests(unittest.TestCase):
     """The three stiffnesses Newton can use for mass damping
     (System.damping_tangent, decision D4) converge to the same solution, in
-    very different numbers of iterations."""
+    very different numbers of iterations.
+
+    "exact" is also FEBio's since its commit 95263fa (develop, December 1,
+    2026). FEBio at e71ed38 (a source build; not a stored reference) takes
+    the iterations of "exact" here on bk_mass_damping, 416 of 416 in every
+    time step, with displacement and velocity equal to 2e-12. On
+    sh_lee_sacks_pressure it takes 273 where "exact" takes 325: the
+    convergence norms of the iterates are equal to six digits, and the
+    counts differ where the residual norm of an iterate is at round-off
+    beside min_residual, 1e-20 (2.5e-21 there and 1.4e-20 here), which ends
+    the step one iteration sooner; the displacements agree to 2e-12."""
 
     def run_with(self, case, choice):
         _, model = load(case)
@@ -184,14 +194,17 @@ class DampingTangentTests(unittest.TestCase):
         return system, results, sum(s.iterations for s in results.states[1:])
 
     def test_default_is_the_exact_derivative(self):
-        system, _, _ = self.run_with("bk_mass_damping", None)
+        system, _, iterations = self.run_with("bk_mass_damping", None)
         self.assertEqual(system.damping_tangent, "exact")
+        # FEBio at e71ed38, which has this stiffness, takes 416 (see the
+        # class docstring; within 2 is asked, as for any count of a long run).
+        self.assertLessEqual(abs(iterations - 416), 2)
 
     def test_same_solution_on_a_small_block(self):
         """The quick case: the three choices on bk_mass_damping end at the
         same state. The iteration counts are compared on the shell patch, in
         the full tier."""
-        _, febio, _ = self.run_with("bk_mass_damping", "febio")
+        _, febio, _ = self.run_with("bk_mass_damping", "febio-4.13")
         u = febio.states[-1].displacement
         for choice in ("consistent", "exact"):
             _, other, _ = self.run_with("bk_mass_damping", choice)
@@ -199,7 +212,7 @@ class DampingTangentTests(unittest.TestCase):
 
     @full_tier("three whole runs of the Lee-Sacks shell patch, 100 steps each; about 10 s on CPU")
     def test_same_solution_fewer_iterations(self):
-        _, febio, n_febio = self.run_with("sh_lee_sacks_pressure", "febio")
+        _, febio, n_febio = self.run_with("sh_lee_sacks_pressure", "febio-4.13")
         _, consistent, n_consistent = self.run_with("sh_lee_sacks_pressure", "consistent")
         _, exact, n_exact = self.run_with("sh_lee_sacks_pressure", "exact")
         u = febio.states[-1].displacement
@@ -245,9 +258,9 @@ class TangentTests(unittest.TestCase):
     def test_exact_tangent_is_the_derivative_of_the_dynamic_residual(self):
         """With exact=True the tangent of a dynamic step, mass and damping
         included, is minus the derivative of the residual with respect to
-        the displacement at the end of the step. FEBio's Newton tangent
-        ("febio") differs from it in the damping part, here for a solid
-        (decision D4)."""
+        the displacement at the end of the step. The Newton tangent of
+        FEBio 4.13.0 ("febio-4.13") differs from it in the damping part,
+        here for a solid (decision D4)."""
         _, model = load("bk_mass_damping")
         system = build_system(model, device=DEVICE)
         rng = np.random.default_rng(1)
@@ -267,7 +280,7 @@ class TangentTests(unittest.TestCase):
         state, _ = residual(u1)
         system.tangent(state, exact=True)
         K = dense(system.matrix())
-        system.damping_tangent = "febio"
+        system.damping_tangent = "febio-4.13"
         system.tangent(state, exact=False)
         K_newton = dense(system.matrix())
         h = 1e-6

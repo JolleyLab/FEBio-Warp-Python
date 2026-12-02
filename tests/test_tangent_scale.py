@@ -26,7 +26,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.materials.febio import bind_material
@@ -88,7 +88,7 @@ def hex8_block(tangent_scale):
 
 #: FEBio's value in every area but the material tangent: the exact tangent,
 #: by name, which does not apply `tangent_scale`.
-NOT_APPLIED = {**FEBIO, "material_tangent": "exact"}
+NOT_APPLIED = {**FEBIO_4_13, "material_tangent": "exact"}
 
 
 class Material(unittest.TestCase):
@@ -160,7 +160,7 @@ class Domain(unittest.TestCase):
         system.update(state)
         newton_off = self.tangent(system, state, exact=False)
         exact_off = self.tangent(system, state, exact=True)
-        applied = build_system(patch(tangent_scale=10), device=DEVICE, **FEBIO)  # material_tangent="febio"
+        applied = build_system(patch(tangent_scale=10), device=DEVICE, **FEBIO_4_13)  # material_tangent="febio"
         (shell,) = [t for t in applied.terms if hasattr(t, "apply_tangent_scale")]
         self.assertTrue(shell.apply_tangent_scale)
         applied.update(state)
@@ -176,7 +176,7 @@ class Domain(unittest.TestCase):
         np.testing.assert_allclose(added, added.T, atol=1e-9 * scale)
         self.assertGreater(np.linalg.eigvalsh(0.5 * (added + added.T)).min(), -1e-9 * scale)
         # A material without the setting has nothing to apply.
-        plain = build_system(patch(), device=DEVICE, **FEBIO)
+        plain = build_system(patch(), device=DEVICE, **FEBIO_4_13)
         (shell,) = [t for t in plain.terms if hasattr(t, "apply_tangent_scale")]
         self.assertIsNone(shell._newton_tangent)
         self.assertFalse([e for e in plain.report.entries if e.febio_name == "tangent_scale"])
@@ -255,7 +255,7 @@ class Run(unittest.TestCase):
         input the last iteration of a step is decided at round-off (the same
         holds without the setting, tests/test_dynamics.py)."""
         febio = self.FEBIO_FIRST_TEN[:steps]
-        applied, u_applied = self.iterations(build_system(patch(2, steps=steps), device=DEVICE, **FEBIO))
+        applied, u_applied = self.iterations(build_system(patch(2, steps=steps), device=DEVICE, **FEBIO_4_13))
         self.assertEqual(len(applied), steps)
         self.assertLessEqual(max(abs(a - b) for a, b in zip(applied, febio)), 1)
         self.assertLessEqual(abs(sum(applied) - sum(febio)), 3)
@@ -280,7 +280,7 @@ class Run(unittest.TestCase):
 
     @full_tier("all 100 steps of the patch with tangent_scale 2; about 40 s on CPU")
     def test_febio_iterations_over_the_whole_run(self):
-        applied, _ = self.iterations(build_system(patch(2), device=DEVICE, **FEBIO))
+        applied, _ = self.iterations(build_system(patch(2), device=DEVICE, **FEBIO_4_13))
         self.assertEqual(len(applied), 100)
         self.assertAlmostEqual(sum(applied), self.FEBIO_ALL, delta=20)
 
@@ -293,7 +293,7 @@ class Run(unittest.TestCase):
     def bfgs_patch(self, steps=None):
         model = patch(10, steps=steps)
         model.steps[0].control.child("solver").child("qn_method").set("max_ups", 10)
-        return build_system(model, device=DEVICE, **FEBIO)
+        return build_system(model, device=DEVICE, **FEBIO_4_13)
 
     def test_febio_iterations_with_bfgs_and_tangent_scale_ten(self):
         applied, _ = self.iterations(self.bfgs_patch(steps=10))

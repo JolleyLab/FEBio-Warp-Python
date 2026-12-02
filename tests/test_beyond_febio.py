@@ -25,12 +25,13 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTER = ROOT / "docs" / "design" / "beyond_febio.md"
 
 #: Values of a choice that are not FEBio's and are not additions either:
-#: another form of something FEBio has, listed in docs/design/deviations.md,
+#: another form of something FEBio has or had (the stiffness of 4.13.0 for
+#: mass damping and the slide-line), listed in docs/design/deviations.md,
 #: section 0. A new entry here needs a row there.
 OTHER_FORMS = {
-    ("damping_tangent", "exact"),
+    ("damping_tangent", "febio-4.13"),
     ("damping_tangent", "consistent"),
-    ("slide_line_tangent", "exact"),
+    ("slide_line_tangent", "febio-4.13"),
     ("nonlinear", "newton"),
     ("nonlinear", "reuse"),
     ("material_tangent", "exact"),

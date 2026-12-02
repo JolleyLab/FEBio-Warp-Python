@@ -10,7 +10,7 @@ First template for discussion, November 28, 2026 (v0.2). Nothing here is settled
 
 - **The three public FINESSE inputs run end to end and agree with FEBio.** `FINESSE_HLHS.feb`, `FINESSE_Mitral.feb` and `FINESSE_CAVC.feb` of project 137, with a capped time step (section 5): final leaflet node positions within 0.009 to 0.019 mm of FEBio's at the 95th percentile, on displacements up to 19 mm; the median first principal strain agrees to 2e-4. On one GPU the runs take 159 to 769 s against 573 to 3,310 s for FEBio 4.13.0 with Pardiso on 8 threads.
 - **Each feature agrees with FEBio on a small generated case**, on CPU and on a GPU, to between 1e-12 and 1e-10 (section 7).
-- **Two tangents are not FEBio's.** The slide line has an exact symmetric tangent, of which FEBio's stiffness is a special case; with it the same solution takes 47 iterations where FEBio's form takes 105. The sliding-elastic tangent is the exact derivative of FEBio's force and is not symmetric; FEBio's slip-branch stiffness is not transcribed.
+- **One tangent is not FEBio's, and one was not.** The slide line has an exact symmetric tangent, of which the stiffness of FEBio 4.13.0 is a special case; with it the same solution takes 47 iterations where the form of 4.13.0 takes 105. FEBio has the linearization of the force since its commit `e71ed38` (December 1, 2026) and then takes the same 47 ([section 7](#febio-with-the-corrected-slide-line-stiffness)). The sliding-elastic tangent is the exact derivative of FEBio's force and is not symmetric; FEBio's slip-branch stiffness is not transcribed.
 - **A fixed rigid body is geometry.** It needs no unknowns, no mass and no rigid solver. Since November 29 a rigid body whose motion the input sets completely is read the same way, with its nodes prescribed ([constraints.md](constraints.md)); a rigid body with a component left open is refused.
 - **Gradients pass through all of it.** With respect to each enforcement penalty and the leaflet material, through a static solve and through the steps of a dynamic run, against central differences.
 - **Two cautions.** The enforcement force has small jumps when an integration point changes target facet, in FEBio as here (section 8). At FEBio's usual tolerance (`dtol` 1e-3) this is not seen; at a tight tolerance a valve-size run may not converge. And on the largest input (CAVC) 14 to 16 of about 1,000 steps do not converge late in the penalty ramp and are repeated with a smaller step; FEBio gets through the same stretch by reforming its stiffness within the step (decision F7).
@@ -58,7 +58,7 @@ Read from the source at `e4df3f8` (4.13.0).
 | Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or the name of a scalar map on the same nodes in the same order. General math expressions are refused |
 | Edges as segments | `model/model.py` (`Mesh.edge`) | line2 only |
 | Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped. `RigidGeometryPart` (`FixedRigidPart` is its earlier name, kept) holds the part's place in the term list and adds no force, stiffness or mass |
-| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent or FEBio's (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio"` for FEBio's; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve |
+| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent, which is FEBio's since its commit `e71ed38`, or the stiffness of FEBio 4.13.0 (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio-4.13"` for that of 4.13.0; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve |
 | `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py` | Strain as a kernel on the State; gap and pressure per facet |
 
@@ -78,7 +78,7 @@ Read from the source at `e4df3f8` (4.13.0).
 
 | ID | Decision | Options | Proposed | For |
 | --- | --- | --- | --- | --- |
-| F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form. Built so (`slide_line_tangent`); still open | Steve |
+| F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form. Built so (`slide_line_tangent`). **Settled, December 2, 2026:** FEBio has the linearization of the force since its commit `e71ed38` (Steve Maas, issue 70), so (b) is FEBio's value; (a) stays as `"febio-4.13"` ([below](#febio-with-the-corrected-slide-line-stiffness)) | Steve |
 | F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case). Built as (b), with no setting for (a); still open | Steve, Jeff |
 | F3 | The search window. FEBio takes candidates from an octree within the search radius | A facet counts if its ray parameter lies within the search radius on both sides | To confirm against FEBio's intent; it is this draft's reading | Steve |
 | F4 | A fixed rigid body | (a) Geometry only. (b) Wait for rigid bodies (decision B1 of [constraints.md](constraints.md)) | (a) now; (b) is not needed by any FINESSE input. Built as (a); still open | Steve |
@@ -93,13 +93,27 @@ FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all genera
 | Case | What it exercises | Agreement with FEBio |
 | --- | --- | --- |
 | `sh_annulus_map` | Boundary nodes following per-node maps | Displacement 6e-13, stress 1.5e-12, FEBio's iteration counts |
-| `sl_fixed_curve`, `sl_moving_curve` | Slide line to a fixed and to a deformable line | With FEBio's stiffness: 4e-12 and FEBio's iteration counts (105, 111). With the exact tangent: 1.5e-9, 47 iterations |
+| `sl_fixed_curve`, `sl_moving_curve` | Slide line to a fixed and to a deformable line | With the stiffness of FEBio 4.13.0 (`"febio-4.13"`): 4e-12 and FEBio's iteration counts (105, 111). With the exact tangent: 1.5e-9, 47 iterations |
 | `sl_smooth_step` | A penalty on a `SMOOTH STEP` curve | 1e-10 at every step, FEBio's iteration counts |
 | `se_patch_to_target`, `_flipped` | Shape enforcement on a tri3 target, either orientation | Displacement 8e-11, stress 4e-10, gap 7e-13; strain components 1.2e-11, principal strains 8e-10 |
 | `se_patch_to_quad_target` | The same on bilinear quad4 facets | Displacement 1e-10 |
 | `FINESSE_HLHS.feb`, project 137 | A published patient input, end to end | Section 1. Not stored in the repository: patient-derived |
 
 The suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map.
+
+### FEBio with the corrected slide-line stiffness
+
+FEBio's commit `e71ed38` (develop, December 1, 2026) replaces `ContactNodalStiffness` of the slide-line with the linearization of its force: the penalty part, the geometric part for a traction that is not zero, and the change of the closest point inside a segment. On December 2, 2026 FEBio was built at that commit beside the pinned build (same options: GCC 11.5, no MKL, skyline solver, one thread) and run on the slide-line cases. Iterations over the ten steps. The stored references stay those of 4.13.0.
+
+| Case | FEBio 4.13.0 (`e4df3f8`) | Here, `"febio-4.13"` | FEBio at `e71ed38` | Here, `"exact"` (the default) | Displacement, here with `"exact"` against FEBio at `e71ed38` |
+| --- | --- | --- | --- | --- | --- |
+| `sl_fixed_curve` | 105 | 105 | 47 | 47 | 4.1e-12 |
+| `sl_moving_curve` | 111 | 111 | 47 | 47 | 3.8e-12 |
+| `sl_smooth_step` | 105 | 105 | 47 | 48 | 4.1e-12 |
+| `sl_fixed_curve` with a penalty of 8 | fails at time 1 | fails at time 1 | 45 | 45 | 3.8e-12 |
+| Suite `co61` (augmented Lagrangian, a rigid body; not run here) | 71 | | 59 | | |
+
+On the first, second and fourth case FEBio at `e71ed38` takes the iterations of the exact tangent here in every step. On `sl_smooth_step` one step differs by one: the convergence norms of the iterates agree to six digits, and the third iterate's residual norm is at round-off beside `min_residual` (7.8e-21 there, 1.1e-20 here, against 1e-20), which ends FEBio's step. FEBio's own displacements move by 4e-10 to 1.4e-9 between the two versions, inside the inputs' `dtol` of 1e-7.
 
 ## 8. Gradients, and where they are limited
 

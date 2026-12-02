@@ -54,7 +54,7 @@ mat33d = wp.mat33d
 #: Default of System.damping_tangent. See there, and decision D4 of
 #: docs/design/dynamics.md for what was measured.
 DAMPING_TANGENT = "exact"
-DAMPING_TANGENTS = ("febio", "consistent", "exact")
+DAMPING_TANGENTS = ("febio-4.13", "consistent", "exact")
 
 
 class SolveError(RuntimeError):
@@ -142,7 +142,7 @@ class DampingLoad:
     name: str
     C: wp.array  # (1,) the parameter, the value of the input
     coefficient: wp.array  # (block_count,) the mass on the blocks the load acts on, zero elsewhere
-    newton: wp.array  # the same with FEBio's sign per domain, for the Newton tangent "febio"
+    newton: wp.array  # the same with FEBio's sign per domain, for the Newton tangent "febio-4.13"
     # 1 on the blocks the load acts on and 0 elsewhere, and the same with
     # FEBio's sign per domain: `coefficient` and `newton` are these times the
     # mass, formed again when the mass follows a parameter (refresh_mass).
@@ -493,10 +493,13 @@ class System:
         # Dynamics (analysis/dynamics.py): None for a static model.
         self.time_integration = None
         #: The stiffness Newton uses for mass damping (decision D4):
-        #:   "febio"       C / dt per unit mass, with FEBio's sign per domain
-        #:                 (added for solids and trusses, subtracted for shells)
+        #:   "febio-4.13"  C / dt per unit mass, with the sign per domain of
+        #:                 FEBio through 4.13.0 (added for solids and trusses,
+        #:                 subtracted for shells)
         #:   "consistent"  C / dt per unit mass, added for every domain
-        #:   "exact"       the derivative of the damping force, C gamma / (beta dt)
+        #:   "exact"       the derivative of the damping force, C gamma / (beta dt);
+        #:                 FEBio's stiffness since its commit 95263fa (develop,
+        #:                 December 1, 2026)
         #: The adjoint always uses the derivative (exact=True).
         self.damping_tangent = DAMPING_TANGENT
         self.mass = None  # (total,) consistent mass per block
@@ -706,11 +709,14 @@ class System:
         self._blocks_placed = True
         if self.time_integration is not None and state.dt > 0.0:
             # FESolidSolver2::StiffnessMatrix: the mass scaled by
-            # alpha_m / (beta dt^2). Mass damping: FEBio's stiffness is C / dt
-            # per unit mass (FEMassDamping::stiffness), which is not the
-            # derivative of its force, C gamma / (beta dt), and its shell
-            # domain adds it with the opposite sign. Newton follows FEBio in
-            # both; exact=True gives the derivative (decision D4).
+            # alpha_m / (beta dt^2). Mass damping: through FEBio 4.13.0 the
+            # stiffness is C / dt per unit mass (FEMassDamping::stiffness),
+            # which is not the derivative of its force, C gamma / (beta dt),
+            # and the shell domain adds it with the opposite sign. FEBio's
+            # commit 95263fa (develop, December 1, 2026) made it the
+            # derivative, with one sign. "exact", the default, is that;
+            # "febio-4.13" follows 4.13.0 in both; exact=True gives the
+            # derivative whatever the choice (decision D4).
             ti = self.time_integration
             mass_scale = ti.alpha_m / (ti.beta * state.dt**2)
             choice = "exact" if exact else self.damping_tangent
@@ -729,7 +735,7 @@ class System:
                     _add_damping_blocks,
                     dim=self.block_count,
                     inputs=[
-                        load.newton if choice == "febio" else load.coefficient,
+                        load.newton if choice == "febio-4.13" else load.coefficient,
                         load.C,
                         load.factor * damping_scale,
                     ],
@@ -738,7 +744,7 @@ class System:
                 )
         elif (
             not exact
-            and self.damping_tangent == "febio"
+            and self.damping_tangent == "febio-4.13"
             and self.mass is not None
             and self.damping_loads
             and state.dt > 0.0
@@ -748,13 +754,16 @@ class System:
             # static step), but FEBio's solver asks every active body load
             # for its stiffness whatever the analysis type
             # (FESolidSolver2::StiffnessMatrix), and FEMassDamping::stiffness
-            # gives C / dt per unit mass. So FEBio's Newton tangent of a
-            # static step has it, with FEBio's sign per domain, and its
+            # gives C / dt per unit mass. So the Newton tangent of a static
+            # step of FEBio 4.13.0 has it, with its sign per domain, and its
             # iteration counts follow: on sh_two_step_pressure 48 iterations
-            # in the static step with it and 33 without, in FEBio as here.
-            # The converged state is the same. Only for "febio": the other
-            # two choices are derivatives or near it, and the derivative of
-            # a zero force is zero.
+            # in the static step with it and 33 without, in FEBio 4.13.0 as
+            # here. The converged state is the same. Only for "febio-4.13":
+            # the other two choices are derivatives or near it, and the
+            # derivative of a zero force is zero. FEBio at e71ed38 still
+            # adds a stiffness there, now C gamma / (beta dt), and takes 54
+            # iterations in that static step; that is not followed
+            # (docs/design/deviations.md, question 8).
             for load in self.damping_loads:
                 wp.launch(
                     _add_damping_blocks,

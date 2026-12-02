@@ -68,15 +68,15 @@ class Decay(unittest.TestCase):
                         state.u.numpy(), np.tile(v0 * dt - C * dt**2 * v1 / 4.0, (system.n, 1)), rtol=0, atol=tol
                     )
                     np.testing.assert_allclose(state.a.numpy(), np.tile(-C * v1, (system.n, 1)), rtol=0, atol=100 * tol)
-            # The derivative solves this linear problem at once. FEBio's form
-            # needs more iterations, and most on a shell, where it has the
+            # The derivative solves this linear problem at once. The form of
+            # FEBio 4.13.0 needs more iterations, and most on a shell, where it has the
             # opposite sign (decision D4 of docs/design/dynamics.md).
             self.assertLessEqual(counts["exact"], 2)
-            self.assertGreater(counts["febio"], counts["exact"])
+            self.assertGreater(counts["febio-4.13"], counts["exact"])
             if name == "shell_patch":
-                self.assertGreater(counts["febio"], counts["consistent"])
+                self.assertGreater(counts["febio-4.13"], counts["consistent"])
             else:
-                self.assertEqual(counts["febio"], counts["consistent"])
+                self.assertEqual(counts["febio-4.13"], counts["consistent"])
 
 
 class Coverage(unittest.TestCase):

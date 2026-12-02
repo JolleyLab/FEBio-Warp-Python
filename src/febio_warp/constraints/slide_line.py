@@ -41,14 +41,20 @@ The tangent, and where it differs
       projection at an end of the segment
         K_IJ = w c_I c_J (eps n n^T + (tn / g) (I - n n^T))
 
-    FEBio's ContactNodalStiffness is K_IJ = w eps c_I c_J (I - t t^T) for a
-    two-node segment (its curvature term vanishes). That equals the exact
-    tangent when the projection is inside a segment, Lm is zero and the
-    secondary line does not move. It differs at an end of the secondary
-    line (FEBio keeps the projector across the segment where the true
-    stiffness is isotropic), when the secondary line moves (the d terms),
-    and with a multiplier. `SlideLine.tangent` selects "exact" (the default,
-    and what the adjoint always gets) or "febio".
+    Through FEBio 4.13.0, ContactNodalStiffness is
+    K_IJ = w eps c_I c_J (I - t t^T) for a two-node segment (its curvature
+    term vanishes). That equals the exact tangent when the projection is
+    inside a segment, Lm is zero and the secondary line does not move. It
+    differs at an end of the secondary line (it keeps the projector across
+    the segment where the true stiffness is isotropic), when the secondary
+    line moves (the d terms), and with a multiplier. FEBio's commit e71ed38
+    (develop, December 1, 2026) replaced it with the linearization of the
+    force, and FEBio at that commit takes the iterations of the exact
+    tangent here on the three stored cases (47 where 4.13.0 takes 105 or
+    111; docs/design/shape_enforcement.md). `SlideLine.tangent` selects
+    "exact" (the default, FEBio's since that commit, and what the adjoint
+    always gets) or "febio-4.13" (the stiffness of 4.13.0, for the
+    iteration counts of the stored references).
 
 Different, and why
     The blocks couple a primary node with whichever segment it projects to,
@@ -78,7 +84,7 @@ vec3d = wp.vec3d
 mat33d = wp.mat33d
 
 TYPE = "slide-line"
-TANGENTS = ("exact", "febio")
+TANGENTS = ("exact", "febio-4.13")
 _SETTINGS = ("laugon", "tolerance", "penalty", "gaptol", "minaug", "maxaug", "seg_up", "primary", "secondary")
 # Below this distance the direction of the gap is not defined. FEBio's
 # vec3d::unit leaves a zero vector as it is, so the force is zero there too.
@@ -243,7 +249,7 @@ def _stiffness_blocks(
     identity = wp.identity(n=3, dtype=wp.float64)
     tt = wp.outer(t, t)
     if exact == 0:
-        # FEBio: eps (I - t t^T), whatever the projection.
+        # FEBio through 4.13.0: eps (I - t t^T), whatever the projection.
         A = eps * (identity - tt)
         for I in range(3):
             for J in range(3):
@@ -307,7 +313,7 @@ class SlideLine(Term):
         self.model = model
         self.device = device
         self.n = fields.count
-        #: The tangent Newton uses: "exact" or "febio" (see the module docstring).
+        #: The tangent Newton uses: "exact" or "febio-4.13" (see the module docstring).
         self.tangent = "exact"
         entry = fields.entries_of("displacement")
         mesh = model.mesh

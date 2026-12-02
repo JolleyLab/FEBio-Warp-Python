@@ -47,7 +47,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb, write_feb
 from febio_warp.model import ElementBlock, Mesh, Record, Surface
@@ -324,8 +324,8 @@ class ContactOnAPartList(unittest.TestCase):
         """Contact on the list and on the surface of the same facets: the
         same interface, read from the systems (no run in the quick tier,
         since the flaps of this case meet only after 30 steps)."""
-        on_list = build_system(fold(), device=DEVICE, **FEBIO)
-        on_surface = build_system(read_feb(CASES / "inputs" / "vl_fold_truss_chords.feb"), device=DEVICE, **FEBIO)
+        on_list = build_system(fold(), device=DEVICE, **FEBIO_4_13)
+        on_surface = build_system(read_feb(CASES / "inputs" / "vl_fold_truss_chords.feb"), device=DEVICE, **FEBIO_4_13)
         self.assertTrue(on_list.report.runnable)
 
         def contact(system):
@@ -346,7 +346,7 @@ class ContactOnAPartList(unittest.TestCase):
         that of the surface made from the list."""
         ref = json.loads((CASES / "febio" / "vl_fold_truss_chords.json").read_text())
         model = fold()
-        results = run(build_system(model, device=DEVICE, **FEBIO))
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
 
         def record(name, k=0):
             found = [r for r in ref["records"] if name in r["data"]]

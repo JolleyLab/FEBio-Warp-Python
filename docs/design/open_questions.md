@@ -6,7 +6,7 @@ One page that lists what is open and who is asked. It is an index: each question
 
 **How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
 
-Status of every row on November 30, 2026: open.
+Status of every row on November 30, 2026: open. Since then: questions 1 and 2 of section 1 are answered (December 2, 2026).
 
 ## 1. For the FEBio team
 
@@ -14,9 +14,9 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 
 | # | Question | Kind | Status |
 | --- | --- | --- | --- |
-| 1 | The sign of the body force stiffness in the shell domain is opposite to the solid and truss domains. Is it intended? | Possibly unintended | Open |
+| 1 | The sign of the body force stiffness in the shell domain is opposite to the solid and truss domains. Is it intended? | Possibly unintended | Answered, December 2, 2026 (Steve Maas, issue 70): not intended, corrected in FEBio's commit `95263fa` |
 | 7 | A body load with an element set acts on the whole of every domain the set touches. Is it meant for the named elements only? | Possibly unintended | Open |
-| 8 | In a static step the tangent has the stiffness of a `mass damping` load, though the damping force is zero there. Is it intended? | Possibly unintended | Open |
+| 8 | In a static step the tangent has the stiffness of a `mass damping` load, though the damping force is zero there. Is it intended? Still so at FEBio's commit `e71ed38`, with the corrected stiffness | Possibly unintended | Open |
 | 9 | A `zero displacement` that starts in a later step returns its components to zero, and overlapping conditions follow the order of activation. Are both intended? | Possibly unintended | Open |
 | 10 | With `reform_each_time_step` 0 the solid solver keeps the quasi-Newton update vectors and their count from one time step to the next, where the base solver zeroes the count. Which is intended? | Possibly unintended | Open |
 | 11 | In a time step that does not start with a reformation, the prescribed-displacement term of the first right-hand side is the one of the last reformation. Is it intended? | Possibly unintended | Open |
@@ -34,7 +34,7 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 4 | Is the element-pair form of `w_tol` essential to the contact potential's results on valve models, or a cost saving? | Essential, or a cost saving | Open |
 | 5 | About a fifth of the contact area of the open mitral input at closure comes from pairs between nearby points of the same leaflet. Is that known, and what would you recommend? | Known? | Open |
 | 6 | With the default 2 x 2 contact points per facet, a few facets of opposing leaflets pass through each other briefly as the leaflets first meet. Is that known, and what would you recommend? | Known? | Open |
-| 2 | Would the derivative of the mass damping force be welcome as FEBio's stiffness for it? | Welcome in FEBio? | Open |
+| 2 | Would the derivative of the mass damping force be welcome as FEBio's stiffness for it? | Welcome in FEBio? | Answered, December 2, 2026 (Steve Maas, issue 70): FEBio's stiffness since commit `95263fa`, and the slide-line has the linearization of its force since `e71ed38`. Confirmed with a build at `e71ed38`: FEBio then takes the iterations of the exact tangents here ([deviations.md](deviations.md), rows 1 and 8a). The exact tangents are FEBio's value; the stiffness of 4.13.0 stays as `"febio-4.13"` |
 | 3 | Would a tension-only truss, a smooth form of it, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
 | 15 | Would a rest length, or a prestretch, per truss element be of use in FEBio, and an area per element? Today a truss has the length of its node distance and the one area of its domain ([deviations.md](deviations.md), rows 9 and 9a) | Welcome in FEBio? | Open |
 | 16 | Would a nonlinear truss material be of use in FEBio, and is `elastic-truss` meant to do that job? In one trial, `Ogden` on one truss of `elastic-truss` did not converge (FEBio 4.13.0; the input is not stored). Here an `Ogden truss` (FEBio's six terms) is checked against one hex8 of FEBio's `Ogden` in uniaxial stress ([deviations.md](deviations.md), row 10b) | Welcome in FEBio? | Open |

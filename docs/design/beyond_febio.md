@@ -39,7 +39,7 @@ A register, kept current with the code. Started November 29, 2026, with the trus
 | A16 | A limit on how far a node may move in one iterate of a contact potential | `contact_step_limit="R_out"`; always on for the smooth form | **Reduces**: off by default for FEBio's interfaces (`tests/test_contact_in_run.py`). Where steps are small it never acts | A parameter of the interface limiting the move of a node in one iterate, as a fraction of `R_out`, off by default | 6 (section 1) | Asked in issue 70, December 1, 2026; no answer yet |
 | A17 | The preset of this code: a named set of the choices of a run | `--preset febio_warp` of the runner; `build_system(model, **FEBIO_WARP)` | **Reduces**: without it a run has the defaults, and `--preset febio` gives FEBio's value in every area (`tests/test_choices.py`). The run prints which set is in use and whether the model is changed | Nothing: it is a setting of the run, not of the input | Section 0 of deviations.md | Nothing to ask (Steve Maas's suggestion, issue 70) |
 
-The exact tangents that are defaults here (mass damping, slide-line, material) are not additions in this sense: FEBio has each, in another form, and [deviations.md](deviations.md), section 0, has them.
+The exact material tangent is not an addition in this sense: FEBio has it, in another form, and [deviations.md](deviations.md), section 0, has it. The exact tangents of mass damping and of the slide-line, the defaults here, are FEBio's own since its commits `95263fa` and `e71ed38` (December 1, 2026); the stiffness FEBio 4.13.0 has for each stays as the value `"febio-4.13"`, in the same section.
 
 ## 3. Proposal: how equivalence is kept as this grows
 
