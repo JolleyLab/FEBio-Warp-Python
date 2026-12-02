@@ -58,6 +58,32 @@ class CommandLine(unittest.TestCase):
             self.assertIn("Verdict: not yet runnable", text)
             self.assertFalse(os.path.exists(out))
 
+    def test_run_says_which_settings_it_uses(self):
+        """A run prints the set of settings in use before it starts, and a
+        line of its own where the contact model is not FEBio's (Steve Maas,
+        issue 70). `--preset febio_warp` is the preset of this code."""
+        fold = os.path.join(ROOT, "small_problems", "inputs", "sh_self_contact_fold.feb")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "fold.xplt")
+            code, text = call(["run", fold, "-o", out, "--device", DEVICE])
+            self.assertEqual(code, 0)
+            self.assertIn("Settings of this run: the defaults.", text)
+            self.assertNotIn("NOT FEBIO'S MODEL", text)
+            code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--preset", "febio_warp"])
+            self.assertEqual(code, 0)
+            self.assertIn("Settings of this run: preset febio_warp.", text)
+            self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
+            self.assertIn("NOT FEBIO'S MODEL: contact interface 'self'", text)
+            # A single option beside the preset comes first, and is said.
+            code, text = call(
+                ["run", fold, "-o", out, "--device", DEVICE, "--preset", "febio_warp", "--contact", "febio"]
+            )
+            self.assertEqual(code, 0)
+            self.assertIn('Settings of this run: preset febio_warp, with contact="febio".', text)
+            self.assertNotIn("NOT FEBIO'S MODEL", text)
+            code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--febio"])
+            self.assertIn("Settings of this run: preset febio.", text)
+
     def test_run_writes_a_plot_file_that_agrees_with_febio(self):
         from febio_warp.io import read_xplt
 

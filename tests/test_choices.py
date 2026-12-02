@@ -12,7 +12,7 @@ import unittest
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import BEST, CHOICES, DEFAULTS, FEBIO, describe
+from febio_warp.analysis.choices import CHOICES, DEFAULTS, FEBIO, FEBIO_WARP, PRESETS, describe, summary
 from febio_warp.analysis.steps import build_system, inspect_model
 from febio_warp.io import read_feb
 
@@ -43,9 +43,7 @@ class ChoiceTests(unittest.TestCase):
         signature = inspect.signature(build_system)
         for c in CHOICES:
             with self.subTest(area=c.area):
-                # Not given is None: the input's own line comes before the default.
-                self.assertIsNone(signature.parameters[c.argument].default)
-                self.assertEqual(DEFAULTS[c.argument], c.default)
+                self.assertEqual(signature.parameters[c.argument].default, c.default)
                 self.assertIn(c.default, c.values)
                 self.assertIn(c.febio, c.values)
 
@@ -58,54 +56,42 @@ class ChoiceTests(unittest.TestCase):
         differing = {c.argument for c in CHOICES if c.default != c.febio}
         self.assertEqual(differing, {"damping_tangent", "slide_line_tangent"})
 
-    def test_the_best_values(self):
-        """What works best here where that is not the default: the smooth
-        contact potential, and the exact material tangent in place of a
-        `tangent_scale`. A run or an input asks for them."""
-        self.assertEqual({a for a in BEST if BEST[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
-        self.assertEqual((BEST["contact"], BEST["material_tangent"]), ("smooth", "exact"))
-        system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **BEST)
-        self.assertEqual(system.choices, BEST)
+    def test_the_preset_of_this_code(self):
+        """FEBIO_WARP, `--preset febio_warp` of the runner: the settings
+        that suit this code where they are not FEBio's. The smooth contact
+        potential, which is another model, and the exact material tangent
+        in place of a `tangent_scale`. A run asks for it; an input does
+        not carry it (issue 70)."""
+        self.assertEqual(set(PRESETS), {"febio", "febio_warp"})
+        self.assertEqual({a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
+        self.assertEqual((FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"]), ("smooth", "exact"))
+        system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
+        self.assertEqual(system.choices, FEBIO_WARP)
         (contact,) = [t for t in system.terms if getattr(t, "element_type", "") == "contact"]
         self.assertEqual(contact.tier, "smooth")
 
-    def test_the_line_of_an_input(self):
-        """<?febio_warp ...?> in an input sets the choices of its run: after
-        an argument of the run, before the defaults. The report says what
-        was taken from it."""
-        model = model_of("sh_self_contact_fold")
-        tier = lambda system: next(t for t in system.terms if getattr(t, "element_type", "") == "contact").tier
-        self.assertEqual(model.run_settings, {})
-        self.assertEqual(tier(build_system(model, device=DEVICE)), "febio")
-        model.run_settings = {"contact": "smooth"}
-        system = build_system(model, device=DEVICE)
-        self.assertEqual((system.choices["contact"], tier(system)), ("smooth", "smooth"))
-        (row,) = [e for e in system.report.entries if e.category == "run setting"]
-        self.assertEqual(row.febio_name, "contact")
-        self.assertIn('contact="smooth"', row.note)
-        self.assertIn("Not FEBio's value", row.note)
-        (said,) = [e for e in system.report.entries if 'run as "smooth contact potential"' in e.note]
-        self.assertIn("(set in the input)", said.note)
-        # An argument of the run comes first, and the report says the line was not used.
-        system = build_system(model, device=DEVICE, contact="febio")
-        self.assertEqual(tier(system), "febio")
-        (row,) = [e for e in system.report.entries if e.category == "run setting"]
-        self.assertIn("not used", row.note)
-        # A preset, and a single setting over it.
-        model.run_settings = {"preset": "best", "nonlinear": "newton"}
-        system = build_system(model, device=DEVICE)
-        self.assertEqual(system.choices, {**BEST, "nonlinear": "newton"})
-        model.run_settings = {"preset": "febio"}
-        self.assertEqual(build_system(model, device=DEVICE).choices, FEBIO)
-        # What is not a setting, or not a value of one, is refused with the list.
-        for wrong, message in (
-            ({"contact_form": "smooth"}, "not a setting of a run"),
-            ({"contact": "kamensky"}, "contact must be one of"),
-            ({"preset": "fastest"}, "preset must be one of"),
-        ):
-            model.run_settings = wrong
-            with self.assertRaisesRegex(ValueError, message):
-                build_system(model, device=DEVICE)
+    def test_a_run_says_which_settings_it_uses(self):
+        """The summary a run prints: the set in use by name, what is not
+        FEBio's, and first of all whether the model is changed."""
+        text = summary()
+        self.assertEqual(text.splitlines()[0], "Settings of this run: the defaults.")
+        self.assertIn("Not FEBio's value in 2 of", text)
+        self.assertNotIn("NOT FEBIO'S MODEL", text)
+        self.assertIn("FEBio's value in every area.", summary(FEBIO))
+        self.assertEqual(summary(FEBIO).splitlines()[0], "Settings of this run: preset febio.")
+        text = summary(FEBIO_WARP)
+        self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
+        self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
+        self.assertIn('For FEBio\'s: contact="febio"', text)
+        # A single setting over a named set is said with it.
+        first = summary({**FEBIO_WARP, "nonlinear": "newton"}, "febio_warp").splitlines()[0]
+        self.assertEqual(first, 'Settings of this run: preset febio_warp, with nonlinear="newton".')
+        first = summary({"nonlinear": "newton"}).splitlines()[0]
+        self.assertEqual(first, 'Settings of this run: the defaults, with nonlinear="newton".')
+        # The areas whose value changes the model come first in the list.
+        listed = describe({"trusses": "tension-only"}).splitlines()
+        self.assertTrue(listed[0].startswith("trusses in compression:"))
+        self.assertIn("CHANGES THE MODEL", listed[0])
 
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
@@ -245,7 +231,8 @@ class ChoiceTests(unittest.TestCase):
         text = describe()
         self.assertIn('contact potential: contact="febio" (FEBio\'s)', text)
         self.assertIn(
-            'contact potential: contact="smooth" (not FEBio\'s; for FEBio\'s: contact="febio")', describe(BEST)
+            'contact potential: contact="smooth" (CHANGES THE MODEL, not FEBio\'s; for FEBio\'s: contact="febio")',
+            describe(FEBIO_WARP),
         )
         self.assertIn('tension-only springs: springs="febio" (FEBio\'s)', text)
         self.assertEqual(len(text.splitlines()), len(CHOICES))
