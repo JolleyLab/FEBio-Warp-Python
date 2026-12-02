@@ -33,6 +33,7 @@ from .febio import IMPLEMENTED, NOT_SUPPORTED, MaterialIssue
 from .models.linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .models.linear_truss import LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
 from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring
+from .models.ogden import C_NAMES, M_NAMES
 from .models.ogden_truss import OGDEN_TRUSS, SMOOTH_TENSION_ONLY_OGDEN_TRUSS, TENSION_ONLY_OGDEN_TRUSS
 
 
@@ -55,8 +56,8 @@ def _failed(issues) -> bool:
 # compression. "smooth tension-only linear truss" is not one either: the
 # same with the corner at a stretch of 1 rounded over `smoothing_strain`
 # (materials/models/linear_truss.py). The three Ogden types are not FEBio
-# types: the uniaxial stress of FEBio's solid "Ogden" with one term, and its
-# tension-only forms (materials/models/ogden_truss.py).
+# types: the uniaxial stress of FEBio's solid "Ogden", with its six terms,
+# and its tension-only forms (materials/models/ogden_truss.py).
 TRUSS_LAWS = {
     "linear truss": LINEAR_TRUSS,
     "tension-only linear truss": TENSION_ONLY_LINEAR_TRUSS,
@@ -80,8 +81,9 @@ FEBIO_WARP_ONLY_TYPES = (
 def resolve_truss_material(material):
     """A truss material -> (law, values, density, issues).
 
-    The values are [E, v] for the linear laws and [c1, m1] for the Ogden
-    ones, in both cases followed by smoothing_strain for a smooth law."""
+    The values are [E, v] for the linear laws and [c1 ... c6, m1 ... m6]
+    for the Ogden ones, in both cases followed by smoothing_strain for a
+    smooth law."""
     record = getattr(material, "params", material)
     febio_type = record.attrs.get("type")
     issues = []
@@ -90,7 +92,7 @@ def resolve_truss_material(material):
         return None, None, None, issues
     smooth = febio_type.startswith("smooth ")
     ogden = febio_type in OGDEN_TRUSS_TYPES
-    names = ("c1", "m1", "density") if ogden else ("E", "v", "density")
+    names = (*C_NAMES, *M_NAMES, "density") if ogden else ("E", "v", "density")
     _unknown_children(record, names + (("smoothing_strain",) if smooth else ()), febio_type, issues)
     w = float(record.get("smoothing_strain", 0.0)) if smooth else 0.0
     if w < 0.0:
@@ -98,18 +100,28 @@ def resolve_truss_material(material):
             MaterialIssue("material parameter", f"{febio_type}.smoothing_strain", NOT_SUPPORTED, "must not be negative")
         )
     if ogden:
-        # FEBio's names for the first Ogden term. FEBio's defaults are c1 = 0
-        # and m1 = 1 (FEOgdenMaterial); a truss with c1 = 0 carries nothing,
-        # so c1 must be given, and FEBio refuses m1 = 0 as well.
-        c1, m1 = record.get("c1"), float(record.get("m1", 1.0))
-        if c1 is None or not float(c1) > 0.0:
-            issues.append(MaterialIssue("material parameter", f"{febio_type}.c1", NOT_SUPPORTED, "c1 must be positive"))
-        if m1 == 0.0:
-            issues.append(MaterialIssue("material parameter", f"{febio_type}.m1", NOT_SUPPORTED, "m1 must not be 0"))
+        # FEBio's names and defaults for the Ogden terms: c_j = 0 and
+        # m_j = 1 (FEOgdenMaterial), so an input gives the terms it uses.
+        # FEBio refuses m_j = 0. A truss whose c_j sum to nothing or less
+        # has no stiffness at zero strain (the modulus there is 3/2 of the
+        # sum), so that is refused here, under the first term's name.
+        c = [float(record.get(name, 0.0)) for name in C_NAMES]
+        m = [float(record.get(name, 1.0)) for name in M_NAMES]
+        if not sum(c) > 0.0:
+            issues.append(
+                MaterialIssue(
+                    "material parameter", f"{febio_type}.c1", NOT_SUPPORTED, "the sum of c1 ... c6 must be positive"
+                )
+            )
+        for name, value in zip(M_NAMES, m, strict=True):
+            if value == 0.0:
+                issues.append(
+                    MaterialIssue("material parameter", f"{febio_type}.{name}", NOT_SUPPORTED, f"{name} must not be 0")
+                )
         if _failed(issues):
             return None, None, None, issues
         issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, FEBIO_WARP_ONLY))
-        values = [float(c1), m1, w] if smooth else [float(c1), m1]
+        values = [*c, *m, w] if smooth else [*c, *m]
         return TRUSS_LAWS[febio_type], values, float(record.get("density", 1.0)), issues
     E = record.get("E")
     v = float(record.get("v", 0.5))

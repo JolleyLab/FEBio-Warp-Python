@@ -84,3 +84,62 @@ def contract(c: Any, d: Any):
         out[VI[r], VJ[r]] = value
         out[VJ[r], VI[r]] = value
     return out
+
+
+@wp.func
+def add_dyad4s_pair(c: Any, a: Any, b: Any, w: Any):
+    """c += w * dyad4s(a, b), FEBio's two-argument dyad4s for symmetric a and b:
+
+    dyad4s(a, b)_ijkl = (a_ik b_jl + a_il b_jk + b_ik a_jl + b_il a_jk) / 2
+
+    (FECore/tens4ds.hpp). With a = b this is twice dyad4s(a)."""
+    half = w * w.dtype(0.5)
+    for r in range(6):
+        i = VI[r]
+        j = VJ[r]
+        for q in range(6):
+            k = VI[q]
+            l = VJ[q]
+            c[r, q] = c[r, q] + half * (a[i, k] * b[j, l] + a[i, l] * b[j, k] + b[i, k] * a[j, l] + b[i, l] * a[j, k])
+    return c
+
+
+@wp.func
+def deviatoric_projection(c: Any, s: Any):
+    """The last step of every DevTangent of FEBio's uncoupled materials:
+
+        c += -1/3 (ddots(c, IxI) - IxI tr(c) / 3)
+             + 2/3 ((I4 - IxI / 3) tr(s) - dyad1s(dev s, I))
+
+    with IxI = dyad1s(I), I4 = dyad4s(I), and s the stress before its
+    deviator is taken (for example FEOgdenMaterial::DevTangent,
+    FEFungOrthotropic::DevTangent). In this storage
+
+        ddots(c, IxI)_rq = m_r i_q + i_r m_q,   m_r = sum over normal q of c_rq
+        tr(c)            = sum over normal r, q of c_rq
+
+    where i is 1 for the three normal components and 0 for shear
+    (FECore/tens4ds.hpp, ddots and tens4ds::tr)."""
+    third = s.dtype(1.0) / s.dtype(3.0)
+    two_thirds = s.dtype(2.0) / s.dtype(3.0)
+    m = wp.vector(length=6, dtype=s.dtype)
+    trc = s.dtype(0.0)
+    for r in range(6):
+        m[r] = c[r, 0] + c[r, 1] + c[r, 2]
+    for r in range(3):
+        trc = trc + m[r]
+    trs = wp.trace(s)
+    sdev = s - (trs * third) * wp.identity(n=3, dtype=s.dtype)
+    out = c
+    for r in range(6):
+        ir = wp.where(r < 3, s.dtype(1.0), s.dtype(0.0))
+        for q in range(6):
+            iq = wp.where(q < 3, s.dtype(1.0), s.dtype(0.0))
+            out[r, q] = (
+                out[r, q]
+                - third * (m[r] * iq + ir * m[q] - ir * iq * trc * third)
+                - two_thirds * (sdev[VI[r], VJ[r]] * iq + ir * sdev[VI[q], VJ[q]])
+                - two_thirds * third * trs * ir * iq
+            )
+    out = add_identity4s(out, two_thirds * trs)
+    return out

@@ -12,12 +12,13 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 37 of those. Of these, 31 are compared with
-FEBio: the 21 of the two groups below here with full Newton, five in
-other test modules, dy02 with FEBio's strategy only, and the four with two
-analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py. The 18 that FEBio
-ran with BFGS are run with FEBio's strategy as well (analysis/choices.py,
-`nonlinear`).
+and the coverage report accepts 45 of those (December 1, 2026). Of these, 38
+are compared with FEBio: the 24 of the two groups below here with full Newton, five in
+other test modules, dy02 with FEBio's strategy only, the four with two
+analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, and the four
+of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48), with
+FEBio's strategy only. The 18 of the first groups that FEBio ran with BFGS
+are run with FEBio's strategy as well (analysis/choices.py, `nonlinear`).
 
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
 happened to take the same iterations. This code takes FEBio's steps and
@@ -35,7 +36,8 @@ solution norm at the end agrees to FEBio's convergence tolerance. Two of
 them, di03 and sh06, need the line search to run at all: without it they
 stop on a negative Jacobian.
 
-FEBIO_STRATEGY: the 18 problems FEBio ran with BFGS, with FEBio's value in
+FEBIO_STRATEGY: 22 problems FEBio ran with BFGS (the 18 described here and
+the four of the Ogden and Fung orthotropic materials), with FEBio's value in
 every area (`**FEBIO`: its strategy, and its tangents, which dy17 needs for
 its mass damping): the twelve of NORM, dy02, and the five that the default
 strategy has in other modules (bt01, di01, di02, dy07, dy16). On CPU 16 take
@@ -191,6 +193,12 @@ FEBIO_STRATEGY = {
     "sh10": ("direct", 1e-10),
     "dy17": ("direct", 1e-10),
     "dy02": ("direct", 1e-10),
+    # Added December 1, 2026 with the materials: a block of 128 or 150 hex8.
+    # FEBio's counts on CPU, and the norm to 4e-13 (ma01), 4e-13, 3e-13, 6e-13.
+    "ma01": ("direct", 1e-10),  # Ogden (uncoupled), on the three-field solid
+    "ma02": ("direct", 1e-10),  # Ogden unconstrained
+    "ma12": ("direct", 1e-10),  # Fung orthotropic (uncoupled), on the three-field solid
+    "ma48": ("direct", 1e-10),  # Fung-ortho-compressible
 }
 # dy02 is here only: an undamped beam swinging under a constant body force,
 # followed over 168 dynamic steps at dtol 1e-3, so what each step leaves at
@@ -333,7 +341,7 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other fifteen problems FEBio ran with BFGS, with FEBio's strategy; about 25 s on CPU")
+    @full_tier("the other nineteen problems FEBio ran with BFGS, with FEBio's strategy; about 30 s on CPU")
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 
