@@ -32,6 +32,13 @@ Cases (each at both values: `_rhoi05` and `_midpoint`)
                              with mass damping on the block and the trusses,
                              whose density is raised to 1 so that their mass
                              and damping count
+    ve_block_creep_rhoi05    the block of FEBio's `viscoelastic` material
+                             under a held force (generate_viscoelastic.py)
+                             as a dynamic step (rhoi = 0.5 only): a material
+                             with history at the integration points, which
+                             FEBio updates from the deformation gradient at
+                             alpha_f, so that the history it keeps is the
+                             one of that configuration
 """
 
 import inspect
@@ -42,6 +49,7 @@ from generate import (
     tet4_damped_block,
     truss_chords,
 )
+from generate_viscoelastic import viscoelastic_block
 
 RHOI = {"rhoi05": 0.5, "midpoint": 1.0}
 
@@ -156,6 +164,13 @@ def trusses(rhoi: float) -> str:
     return _with_rhoi(text, rhoi, note)
 
 
+def viscoelastic(rhoi: float) -> str:
+    text = _replace_once(viscoelastic_block("creep"), "<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
+    text = _replace_once(text, "Twelve static time steps", "Twelve time steps")
+    note = "This copy is a dynamic step (the density is 1), so the block also swings. " + _note(rhoi)
+    return _with_rhoi(text, rhoi, note)
+
+
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     out = {}
@@ -166,4 +181,9 @@ def cases() -> dict:
         out[f"sh_lee_sacks_pressure_{key}"] = (shell_patch(rhoi), 2, [*tags, "elastic-shell", "mass damping"])
         out[f"ch_truss_chords_{key}"] = (trusses(rhoi), 2, [*tags, "linear-truss", "mass damping"])
     out["bk_tet4_mass_damping_rhoi05"] = (tet4(0.5), 2, ["dynamic", "rhoi", "alpha_f", "tet4", "mass damping"])
+    out["ve_block_creep_rhoi05"] = (
+        viscoelastic(0.5),
+        2,
+        ["dynamic", "rhoi", "alpha_f", "viscoelastic", "nodal_force"],
+    )
     return out

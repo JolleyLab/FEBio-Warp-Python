@@ -201,14 +201,25 @@ def beam_alpha_rows(model) -> list:
 def midpoint_rows(model) -> list:
     """Coverage rows for what the midpoint rule (alpha_f = 1/2, rhoi = 1)
     is not built for: a solid through warp.fem, which has no place for
-    FEBio's energy-conserving stress (elements/fem_domain.py). Empty for a
-    model without such a step."""
+    FEBio's energy-conserving stress (elements/fem_domain.py), and a part
+    whose material has history at the integration points. Empty for a model
+    without such a step.
+
+    FEBio corrects the stress of the midpoint rule with the strain energy
+    density of the material at the end of the time step and of the one
+    before (FEElasticSolidDomain::UpdateElementStress), which for its
+    viscoelastic material is a function of the history
+    (FEViscoElasticMaterial::StrainEnergyDensity). The materials with
+    history here give a stress and a tangent and no energy
+    (materials/history.py), so the correction cannot be formed. With rhoi
+    below 1 such a part runs: its history is updated from the deformation
+    gradient at alpha_f, as FEBio's."""
     midpoint = any(
         ti is not None and ti.alpha_f == 0.5 for ti in (TimeIntegration.from_control(s.control) for s in model.steps)
     )
     if not midpoint:
         return []
-    return [
+    rows = [
         (
             "analysis",
             "DYNAMIC",
@@ -220,6 +231,24 @@ def midpoint_rows(model) -> list:
         for block in model.mesh.blocks
         if block.febio_type == "tet4"
     ]
+    for domain in model.domains:
+        try:
+            bound, _ = bind_material(model.material(domain.material), model)
+        except (KeyError, NotImplementedError, ValueError):
+            continue  # reported where the material is inspected
+        if bound is not None and bound.has_history:
+            rows.append(
+                (
+                    "analysis",
+                    "DYNAMIC",
+                    NOT_SUPPORTED,
+                    f"part {domain.name}",
+                    f"alpha_f = 1/2 (rhoi = 1) with {bound.febio_type}: FEBio's energy-conserving stress of the "
+                    "midpoint rule needs the strain energy of the material, which a material with history does "
+                    "not give here. rhoi below 1 runs",
+                )
+            )
+    return rows
 
 
 def contact_support(record, model):

@@ -1140,5 +1140,16 @@
    "tet4",
    "mass damping"
   ]
+ },
+ {
+  "case": "ve_block_creep_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "viscoelastic",
+   "nodal_force"
+  ]
  }
 ]

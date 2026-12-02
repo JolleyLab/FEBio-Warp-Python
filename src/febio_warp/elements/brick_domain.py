@@ -44,6 +44,14 @@ History at the integration points
     (FEMaterialPointData::Update, called from PreSolveUpdate); the two
     orders give the same values to every evaluation.
 
+    In a dynamic step with alpha_f below 1 the update is at the
+    configuration alpha_f x + (1 - alpha_f) x_n, like the elastic one, and
+    the history that is committed is the one computed there: FEBio's
+    material point has that deformation gradient when the material is
+    called (FEElasticSolidDomain::UpdateElementStress). At alpha_f = 1/2
+    FEBio also corrects the stress with the strain energy of the material,
+    which a material with history does not give here: refused.
+
     Gradients: the reverse sweep over the steps of a run carries the
     sensitivity of the history from step to step
     (sensitivity/over_steps.py; docs/design/nitinol.md, section 5). It reads
@@ -760,6 +768,12 @@ class BrickDomain(Term):
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
         if self.history:
+            if self._midpoint(state):
+                # Reported by the coverage report (analysis/steps.py, midpoint_rows).
+                raise NotImplementedError(
+                    f"{self.name}: the midpoint rule (alpha_f = 1/2) with a material with history "
+                    f"({self.material.febio_type}): FEBio's energy-conserving stress needs its strain energy"
+                )
             return self._update_with_history(state)
         if self._midpoint(state):
             wp.launch(

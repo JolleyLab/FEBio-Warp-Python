@@ -71,6 +71,10 @@ Materials with history (docs/design/nitinol.md, section 5)
     started from and ended with (`State.history`), and the array a step
     ended with is the array the next started from, which is where q_bar is
     read. A static step no longer ends the sweep: q_bar passes through it.
+    With alpha_f below 1 the update is at alpha_f u_n + (1 - alpha_f) u_{n-1}
+    (State.domain_u), so Q_n reads u_{n-1} as well and the first pass also
+    gives (dQ_n/du_{n-1})^T q_bar_n, which is added to what the second pass
+    gives the displacement before.
 
     What a term with history must offer: `history = True`; `trial`, the
     array its `update` writes; and the pair (start, end) under its name in
@@ -179,21 +183,27 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             q_bar[name] = q_bar[name] + value if name in q_bar else value
         return q_bar
 
-    def first_pass(tape, trial, held, q_bar: dict):
+    def first_pass(tape, trial, held, q_bar: dict, prev=None):
         """The reverse pass seeded with q_bar at the trial history of the
-        terms in `held`. Returns (dQ/du)^T q_bar and what passes to the
-        history before, or (None, {}) where q_bar is zero; adds
-        q_bar . dQ/dp to the totals. Leaves the tape zeroed for the second
-        pass."""
+        terms in `held`. Returns (dQ/du)^T q_bar, what passes to the
+        history before, and what reaches the displacement of `prev`, or
+        (None, {}, None) where q_bar is zero; adds q_bar . dQ/dp to the
+        totals. Leaves the tape zeroed for the second pass.
+
+        `prev` is the state before on the tape of a dynamic step. With
+        alpha_f below 1 the update of the history is at
+        alpha_f u_n + (1 - alpha_f) u_{n-1} (State.domain_u), so q_bar
+        reaches the displacement before as well."""
         seeds = {}
         for term in held:
             value = q_bar.get(term.name)
             if value is not None and value.any():
                 seeds[term.trial] = wp.array(value, dtype=term.trial.dtype, device=device)
         if not seeds:
-            return None, {}
+            return None, {}, None
         tape.backward(grads=seeds)
-        return collect(tape, trial, held)
+        to_before = None if prev is None else prev.u.grad.numpy().copy()
+        return (*collect(tape, trial, held), to_before)
 
     def collect(tape, trial, held):
         """After a reverse pass of the tape of the step of `trial`: add the
@@ -236,7 +246,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
                 with tape:
                     system.update(trial)
                     R = system.residual(trial, requires_grad=True)
-                to_u, to_q = first_pass(tape, trial, held, q_bar)
+                to_u, to_q, _ = first_pass(tape, trial, held, q_bar)
                 if to_u is not None:
                     passed += to_u
                 g = passed * free
@@ -290,14 +300,17 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             system.update(trial)
             R = system.residual(trial, requires_grad=True)
         # With history: what the history of this step passes to its
-        # displacements, before the solve. The update reads neither the
-        # velocity nor the state before, so nothing else comes of this pass.
-        from_q, to_q = first_pass(tape, trial, held, q_bar)
+        # displacements, before the solve. The update does not read the
+        # velocity; it reads the displacement before only with alpha_f
+        # below 1, and what reaches that is kept for `u_bar` below.
+        from_q, to_q, from_q_before = first_pass(tape, trial, held, q_bar, prev)
         if from_q is not None:
             g = g + from_q * free
         lam = adjoint_solve(system, state, g, linear_solver, through_history=True)
         tape.backward(grads={R: lam, trial.v: grad_array(v_bar), trial.a: grad_array(a_bar)})
         prev_u, prev_v, prev_a = prev.u.grad.numpy().copy(), prev.v.grad.numpy().copy(), prev.a.grad.numpy().copy()
+        if from_q_before is not None:
+            prev_u += from_q_before
         to_u, more = collect(tape, trial, held)
         add_history(to_q, more)
         if prescribed:

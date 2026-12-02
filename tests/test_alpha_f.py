@@ -80,8 +80,17 @@ SMALL = {
     # 1e-7 (810 of 810 and 927 of 926 iterations on CPU).
     "sh_lee_sacks_pressure_rhoi05": (810, 5, "Part1", 1e-6),
     "sh_lee_sacks_pressure_midpoint": (926, 5, "Part1", 1e-6),
+    # FEBio's viscoelastic material, with history at the integration points
+    # (5e-12 on CPU and on a GPU).
+    "ve_block_creep_rhoi05": (36, 0, "Part1", 1e-9),
 }
-QUICK = ("bk_mass_damping_rhoi05", "bk_mass_damping_midpoint", "bk_three_field_rhoi05", "ch_truss_chords_midpoint")
+QUICK = (
+    "bk_mass_damping_rhoi05",
+    "bk_mass_damping_midpoint",
+    "bk_three_field_rhoi05",
+    "ch_truss_chords_midpoint",
+    "ve_block_creep_rhoi05",
+)
 
 
 def load(case):
@@ -139,6 +148,50 @@ class Rules(unittest.TestCase):
         report = inspect_model(model)
         self.assertFalse(report.runnable)
         self.assertTrue(any("tet4" in e.note and "midpoint" in e.note for e in report.entries))
+
+    def test_the_midpoint_rule_with_a_material_with_history_is_refused(self):
+        """FEBio's energy-conserving stress needs the strain energy of the
+        material, which a material with history does not give here."""
+        _, model = load("ve_block_creep_rhoi05")
+        self.assertTrue(inspect_model(model).runnable)
+        model.steps[0].control.child("solver").set("rhoi", 1)
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertTrue(any("viscoelastic" in e.note and "midpoint" in e.note for e in report.entries))
+        # The domain refuses if it is reached all the same.
+        model.steps[0].control.child("solver").set("rhoi", 0.5)
+        system = build_system(model, device=DEVICE)
+        domain = next(t for t in system.terms if getattr(t, "history", False))
+        state = system.state()
+        state.alpha_f, state.dt, state.u_previous, state.u_alpha = 0.5, 0.05, state.u, state.u
+        with self.assertRaises(NotImplementedError):
+            domain.update(state)
+
+    def test_the_history_that_is_kept_is_the_one_at_alpha_f(self):
+        """FEBio's material point has the deformation gradient of
+        alpha_f x + (1 - alpha_f) x_n when the material updates its history.
+        The first value of the history of `viscoelastic` is the second
+        Piola-Kirchhoff stress of its child: after the first time step it
+        is that of alpha_f u, not of u."""
+        _, model = load("ve_block_creep_rhoi05")
+        model.steps[0].control.set("time_steps", 1)
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
+        _, states = run(system, keep_states=True)
+        domain = next(t for t in system.terms if getattr(t, "history", False))
+        kept = states[-1].history[domain.name][1].numpy()
+        alpha_f = TimeIntegration.from_control(model.steps[0].control).alpha_f
+
+        def history_at(scale):
+            static = system.state()
+            static.u = wp.array(scale * states[-1].u.numpy(), dtype=states[-1].u.dtype, device=system.device)
+            static.dt = states[-1].dt
+            domain.update(static)
+            return domain.trial.numpy().copy()
+
+        at_alpha, at_end = history_at(alpha_f), history_at(1.0)
+        size = abs(kept[:, :6]).max()
+        self.assertLess(abs(kept[:, :6] - at_alpha[:, :6]).max(), 1e-12 * size)
+        self.assertGreater(abs(kept[:, :6] - at_end[:, :6]).max(), 0.1 * size)
 
 
 class Beams(unittest.TestCase):
@@ -240,7 +293,8 @@ class FebioAgreement(unittest.TestCase):
 
     def test_small_inputs(self):
         """A hex8 with a pressure and mass damping at both values of rhoi,
-        the three-field solid and the trusses."""
+        the three-field solid, the trusses, and a block of a material with
+        history."""
         for case in QUICK:
             with self.subTest(case=case):
                 self.compare(case)
@@ -356,6 +410,16 @@ class Gradients(unittest.TestCase):
         hex8 with a pressure stepped on at time zero and mass damping."""
         rows = self.check("bk_mass_damping_rhoi05", 5)
         self.assertEqual({r.parameter for r in rows}, {"Part1.material", "pull.pressure", "mass damping.C"})
+
+    def test_reverse_sweep_through_a_material_with_history(self):
+        """FEBio's viscoelastic material at alpha_f = 2/3. The update of its
+        history is at alpha_f u_n + (1 - alpha_f) u_{n-1}, so the
+        sensitivity of the history reaches the displacement before as well
+        as that of the step (sensitivity/over_steps.py, `first_pass`).
+        Without that line the gradients here are 15 to 20 percent off the
+        differences of the run."""
+        rows = self.check("ve_block_creep_rhoi05", 5)
+        self.assertEqual({r.parameter for r in rows}, {"Part1.material", "pull.scale"})
 
     @full_tier("the three-field solid, the trusses and the shell patch; about 60 s on CPU")
     def test_reverse_sweep_on_the_other_domains(self):
