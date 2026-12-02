@@ -49,7 +49,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError, State
 from febio_warp.elements.line_builders import slack_junctions
@@ -200,7 +200,7 @@ class ValveLikeTrussCaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ref, cls.model = load("vl_fold_truss_chords")
-        cls.system = build_system(cls.model, device=DEVICE, **FEBIO)
+        cls.system = build_system(cls.model, device=DEVICE, **FEBIO_4_13)
         cls.results = run(cls.system)
 
     def test_what_the_case_holds(self):
@@ -407,7 +407,7 @@ class TrussChoiceTests(unittest.TestCase):
         ref, model = load("vl_fold_truss_chords")
         febio_flap = records(ref, "sx")[1][1][:, 0, :3].sum(axis=1)
         self.assertLess(febio_flap[-1], -100.0)  # kPa: FEBio's chord pushes
-        system = build_system(model, device=DEVICE, **{**FEBIO, "trusses": "tension-only"})
+        system = build_system(model, device=DEVICE, **{**FEBIO_4_13, "trusses": "tension-only"})
         results = run(system)
         self.assertEqual(len(results.states), 61)
         np.testing.assert_array_equal(self.chord_stress(results, "FlapChord")[1:], 0.0)
@@ -426,7 +426,7 @@ class TrussChoiceTests(unittest.TestCase):
     def test_smooth_is_within_its_bound_of_tension_only(self):
         _, model = load("vl_fold_truss_chords")
         w = 1e-4
-        system = build_system(model, device=DEVICE, truss_smoothing_strain=w, **{**FEBIO, "trusses": "smooth"})
+        system = build_system(model, device=DEVICE, truss_smoothing_strain=w, **{**FEBIO_4_13, "trusses": "smooth"})
         results = run(system)
         flap = self.chord_stress(results, "FlapChord")
         E = 150000.0
@@ -445,8 +445,10 @@ class TrussChoiceTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertIn(f"at most {E * w / 4.0:g}", rows[0].note)
         # A smoothing strain of zero is the tension-only law.
-        sharp = run(build_system(model, device=DEVICE, **{**FEBIO, "trusses": "tension-only"}))
-        zero = run(build_system(model, device=DEVICE, truss_smoothing_strain=0.0, **{**FEBIO, "trusses": "smooth"}))
+        sharp = run(build_system(model, device=DEVICE, **{**FEBIO_4_13, "trusses": "tension-only"}))
+        zero = run(
+            build_system(model, device=DEVICE, truss_smoothing_strain=0.0, **{**FEBIO_4_13, "trusses": "smooth"})
+        )
         np.testing.assert_allclose(zero.states[-1].displacement, sharp.states[-1].displacement, atol=1e-10)
         # And the rounded law ends within 1 percent of it in the network.
         np.testing.assert_allclose(network[-1], self.chord_stress(sharp, "Chords")[-1], rtol=0.01)

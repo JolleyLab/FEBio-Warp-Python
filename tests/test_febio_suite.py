@@ -43,9 +43,10 @@ stop on a negative Jacobian.
 FEBIO_STRATEGY: 36 problems FEBio ran with BFGS (the 18 described here,
 the four of the Ogden and Fung orthotropic materials, the seven of
 Mooney-Rivlin, the three of trans iso Mooney-Rivlin and the four of
-prestrain), with FEBio's value in
-every area (`**FEBIO`: its strategy, and its tangents, which dy17 needs for
-its mass damping): the twelve of NORM, dy02, and the five that the default
+prestrain), with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`:
+its strategy, and its tangents, which dy17 needs for its mass damping; FEBio
+at e71ed38, with the corrected damping stiffness, takes 2,526 iterations on
+dy17, as the default here): the twelve of NORM, dy02, and the five that the default
 strategy has in other modules (bt01, di01, di02, dy07, dy16). On CPU 16 take
 FEBio's steps and iterations (observed equal), and the norm then agrees to
 1e-10 (sh06: 1e-7), not only to the convergence tolerance. The other two,
@@ -77,7 +78,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.discretization.fields import FREE
 from febio_warp.io import read_feb
@@ -169,7 +170,7 @@ NORM = {
     "sh10": (1e-5, "quad4 shells, static, under a constant body force; FEBio: BFGS, 11 steps there and 10 here"),
     "dy17": (1e-5, "trusses, dynamic, 1000 steps, constant `body force` and mass damping; FEBio: BFGS"),
 }
-# With FEBio's value in every area (`**FEBIO`): problem: (linear solver,
+# With the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`): problem: (linear solver,
 # tolerance on the solution norm). The norm within its tolerance is the check
 # of the result; the counts are the evidence that the path is FEBio's. These
 # runs are 20 to 160 iterations, the same in every run on one machine, and on
@@ -297,7 +298,7 @@ class SuiteProblems(unittest.TestCase):
         # and the default in the other areas. With FEBio's strategy: FEBio's
         # value in every area, so that the path can be FEBio's
         # (analysis/choices.py).
-        chosen = dict(FEBIO) if nonlinear == "input" else dict(contact="febio")
+        chosen = dict(FEBIO_4_13) if nonlinear == "input" else dict(contact="febio")
         system = build_system(model, device=DEVICE, **chosen)
         results, states = run(system, keep_states=True, linear_solver=linear_solver)
         # FEBio's norm is that of its total solution vector, in which the

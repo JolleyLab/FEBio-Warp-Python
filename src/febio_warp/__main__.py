@@ -76,9 +76,11 @@ def main(argv=None):
             preset = p.add_mutually_exclusive_group()
             preset.add_argument(
                 "--preset",
-                choices=["febio", "febio_warp"],
+                choices=["febio", "febio_4_13", "febio_warp"],
                 default=None,
-                help="a named set of the settings above. febio: FEBio's behavior in every area. febio_warp: the "
+                help="a named set of the settings above. febio: FEBio's behavior in every area. febio_4_13: the "
+                "same with the stiffness of mass damping and of the slide-line as FEBio 4.13.0 had them, to follow "
+                "the iteration counts of that version. febio_warp: the "
                 "settings that suit FEBio-Warp where they are not FEBio's (the smooth contact potential, which is "
                 "another contact model; the exact material tangent). A single option given beside it comes first",
             )

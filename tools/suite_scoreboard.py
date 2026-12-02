@@ -13,7 +13,7 @@ tests were written against commit 986005f; nothing of it is copied here):
 1. `inspect_model` (analysis/steps.py) over every input of one module (solid by
    default): runnable or not, and the features that are missing.
 2. Every runnable input is run with FEBio's value in every area
-   (`build_system(model, **FEBIO)`), and the number of steps, the number of
+   (`build_system(model, **FEBIO_4_13)`), and the number of steps, the number of
    iterations and the norm of the solution at the free degrees of freedom are
    compared with the values the suite stores (code/linuxGoldStandards.py), as
    tests/test_febio_suite.py does.
@@ -106,12 +106,12 @@ def solve(path, device, linear_solver):
     """(steps, iterations, norm) of one input, as FEBio's -task=test counts them."""
     import numpy as np
 
-    from febio_warp.analysis.choices import FEBIO
+    from febio_warp.analysis.choices import FEBIO_4_13
     from febio_warp.analysis.steps import build_system, run
     from febio_warp.discretization.fields import FREE
     from febio_warp.io import read_feb
 
-    system = build_system(read_feb(path), device=device, **FEBIO)
+    system = build_system(read_feb(path), device=device, **FEBIO_4_13)
     results, states = run(system, keep_states=True, linear_solver=linear_solver)
     # FEBio's norm is that of its total solution vector, in which the
     # rotation of a beam node is the composed total (State.rotation_total).

@@ -32,7 +32,7 @@ import warp as wp
 import warp.sparse
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
@@ -647,7 +647,7 @@ class AgainstFebio(unittest.TestCase):
             qn.set("max_ups", 10)
         for tag, value in solver:
             control.child("solver").set(tag, value)
-        system = build_system(model, device=DEVICE, **FEBIO)
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
         lines = []
         run(system, log=lines.append)
         self.log = lines
@@ -723,7 +723,7 @@ class Limits(unittest.TestCase):
         record.child("qn_method").set("max_ups", 10)
         for tag, value in solver.items():
             record.set(tag, value)
-        system = build_system(model, device=DEVICE, **FEBIO)
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
         s = NewtonSettings.from_record(record)
         return solve_step(system, system.state(), 0.1, s, strategy=strategy_of(s))
 
@@ -769,7 +769,7 @@ class CurrentDevice(unittest.TestCase):
             control = model.steps[0].control
             control.set("time_steps", 3)
             control.child("solver").child("qn_method").set("max_ups", 10)
-            system = build_system(model, device=DEVICE, **FEBIO)
+            system = build_system(model, device=DEVICE, **FEBIO_4_13)
             with wp.ScopedDevice(current):
                 out = run(system)
             results.append(([s.iterations for s in out.states[1:]], out.states[-1].displacement))

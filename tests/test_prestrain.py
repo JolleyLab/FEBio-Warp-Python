@@ -50,7 +50,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
 from febio_warp.materials import model as api
@@ -435,7 +435,7 @@ class FebioAgreementTests(unittest.TestCase):
 
     def block(self, case, least=0.05):
         ref, model = load(case)
-        results = run(build_system(model, device=DEVICE, **FEBIO))
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
         _, u_ref = record_of(ref, "ux")
         _, s_ref = record_of(ref, "sx")
         u = np.stack([state.displacement for state in results.states])
