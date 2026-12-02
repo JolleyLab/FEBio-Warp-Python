@@ -236,6 +236,19 @@ class Terms(unittest.TestCase):
         solver.set("reform_augment", 1)
         self.assertTrue(NewtonSettings.from_record(solver).reform_augment)
 
+    def test_a_run_continues_with_its_multipliers(self):
+        """The multipliers and the distance at activation are in the restart
+        record of a State: a run continued from the second time step ends
+        where the whole run ends."""
+        for case in ("bk_node_distance", "bk_linear_constraint_set"):
+            with self.subTest(case=case):
+                system = self.system(case, steps=5, **FEBIO_4_13)
+                results, states = run(system, keep_states=True)
+                self.assertTrue(states[2].restart.terms)
+                continued = run(system, start=states[2])
+                end = results.states[-1].displacement
+                np.testing.assert_allclose(continued.states[-1].displacement, end, rtol=0, atol=1e-9 * abs(end).max())
+
     def test_a_run_can_be_repeated(self):
         """The multipliers return to zero when a system is run again."""
         system = self.system("bk_linear_constraint_set", steps=3, **FEBIO_4_13)
