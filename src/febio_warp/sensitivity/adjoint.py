@@ -37,11 +37,26 @@ Two ways to call it
                          `tape.backward(loss)` gives the whole chain.
 
 Limits of this template
-    Static equilibrium at the final state of a path-independent model.
+    Static equilibrium at the final state of a model whose history, if it
+    has any, is held as the forward run found it (`hold_history`: the
+    anchors of a tied or sticky interface).
     Outputs that read parameters or point data directly (a stress, say) need
     the explicit term dJ/dp, which is not wired here. Gradients through the
     steps of a dynamic run, also with contact, and through the history of
     a material are in over_steps.py (docs/design/sensitivity.md).
+
+History held as found (decision S3, and section 14 of the note)
+    A term that keeps something from one converged state to the next is
+    brought, before it is linearized at a stored State, to the history that
+    State was solved with. Built for the anchors of contact/anchored.py
+    (sticky and tied interfaces), which a kept State carries in its restart
+    record: `hold_history`. The anchors are then constants of the reverse
+    pass: which facet a point is held to, and where on it. The gradient is
+    that of the equilibrium with those anchors. It is not the derivative of
+    the run where the run would have placed an anchor elsewhere for another
+    value of the parameter, and with sticky contact, where an anchor is
+    chosen at an iterate, the forward result itself depends on the path of
+    the iteration.
 """
 
 from __future__ import annotations
@@ -51,7 +66,79 @@ import warp as wp
 import warp.sparse
 
 from ..assembly.system import State, System
+from ..contact.anchored import AnchoredPoints
 from ..solvers.linear.warp_linear import solve
+
+#: Terms with history that a kept State carries in its restart record in a
+#: form the adjoint puts back before it linearizes (`hold_history`). Their
+#: own `adjoint_ready` stays False: it says that the term alone, without
+#: the State's record, cannot be linearized at an earlier state.
+HISTORY_HELD = (AnchoredPoints,)
+
+
+def _has_shell_offset(term) -> bool:
+    offset = getattr(term, "shell_offset", None)
+    return offset is not None and bool(np.any(offset.numpy() != 0.0))
+
+
+def hold_history(system: System, state: State) -> None:
+    """Bring every term with history to the history `state` was solved
+    with, as the forward run found it (decision S3).
+
+    A term with `adjoint_ready` False is refused unless it is one whose
+    history a State carries (HISTORY_HELD). For those, `state` must be a
+    State that `run(system, keep_states=True)` kept, or one that has its
+    record (`equilibrate`, `read_state`), and is refused otherwise: the
+    anchors are read from
+    `state.restart.terms[term.name]` and given to the term by the call a
+    restart uses (`Term.set_restart_data`). The record is read and not
+    changed. Also refused: a tied interface with `offset_shells`, whose
+    stiffness is not the derivative of its force.
+    """
+    held = []
+    for term in system.terms:
+        if getattr(term, "adjoint_ready", True):
+            continue
+        if not isinstance(term, HISTORY_HELD):
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through this term are not built (its history is not kept per state)"
+            )
+        if _has_shell_offset(term):
+            # A tied interface with `offset_shells`: the point is held half
+            # a thickness from the facet along the facet's current normal,
+            # and the stiffness, FEBio's, leaves out the turning of that
+            # normal (contact/anchored.py, "Gradients"). There is no exact
+            # tangent to solve the adjoint with.
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through a tied interface with offset_shells are not built: its "
+                "stiffness leaves out the turning of the facet normal, as FEBio's does, and the derivative is not built"
+            )
+        held.append(term)
+    if not held:
+        return
+    if state.restart is None:
+        # A State made by hand, or one a run did not keep: the anchors it
+        # was solved with are not known. The refusal every term with
+        # history had before the anchors were read.
+        raise NotImplementedError(
+            f"{held[0].name!r}: gradients through this term are not built (its history is not kept per state) for a "
+            "State without its restart record, which holds the anchors: take the State from "
+            "run(system, keep_states=True)"
+        )
+    for term in held:
+        term.set_restart_data(state.restart.terms.get(term.name), state)
+
+
+def update_holding(system: System, state: State, record: State | None = None) -> None:
+    """`system.update(state)` with the history of `record` (default:
+    `state` itself) before and after it. After it too, because the update
+    of a term may choose anew (a sticky interface tests for attachment and
+    release in every update): what is linearized is the state as it was
+    solved, not a state one event further on."""
+    source = state if record is None else record
+    hold_history(system, source)
+    system.update(state)
+    hold_history(system, source)
 
 
 def adjoint_solve(
@@ -97,13 +184,8 @@ def adjoint_solve(
             "constraint) are not built: the adjoint solution is not spread to the dependent entries"
         )
     for term in system.terms:
-        # A term with state that an update changes (the attachments of sticky
-        # contact) would be brought to this state with the history of
-        # another: refused until the State carries that history.
-        if not getattr(term, "adjoint_ready", True):
-            raise NotImplementedError(
-                f"{term.name!r}: gradients through this term are not built (its history is not kept per state)"
-            )
+        # The history of a material is carried by the sweep over steps
+        # only; the anchors of an interface are held below (`hold_history`).
         if getattr(term, "history", False) and not through_history:
             raise NotImplementedError(
                 f"{term.name!r}: its material has history, so the gradient at one state is not the gradient of "
@@ -128,7 +210,9 @@ def adjoint_solve(
                 "gradients through a dynamic step at alpha_f = 1/2 (rhoi = 1) are not built: the derivative of "
                 "FEBio's energy-conserving stress correction is not in the tangent. rhoi below 1 has gradients"
             )
-    system.update(state)
+    # A term with state that an update changes is brought to the history
+    # this State was solved with, or refused (`hold_history`).
+    update_holding(system, state)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     rhs = wp.array(np.asarray(dJ_du) * system.fields.free, dtype=wp.vec3d, device=system.device)
@@ -163,7 +247,7 @@ def accumulate_parameter_gradients(system: System, state: State, lam: wp.array, 
         trial = state
     inner = wp.Tape()
     with inner:
-        system.update(trial)
+        update_holding(system, trial, state)
         R = system.residual(trial, requires_grad=True)
     inner.backward(grads={R: lam})
     totals = {key: wp.clone(array.grad) for key, array in params.items()}

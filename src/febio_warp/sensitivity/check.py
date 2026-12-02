@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..analysis.restart import equilibrate
 from ..analysis.steps import run
 from .adjoint import parameter_gradient
 from .over_steps import run_gradient
@@ -99,4 +100,54 @@ def check_parameter_gradients(
                     (values[0] - values[1]) / (2 * h),
                 )
             )
+    return rows
+
+
+def check_equilibrium_gradients(
+    system, state, output, rel_step: float = 1e-5, linear_solver: str = "auto", parameters=None, entries=None
+) -> list:
+    """Adjoint against central differences of the equilibrium at one kept
+    State, with its history held: for a model with anchors (a tied or
+    sticky interface), where the differences of the whole run would also
+    move where the anchors were placed.
+
+    The adjoint is `parameter_gradient` at `state`. Each difference solves
+    the static equations again from `state` with the parameter changed
+    (`equilibrate`), which starts from the anchors of `state` and, away
+    from an event, ends with them. The two then answer the same question:
+    how the equilibrium with these anchors moves with the parameter
+    (decision S3 of docs/design/sensitivity.md). `check_parameter_gradients`
+    answers the other one, how the end of the run moves.
+
+    Arguments and rows as `check_parameter_gradients`. The system is left
+    with its base parameters and at `state`.
+    """
+    _, dJ_du = output(state.u.numpy())
+    gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
+    known = system.parameters()
+    if parameters is not None:
+        unknown = [key for key in parameters if key not in known]
+        if unknown:
+            raise KeyError(f"not parameters of this system: {unknown}; it has {sorted(known)}")
+    rows = []
+    for key, array in known.items():
+        if parameters is not None and key not in parameters:
+            continue
+        base = array.numpy().copy()
+        for index in list(np.ndindex(base.shape))[:entries]:
+            h = rel_step * max(abs(base[index]), 1e-3)
+            values = []
+            for sign in (1.0, -1.0):
+                trial = base.copy()
+                trial[index] += sign * h
+                array.assign(trial)
+                moved, _ = equilibrate(system, state, method="static", linear_solver=linear_solver)
+                values.append(output(moved.u.numpy())[0])
+            array.assign(base)
+            rows.append(
+                GradientRow(
+                    key, index, float(base[index]), float(gradients[key][index]), (values[0] - values[1]) / (2 * h)
+                )
+            )
+    equilibrate(system, state, method="static", linear_solver=linear_solver)  # the terms back at `state`
     return rows
