@@ -442,3 +442,76 @@ Readings, and what was not obtained.
 | H1 | Whether the package has a fit of its own | (a) A plain Levenberg-Marquardt here. (b) SciPy's `least_squares` with the Jacobian passed in. (c) None: examples only | (a) for the examples and tests, since SciPy is not a dependency; it is some sixty lines and makes no claim beyond that. A user with SciPy can pass `displacement_jacobian` to `least_squares` as it is | MJ |
 | H2 | An input for a fit | FEBio's optimization input (`op` files: parameters by FEBio's names, an objective, the method) | Not built. Decision S5 (parameter names as FEBio writes them) comes first. With it, the suite's `op` problems could be run with this Jacobian and compared with FEBio's result | Steve, MJ |
 | H3 | Targets that are not the model's own shape | A distance to a surface from an image, as in FINESSE; weights; regularization of the directions the data do not determine | Not built and not examined: with such a target the misfit does not reach zero, and the singular values of section 11 say which combinations would need a prior | MJ |
+
+## 14. Gradients through history
+
+Design only, December 2, 2026 (Handoff K, K3-4). There is no code for this section. It says what the reverse sweep of section 2 needs once a step reads something that an earlier step left and that is not the displacement, velocity or acceleration: where the anchors of a tied or sticky interface go, and what a material with history would need of the State and of the terms. The first case to build is the anchors, once the State carries them (thread K2 of Handoff K); the material part stays design until a material with history is wanted.
+
+### What history there is
+
+"History" here is anything a term keeps from one converged state to the next. Today each such term keeps it itself, between calls, and gives a host copy to the restart record (`Term.restart_data`). The adjoint refuses every one of them (`adjoint_ready` False, or a refusal of its own), because linearizing at a stored State would bring the term to that State with the history of whichever state it saw last.
+
+| History | Where | How it is set | Kind |
+| --- | --- | --- | --- |
+| The attachment of a node of a `sticky` interface: facet and facet coordinates | `contact/sticky.py` | In the update after an iterate, when the node comes within `snap_tol`; released on `max_traction` | An event, decided at an iterate |
+| The anchor of a tied interface | Thread K2 | At activation, never released | An event, decided at a converged state |
+| The multiplier of an augmented constraint (`node distance`, `linear constraint` set) | `constraints/` | Summed over the augmentations of every time step, each from a converged iterate | A sum over iterates |
+| The distance of a `node distance` at activation; the offset of a `relative` condition | `constraints/`, `discretization/fields.py` | From the state a step starts from | A function of one earlier state |
+| The rotation of a beam's sections | `elements/beam_domain.py` | Composed from the increments of every iterate | A function of the iterates |
+| The velocity a static step keeps after a dynamic one | [steps.md](steps.md), section 13 | From the last dynamic state, and by the predictor | A function of earlier states |
+| The internal variables of a material (viscoelastic stresses, plastic strain, damage) | Not built for solids and shells | At the converged state of every time step, from the one before | A function of the state and of the history before it |
+
+### The sweep with history
+
+Write h_n for all history of state n. A step solves R_n(u_n; s_{n-1}, h_{n-1}, p) = 0 and then sets h_n = H_n(u_n, s_{n-1}, h_{n-1}, p). For an output J the sweep of section 2 gains one more adjoint, the sensitivity of J to the history in hand, and three lines:
+
+    g           = dJ/du_n as accumulated, plus what v_n, a_n and h_n pass to u_n:  g += (dH_n/du_n)^T hbar_n
+    K_n^T lambda_n = g
+    dJ/dp      += lambda_n . dR_n/dp + hbar_n . dH_n/dp
+    hbar_{n-1}  = lambda_n . dR_n/dh_{n-1} + (dH_n/dh_{n-1})^T hbar_n
+
+K_n = -dR_n/du_n at fixed h_{n-1}: the exact tangent of the step, as now. Nothing else changes: one transpose solve per step, and one reverse pass of the kernels of the step, which now include the kernel that writes h_n.
+
+### What it needs of the State
+
+| Need | Why | Today |
+| --- | --- | --- |
+| History in the State, as device arrays by term and name, with `requires_grad` | The sweep linearizes each stored State with the history that State was solved with, and seeds and reads the gradient of every history array | In the terms; host copies in `State.restart.terms` for a restart |
+| Two sets per time step: the history a step starts from (read only) and the one it leaves | A step is then a function from one State to the next, also for history, and a failed time step leaves nothing to undo. It is the split of trial and committed history that section 3 asks of the material layer, moved to the State | `commit` and `rollback` on the term |
+| Events stored with the State | Which facet a node is attached to, which pairs are in contact: integers, held as found in the forward run (decision S3) | Contact pairs are frozen per converged State; attachments are not stored per State |
+
+The restart record then needs nothing of its own for these terms: what a restart writes is the history of the State.
+
+### What it needs of the terms
+
+| Need | Why |
+| --- | --- |
+| `update` and `residual` read history from the State they are given and from nowhere else | So that the same call serves the forward step, the reverse pass and a linearization at any stored State |
+| The history a term leaves is written by a kernel with declared inputs and outputs, each element once | A tape then gives dH/du, dH/dh and dH/dp with no second implementation |
+| `linearize(exact=True)` is the derivative of the residual at fixed incoming history | For a material that updates its history inside the stress evaluation this is the consistent (algorithmic) tangent, which includes how the internal variables of the time step follow the strain of the time step. FEBio's tangent for such a material may or may not be that; it is checked per material against differences of the stress, as every tangent is |
+| A statement, per term, of what is held | The integer part of an event is held. The continuous part may be differentiable (below) |
+| Where a term cannot do this, `adjoint_ready` False and a reason | As now |
+
+### Three kinds, and what a gradient means for each
+
+- **A function of earlier converged states** (a material's internal variables, the activation distance, a `relative` offset, the kept velocity). Differentiable: the lines above are the derivative of the run, to the tolerance of its solves.
+- **An event at a converged state** (a tied anchor chosen at activation). The facet is held. The facet coordinates are the closest-point projection of the node at the state of the event, a smooth function of that state while the projection stays inside the facet: with the projection kernel on the tape of that one step, dH/du carries the gradient back through where the anchor was placed. Without it the anchor is a constant and the gradient misses that path. Between events the term is a set of linear springs with a constant tangent, so the reverse sweep sees nothing special there.
+- **A function of the iterates** (a sticky attachment made in the update after an iterate; a multiplier summed over augmentations; the rotations of a beam). The forward result depends on the path of the Newton iteration: on the strategy, the line search, the tolerance. The sweep can carry the history as found and differentiate the converged equations with it held or followed, and what it returns is then the derivative of the model with that history, which is not the derivative of the run. How far the two are apart is measurable case by case (run again with a tighter tolerance or another strategy and see what moves) and is reported with the gradient, not hidden. Two cases are closer than they look: a multiplier whose augmentation has converged tightly is the Lagrange multiplier of the constraint, a function of the converged state, and can be treated as such; and an attachment made at an iterate that then converges without the node moving along the facet differs from one made at the converged state by the tolerance of the step.
+
+### Order of work, and checks
+
+| # | Piece | Checked against |
+| --- | --- | --- |
+| 1 | The anchors of a tied or sticky interface in the State (thread K2), read by the reverse sweep as found; the term's `adjoint_ready` lifted between events | The gradient of a grasp on `st_grasp_quad4` with respect to the penalty and the material, away from an event, against central differences of the run; and a statement of how the differences move when the attachment state changes within the step of the difference |
+| 2 | The projection on the tape at the step of the event, for a tied anchor | A tied block whose anchor position matters to the output, against central differences that move the state of the event |
+| 3 | The multipliers of the augmented constraints in the State, held as found | `bk_node_distance` and `bk_linear_constraint_set`, with the augmentation tolerance tightened until the differences stop moving |
+| 4 | History arrays for a material, with one material that has an internal variable | A relaxation test on one element against the closed form, then central differences through several time steps |
+
+### Decision points
+
+| ID | Decision | Options | Proposed | For |
+| --- | --- | --- | --- | --- |
+| S11 | Where history lives | (a) In the State, as device arrays by term and name. (b) In the terms, with a copy per stored State made by the sweep | (a). It is what makes a step a function of the State, and it replaces the restart copies. (b) is less change today and repeats the restart mechanism on the device | Warp team, MJ |
+| S12 | A gradient where the run depends on its iterates | (a) Refuse. (b) Return the derivative of the model with the history as found, and say with it that it is not the derivative of the run, with a measure of the difference where one was taken | (b) for sticky attachments and converged multipliers, since the uses are fits and designs where the event is not meant to move; (a) stays the default until a case has been measured | MJ, Steve |
+| S13 | The anchor's own position | (a) A constant of the reverse sweep. (b) The projection on the tape of the event's step | (a) first, with the limit said; (b) when a design variable acts through where a suture or a clip takes hold | MJ |
+
