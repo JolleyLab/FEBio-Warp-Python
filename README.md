@@ -32,8 +32,9 @@ uv run examples/run_path/basic_example.py                                  # the
 implements it. `run` solves the input and writes a FEBio plot file (`.xplt`) and, where the input asks for
 them, FEBio's log data files beside it. The example
 prints each stage, compares the result with FEBio, and ends with adjoint gradients. Add
-`--device cuda:0` to `run`, or `cuda:0` after the example, to use a GPU. [Install](#install) has
-the details.
+`--device cuda:0` to `run`, or `cuda:0` after the example, to use a GPU; for runs on a GPU,
+install the `gpu` extra as well (`uv sync --extra dev --extra gpu`), which brings NVIDIA cuDSS, the
+linear solver on the device. [Install](#install) has the details.
 
 Where FEBio-Warp has a form of its own that suits a GPU and gradients better, FEBio's behavior is
 one argument away (`--febio`), and `run` prints the choices in use; see
@@ -94,7 +95,7 @@ settled design. What is still open, and who is asked, is on one page:
 | Elements | `elements/` | hex8, penta6 and tet4 solids; FEBio's three-field solid on hex8 and penta6 for uncoupled materials, in its penalty form; quad4 and tri3 shells; two-node trusses (regular, tension-only and smooth tension-only); springs; FEBio's beam (`linear-beam`, line2 and line3, static and dynamic). Mass for hex8, tet4 (FEBio's one-point rule), quad4 shell and truss | rigid bodies with unknowns; the augmented Lagrangian of the three-field solid | [Trusses and springs](docs/design/trusses_and_springs.md) ([diagram](docs/design/trusses_and_springs.md#2-from-the-input-to-a-term)), [elements](docs/design/elements.md) ([diagram](docs/design/elements.md#3-selection)) |
 | Unknowns and assembly | `discretization/`, `assembly/` | Unknowns by (node, variable); full assembly of residual and tangent into a block sparse matrix with a fixed pattern | How a new term enters the system ([open question](docs/design/open_questions.md#4-decisions-for-reviewers)); timing on a GPU at application size | [Run path](docs/design/run_path.md) ([diagram](docs/design/run_path.md#2-the-path), [decisions](docs/design/run_path.md#12-decision-points)), [assembly](docs/design/assembly.md) |
 | Loads and constraints | `loads/`, `constraints/` | Follower pressure; nodal loads; mass damping; a constant body force (`const`, `body force`); load curves on mass damping `C` and on contact `kc`; FEBio's four extend modes of a load curve; body loads on an element set, applied as FEBio applies them; fixed and prescribed displacements, also one value per node from a map; `normal displacement` on a surface, with `relative`; `prescribed deformation` of a node set; the `slide-line` constraint; a rigid body that is fixed or moved by the input (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`, a revolute joint with a prescribed rotation), as geometry | A body force that varies in space; rigid bodies that respond to load, their loads and other connectors; multipoint constraints | [Dynamics](docs/design/dynamics.md), [constraints](docs/design/constraints.md) ([diagram](docs/design/constraints.md#2-how-a-constrained-component-is-handled)) |
-| Solvers | `solvers/` | The Newton strategy the input asks for, as FEBio runs it (BFGS, Broyden, full or modified Newton), with FEBio's line search; a material's `tangent_scale` applied where the input states it; full Newton whatever the input asks and the exact material tangent as options; CG, BiCGSTAB and GMRES on the device; sparse LU on the host; optional cuDSS on the device, also with a pattern that only grows and factors reused across solves | Preconditioning for shells; transpose solve from cuDSS factors | [Run path](docs/design/run_path.md) ([one Newton iteration](docs/design/run_path.md#3-one-newton-iteration)), [linear solve](docs/design/linear_solve.md) ([diagram](docs/design/linear_solve.md#2-choosing-a-method)) |
+| Solvers | `solvers/` | The Newton strategy the input asks for, as FEBio runs it (BFGS, Broyden, full or modified Newton), with FEBio's line search; a material's `tangent_scale` applied where the input states it; full Newton whatever the input asks and the exact material tangent as options; CG, BiCGSTAB and GMRES on the device; sparse LU on the host; cuDSS on the device (the `gpu` extra; the default on a GPU), also with a pattern that only grows and factors reused across solves | Preconditioning for shells; transpose solve from cuDSS factors | [Run path](docs/design/run_path.md) ([one Newton iteration](docs/design/run_path.md#3-one-newton-iteration)), [linear solve](docs/design/linear_solve.md) ([diagram](docs/design/linear_solve.md#2-choosing-a-method)) |
 | Analysis | `analysis/` | Static and implicit dynamic steps (alpha_f = 1) with FEBio's automatic time stepper. Several steps in sequence, as FEBio runs them: each with its own `Control`, and with the conditions, loads and interfaces declared in it acting while it runs. `inspect` reports which records act in which step | alpha_f below 1; a static step after a dynamic one; rigid and initial conditions by step | [Run path](docs/design/run_path.md), [dynamics](docs/design/dynamics.md) ([one dynamic step](docs/design/dynamics.md#2-one-dynamic-step)), [several steps](docs/design/steps.md) ([diagram](docs/design/steps.md#2-a-run-over-steps), [decisions](docs/design/steps.md#7-decision-points)) |
 | Sensitivity | `sensitivity/` | Adjoint gradients through one equilibrium solve and through the steps of a dynamic run, also with self-contact and across the boundary between analysis steps; forward sensitivities of every displacement to chosen parameter directions, with the right-hand sides of all directions solved together | Material history; the radii and the exponent of the contact potential; the mass; transpose solve on cuDSS factors | [Sensitivity](docs/design/sensitivity.md) ([diagram](docs/design/sensitivity.md#2-forward-run-and-reverse-sweep)) |
 | Verification | `tests/`, `references/` | FEBio references for material points, single elements, small meshes and small problems; FEBio test suite problems; closure of an open mitral valve model. Quick and full test tiers, CPU and GPU | Field comparison against a pinned FEBio build; the remaining application inputs | [Verification](docs/design/verification.md) ([diagram](docs/design/verification.md#at-a-glance), [decisions](docs/design/verification.md#decision-points)) |
@@ -154,7 +155,7 @@ The project uses [uv](https://docs.astral.sh/uv/) for environments and
 [Ruff](https://docs.astral.sh/ruff/) for linting and formatting, as Warp does.
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev                                                      # CPU; add --extra gpu on a machine with a GPU
 uv run -m unittest discover -s tests -v                                  # quick tier, CPU, about two minutes
 FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v    # the same on a GPU
 FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v       # full tier, before merging
@@ -164,13 +165,21 @@ The tests run on CPU or on a GPU and come in two tiers; [CONTRIBUTING](CONTRIBUT
 has the details, with formatting and the pre-commit hooks.
 
 `uv sync` creates `.venv` with the versions recorded in `uv.lock`. The `dev` extra installs
-everything the tests use, including Warp. To use the package, the `warp` extra
-(`uv sync --extra warp`, or `pip install -e ".[warp]"`) installs Warp, which compiling and
-running a model needs, and SciPy, whose sparse LU is the default linear solver of a run
-(`"direct"`). A run never solves with a dense matrix: if `"direct"` is asked for and SciPy is
-not installed, the run stops at its start with an error that says so. Without the extra, `pip install -e .` installs only the model and the FEBio
-file readers and writers (`febio_warp.model`, `febio_warp.io`), which depend on NumPy alone
-and can be used inside 3D Slicer.
+everything the tests use on the CPU, including Warp. There are three ways to install the package:
+
+| Install | What it brings | For |
+| --- | --- | --- |
+| `pip install -e .` | NumPy only | The model and the FEBio file readers and writers (`febio_warp.model`, `febio_warp.io`), also inside 3D Slicer |
+| `pip install -e ".[warp]"`, `uv sync --extra warp` | Warp and SciPy | Compiling and running a model on the CPU |
+| `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 12 libraries; Linux and Windows) | Running a model on a GPU |
+| `pip install -e ".[gpu-cu13]"`, `uv sync --extra gpu-cu13` | As `gpu`, with the CUDA 13 libraries (NVIDIA driver 580 or later) | The same, where CUDA 13 is wanted; one of the two per environment |
+
+The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
+a GPU, SciPy's sparse LU on the CPU. On a GPU without a `gpu` extra a run still works, solves
+on one CPU core, and warns that it does: a valve model that takes 2.5 minutes with cuDSS took 18
+without. `run` prints the solver it chose. A solver asked for by name is never replaced, and a run
+never solves with a dense matrix: if the solver's package is not installed, the run stops at its
+start with an error that says what to install.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.19.0; see the

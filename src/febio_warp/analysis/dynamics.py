@@ -215,7 +215,7 @@ def update_kinematics(system: System, state: State, state0: State) -> None:
         )
 
 
-def initial_state(system: System, linear_solver: str = "direct") -> State:
+def initial_state(system: System, linear_solver: str = "auto") -> State:
     """The State at time zero of a dynamic step: at rest, with FEBio's
     initial accelerations.
 

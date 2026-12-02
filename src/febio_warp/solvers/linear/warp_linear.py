@@ -18,6 +18,14 @@ with NVIDIA cuDSS ("cudss", cudss.py). The interface does not assume
 symmetry: the verification note records that the open device and dilation
 models give a non-symmetric stiffness.
 
+The default method is "auto": the direct solve that suits the device of the
+matrix (`resolve`). On a CUDA device that is "cudss", which the "gpu" extra
+of the package installs ("gpu-cu13" for CUDA 13); on the CPU it is "direct". On a CUDA device without
+cuDSS it is "direct" too, with a warning, once, that the solve is on one CPU
+core and what to install: such a run is correct and slow (a valve model
+that takes 2.5 minutes with cuDSS took 18). A method asked for by its name
+is never replaced by another.
+
 No method solves with a dense matrix. "direct" once did where SciPy was not
 installed, without saying so, and a dense stiffness matrix of N unknowns
 takes 8 N^2 bytes: 59 GB at 86,000 unknowns, before LAPACK's copy of it.
@@ -31,6 +39,7 @@ from __future__ import annotations
 
 import importlib.util
 import time
+import warnings
 
 import numpy as np
 import warp as wp
@@ -38,7 +47,14 @@ import warp.optim.linear
 
 from ...assembly.system import SolveError
 
-METHODS = ("cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse")
+METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse")
+
+#: How to install cuDSS, for the messages here and in cudss.py.
+INSTALL_CUDSS = (
+    'install the "gpu" extra of this package (pip install "febio_warp[gpu]", or uv sync --extra gpu; '
+    '"gpu-cu13" in place of "gpu" for the CUDA 13 libraries), '
+    'or the packages themselves: uv pip install "nvmath-python[cu12]==1.0.1" cupy-cuda12x'
+)
 
 #: Counters of `factor` and `back_solve`, for measurements: how many of each,
 #: and the seconds spent in them. On a CUDA device the seconds include a wait
@@ -66,15 +82,61 @@ def _needs_scipy(method: str) -> SolverUnavailable:
     )
 
 
-def check_available(method: str) -> None:
+class SlowSolverWarning(UserWarning):
+    """The default linear solver of a run on a CUDA device is on the CPU,
+    because cuDSS is not installed."""
+
+
+def cudss_installed() -> bool:
+    """Whether nvmath-python and CuPy, through which cuDSS is reached, are
+    installed. Looks for the packages without importing them."""
+    return importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
+
+
+_warned_slow = False
+
+
+def resolve(method: str, device, warn: bool = True) -> str:
+    """The method that "auto" stands for on `device`; any other name is
+    returned as it is. "cudss" on a CUDA device where cuDSS is installed,
+    "direct" (the sparse LU of SciPy on the host) otherwise. On a CUDA
+    device without cuDSS a SlowSolverWarning says so, once per process."""
+    global _warned_slow  # noqa: PLW0603
+    if method != "auto":
+        return method
+    if not wp.get_device(device).is_cuda:
+        return "direct"
+    if cudss_installed():
+        return "cudss"
+    if warn and not _warned_slow:
+        _warned_slow = True
+        warnings.warn(
+            f"the model is on {wp.get_device(device)} and cuDSS is not installed, so the linear solves of this run "
+            "are done on one CPU core by SciPy's sparse LU, which is several times slower on models of "
+            f"practical size. To solve on the GPU, {INSTALL_CUDSS}. To keep the CPU solve without this "
+            'warning, ask for it by name: linear_solver="direct".',
+            SlowSolverWarning,
+            stacklevel=2,
+        )
+    return "direct"
+
+
+def check_available(method: str, device=None) -> None:
     """Raise now if `method` cannot run in this environment, so that a caller
     can ask before it builds a model: ValueError for a name that is not a
     method, SolverUnavailable where "direct" or "sparse" has no SciPy,
     cudss.CudssUnavailable where a cuDSS method has no nvmath-python or CuPy.
     The iterative methods are Warp's and always there. `run` asks this when
-    it starts (analysis/steps.py)."""
+    it starts (analysis/steps.py).
+
+    "auto" is checked as the method it stands for on `device`. Without a
+    device it passes if either of its two methods is installed."""
     if method not in METHODS:
         raise ValueError(f"linear solver must be one of {METHODS}")
+    if method == "auto":
+        if device is None and cudss_installed():
+            return
+        method = "direct" if device is None else resolve(method, device, warn=False)
     if method in ("direct", "sparse") and importlib.util.find_spec("scipy") is None:
         raise _needs_scipy(method)
     if method.startswith("cudss"):
@@ -267,11 +329,11 @@ class _CudssFactors(Factors):
             raise SolveError(str(err)) from err
 
 
-def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> Factors:
+def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Factors:
     """Factor A once, for `back_solve` on what is returned.
 
     FEBio counterpart: LinearSolver::Factor. The methods are those of
-    `solve`; "direct" and "sparse" are both the sparse LU of SciPy on the
+    `solve`; "auto" is the direct solve for the device of A (`resolve`); "direct" and "sparse" are both the sparse LU of SciPy on the
     host, and stop with SolverUnavailable where it is not installed. "cudss" analyses the pattern when it differs from the last one;
     "cudss-padded" and "cudss-reuse" factor on the pattern that only grows
     (cudss_reuse.py; the reuse of older factors by a Krylov solve belongs to
@@ -291,6 +353,7 @@ def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> F
     """
     if method not in METHODS:
         raise ValueError(f"linear solver must be one of {METHODS}")
+    method = resolve(method, A.values.device)
     t = time.perf_counter()
     if method in ("direct", "sparse"):
         factors = _HostFactors(A, method)
@@ -311,10 +374,12 @@ def factor(A, method: str = "direct", tol: float = 1e-13, columns: int = 0) -> F
     return factors
 
 
-def solve(A, b: wp.array, method: str = "direct", tol: float = 1e-13):
-    """Solve A x = b. Returns (x, iterations); x and b are vec3d arrays."""
+def solve(A, b: wp.array, method: str = "auto", tol: float = 1e-13):
+    """Solve A x = b. Returns (x, iterations); x and b are vec3d arrays.
+    "auto", the default, is the direct solve for the device of A (`resolve`)."""
     if method not in METHODS:
         raise ValueError(f"linear solver must be one of {METHODS}")
+    method = resolve(method, A.values.device)
     n = b.shape[0]
     # A solve that fails numerically (a singular matrix, a non-finite result)
     # is a failed step: SolveError, so the time stepper can cut the step. A

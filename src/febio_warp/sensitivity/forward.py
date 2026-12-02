@@ -489,7 +489,7 @@ def parameter_sensitivity(
     system: System,
     state: State,
     directions,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     exact: bool = True,
     rel_step: float = 1e-5,
     stencil: int = 2,
@@ -547,7 +547,7 @@ def run_sensitivity(
     system: System,
     states: list,
     directions,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     at=(-1,),
     rel_step: float = 1e-5,
     stencil: int = 2,
@@ -730,7 +730,7 @@ def displacement_jacobian(
     directions,
     entries=None,
     at: int = -1,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     **options,
 ) -> np.ndarray:
     """The Jacobian of the displacements of chosen entries, at one state of
@@ -771,7 +771,7 @@ def output_jacobian(
     directions,
     output,
     at: int = -1,
-    linear_solver: str = "direct",
+    linear_solver: str = "auto",
     **options,
 ) -> np.ndarray:
     """The Jacobian of any outputs of one state of a run with respect to

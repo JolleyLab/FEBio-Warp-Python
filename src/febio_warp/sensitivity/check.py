@@ -37,7 +37,7 @@ class GradientRow:
 
 
 def check_parameter_gradients(
-    system, output, rel_step: float = 1e-5, linear_solver: str = "direct", parameters=None, entries=None
+    system, output, rel_step: float = 1e-5, linear_solver: str = "auto", parameters=None, entries=None
 ) -> list:
     """Adjoint against central differences for every parameter of `system`.
 
