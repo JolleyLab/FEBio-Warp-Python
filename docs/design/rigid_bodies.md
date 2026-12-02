@@ -1,6 +1,6 @@
 # Rigid bodies as unknowns, joints under load, and the rigid wall
 
-Design note, December 2, 2026 (v0.2). Design only for the bodies: the rigid wall is built (section 13), nothing else. v0.2: `main` gained an augmentation loop the same day, which changes decision R4; the wall's area rule is corrected in section 4.6. Nothing here is settled. It is the first deliverable of thread K1 of Handoff K, written before the code so that it can be read and corrected first.
+Design note, December 2, 2026 (v0.3). Built since, each on its own branch and recorded in section 13: the rigid wall, the elimination, and bodies with open components in static and dynamic steps. v0.3: decision R4 as MJ answered it; section 13. v0.2: `main` gained an augmentation loop the same day, which changes decision R4; the wall's area rule is corrected in section 4.6. Nothing here is settled. It is the first deliverable of thread K1 of Handoff K, written before the code so that it can be read and corrected first.
 
 **Scope.** A rigid body that responds to load (up to six unknowns per body), the nodes that follow it, its mass and inertia in a dynamic step, the loads and conditions of FEBio's `Rigid` section, the connectors between two bodies, and the `rigid_wall` constraint, all in FEBio's formulation (decision W1 of [valve_workflow.md](valve_workflow.md), taken by MJ on December 2: FEBio's rigid system). It also fixes the mechanism by which unknowns are eliminated, which the linear constraints of thread K3 share (decision B1 of [constraints.md](constraints.md), route A). A rigid body that the input fixes or moves in all six components stays as it is: geometry, without unknowns (`constraints/rigid_parts.py`).
 
@@ -16,7 +16,7 @@ Design note, December 2, 2026 (v0.2). Design only for the bodies: the rigid wall
 - **The matrix pattern stays fixed.** The blocks that the elimination adds are known when the system is built, from which term blocks touch a dependent entry in any step.
 - **The rotation of a body is a quaternion, kept in the State.** Within a time step FEBio composes the rotation increments through the Cayley transform and applies the total to the rotation at the start of the time step. The entry `rigid rotation` holds FEBio's rotation vector, which is what a prescribed rotation sets and what the solution norm counts.
 - **The same mechanism serves linear constraints** (K3): a dependent entry with constant coefficients in place of the arm of a rigid node.
-- **Nearly every joint input of the suite uses augmented Lagrangian.** When this note was first written the run path had no augmentation loop; `main` has one since December 2 (`System.augmentations`, added with the prestrain constraints), and the connectors are planned on it (section 9, decision R4).
+- **Nearly every joint input of the suite uses augmented Lagrangian.** The loop for it is in the Newton solver on `main` since December 2 (added with the prestrain constraints), and thread K3 adds the hook of a term to it, `Term.augment(state, naug)` (MJ's answer to decision R4). The connectors and the wall use that hook; K1 builds no loop.
 - **The rigid wall is a plane, and independent of all of this**: a penalty force on the nodes of a surface, with a constant normal.
 - **Gradients.** The rigid wall in penalty form is differentiable. A system with a body that has unknowns is not, at first: it says so (`adjoint_ready` False) and the adjoint refuses it. Section 8 says what a gradient through a body would need and where the result depends on the iterates.
 
@@ -195,7 +195,7 @@ This is choice (a) of decision R1. It gives FEBio's reduced matrix entry for ent
 | --- | --- | --- |
 | Rigid system | The inertial force and moment and the mass blocks of every body (dynamic steps); `rigid_force`, `rigid_moment` and the other rigid loads; the update of section 5.4 | One term for all bodies, on the device, a row per body. The rotational mass block is not a number times the identity, so it is written by the term, as the beam writes its rotational inertia |
 | A rigid part | Nothing, as today's geometry part: no stiffness and no element mass. Mass, center and inertia of the body are integrated once on the host when the system is built, by FEBio's formulas | `FERigidSolidDomain` |
-| Connector | One term per connector type, with its 16 blocks between two bodies, its multipliers as history (committed with the time step), and `augment` (decision R4) | The lock first; then revolute and prismatic. Each is read in full before it is built |
+| Connector | One term per connector type, with its 16 blocks between two bodies, its multipliers as history (committed with the time step), and `augment`, the hook of thread K3 (decision R4) | The lock first; then revolute and prismatic. Each is read in full before it is built |
 | Rigid wall | One term on the node entries of its surface: the gap, the force and the n n^T blocks on the diagonal of each node; the nodal area from the reference geometry by FEBio's rule; `offset` on a load curve | Independent of the rest and built first (K1-4). Goes through the `Constraints` section, refused today, which is lifted for this type; K3 lifts it for its own types |
 
 ### 5.6 Conditions by step
@@ -213,7 +213,7 @@ As the handoff has it, with what the reading adds.
 | K1-1b | Bodies with free components, static: the entries, the update, `rigid_force` and `rigid_moment` with `LOAD` | `ri01`, `ri03`, `ri07`, `sh42`, `sh44`; and `bk_rigid_lid_moved` run on the new path, which must give what the geometry path gives |
 | K1-1c | Dynamics: mass, inertia, initial conditions; `FOLLOW` and `TARGET` | `dy05`; a generated block on an elastic one against FEBio |
 | K1-2 | Conditions by step | `ms04`; a generated two-step input, released in step 2 |
-| K1-3 | The lock, on the augmentation loop `main` now has; revolute, prismatic and the older `rigid joint` | `rj01`, `rj05`, `ri02`, `ri04` to `ri06`, then the rest |
+| K1-3 | The lock, with `augment` on K3's hook; revolute, prismatic and the older `rigid joint` | `rj01`, `rj05`, `ri02`, `ri04` to `ri06`, then the rest |
 | K1-5 to K1-7 | Contact against a body with unknowns; the clip's last stage; outputs | As the handoff |
 
 ## 7. The conventions of the body state, as FEBio has them
@@ -256,7 +256,7 @@ Stated plainly, as the handoff asks.
 None of these contradicts the handoff's plan; each changes a detail of it.
 
 - **The `ri` problems need more than free components.** `ri02`, `ri04`, `ri05` and `ri06` need the older `rigid joint` with augmented Lagrangian, `ri08` needs `rigid_cable`, `ri10` and `ri11` the two rotation conditions that the reading refuses today. With bodies alone: `ri01`, `ri03`, `ri07`, and `ri09` once a rigid shell part is read.
-- **The joints of the suite are augmented Lagrangian.** Every joint input that sets `laugon` sets it to 1, and the default of the lock is `AUGLAG`. So "penalty form, then augmented Lagrangian" holds as an order of building, but no suite input verifies a joint in penalty form. The loop the connectors need was added to `main` on December 2 with the prestrain constraints (`solvers/nonlinear/newton.py`, after `FENewtonSolver::DoAugmentations`: an object with `augment(state, naug)` in `System.augmentations`, a reformation where FEBio makes one, `reform_augment` read). The lock also has a third form, `LAGMULT`, with multipliers as equations.
+- **The joints of the suite are augmented Lagrangian.** Every joint input that sets `laugon` sets it to 1, and the default of the lock is `AUGLAG`. So "penalty form, then augmented Lagrangian" holds as an order of building, but no suite input verifies a joint in penalty form. The loop was added to `main` on December 2 with the prestrain constraints (`solvers/nonlinear/newton.py`, after `FENewtonSolver::DoAugmentations`), and thread K3 adds the hook `Term.augment(state, naug) -> bool` to it (branch `mattjolley/augmentation-loop`): a term returns True when its multipliers have converged, otherwise replaces them and returns False; it keeps the multipliers of the last converged time step itself. The lock also has a third form, `LAGMULT`, with multipliers as equations.
 - **`auto_penalty` of the lock acts only in the augmentation check**, and only with `gaptol` or `angtol`. The published clip step names penalties of 100 with `auto_penalty`, so it depends on the loop too.
 - **`rigid_moment` has two load types that run.** `FOLLOW` is an error at initialization. `rigid_force` with `FOLLOW` has no stiffness.
 - **The arms follow alpha_f.** Rows use the arm interpolated between the last state and the current one; columns use the current arm. With `alpha_f` below 1 (K3-1) the left and right matrices of section 5.2 differ, which the table allows for.
@@ -270,7 +270,7 @@ None of these contradicts the handoff's plan; each changes a detail of it.
 | R1 | How the elimination is done on the device | (a) At the level of the system, on the block buffer and the residual, by kernels over the dependent entries; a matrix product only for a matrix whose pattern changes. (b) A matrix product L^T K T for everything. (c) Every term assembles into body rows | (a). FEBio's matrix, a fixed pattern, no change in a term, and the same table serves K3 | MJ, Warp team |
 | R2 | How body unknowns enter the field table | Two entries per body after the node entries, masked per step like every entry. Or a system of their own beside the nodal one | Two entries | MJ, Steve |
 | R3 | Bodies with no open component | Keep them on the geometry path of November 29. Or move every body to the new path, where a fully prescribed body is a body whose six components are prescribed | Keep, so that every existing test is unchanged and such a body costs nothing. One test runs a moved body on both paths. The revolute joint placed at its angle ([deviations.md](deviations.md), row 8d) stays on the geometry path only | MJ |
-| R4 | The augmentation loop | Settled by `main` on December 2: the Newton loop calls `augment(state, naug)` of every object in `System.augmentations` after a converged iteration. Left to decide: whether a connector, and the wall with `AUGLAG`, join that list as they are | Use it as it is; a connector term is also an entry of the list. Nothing is added to `newton.py` for this | MJ |
+| R4 | The augmentation loop | Answered by MJ, December 2: K3 builds it, as the hook `Term.augment(state, naug)` on the loop `main` has. K1 builds none | The connector terms and the wall with `AUGLAG` define `augment` and nothing else; what they need of the hook that it lacks is reported to K3 | Decided |
 | R5 | `LAGMULT`: multipliers as equations | Build; refuse | Refuse for now. It adds unknowns of a third kind; no input in hand needs it | MJ |
 | R6 | A gradient through a body with unknowns | Within K1, after K1-3, for static steps (section 8). Or later, with K3-4 | Later. The reduction is written so that it does not stand in the way | MJ, Warp team |
 | R7 | Parent bodies and the older rigid solver | Build; refuse | Refuse. No suite input among those named uses them | Steve |
@@ -311,3 +311,38 @@ Masking and steps ([run_path.md](run_path.md), [steps.md](steps.md)); the replay
 | `dy03` (a ball falling on a wall, dynamic) | 40 (40) | 167 (167) | 1.0e-11 | 1.2e-11 |
 
 With a Gauss rule for the nodal area, `co08`, `co10` and `tu03` gave the same counts (their surfaces are flat and regular) and `dy03` gave 165 iterations and a norm 7 percent away; FEBio run on the same input showed the two part at the first iterate in contact, which is how the rule was found. The gradient with respect to `penalty` agrees with central differences on a small block. Not built: augmented Lagrangian for the wall, a wall declared in a step, facets other than quad4 and tri3. The wall force at a prescribed component is not added to the nodal reaction force, and that is not compared with FEBio.
+
+
+**Dependent entries (K1-1a), December 2**, branch `mattjolley/dependent-entries` (`assembly/reduction.py`, `tests/test_reduction.py`). Decision R1 (a) as proposed: a table of dependent entries and three kernels in `System` (carry the residual, carry the blocks, spread a vector). On a hand-built table over a small elastic problem, with two masters for one entry, a prescribed master, an entry that keeps two components, and row matrices that are not the transposes of the column matrices, the matrix of the linear solve, the residual and the product agree with the dense product L K T to 1e-12, on CPU and on a Tesla P100. The adjoint and the forward sensitivities refuse a system with a table. `newton.py` is not touched by it.
+
+**Bodies with open components (K1-1b), December 2**, branch `mattjolley/rigid-body-unknowns` (`constraints/rigid_system.py`, `tests/test_rigid_unknowns.py`), on top of the branch above. As sections 5.1 and 5.4 propose, with one difference: the body state is held by the rigid system term and committed with the time step, as the beam domain holds its rotations, and is not yet a record of the State. The kinematics of the bodies are computed on the host, since the bodies are few; the nodes are placed and their arms formed by kernels.
+
+| Input | What it has | Steps (FEBio) | Iterations (FEBio) | Norm |
+| --- | --- | --- | --- | --- |
+| `ri01` | A body free in all six, tied nodes, `rigid_force` | 10 (10) | 30 (30) | 4e-13 |
+| `ri03` | Two translations open, a translation and a rotation prescribed | 10 (10) | 41 (41) | 2e-12 |
+| `ri07` | A knee: the patella free about one axis, springs | 8 (8) | 81 (81) | 3e-13 |
+| `co42` | The sticky peel input as published, its body free in x and about y | 27 (27) | 241 (241) | 5e-13 |
+| `dy05` | A rigid element under a body force, dynamic | 10 (10) | 10 (10) | 9e-16 |
+
+The same on CPU and on a Tesla P100. Generated cases against FEBio 4.13.0 (`e4df3f8`), displacement of every logged node at every state:
+
+| Case | What it has | Agreement | Iterations |
+| --- | --- | --- | --- |
+| `bk_rigid_lid_released` | A translation open in one step of four, prescribed before and after | 2.7e-12 | FEBio's 52 |
+| `bk_rigid_lid_reopened` | A rotation FEBio opens when a condition of a step ends | 2.2e-12 | FEBio's 30 |
+| `bk_rigid_tied_free` | Tied nodes and a free rotation | 4.3e-12 | FEBio's 26 |
+| `rb_spin` | A skewed body spun up by moments, dynamic, symmetric stiffness | 2.5e-12 | FEBio's, in every time step |
+| `rb_spin_from_zero` | The same from time zero, non-symmetric stiffness, BFGS | 8.1e-13 | FEBio's, in every time step |
+
+A moved body (`bk_rigid_lid_moved`, `bk_rigid_lid_top_level`) gives the same displacements on the geometry path and on the new one, to round-off (decision R3 as proposed).
+
+**What the building found, beyond section 4.**
+
+- **A symmetric stiffness keeps the upper triangle.** Where the input asks for `symmetric_stiffness` symmetric, which is the default, FEBio stores the upper triangle of its matrix. The rotational mass block of a body is not symmetric, so the solve sees its upper triangle mirrored. Without this the spinning body converged in fewer iterations than FEBio's; with it the iterations are FEBio's in every time step. It will matter for the connectors too, whose stiffness is not symmetric (FEBio warns there).
+- **The stiffness of a time step is formed before its first residual** (`FENewtonSolver::QNInit`), when the angular momentum of the body and its rate are still those of the last state.
+- **The initial angular acceleration is scaled by beta dt^2.** In the mass matrix of the initial accelerations FEBio sets 1 / (beta dt^2) to 1 for the translation of a body and not for its rotation block. Followed; the reference `rb_spin_from_zero` holds it.
+- **The composed rotation increment is written into the Newton loop's total increment**, which the convergence norm counts: one small addition to `newton.py`, a call of a term's `write_total_increment` where the beam's hook is called. No effect was measured on the cases above.
+- **Contact on a body with unknowns is refused for now.** The contact terms keep their stiffness in a matrix of their own, which the elimination does not carry yet (piece K1-5): what K1 needs of `contact/` is one place where the system may transform that matrix.
+
+Not built yet: a `rigid` condition declared in a step (`ms04`), a dynamic step after a static one with such a body, initial velocities, clamped shell nodes and rigid shell parts (`sh42`, `sh44`, `sh16`, `ri09`, `sh01`), the load types `FOLLOW` and `TARGET`, connectors, outputs.
