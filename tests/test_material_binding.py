@@ -191,9 +191,10 @@ class MaterialBinding(unittest.TestCase):
                 febio_c = np.array(c_rec["values"])[1:, 0, :]
                 self.assertLess(abs(mine_c - febio_c).max() / abs(febio_c).max(), 1e-10)
                 compared += 1
-        # Nine of the first models, three of Ogden unconstrained and two of
-        # Fung-ortho-compressible.
-        self.assertEqual(compared, 14)
+        # Nine of the first models, three of Ogden unconstrained, two of
+        # Fung-ortho-compressible, three of the coupled Mooney-Rivlin and
+        # Veronda-Westmann, one fiber on its own and four mixtures with a fiber.
+        self.assertEqual(compared, 22)
 
     def test_what_is_not_interpreted_is_reported(self):
         for record, expected in (
@@ -255,6 +256,157 @@ class MaterialBinding(unittest.TestCase):
         self.assertIsNone(bound)
         # The uncoupled form refuses a negative shear modulus; the compressible one does not check it.
         bound, issues = bind_material(material("Fung orthotropic", **{**fung, "G12": -1.0}), uncoupled=True)
+        self.assertIsNone(bound)
+
+    def test_fiber_property_and_axes_of_a_mixture(self):
+        """A fiber material takes its direction from <fiber> ("vector" or
+        "angles") in the frame of the mixture it is a solid of: n0 = Qp f
+        (FEElasticFiberMaterial::FiberVector with FEMaterial::GetLocalCS).
+        The stress of the fiber is along F n0, which shows the direction."""
+
+        def fiber(kind, **children):
+            return Record("fiber", attrs={"type": kind}, children=[Record(k, value=v) for k, v in children.items()])
+
+        def solid(*extra):
+            return Record(
+                "solid",
+                attrs={"type": "fiber-pow-linear"},
+                children=[Record("E", value=100.0), Record("lam0", value=1.05), Record("beta", value=2.5), *extra],
+            )
+
+        def mixture(fiber_solid, *extra):
+            ground = Record(
+                "solid", attrs={"type": "neo-Hookean"}, children=[Record("E", value=1.0), Record("v", value=0.3)]
+            )
+            return Record("material", attrs={"type": "solid mixture"}, children=[ground, fiber_solid, *extra])
+
+        # "vector" is normalized; "angles" are spherical, in degrees.
+        bound, issues = bind_material(mixture(solid(fiber("vector", vector=[3.0, 0.0, 4.0]))))
+        self.assertIsNotNone(bound, issues)
+        np.testing.assert_allclose(bound.geometry["solid[1].fiber"], [0.6, 0.0, 0.8], atol=1e-15)
+        self.assertEqual(bound.model.param_names[2:], ("solid[1].E", "solid[1].lam0", "solid[1].beta"))
+        bound, _ = bind_material(mixture(solid(fiber("angles", theta=90.0, phi=30.0))))
+        np.testing.assert_allclose(bound.geometry["solid[1].fiber"], [0.0, 0.5, np.sqrt(0.75)], atol=1e-15)
+        bound, _ = bind_material(mixture(solid(fiber("angles"))))  # FEBio's defaults: the local x axis
+        np.testing.assert_allclose(bound.geometry["solid[1].fiber"], [1.0, 0.0, 0.0], atol=1e-15)
+
+        # The mixture's mat_axis turns the fiber. With the fiber along local
+        # x and a = (0, 0, 1), the fiber is the global z axis: a stretch
+        # along z loads it and a stretch along x does not.
+        axis = Record(
+            "mat_axis",
+            attrs={"type": "vector"},
+            children=[Record("a", value=[0.0, 0.0, 1.0]), Record("d", value=[1.0, 0.0, 0.0])],
+        )
+        turned, issues = bind_material(mixture(solid(fiber("angles")), axis))
+        self.assertIsNotNone(turned, issues)
+        ground, _ = bind_material(material("neo-Hookean", E=1.0, v=0.3))
+        along_z = np.diag([1.0, 1.0, 1.2])[None]
+        along_x = np.diag([1.2, 1.0, 1.0])[None]
+        extra_z = one_pass_at_points(turned, along_z)[0] - one_pass_at_points(ground, along_z)[0]
+        extra_x = one_pass_at_points(turned, along_x)[0] - one_pass_at_points(ground, along_x)[0]
+        self.assertGreater(extra_z[0, 2, 2], 1.0)
+        self.assertLess(abs(extra_z[0] - np.diag([0.0, 0.0, extra_z[0, 2, 2]])).max(), 1e-12)
+        self.assertLess(abs(extra_x).max(), 1e-12)
+
+        # What FEBio refuses, or this code does not read, is reported.
+        for record, expected in (
+            (mixture(solid()), "solid[1].fiber-pow-linear.fiber"),  # no <fiber>
+            (mixture(solid(fiber("user"))), "solid[1].fiber-pow-linear.fiber type 'user'"),
+            # FEBio reads no mat_axis on a fiber material itself.
+            (mixture(solid(fiber("angles"), axis)), "solid[1].fiber-pow-linear.mat_axis"),
+            (
+                mixture(solid(fiber("angles"), Record("tension_only", value=0))),
+                "solid[1].fiber-pow-linear.tension_only",
+            ),
+        ):
+            bound, issues = bind_material(record)
+            self.assertIsNone(bound, expected)
+            self.assertIn(expected, {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        # FEFiberPowLinear wants lam0 > 1 (FE_RANGE_GREATER).
+        at_one = Record(
+            "solid",
+            attrs={"type": "fiber-pow-linear"},
+            children=[Record("E", value=100.0), Record("lam0", value=1.0), fiber("angles")],
+        )
+        bound, issues = bind_material(mixture(at_one))
+        self.assertIsNone(bound)
+        self.assertTrue(any("out of range" in i.note for i in issues))
+
+    def test_uncoupled_solid_mixture(self):
+        """<material type="uncoupled solid mixture">: the sum of the
+        deviatoric parts of its solids, with the mixture's own bulk modulus
+        (FEUncoupledElasticMixture). A solid may leave its k out."""
+
+        def mixture(*children, **own):
+            return Record(
+                "material",
+                attrs={"type": "uncoupled solid mixture"},
+                children=[Record(k, value=v) for k, v in own.items()] + list(children),
+            )
+
+        mr = Record(
+            "solid", attrs={"type": "Mooney-Rivlin"}, children=[Record("c1", value=2.0), Record("c2", value=0.5)]
+        )
+        vw = Record(
+            "solid",
+            attrs={"type": "Veronda-Westmann"},
+            children=[Record("c1", value=1.0), Record("c2", value=0.8), Record("k", value=0.0)],
+        )
+        record = mixture(mr, vw, k=70.0, pressure_model="default")
+        # An uncoupled material is for an element that adds the volumetric part.
+        bound, issues = bind_material(record)
+        self.assertTrue(any("uncoupled" in i.note for i in issues if i.status == NOT_SUPPORTED))
+        bound, issues = bind_material(record, uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(bound.model.formulation, "uncoupled")
+        self.assertEqual(dict(bound.model.options)["pressure_model"], "default")
+        self.assertEqual(
+            bound.model.param_names,
+            ("k", "solid[0].c1", "solid[0].c2", "solid[0].k", "solid[1].c1", "solid[1].c2", "solid[1].k"),
+        )
+        values = dict(zip(bound.model.param_names, bound.param_values()))
+        self.assertEqual((values["k"], values["solid[0].k"]), (70.0, 0.0))
+        total, tangent = one_pass_at_points(bound, F)
+        parts = [
+            bind_material(material("Mooney-Rivlin", c1=2.0, c2=0.5, k=1.0), uncoupled=True)[0],
+            bind_material(material("Veronda-Westmann", c1=1.0, c2=0.8, k=1.0), uncoupled=True)[0],
+        ]
+        each = [one_pass_at_points(b, F) for b in parts]
+        np.testing.assert_allclose(total, each[0][0] + each[1][0], rtol=1e-13, atol=1e-13)
+        np.testing.assert_allclose(tangent, each[0][1] + each[1][1], rtol=1e-13, atol=1e-13)
+        # The sum is deviatoric: the pressure is the element's to add.
+        self.assertLess(abs(np.trace(total, axis1=1, axis2=2)).max(), 1e-13)
+
+        # The mixture needs its own k, built with FEBio's default pressure
+        # model, and takes uncoupled solids only.
+        bound, issues = bind_material(mixture(mr, vw), uncoupled=True)
+        self.assertIsNone(bound)
+        self.assertIn("uncoupled solid mixture.k", {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        bound, issues = bind_material(mixture(mr, vw, k=70.0, pressure_model="NIKE3D"), uncoupled=True)
+        self.assertIsNone(bound)
+        coupled = Record(
+            "solid", attrs={"type": "neo-Hookean"}, children=[Record("E", value=1.0), Record("v", value=0.3)]
+        )
+        bound, issues = bind_material(mixture(mr, coupled, k=70.0), uncoupled=True)
+        self.assertIsNone(bound)
+        self.assertTrue(any("uncoupled models" in i.note for i in issues))
+
+    def test_febio_defaults_of_the_isotropic_laws(self):
+        """Arruda-Boyce's N is 1 where an input leaves it out (FEArrudaBoyce's
+        constructor) and a Yeoh term left out is zero; c1 and c2 of
+        Mooney-Rivlin have no default."""
+        bound, issues = bind_material(material("Arruda-Boyce", mu=3.0, k=100.0), uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(dict(zip(bound.model.param_names, bound.param_values()))["N"], 1.0)
+        bound, issues = bind_material(material("Yeoh", c1=3.0, c3=0.2, k=100.0), uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(bound.param_values(), [3.0, 0.0, 0.2, 0.0, 0.0, 0.0, 100.0])
+        bound, issues = bind_material(material("Mooney-Rivlin", c1=3.0, k=100.0), uncoupled=True)
+        self.assertIsNone(bound)
+        self.assertIn("Mooney-Rivlin.c2", {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        # FECoupledMooneyRivlin wants c1 > 0 and k > 0.
+        bound, issues = bind_material(material("coupled Mooney-Rivlin", c1=0.0, c2=1.0, k=100.0))
         self.assertIsNone(bound)
 
     def test_element_and_material_share_status_codes(self):

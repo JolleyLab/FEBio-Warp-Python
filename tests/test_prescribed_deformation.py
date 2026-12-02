@@ -38,7 +38,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 
 # The material point inputs, all of which this run path runs. The uncoupled
-# ones (Holzapfel-Gasser-Ogden, Ogden, Fung orthotropic) run on the
+# ones (Holzapfel-Gasser-Ogden, Ogden, Fung orthotropic, Mooney-Rivlin,
+# Veronda-Westmann, Arruda-Boyce, Yeoh, the uncoupled mixture) run on the
 # three-field solid, as in FEBio
 # (elements/three_field_domain.py). The first is in the quick tier.
 QUICK = ("mp_neo_hookean_general",)
@@ -56,6 +57,14 @@ FULL = (
     "mp_ogden_unconstrained_general",
     "mp_fung_ortho_compressible_biaxial",
     "mp_fung_ortho_compressible_general",
+    "mp_coupled_mooney_rivlin_biaxial",
+    "mp_coupled_mooney_rivlin_general",
+    "mp_coupled_veronda_westmann_general",
+    "mp_fiber_exp_pow_uniaxial",
+    "mp_mix_fiber_exp_pow_uniaxial",
+    "mp_mix_fiber_exp_pow_general",
+    "mp_mix_fiber_pow_linear_uniaxial",
+    "mp_mix_fiber_pow_linear_general",
 )
 UNCOUPLED = (
     "mp_hgo_uncoupled_biaxial",
@@ -66,6 +75,14 @@ UNCOUPLED = (
     "mp_ogden_uncoupled_general",
     "mp_fung_orthotropic_biaxial",
     "mp_fung_orthotropic_general",
+    "mp_mooney_rivlin_uniaxial",
+    "mp_mooney_rivlin_general",
+    "mp_veronda_westmann_general",
+    "mp_arruda_boyce_general",
+    "mp_yeoh_uniaxial",
+    "mp_yeoh_general",
+    "mp_mix_uncoupled_fibers_uniaxial",
+    "mp_mix_uncoupled_fibers_general",
 )
 
 

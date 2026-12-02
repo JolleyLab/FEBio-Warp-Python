@@ -61,16 +61,37 @@ PARAMETERS = {
     # Fung orthotropic with three different moduli (kPa; not a fit to data).
     "fung_ortho_compressible": _FUNG,
     "fung_orthotropic": _FUNG,
+    # The isotropic laws (kPa; not fits to data). c2 of Mooney-Rivlin is
+    # nonzero so that the I2 terms are exercised, and Yeoh has all six terms.
+    "mooney_rivlin": dict(c1=120.0, c2=35.0, k=5000.0),
+    "coupled_mooney_rivlin": dict(c1=120.0, c2=35.0, k=5000.0),
+    "veronda_westmann": dict(c1=40.0, c2=1.7, k=5000.0),
+    "coupled_veronda_westmann": dict(c1=40.0, c2=1.7, k=5000.0),
+    "arruda_boyce": dict(mu=90.0, N=3.5, k=5000.0),
+    "yeoh": dict(c1=60.0, c2=-9.0, c3=14.0, c4=2.0, c5=-0.6, c6=0.3, k=5000.0),
+    # One fiber family (kPa; not fits to data). beta is above 2 so that the
+    # tangent is continuous where the fiber switches on, and the coupled
+    # exponential law has lam0 above 1 so that the rest state is off the
+    # switch.
+    "fiber_exp_pow": dict(alpha=3.0, beta=2.5, ksi=50.0, mu=8.0, lam0=1.02),
+    "fiber_exp_pow_uncoupled": dict(alpha=3.0, beta=2.5, ksi=50.0, mu=8.0, k=5000.0),
+    "fiber_pow_linear": dict(E=300.0, lam0=1.08, beta=2.5),
+    "fiber_pow_linear_uncoupled": dict(E=300.0, lam0=1.08, beta=2.5, k=5000.0),
 }
 
 # Material axes for models that need them: an arbitrary rotation, so that no
 # test passes only because the axes line up with the global ones.
 AXES = np.array([[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]])
+# The fiber of the fiber materials in the local frame: a unit vector along
+# no axis of it.
+FIBER = np.array([2.0, -1.0, 2.0]) / 3.0
+FIBER_MODELS = ("fiber_exp_pow", "fiber_exp_pow_uncoupled", "fiber_pow_linear", "fiber_pow_linear_uncoupled")
 GEOMETRY = {
     "hgo_unconstrained": {"mat_axis": AXES.reshape(9)},
     "hgo_uncoupled": {"mat_axis": AXES.reshape(9)},
     "fung_ortho_compressible": {"mat_axis": AXES.reshape(9)},
     "fung_orthotropic": {"mat_axis": AXES.reshape(9)},
+    **{name: {"mat_axis": AXES.reshape(9), "fiber": FIBER} for name in FIBER_MODELS},
 }
 
 # Models compared with FEBio through stored FEBio runs
@@ -87,6 +108,9 @@ def closed_form_for(name):
     if name in ("hgo_unconstrained", "fung_ortho_compressible", "fung_orthotropic"):
         form = getattr(febio_closed_forms, name)
         return lambda F, **params: form(F, AXES, **params)
+    if name in FIBER_MODELS:
+        form = getattr(febio_closed_forms, name)
+        return lambda F, **params: form(F, AXES, FIBER, **params)
     return febio_closed_forms.CLOSED_FORMS.get(name)
 
 
@@ -168,7 +192,7 @@ class MaterialInterfaceTests(unittest.TestCase):
         for model in model_api.all_models():
             with self.subTest(model=model.name):
                 states = None
-                if model.name == "hgo_uncoupled":
+                if model.name in ("hgo_uncoupled", "fiber_exp_pow_uncoupled", "fiber_pow_linear_uncoupled"):
                     # Under a pure volume change the deviatoric deformation is a
                     # rotation, so both fiber strains are exactly zero: the
                     # point where the fibers switch on. The stress is continuous

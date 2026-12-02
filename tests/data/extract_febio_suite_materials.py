@@ -27,6 +27,11 @@ _FUNG = ("E1", "E2", "E3", "G12", "G23", "G31", "v12", "v23", "v31", "c", "k")
 # FEBio's defaults for parameters an input may leave out (the Ogden terms:
 # c = 0 and m = 1, FEOgdenMaterial's constructor).
 DEFAULTS = {f"c{j}": 0.0 for j in range(1, 7)} | {f"m{j}": 1.0 for j in range(1, 7)}
+# Per type, where a tag has another default or none: Arruda-Boyce's N is 1
+# (FEArrudaBoyce's constructor), and c1, c2 of the two-constant laws have no
+# default (the Yeoh terms do: zero, as above).
+TYPE_DEFAULTS = {"Arruda-Boyce": {"N": 1.0}}
+NO_DEFAULTS = ("Mooney-Rivlin", "coupled Mooney-Rivlin", "Veronda-Westmann", "coupled Veronda-Westmann")
 
 # FEBio type -> (FEBio-Warp model name, parameter tags the model takes)
 MODELS = {
@@ -34,6 +39,12 @@ MODELS = {
     "Ogden unconstrained": ("ogden_unconstrained", ("cp", *_OGDEN_TERMS)),
     "Fung orthotropic": ("fung_orthotropic", _FUNG),
     "Fung-ortho-compressible": ("fung_ortho_compressible", _FUNG),
+    "Mooney-Rivlin": ("mooney_rivlin", ("c1", "c2", "k")),
+    "coupled Mooney-Rivlin": ("coupled_mooney_rivlin", ("c1", "c2", "k")),
+    "Veronda-Westmann": ("veronda_westmann", ("c1", "c2", "k")),
+    "coupled Veronda-Westmann": ("coupled_veronda_westmann", ("c1", "c2", "k")),
+    "Arruda-Boyce": ("arruda_boyce", ("mu", "N", "k")),
+    "Yeoh": ("yeoh", (*(f"c{j}" for j in range(1, 7)), "k")),
     "neo-Hookean": ("neo_hookean", ("E", "v")),
     "isotropic elastic": ("isotropic_elastic", ("E", "v")),
     "isotropic Lee-Sacks": ("lee_sacks_isotropic", ("c0", "c1", "c2", "k")),
@@ -66,8 +77,11 @@ def main(suite):
             for tag in tags:
                 child = element.find(tag)
                 try:
-                    if child is None and tag in DEFAULTS:
-                        values.append(DEFAULTS[tag])
+                    ftype = element.get("type")
+                    defaults = DEFAULTS if ftype not in NO_DEFAULTS else {}
+                    defaults = {**defaults, **TYPE_DEFAULTS.get(ftype, {})}
+                    if child is None and tag in defaults:
+                        values.append(defaults[tag])
                         continue
                     if child is None or child.get("type") in ("map", "math"):
                         raise ValueError

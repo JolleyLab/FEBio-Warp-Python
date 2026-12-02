@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Eighty-eight small FEBio 4.0 input files for features the FEBio test suite
+One hundred and four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -30,7 +30,12 @@ refined as needed). Older references name a GCC 13 build of the same commit or
 of `552138d`; where a case has been remade with the pinned build its values did
 not change (`ch_truss_chords`). They are not remade for the build string alone.
 
-FEBio-Warp is compared with these references in `tests/`. Compared today: four inputs with a
+FEBio-Warp is compared with these references in `tests/`. Compared today: sixteen material point
+inputs added December 2 for leaflet and patch materials (the pinned build): `mp_mooney_rivlin_*`,
+`mp_coupled_mooney_rivlin_*`, `mp_veronda_westmann_general`, `mp_coupled_veronda_westmann_general`,
+`mp_arruda_boyce_general`, `mp_yeoh_*`, a fiber on its own (`mp_fiber_exp_pow_uniaxial`) and fibers in
+a `solid mixture` and an `uncoupled solid mixture` with material axes on the mixture
+(`mp_mix_fiber_exp_pow_*`, `mp_mix_fiber_pow_linear_*`, `mp_mix_uncoupled_fibers_*`); four inputs with a
 prestrain material, `ps_neo_hookean_point`, `ps_fung_point`, `ps_ogden_uncoupled_point` and
 `ps_block_held`, written by `generate_prestrain.py` (`tests/test_prestrain.py`, the pinned build;
 docs/design/materials.md); the

@@ -12,12 +12,14 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 45 of those (December 1, 2026). Of these, 38
+and the coverage report accepts 54 of those (December 2, 2026). Of these, 45
 are compared with FEBio: the 24 of the two groups below here with full Newton, five in
 other test modules, dy02 with FEBio's strategy only, the four with two
-analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, and the four
-of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48), with
-FEBio's strategy only. The 18 of the first groups that FEBio ran with BFGS
+analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, the four
+of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48) and the
+seven of Mooney-Rivlin (mi03, mi09, mi26, mi27, mi30, tu01, tu02), with
+FEBio's strategy only. Two more that Veronda-Westmann makes runnable, oi01
+and oi03, are tests of FEBio's output with no stored norm. The 18 of the first groups that FEBio ran with BFGS
 are run with FEBio's strategy as well (analysis/choices.py, `nonlinear`).
 
 EXACT: FEBio ran these with full Newton (max_ups 0), or its quasi-Newton path
@@ -36,8 +38,9 @@ solution norm at the end agrees to FEBio's convergence tolerance. Two of
 them, di03 and sh06, need the line search to run at all: without it they
 stop on a negative Jacobian.
 
-FEBIO_STRATEGY: 22 problems FEBio ran with BFGS (the 18 described here and
-the four of the Ogden and Fung orthotropic materials), with FEBio's value in
+FEBIO_STRATEGY: 29 problems FEBio ran with BFGS (the 18 described here,
+the four of the Ogden and Fung orthotropic materials and the seven of
+Mooney-Rivlin), with FEBio's value in
 every area (`**FEBIO`: its strategy, and its tangents, which dy17 needs for
 its mass damping): the twelve of NORM, dy02, and the five that the default
 strategy has in other modules (bt01, di01, di02, dy07, dy16). On CPU 16 take
@@ -199,6 +202,16 @@ FEBIO_STRATEGY = {
     "ma02": ("direct", 1e-10),  # Ogden unconstrained
     "ma12": ("direct", 1e-10),  # Fung orthotropic (uncoupled), on the three-field solid
     "ma48": ("direct", 1e-10),  # Fung-ortho-compressible
+    # Added December 2, 2026 with Mooney-Rivlin (uncoupled), all on the
+    # three-field solid: FEBio's counts on CPU, and the norm to 3e-12 or
+    # better. mi03 has max_ups 1; tu02 moves a rigid body by the input.
+    "mi03": ("direct", 1e-10),
+    "mi09": ("direct", 1e-10),
+    "mi26": ("direct", 1e-10),
+    "mi27": ("direct", 1e-10),
+    "mi30": ("direct", 1e-10),
+    "tu01": ("direct", 1e-10),
+    "tu02": ("direct", 1e-10),
 }
 # dy02 is here only: an undamped beam swinging under a constant body force,
 # followed over 168 dynamic steps at dtol 1e-3, so what each step leaves at
@@ -341,7 +354,7 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other nineteen problems FEBio ran with BFGS, with FEBio's strategy; about 30 s on CPU")
+    @full_tier("the other 26 problems FEBio ran with BFGS, with FEBio's strategy; about 40 s on CPU")
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

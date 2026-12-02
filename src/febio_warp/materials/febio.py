@@ -15,7 +15,14 @@ What is interpreted
     type                the registered model with that FEBio type string
     "solid mixture"     its <solid> children, composed with compose.solid_mixture;
                         children are labelled solid[0], solid[1], ... in file
-                        order, so a parameter is named "solid[0].E"
+                        order, so a parameter is named "solid[0].E". The
+                        mixture's own mat_axis is composed with the axes of
+                        each solid, as FEMaterial::GetLocalCS does
+    "uncoupled solid mixture"
+                        its <solid> children, all uncoupled, composed with
+                        compose.uncoupled_solid_mixture; the mixture's own k
+                        and pressure_model. A child may leave its k out
+                        (FEBio wants it zero there)
     "prestrain elastic", "uncoupled prestrain elastic"
                         the <elastic> child at F Fp (prestrain.py), with the
                         generator "prestrain gradient": `ramp`, and `F0` as
@@ -29,6 +36,9 @@ What is interpreted
                         (FEBio: the curve value multiplies the parameter)
     density             kept on the material; no constitutive kernel reads it
     mat_axis            type "vector" (a, d), built as FEMat3dVectorMap does
+    fiber               of a fiber material: type "vector" (<vector>) or
+                        "angles" (<theta>, <phi> in degrees), a unit vector in
+                        the frame of mat_axis
     options             int / bool / enum parameters such as pressure_model must
                         match the option the model was built with
 
@@ -47,7 +57,7 @@ import warp as wp
 from . import model as material_model
 from . import models  # noqa: F401  (registers the models)
 from . import prestrain as prestrain_material
-from .compose import solid_mixture
+from .compose import UNCOUPLED_MIXTURE_TYPE, solid_mixture, uncoupled_solid_mixture
 from .geometry import axes_from_element_vectors, axes_from_vectors
 from .voigt import VI, VJ, zeros66
 
@@ -263,7 +273,39 @@ def _resolve_prestrain(record, issues, where, maps):
     return model, values, curves, geometry, density
 
 
-def _resolve(record, issues, path="", maps=None):
+def _fiber_vector(record):
+    """The unit vector of a <fiber> property, or None with the reason.
+
+    FEBio counterparts: FEConstValueVec3 ("vector") and
+    FESphericalAnglesVectorGenerator ("angles": theta from the local x axis
+    in the x-y plane, phi from the local z axis, in degrees, 0 and 90 where
+    not given), normalized as FEVec3dValuator::unitVector does.
+    """
+    kind = record.attrs.get("type")
+    if any("lc" in c.attrs or c.attrs.get("type") for c in record.children):
+        return None, "a load curve or a map on the fiber"
+    if kind == "vector":
+        child = record.child("vector")
+        value = child.value if child is not None else record.value
+        try:
+            vector = np.asarray(value, dtype=float).ravel()
+        except (TypeError, ValueError):
+            return None, "three numbers are expected"
+        if vector.size != 3:
+            return None, "three numbers are expected"
+    elif kind == "angles":
+        theta = np.radians(float(record.get("theta", 0.0)))
+        phi = np.radians(float(record.get("phi", 90.0)))
+        vector = np.array([np.cos(theta) * np.sin(phi), np.sin(theta) * np.sin(phi), np.cos(phi)])
+    else:
+        return None, 'only "vector" and "angles" are read'
+    norm = np.linalg.norm(vector)
+    if norm == 0.0:
+        return None, "a zero vector"
+    return vector / norm, ""
+
+
+def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
     """Model, values, load-curve ids, geometry and density of one material record.
 
     `record` is a model Record with attrs["type"] and the parameters as
@@ -279,13 +321,14 @@ def _resolve(record, issues, path="", maps=None):
     if febio_type in prestrain_material.TYPES:
         return _resolve_prestrain(record, issues, where, maps)
 
-    if febio_type == "solid mixture":
+    if febio_type in ("solid mixture", UNCOUPLED_MIXTURE_TYPE):
+        uncoupled = febio_type == UNCOUPLED_MIXTURE_TYPE
         solids = record.all("solid")
         parts = []
         for i, child in enumerate(solids):
             label = f"solid[{i}]"
             inner: dict = {}
-            sub = _resolve(child, issues, path=f"{label}.", maps=inner)
+            sub = _resolve(child, issues, path=f"{label}.", maps=inner, bulk_modulus_optional=uncoupled)
             if sub[0] is None:
                 return None, values, curves, geometry, density
             for febio_name in inner:
@@ -301,10 +344,47 @@ def _resolve(record, issues, path="", maps=None):
         for c in record.children:
             if c.tag == "density":
                 density = float(c.value)
+            elif c.tag == "k" and uncoupled:
+                values["k"] = float(c.value)
+                if "lc" in c.attrs:
+                    curves["k"] = int(c.attrs["lc"])
+            elif c.tag == "pressure_model" and uncoupled:
+                # The mixture is built with FEBio's default pressure model.
+                if str(c.value).strip() != "default":
+                    issues.append(
+                        MaterialIssue(
+                            "material parameter",
+                            f"{where}.{c.tag}",
+                            NOT_SUPPORTED,
+                            f"{c.value!r}; this model is built with 'default'",
+                        )
+                    )
+            elif c.tag == "mat_axis":
+                # The mixture's own axes Qp. FEBio composes them with those
+                # of each solid, Qp Q (FEMaterial::GetLocalCS); a fiber
+                # material has none of its own, so its fiber is Qp f.
+                kind = c.attrs.get("type")
+                if kind != "vector" or c.child("a") is None or c.child("d") is None:
+                    issues.append(MaterialIssue("material parameter", f"{where}.mat_axis type {kind!r}", NOT_SUPPORTED))
+                    continue
+                Qp = axes_from_vectors(
+                    np.asarray(c.child("a").value, dtype=float), np.asarray(c.child("d").value, dtype=float)
+                )
+                used = False
+                for label, cm in parts:
+                    for f in cm.geometry:
+                        if f.name.endswith("mat_axis"):
+                            key = f"{label}.{f.name}"
+                            geometry[key] = Qp @ np.asarray(geometry.get(key, np.eye(3)), dtype=float).reshape(3, 3)
+                            used = True
+                if not used:
+                    issues.append(
+                        MaterialIssue("material parameter", f"{where}.mat_axis", NO_EFFECT, "isotropic solids")
+                    )
             elif c.tag != "solid":
-                # A mixture's own mat_axis composes with its children's in
-                # FEBio (FEElasticMixture); that is not done here yet.
                 issues.append(MaterialIssue("material parameter", f"{where}.{c.tag}", NOT_SUPPORTED))
+        if uncoupled and "k" not in values:
+            issues.append(MaterialIssue("material parameter", f"{where}.k", NOT_SUPPORTED, "missing"))
         if len(parts) < 2:
             issues.append(
                 MaterialIssue(
@@ -316,7 +396,11 @@ def _resolve(record, issues, path="", maps=None):
             )
             return None, values, curves, geometry, density
         try:
-            model = solid_mixture("mixture(" + ", ".join(m.name for _, m in parts) + ")", parts)
+            names = ", ".join(m.name for _, m in parts)
+            if uncoupled:
+                model = uncoupled_solid_mixture(f"uncoupled_mixture({names})", parts)
+            else:
+                model = solid_mixture(f"mixture({names})", parts)
         except ValueError as err:
             issues.append(MaterialIssue("material", where, NOT_SUPPORTED, str(err)))
             return None, values, curves, geometry, density
@@ -330,9 +414,17 @@ def _resolve(record, issues, path="", maps=None):
 
     options = dict(model.options)
     declares_axes = any(f.name == "mat_axis" for f in model.geometry)
+    declares_fiber = any(f.name == "fiber" for f in model.geometry)
     for c in record.children:
         tag = c.tag
-        if tag in model.param_names:
+        if tag == "fiber" and declares_fiber:
+            vector, note = _fiber_vector(c)
+            if vector is None:
+                kind = c.attrs.get("type")
+                issues.append(MaterialIssue("material parameter", f"{where}.fiber type {kind!r}", NOT_SUPPORTED, note))
+            else:
+                geometry["fiber"] = vector
+        elif tag in model.param_names:
             values[tag] = float(c.value)
             if "lc" in c.attrs:
                 curves[tag] = int(c.attrs["lc"])
@@ -369,6 +461,18 @@ def _resolve(record, issues, path="", maps=None):
                         NOT_SUPPORTED,
                     )
                 )
+            elif declares_fiber:
+                # FEBio does not read it there (the input is refused): the
+                # frame of a fiber comes from the mixture it is in, or from
+                # the element (ElementData of type mat_axis).
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.mat_axis",
+                        NOT_SUPPORTED,
+                        "FEBio reads no mat_axis on a fiber material; give it on the mixture",
+                    )
+                )
             elif declares_axes:
                 geometry["mat_axis"] = axes_from_vectors(
                     np.asarray(c.child("a").value, dtype=float),
@@ -399,6 +503,12 @@ def _resolve(record, issues, path="", maps=None):
     # gives it, for the models that record one (`param_defaults`: the unused
     # terms of Ogden). For the others the default is not applied yet.
     defaults = dict(model.param_defaults)
+    if bulk_modulus_optional and model.formulation == "uncoupled":
+        # A solid of an uncoupled mixture: FEUncoupledMaterial's k is 0
+        # unless the input gives it, and it is not used (FEUncoupledMaterial::Init).
+        defaults.setdefault("k", 0.0)
+    if declares_fiber and "fiber" not in geometry and not any(c.tag == "fiber" for c in record.children):
+        issues.append(MaterialIssue("material parameter", f"{where}.fiber", NOT_SUPPORTED, "missing"))
     for name in model.param_names:
         if name not in values and name in defaults:
             values[name] = float(defaults[name])

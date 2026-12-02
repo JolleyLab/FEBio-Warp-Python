@@ -17,6 +17,27 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 - **Evidence.** FEBio's closed forms, transcribed independently in `tests/febio_closed_forms.py`: stress and tangent to 1e-14 over 66 states. FEBio runs with the pinned build: ten stored material-point inputs to 1e-10, at the point and through the run path, the uncoupled ones on the three-field solid. Every parameter set of the FEBio suite for the four types (nine sets). FEBio's tangents for all four are the exact derivative of the stress (central differences, 1e-9).
 - **One difference from FEBio, below what a comparison sees.** FEBio sets two eigenvalues of b equal when they differ by less than 1e-12 and evaluates the Ogden stress at the corrected values. Here the tangent decides its branch on the corrected values, as FEBio does, and the stress and energy use the values as computed, because a corrected value would send the adjoint of one principal stress to another eigenvalue.
 
+**Leaflet and patch materials (December 2, 2026).** Ten more FEBio solid types, a second kind of mixture, and the mixture's own axes:
+
+| FEBio type | File | Form | Checked against FEBio |
+| --- | --- | --- | --- |
+| `Mooney-Rivlin`, `coupled Mooney-Rivlin` | `models/mooney_rivlin.py` | uncoupled; coupled | closed forms; material-point inputs; seven suite problems |
+| `Veronda-Westmann`, `coupled Veronda-Westmann` | `models/veronda_westmann.py` | uncoupled; coupled | closed forms; material-point inputs |
+| `Arruda-Boyce` | `models/arruda_boyce.py` | uncoupled | closed form; material-point input |
+| `Yeoh` | `models/yeoh.py` | uncoupled | stress as the others; tangent see below |
+| `fiber-exp-pow`, `fiber-pow-linear` | `models/fiber.py` | coupled | closed forms; material-point inputs, alone and in a `solid mixture` |
+| `fiber-exp-pow-uncoupled`, `fiber-pow-linear-uncoupled` | `models/fiber.py` | uncoupled | closed forms; material-point inputs in an `uncoupled solid mixture` |
+| `uncoupled solid mixture` | `compose.py` | uncoupled | material-point inputs |
+
+- **The uncoupled laws in (I1, I2)** share one stress and one tangent (`invariant_dev_stress_and_tangent`), which is what `FEMooneyRivlin`, `FEVerondaWestmann` and `FEArrudaBoyce` each write out.
+- **Yeoh's tangent** is the one place that is not FEBio's. `FEYeoh::DevTangent` has 2 W11 / J where the derivative of `FEYeoh::DevStress` has 4 W11 / J. The model has the derivative, which the adjoint needs. FEBio's logged tangent equals ours plus exactly that difference, to 1e-10 (`mp_yeoh_uniaxial`, `mp_yeoh_general`); the stress agrees as for the others. [deviations.md](deviations.md), row 8i and question 24.
+- **A fiber** is n0 = Q f: f from the material's `<fiber>` property (`vector` or `angles`), Q the frame the fiber sits in. Both are geometry fields (`mat_axis`, `fiber`) and carry gradients. FEBio reads no `mat_axis` on a fiber material itself (it refuses the input), so Q comes from the mixture or from the element, and the binding reports a `mat_axis` given on the fiber.
+- **The tension switch** is FEBio's, with its thresholds: `fiber-exp-pow` switches stress and tangent on at In - lam0^2 >= machine epsilon and the energy at >= 0; with mu > 0 the stress jumps there, as FEBio's does. With beta = 2 the tangent jumps there too. Nothing is smoothed; a smooth form would be an addition and is not built.
+- **`uncoupled solid mixture`** sums the deviatoric parts of uncoupled solids and has a bulk modulus and pressure model of its own; the k of a solid is carried and not read, as in FEBio, and may be left out. A coupled solid inside it, which FEBio also takes, is refused.
+- **A mixture's own `mat_axis`** is composed with the axes of each solid, Qp Q (`FEMaterial::GetLocalCS`), for both kinds of mixture. Per-element axes on a mixture are still refused.
+- **Evidence** (FEBio 4.13.0 at `e4df3f8`, CPU and a Quadro RTX 8000): FEBio's closed forms for stress and tangent to 1e-12 and the conformance checks for all ten (`tests/test_material_interface.py`), every parameter set the suite uses for the six isotropic laws (29 of `Mooney-Rivlin`); sixteen material-point inputs, stress and tangent at ten states to 1e-10 at the point and to 1e-9 through the run path, the uncoupled ones on the three-field solid; suite problems `mi03`, `mi09`, `mi26`, `mi27`, `mi30`, `tu01` and `tu02` with FEBio's steps and iterations ([verification.md](verification.md)).
+- **Not carried over:** `Arruda-Boyce unconstrained`; the other fiber laws (`fiber-exp-linear`, `fiber-NH`, `fiber-exp-pow-linear`, ...); `continuous fiber distribution`; damage and viscoelastic wrappers, which most suite inputs with fibers use.
+
 **Prestrain (December 1, 2026).** `materials/prestrain.py` is FEBio's `prestrain elastic` and `uncoupled prestrain elastic`: the child material under `<elastic>` evaluated at F Fp, with Fp = (1 - ramp) I + ramp F0 from the generator `prestrain gradient`. It is built from the child's functions when the kernel is compiled, as a solid mixture is, so it wraps any solid model here. `ramp` is a float parameter (an input may put it on a load curve); F0 is a geometry field of nine numbers, the identity by default, constant from the input or one matrix per element from `<ElementData data_type="mat3">`, the way FEBio's mapped parameter reads it. Both carry gradients, so the sensitivity of a result to the prestretch is available.
 
 - **The uncoupled form** returns the child's deviatoric stress at F Fp, and the volumetric part is the wrapper's own bulk modulus and pressure model at the J of F, as `FEUncoupledMaterial` adds it. The three-field solid does exactly that with no change.
@@ -144,7 +165,7 @@ A model can be written in this form, close to the FEBio source, or from its ener
 
 - **Solid mixture.** `solid_mixture(name, [(label, model), ...])` returns a model whose energy, stress and tangent are the sums of its children, as `FEElasticMixture` does. Each child reads its own slice of `p` and `g`. Names and parameter ranges are prefixed by label (`ground.E`, `fiber1.fiber`), matching nested XML. Mixtures nest, and keep the one-pass tangent when every child has one.
 - **Uncoupled.** An uncoupled model supplies its deviatoric functions only. `volumetric.py` provides `U`, `U'` and `U''` for FEBio's four pressure models. A multi-field element combines them. Following Jeff, they are not summed in a displacement element, and coupled models are the default.
-- **Later, same mechanism:** mixture weights, uncoupled mixtures, damage and viscoelastic wrappers.
+- **Later, same mechanism:** mixture weights, damage and viscoelastic wrappers. (Uncoupled mixtures were built on December 2, 2026.)
 
 ### Failure inside a kernel
 
