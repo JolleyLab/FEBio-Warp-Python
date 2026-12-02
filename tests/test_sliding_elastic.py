@@ -219,7 +219,11 @@ class SearchTests(unittest.TestCase):
         # Candidates from Warp's bounding volume hierarchy of the target
         # against every facet tried: the same facet and the same facet
         # coordinates at every integration point, for triangles and quads,
-        # with either orientation, at states with large random moves.
+        # with either orientation, at states with large random moves. The
+        # facet is the same one; its coordinates agree to round-off, since
+        # the two searches are two compiled kernels. Measured on CUDA with
+        # Warp 1.20.0: 12 of 3456 coordinates differ, by 2.1e-15 at most
+        # (none on CPU, and none on either device with Warp 1.19.0).
         for case in (CASE, CASE + "_flipped", "se_patch_to_quad_target"):
             _, model = load(case)
             system = build_system(model, device=DEVICE)
@@ -234,7 +238,7 @@ class SearchTests(unittest.TestCase):
                     found[search] = (term.hit.numpy().copy(), term.where.numpy().copy())
                 self.assertTrue((found["all"][0] >= 0).all(), case)
                 np.testing.assert_array_equal(found["bvh"][0], found["all"][0], err_msg=case)
-                np.testing.assert_array_equal(found["bvh"][1], found["all"][1], err_msg=case)
+                np.testing.assert_allclose(found["bvh"][1], found["all"][1], rtol=0, atol=1e-12, err_msg=case)
 
 
 class QuadTargetTangentTests(ForceAndTangentTests):

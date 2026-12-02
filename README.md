@@ -187,8 +187,8 @@ never solves with a dense matrix: if the solver's package is not installed, the 
 start with an error that says what to install.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
-`.python-version`. Warp is pinned to 1.19.0; see the
-[Warp installation guide](https://nvidia.github.io/warp/v1.19/user_guide/installation.html).
+`.python-version`. Warp is pinned to 1.20.0; see the
+[Warp installation guide](https://nvidia.github.io/warp/v1.20/user_guide/installation.html).
 
 ## Acknowledgments
 
