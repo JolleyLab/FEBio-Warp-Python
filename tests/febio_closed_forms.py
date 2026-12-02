@@ -396,6 +396,56 @@ def fiber_pow_linear_uncoupled(F, Q, f, E, lam0, beta, k):
     return _dev(s), _voigt(_dev_tangent(c4, s))
 
 
+def _exp_linear(lam, c3, c4, c5, lam1):
+    """Fiber stress magnitude and modulus of FEFiberExpLinearUC and of
+    FECoupledTransIsoMooneyRivlin (which writes the modulus as 4 W44 I4^2)."""
+    if lam < lam1:
+        return c3 * (np.exp(c4 * (lam - 1.0)) - 1.0), c3 * (2.0 + np.exp(c4 * (lam - 1.0)) * (c4 * lam - 2.0))
+    c6 = c3 * (np.exp(c4 * (lam1 - 1.0)) - 1.0) - c5 * lam1
+    return c5 * lam + c6, -c5 * lam - 2.0 * c6
+
+
+def coupled_trans_iso_mooney_rivlin(F, f, c1, c2, c3, c4, c5, lam_max, k):
+    """FECoupledTransIsoMooneyRivlin::Stress and ::Tangent; the fiber is f as given."""
+    s, c = coupled_mooney_rivlin(F, c1, c2, k)
+    a = F @ f
+    lam = np.linalg.norm(a)
+    if lam > 1.0:
+        A = np.outer(a, a) / lam**2
+        J = np.linalg.det(F)
+        # FEBio: Fl, Fll, W44 = (Fll - Fl/l) / (4 l^2), c += AxA * (4 W44 I4^2 / J).
+        if lam < lam_max:
+            Fl = c3 * (np.exp(c4 * (lam - 1.0)) - 1.0) / lam
+            Fll = -c3 * (np.exp(c4 * (lam - 1.0)) - 1.0) / lam**2 + c3 * c4 * np.exp(c4 * (lam - 1.0)) / lam
+        else:
+            c6 = c3 * (np.exp(c4 * (lam_max - 1.0)) - 1.0) - c5 * lam_max
+            Fl = c5 + c6 / lam
+            Fll = -c6 / lam**2
+        W44 = (Fll - Fl / lam) / (4.0 * lam**2)
+        s = s + A * (Fl * lam / J)
+        c = c + _voigt(_dyad1s(A) * (4.0 * W44 * lam**4 / J))
+    return s, c
+
+
+def trans_iso_mooney_rivlin(F, Q, f, c1, c2, c3, c4, c5, lam_max, k):
+    """FETransIsoMooneyRivlin::DevStress and ::DevTangent, with
+    FEFiberExpLinearUC for the fiber n0 = Q f (the deviatoric part; k is not used)."""
+    s, c = _invariant_dev(F, c1, c2, 0.0)
+    J = np.linalg.det(F)
+    a = F @ (Q @ f)
+    lam = np.linalg.norm(a)
+    lamd = lam * J ** (-1.0 / 3.0)
+    if lamd >= 1.0:
+        if c3 == 0:
+            c3 = c5 / c4 * np.exp(-c4 * (lam_max - 1.0))
+        A = np.outer(a, a) / lam**2
+        sn, cn = _exp_linear(lamd, c3, c4, c5, lam_max)
+        T = A * (sn / J)
+        s = s + _dev(T)
+        c = c + _voigt(_dev_tangent(_dyad1s(A) * (cn / J), T))
+    return s, c
+
+
 CLOSED_FORMS = {
     "lee_sacks_isotropic": lee_sacks_isotropic,
     "neo_hookean": neo_hookean,

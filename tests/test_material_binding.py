@@ -193,8 +193,9 @@ class MaterialBinding(unittest.TestCase):
                 compared += 1
         # Nine of the first models, three of Ogden unconstrained, two of
         # Fung-ortho-compressible, three of the coupled Mooney-Rivlin and
-        # Veronda-Westmann, one fiber on its own and four mixtures with a fiber.
-        self.assertEqual(compared, 22)
+        # Veronda-Westmann, one fiber on its own, four mixtures with a fiber and two of
+        # coupled trans-iso Mooney-Rivlin.
+        self.assertEqual(compared, 24)
 
     def test_what_is_not_interpreted_is_reported(self):
         for record, expected in (

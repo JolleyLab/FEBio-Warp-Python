@@ -206,6 +206,27 @@ MATERIALS = {
         '<fiber type="vector"><vector>1,0.3,0.1</vector></fiber></solid>'
         '<mat_axis type="vector"><a>1,0.2,0.1</a><d>-0.2,1,0.3</d></mat_axis>',
     ),
+    # Transversely isotropic Mooney-Rivlin with the fiber constants of the
+    # FEBio suite's prestrain problems (ps01 to ps04) and c2 not zero. The
+    # uniaxial path takes the fiber through its toe (to lam_max 1.055) and
+    # onto the linear part.
+    "coupled_trans_iso_mooney_rivlin": (
+        "coupled trans-iso Mooney-Rivlin",
+        {"density": 1, "c1": 4.36, "c2": 1.2, "c3": 2.4, "c4": 30.6, "c5": 323, "lam_max": 1.055, "k": 100},
+        '<fiber type="vector"><vector>1,0.3,0.1</vector></fiber>',
+    ),
+    "trans_iso_mooney_rivlin": (
+        "trans iso Mooney-Rivlin",
+        {"density": 1, "k": 100, "c1": 4.36, "c2": 1.2, "c3": 2.4, "c4": 30.6, "c5": 323, "lam_max": 1.055},
+        '<fiber type="vector"><vector>1,0.3,0.1</vector></fiber>',
+    ),
+    # The same with c3 = 0, which FEBio's uncoupled fiber replaces by the
+    # value that makes the slope continuous at lam_max.
+    "trans_iso_mooney_rivlin_c3": (
+        "trans iso Mooney-Rivlin",
+        {"density": 1, "k": 100, "c1": 4.36, "c2": 1.2, "c3": 0, "c4": 30.6, "c5": 323, "lam_max": 1.055},
+        '<fiber type="angles"><theta>20</theta><phi>75</phi></fiber>',
+    ),
 }
 
 
@@ -291,6 +312,11 @@ MATERIAL_POINT_CASES = [
     ("mix_fiber_pow_linear", "general"),
     ("mix_uncoupled_fibers", "uniaxial"),
     ("mix_uncoupled_fibers", "general"),
+    ("coupled_trans_iso_mooney_rivlin", "uniaxial"),
+    ("coupled_trans_iso_mooney_rivlin", "general"),
+    ("trans_iso_mooney_rivlin", "uniaxial"),
+    ("trans_iso_mooney_rivlin", "general"),
+    ("trans_iso_mooney_rivlin_c3", "uniaxial"),
 ]
 
 # The fiber term of the ma34 parameters (k2 = 524.6) stiffens very quickly, so
