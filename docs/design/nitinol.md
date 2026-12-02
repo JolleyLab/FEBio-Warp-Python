@@ -1,6 +1,8 @@
 # Superelastic nitinol: a material with history, built around the gradients
 
-Design note, December 2, 2026 (v0.1). Design only: no constitutive code comes with it, and nothing here is settled. It continues "Nitinol at two levels" of [materials.md](materials.md) and "A gradient through material history: not explored" of [sensitivity.md](sensitivity.md), section 5.
+Design note, December 2, 2026 (v0.2). Design only: no constitutive code comes with it, and nothing here is settled. It continues "Nitinol at two levels" of [materials.md](materials.md) and "A gradient through material history: not explored" of [sensitivity.md](sensitivity.md), section 5.
+
+**What changed from v0.1.** No commercial code is available to the project, so no reference solution from one is expected. Section 7 is rewritten: which label a piece carries, verification from first principles, and what was found in the open (exact solutions, benchmarks, data, constants, codes). Stages 5 to 8, decision NT10 and section 10 follow it.
 
 **Scope.** What a superelastic law for device frames has to give the applications, which law, what the code lacks for it (history at solid integration points), how a run with history is differentiated, and the order of small pieces to build. The centre is section 5: one adjoint for a path-dependent run that treats every parameter alike.
 
@@ -13,7 +15,7 @@ Design note, December 2, 2026 (v0.1). Design only: no constitutive code comes wi
 - **One mechanism serves all three uses.** The reverse sweep over steps gains an adjoint of the internal variables, carried from step n+1 to n. It costs one more reverse pass of the tape per step and no further solve. Vessel parameters, prestretch, loads and nitinol constants then come out of the same sweep at once. Frame shape needs one thing more that is not about history: reference coordinates of solids as a parameter array.
 - **A cheaper route exists when the release is monotonic**: the static adjoint at the final state, with the history of the frame committed at the end of the crimp. It needs forward history only, and a test of the forward run says whether it holds (section 5.6). It serves use (a) for a single deployment and not shape, nitinol constants or a pressure cycle.
 - **The foundation is missing, not the law.** No element runs a material with history today. The first pieces are history at hex8 integration points and its adjoint, proven on FEBio's `viscoelastic`, which FEBio can verify, before any superelastic law is written.
-- **No FEBio equivalent.** Every superelastic piece is "unverified: no FEBio equivalent" until one of the references of section 7 is in hand, and gets a row in [beyond_febio.md](beyond_febio.md) with its code.
+- **No FEBio equivalent, and no commercial code.** Verification is from first principles and from what is published in the open (section 7). With what was found, the law at a point can reach "verified against exact solutions of the published law"; the frame in contact and every gradient stay "unverified: no FEBio equivalent", with their consistency checks named. Each piece gets a row in [beyond_febio.md](beyond_febio.md) with its code.
 
 ## 2. What the applications need, and what the effective-modulus model cannot give
 
@@ -40,14 +42,14 @@ So for use (a) the unloading plateau at body temperature is the number to get ri
 
 ## 3. Candidate laws
 
-The model proposed is that of Auricchio, Taylor and Lubliner (1997) and Auricchio and Taylor (1997): one scalar internal variable, the martensite fraction, driven by stress between start and finish values, with linear or exponential kinetic rules, a pressure-dependent loading function for asymmetry, and transformation strain along the stress deviator. To our knowledge it is the basis of the built-in superelastic materials of the commercial codes device makers use; that is from memory of their manuals and is to be confirmed before the note relies on it (it decides how useful a commercial-code reference is, section 7).
+The model proposed is that of Auricchio, Taylor and Lubliner (1997) and Auricchio and Taylor (1997): one scalar internal variable, the martensite fraction, driven by stress between start and finish values, with linear or exponential kinetic rules, a pressure-dependent loading function for asymmetry, and transformation strain along the stress deviator. It is the basis of the built-in superelastic material of Abaqus, by that code's manual as found by search and by Aycock, Rebelo and Craven (2024), who give exact solutions for it; that matters here only because those exact solutions then apply to this law (section 7.3). No commercial code is available to the project.
 
 | Form | Source | State per point | Cost | Elements here that could carry it |
 | --- | --- | --- | --- | --- |
 | Uniaxial, small strain on the logarithmic stretch | Auricchio and Sacco (1997, one-dimensional); the placeholder in `nitinol.py` is of this kind | 2 numbers (fraction, stress at the last branch change) | Closed-form update for linear kinetics, as the placeholder has: no local iteration | Trusses (`linear-truss` domain; the truss law is already Kirchhoff stress on ln(lambda)). Refused today by `require_no_history` |
 | Uniaxial, at the fibers of a beam section | Auricchio and Sacco (1997, beam) | 2 per fiber; tens of fibers per section point | Cheap per fiber. But FEBio's `linear-beam` has no section integration (its material is linear in the resultants), so a fiber section is an addition past FEBio, and the beam has no gradients yet ([beams.md](beams.md), section 6, decision BM2) | `linear-beam`, after two additions |
 | Three-dimensional, small-strain law evaluated on the logarithmic strain of F | Auricchio and Taylor (1997); Auricchio, Taylor and Lubliner (1997) | The fraction and, if the transformation direction is stored, a symmetric tensor: 1 to 7 numbers | A return map per point. Expected to reduce to one scalar equation for linear kinetics; to be confirmed when the equations are transcribed. A 6x6 consistent tangent | hex8 (`brick_domain`, which has per-point arrays since the prestrain constraints). tet4 runs through `warp.fem` (`fem_domain`, "no per-point history") and needs point data there or a dedicated kernel |
-| Three-dimensional with a tensor internal variable | Souza, Mamiya and Zouain (1998); Auricchio and Petrini (2004) | 6 numbers | A constrained local problem (a norm bound on the transformation strain) | Not proposed: named because a reference solution may come from a code that uses it |
+| Three-dimensional with a tensor internal variable | Souza, Mamiya and Zouain (1998); Auricchio and Petrini (2004) | 6 numbers | A constrained local problem (a norm bound on the transformation strain) | Not proposed: named because published results and other codes use it |
 
 Readings.
 
@@ -191,17 +193,98 @@ What the design must not close off. This is not a plan for the clinical problem,
 
 ## 7. Verification without FEBio
 
-FEBio has no superelastic material, so by the project's rule each superelastic piece is stated as "unverified: no FEBio equivalent" until one of these is in hand, and each reference used is named with the result.
+FEBio has no superelastic material, and no commercial code is available to the project (MJ, December 2, 2026), so no reference solution from one will come. Verification rests on first principles (7.2) and on what is published in the open (7.3). Section 7.1 says what each can and cannot establish, so that the label is used the same way everywhere.
 
-| Reference | Holds | State |
+### 7.1 Which label a piece carries
+
+A proposal (decision NT10). The words follow CONTRIBUTING ("where no FEBio counterpart exists, use an analytical or manufactured solution, or explain what the change was checked against") and the register's column "equivalence: none".
+
+| Label, as written in the register row, the note and the pull request | What it takes | What can reach it |
 | --- | --- | --- |
-| Closed forms of the uniaxial law: start and finish strains of both plateaus, the area of the loop, inner loops, independence of the step size | The update at a point | In the tests for the placeholder; they check the code against its own equations, not the equations against the papers |
-| The equations of the source papers, transcribed line by line, and their printed numerical examples | That the law is the published one | Not done. Which examples the papers print is to be read; none is claimed here |
-| A uniaxial test curve of the wire or tube the device is made of (the tension test of ASTM F2516), at body temperature | The constants; the law against a measurement | Needed from the lab (section 10) |
-| A commercial-code result for the same law and constants: one element in tension and compression, a bent strut, a ring crimped and released with its radial force against diameter | The three-dimensional form, the tangent through convergence, the element | Only if the lab can supply one. The most useful single reference |
-| The solid law in uniaxial stress against the uniaxial law | One form against the other, as `Ogden truss` is held to the solid `Ogden` | Possible with nothing from outside |
-| For the history foundation: FEBio's `viscoelastic` (`FEViscoElasticMaterial`, history at the material point; suite inputs `ma05`, `ma06`, `bp18`) | Commit, rollback on a cut step, restart, in an element and a run, against FEBio as everything else is | Possible now; the reason stage 1 is viscoelasticity |
-| For every gradient: central differences of the run, at two steps and extrapolated, on steps converged tightly; the forward and the reverse sweep against each other; the cheaper route of 5.6 against the history sweep | The adjoint | As for the gradients that exist. Near a switch the differences are read as in 5.5 |
+| **Verified against FEBio** | The same input run by the pinned FEBio, at a stated tolerance | Stage 1 only: history at integration points, on `viscoelastic` |
+| **Verified against exact solutions of the published law; no FEBio equivalent** | All of: (i) every line of the update set beside an equation number of the source paper; (ii) agreement with exact solutions that the model code did not produce: published ones (Aycock, Rebelo and Craven 2024) and closed forms derived here from the published equations and kept in a test-only file, as `tests/febio_closed_forms.py` is for FEBio's materials; (iii) every consistency check of 7.2 passing. Or, in place of (ii), agreement with an independent implementation of the same law on the same input | The constitutive update at a point, in the paths the exact solutions cover: uniaxial stress and uniaxial strain, loading, unloading and partial loops; the bending moment of a section |
+| **Unverified: no FEBio equivalent**, followed by "checked for consistency:" and the checks that passed | Anything less | The law on a general three-dimensional path with a turning stress direction; the law in an element under contact (a ring crimped and released, a deployment); every gradient, which in addition names its difference check, as register row A7 does |
+
+Three things do not change a label.
+
+- **Consistency checks** (tangent against differences, dissipation, objectivity, patch test, step refinement, gradients against differences) show that the code does what its own equations say. They are required for every label and sufficient for none above the last.
+- **Agreement with a different law** (a code with another superelastic model, matched in its uniaxial plateaus) is a plausibility check, reported as such.
+- **Agreement with experiments** is validation of the model for a material, not verification of the code. It is reported under its own name, with the source of the data and of the constants.
+
+### 7.2 From first principles
+
+Each is a test of the stage named, and none needs anything from outside.
+
+| Check | What it holds | Stage |
+| --- | --- | --- |
+| Closed-form uniaxial response of the chosen law: start and finish strains of both plateaus, plateau slopes, the stress at any strain on each branch | The update at a point against the published equations, once those are transcribed (until then: against the code's own equations, as the placeholder's tests are) | 5 |
+| Area of the full loop in closed form (for the placeholder: `eps_L` times the difference of the mean forward and mean reverse plateau stresses); partial loops that start inside a plateau, and inner loops that close | Hysteresis, and the branch from a partly transformed state, which is what use (a) sees | 5 |
+| Tension against compression: equal where the law is symmetric; the closed-form ratio of the plateaus where the loading function depends on pressure | The asymmetry parameter | 5, 6 |
+| Pure bending of a section, semi-analytic: M(kappa) is the integral of sigma(kappa y) y over the section, with the uniaxial law at each fiber; for a piecewise-linear law it is closed form by layers (elastic core, transforming layer, saturated layer) on a rectangle and a one-dimensional quadrature on a circle. Unloading uses the branch of each fiber | A bent strut of solid elements, under mesh refinement, to its discretization error; a fiber section if one is built. Published moment-curvature relations (7.3) are for comparison of shape | 7 |
+| Thermodynamic consistency: the dissipation of every step at every point is non-negative; over a closed strain cycle the work done equals the dissipation, is non-negative, and is zero on an elastic sub-loop; in a run, external work minus the change of stored energy equals the summed dissipation | That the law cannot create energy, on paths where no closed form exists (three-dimensional, non-proportional) | 5, 6, 7 |
+| The consistent tangent against central differences of the stress, at the point, on every branch and away from switches; in a run with `check_tangent`, and against the tape | The tangent, which the adjoint needs exact | 4, 6, 7 |
+| Objectivity (a rotation applied to F rotates the stress and leaves the internal variables); the solid law in uniaxial stress against the uniaxial law | The finite-strain wrapper; one form against the other | 6 |
+| Patch test: a uniform strain history on a distorted mesh gives the uniform stress and the same internal variables at every point, through a full loop | History in the element | 1, 7 |
+| Step refinement: the end state of a path taken in 1, 10 and 1000 steps. Equal to round-off where the update is exact along a branch (linear kinetics, proportional path); otherwise convergent at the order of the integration, measured and stated. A step that is cut and repeated gives the result of the uncut run | Integration of the law; rollback | 1, 4, 5, 6 |
+| Gradients: central differences of the run at two steps, extrapolated, on steps converged tightly; the forward sweep against the reverse sweep; the cheaper route of 5.6 against the history sweep. Near a switch the differences are read as in 5.5 | Every gradient | 2, 3, 4, 8 |
+
+### 7.3 What is published in the open
+
+Found on December 2, 2026 by searches of OpenAlex, the web and GitHub. "Not read" means the record or abstract was seen and the content was not; nothing is claimed about figures or tables that were not read.
+
+**Exact solutions and benchmarks for the law.**
+
+| Source | What it could serve as | Confirmed, and not |
+| --- | --- | --- |
+| Aycock, Rebelo and Craven (2024), "Method of exact solutions code verification of a superelastic constitutive model in a commercial finite element solver" (open, also arXiv 2305.19191) | The nearest thing to a reference for the same law: exact solutions for the superelastic model of Abaqus, which is documented as built on Auricchio and Taylor. If the law here is that law with the same options, its exact solutions apply as they are | Record and keywords read (uniaxial strain, monotonic loading, analytical solution). Which paths, constants and tables it gives: not read. Reading it is the first task of stage 5 |
+| The numerical examples of Auricchio and Taylor (1997) and Auricchio, Taylor and Lubliner (1997) | Curves from the authors' own implementation, to digitize | Not read; which examples they print is not claimed |
+| Auricchio and Sacco (1997, one-dimensional; 1997, beam) | The uniaxial law with two moduli; a superelastic beam | Not read |
+| Atanackovic and Achenbach (1989); Rejzner, Lexcellent and Raniecki (2002); Mirzaeifar, DesRoches, Yavari and Gall (2013, open) | Moment-curvature relations of pseudoelastic beams in pure bending, the second with experiments and the third with closed forms | Their laws are their own, so they compare with the semi-analytic check of 7.2 in shape and not digit for digit. Not read |
+| Sittner et al. (2009), "Roundrobin SMA modeling" (open) | A benchmark made for model comparison: one superelastic medical-grade NiTi wire in tension, torsion and combined loading at several temperatures, with the results of several models | The paper is open. The datasets are offered for download by the Institute of Physics of the Czech Academy of Sciences (ofm.fzu.cz); the page was found, the files and their terms of use were not opened |
+
+**Test data, for constants and for validation.**
+
+| Source | What it holds | Confirmed, and not |
+| --- | --- | --- |
+| Reedlunn, Churchill, Nelson, Shaw and Daly (2014, open copy) | Tension, compression and bending of the same superelastic tubes: the asymmetry, and bending as a test of a law fitted in tension | Whether the raw curves are deposited: not confirmed |
+| Churchill, Shaw and Iadicola (2009, open) | Isothermal responses of NiTi wire at several temperatures | Curves in figures; no dataset found |
+| Pelton, DiCello and Miyazaki (2000) | Properties of medical-grade wire against processing and test temperature: the source for how the plateaus move with temperature | Not read |
+| Datasets found by search: Zenodo record 15396379 (tensile tests of NiTi and a Ti-Nb alloy); Mendeley Data rsfg5474tr (axial and torsional loading of superelastic tubes); the NCSU Smart Materials Database (a Dynalloy actuator wire: constant-temperature and minor-loop curves) | Curves as files | None was downloaded; licenses and whether the material is superelastic at body temperature are not confirmed |
+| A public database of nitinol curves from a regulator or a standards body | | None found. Paranjape (2023, open) reviews data-driven methods for nitinol implants and asks for open exchange of tools, which suggests there is none |
+
+**Published constants and device simulations.** Each of these papers simulates a nitinol device with a superelastic law of this family and reports its constants; the tables were not read for this note, so no number is quoted. When constants are taken they are quoted with the paper, the table and the temperature.
+
+| Source | Subject |
+| --- | --- |
+| Petrini, Migliavacca, Massarotti, Schievano, Dubini and Auricchio (2005) | Shape-memory behavior in biomedical devices, with the model of this family |
+| Kleinstreuer, Li, Basciano, Seelecke and Farber (2008) | Nitinol stent grafts: crimp, deployment, fatigue |
+| Auricchio, Conti, Morganti and Reali (2010) | From the constitutive model to stent deployment |
+| Azaouzi, Makradi and Belouettar (2012) | Deployment of a self-expanding stent in an artery |
+| Dordoni et al. (2014, open) | Fatigue of peripheral nitinol stents |
+
+Their crimp, release and radial-force results are curves in figures for devices whose geometry is mostly not published, so they can show that a generated ring behaves like a published one (two plateaus, their ratio) and cannot serve as a reference to a tolerance. No open stent benchmark with its geometry, constants and radial force as data was found.
+
+**Open-source codes that could be run as an independent reference.**
+
+| Code | License | What was found | Use |
+| --- | --- | --- | --- |
+| simcoon (`3MAH/simcoon`) | GPL-3.0 (from the repository) | A C++ library with Python bindings and a material-point driver; its sources hold unified SMA transformation laws (`unified_T`, `unified_TR`) and a superelastic example. Active in December 2026 | The one open code confirmed to have a superelastic law. It is a different model (a unified transformation law, not Auricchio and Taylor's), so by 7.1 a comparison is a plausibility check on uniaxial loops with matched plateaus. Run beside this code, never copied into it: the license does not allow that in an Apache-2.0 package. Not installed or run for this note |
+| The Abaqus user materials of the Texas A&M SMART and MAESTRO groups (the model of Lagoudas et al. 2012) | Not confirmed | Listed for download by the group; they need Abaqus | None here |
+| `maestrolab/SMA_REACT` | BSD-3-Clause | A calibration tool for that model | Possibly for fitting constants to a curve; not examined |
+| CalculiX | GPL | Its forum states there is no superelastic material and that a user material would be needed; the source was not searched | None unless a user material is written, which would not be independent |
+| MOOSE, MFront/TFEL, Code_Aster, FEniCS-based codes | | Searched (GitHub code search of MOOSE and TFEL; the web for all four): no superelastic or shape-memory law found | **Could not confirm that any has one.** Absence in a search is not proof |
+| OpenRadioss | AGPL-3.0, by the forks seen | Altair documents a superelastic law after Auricchio (LAW71) for Radioss | **Could not confirm** that the open source tree holds it: the main repository was not reachable from here. If it does, it would be the one independent implementation of the same family, in an explicit code; worth one more look |
+| Sierra/SM (Sandia) | Not open | Its manual documents an SMA model after Lagoudas | None |
+
+Readings.
+
+- **The same-law reference is on paper, not in a code**: the exact solutions of Aycock, Rebelo and Craven, and the source papers' own examples. Stage 5 starts by reading them.
+- **No open code was confirmed to hold the same law.** simcoon is a real, runnable second opinion on uniaxial loops and nothing more.
+- **For constants and validation** the Roundrobin wire data are the first to try, because they were made for this purpose and include loading other than tension.
+
+### 7.4 What this leaves unverified
+
+By 7.1, with what was found: the law at a point can reach "verified against exact solutions of the published law". The law on non-proportional three-dimensional paths, the frame in contact with a vessel, and every gradient stay "unverified: no FEBio equivalent" with their consistency checks named, unless an independent implementation of the same law turns up. For use (a) the gradient is the product, and its evidence is the three-way agreement of stage 8: central differences, the history sweep and the cheaper route.
 
 ## 8. Staged plan
 
@@ -213,9 +296,9 @@ Each stage is a pull request of its own with its tests, and none starts before t
 | 2 | The history adjoint in `run_gradient` (5.1, 5.2), with history through a static step | On a viscoelastic block of a few elements, three or more steps: every parameter (moduli, relaxation times, a load) against central differences of the run to 1e-6, static and dynamic. A smooth law, so no switch is involved. With the q lines left out the test fails |
 | 3 | History in the forward sweep | Its columns against the adjoint of stage 2 contracted with a random weight, as in `tests/test_forward_sensitivity.py` |
 | 4 | The uniaxial placeholder on the truss domain (remove `require_no_history` for trusses) | A truss cycled through a loop in a run reproduces `integrate`; gradients of a displacement with respect to all six constants and a load against differences away from switches; the one-sided cases of 5.5 each shown by a test that names the branch taken |
-| 5 | The equations of the model transcribed from the papers and checked: uniaxial first. The placeholder's warning comes off or the law is corrected | A reader can put each line of the update beside an equation number; closed-form loop tests; a row in [beyond_febio.md](beyond_febio.md) and [deviations.md](deviations.md): "unverified: no FEBio equivalent", with the references used |
-| 6 | The three-dimensional law at a material point: update, consistent tangent, custom adjoint if a local iteration is needed | Tangent against differences of the stress to 1e-9; uniaxial stress against stage 5; objectivity; tape gradients with respect to F, the constants and the committed state against differences; the same on a GPU |
-| 7 | The law in hex8, then tet4 | `check_tangent` on a bent strut; a generated ring crimped by `normal displacement` and released, with its radial force against diameter showing two plateaus; the reference of section 7 if one has come |
+| 5 | The equations of the model transcribed from the papers and checked: uniaxial first. The placeholder's warning comes off or the law is corrected | Aycock, Rebelo and Craven (2024) and the source papers read first. A reader can put each line of the update beside an equation number; the uniaxial checks of 7.2 from a test-only file of closed forms; the published exact solutions that apply. A row in [beyond_febio.md](beyond_febio.md) and [deviations.md](deviations.md) with the label 7.1 gives it |
+| 6 | The three-dimensional law at a material point: update, consistent tangent, custom adjoint if a local iteration is needed | Tangent against differences of the stress to 1e-9; uniaxial stress against stage 5; objectivity; dissipation and the closed-cycle balance on non-proportional paths; step refinement; tape gradients with respect to F, the constants and the committed state against differences; the same on a GPU. Label by 7.1: the uniaxial paths as stage 5, general paths "unverified" |
+| 7 | The law in hex8, then tet4 | `check_tangent` on a bent strut; a generated ring crimped by `normal displacement` and released, with its radial force against diameter showing two plateaus; the patch test through a loop; the bent strut against the semi-analytic moment of 7.2 under refinement; the energy balance of the run. Label: "unverified: no FEBio equivalent", checks named |
 | 8 | Use (a) on a generated public example: a ring released into a prestretched tube, smooth contact. The cheaper route of 5.6 with its test, and the history sweep | Gradient of the deployed diameters with respect to the tube's parameters and prestretch: both routes against each other and against differences. The tube's stiffness scale recovered from the model's own deployed shape by `levenberg_marquardt`. The singular values reported |
 | 9 | Shape: `X` of a solid domain as a parameter (5.3). Independent of stages 1 to 8 | dR/dX against differences; the gradient of an output with respect to a morph of a generated strut through a solve |
 
@@ -234,11 +317,12 @@ Not in the plan: a fiber section and gradients for the beam (NT4); friction; a s
 | NT7 | Would FEBio want a superelastic material, and under what name and parameter names? If so the input names here follow it, and FEBio becomes the reference | Ask once stage 5 has equations to show; until then names follow the papers | Jeff, Steve |
 | NT8 | Where history lives: in the domain with a reference from the State (section 4) | As proposed; it also answers BM1 for materials | Warp team, Steve |
 | NT9 | Two reverse passes over one recorded tape per step (5.2): is replaying a tape with different seeds the intended use, and is it as cheap as one pass each? | As proposed, measured at stage 2. The same question as G3 of the sensitivity note | Warp team |
+| NT10 | The labels of section 7.1: may a piece with no FEBio equivalent be called "verified against exact solutions of the published law", and on what evidence? | As in 7.1: three labels, and consistency checks alone never lift "unverified" | MJ, Steve |
 
 ## 10. What is needed from the user
 
-1. **Nitinol constants and a test curve**: a uniaxial loop (loading and unloading) of the material of a device, at body temperature, with the alloy's plateau stresses, transformation strain and moduli. Public or publishable, since this repository is open; anything lab-private goes to the private repository with its fit.
-2. **A reference solution**: any of the commercial-code cases of section 7, with the input and constants.
+1. **Nitinol constants and a test curve**: a uniaxial loop (loading and unloading) of the material of a device, at body temperature, with the alloy's plateau stresses, transformation strain and moduli. Public or publishable, since this repository is open; anything lab-private goes to the private repository with its fit. Without one, the open wire data of section 7.3 are used, and the constants are then not those of a device.
+2. **A word on the labels of section 7.1** (NT10), since they set what the project will call verified where neither FEBio nor a commercial code can be the reference.
 3. **The target device**: solid (laser-cut) or wire, which decides NT1 and NT4; and whether its crimp is one monotonic step followed by one release, which decides how far the cheaper route goes.
 4. **One example of what a deployment gives as observations**: which points or diameters of the frame are seen, in what image, with what accuracy, and whether two pressures or two sizes are ever available. A description is enough; no patient data.
 5. **A word on NT1, NT2 and NT3**, which set the order of the first stages.
@@ -255,6 +339,21 @@ Checked through OpenAlex on December 2, 2026.
 - Auricchio F, Petrini L. A three-dimensional model describing stress-temperature induced solid phase transformations: solution algorithm and boundary value problems. Int J Numer Methods Engrg 61 (2004) 807-836. [doi:10.1002/nme.1086](https://doi.org/10.1002/nme.1086)
 - Michaleris P, Tortorelli DA, Vidal CA. Tangent operators and design sensitivity formulations for transient non-linear coupled problems with applications to elastoplasticity. Int J Numer Methods Engrg 37 (1994) 2471-2499. [doi:10.1002/nme.1620371408](https://doi.org/10.1002/nme.1620371408)
 - Simo JC, Taylor RL. Consistent tangent operators for rate-independent elastoplasticity. Comput Methods Appl Mech Engrg 48 (1985) 101-118. [doi:10.1016/s0045-7825(85)90054-4](https://doi.org/10.1016/s0045-7825(85)90054-4)
+- Aycock K, Rebelo N, Craven B. Method of exact solutions code verification of a superelastic constitutive model in a commercial finite element solver. Adv Eng Softw 191 (2024) 103609. [doi:10.1016/j.advengsoft.2024.103609](https://doi.org/10.1016/j.advengsoft.2024.103609); [arXiv:2305.19191](https://arxiv.org/abs/2305.19191)
+- Atanackovic TM, Achenbach M. Moment-curvature relations for a pseudoelastic beam. Continuum Mech Thermodyn (1989). [doi:10.1007/bf01125887](https://doi.org/10.1007/bf01125887)
+- Rejzner J, Lexcellent C, Raniecki B. Pseudoelastic behaviour of shape memory alloy beams under pure bending: experiments and modelling. Int J Mech Sci (2002). [doi:10.1016/s0020-7403(02)00011-5](https://doi.org/10.1016/s0020-7403(02)00011-5)
+- Mirzaeifar R, DesRoches R, Yavari A, Gall K. On superelastic bending of shape memory alloy beams. Int J Solids Struct (2013). [doi:10.1016/j.ijsolstr.2013.01.035](https://doi.org/10.1016/j.ijsolstr.2013.01.035)
+- Sittner P, Heller L, Pilch J, Sedlak P, Frost M, et al. Roundrobin SMA modeling. ESOMAT 2009. [doi:10.1051/esomat/200908001](https://doi.org/10.1051/esomat/200908001)
+- Reedlunn B, Churchill CB, Nelson EE, Shaw JA, Daly SH. Tension, compression, and bending of superelastic shape memory alloy tubes. J Mech Phys Solids (2014; OpenAlex gives 2013). [doi:10.1016/j.jmps.2012.12.012](https://doi.org/10.1016/j.jmps.2012.12.012)
+- Churchill CB, Shaw JA, Iadicola MA. Tips and tricks for characterizing shape memory alloy wire: part 2, fundamental isothermal responses. Exp Tech (2009). [doi:10.1111/j.1747-1567.2008.00460.x](https://doi.org/10.1111/j.1747-1567.2008.00460.x)
+- Pelton AR, DiCello J, Miyazaki S. Optimisation of processing and properties of medical grade Nitinol wire. Minimally Invasive Therapy and Allied Technologies (2000). [doi:10.3109/13645700009063057](https://doi.org/10.3109/13645700009063057)
+- Paranjape HM. Advancing nitinol implant design and simulation through data-driven methodologies. Shape Mem Superelasticity 9 (2023) 127-143. [doi:10.1007/s40830-023-00421-5](https://doi.org/10.1007/s40830-023-00421-5)
+- Petrini L, Migliavacca F, Massarotti P, Schievano S, Dubini G, Auricchio F. Computational studies of shape memory alloy behavior in biomedical applications. J Biomech Eng (2005). [doi:10.1115/1.1934203](https://doi.org/10.1115/1.1934203)
+- Kleinstreuer C, Li Z, Basciano CA, Seelecke S, Farber MA. Computational mechanics of Nitinol stent grafts. J Biomech (2008). [doi:10.1016/j.jbiomech.2008.05.032](https://doi.org/10.1016/j.jbiomech.2008.05.032)
+- Auricchio F, Conti M, Morganti S, Reali A. Shape memory alloy: from constitutive modeling to finite element analysis of stent deployment. Comput Model Eng Sci (2010). [doi:10.3970/cmes.2010.057.225](https://doi.org/10.3970/cmes.2010.057.225)
+- Azaouzi M, Makradi A, Belouettar S. Deployment of a self-expanding stent inside an artery: a finite element analysis. Mater Des (2012). [doi:10.1016/j.matdes.2012.05.019](https://doi.org/10.1016/j.matdes.2012.05.019)
+- Dordoni E, Meoli A, Wu W, Dubini G, Migliavacca F, et al. Fatigue behaviour of Nitinol peripheral stents: the role of plaque shape studied with computational structural analyses. Med Eng Phys (2014). [doi:10.1016/j.medengphy.2014.03.006](https://doi.org/10.1016/j.medengphy.2014.03.006)
+- Lagoudas D, Hartl D, Chemisky Y, Machado L, Popov P. Constitutive model for the numerical analysis of phase transformation in polycrystalline shape memory alloys. Int J Plast (2012; OpenAlex gives 2011). [doi:10.1016/j.ijplas.2011.10.009](https://doi.org/10.1016/j.ijplas.2011.10.009)
 - Zelonis CN, Maheshwari J, Wu W, Maas SA, Aslan S, Sunderland K, et al., Weiss JA, Jolley MA. Integrated open-source framework for simulation of transcatheter pulmonary valves in native right ventricular outflow tracts. Preprint (2025). [arXiv:2507.06337](https://arxiv.org/abs/2507.06337)
 
-ASTM F2516 (tension testing of nickel-titanium superelastic materials) is a standard and is not indexed there; its designation is from memory and is to be confirmed when a test curve arrives.
+Not scholarly works, so not checked there: ASTM F2516 (tension testing of nickel-titanium superelastic materials), whose designation is from memory; the code repositories, dataset records and manuals of section 7.3, which are named as found by search on the same day.
