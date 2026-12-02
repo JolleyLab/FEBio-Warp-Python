@@ -1034,7 +1034,8 @@ class System:
                 self._cols_all = wp.array(host(self.cols, self.reduction.cols), dtype=wp.int32, device=self.device)
                 self.constrained_vals = wp.zeros(total + self.n + extra, dtype=mat33d, device=self.device)
             rows, cols = self._rows_all, self._cols_all
-            self.reduction.carry_blocks(self.vals, self.free, self.constrained_vals[total + self.n :])
+            if self.reduction.carried:
+                self.reduction.carry_blocks(self.vals, self.free, self.constrained_vals[total + self.n :])
         wp.launch(
             _constrain_blocks,
             dim=total + self.n,
