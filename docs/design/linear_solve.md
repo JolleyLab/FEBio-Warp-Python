@@ -41,7 +41,7 @@ flowchart TB
     b1 --> enough
     pre2 --> enough
     enough -- yes --> done["Use it"]
-    enough -- no --> direct["Factorization on the device<br/>cuDSS, optional<br/><i>built; what the valve closure uses (section 6)</i><br/>Newton's Kamino routines not tried"]
+    enough -- no --> direct["Factorization on the device<br/>cuDSS, the default on a GPU<br/><i>built; what the valve closure uses (section 6)</i><br/>Newton's Kamino routines not tried"]
 
     classDef todo stroke-dasharray: 5 5
 ```
@@ -192,6 +192,15 @@ All six runs take the same 857 iterations and end with the same contact area, en
 | `"cudss"` and its variants, `"cg"`, `"bicgstab"`, `"gmres"` | As before: they do not use SciPy |
 
 The error comes before anything is solved: `run` and `equilibrate` call `check_linear_solver(system, linear_solver)` when they start, which also reports a cuDSS method whose packages are missing. A system is already built by then, because `build_system` does not take the linear solver. A caller that wants the answer before building asks `check_linear_solver(None, linear_solver, nonlinear)` (`analysis/steps.py`) or `warp_linear.check_available(method)`; `tools/measure_newton.py`, `tools/check_tangent.py`, `tools/suite_scoreboard.py` and `tools/compare_with_febio.py` do. SciPy is now in the `warp` extra, so an environment that can run a model has it unless it was put together by hand. `dense(A)` remains in both modules for the tests, which compare matrices of a few hundred unknowns with it and with `numpy.linalg.solve`; no solver calls it.
+
+**The default method, and cuDSS as part of a GPU install** (December 1, 2026). cuDSS was optional and outside the project's environment, and the default of a run was `"direct"` on every device. In practice every run of a valve model on a GPU used cuDSS, and a GPU run without it spent its time in a sparse LU on one CPU core (the `Parametric_Mitral` comparison: 18 minutes against 2.5). Two changes make the practical setup the default one.
+
+| | |
+| --- | --- |
+| The `gpu` extra | `pip install "febio_warp[gpu]"` or `uv sync --extra gpu`: the `warp` extra, and nvmath-python, CuPy and cuDSS at the exact versions `cudss.py` was written against (it uses two things of nvmath-python that are not documented). In `uv.lock`, so the GPU environment is recorded like the CPU one. The base install stays NumPy only and the `warp` extra stays free of CUDA libraries, for the CPU, CI and macOS |
+| `"auto"`, the default of `run`, `equilibrate`, `solve`, `factor` and the sensitivity calls | `warp_linear.resolve(method, device)`: `"cudss"` on a CUDA device where nvmath-python and CuPy are installed, `"direct"` otherwise. On a CUDA device without them it is `"direct"` with a `SlowSolverWarning`, once per process, that says what to install; `run` prints the method chosen |
+
+A method asked for by name is never replaced, so `"direct"` on a GPU still means the host solve and `"cudss"` without its packages still stops the run. `"auto"` picks plain `"cudss"`, not the padded or reuse variants, which pay only on patterns that change often. Results on a GPU with the default now come from cuDSS, whose factorization is not deterministic to the last digits unless asked (`cudss.DETERMINISTIC`); the tests hold with their tolerances. The `gpu` extra has the CUDA 12 libraries, which any driver that runs Warp on a GPU supports; `gpu-cu13` has the same packages at the same versions for CUDA 13 (driver 580 or later), and an environment takes one of the two (`[tool.uv] conflicts` in `pyproject.toml`). The code does not depend on which: the cuDSS tests and the valve closure pass with either (December 1, 2026, one Quadro RTX 8000, driver 580.82). The full tier is run with `gpu`.
 
 **Ideas not built, in the order they seem worth trying.**
 

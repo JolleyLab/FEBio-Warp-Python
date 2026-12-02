@@ -11,6 +11,7 @@ from there (`generate.py` writes every input and the index). Cases:
                             branched truss network, in a dynamic step (G3)
     ch_ogden_uniaxial       one hex8 of FEBio's solid "Ogden" in uniaxial
                             stress: FEBio's side of the "Ogden truss" (G5)
+    ch_ogden3_uniaxial      the same cube with three Ogden terms
 """
 
 from __future__ import annotations
@@ -267,6 +268,28 @@ OGDEN_C1 = 1000.0
 OGDEN_M1 = 20.0
 OGDEN_K = 1.0e8
 OGDEN_STRETCHES = (0.95, 1.15)
+#: ch_ogden3_uniaxial: three terms (c_j in kPa, and m_j), one of them with a
+#: negative exponent. The sum of the c_j is that of the one-term case.
+OGDEN3_C = (600.0, 300.0, 100.0)
+OGDEN3_M = (20.0, 8.0, -4.0)
+
+
+def ogden3_uniaxial():
+    """The cube of ch_ogden_uniaxial with three Ogden terms.
+
+    FEBio's side of the "Ogden truss" of FEBio-Warp with more than one
+    term: the same unit cube, bulk modulus, boundary conditions and path,
+    with c = (600, 300, 100) kPa and m = (20, 8, -4).
+    """
+    terms = "".join(
+        f"\t\t\t<c{j}>{c:g}</c{j}>\n\t\t\t<m{j}>{m:g}</m{j}>\n"
+        for j, (c, m) in enumerate(zip(OGDEN3_C, OGDEN3_M), start=1)
+    )
+    one_term = f"\t\t\t<c1>{OGDEN_C1:g}</c1>\n\t\t\t<m1>{OGDEN_M1:g}</m1>\n"
+    feb = ogden_uniaxial()
+    assert feb.count(one_term) == 1
+    feb = feb.replace(one_term, terms)
+    return feb.replace(inspect.cleandoc(ogden_uniaxial.__doc__), inspect.cleandoc(ogden3_uniaxial.__doc__))
 
 
 def ogden_uniaxial():
@@ -340,4 +363,5 @@ def cases() -> dict:
             ["linear truss", "contact potential", "self-contact", "pressure", "mass damping", "dynamic"],
         ),
         "ch_ogden_uniaxial": (ogden_uniaxial(), 2, ["Ogden", "prescribed displacement"]),
+        "ch_ogden3_uniaxial": (ogden3_uniaxial(), 2, ["Ogden", "prescribed displacement"]),
     }

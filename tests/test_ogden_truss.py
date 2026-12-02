@@ -42,6 +42,7 @@ from febio_warp.materials.models.ogden_truss import (
     SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
     TENSION_ONLY_OGDEN_TRUSS,
     ogden_stress,
+    ogden_truss_values,
 )
 from febio_warp.model import Record
 from febio_warp.sensitivity.check import check_parameter_gradients
@@ -53,6 +54,8 @@ CASES = ROOT / "references" / "small_problems"
 
 # The parameters of ch_ogden_uniaxial (references/small_problems/generate_trusses.py).
 C1, M1 = 1000.0, 20.0
+# The three terms of ch_ogden3_uniaxial.
+C3, M3 = (600.0, 300.0, 100.0), (20.0, 8.0, -4.0)
 
 
 def one_truss(law, row, stretch, length=1.0, area=1.0):
@@ -92,7 +95,15 @@ def ogden_model(case="ch_truss_rest_length", febio_type="Ogden truss", c1=100.0,
 
 class OgdenTrussAgainstFEBioTests(unittest.TestCase):
     def test_force_and_stress_equal_febio_ogden_in_uniaxial_stress(self):
-        ref = json.loads((CASES / "febio" / "ch_ogden_uniaxial.json").read_text())
+        self.compare("ch_ogden_uniaxial", ogden_truss_values(C1, M1))
+
+    def test_three_terms_equal_febio_ogden_in_uniaxial_stress(self):
+        """The same cube with three Ogden terms, one with a negative
+        exponent (references/small_problems/generate_trusses.py)."""
+        self.compare("ch_ogden3_uniaxial", ogden_truss_values(C3, M3))
+
+    def compare(self, case, values):
+        ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
         self.assertEqual(ref["febio"]["version"], "4.13.0")
         nodes, element = (np.array(r["values"]) for r in ref["records"])
         stretch = 1.0 + nodes[:, 0, 0]
@@ -107,7 +118,7 @@ class OgdenTrussAgainstFEBioTests(unittest.TestCase):
         self.assertLess(np.abs(element[:, 0, 1:3]).max(), 1e-6 * np.abs(febio_stress).max())
         self.assertLess(np.abs(element[:, 0, 3] - 1.0).max(), 1e-5)
 
-        term, _ = one_truss(OGDEN_TRUSS, [C1, M1], stretch)
+        term, _ = one_truss(OGDEN_TRUSS, values, stretch)
         N = term.data["axial_force"].numpy()
         self.assertLess(np.abs(N - febio_force).max(), 1e-4 * np.abs(febio_force).max())
         cauchy = term.plot("stress")[:, 0, 0, 0]
@@ -124,22 +135,53 @@ class OgdenTrussLawTests(unittest.TestCase):
         """N = tau L A / l with tau = c1 / m1 (lambda^m1 - lambda^(-m1 / 2)),
         zero at a stretch of 1 with the slope 3 c1 / 2."""
         length, area = 2.0, 0.4
-        N, _ = force(OGDEN_TRUSS, [C1, M1], self.STRETCHES, length=length, area=area)
+        N, _ = force(OGDEN_TRUSS, ogden_truss_values(C1, M1), self.STRETCHES, length=length, area=area)
         lam = self.STRETCHES
         tau = C1 / M1 * (lam**M1 - lam ** (-M1 / 2))
         np.testing.assert_allclose(N, tau * area / lam, rtol=1e-13, atol=1e-13)
         np.testing.assert_allclose(ogden_stress(np.log(lam), C1, M1), tau, rtol=1e-13, atol=1e-13)
         self.assertEqual(N[3], 0.0)
         h = 1e-7
-        up, down = force(OGDEN_TRUSS, [C1, M1], [1.0 + h, 1.0 - h])[0]
+        up, down = force(OGDEN_TRUSS, ogden_truss_values(C1, M1), [1.0 + h, 1.0 - h])[0]
         self.assertAlmostEqual((up - down) / (2 * h), 1.5 * C1, delta=1e-5 * C1)
+
+    def test_terms_add_and_defaults_carry_nothing(self):
+        """The law with several terms is the sum of the one-term laws, and a
+        term left at FEBio's defaults (c = 0, m = 1) carries nothing."""
+        lam = self.STRETCHES
+        three, slope3 = force(OGDEN_TRUSS, ogden_truss_values(C3, M3), lam)
+        parts = [force(OGDEN_TRUSS, ogden_truss_values(c, m), lam) for c, m in zip(C3, M3)]
+        np.testing.assert_allclose(sum(N for N, _ in parts), three, rtol=1e-13)
+        np.testing.assert_allclose(sum(k for _, k in parts), slope3, rtol=1e-13)
+        np.testing.assert_allclose(ogden_stress(np.log(lam), C3, M3), three * lam, rtol=1e-13, atol=1e-13)
+        self.assertEqual(ogden_truss_values(C1, M1), [C1, 0, 0, 0, 0, 0, M1, 1, 1, 1, 1, 1])
+        with self.assertRaises(ValueError):
+            ogden_truss_values((1.0, 2.0), (3.0,))
+
+    def test_is_the_uniaxial_stress_of_the_ogden_solid(self):
+        """The truss law and the solid "Ogden unconstrained" (materials/models/
+        ogden.py) are one energy: for an isochoric uniaxial stretch the
+        solid's sigma_xx - sigma_yy, in which its pressure-like terms cancel,
+        is the truss's Cauchy stress."""
+        from febio_warp.materials import model as api
+        from febio_warp.materials.models.ogden import OGDEN_UNCONSTRAINED
+
+        lam = self.STRETCHES
+        F = np.array([np.diag([l, l**-0.5, l**-0.5]) for l in lam])
+        terms = {f"c{j + 1}": c for j, c in enumerate(C3)} | {f"m{j + 1}": m for j, m in enumerate(M3)}
+        sigma = api.evaluate(OGDEN_UNCONSTRAINED, F, {"cp": 7.0, **terms}, device=DEVICE)["cauchy"]
+        # Relative to the largest stress: at a stretch of 1 the stress is
+        # zero, and the difference of two principal stresses is round-off
+        # there (7e-14 on a GPU).
+        tau = ogden_stress(np.log(lam), C3, M3)
+        np.testing.assert_allclose(sigma[:, 0, 0] - sigma[:, 1, 1], tau, rtol=1e-12, atol=1e-12 * np.abs(tau).max())
 
     def test_stiffness_is_the_derivative_of_the_force(self):
         h, length = 1e-6, 2.0
         rows = {
-            OGDEN_TRUSS: [C1, M1],
-            TENSION_ONLY_OGDEN_TRUSS: [C1, M1],
-            SMOOTH_TENSION_ONLY_OGDEN_TRUSS: [C1, M1, self.W],
+            OGDEN_TRUSS: ogden_truss_values(C1, M1),
+            TENSION_ONLY_OGDEN_TRUSS: ogden_truss_values(C1, M1),
+            SMOOTH_TENSION_ONLY_OGDEN_TRUSS: ogden_truss_values(C1, M1, self.W),
         }
         # None of the points is a corner of a law (a stretch of 1, the edges
         # of the band), where a central difference is of first order only.
@@ -154,8 +196,8 @@ class OgdenTrussLawTests(unittest.TestCase):
 
     def test_tension_only_forms(self):
         lam = self.STRETCHES
-        full, _ = force(OGDEN_TRUSS, [C1, M1], lam)
-        sharp, slope = force(TENSION_ONLY_OGDEN_TRUSS, [C1, M1], lam)
+        full, _ = force(OGDEN_TRUSS, ogden_truss_values(C1, M1), lam)
+        sharp, slope = force(TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1), lam)
         # Nothing below a stretch of 1, the Ogden law from there on, and
         # active at a stretch of 1 (stiffness in the first iteration).
         np.testing.assert_array_equal(sharp[lam < 1.0], 0.0)
@@ -167,21 +209,23 @@ class OgdenTrussLawTests(unittest.TestCase):
         w = self.W
         outside = np.array([0.8, np.exp(-1.5 * w), np.exp(1.5 * w), 1.1, 1.3])
         np.testing.assert_allclose(
-            force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, [C1, M1, w], outside)[0],
-            force(TENSION_ONLY_OGDEN_TRUSS, [C1, M1], outside)[0],
+            force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1, w), outside)[0],
+            force(TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1), outside)[0],
             rtol=1e-13,
             atol=1e-13,
         )
         # A smoothing strain of zero is the tension-only law.
         np.testing.assert_allclose(
-            force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, [C1, M1, 0.0], lam)[0], sharp, rtol=1e-13, atol=0.0
+            force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1, 0.0), lam)[0], sharp, rtol=1e-13, atol=0.0
         )
         # Inside the band: never compression, and within the law at a
         # quarter of the smoothing strain of the tension-only form, which is
         # what it carries at a stretch of 1.
         inside = np.exp(np.linspace(-w, w, 41))
-        smooth, _ = force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, [C1, M1, w], inside)
-        difference = (smooth - force(TENSION_ONLY_OGDEN_TRUSS, [C1, M1], inside)[0]) * inside  # Kirchhoff stress
+        smooth, _ = force(SMOOTH_TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1, w), inside)
+        difference = (
+            smooth - force(TENSION_ONLY_OGDEN_TRUSS, ogden_truss_values(C1, M1), inside)[0]
+        ) * inside  # Kirchhoff stress
         bound = float(ogden_stress(w / 4.0, C1, M1))
         self.assertGreaterEqual(smooth.min(), 0.0)
         self.assertLessEqual(difference.max(), bound * (1.0 + 1e-12))
@@ -233,7 +277,7 @@ class OgdenTrussInARunTests(unittest.TestCase):
         system = build_system(model, device=DEVICE, trusses="smooth", truss_smoothing_strain=1e-3)
         (term,) = [t for t in system.all_terms if isinstance(t, TrussDomain)]
         self.assertIs(term.law, SMOOTH_TENSION_ONLY_OGDEN_TRUSS)
-        np.testing.assert_allclose(term.params.numpy()[0], [100.0, 12.0, 1e-3])
+        np.testing.assert_allclose(term.params.numpy()[0], ogden_truss_values(100.0, 12.0, 1e-3))
         (row,) = [e for e in system.report.entries if 'trusses="smooth"' in e.note]
         self.assertIn('"smooth tension-only Ogden truss"', row.note)
         self.assertIn(f"at most {float(ogden_stress(1e-3 / 4.0, 100.0, 12.0)):g}", row.note)
@@ -259,10 +303,16 @@ class OgdenTrussInARunTests(unittest.TestCase):
         rows = check_parameter_gradients(system, output, rel_step=1e-5, parameters=names)
         self.assertTrue({"Chords.material", "Chords.area", "Chords.rest_length"} <= {r.parameter for r in rows})
         for r in rows:
-            self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
+            # The terms the input does not give sit at FEBio's defaults,
+            # c = 0 among them. The difference step is relative to the value
+            # with a floor of 1e-8 there, which leaves round-off of about
+            # 1e-6 in the difference itself (measured 1.1e-6).
+            unused = r.parameter == "Chords.material" and r.index[1] not in (0, 6)
+            self.assertLess(r.relative_error, 1e-5 if unused else 1e-6, msg=f"{r.parameter} {r.index}")
         material = {r.index: r.adjoint for r in rows if r.parameter == "Chords.material"}
+        # c1 and m1, the term the input gives (the row is c1 ... c6, m1 ... m6).
         self.assertNotEqual(material[(0, 0)], 0.0)
-        self.assertNotEqual(material[(0, 1)], 0.0)
+        self.assertNotEqual(material[(0, 6)], 0.0)
 
     def test_what_is_refused(self):
         for more, name in ((dict(c1=None), "c1"), (dict(c1=-1.0), "c1"), (dict(m1=0.0), "m1"), (dict(v=0.3), "v")):

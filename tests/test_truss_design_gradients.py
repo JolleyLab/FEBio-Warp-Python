@@ -243,8 +243,15 @@ class MassFollowsAreaTests(unittest.TestCase):
         output = junction_output(system)
         rows = check_parameter_gradients(system, output, rel_step=1e-5, parameters=parameters)
         self.assertEqual(sum(r.parameter == "Chords.area" for r in rows), 3)
+        # The limit is for the noise of the finite difference, not for the
+        # gradient: at this step the error is that of the convergence of the
+        # two runs it subtracts, and it grows as the step shrinks (1.5e-7 at
+        # 1e-4, 1e-6 at 1e-5, 8e-6 at 1e-6). Measured at this step: up to
+        # 4.5e-7 on CPU, 9.9e-7 on a GPU with the host solve and 1.18e-6
+        # there with cuDSS, while the adjoint values of the three agree to
+        # 11 digits (December 2026).
         for r in rows:
-            self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
+            self.assertLess(r.relative_error, 5e-6, msg=f"{r.parameter} {r.index}")
         return rows
 
     def test_gradient_with_respect_to_the_area_has_the_mass_in_it(self):

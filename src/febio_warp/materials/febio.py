@@ -16,7 +16,9 @@ What is interpreted
     "solid mixture"     its <solid> children, composed with compose.solid_mixture;
                         children are labelled solid[0], solid[1], ... in file
                         order, so a parameter is named "solid[0].E"
-    float parameters    by FEBio tag; range-checked as FEBio does at Init
+    float parameters    by FEBio tag; range-checked as FEBio does at Init. One
+                        an input leaves out takes FEBio's default where the
+                        model records it (`param_defaults`)
     lc="id"             the parameter follows that load controller of the model
                         (FEBio: the curve value multiplies the parameter)
     density             kept on the material; no constitutive kernel reads it
@@ -261,8 +263,14 @@ def _resolve(record, issues, path=""):
                 )
         else:
             issues.append(MaterialIssue("material parameter", f"{where}.{tag}", NOT_SUPPORTED))
+    # A parameter the input leaves out takes the value FEBio's constructor
+    # gives it, for the models that record one (`param_defaults`: the unused
+    # terms of Ogden). For the others the default is not applied yet.
+    defaults = dict(model.param_defaults)
     for name in model.param_names:
-        if name not in values:
+        if name not in values and name in defaults:
+            values[name] = float(defaults[name])
+        elif name not in values:
             issues.append(
                 MaterialIssue(
                     "material parameter",

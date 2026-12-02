@@ -95,8 +95,11 @@ class ParamRange:
     high: float | None = None
     low_closed: bool = True  # True: value >= low is allowed; False: value > low
     high_closed: bool = True
+    not_equal: float | None = None  # FEBio's FE_RANGE_NOT_EQUAL
 
     def check(self, value):
+        if self.not_equal is not None and value == self.not_equal:
+            return False
         if self.low is not None and (value < self.low or (value == self.low and not self.low_closed)):
             return False
         if self.high is not None and (value > self.high or (value == self.high and not self.high_closed)):
@@ -104,6 +107,8 @@ class ParamRange:
         return bool(np.isfinite(value))
 
     def describe(self):
+        if self.not_equal is not None:
+            return f"{self.name} != {self.not_equal}"
         left = "" if self.low is None else f"{self.low} {'<=' if self.low_closed else '<'} "
         right = "" if self.high is None else f" {'<=' if self.high_closed else '<'} {self.high}"
         return f"{left}{self.name}{right}"
@@ -123,6 +128,14 @@ class MaterialModel:
     tangent_action: Callable  # dP[H], derived or authored
     geometry: tuple = ()  # GeometryField entries, in the order they sit in g
     param_ranges: tuple = ()  # ParamRange entries; parameters not listed are unchecked
+    # ((name, value), ...): the values FEBio's constructor gives parameters an
+    # input may leave out (the unused terms of Ogden, say). A parameter not
+    # listed here must be given.
+    param_defaults: tuple = ()
+    # Checks FEBio makes in Validate() that involve more than one parameter
+    # (Fung orthotropic: v12 <= sqrt(E1 / E2)). Each is a function of the
+    # dict of values that returns a message, or None when the values pass.
+    param_checks: tuple = ()
     # Build-time choices (FEBio int / bool / enum parameters). They select code,
     # so they are fixed when the kernel is built and are not differentiable.
     options: tuple = ()  # ((name, value), ...)
@@ -157,8 +170,14 @@ class MaterialModel:
     def geometry_vector(self, dtype=wp.float64):
         return wp.types.vector(length=self.geometry_size, dtype=dtype)
 
+    def with_defaults(self, values):
+        """`values` with FEBio's defaults for the parameters it leaves out."""
+        return {**dict(self.param_defaults), **values}
+
     def pack(self, dtype=wp.float64, **values):
-        """Parameter vector from named values; rejects typos and omissions."""
+        """Parameter vector from named values; rejects typos and omissions.
+        Parameters with a FEBio default (`param_defaults`) may be left out."""
+        values = self.with_defaults(values)
         missing = set(self.param_names) - set(values)
         extra = set(values) - set(self.param_names)
         if missing or extra:
@@ -173,6 +192,8 @@ class MaterialModel:
             for r in self.param_ranges
             if r.name in values and not r.check(values[r.name])
         ]
+        if not bad:
+            bad = [message for message in (check(values) for check in self.param_checks) if message]
         if bad:
             raise ValueError(f"{self.name}: parameter out of range: " + "; ".join(bad))
 

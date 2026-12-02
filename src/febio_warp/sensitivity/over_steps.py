@@ -81,7 +81,7 @@ def _seed(seeds, k, shape):
     return np.zeros(shape) if value is None else np.asarray(value, dtype=np.float64)
 
 
-def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "direct", say=None):
+def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None):
     """dJ/dp for every parameter array of the system, through a dynamic run.
 
     Args:

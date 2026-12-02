@@ -12,8 +12,8 @@ eight nodes are all under this condition, with FEBio's stress stored at
 every state. Until now those references were compared with the material
 laws evaluated on their own (tests/test_febio_agreement_material_point.py);
 here the same inputs go through the run path, from the file to the stress of
-the element. The uncoupled Holzapfel-Gasser-Ogden ones run on the
-three-field solid, as in FEBio.
+the element. The uncoupled ones (Holzapfel-Gasser-Ogden, Ogden, Fung
+orthotropic) run on the three-field solid, as in FEBio.
 
 The condition exposes no parameter, so there is no gradient check: `scale`
 and `F` are read as numbers.
@@ -38,7 +38,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
 
 # The material point inputs, all of which this run path runs. The uncoupled
-# Holzapfel-Gasser-Ogden ones run on the three-field solid, as in FEBio
+# ones (Holzapfel-Gasser-Ogden, Ogden, Fung orthotropic) run on the
+# three-field solid, as in FEBio
 # (elements/three_field_domain.py). The first is in the quick tier.
 QUICK = ("mp_neo_hookean_general",)
 FULL = (
@@ -50,8 +51,22 @@ FULL = (
     "mp_hgo_unconstrained_biaxial",
     "mp_hgo_unconstrained_general",
     "mp_hgo_unconstrained_rotated_general",
+    "mp_ogden_unconstrained_uniaxial",
+    "mp_ogden_unconstrained_biaxial",
+    "mp_ogden_unconstrained_general",
+    "mp_fung_ortho_compressible_biaxial",
+    "mp_fung_ortho_compressible_general",
 )
-UNCOUPLED = ("mp_hgo_uncoupled_biaxial", "mp_hgo_uncoupled_general", "mp_hgo_uncoupled_rotated_general")
+UNCOUPLED = (
+    "mp_hgo_uncoupled_biaxial",
+    "mp_hgo_uncoupled_general",
+    "mp_hgo_uncoupled_rotated_general",
+    "mp_ogden_uncoupled_uniaxial",
+    "mp_ogden_uncoupled_biaxial",
+    "mp_ogden_uncoupled_general",
+    "mp_fung_orthotropic_biaxial",
+    "mp_fung_orthotropic_general",
+)
 
 
 def load(case):
@@ -179,7 +194,7 @@ class FebioAgreementTests(unittest.TestCase):
             with self.subTest(case):
                 self.compare(case)
 
-    @full_tier("eleven more material point inputs through the run path; a few seconds each")
+    @full_tier("twenty-one more material point inputs through the run path; a few seconds each")
     def test_every_other_material_point_input(self):
         for case in FULL + UNCOUPLED:
             with self.subTest(case):

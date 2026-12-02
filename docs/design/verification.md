@@ -60,7 +60,7 @@ Comparisons become possible in this order, each needing more of FEBio-Warp than 
 
 `tests/test_febio_agreement_material_point.py` takes the material and the deformation from a FEBio input file, evaluates the FEBio-Warp material model of that FEBio type, and compares Cauchy stress and spatial tangent with the stored FEBio reference for that same file. The inputs are single elements under FEBio's `prescribed deformation` boundary condition, so the deformation is uniform and FEBio's logged element values are point values.
 
-With the models in the materials draft (#2), all twelve material-point cases agree to 1e-10: Lee-Sacks under four deformations, HGO unconstrained under three and HGO uncoupled under three (one of each with material axes away from the global frame), isotropic elastic under one, and neo-Hookean under one. The measured differences are about 1e-12, the limit of FEBio's log output. The test reads the material axes from the input's `mat_axis` vectors, and for an uncoupled material it adds the volumetric terms as `FEUncoupledMaterial` does before comparing. The chord case is compared in the same file: the FEBio-Warp spring, evaluated at the elongations FEBio logged, reproduces FEBio's logged force through slack and tension. The test is skipped only where the material layer is absent.
+Since December 1, 2026 there are twenty-two cases, the ten new ones for `Ogden` and `Ogden unconstrained` (uniaxial, biaxial with two equal stretches, general) and `Fung orthotropic` and `Fung-ortho-compressible` (biaxial and general, with material axes away from the global frame); all agree to 1e-10, at the material point and through the run path (`tests/test_prescribed_deformation.py`). With the models in the materials draft (#2), all twelve material-point cases of that draft agree to 1e-10: Lee-Sacks under four deformations, HGO unconstrained under three and HGO uncoupled under three (one of each with material axes away from the global frame), isotropic elastic under one, and neo-Hookean under one. The measured differences are about 1e-12, the limit of FEBio's log output. The test reads the material axes from the input's `mat_axis` vectors, and for an uncoupled material it adds the volumetric terms as `FEUncoupledMaterial` does before comparing. The chord case is compared in the same file: the FEBio-Warp spring, evaluated at the elongations FEBio logged, reproduces FEBio's logged force through slack and tension. The test is skipped only where the material layer is absent.
 
 ## Step 1: inputs assembled so far
 
@@ -79,6 +79,8 @@ With the models in the materials draft (#2), all twelve material-point cases agr
 
 The ten inputs that became runnable are `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` (the constant body force) and `ms01`, `ms02`, `ms03` and `ms05` (several steps). The `norm` row on CPU is `di03` and `mi31`, whose BFGS paths depend on round-off in FEBio as here (`tests/test_febio_suite.py` has the measurements), and `sh58` (105 dynamic steps with the line search at its threshold: 434 iterations on CPU where FEBio took 435). On `cuda:0` the count of `sh58` varies from run to run (430 to 437 over 20 runs on `main`; [linear_solve.md](linear_solve.md) has ten more), so it was in the `counts` row in one of two runs there and in the `norm` row in the other, and `sh05` joined the `norm` row in both with 126 iterations against FEBio's 125. A count is a sum of decisions at thresholds, so `counts` means equal as observed in that run, not a promise; the test gives `sh58` an allowance of 2 on CPU and 24 on CUDA. Over 400 runs on CUDA on December 1, 2026, the count was 429 to 447 and the norm up to 1.16e-4 from FEBio's (on CPU 1.5e-6), each run converged to the input's `dtol` of 1e-3; about 3 percent of the runs make up the far end of both. The test's limit on the norm of `sh58` on CUDA is 2.5e-4 for that reason, and 5e-5 on CPU ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run) has the distribution and the cause). The scoreboard is a tool for the working loop; the lists in the tests, with their tolerances and reasons, stay the record of what is verified.
 
+**December 1, 2026: four more.** With `Ogden`, `Ogden unconstrained`, `Fung orthotropic` and `Fung-ortho-compressible` ([materials.md](materials.md)), `ma01`, `ma02`, `ma12` and `ma48` are runnable (45 inputs are now: the 37 of the table, the beam problems `bt02` to `bt05` added since, and these four), each a block of 128 or 150 hex8 that FEBio ran with BFGS, the two uncoupled ones on the three-field solid. All four are in the `counts` row on CPU and on `cuda:0` (Quadro RTX 8000): FEBio's steps and iterations (12 and 101, 10 and 30, 10 and 51, 10 and 39) and its norm to 3e-13 to 6e-13. They are in `FEBIO_STRATEGY` of `tests/test_febio_suite.py`. The other eight suite inputs with these materials wait on something else: a non-constant body load (`bf01`), sliding contact against a rigid body (`co28`, `co29`, `co37` to `co40`), and a traction load with a viscoelastic material (`ma16`). The table above is as observed on November 29 and was not run again in full.
+
 How far the suite covers what the valve and device models use (problems in scope):
 
 | Feature | Used by | Suite problems | Examples |
@@ -96,6 +98,10 @@ How far the suite covers what the valve and device models use (problems in scope
 | Nonlinear spring | Valve (chordae) | 2 | `di04`, `oi05` |
 | Local material axis | Device (vessel fibers) | 2 | |
 | Uncoupled Holzapfel-Gasser-Ogden | Device (vessel) | 1 | `ma34` |
+| Ogden (uncoupled) | Patches and vessels (silicone, soft tissue) | 6 | `ma01`, `bf01` |
+| Ogden unconstrained | The same | 4 | `ma02` |
+| Fung orthotropic (uncoupled) | Orthotropic patch tissue | 1 | `ma12` |
+| Fung-ortho-compressible | The same | 1 | `ma48` |
 | Contact potential | Valve, device | 1 | `co62` |
 | Mass damping | Valve, device | 1 | `dy17` (trusses) |
 | `normal displacement` boundary condition | Device (crimping tubes) | 1 | `ma49`; `bk_normal_displacement_tube` added |
@@ -184,7 +190,7 @@ Pilot-phase examples are not used for testing. The [remaining areas note](remain
 | --- | --- |
 | A survey of the FEBio test suite by material, element, contact and load | 549 inputs classified; coverage table above |
 | Twenty-two small inputs with FEBio references | Stored, from a provisional build |
-| Material-point comparison with FEBio | Twelve cases agree to 1e-10 |
+| Material-point comparison with FEBio | Twenty-two cases agree to 1e-10 (twelve until December 1) |
 | How far FEBio agrees with itself across platforms | Of 563 suite values, 446 identical on all three platforms |
 | The open application models on current FEBio source | Both valve files stop at `laugon` in the contact potential block |
 | What the suite inputs offer for comparison | One of the 374 solid-module inputs requests log data; the suite's stored results are counts and one value |
