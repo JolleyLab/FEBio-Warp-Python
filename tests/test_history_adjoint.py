@@ -1,0 +1,216 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Gradients through the history of a material: the reverse sweep over the
+steps of a run (sensitivity/over_steps.py, `run_gradient`).
+
+FEBio counterpart: none. FEBio has no adjoint. The forward runs these
+gradients belong to are held against FEBio in tests/test_viscoelastic.py.
+
+Unverified against FEBio: there is nothing to compare with. What is tested
+is consistency: every gradient against central differences of the whole run
+(each difference is two runs from virgin material), on FEBio's
+"viscoelastic" material, which is smooth, so no switch is involved.
+
+    static, displacement driven   ve_block_relax: an output of the state in
+                                  the middle of the hold and of the last one
+    static, force driven          ve_block_creep: the same, with the nodal
+                                  forces as parameters
+    dynamic                       ve_block_creep with its analysis made
+                                  dynamic: the history lines beside those of
+                                  the velocity and the acceleration
+    an output of the history      the history the last state ended with
+    cut time steps                ve_block_creep_cut: two failed time steps
+                                  and converged ones of several sizes
+
+And that the lines of the sweep that carry the history are needed (without
+them the gradient is wrong by far more than the tolerance), that a state
+left out is noticed, and that the adjoint of one state and the forward sweep
+refuse a part with history.
+"""
+
+import pathlib
+import unittest
+from unittest import mock
+
+import numpy as np
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from febio_warp.analysis.choices import FEBIO_4_13
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb_string
+from febio_warp.sensitivity import over_steps
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.sensitivity.forward import parameter_sensitivity, unit_directions
+from febio_warp.sensitivity.over_steps import run_gradient
+
+INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
+#: The state in the middle of the run that the outputs read beside the last.
+MIDDLE = 6
+
+
+def build(case, dynamic=False):
+    text = (INPUTS / f"{case}.feb").read_text()
+    if dynamic:
+        assert "<analysis>STATIC</analysis>" in text
+        text = text.replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
+    return build_system(read_feb_string(text), device=DEVICE, **FEBIO_4_13)
+
+
+class Problem:
+    """A run, an output J = W . u_last + W / 2 . u_middle of it, and the
+    central difference of J with respect to one entry of a parameter array."""
+
+    def __init__(self, case, dynamic=False):
+        self.system = build(case, dynamic)
+        self.weights = np.random.default_rng(0).standard_normal((self.system.n, 3))
+        self.domain = next(t for t in self.system.terms if getattr(t, "history", False))
+
+    def run(self):
+        _, states = run(self.system, keep_states=True)
+        return states
+
+    def output(self, states):
+        return float((self.weights * (states[-1].u.numpy() + 0.5 * states[MIDDLE].u.numpy())).sum())
+
+    def seeds(self):
+        return {-1: self.weights, MIDDLE: 0.5 * self.weights}
+
+    def difference(self, key, index, output=None, relative=1e-5):
+        output = output or self.output
+        array = self.system.parameters()[key]
+        base = array.numpy().copy()
+        h = relative * max(abs(base.reshape(-1)[index]), 1e-2)
+        values = []
+        try:
+            for sign in (1.0, -1.0):
+                moved = base.copy()
+                moved.reshape(-1)[index] += sign * h
+                array.assign(moved)
+                values.append(output(self.run()))
+        finally:
+            array.assign(base)
+        return (values[0] - values[1]) / (2.0 * h)
+
+    def compare(self, test, gradients, output=None, rtol=1e-6, entries=None):
+        """Every entry of every parameter array (or `entries` of each)
+        against differences. The scale is the largest entry of the array's
+        gradient, so that an entry that is zero is held to zero."""
+        checked = 0
+        for key in self.system.parameters():
+            found = np.asarray(gradients[key], dtype=np.float64).reshape(-1)
+            indices = range(found.size) if entries is None else [i for i in entries if i < found.size]
+            expected = np.array([self.difference(key, i, output) for i in indices])
+            scale = max(abs(expected).max(), abs(found).max())
+            test.assertGreater(scale, 0.0, key)
+            np.testing.assert_allclose(found[list(indices)], expected, rtol=0, atol=rtol * scale, err_msg=key)
+            checked += len(expected)
+        return checked
+
+
+class StaticRuns(unittest.TestCase):
+    def test_a_block_stretched_and_held(self):
+        """Twelve static time steps; the output reads two states. The
+        parameters are g0, two coefficients, two relaxation times and the
+        child's E and v. E has no effect on the displacements here (the
+        block is driven by displacements and E scales every stress), and
+        its gradient is held to zero."""
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        gradients = run_gradient(problem.system, states, problem.seeds())
+        self.assertEqual(problem.compare(self, gradients), 7)
+        material = np.asarray(gradients[f"{problem.domain.name}.material"]).reshape(-1)
+        self.assertLess(abs(material[5]), 1e-9 * abs(material).max())  # E
+
+    def test_a_block_under_a_held_force(self):
+        """The same block creeping under nodal forces: the material's seven
+        parameters and the nine forces."""
+        problem = Problem("ve_block_creep")
+        states = problem.run()
+        gradients = run_gradient(problem.system, states, problem.seeds())
+        self.assertEqual(problem.compare(self, gradients), 16)
+
+    def test_through_time_steps_that_were_cut(self):
+        """The creep block with four times the force and FEBio's time
+        stepper: two time steps fail and are cut, and the 16 that converge
+        are of several sizes. The gradient is that of the steps taken
+        (decision S3); the differences take the same steps."""
+        problem = Problem("ve_block_creep_cut")
+        states = problem.run()
+        self.assertEqual(len(states), 17)
+        self.assertGreater(len({round(s.dt, 9) for s in states[1:]}), 1)
+        gradients = run_gradient(problem.system, states, problem.seeds())
+        problem.compare(self, gradients, entries=(0, 3, 6))
+
+    def test_an_output_that_reads_the_history(self):
+        """J = W . q, with q the history the last state ended with. It
+        reaches the parameters through dQ/dp of the last step and through
+        every step before it."""
+        problem = Problem("ve_block_creep")
+        name = problem.domain.name
+        states = problem.run()
+        end = states[-1].history[name][1].numpy()
+        weights = np.random.default_rng(1).standard_normal(end.shape)
+
+        def output(states):
+            return float((weights * states[-1].history[name][1].numpy()).sum())
+
+        gradients = run_gradient(problem.system, states, {}, dJ_dq={-1: {name: weights}})
+        problem.compare(self, gradients, output, entries=(0, 1, 3, 5, 6))
+
+    def test_the_states_must_be_those_of_the_run(self):
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        with self.assertRaisesRegex(ValueError, "history"):
+            run_gradient(problem.system, [*states[:4], *states[5:]], problem.seeds())
+
+    def test_one_state_alone_is_refused(self):
+        """The adjoint of one state holds the history it started from
+        fixed, and the forward sweep does not carry history yet."""
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        with self.assertRaisesRegex(NotImplementedError, "run_gradient"):
+            parameter_gradient(problem.system, states[-1], problem.weights)
+        with self.assertRaisesRegex(NotImplementedError, "history"):
+            parameter_sensitivity(problem.system, states[-1], unit_directions(problem.system))
+
+
+class DynamicRuns(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.problem = Problem("ve_block_creep", dynamic=True)
+        cls.states = cls.problem.run()
+
+    def test_it_is_a_dynamic_run(self):
+        self.assertTrue(all(s.v is not None for s in self.states[1:]))
+        self.assertGreater(abs(self.states[-1].v.numpy()).max(), 0.0)
+
+    def test_a_block_under_a_held_force(self):
+        """The force is applied in one time step, so the block rings while
+        it creeps. Material parameters and a sample of the forces."""
+        gradients = run_gradient(self.problem.system, self.states, self.problem.seeds())
+        self.problem.compare(self, gradients, entries=(0, 1, 2, 3, 4, 5, 6))
+
+    def test_without_the_history_lines_the_gradient_is_wrong(self):
+        """The sweep as it was before it carried history (no term taken to
+        have any): the relaxation times, which act through the history
+        alone, lose most of their gradient."""
+        system, states, seeds = self.problem.system, self.states, self.problem.seeds()
+        key = f"{self.problem.domain.name}.material"
+        right = np.asarray(run_gradient(system, states, seeds)[key]).reshape(-1)
+        with mock.patch.object(over_steps, "_history_terms", lambda system: []):
+            without = np.asarray(run_gradient(system, states, seeds)[key]).reshape(-1)
+        times = slice(3, 5)  # t1, t2
+        self.assertGreater(abs(without[times] - right[times]).max(), 0.1 * abs(right[times]).max())
+
+
+@full_tier("a second output and every force of the dynamic run")
+class DynamicRunsInFull(unittest.TestCase):
+    def test_every_parameter(self):
+        problem = Problem("ve_block_creep", dynamic=True)
+        states = problem.run()
+        gradients = run_gradient(problem.system, states, problem.seeds())
+        self.assertEqual(problem.compare(self, gradients), 16)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,8 +27,9 @@ its child; a hold that is exact for any step size; tape gradients of the
 update with respect to the parameters, the deformation and the committed
 history; the tangent of a run against differences of its residual; an
 attempt that is dropped; a converged State evaluated again; a restart; what
-the binding reads and refuses; and that the adjoint and `equilibrate`
-refuse a part with history until they are built for it.
+the binding reads and refuses; and that the adjoint of one state and
+`equilibrate` refuse a part with history. Gradients through the history of
+a run are in tests/test_history_adjoint.py.
 """
 
 import hashlib
@@ -533,8 +534,10 @@ class HistoryInARun(unittest.TestCase):
         self.assertLess(found.difference, 1e-7 * found.scale)
 
     def test_the_adjoint_refuses_a_part_with_history(self):
-        """Until the reverse sweep carries the adjoint of the history, a
-        gradient through such a part would be wrong, so it is refused."""
+        """The adjoint of one state would hold the history that state
+        started from fixed, which is not the gradient of the run, so it is
+        refused; the sweep over the steps carries the history
+        (tests/test_history_adjoint.py)."""
         state = self.states[-1]
         with self.assertRaises(NotImplementedError):
             parameter_gradient(self.system, state, np.ones((self.system.n, 3)))
