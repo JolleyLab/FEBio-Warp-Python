@@ -813,7 +813,9 @@ def element_maps(model, block, bound):
                             rows[lid] = float(row.value)
                 if len(rows) != count or np.isnan(rows).any():
                     issues.append(
-                        MaterialIssue("mesh data", where, NOT_SUPPORTED, "one number per element of the part is expected")
+                        MaterialIssue(
+                            "mesh data", where, NOT_SUPPORTED, "one number per element of the part is expected"
+                        )
                     )
                     continue
                 lam = rows
@@ -842,7 +844,9 @@ def element_maps(model, block, bound):
             nodes = np.asarray(model.mesh.nodes, dtype=float)
             vector = nodes[block.connectivity[:, n2 - 1]] - nodes[block.connectivity[:, n1 - 1]]
             fields[geometry_field] = vector / np.linalg.norm(vector, axis=1, keepdims=True)
-            issues.append(MaterialIssue("mesh data", where, IMPLEMENTED, f"one direction per element, for {geometry_field}"))
+            issues.append(
+                MaterialIssue("mesh data", where, IMPLEMENTED, f"one direction per element, for {geometry_field}")
+            )
             continue
         where = f"ElementData {name}, part {block.name}"
         records = [

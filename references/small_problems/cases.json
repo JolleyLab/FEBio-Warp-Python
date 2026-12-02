@@ -915,5 +915,24 @@
    "prestrain gradient",
    "ElementData mat3"
   ]
+ },
+ {
+  "case": "ps_in_situ_block",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "coupled trans-iso Mooney-Rivlin",
+   "in-situ stretch",
+   "fiber local"
+  ]
+ },
+ {
+  "case": "ps_in_situ_uncoupled_block",
+  "tier": 2,
+  "tags": [
+   "uncoupled prestrain elastic",
+   "trans iso Mooney-Rivlin",
+   "in-situ stretch"
+  ]
  }
 ]

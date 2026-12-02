@@ -166,6 +166,80 @@ def prestrain_block_held():
     )
 
 
+def prestrain_in_situ_block(uncoupled=False):
+    """A block held at both ends with an in-situ stretch along its fibers.
+
+    The block of `ps_block_held`, of transversely isotropic Mooney-Rivlin
+    with the fiber constants of the FEBio suite's prestrain problems. The
+    prestrain generator is "in-situ stretch": a stretch along the fiber of
+    the material. Both end faces are fixed, in one static step.
+
+    Coupled form: "prestrain elastic" around "coupled trans-iso
+    Mooney-Rivlin". The fiber is <fiber type="local">1,2</fiber>, from the
+    first to the second node of each element (the x axis here), and the
+    stretch is a map, 1.03, 1.05 and 1.07 by layer of elements, isochoric.
+
+    Uncoupled form: "uncoupled prestrain elastic" around "trans iso
+    Mooney-Rivlin" on the three-field solid, the fiber a constant vector
+    off the axis, one stretch of 1.04 for every element, not isochoric.
+    """
+    grid = Grid((3, 2, 2), (3, 1, 1))
+    rows = []
+    for lid, cell in enumerate(sorted(grid.elems), start=1):
+        xs = [grid.nodes[n][0] for n in grid.elems[cell]]
+        rows.append(f'\t\t\t<e lid="{lid}">{1.03 + 0.02 * round(min(xs)):.17g}</e>')
+    constants = "<c1>4.36</c1><c2>1.2</c2><c3>2.4</c3><c4>30.6</c4><c5>323</c5><lam_max>1.055</lam_max>"
+    if uncoupled:
+        material = _material(
+            "uncoupled prestrain elastic",
+            "trans iso Mooney-Rivlin",
+            constants + '<k>0</k><fiber type="vector"><vector>1,0.2,0.1</vector></fiber>',
+            "<k>100</k>",
+            "\t\t\t\t<stretch>1.04</stretch>\n\t\t\t\t<isochoric>0</isochoric>\n",
+        )
+        data = []
+    else:
+        material = _material(
+            "prestrain elastic",
+            "coupled trans-iso Mooney-Rivlin",
+            constants + '<k>100</k><fiber type="local"><local>1,2</local></fiber>',
+            "",
+            '\t\t\t\t<stretch type="map">pre_stretch</stretch>\n\t\t\t\t<isochoric>1</isochoric>\n',
+        )
+        data = [
+            section(
+                "MeshData",
+                '\t\t<ElementData name="pre_stretch" elem_set="Part1">\n' + "\n".join(rows) + "\n\t\t</ElementData>",
+            )
+        ]
+    material = material.replace('type="prestrain gradient"', 'type="in-situ stretch"')
+    fix = lambda name: (
+        f'\t\t<bc name="fix_{name}" node_set="{name}" type="zero displacement">\n'
+        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>"
+    )
+    return deck(
+        inspect.cleandoc(prestrain_in_situ_block.__doc__),
+        [
+            control(steps=1, dt=1),
+            section("Material", material),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("x0", grid.face_nodes(0, 0)),
+                nodeset("x1", grid.face_nodes(0, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            *data,
+            section("Boundary", fix("x0"), fix("x1")),
+            output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                f'<element_data data="{S_VARS}" delim=","/>',
+            ),
+        ],
+    )
+
+
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     out = {
@@ -176,5 +250,15 @@ def cases() -> dict:
         prestrain_block_held(),
         2,
         ["prestrain elastic", "neo-Hookean", "prestrain gradient", "ElementData mat3"],
+    )
+    out["ps_in_situ_block"] = (
+        prestrain_in_situ_block(),
+        2,
+        ["prestrain elastic", "coupled trans-iso Mooney-Rivlin", "in-situ stretch", "fiber local"],
+    )
+    out["ps_in_situ_uncoupled_block"] = (
+        prestrain_in_situ_block(uncoupled=True),
+        2,
+        ["uncoupled prestrain elastic", "trans iso Mooney-Rivlin", "in-situ stretch"],
     )
     return out

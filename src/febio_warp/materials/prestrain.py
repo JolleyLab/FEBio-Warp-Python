@@ -65,10 +65,11 @@ The generator "in-situ stretch"
     per element from a map) and the fiber, and this file needs nothing
     more. A gradient with respect to the stretch goes through F0.
 
-The "prestrain" and "in-situ stretch" constraints
-    update a correction to Fp between solves (constraints/prestrain.py).
-    Without one the correction is the identity, which is what the
-    functions here evaluate; with one, the constraint replaces F0.
+Not carried over
+    The "prestrain" and "in-situ stretch" constraints (FEGPAConstraint,
+    FEInSituStretchConstraint), which replace a correction to Fp at every
+    integration point after a solve and solve again. Without one the
+    correction is the identity, which is what is implemented.
 """
 
 from dataclasses import replace
