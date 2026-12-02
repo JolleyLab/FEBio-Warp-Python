@@ -44,6 +44,7 @@ import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
+from ..constraints import prestrain as prestrain_constraint
 from ..constraints import rigid, slide_line
 from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
@@ -169,7 +170,7 @@ def contact_support(record, model):
 def constraint_support(record, model):
     """Coverage of one record of a Constraints section: (status, note), or
     None for a constraint this run path does not know."""
-    for module in (slide_line, edge_to_surface):
+    for module in (slide_line, edge_to_surface, prestrain_constraint):
         known = module.inspect_constraint(record, model)
         if known is not None:
             return known
@@ -626,9 +627,16 @@ def build_system(
             )
     # Nonlinear constraints of the Constraints section (FEBio: FENLConstraint,
     # which the solver takes after the contact interfaces).
+    augmentations = []
     for section in model.other_sections:
         if section.tag == "Constraints":
             for r in section.children:
+                if r.type in prestrain_constraint.TYPES:
+                    # No force of its own: an update of the prestrain after
+                    # a converged step (System.augmentations).
+                    constraint = prestrain_constraint.build(r, model, terms, device)
+                    if constraint is not None:
+                        augmentations.append(constraint)
                 if r.type == edge_to_surface.TYPE:
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device))
                 if r.type == slide_line.TYPE:
@@ -651,6 +659,9 @@ def build_system(
         for row in rest_length_rows(terms):
             report.add(*row)
     system = System(model, fields, terms, device)
+    #: What the Newton loop calls after a converged iteration (FEBio's
+    #: augmentations): the prestrain constraints of the input.
+    system.augmentations = augmentations
     system.report = report
     system.springs = springs
     system.choices = chosen

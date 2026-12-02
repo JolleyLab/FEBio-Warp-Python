@@ -26,7 +26,15 @@ Against FEBio (4.13.0 at e4df3f8) on four inputs of references/small_problems:
 
 Of the suite's own prestrain inputs, ps01 and ps03 run and are compared in
 tests/test_febio_suite.py; ps02 and ps04 have the "in-situ stretch" and
-"prestrain" constraints, which are not built.
+"prestrain" constraints (constraints/prestrain.py) and are compared there
+too. Three more blocks have a constraint:
+
+    ps_gpa_block                 ps_block_held with the ramp at 1 and the
+                                 "prestrain" constraint
+    ps_in_situ_constraint_block  ps_in_situ_block with the "in-situ
+                                 stretch" constraint
+    ps_gpa_uncoupled_block       the uncoupled in-situ block with the
+                                 "prestrain" constraint
 
 Without FEBio: the wrapper is the child at F Fp; its energy, stress and
 tangent are consistent; gradients with respect to the ramp, the child's
@@ -42,6 +50,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
 from febio_warp.materials import model as api
@@ -426,7 +435,7 @@ class FebioAgreementTests(unittest.TestCase):
 
     def block(self, case, least=0.05):
         ref, model = load(case)
-        results = run(build_system(model, device=DEVICE))
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
         _, u_ref = record_of(ref, "ux")
         _, s_ref = record_of(ref, "sx")
         u = np.stack([state.displacement for state in results.states])
@@ -435,9 +444,114 @@ class FebioAgreementTests(unittest.TestCase):
         # before it evaluates the material (zero in its log), and with a
         # prestrain that is on from the start the mesh as given is stressed.
         s, s_ref = s[1:], s_ref[1:]
-        self.assertGreater(abs(u_ref).max(), least)
-        np.testing.assert_allclose(u, u_ref, rtol=0, atol=1e-9 * abs(u_ref).max())
+        if least is not None:
+            self.assertGreater(abs(u_ref).max(), least)
+        # Against the size of the block where the displacements end near zero.
+        np.testing.assert_allclose(u, u_ref, rtol=0, atol=1e-9 * max(abs(u_ref).max(), 1e-2))
         np.testing.assert_allclose(s, s_ref, rtol=0, atol=1e-9 * abs(s_ref).max())
+
+
+class ConstraintTests(unittest.TestCase):
+    """The "prestrain" and "in-situ stretch" constraints (constraints/prestrain.py)."""
+
+    compare = FebioAgreementTests.block
+
+    def test_prestrain_constraint_against_febio(self):
+        """`ps_gpa_block`: FEBio's "prestrain" constraint on the held block.
+        The displacements end near zero, so the stresses carry the comparison."""
+        self.compare("ps_gpa_block", least=None)
+
+    @full_tier("the in-situ stretch constraint, and the prestrain constraint on the three-field solid; a few seconds")
+    def test_the_other_two_against_febio(self):
+        self.compare("ps_in_situ_constraint_block", least=None)
+        self.compare("ps_gpa_uncoupled_block", least=None)
+
+    def test_the_mesh_as_given_ends_in_equilibrium(self):
+        """What the "prestrain" constraint is for: without it the block
+        moves under the prestrain of the input; with it the prestrain is
+        corrected at every integration point until the block stays put."""
+        _, model = load("ps_gpa_block")
+        system = build_system(model, device=DEVICE)
+        (constraint,) = system.augmentations
+        domain = constraint.parts[0]["domain"]
+        self.assertEqual(domain.geometry_by_point, 1)
+        self.assertEqual(domain.geom.shape[0], 12 * 8)
+        given = constraint.parts[0]["F0"].numpy().copy()
+        results = run(system)
+        moved = abs(results.states[-1].displacement).max()
+        Fc = constraint.correction()
+        self.assertEqual(Fc.shape, (12, 8, 3, 3))
+        # The correction is not the identity, differs within an element, and
+        # the geometry row of each point holds Fc F0.
+        self.assertGreater(abs(Fc - np.eye(3)).max(), 0.01)
+        self.assertGreater(abs(Fc - Fc[:, :1]).max(), 1e-4)
+        np.testing.assert_allclose(
+            domain.geom.numpy()[:, :9].reshape(96, 3, 3), Fc.reshape(96, 3, 3) @ given, rtol=1e-14, atol=1e-14
+        )
+        self.assertLess(constraint.errors[0], constraint.tolerance)
+        # The same input with the constraint switched off (update 0).
+        _, model = load("ps_gpa_block")
+        record = next(s for s in model.other_sections if s.tag == "Constraints").children[0]
+        record.child("update").value = 0
+        free = run(build_system(model, device=DEVICE))
+        self.assertGreater(abs(free.states[-1].displacement).max(), 0.05)
+        self.assertLess(moved, 1e-3 * abs(free.states[-1].displacement).max())
+
+    def test_settings_and_what_is_refused(self):
+        _, model = load("ps_gpa_block")
+        record = next(s for s in model.other_sections if s.tag == "Constraints").children[0]
+        self.assertTrue(inspect_model(model).runnable)
+        # max_iters ends the augmentations whatever the error is.
+        record.child("min_iters").value = 0
+        record.child("max_iters").value = 1
+        system = build_system(model, device=DEVICE)
+        run(system)
+        self.assertGreater(system.augmentations[0].errors[0], system.augmentations[0].tolerance)
+        # A setting that is not read, and a ramp other than 1, are refused.
+        record.children.append(Record("laugon", value=1))
+        self.assertFalse(inspect_model(model).runnable)
+        record.children.pop()
+        model.materials[0].params.child("prestrain").child("ramp").value = 0.5
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertTrue(any("ramp other than 1" in e.note for e in report.missing()))
+        # A model without a prestrain material: the constraint has no effect.
+        _, model = load("ps_gpa_block")
+        material = model.materials[0].params
+        material.attrs["type"] = "neo-Hookean"
+        material.children = [Record("density", value=1.0), Record("E", value=10.0), Record("v", value=0.3)]
+        model.mesh_data.clear()  # the map of F0, which nothing reads now
+        report = inspect_model(model)
+        self.assertTrue(report.runnable)
+        self.assertEqual(build_system(model, device=DEVICE).augmentations, [])
+
+    def test_gradient_at_the_converged_prestrain(self):
+        """The gradient a run with a prestrain constraint has: with respect
+        to the material parameters at the converged prestrain held fixed.
+        The corrected prestrain stays in the part's geometry after the run;
+        with the update switched off, the adjoint agrees with central
+        differences of the run. (The dependence of the converged prestrain
+        on a parameter is not in it: constraints/prestrain.py, Gradients.)"""
+        _, model = load("ps_in_situ_constraint_block")
+        system = build_system(model, device=DEVICE)
+        run(system)
+        (constraint,) = system.augmentations
+        self.assertGreater(abs(constraint.correction() - np.eye(3)).max(), 1e-3)
+        constraint.active = False
+        _, states = run(system, keep_states=True)
+        u = states[-1].u.numpy()
+        k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+        def output(u):
+            dJ = np.zeros_like(u)
+            dJ[k] = 1.0
+            return float(u[k]), dJ
+
+        rows = [r for r in check_parameter_gradients(system, output, rel_step=1e-5) if r.adjoint != 0.0]
+        self.assertGreater(len(rows), 3)
+        scale = max(abs(r.adjoint) for r in rows)
+        for r in rows:
+            self.assertLess(abs(r.adjoint - r.finite_difference), 1e-6 * scale, msg=f"{r.parameter} {r.index}")
 
 
 class GradientTests(unittest.TestCase):

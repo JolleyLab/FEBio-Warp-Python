@@ -212,6 +212,17 @@ def _shell_thickness(
     thickness[e, j] = wp.length(front - back)
 
 
+def use_point_geometry(domain) -> None:
+    """`geom` of a domain from (E,) to (E Q,), row e Q + q, each point
+    starting with the row of its element. Shared by the brick and the
+    three-field domains; FEBio keeps all such data at the material point."""
+    if domain.geometry_by_point:
+        return
+    host = np.repeat(domain.geom.numpy(), domain.points, axis=0)
+    domain.geom = wp.array(host, dtype=domain.geom.dtype, device=domain.device)
+    domain.geometry_by_point = 1
+
+
 def _make_kernels(bound, nodes: int = 8, points: int = 8):
     """The three kernels of a brick domain for one material tree, one
     number of element nodes (8: hex8 and the quad4 shell; 6: penta6) and one
@@ -233,7 +244,8 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         dN: wp.array3d(dtype=wp.float64),  # (Q, 8, 3) shape derivatives
         gw: wp.array(dtype=wp.float64),  # (Q,) weights
         params: wp.array(dtype=pvec),  # material parameters of the batch
-        geom: wp.array(dtype=gvec),  # (E,) material axes and fibers
+        geom: wp.array(dtype=gvec),  # (E,) material axes and fibers, or (E Q,) by point
+        by_point: int,  # 0: one geometry row per element; 1: one per integration point
         sigma: wp.array2d(dtype=mat33d),  # (E, Q) Cauchy stress
         c: wp.array2d(dtype=mat66d),  # (E, Q) spatial tangent, tens4ds order
         grad: wp.array3d(dtype=vec3d),  # (E, Q, 8) spatial gradient of N_i
@@ -256,7 +268,7 @@ def _make_kernels(bound, nodes: int = 8, points: int = 8):
         if detJ0 > wp.float64(0.0) and detJt > wp.float64(0.0):
             F = Jt * wp.inverse(J0)
             JtiT = wp.transpose(wp.inverse(Jt))
-            s, cc = stress_and_tangent(F, geom[e], params[0])
+            s, cc = stress_and_tangent(F, geom[e * (1 + by_point * (POINTS - 1)) + q * by_point], params[0])
             if wp.isfinite(s) and wp.isfinite(cc):
                 sigma[e, q] = s
                 c[e, q] = cc
@@ -340,6 +352,7 @@ def _make_newton_tangent_kernel(bound):
         dN: wp.array3d(dtype=wp.float64),
         params: wp.array(dtype=pvec),
         geom: wp.array(dtype=gvec),
+        by_point: int,
         tangent_scale: wp.float64,
         status: wp.array2d(dtype=wp.int32),
         c: wp.array2d(dtype=mat66d),  # (E, Q) exact spatial tangent
@@ -359,7 +372,8 @@ def _make_newton_tangent_kernel(bound):
             J0 = J0 + wp.outer(Xi, dn)
             Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
         F = Jt * wp.inverse(J0)
-        c_newton[e, q] = c[e, q] + correction(F, geom[e], params[0], tangent_scale)
+        row = e * (1 + by_point * (c.shape[1] - 1)) + q * by_point
+        c_newton[e, q] = c[e, q] + correction(F, geom[row], params[0], tangent_scale)
 
     kernel = wp.kernel(newton_tangent, module="unique")
     _NEWTON_KERNELS[key] = kernel
@@ -415,6 +429,10 @@ class BrickDomain(Term):
         self.dN = wp.array(shape_derivatives, dtype=wp.float64, **dev)
         self.gw = wp.array(weights, dtype=wp.float64, **dev)
         self.geom = wp.array(bound.geometry_array(E), dtype=gvec, **dev)
+        #: 0: `geom` has one row per element. 1: one per integration point,
+        #: row e Q + q (`use_point_geometry`), for a field that differs
+        #: within an element: the prestrain a prestrain constraint updates.
+        self.geometry_by_point = 0
         # Parameters live in a device array, so they can follow a load curve
         # (one write per step) and carry gradients.
         self.params = wp.array(
@@ -468,6 +486,11 @@ class BrickDomain(Term):
 
     # -- Term ----------------------------------------------------------------
 
+    def use_point_geometry(self) -> None:
+        """Give every integration point its own row of material geometry,
+        each starting as the row of its element."""
+        use_point_geometry(self)
+
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
@@ -482,6 +505,7 @@ class BrickDomain(Term):
                 self.gw,
                 self.params,
                 self.geom,
+                self.geometry_by_point,
             ],
             outputs=[self.sigma, self.c, self.grad, self.w, self.status],
             device=self.device,
@@ -515,6 +539,7 @@ class BrickDomain(Term):
                     self.dN,
                     self.params,
                     self.geom,
+                    self.geometry_by_point,
                     self.tangent_scale,
                     self.status,
                     self.c,
