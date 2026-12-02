@@ -315,7 +315,10 @@ class MaterialBinding(unittest.TestCase):
             (mixture(solid(fiber("user"))), "solid[1].fiber-pow-linear.fiber type 'user'"),
             # FEBio reads no mat_axis on a fiber material itself.
             (mixture(solid(fiber("angles"), axis)), "solid[1].fiber-pow-linear.mat_axis"),
-            (mixture(solid(fiber("angles"), Record("tension_only", value=0))), "solid[1].fiber-pow-linear.tension_only"),
+            (
+                mixture(solid(fiber("angles"), Record("tension_only", value=0))),
+                "solid[1].fiber-pow-linear.tension_only",
+            ),
         ):
             bound, issues = bind_material(record)
             self.assertIsNone(bound, expected)

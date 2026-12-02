@@ -113,9 +113,9 @@ def energy(F: Any, g: Any, p: Any):
 def stress_and_tangent(F: Any, g: Any, p: Any):
     """Mirrors FECoupledVerondaWestmann::Stress and ::Tangent, in one pass:
 
-        J sigma = c1 c2 (2 exp(c2 (I1 - 3)) - I1) b + c1 c2 b^2 + k ln J I
-        J c     = 2 c1 c2 (2 c2 exp(c2 (I1 - 3)) - 1) dyad1s(b) + 2 c1 c2 dyad4s(b)
-                  + k dyad1s(I) - 2 k ln J dyad4s(I)
+    J sigma = c1 c2 (2 exp(c2 (I1 - 3)) - I1) b + c1 c2 b^2 + k ln J I
+    J c     = 2 c1 c2 (2 c2 exp(c2 (I1 - 3)) - 1) dyad1s(b) + 2 c1 c2 dyad4s(b)
+              + k dyad1s(I) - 2 k ln J dyad4s(I)
     """
     c1 = p[0]
     c2 = p[1]

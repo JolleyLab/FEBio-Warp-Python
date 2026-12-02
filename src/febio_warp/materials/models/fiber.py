@@ -118,16 +118,15 @@ def exp_pow_energy(F: Any, n0: Any, alpha: Any, beta: Any, ksi: Any, mu: Any, la
 
 
 @wp.func
-def exp_pow_stress_and_tangent(
-    F: Any, J: Any, n0: Any, alpha: Any, beta: Any, ksi: Any, mu: Any, lam0: Any, eps: Any
-):
+def exp_pow_stress_and_tangent(F: Any, J: Any, n0: Any, alpha: Any, beta: Any, ksi: Any, mu: Any, lam0: Any, eps: Any):
     """FEFiberExpPow::FiberStress and ::FiberTangent for the deformation F,
-    divided by J (which is that of the whole deformation):
+    divided by J (which is that of the whole deformation). With W1l and
+    W2l the first and second derivatives of the energy in In:
 
-        Wl    = ksi x^(beta - 1) exp(alpha x^beta)
-        Wll   = ksi x^(beta - 2) ((alpha x^beta + 1) beta - 1) exp(alpha x^beta)
-        J s   = 2 Wl N + mu sym(N (b - I)),      N = F n0 (x) F n0
-        J c   = 4 Wll dyad1s(N) + mu dyad4s(N, b)
+        W1l   = ksi x^(beta - 1) exp(alpha x^beta)
+        W2l   = ksi x^(beta - 2) ((alpha x^beta + 1) beta - 1) exp(alpha x^beta)
+        J s   = 2 W1l N + mu sym(N (b - I)),      N = F n0 (x) F n0
+        J c   = 4 W2l dyad1s(N) + mu dyad4s(N, b)
 
     for x = In - lam0^2 >= eps, else zero."""
     zero = F.dtype(0.0)
@@ -139,16 +138,16 @@ def exp_pow_stress_and_tangent(
     xs = wp.max(x, F.dtype(_TINY))
     tmp = alpha * wp.pow(xs, beta)
     ex = wp.exp(tmp)
-    Wl = wp.where(active, ksi * wp.pow(xs, beta - one) * ex, zero)
-    Wll = wp.where(active, ksi * wp.pow(xs, beta - two) * ((tmp + one) * beta - one) * ex, zero)
+    W1l = wp.where(active, ksi * wp.pow(xs, beta - one) * ex, zero)
+    W2l = wp.where(active, ksi * wp.pow(xs, beta - two) * ((tmp + one) * beta - one) * ex, zero)
     shear = wp.where(active, mu, zero)
     N = wp.outer(nt, nt)
     B = F * wp.transpose(F)
     NB = N * (B - wp.identity(n=3, dtype=F.dtype))
     Ji = one / J
-    s = (two * Wl * Ji) * N + (F.dtype(0.5) * shear * Ji) * (NB + wp.transpose(NB))
+    s = (two * W1l * Ji) * N + (F.dtype(0.5) * shear * Ji) * (NB + wp.transpose(NB))
     c = zeros66(F)
-    c = add_dyad1s(c, N, F.dtype(4.0) * Wll * Ji)
+    c = add_dyad1s(c, N, F.dtype(4.0) * W2l * Ji)
     c = add_dyad4s_pair(c, N, B, shear * Ji)
     return s, c
 

@@ -365,9 +365,7 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
                 # material has none of its own, so its fiber is Qp f.
                 kind = c.attrs.get("type")
                 if kind != "vector" or c.child("a") is None or c.child("d") is None:
-                    issues.append(
-                        MaterialIssue("material parameter", f"{where}.mat_axis type {kind!r}", NOT_SUPPORTED)
-                    )
+                    issues.append(MaterialIssue("material parameter", f"{where}.mat_axis type {kind!r}", NOT_SUPPORTED))
                     continue
                 Qp = axes_from_vectors(
                     np.asarray(c.child("a").value, dtype=float), np.asarray(c.child("d").value, dtype=float)

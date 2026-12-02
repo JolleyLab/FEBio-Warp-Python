@@ -346,12 +346,12 @@ def _fiber_exp_pow(F, J, n0, alpha, beta, ksi, mu, lam0, eps):
     nt = F @ n0
     N = np.outer(nt, nt)
     B = F @ F.T
-    Wl = ksi * x ** (beta - 1.0) * np.exp(alpha * x**beta)
+    W1l = ksi * x ** (beta - 1.0) * np.exp(alpha * x**beta)
     tmp = alpha * x**beta
-    Wll = ksi * x ** (beta - 2.0) * ((tmp + 1.0) * beta - 1.0) * np.exp(tmp)
+    W2l = ksi * x ** (beta - 2.0) * ((tmp + 1.0) * beta - 1.0) * np.exp(tmp)
     M = N @ (B - _I)
-    s = N * (2.0 * Wl / J) + 0.5 * (M + M.T) * (mu / J)
-    c4 = _dyad1s(N) * (4.0 * Wll / J) + _dyad4s_pair(N, B) * (mu / J)
+    s = N * (2.0 * W1l / J) + 0.5 * (M + M.T) * (mu / J)
+    c4 = _dyad1s(N) * (4.0 * W2l / J) + _dyad4s_pair(N, B) * (mu / J)
     return s, c4
 
 

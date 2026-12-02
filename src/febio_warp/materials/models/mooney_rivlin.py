@@ -172,9 +172,9 @@ def energy(F: Any, g: Any, p: Any):
 def stress_and_tangent(F: Any, g: Any, p: Any):
     """Mirrors FECoupledMooneyRivlin::Stress and ::Tangent, in one pass:
 
-        sigma = (2 / J) ((c1 + I1 c2) b - c2 b^2 - (c1 + 2 c2) I) + (k ln J / J) I
-        J c   = 4 c2 (dyad1s(b) - dyad4s(b)) + 4 (c1 + 2 c2) dyad4s(I)
-                + k dyad1s(I) - 2 k ln J dyad4s(I)
+    sigma = (2 / J) ((c1 + I1 c2) b - c2 b^2 - (c1 + 2 c2) I) + (k ln J / J) I
+    J c   = 4 c2 (dyad1s(b) - dyad4s(b)) + 4 (c1 + 2 c2) dyad4s(I)
+            + k dyad1s(I) - 2 k ln J dyad4s(I)
     """
     c1 = p[0]
     c2 = p[1]
