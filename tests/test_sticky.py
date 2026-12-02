@@ -77,7 +77,7 @@ co42 needs nothing else, so it is run with those two components held: the
 strip is then pulled straight up and still peels off node by node. FEBio
 4.13.0 was run on the same changed input (references/febio_suite/
 held_reference.py; its results are in co42_held.json, the input is not
-stored). The input asks for BFGS, and the run follows it (`**FEBIO`), since
+stored). The input asks for BFGS, and the run follows it (`**FEBIO_4_13`), since
 releases too are decided at iterates: observed on CPU and on a Quadro RTX
 8000, FEBio's 29 time steps at FEBio's times with FEBio's iterations in
 every one (162), and the displacement of all 388 nodes within 5e-12 of the
@@ -114,7 +114,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import State
 from febio_warp.constraints import rigid
@@ -292,7 +292,7 @@ class FebioAgreementTests(unittest.TestCase):
         model = held(read_feb(deck))
         report = inspect_model(model)
         self.assertTrue(report.runnable, report.table())
-        results = run(build_system(model, device=DEVICE, **FEBIO))
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13))
         # FEBio's time steps (the stepper follows the iteration counts).
         self.assertEqual(len(results.times), len(ref["times"]))
         np.testing.assert_allclose(results.times, ref["times"], rtol=1e-8)

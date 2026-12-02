@@ -39,7 +39,9 @@ linear solver on the device. [Install](#install) has the details.
 An existing FEBio input is run as FEBio would run it. The settings that suit FEBio-Warp where they are
 not FEBio's (a smooth contact potential, which is another contact model, and the exact material
 tangent) are a preset of the run, `--preset febio_warp`, and FEBio's value in every area is
-`--preset febio`. `run` prints the settings in use before it starts, and says so in a line of its own
+`--preset febio`, which the defaults are. `--preset febio_4_13` has the tangents of mass damping and of
+the slide-line as FEBio 4.13.0 has them (FEBio corrected both on December 1, 2026), for comparing
+iteration counts with that version. `run` prints the settings in use before it starts, and says so in a line of its own
 when the contact model is not FEBio's; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
 

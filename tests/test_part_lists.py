@@ -65,7 +65,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb, write_feb
 from febio_warp.io.xplt import plot_file_from_results
@@ -428,7 +428,7 @@ class ListAndExpansion(unittest.TestCase):
         the list. With FEBio's value in every area of choice."""
         ref = json.loads((CASES / "febio" / f"{CASE}.json").read_text())
         model = generated('<PartList name="both">\n\tFlapChord ,\n\tChords\n</PartList>')
-        u, chords, flap = self.histories(model, **FEBIO)
+        u, chords, flap = self.histories(model, **FEBIO_4_13)
 
         def record(name, k):
             found = [r for r in ref["records"] if name in r["data"]]

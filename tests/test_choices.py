@@ -12,7 +12,7 @@ import unittest
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import CHOICES, DEFAULTS, FEBIO, FEBIO_WARP, PRESETS, describe, summary
+from febio_warp.analysis.choices import CHOICES, DEFAULTS, FEBIO, FEBIO_4_13, FEBIO_WARP, PRESETS, describe, summary
 from febio_warp.analysis.steps import build_system, inspect_model
 from febio_warp.io import read_feb
 
@@ -48,13 +48,30 @@ class ChoiceTests(unittest.TestCase):
                 self.assertIn(c.febio, c.values)
 
     def test_where_the_defaults_are_not_febio(self):
-        """The mass damping tangent and the slide-line tangent: the input is
-        silent on both, the converged solution is the same, and each was
-        measured, written down (docs/design/deviations.md) and agreed with
-        Steve Maas (issue 70). Anything added here needs the same. In every
-        other area an input is run as FEBio runs it."""
-        differing = {c.argument for c in CHOICES if c.default != c.febio}
+        """Nowhere: in every area an input is run as FEBio runs it. The two
+        defaults that were not FEBio's value, the exact tangents of mass
+        damping and of the slide-line, are FEBio's since its commits 95263fa
+        and e71ed38 (Steve Maas, issue 70; confirmed with a build at e71ed38,
+        docs/design/deviations.md, rows 1 and 8a). A default that moves away
+        from FEBio's value needs a measurement, a row there and agreement."""
+        self.assertEqual(DEFAULTS, FEBIO)
+
+    def test_febio_4_13_where_febio_has_changed_since(self):
+        """FEBIO_4_13, `--preset febio_4_13`: the stiffness of mass damping
+        and of the slide-line as FEBio 4.13.0 has them, which the stored
+        references and their iteration counts were made with. FEBio's value
+        in every other area."""
+        differing = {a for a in FEBIO if FEBIO_4_13[a] != FEBIO[a]}
         self.assertEqual(differing, {"damping_tangent", "slide_line_tangent"})
+        self.assertEqual({FEBIO_4_13[a] for a in differing}, {"febio-4.13"})
+        for c in CHOICES:
+            if c.febio_4_13 is not None:
+                self.assertIn(c.febio_4_13, c.values)
+        text = summary(FEBIO_4_13)
+        self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_4_13.")
+        self.assertIn("FEBio's value through 4.13.0, changed in FEBio since, in 2 of", text)
+        self.assertNotIn("Not FEBio's value", text)
+        self.assertIn('for FEBio\'s: damping_tangent="exact"', text)
 
     def test_the_preset_of_this_code(self):
         """FEBIO_WARP, `--preset febio_warp` of the runner: the settings
@@ -62,7 +79,7 @@ class ChoiceTests(unittest.TestCase):
         potential, which is another model, and the exact material tangent
         in place of a `tangent_scale`. A run asks for it; an input does
         not carry it (issue 70)."""
-        self.assertEqual(set(PRESETS), {"febio", "febio_warp"})
+        self.assertEqual(set(PRESETS), {"febio", "febio_4_13", "febio_warp"})
         self.assertEqual({a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
         self.assertEqual((FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"]), ("smooth", "exact"))
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
@@ -75,12 +92,17 @@ class ChoiceTests(unittest.TestCase):
         FEBio's, and first of all whether the model is changed."""
         text = summary()
         self.assertEqual(text.splitlines()[0], "Settings of this run: the defaults.")
-        self.assertIn("Not FEBio's value in 2 of", text)
+        self.assertIn("FEBio's value in every area.", text)
         self.assertNotIn("NOT FEBIO'S MODEL", text)
-        self.assertIn("FEBio's value in every area.", summary(FEBIO))
-        self.assertEqual(summary(FEBIO).splitlines()[0], "Settings of this run: preset febio.")
+        # The defaults are FEBio's value in every area, so the two are one
+        # set; a run that asked for the preset is told so by its name.
+        self.assertEqual(summary(FEBIO), text)
+        self.assertEqual(summary(FEBIO, "febio").splitlines()[0], "Settings of this run: preset febio.")
         text = summary(FEBIO_WARP)
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
+        # The preset of this code differs from FEBio in its two own values
+        # only, now that the exact tangents are FEBio's.
+        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio"', text)
         # A single setting over a named set is said with it.
@@ -96,7 +118,10 @@ class ChoiceTests(unittest.TestCase):
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
         self.assertEqual(system.choices, FEBIO)
-        self.assertEqual(system.damping_tangent, "febio")
+        self.assertEqual(system.damping_tangent, "exact")
+        self.assertEqual(
+            build_system(model_of("bk_mass_damping"), device=DEVICE, **FEBIO_4_13).damping_tangent, "febio-4.13"
+        )
         (contact,) = [t for t in system.terms if getattr(t, "element_type", "") == "contact"]
         self.assertEqual(contact.tier, "febio")
         self.assertFalse(any("the default" in e.note for e in system.report.entries))
@@ -106,11 +131,19 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(system.choices, DEFAULTS)
         # Contact as the input has it, and no mass damping: nothing to say.
         self.assertFalse(any(default_row(e) for e in system.report.entries))
-        # A model with mass damping in a dynamic step: the tangent is said too.
+        # A model with mass damping in a dynamic step: the default tangent
+        # is FEBio's, so nothing to say; the stiffness of 4.13.0 is said.
         damped = build_system(model_of("bk_mass_damping"), device=DEVICE)
-        notes = [e.note for e in damped.report.entries if default_row(e)]
-        self.assertEqual(len(notes), 1)
-        self.assertIn('damping_tangent="febio"', notes[0])
+        self.assertFalse(any("damping_tangent" in e.note for e in damped.report.entries))
+        earlier = build_system(model_of("bk_mass_damping"), device=DEVICE, **FEBIO_4_13)
+        (note,) = [e.note for e in earlier.report.entries if "damping_tangent" in e.note]
+        self.assertIn("FEBio through 4.13.0", note)
+        self.assertIn('damping_tangent="exact"', note)
+        # With a static step FEBio adds the stiffness of the load there too
+        # and this code does not: said for the default.
+        two_step = build_system(model_of("sh_two_step_pressure"), device=DEVICE)
+        (row,) = [e for e in two_step.report.entries if e.where == "Newton tangent, static step"]
+        self.assertIn("iteration counts of a static step can differ", row.note)
         # The contact argument is about the contact potential only: with a
         # sliding-elastic interface beside a potential, a run built with the
         # smooth form has one row, on the potential.
@@ -135,17 +168,18 @@ class ChoiceTests(unittest.TestCase):
 
     def test_slide_line_tangent(self):
         """The argument sets SlideLine.tangent, and the report says when the
-        tangent in use is not FEBio's."""
-        default = build_system(model_of("sl_fixed_curve"), device=DEVICE)
-        (line,) = [t for t in default.terms if type(t).__name__ == "SlideLine"]
-        self.assertEqual(line.tangent, "exact")
-        (note,) = [e.note for e in default.report.entries if "slide_line_tangent" in e.note]
-        self.assertIn("the default", note)
-        self.assertIn('slide_line_tangent="febio"', note)
-        febio = build_system(model_of("sl_fixed_curve"), device=DEVICE, **FEBIO)
-        (line,) = [t for t in febio.terms if type(t).__name__ == "SlideLine"]
-        self.assertEqual(line.tangent, "febio")
-        self.assertFalse(any("slide_line_tangent" in e.note for e in febio.report.entries))
+        tangent in use is not FEBio's: the stiffness of FEBio 4.13.0."""
+        for chosen in ({}, FEBIO):
+            default = build_system(model_of("sl_fixed_curve"), device=DEVICE, **chosen)
+            (line,) = [t for t in default.terms if type(t).__name__ == "SlideLine"]
+            self.assertEqual(line.tangent, "exact")
+            self.assertFalse(any("slide_line_tangent" in e.note for e in default.report.entries))
+        earlier = build_system(model_of("sl_fixed_curve"), device=DEVICE, **FEBIO_4_13)
+        (line,) = [t for t in earlier.terms if type(t).__name__ == "SlideLine"]
+        self.assertEqual(line.tangent, "febio-4.13")
+        (note,) = [e.note for e in earlier.report.entries if "slide_line_tangent" in e.note]
+        self.assertIn("FEBio through 4.13.0", note)
+        self.assertIn('slide_line_tangent="exact"', note)
 
     def test_nonlinear_strategy(self):
         """The run follows the input's strategy unless it is built with

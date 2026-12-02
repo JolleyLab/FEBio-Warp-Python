@@ -75,7 +75,7 @@ class MassDampingCurve(unittest.TestCase):
         ref, model = load("bk_mass_damping_ramped")
         entry = next(e for e in inspect_model(model).entries if e.febio_name == mass_damping.TYPE)
         self.assertIn("load curve", entry.note)
-        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        system = build_system(model, device=DEVICE, damping_tangent="febio-4.13")
         results = run(system)
         # FEBio 4.13.0 at e4df3f8 takes 559 iterations, and so did this code
         # in every run so far (20 on cuda:0, November 29, 2026). The count

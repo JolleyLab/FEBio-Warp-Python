@@ -13,11 +13,11 @@ Measured for this change on December 1, 2026: the open mitral closure (44,646 un
 | Smooth | BFGS | 10 | on | completes | 469 | 4,660 | 103 | none |
 | FEBio's | BFGS | not applied | off | completes | 528 | 15,997 | 841 | 16 states, 32 |
 | FEBio's | BFGS | 10 | on | completes | 727 | 16,152 | 602 | 15 states, 30 |
-| FEBio's, FEBio's damping tangent | BFGS | 10 | on | completes | 740 | 16,666 | 719 | 17 states, 30 |
+| FEBio's, the damping tangent of FEBio 4.13.0 | BFGS | 10 | on | completes | 740 | 16,666 | 719 | 17 states, 30 |
 | FEBio's | BFGS | not applied | on | stops at 0.0138 | | | 317 | |
 | FEBio's (the default) | BFGS | 10 | off | stops at 0.0136 | | | 249 | |
-| FEBio's, FEBio's damping tangent | BFGS | 10 | off | stops at 0.0135 | | | 283 | |
-| FEBio's, FEBio's damping tangent | BFGS | not applied | off | stops at 0.0137 | | | 397 | |
+| FEBio's, the damping tangent of FEBio 4.13.0 | BFGS | 10 | off | stops at 0.0135 | | | 283 | |
+| FEBio's, the damping tangent of FEBio 4.13.0 | BFGS | not applied | off | stops at 0.0137 | | | 397 | |
 | FEBio's | full Newton | 10 | off | stops at 0.0069 | | | 184 | |
 
 FEBio itself does not finish this input: FEBio 4.13.0 ends in an error termination at time 0.0135, the time step cut five times with the reformation limit reached each time (the stored FEBio 4.9.0 run ends the same way). FEBio's form in this code stops in the same place in five of the eight combinations tried, the default among them, and earlier in one; in three it gets through, in about 16,000 iterations, and the step rule does not decide which. So the difficulty near 0.0135 belongs to that form of the law on this input, in both codes, and was not pursued. The smooth form with the exact tangent closes the valve in 58 s. The two codes do best with different settings, which is why the settings that suit this code are a preset that a run asks for ([deviations.md](deviations.md), section 0). The smooth form ends with a contact area of 74.0 where FEBio's form has 91.6 to 91.8: another model, as section 6 says.

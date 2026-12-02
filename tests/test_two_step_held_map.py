@@ -110,7 +110,7 @@ class FebioAgreementTests(unittest.TestCase):
         iteration counts, so the difference is round-off and the 12 digits
         of the log."""
         ref, model = load()
-        results = run(build_system(model, device=DEVICE, nonlinear="input", damping_tangent="febio"))
+        results = run(build_system(model, device=DEVICE, nonlinear="input", damping_tangent="febio-4.13"))
         self.assertEqual(len(results.states), 31)
         du, ds = against_febio(self, ref, model, results)
         self.assertLess(du, AGAINST_FEBIO)

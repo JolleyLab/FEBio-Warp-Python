@@ -20,10 +20,20 @@ DRAFT (shape enforcement, November 2026). What is covered:
                 penalty against central differences
     coverage    the report; AUGLAG and seg_up are refused
 
-Measured, CPU and CUDA: with FEBio's stiffness the displacement agrees to
-4e-12 and the iteration counts are FEBio's (105 and 111). With the exact
-tangent the same solution is reached to 1.5e-9 (FEBio stops at dtol = 1e-7
-on a linearly converging iteration) in 47 iterations.
+Measured, CPU and CUDA: with the stiffness of FEBio 4.13.0
+(tangent "febio-4.13") the displacement agrees to 4e-12 and the iteration
+counts are FEBio's (105 and 111). With the exact tangent the same solution
+is reached to 1.5e-9 (FEBio 4.13.0 stops at dtol = 1e-7 on a linearly
+converging iteration) in 47 iterations.
+
+FEBio's commit e71ed38 (develop, December 1, 2026) replaced its stiffness
+with the linearization of the force. FEBio at that commit (a source build;
+not a stored reference) takes the iterations of the exact tangent here:
+47 on `sl_fixed_curve` and on `sl_moving_curve`, the same in every step,
+and 47 against 48 on `sl_smooth_step`, where one step ends an iteration
+sooner on a residual norm at round-off beside min_residual. Its
+displacements agree with the exact tangent's to 4e-12, and with a penalty
+of 8, where 4.13.0 fails, it completes in 45 iterations, as here.
 """
 
 import copy
@@ -199,6 +209,16 @@ class FebioAgreementTests(unittest.TestCase):
         "sl_moving_curve": [12, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         "sl_smooth_step": [8, 10, 7, 8, 10, 11, 12, 13, 13, 13],
     }
+    #: FEBio at e71ed38 (develop, December 1, 2026, with the corrected
+    #: stiffness; a source build beside the pinned one, run once on December
+    #: 2, 2026): equilibrium iterations in each of the ten steps. The exact
+    #: tangent takes the same here; a count within 2 over the run is asked,
+    #: since a step can end an iteration sooner or later where the residual
+    #: norm is at round-off beside min_residual.
+    ITERATIONS_E71ED38 = {
+        "sl_fixed_curve": [10, 5, 4, 4, 4, 4, 4, 4, 4, 4],
+        "sl_moving_curve": [10, 5, 4, 4, 4, 4, 4, 4, 4, 4],
+    }
 
     def compare(self, case, tangent, tolerance):
         ref, model = load(case)
@@ -218,7 +238,7 @@ class FebioAgreementTests(unittest.TestCase):
         return [s.iterations for s in results.states[1:]]
 
     def test_fixed_curve_with_febio_stiffness(self):
-        iterations = self.compare("sl_fixed_curve", "febio", 1e-10)
+        iterations = self.compare("sl_fixed_curve", "febio-4.13", 1e-10)
         self.assertEqual(iterations, self.ITERATIONS["sl_fixed_curve"])
 
     def test_fixed_curve_with_exact_tangent(self):
@@ -227,31 +247,35 @@ class FebioAgreementTests(unittest.TestCase):
         # FEBio's iteration converges linearly and stops at dtol = 1e-7.
         iterations = self.compare("sl_fixed_curve", "exact", 1e-8)
         self.assertLess(sum(iterations), sum(self.ITERATIONS["sl_fixed_curve"]) // 2)
+        # And the iterations of the FEBio that has the corrected stiffness.
+        self.assertLessEqual(abs(sum(iterations) - sum(self.ITERATIONS_E71ED38["sl_fixed_curve"])), 2)
 
     def test_penalty_on_a_smooth_step_curve(self):
         # The same input with the load curve of the penalty interpolated by
         # SMOOTH STEP (PointCurve::value), as the slide-line inputs of the
         # FINESSE workflow have it. Every step sees another penalty than with
         # LINEAR, so agreement at every step checks the interpolation.
-        iterations = self.compare("sl_smooth_step", "febio", 1e-10)
+        iterations = self.compare("sl_smooth_step", "febio-4.13", 1e-10)
         self.assertEqual(iterations, self.ITERATIONS["sl_smooth_step"])
 
     @full_tier("the second slide-line case, with a secondary line that moves")
     def test_moving_curve_with_febio_stiffness(self):
-        iterations = self.compare("sl_moving_curve", "febio", 1e-10)
+        iterations = self.compare("sl_moving_curve", "febio-4.13", 1e-10)
         self.assertEqual(iterations, self.ITERATIONS["sl_moving_curve"])
 
     @full_tier("the second slide-line case with the exact tangent")
     def test_moving_curve_with_exact_tangent(self):
         iterations = self.compare("sl_moving_curve", "exact", 1e-8)
         self.assertLess(sum(iterations), sum(self.ITERATIONS["sl_moving_curve"]) // 2)
+        self.assertLessEqual(abs(sum(iterations) - sum(self.ITERATIONS_E71ED38["sl_moving_curve"])), 2)
 
     @full_tier("a penalty at which FEBio's own iteration does not converge")
     def test_twice_the_penalty_converges_with_the_exact_tangent(self):
         # With a penalty of 8 in place of 4, FEBio 4.13.0 stops with "failed
         # to converge" at time 1.0 on this input (25 reformations), and so
-        # does this code with FEBio's stiffness. With the exact tangent the
-        # run completes. There is no FEBio result to compare with.
+        # does this code with that stiffness. With the exact tangent the
+        # run completes, in 45 iterations; so does FEBio at e71ed38, in 45
+        # (observed once; no stored reference).
         _, model = load("sl_fixed_curve")
         constraint(model).child("penalty").value = 8.0
         system = build_system(model, device=DEVICE)

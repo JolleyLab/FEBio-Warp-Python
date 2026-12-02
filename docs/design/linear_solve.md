@@ -394,7 +394,7 @@ The counts are of the same order as FEBio's and not the same, where on the small
 
 | Problem | `nonlinear`, `material_tangent` | Why |
 | --- | --- | --- |
-| A comparison with FEBio's iteration counts or step sizes | `"input"`, `"febio"`, with FEBio's value in every other area (`**FEBIO`) | The only one that follows FEBio's path |
+| A comparison with FEBio's iteration counts or step sizes | `"input"`, `"febio"`, with FEBio's value in every other area (`**FEBIO`; against FEBio 4.13.0 and the stored references `**FEBIO_4_13`, which has that version's stiffness of mass damping and of the slide-line) | The only one that follows FEBio's path |
 | Closure of a valve under pressure with leaflet contact | `"input"`, `"exact"`, with `reform_each_time_step` 0 if the input may be changed | 52 s and 47 s against 75 s; with the factors kept the counts varied by one step between runs |
 | Shape enforcement (the FINESSE inputs) | `"input"` or `"newton"`; the input has no `tangent_scale` | 28 s against 31 s; the residual dominates |
 | Small problems, gradient checks, tight tolerances | `"newton"`, `"exact"` | Quadratic convergence; the suite and the gradient checks are written against it |

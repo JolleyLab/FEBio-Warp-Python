@@ -54,7 +54,7 @@ def histories(results):
 class ElementSetLoads(unittest.TestCase):
     def test_loads_on_half_a_part_against_febio(self):
         ref, model = load("bk_element_set_loads")
-        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        system = build_system(model, device=DEVICE, damping_tangent="febio-4.13")
         results = run(system)
         # FEBio 4.13.0 at e4df3f8 takes 280 iterations, and so did this code
         # in every run so far (20 on cuda:0, November 29, 2026). The count is

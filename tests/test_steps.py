@@ -294,7 +294,7 @@ class AgainstFebio(unittest.TestCase):
         the damping is declared in step 2 only (checked once; not a stored
         reference)."""
         ref, model = load("sh_two_step_pressure")
-        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        system = build_system(model, device=DEVICE, damping_tangent="febio-4.13")
         results, states = run(system, keep_states=True)
         self.assertEqual([s.step for s in states], [0] * 6 + [1] * 20)
         self.assertIsNone(states[5].v)  # the static step has no velocity
@@ -592,13 +592,13 @@ class TheSystemPerStep(unittest.TestCase):
         row = lambda system: [
             e for e in system.report.entries if e.where == "Newton tangent" and "without a dynamic step" in e.note
         ]
-        system = build_system(model, device=DEVICE, damping_tangent="febio")
+        system = build_system(model, device=DEVICE, damping_tangent="febio-4.13")
         self.assertEqual([e.status for e in row(system)], [NO_EFFECT])
         self.assertIsNone(system.mass)
         self.assertEqual(row(build_system(model, device=DEVICE)), [])
         # With a dynamic step the system has the mass, and no such row.
         _, model = load("sh_two_step_pressure")
-        self.assertEqual(row(build_system(model, device=DEVICE, damping_tangent="febio")), [])
+        self.assertEqual(row(build_system(model, device=DEVICE, damping_tangent="febio-4.13")), [])
 
     def test_mass_damping_declared_in_a_step_acts_in_that_step(self):
         """Mass damping is not a term: the system applies it through the

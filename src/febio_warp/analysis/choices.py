@@ -12,13 +12,20 @@ which is the one of the preset of this code.
     build_system(model)                          the defaults below
     build_system(model, contact="smooth")        the smooth contact potential
     build_system(model, **FEBIO)                 FEBio's value in every area
+    build_system(model, **FEBIO_4_13)            the same as FEBio 4.13.0 had it
     build_system(model, **FEBIO_WARP)            the preset of this code
 
 The rule (issue 70, with Steve Maas). An existing FEBio input is run as
 FEBio would run it: a default differs from FEBio's value only where the
 input is silent, the converged solution is the same, and the difference was
 measured and written down (docs/design/deviations.md, "Defaults, and
-FEBio's value for each"). A formulation that differs substantially has a
+FEBio's value for each"). Since December 2, 2026 no default does: the two
+that did, the exact tangents of mass damping and of the slide-line, are
+FEBio's own since its commits 95263fa and e71ed38 (develop, December 1,
+2026, after 4.13.0). FEBio 4.13.0, which the stored references were made
+with, has the earlier forms; they stay as the values "febio-4.13", and
+FEBIO_4_13 (`--preset febio_4_13`) asks for them, to follow the iteration
+counts of those references. A formulation that differs substantially has a
 name of its own (the contact type `smooth contact potential`). The settings
 that suit this code, where they are not FEBio's, are a preset of the run,
 FEBIO_WARP: `--preset febio_warp` on the command line. They are not written
@@ -44,6 +51,9 @@ class Choice:
         argument: The keyword of `build_system`.
         default: The value used when the argument is not given.
         febio: The value that gives FEBio's behavior.
+        febio_4_13: The value that gives the behavior of FEBio 4.13.0, where
+            FEBio has changed since (FEBIO_4_13). The stored references and
+            the iteration counts in the tests are of 4.13.0.
         values: Each value with one line on what it is.
         why: Why the default is what it is, with where it was measured.
         febio_warp: The value of the preset of this code, where that is not
@@ -60,6 +70,7 @@ class Choice:
     values: dict
     why: str
     febio_warp: str | None = None
+    febio_4_13: str | None = None
     changes_model: tuple = ()
 
 
@@ -116,29 +127,44 @@ CHOICES = (
         area="mass damping tangent",
         argument="damping_tangent",
         default="exact",
-        febio="febio",
+        febio="exact",
+        febio_4_13="febio-4.13",
         values={
-            "exact": "the derivative of the damping force, C gamma / (beta dt) per unit mass",
-            "febio": "FEBio's stiffness C / dt per unit mass, with the sign of each domain as in FEBio",
-            "consistent": "FEBio's stiffness with one sign for every domain",
+            "exact": (
+                "the derivative of the damping force, C gamma / (beta dt) per unit mass; FEBio's stiffness since "
+                "its commit 95263fa (develop, December 1, 2026)"
+            ),
+            "febio-4.13": (
+                "the stiffness of FEBio through 4.13.0, C / dt per unit mass, with the sign of each domain as "
+                "there (the shell domain opposite to the others)"
+            ),
+            "consistent": "the stiffness of FEBio 4.13.0 with one sign for every domain",
         },
         why=(
-            "one tangent for Newton and for the adjoint, and the same solution in a quarter to a half of the "
-            "iterations (docs/design/dynamics.md, decision D4)"
+            "FEBio's value since its commit 95263fa, and one tangent for Newton and for the adjoint. The same "
+            "solution as with the stiffness of 4.13.0 in a quarter to a half of the iterations, and the "
+            "iterations of the FEBio that has the fix (docs/design/dynamics.md, decision D4)"
         ),
     ),
     Choice(
         area="slide-line tangent",
         argument="slide_line_tangent",
         default="exact",
-        febio="febio",
+        febio="exact",
+        febio_4_13="febio-4.13",
         values={
-            "exact": "the second derivative of the constraint's energy, also where the secondary line moves or ends",
-            "febio": "FEBio's ContactNodalStiffness, w eps (I - t t^T): the exact one in a special case",
+            "exact": (
+                "the second derivative of the constraint's energy, also where the secondary line moves or ends; "
+                "FEBio's stiffness since its commit e71ed38 (develop, December 1, 2026)"
+            ),
+            "febio-4.13": (
+                "ContactNodalStiffness of FEBio through 4.13.0, w eps (I - t t^T): the exact one in a special case"
+            ),
         },
         why=(
-            "one tangent for Newton and for the adjoint; the same solution in fewer iterations, 47 against 105 "
-            "on the generated case (docs/design/shape_enforcement.md)"
+            "FEBio's value since its commit e71ed38, and one tangent for Newton and for the adjoint. The same "
+            "solution as with the stiffness of 4.13.0 in fewer iterations, 47 against 105 on the generated "
+            "case, in FEBio as here (docs/design/shape_enforcement.md)"
         ),
     ),
     Choice(
@@ -237,6 +263,12 @@ CHOICES = (
 #: The arguments of `build_system` that give FEBio's behavior in every area:
 #: build_system(model, **FEBIO).
 FEBIO = {c.argument: c.febio for c in CHOICES}
+#: FEBio's behavior as of 4.13.0 (the pinned reference build, commit e4df3f8),
+#: where FEBio has changed since: the stiffness of mass damping and of the
+#: slide-line as they were before FEBio's commits 95263fa and e71ed38. What a
+#: comparison of iteration counts with a stored reference asks for:
+#: build_system(model, **FEBIO_4_13), `--preset febio_4_13`.
+FEBIO_4_13 = {c.argument: c.febio_4_13 or c.febio for c in CHOICES}
 #: The defaults: what build_system(model) uses.
 DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: The preset of this code: build_system(model, **FEBIO_WARP), or
@@ -246,7 +278,7 @@ DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: best depends on the model (Steve Maas, issue 70).
 FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
 #: The named sets a run can ask for.
-PRESETS = {"febio": FEBIO, "febio_warp": FEBIO_WARP}
+PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 
 
 def choice(argument: str) -> Choice:
@@ -280,6 +312,8 @@ def describe(chosen: dict | None = None) -> str:
         value = chosen[c.argument]
         if value == c.febio:
             tail = "FEBio's"
+        elif value == c.febio_4_13:
+            tail = f"FEBio's through 4.13.0, changed in FEBio since; for FEBio's: {c.argument}=\"{c.febio}\""
         elif value in c.changes_model:
             tail = f"CHANGES THE MODEL, not FEBio's; for FEBio's: {c.argument}=\"{c.febio}\""
         else:
@@ -306,11 +340,17 @@ def summary(chosen: dict | None = None, preset: str | None = None) -> str:
     changed = ", ".join(f'{a}="{chosen[a]}"' for a in chosen if chosen[a] != named[base][a])
     if changed:
         base = f"{base}, with {changed}"
-    other = [c for c in CHOICES if chosen[c.argument] != c.febio]
+    earlier = [c for c in CHOICES if chosen[c.argument] == c.febio_4_13 != c.febio]
+    other = [c for c in CHOICES if chosen[c.argument] not in (c.febio, c.febio_4_13)]
     lines = [f"Settings of this run: {base}."]
-    if not other:
+    if not other and not earlier:
         lines.append("FEBio's value in every area.")
-    else:
+    if earlier:
+        lines.append(
+            f"FEBio's value through 4.13.0, changed in FEBio since, in {len(earlier)} of {len(CHOICES)} areas: "
+            f"{', '.join(c.area for c in earlier)}."
+        )
+    if other:
         lines.append(f"Not FEBio's value in {len(other)} of {len(CHOICES)} areas: {', '.join(c.area for c in other)}.")
     for c, value in changes_model(chosen):
         lines.append(

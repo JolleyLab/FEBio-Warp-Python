@@ -47,7 +47,7 @@ import numpy as np
 import warp as wp
 from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
 from febio_warp.loads import mass_damping
@@ -106,7 +106,7 @@ class Project153(unittest.TestCase):
             surface = mesh.surfaces[name]
             self.assertEqual(surface.part_list, name)
             np.testing.assert_array_equal(np.array(surface.facets), leaflet.connectivity)
-        system = build_system(model, device=DEVICE, **FEBIO)
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
         self.assertTrue(system.report.runnable)
 
     @full_tier("Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact")
@@ -150,7 +150,7 @@ class Project153(unittest.TestCase):
                         flush=True,
                     )
 
-        results = run(build_system(model, device=DEVICE, **FEBIO), log=progress, linear_solver=solver)
+        results = run(build_system(model, device=DEVICE, **FEBIO_4_13), log=progress, linear_solver=solver)
         last = results.states[-1]
         self.assertAlmostEqual(last.time, ref["time"], places=8)
         # Both codes cut the time step back from the input's 1e-4 through
