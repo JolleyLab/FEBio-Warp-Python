@@ -170,6 +170,7 @@ def _make_kernels(bound, nodes: int, points: int):
         gw: wp.array(dtype=wp.float64),
         params: wp.array(dtype=pvec),
         geom: wp.array(dtype=gvec),
+        by_point: int,  # 0: a geometry row per element; 1: per integration point
         ep: wp.array(dtype=wp.float64),
         sigma: wp.array2d(dtype=mat33d),
         c: wp.array2d(dtype=mat66d),
@@ -192,7 +193,7 @@ def _make_kernels(bound, nodes: int, points: int):
         if detJ0 > wp.float64(0.0) and detJt > wp.float64(0.0):
             F = Jt * wp.inverse(J0)
             JtiT = wp.transpose(wp.inverse(Jt))
-            s, cc = stress_and_tangent(F, geom[e], params[0])
+            s, cc = stress_and_tangent(F, geom[e * (1 + by_point * (POINTS - 1)) + q * by_point], params[0])
             if wp.isfinite(s) and wp.isfinite(cc):
                 p = ep[e]
                 sigma[e, q] = s + p * wp.identity(n=3, dtype=wp.float64)
@@ -255,7 +256,17 @@ class ThreeFieldDomain(BrickDomain):
         wp.launch(
             self._point_pass,
             dim=(self.count, self.points),
-            inputs=[self.X, self.emap, state.u, self.dN, self.gw, self.params, self.geom, self.ep],
+            inputs=[
+                self.X,
+                self.emap,
+                state.u,
+                self.dN,
+                self.gw,
+                self.params,
+                self.geom,
+                self.geometry_by_point,
+                self.ep,
+            ],
             outputs=[self.sigma, self.c, self.grad, self.w, self.status],
             device=self.device,
         )

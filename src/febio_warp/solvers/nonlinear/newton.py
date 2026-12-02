@@ -91,6 +91,7 @@ class NewtonSettings:
     cycle_buffer: bool = True
     cmax: float = 1e5
     reform_each_time_step: bool = True
+    reform_augment: bool = False  # a reformation after every augmentation
     diverge_reform: bool = True
     max_residual: float = 0.0  # 0: not checked
 
@@ -108,6 +109,7 @@ class NewtonSettings:
             s.lsiter = int(solver.get("lsiter", s.lsiter))
             s.ls_check_jacobians = bool(int(solver.get("ls_check_jacobians", s.ls_check_jacobians)))
             s.reform_each_time_step = bool(int(solver.get("reform_each_time_step", s.reform_each_time_step)))
+            s.reform_augment = bool(int(solver.get("reform_augment", s.reform_augment)))
             s.diverge_reform = bool(int(solver.get("diverge_reform", s.diverge_reform)))
             s.max_residual = float(solver.get("max_residual", s.max_residual))
             qn = solver.child("qn_method")
@@ -985,6 +987,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     system.mask(R)
     normRi = normEi = normEm = 0.0
     it = 0
+    # Augmentations made after a converged iteration (a prestrain constraint).
+    augmentations = getattr(system, "augmentations", ())
+    naug = 0
     while True:
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
@@ -1083,6 +1088,25 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             f"u {normu:.6e} linear {linear_iterations} step {step:.6f}"
             + (f" updates {strategy.nups} reformations {strategy.nref}" if strategy.febio_rules else "")
         )
+        if ok and augmentations:
+            # FENewtonSolver::DoAugmentations: the step has converged; every
+            # augmentation is made, and unless all of them have converged
+            # too the iteration goes on from the residual of the updated
+            # model, with the reformation count of the step back at zero.
+            # The reference norms of the first iteration stay.
+            done = [a.augment(state, naug) for a in augmentations]
+            say(f"  time {time:.6g} augmentation {naug + 1}: " + ("converged" if all(done) else "not converged"))
+            naug += 1
+            strategy.nref = 0
+            if not all(done):
+                R = evaluate_residual()
+                system.mask(R)
+                # FEBio reforms here with full Newton (max_ups 0) or with
+                # reform_augment; a strategy that is not FEBio's reforms always.
+                if not strategy.febio_rules or strategy.max_ups == 0 or settings.reform_augment:
+                    reform()
+                it += 1
+                continue
         if ok:
             for term in system.terms:
                 term.commit(None)
