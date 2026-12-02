@@ -141,6 +141,34 @@ class Rules(unittest.TestCase):
         self.assertTrue(any("tet4" in e.note and "midpoint" in e.note for e in report.entries))
 
 
+class Beams(unittest.TestCase):
+    """FEBio's beam domain has no alpha_f: it is evaluated at the end of the
+    time step. Its inertia has no alpha_m either, which this code's mass
+    does, so a beam runs at alpha_f below 1 only where alpha_m is 1."""
+
+    def model(self, rhoi):
+        model = read_feb(CASES / "inputs" / "bm_spun_arm.feb")
+        model.steps[0].control.child("solver").set("rhoi", rhoi)
+        return model
+
+    def test_refused_where_alpha_m_is_not_one(self):
+        report = inspect_model(self.model(1))
+        self.assertFalse(report.runnable)
+        self.assertTrue(any("a beam with alpha_m 0.5" in e.note for e in report.entries))
+        self.assertTrue(inspect_model(self.model(0.5)).runnable)
+
+    @full_tier("a beam spun about its base at rhoi 0.5, 100 time steps; about 10 s")
+    def test_spun_arm_at_rhoi_one_half(self):
+        """Against a FEBio 4.13.0 run (e4df3f8, MKL Pardiso, since the
+        input asks for a non-symmetric matrix) of bm_spun_arm with rhoi
+        0.5, made once and not stored: 585 iterations there and here, and
+        the displacements of the last state to 2e-12. Here the run is held
+        to its iteration count."""
+        system = build_system(self.model(0.5), device=DEVICE, **FEBIO)
+        results = run(system)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 585), 3)
+
+
 class StateOfAStep(unittest.TestCase):
     def test_alpha_f_one_forms_nothing(self):
         """rhoi = 0 (both application inputs) and the defaults: no

@@ -164,6 +164,40 @@ def dynamic_support(control):
     return IMPLEMENTED, note
 
 
+def beam_alpha_rows(model) -> list:
+    """Coverage rows for a beam part in a dynamic step with alpha_f below 1
+    and alpha_m other than 1 (rhoi above 0 and not 0.5): refused.
+
+    FEBio's beam takes its translational inertia on the acceleration of the
+    end of the time step (FEElasticBeamDomain: `mp.m_dpt = mp.m_at * A_rho`,
+    with no alpha_m), where this code applies the mass of every domain to
+    alpha_m a + (1 - alpha_m) a_n. With alpha_m = 1 the two are the same,
+    and bm_spun_arm at rhoi 0.5 then gives FEBio's 585 iterations and its
+    displacements to 2e-12. At rhoi 1 (alpha_m 1/2) the end state is 3e-3
+    from FEBio's. The same holds at rhoi 0 (alpha_m 2, 7e-3 on that input),
+    which ran before alpha_f below 1 was built and is left as it was: it is
+    a matter of the beam's mass, not of alpha_f."""
+    rows = []
+    for step in model.steps:
+        ti = TimeIntegration.from_control(step.control)
+        if ti is None or ti.alpha_f == 1.0 or ti.alpha_m == 1.0:
+            continue
+        for block in model.mesh.blocks:
+            dom = model.domain_of(block.name)
+            if dom is not None and is_beam(model, block, dom):
+                rows.append(
+                    (
+                        "analysis",
+                        "DYNAMIC",
+                        NOT_SUPPORTED,
+                        f"step {step.id}: part {block.name}",
+                        f"a beam with alpha_m {ti.alpha_m:g}: FEBio's beam takes its inertia on the acceleration of "
+                        "the end of the time step, which is built for alpha_m = 1 only (rhoi 0.5, or the defaults)",
+                    )
+                )
+    return rows
+
+
 def midpoint_rows(model) -> list:
     """Coverage rows for what the midpoint rule (alpha_f = 1/2, rhoi = 1)
     is not built for: a solid through warp.fem, which has no place for
@@ -229,7 +263,7 @@ def inspect_model(model):
         deformation_conditions=True,
         three_field_support=is_three_field,
     )
-    for row in midpoint_rows(model):
+    for row in midpoint_rows(model) + beam_alpha_rows(model):
         report.add(*row)
     return report
 
