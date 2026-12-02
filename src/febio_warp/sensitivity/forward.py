@@ -59,8 +59,30 @@ Held fixed
     a corner of a law within h is differenced across it: use a smooth law,
     or a smaller `rel_step`.
 
+Materials with history (docs/design/nitinol.md, stage 3)
+    A part whose material has history at its integration points adds the
+    history q_n = Q_n(u_n; q_{n-1}, p) to what a step carries forward, and
+    its residual reads q_{n-1} (over_steps.py has the same in reverse):
+
+        K_n du_n = dR_n/dp dp + dR_n/dq_{n-1} dq_{n-1} + (as above)
+        dq_n     = dQ_n/du_n du_n + dQ_n/dq_{n-1} dq_{n-1} + dQ_n/dp dp
+
+    Both right-hand sides are differences along the direction, as dR/dp dp
+    is: the residual at p + eps dp and q_{n-1} + eps dq_{n-1} with the
+    displacements fixed, and after the solve the update at those and
+    u_n + eps du_n. A State is evaluated from the history it holds, so the
+    moved history is given to a copy of the State and nothing of the run is
+    touched. A static step no longer forgets the steps before it: dq passes
+    through it. Per step and direction this is one more evaluation of the
+    update for each point of the stencil, on the parts with history.
+
+    First version: dq is kept on the host, (directions, points, state size)
+    per part, and with a part with history the directions are differenced
+    one at a time and over the whole residual (`share` and `local` are not
+    used: a moved history reaches every entry of its part).
+
 Limits of this template
-    Those of the reverse sweep: no material history, no density as a
+    Those of the reverse sweep: no density as a
     parameter, sticky contact refused. Outputs are displacements; an output
     that reads parameters directly has its direct part in `output_jacobian`,
     which differences the output along the direction and its column.
@@ -448,11 +470,6 @@ def _check_terms(system: System) -> None:
             raise NotImplementedError(
                 f"{term.name!r}: sensitivities through this term are not built (its history is not kept per state)"
             )
-        if getattr(term, "history", False):
-            raise NotImplementedError(
-                f"{term.name!r}: its material has history, which the forward sweep does not carry yet; the "
-                "reverse sweep does (sensitivity.over_steps.run_gradient)"
-            )
 
 
 def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.array) -> None:
@@ -475,6 +492,89 @@ def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.a
     start = time.perf_counter()
     dirs.derivative(everything, out, some)
     _timed(system, "seconds_columns", start)
+
+
+def _history_terms(system: System) -> list:
+    return [term for term in system.all_terms if getattr(term, "history", False)]
+
+
+class _HistoryColumns:
+    """dq/dp dp of the parts with history, for every direction, and the
+    differences that read and advance it (the module docstring)."""
+
+    def __init__(self, system: System, dirs: _Directions, terms: list):
+        self.system, self.dirs, self.terms = system, dirs, terms
+        #: {term name: (directions, points, state size) on the host}; a
+        #: part that has not acted yet is not in it (its history is virgin
+        #: material, which depends on nothing).
+        self.dq = {}
+
+    def held(self, state: State) -> list:
+        """The terms whose history `state` moved on."""
+        return [term for term in self.terms if term.name in state.history]
+
+    def _moved(self, state: State, held: list, j: int, eps: float, u=None) -> State:
+        """`state` with the history it started from moved by eps dq_j, and
+        at the displacements `u` if given."""
+        history = dict(state.history)
+        for term in held:
+            start, end = state.history[term.name]
+            if term.name in self.dq:
+                values = start.numpy() + eps * self.dq[term.name][j]
+                start = wp.array(values, dtype=start.dtype, device=self.system.device)
+            history[term.name] = (start, end)
+        return dataclasses.replace(state, u=state.u if u is None else u, history=history)
+
+    def residual_columns(self, state: State, out: wp.array) -> None:
+        """out[j] += (dR/dp dp_j + dR/dq dq_j) at `state`, on the free
+        components: the residual along p + eps dp_j, q + eps dq_j."""
+        system, dirs = self.system, self.dirs
+        held = self.held(state)
+        start = time.perf_counter()
+        for j in range(len(dirs)):
+            h = dirs.steps[j]
+            for offset, weight in dirs.stencil:
+                dirs._set(j, offset)
+                moved = self._moved(state, held, j, offset * h)
+                system.update(moved)
+                STATS["residual_evaluations"] += 1
+                wp.launch(
+                    _add_to_row,
+                    dim=system.n,
+                    inputs=[system.residual(moved), weight / h, system.free, j],
+                    outputs=[out],
+                    device=system.device,
+                )
+            dirs._restore(j)
+        _timed(system, "seconds_columns", start)
+
+    def advance(self, state: State, dU: wp.array) -> None:
+        """dq of the history `state` ended with, from that of the history it
+        started from and the columns `dU` of its displacements: the update
+        along u + eps du_j, p + eps dp_j, q + eps dq_j."""
+        held = self.held(state)
+        if not held:
+            return
+        system, dirs = self.system, self.dirs
+        u, du = state.u.numpy(), dU.numpy()
+        new = {term.name: [] for term in held}
+        start = time.perf_counter()
+        for j in range(len(dirs)):
+            h = dirs.steps[j]
+            total = dict.fromkeys(new, 0.0)
+            for offset, weight in dirs.stencil:
+                dirs._set(j, offset)
+                at = wp.array(u + offset * h * du[j], dtype=vec3d, device=system.device)
+                moved = self._moved(state, held, j, offset * h, at)
+                for term in held:
+                    term.update(moved)
+                    total[term.name] = total[term.name] + (weight / h) * term.trial.numpy()
+            dirs._restore(j)
+            for name, value in total.items():
+                new[name].append(value)
+        for name, rows in new.items():
+            self.dq[name] = np.array(rows)
+        _timed(system, "seconds_columns", start)
 
 
 def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str, exact: bool, batch: int) -> wp.array:
@@ -541,6 +641,12 @@ def parameter_sensitivity(
     if state.v is not None:
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
+    for term in system.terms:
+        if getattr(term, "history", False):
+            raise NotImplementedError(
+                f"{term.name!r}: its material has history, so the sensitivity at one state is not that of the "
+                "run; use run_sensitivity with every state of the run"
+            )
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     B = wp.zeros((len(dirs), system.n), dtype=vec3d, device=system.device)
     _residual_columns(system, state, dirs, B)
@@ -562,7 +668,8 @@ def run_sensitivity(
     share: bool = True,
     say=None,
 ) -> dict:
-    """du/dp dp for each parameter direction, through a dynamic run.
+    """du/dp dp for each parameter direction, through a dynamic run, or
+    through any run of a model whose materials have history.
 
     The counterpart of `run_gradient` in the forward direction: a sweep from
     the first state to the last, with one factorization of the exact tangent
@@ -588,7 +695,8 @@ def run_sensitivity(
         A dict from each index of `at`, as given, to a host array
         (n_directions, n_entries, 3).
     """
-    if all(s.v is None for s in states):
+    with_history = _history_terms(system)
+    if all(s.v is None for s in states) and not with_history:
         raise ValueError(
             "run_sensitivity is for a run with a dynamic step; a static one needs only parameter_sensitivity at "
             "its last state"
@@ -600,8 +708,25 @@ def run_sensitivity(
     for a, b in itertools.pairwise(states):
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_sensitivity needs every converged state of the run, in order (a state was not kept)")
+        for term in with_history:
+            ended, started = a.history.get(term.name), b.history.get(term.name)
+            if ended is not None and started is not None and started[0] is not ended[1]:
+                raise ValueError(
+                    f"run_sensitivity needs every converged state of the run, in order: the history of "
+                    f"{term.name!r} does not pass from one state to the next"
+                )
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
+    history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)
+
+    def residual_columns(state, B):
+        # With a part with history: also what the history the step started
+        # from passes to its residual.
+        if history is not None and history.held(state):
+            history.residual_columns(state, B)
+        else:
+            _residual_columns(system, state, dirs, B)
+
     zeros = lambda: wp.zeros((k, n), dtype=vec3d, device=device)
     zero_vector = lambda: wp.zeros(n, dtype=vec3d, device=device)
     out = {}
@@ -646,11 +771,13 @@ def run_sensitivity(
         ti = system.time_integration
         B = zeros()
         if state.v is None:
-            # A state of a static step: R_n(u_n; p) = 0, with nothing read
-            # from the state before.
-            _residual_columns(system, state, dirs, B)
+            # A state of a static step: R_n(u_n; q_{n-1}, p) = 0, with
+            # nothing but the history read from the state before.
+            residual_columns(state, B)
             dU = _solve_columns(system, state, B, linear_solver, True, batch)
             dV, dA = zeros(), zeros()
+            if history is not None:
+                history.advance(state, dU)
         else:
             if before.v is None:
                 # After a static step the velocity and the acceleration
@@ -671,7 +798,7 @@ def run_sensitivity(
             )
             # dR_n/dp dp: the terms, and the inertial and damping forces
             # where the mass or C follow the direction.
-            _residual_columns(system, trial, dirs, B)
+            residual_columns(trial, B)
             # What the state before passes to this step's velocity and
             # acceleration with du_n = 0, and through them to the residual:
             # R = ... - M a_mass - C M v (System._dynamic_residual).
@@ -704,6 +831,8 @@ def run_sensitivity(
                 **kinematics,
             )
             dU, dV, dA = dU_new, dV_new, dA_new
+            if history is not None:
+                history.advance(trial, dU)
         if index in wanted:
             out[wanted[index]] = dU.numpy()
         if say is not None:
@@ -715,8 +844,9 @@ def run_sensitivity(
 
 def _columns_at(system: System, states: list, directions, at: int, linear_solver: str, options: dict) -> np.ndarray:
     """du/dp dp at one state of a run, (directions, entries, 3): through the
-    steps if the run has a dynamic one, at the state alone otherwise."""
-    if any(s.v is not None for s in states):
+    steps if the run has a dynamic one or a material with history, at the
+    state alone otherwise."""
+    if any(s.v is not None for s in states) or _history_terms(system):
         return run_sensitivity(system, states, directions, linear_solver, at=(at,), **options)[at]
     return parameter_sensitivity(system, states[at], directions, linear_solver, **options)
 
@@ -784,10 +914,16 @@ def output_jacobian(
     template"). The output is evaluated twice per direction (four times with
     `stencil=4`); nothing is solved again.
 
+    With a part whose material has history the column du goes through the
+    steps, and an output of the displacements is complete. An output that
+    reads the stress or the history of such a part is not: the history the
+    State started from is not moved when the output is differenced.
+
     Args:
         system: The system that was run.
         states: The converged States of the run (`run(system,
-            keep_states=True)`): all of them for a run with a dynamic step.
+            keep_states=True)`): all of them for a run with a dynamic step
+            or a material with history.
         directions: As for `parameter_sensitivity`.
         output: A callable of a State that returns the outputs as an array
             (Warp or NumPy, any shape). It may read the displacements of the

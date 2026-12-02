@@ -48,7 +48,8 @@ History at the integration points
     sensitivity of the history from step to step
     (sensitivity/over_steps.py; docs/design/nitinol.md, section 5). It reads
     `trial`, the array `update` writes, and the pair each State holds. The
-    adjoint of one state alone and the forward sweep refuse such a domain.
+    forward sweep (sensitivity/forward.py) carries it too. The adjoint and
+    the forward sensitivity of one state alone refuse such a domain.
 """
 
 # No `from __future__ import annotations` here: the kernels below are built in a

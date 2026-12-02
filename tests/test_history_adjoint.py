@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
 """Gradients through the history of a material: the reverse sweep over the
-steps of a run (sensitivity/over_steps.py, `run_gradient`).
+steps of a run (sensitivity/over_steps.py, `run_gradient`) and the forward
+sweep (sensitivity/forward.py, `run_sensitivity`).
 
 FEBio counterpart: none. FEBio has no adjoint. The forward runs these
 gradients belong to are held against FEBio in tests/test_viscoelastic.py.
@@ -24,8 +25,14 @@ is consistency: every gradient against central differences of the whole run
 
 And that the lines of the sweep that carry the history are needed (without
 them the gradient is wrong by far more than the tolerance), that a state
-left out is noticed, and that the adjoint of one state and the forward sweep
-refuse a part with history.
+left out is noticed, and that the adjoint and the forward sensitivity of one
+state refuse a part with history.
+
+The forward sweep: its columns du/dp, contracted with the weights of the
+output, against the gradient of the reverse sweep (the two share the tangent
+and nothing else: one differences the residual and the update along a
+direction, the other replays a tape), and a column against a difference of
+runs; static, dynamic and through cut time steps.
 """
 
 import pathlib
@@ -38,9 +45,14 @@ from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb_string
-from febio_warp.sensitivity import over_steps
+from febio_warp.sensitivity import forward, over_steps
 from febio_warp.sensitivity.adjoint import parameter_gradient
-from febio_warp.sensitivity.forward import parameter_sensitivity, unit_directions
+from febio_warp.sensitivity.forward import (
+    displacement_jacobian,
+    parameter_sensitivity,
+    run_sensitivity,
+    unit_directions,
+)
 from febio_warp.sensitivity.over_steps import run_gradient
 
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
@@ -164,13 +176,13 @@ class StaticRuns(unittest.TestCase):
             run_gradient(problem.system, [*states[:4], *states[5:]], problem.seeds())
 
     def test_one_state_alone_is_refused(self):
-        """The adjoint of one state holds the history it started from
-        fixed, and the forward sweep does not carry history yet."""
+        """The adjoint and the forward sensitivity of one state hold the
+        history it started from fixed; the sweeps over the run carry it."""
         problem = Problem("ve_block_relax")
         states = problem.run()
         with self.assertRaisesRegex(NotImplementedError, "run_gradient"):
             parameter_gradient(problem.system, states[-1], problem.weights)
-        with self.assertRaisesRegex(NotImplementedError, "history"):
+        with self.assertRaisesRegex(NotImplementedError, "run_sensitivity"):
             parameter_sensitivity(problem.system, states[-1], unit_directions(problem.system))
 
 
@@ -201,6 +213,97 @@ class DynamicRuns(unittest.TestCase):
             without = np.asarray(run_gradient(system, states, seeds)[key]).reshape(-1)
         times = slice(3, 5)  # t1, t2
         self.assertGreater(abs(without[times] - right[times]).max(), 0.1 * abs(right[times]).max())
+
+
+class ForwardSweep(unittest.TestCase):
+    """`run_sensitivity` with a part with history."""
+
+    def against_the_adjoint(self, problem, states, rtol=1e-7):
+        """W . du/dp for every direction against the reverse sweep's
+        gradient of J = W . u_last + W / 2 . u_middle. Returns the columns
+        at the last state."""
+        system = problem.system
+        directions, labels = unit_directions(system)
+        columns = run_sensitivity(system, states, directions, at=(-1, MIDDLE))
+        gradients = run_gradient(system, states, problem.seeds())
+        both = columns[-1] + 0.5 * columns[MIDDLE]
+        found = np.array([(problem.weights * column).sum() for column in both])
+        expected = np.array([np.asarray(gradients[key])[index] for key, index in labels])
+        np.testing.assert_allclose(found, expected, rtol=0, atol=rtol * abs(expected).max())
+        return columns[-1], labels
+
+    def against_runs(self, problem, column, label, rtol=1e-6):
+        """One column at the last state against a central difference of runs."""
+        key, index = label
+        array = problem.system.parameters()[key]
+        base = array.numpy().copy()
+        h = 1e-5 * max(abs(base[index]), 1e-2)
+        ends = []
+        try:
+            for sign in (1.0, -1.0):
+                moved = base.copy()
+                moved[index] += sign * h
+                array.assign(moved)
+                ends.append(problem.run()[-1].u.numpy())
+        finally:
+            array.assign(base)
+        expected = (ends[0] - ends[1]) / (2.0 * h)
+        np.testing.assert_allclose(column, expected, rtol=0, atol=rtol * abs(expected).max())
+
+    def test_a_block_stretched_and_held(self):
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        columns, labels = self.against_the_adjoint(problem, states)
+        self.assertEqual(len(labels), 7)
+        self.against_runs(problem, columns[4], labels[4])  # t2: through the history alone
+
+    def test_a_block_under_a_held_force(self):
+        problem = Problem("ve_block_creep")
+        states = problem.run()
+        columns, labels = self.against_the_adjoint(problem, states)
+        self.assertEqual(len(labels), 16)
+        self.against_runs(problem, columns[3], labels[3])  # t1
+        self.against_runs(problem, columns[-1], labels[-1])  # a nodal force
+
+    def test_through_time_steps_that_were_cut(self):
+        problem = Problem("ve_block_creep_cut")
+        states = problem.run()
+        columns, labels = self.against_the_adjoint(problem, states)
+        self.against_runs(problem, columns[3], labels[3])
+
+    def test_a_dynamic_run(self):
+        problem = Problem("ve_block_creep", dynamic=True)
+        states = problem.run()
+        columns, labels = self.against_the_adjoint(problem, states)
+        self.against_runs(problem, columns[4], labels[4])
+
+    def test_without_the_history_lines_the_columns_are_wrong(self):
+        problem = Problem("ve_block_creep", dynamic=True)
+        states = problem.run()
+        directions, _ = unit_directions(problem.system, entries=5)
+        t2 = directions[4:5]
+        right = run_sensitivity(problem.system, states, t2)[-1]
+        with mock.patch.object(forward, "_history_terms", lambda system: []):
+            without = run_sensitivity(problem.system, states, t2)[-1]
+        self.assertGreater(abs(without - right).max(), 0.1 * abs(right).max())
+
+    def test_the_jacobian_of_a_static_run_goes_through_the_steps(self):
+        """`displacement_jacobian` takes the state alone for a static run;
+        with a part with history it takes the sweep."""
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        directions, _ = unit_directions(problem.system, entries=5)
+        columns = run_sensitivity(problem.system, states, directions[3:5])[-1]
+        jacobian = displacement_jacobian(problem.system, states, directions[3:5])
+        expected = columns.reshape(2, -1).T
+        np.testing.assert_allclose(jacobian, expected, rtol=0, atol=1e-10 * abs(expected).max())
+
+    def test_the_states_must_be_those_of_the_run(self):
+        problem = Problem("ve_block_relax")
+        states = problem.run()
+        directions, _ = unit_directions(problem.system, entries=1)
+        with self.assertRaisesRegex(ValueError, "history"):
+            run_sensitivity(problem.system, [*states[:4], *states[5:]], directions)
 
 
 @full_tier("a second output and every force of the dynamic run")
