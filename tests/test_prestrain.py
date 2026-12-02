@@ -1,0 +1,403 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Prestrain materials (materials/prestrain.py).
+
+FEBio counterpart: FEPrestrainElastic ("prestrain elastic") and
+FEPreStrainUncoupledElastic ("uncoupled prestrain elastic") with the
+generator FEConstPrestrainGradient ("prestrain gradient"): the child
+material evaluated at F Fp, Fp = (1 - ramp) I + ramp F0.
+
+Against FEBio (4.13.0 at e4df3f8) on four inputs of references/small_problems:
+
+    ps_neo_hookean_point      one hex8 under a prescribed deformation,
+    ps_fung_point             stress and tangent at ten states: around
+    ps_ogden_uncoupled_point  neo-Hookean, around Fung-ortho-compressible
+                              with rotated axes and ramp = 0.6, and the
+                              uncoupled form around Ogden
+    ps_block_held             12 hex8 held at both ends, F0 as a map over
+                              the elements, ramp on a load curve
+
+The suite's own prestrain inputs (ps01 to ps04) have a child material that is
+not implemented ("coupled trans-iso Mooney-Rivlin"), and two of them the
+generator "in-situ stretch" or the "prestrain" constraint, so they do not
+run.
+
+Without FEBio: the wrapper is the child at F Fp; its energy, stress and
+tangent are consistent; gradients with respect to the ramp, the child's
+parameters and F0; what the binding reads and what it refuses.
+"""
+
+import hashlib
+import json
+import pathlib
+import unittest
+
+import numpy as np
+import warp as wp
+from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.io import read_feb
+from febio_warp.materials import model as api
+from febio_warp.materials.conformance import check_model, sample_states
+from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
+from febio_warp.materials.prestrain import prestrain_elastic
+from febio_warp.model import Record
+from febio_warp.sensitivity.check import check_parameter_gradients
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CASES = ROOT / "references" / "small_problems"
+VOIGT = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
+POINT_CASES = ("ps_neo_hookean_point", "ps_fung_point", "ps_ogden_uncoupled_point")
+
+# A prestrain gradient with every entry in use and a determinant away from 1.
+F0 = np.array([[1.3, 0.05, 0.0], [0.02, 0.9, 0.03], [0.0, 0.04, 0.88]])
+
+
+def load(case):
+    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    deck = CASES / ref["input"]
+    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
+    return ref, read_feb(deck)
+
+
+def record_of(ref, first):
+    rec = next(r for r in ref["records"] if r["data"][0] == first)
+    return np.array(rec["times"]), np.array(rec["values"])
+
+
+def material(type_, children):
+    return Record("material", attrs={"id": "1", "name": "m", "type": type_}, children=children)
+
+
+def neo_hookean(E=10.0, v=0.3):
+    return Record("elastic", attrs={"type": "neo-Hookean"}, children=[Record("E", value=E), Record("v", value=v)])
+
+
+def gradient(ramp=None, F0=None, kind="prestrain gradient"):
+    children = []
+    if ramp is not None:
+        children.append(Record("ramp", value=ramp))
+    if F0 is not None:
+        children.append(Record("F0", value=np.asarray(F0, dtype=float).ravel()))
+    return Record("prestrain", attrs={"type": kind}, children=children)
+
+
+_KERNELS = {}
+
+
+def one_pass_at_points(bound, F):
+    """Cauchy stress (n, 3, 3) and tangent (n, 6, 6) as an element kernel gets them."""
+    model = bound.model
+    if model.name not in _KERNELS:
+        func = bound.stress_and_tangent()
+        pvec, gvec = model.param_vector(wp.float64), model.geometry_vector(wp.float64)
+        mat66 = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
+
+        def point(
+            F: wp.array(dtype=wp.mat33d),
+            g: wp.array(dtype=gvec),
+            p: wp.array(dtype=pvec),
+            sigma: wp.array(dtype=wp.mat33d),
+            c: wp.array(dtype=mat66),
+        ):
+            i = wp.tid()
+            s, t = func(F[i], g[i], p[0])
+            sigma[i] = s
+            c[i] = t
+
+        _KERNELS[model.name] = (wp.kernel(point, module="unique"), pvec, gvec, mat66)
+    kernel, pvec, gvec, mat66 = _KERNELS[model.name]
+    n = len(F)
+    sigma = wp.zeros(n, dtype=wp.mat33d, device=DEVICE)
+    c = wp.zeros(n, dtype=mat66, device=DEVICE)
+    wp.launch(
+        kernel,
+        dim=n,
+        inputs=[
+            wp.array(F, dtype=wp.mat33d, device=DEVICE),
+            wp.array(bound.geometry_array(n), dtype=gvec, device=DEVICE),
+            wp.array([pvec(*bound.param_values())], dtype=pvec, device=DEVICE),
+        ],
+        outputs=[sigma, c],
+        device=DEVICE,
+    )
+    return sigma.numpy(), c.numpy()
+
+
+class WrapperTests(unittest.TestCase):
+    """The model built by prestrain_elastic, on its own."""
+
+    CHILDREN = {
+        "neo_hookean": dict(E=10.0, v=0.3),
+        # All six terms in use: a term at FEBio's default (c = 0) leaves only
+        # round-off in a central difference with respect to it.
+        "ogden_uncoupled": dict(
+            c1=30.0,
+            m1=4.5,
+            c2=-8.0,
+            m2=-2.0,
+            c3=3.0,
+            m3=9.0,
+            c4=5.0,
+            m4=1.3,
+            c5=-2.0,
+            m5=-4.0,
+            c6=1.5,
+            m6=6.0,
+            k=1000.0,
+        ),
+    }
+
+    def build(self, name, ramp=0.7):
+        child = api.get(name)
+        model = prestrain_elastic(child)
+        own = {"ramp": ramp, **({"k": 500.0} if child.formulation == "uncoupled" else {})}
+        values = child.with_defaults(self.CHILDREN[name])
+        return child, model, model.with_defaults({**own, **{f"elastic.{k}": v for k, v in values.items()}}), values
+
+    def test_it_is_the_child_at_the_composed_deformation(self):
+        F = sample_states()[:20]
+        for name in self.CHILDREN:
+            with self.subTest(child=name):
+                child, model, params, child_params = self.build(name)
+                Fp = np.eye(3) + 0.7 * (F0 - np.eye(3))
+                mine = api.evaluate(model, F, params, geometry={"prestrain": F0.ravel()}, device=DEVICE)
+                theirs = api.evaluate(child, F @ Fp, child_params, device=DEVICE)
+                np.testing.assert_allclose(mine["cauchy"], theirs["cauchy"], rtol=1e-13, atol=1e-13)
+                # The energy is per volume of the mesh's reference configuration.
+                np.testing.assert_allclose(mine["energy"], theirs["energy"] / np.linalg.det(Fp), rtol=1e-13, atol=1e-13)
+                self.assertEqual(model.formulation, child.formulation)
+                self.assertIs(prestrain_elastic(child), model)  # one model per child
+
+    def test_no_prestrain_is_the_child(self):
+        F = sample_states()[:10]
+        child, model, params, child_params = self.build("neo_hookean", ramp=0.0)
+        mine = api.evaluate(model, F, params, geometry={"prestrain": F0.ravel()}, device=DEVICE)
+        theirs = api.evaluate(child, F, child_params, device=DEVICE)
+        np.testing.assert_allclose(mine["cauchy"], theirs["cauchy"], rtol=1e-14, atol=1e-14)
+        # And with the ramp on but no F0 given: the identity.
+        _, _, params, _ = self.build("neo_hookean", ramp=1.0)
+        mine = api.evaluate(model, F, params, device=DEVICE)
+        np.testing.assert_allclose(mine["cauchy"], theirs["cauchy"], rtol=1e-14, atol=1e-14)
+
+    def test_consistency_and_gradients(self):
+        """Stress from energy, tangent from stress, and tape gradients with
+        respect to the parameters (the ramp among them), the deformation
+        and F0, against central differences. The checks at F = I are left
+        out: a prestrained material is under stress there."""
+        limits = {
+            "objectivity_stress": 1e-12,
+            "cauchy_asymmetry": 1e-12,
+            "stress_vs_energy_fd": 1e-7,
+            "tangent_vs_stress_fd": 1e-7,
+            "tangent_asymmetry": 1e-12,
+            "combined_vs_actions": 1e-12,
+            "parameter_gradient_vs_fd": 1e-6,
+            "stress_parameter_gradient_vs_fd": 1e-6,
+            "stress_deformation_gradient_vs_fd": 1e-6,
+            "geometry_gradient_vs_fd": 1e-6,
+        }
+        for name in self.CHILDREN:
+            with self.subTest(child=name):
+                _, model, params, _ = self.build(name)
+                metrics = check_model(
+                    model, params, geometry={"prestrain": F0.ravel()}, states=sample_states()[:30], device=DEVICE
+                )
+                for key, limit in limits.items():
+                    self.assertLess(metrics[key], limit, msg=f"{name}: {key}")
+
+
+class BindingTests(unittest.TestCase):
+    def test_what_is_read(self):
+        bound, issues = bind_material(
+            material("prestrain elastic", [Record("density", value=2.0), neo_hookean(), gradient(0.5, F0)])
+        )
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(bound.model.param_names, ("ramp", "elastic.E", "elastic.v"))
+        self.assertEqual(bound.param_values(), [0.5, 10.0, 0.3])
+        np.testing.assert_array_equal(bound.geometry_array(2), np.tile(F0.ravel(), (2, 1)))
+        # FEPrestrainElastic::Density: the input's density over det Fp.
+        Fp = np.eye(3) + 0.5 * (F0 - np.eye(3))
+        self.assertAlmostEqual(bound.density, 2.0 / np.linalg.det(Fp), places=14)
+
+    def test_febio_defaults(self):
+        """ramp = 1 (FEConstPrestrainGradient's constructor), F0 = I, and no
+        <prestrain> at all (the property is optional in FEBio)."""
+        bound, issues = bind_material(material("prestrain elastic", [neo_hookean(), gradient(F0=F0)]))
+        self.assertEqual(bound.param_values()[0], 1.0)
+        bound, issues = bind_material(material("prestrain elastic", [neo_hookean(), gradient(ramp=1.0)]))
+        np.testing.assert_array_equal(bound.geometry_array(1), np.eye(3).reshape(1, 9))
+        bound, issues = bind_material(material("prestrain elastic", [neo_hookean()]))
+        self.assertIsNotNone(bound, issues)
+        np.testing.assert_array_equal(bound.geometry_array(1), np.eye(3).reshape(1, 9))
+
+    def test_what_is_refused(self):
+        ogden = Record("elastic", attrs={"type": "Ogden"}, children=[Record("k", value=1.0), Record("c1", value=3.0)])
+        cases = (
+            ([gradient(1.0, F0)], "prestrain elastic"),  # no <elastic>
+            (
+                [neo_hookean(), gradient(1.0, F0, kind="in-situ stretch")],
+                "prestrain elastic.prestrain type 'in-situ stretch'",
+            ),
+            ([ogden, gradient(1.0, F0)], "prestrain elastic"),  # an uncoupled child in the coupled form
+            ([neo_hookean(), gradient(1.0, F0), Record("extra", value=1.0)], "prestrain elastic.extra"),
+            ([neo_hookean(), gradient(1.0, F0[:2])], "prestrain elastic.prestrain.F0"),
+        )
+        for children, expected in cases:
+            with self.subTest(expected=expected):
+                bound, issues = bind_material(material("prestrain elastic", children))
+                self.assertIsNone(bound)
+                self.assertIn(expected, {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        # The uncoupled form needs its own bulk modulus, a coupled child is
+        # refused, and it runs only where the volumetric part is added.
+        bound, issues = bind_material(
+            material("uncoupled prestrain elastic", [ogden, gradient(1.0, F0)]), uncoupled=True
+        )
+        self.assertIn("uncoupled prestrain elastic.k", {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
+        children = [Record("k", value=50.0), ogden, gradient(1.0, F0)]
+        bound, issues = bind_material(material("uncoupled prestrain elastic", children), uncoupled=True)
+        self.assertIsNotNone(bound, issues)
+        self.assertEqual(bound.model.param_names[:2], ("ramp", "k"))
+        _, issues = bind_material(material("uncoupled prestrain elastic", children))
+        self.assertTrue(any("uncoupled" in i.note for i in issues if i.status == NOT_SUPPORTED))
+        # The child's range checks apply under its prefixed name.
+        bad = [neo_hookean(v=0.5), gradient(1.0, F0)]
+        bound, issues = bind_material(material("prestrain elastic", bad))
+        self.assertIsNone(bound)
+        self.assertTrue(any("out of range" in i.note for i in issues))
+
+    def test_a_map_needs_a_row_for_every_element(self):
+        _, model = load("ps_block_held")
+        block = model.mesh.blocks[0]
+        bound, issues = bind_material(model.materials[0], model)
+        self.assertEqual(bound.maps, {"prestrain": "F0_map"})
+        fields, found = element_maps(model, block, bound)
+        self.assertEqual(fields["prestrain"].shape, (12, 3, 3))
+        np.testing.assert_allclose(fields["prestrain"][[0, 1, 2], 0, 0], [1.15, 1.25, 1.35])
+        self.assertTrue(inspect_model(model).runnable)
+        # A row taken away, and then the record: refused by the coverage report.
+        data = next(r for r in model.mesh_data if r.attrs.get("name") == "F0_map")
+        data.value = data.value[:-1]
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertTrue(any("no row for some elements" in e.note for e in report.missing()))
+        model.mesh_data.remove(data)
+        self.assertTrue(any("no record of that name" in e.note for e in inspect_model(model).missing()))
+
+
+class FebioAgreementTests(unittest.TestCase):
+    def point(self, case):
+        """Stress and tangent at FEBio's ten states, from the input through
+        bind_material and the one-pass function of an element kernel."""
+        ref, model = load(case)
+        uncoupled = model.materials[0].params.attrs["type"].startswith("uncoupled")
+        bound, issues = bind_material(model.materials[0], model, uncoupled=uncoupled)
+        self.assertIsNotNone(bound, issues)
+        bc = next(r for r in model.boundary if r.type == "prescribed deformation")
+        target = np.asarray(bc.get("F"), dtype=float).reshape(3, 3)
+        times, s_febio = record_of(ref, "sx")
+        _, c_febio = record_of(ref, "cxxxx")
+        # The first state is skipped: FEBio writes it before it evaluates the material.
+        scale = np.array([model.load_controller(1).value(t) for t in times[1:]])
+        F = np.eye(3) + scale[:, None, None] * (target - np.eye(3))
+        sigma, c = one_pass_at_points(bound, F)
+        if uncoupled:
+            # FEUncoupledMaterial adds the volumetric part with the wrapper's
+            # own k and the J of F (not of F Fp): pressure model "default".
+            k = dict(zip(bound.model.param_names, bound.param_values()))["k"]
+            J = np.linalg.det(F)
+            p = k * np.log(J) / J
+            IxI = np.zeros((6, 6))
+            IxI[:3, :3] = 1.0
+            I4 = np.diag([1.0, 1.0, 1.0, 0.5, 0.5, 0.5])
+            sigma = sigma + p[:, None, None] * np.eye(3)
+            c = c + p[:, None, None] * (IxI - 2 * I4) + (k * (1 - np.log(J)) / J)[:, None, None] * IxI
+        mine = np.array([[s[i, j] for i, j in VOIGT] for s in sigma])
+        self.assertLess(abs(mine - s_febio[1:, 0]).max() / abs(s_febio).max(), 1e-10)
+        mine_c = np.array([[m[n % 6, n // 6] for n in range(21)] for m in c])
+        self.assertLess(abs(mine_c - c_febio[1:, 0]).max() / abs(c_febio).max(), 1e-10)
+        # The prestrain is felt: at the first state compared the mesh has
+        # deformed by a tenth of the path and the stress is already a
+        # sizeable part of the largest.
+        self.assertGreater(abs(s_febio[1]).max(), 0.02 * abs(s_febio).max())
+
+    def test_material_points_against_febio(self):
+        for case in POINT_CASES:
+            with self.subTest(case):
+                self.point(case)
+
+    def through_the_run_path(self, case):
+        ref, model = load(case)
+        results = run(build_system(model, device=DEVICE))
+        times, s_ref = record_of(ref, "sx")
+        self.assertEqual(len(results.states), len(times))
+        part = model.mesh.blocks[0].name
+        s = np.stack([state.stress[part] for state in results.states])[1:].reshape(s_ref[1:].shape)
+        np.testing.assert_allclose(s, s_ref[1:], rtol=0, atol=1e-9 * abs(s_ref).max())
+
+    def test_a_material_point_input_through_the_run_path(self):
+        self.through_the_run_path("ps_neo_hookean_point")
+
+    @full_tier("two more prestrain inputs through the run path, one on the three-field solid; a few seconds each")
+    def test_the_other_material_point_inputs_through_the_run_path(self):
+        self.through_the_run_path("ps_fung_point")
+        self.through_the_run_path("ps_ogden_uncoupled_point")
+        report = inspect_model(load("ps_ogden_uncoupled_point")[1])
+        self.assertIn("three-field-solid, hex8", [e.febio_name for e in report.entries])
+
+    def test_block_held_at_both_ends(self):
+        """`ps_block_held`: the displacement of every node and the stress of
+        every element at every state, with F0 from a map over the elements
+        and the ramp on a load curve, to 1e-9 of the largest value."""
+        ref, model = load("ps_block_held")
+        results = run(build_system(model, device=DEVICE))
+        _, u_ref = record_of(ref, "ux")
+        _, s_ref = record_of(ref, "sx")
+        u = np.stack([state.displacement for state in results.states])
+        s = np.stack([state.stress["Part1"] for state in results.states]).reshape(s_ref.shape)
+        self.assertGreater(abs(u_ref).max(), 0.05)
+        np.testing.assert_allclose(u, u_ref, rtol=0, atol=1e-9 * abs(u_ref).max())
+        np.testing.assert_allclose(s, s_ref, rtol=0, atol=1e-9 * abs(s_ref).max())
+
+
+class GradientTests(unittest.TestCase):
+    def test_gradients_of_a_run_with_prestrain(self):
+        """A displacement of the held block with respect to the material row
+        (the ramp, E and v), by the adjoint against central differences of
+        the run. The ramp is taken off its load curve so that it is a
+        parameter of the run and not a function of time."""
+        _, model = load("ps_block_held")
+        ramp = model.materials[0].params.child("prestrain").child("ramp")
+        ramp.attrs.pop("lc")
+        ramp.value = 0.8
+        system = build_system(model, device=DEVICE)
+        _, states = run(system, keep_states=True)
+        u = states[-1].u.numpy()
+        k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+        def output(u):
+            dJ = np.zeros_like(u)
+            dJ[k] = 1.0
+            return float(u[k]), dJ
+
+        rows = check_parameter_gradients(system, output, rel_step=1e-5)
+        material_rows = [r for r in rows if r.parameter.endswith(".material")]
+        self.assertEqual(len(material_rows), 3)
+        ramp_row, modulus_row, poisson_row = material_rows
+        # The block carries no load but its own prestrain, so its
+        # equilibrium does not depend on the size of the modulus: the
+        # derivative with respect to E is zero, and what the adjoint and
+        # the difference leave is compared with the scale of the others.
+        scale = abs(ramp_row.adjoint)
+        self.assertGreater(scale, 1e-3)
+        self.assertLess(abs(modulus_row.adjoint), 1e-9 * scale)
+        self.assertLess(abs(modulus_row.finite_difference), 1e-6 * scale)
+        for r in (ramp_row, poisson_row):
+            self.assertLess(r.relative_error, 1e-6, msg=f"{r.parameter} {r.index}")
+        self.assertNotEqual(poisson_row.adjoint, 0.0)
+
+
+if __name__ == "__main__":
+    wp.config.quiet = True
+    unittest.main()

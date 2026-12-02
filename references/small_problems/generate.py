@@ -3892,6 +3892,10 @@ def main() -> None:
     from generate_springs import cases as spring_cases
 
     cases.update(spring_cases())
+    # Prestrain materials (generate_prestrain.py).
+    from generate_prestrain import cases as prestrain_cases
+
+    cases.update(prestrain_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

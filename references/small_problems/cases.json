@@ -731,5 +731,42 @@
    "prescribed displacement",
    "nodal_load"
   ]
+ },
+ {
+  "case": "ps_neo_hookean_point",
+  "tier": 0,
+  "tags": [
+   "prestrain elastic",
+   "neo-Hookean",
+   "prestrain gradient"
+  ]
+ },
+ {
+  "case": "ps_fung_point",
+  "tier": 0,
+  "tags": [
+   "prestrain elastic",
+   "Fung-ortho-compressible",
+   "prestrain gradient"
+  ]
+ },
+ {
+  "case": "ps_ogden_uncoupled_point",
+  "tier": 0,
+  "tags": [
+   "uncoupled prestrain elastic",
+   "Ogden",
+   "prestrain gradient"
+  ]
+ },
+ {
+  "case": "ps_block_held",
+  "tier": 2,
+  "tags": [
+   "prestrain elastic",
+   "neo-Hookean",
+   "prestrain gradient",
+   "ElementData mat3"
+  ]
  }
 ]

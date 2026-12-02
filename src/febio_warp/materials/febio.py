@@ -16,6 +16,12 @@ What is interpreted
     "solid mixture"     its <solid> children, composed with compose.solid_mixture;
                         children are labelled solid[0], solid[1], ... in file
                         order, so a parameter is named "solid[0].E"
+    "prestrain elastic", "uncoupled prestrain elastic"
+                        the <elastic> child at F Fp (prestrain.py), with the
+                        generator "prestrain gradient": `ramp`, and `F0` as
+                        nine numbers or as a map of one matrix per element
+                        (<ElementData data_type="mat3">). The child's
+                        parameters are named "elastic.E"
     float parameters    by FEBio tag; range-checked as FEBio does at Init. One
                         an input leaves out takes FEBio's default where the
                         model records it (`param_defaults`)
@@ -40,6 +46,7 @@ import warp as wp
 
 from . import model as material_model
 from . import models  # noqa: F401  (registers the models)
+from . import prestrain as prestrain_material
 from .compose import solid_mixture
 from .geometry import axes_from_element_vectors, axes_from_vectors
 from .voigt import VI, VJ, zeros66
@@ -80,6 +87,10 @@ class BoundMaterial:
     #: not the stress; an element applies it only where a run follows FEBio's
     #: iteration path (BrickDomain.apply_tangent_scale).
     tangent_scale: float = 1.0
+    #: Geometry fields the input gives as a map over the elements, by the
+    #: name of the <ElementData> record: {"prestrain": "F0_map"}. Filled per
+    #: part by `with_element_axes`.
+    maps: dict = field(default_factory=dict)
 
     @property
     def model(self) -> material_model.MaterialModel:
@@ -143,24 +154,145 @@ def one_pass(model: material_model.MaterialModel) -> Callable:
     return func
 
 
-def _resolve(record, issues, path=""):
+def _resolve_prestrain(record, issues, where, maps):
+    """A "prestrain elastic" or "uncoupled prestrain elastic" record: the
+    child under <elastic>, and the generator under <prestrain>."""
+    values, curves, geometry, density = {"ramp": 1.0}, {}, {}, 0.0
+    failed = None, values, curves, geometry, density
+    uncoupled = record.attrs.get("type") == prestrain_material.UNCOUPLED_TYPE
+    child = record.child(prestrain_material.CHILD)
+    if child is None:
+        issues.append(MaterialIssue("material", where, NOT_SUPPORTED, "no <elastic> material"))
+        return failed
+    label = prestrain_material.CHILD
+    cm, cv, cc, cg, _ = _resolve(child, issues, path=f"{label}.", maps=maps)
+    if cm is None:
+        return failed
+    if (cm.formulation == "uncoupled") != uncoupled:
+        issues.append(
+            MaterialIssue(
+                "material",
+                where,
+                NOT_SUPPORTED,
+                "the uncoupled form takes an uncoupled <elastic> material, and the other form a coupled one",
+            )
+        )
+        return failed
+    model = prestrain_material.prestrain_elastic(cm)
+    values.update({f"{label}.{k}": v for k, v in cv.items()})
+    curves.update({f"{label}.{k}": v for k, v in cc.items()})
+    geometry.update({f"{label}.{k}": v for k, v in cg.items()})
+    geometry[prestrain_material.FIELD] = np.eye(3)
+    options = dict(model.options)
+    for c in record.children:
+        if c.tag == label:
+            continue
+        if c.tag == "density":
+            density = float(c.value)
+        elif c.tag == "k" and uncoupled:
+            values["k"] = float(c.value)
+            if "lc" in c.attrs:
+                curves["k"] = int(c.attrs["lc"])
+        elif c.tag in options:
+            if str(c.value).strip() != str(options[c.tag]):
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.{c.tag}",
+                        NOT_SUPPORTED,
+                        f"{c.value!r}; this model is built with {options[c.tag]!r}",
+                    )
+                )
+        elif c.tag == "prestrain":
+            kind = c.attrs.get("type")
+            if kind != prestrain_material.GRADIENT_TYPE:
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.prestrain type {kind!r}",
+                        NOT_SUPPORTED,
+                        f'only "{prestrain_material.GRADIENT_TYPE}" is read',
+                    )
+                )
+                continue
+            for g in c.children:
+                if g.tag == "ramp":
+                    values["ramp"] = float(g.value)
+                    if "lc" in g.attrs:
+                        curves["ramp"] = int(g.attrs["lc"])
+                elif g.tag == "F0" and g.attrs.get("type") == "map":
+                    # One matrix per element, from mesh data, for each part
+                    # the material is on (element_prestrain).
+                    maps[f"{where}.F0"] = (prestrain_material.FIELD, str(g.value).strip())
+                elif g.tag == "F0" and not g.attrs.get("type"):
+                    F0 = np.asarray(g.value, dtype=float).ravel()
+                    if F0.size != 9 or "lc" in g.attrs:
+                        issues.append(
+                            MaterialIssue(
+                                "material parameter",
+                                f"{where}.prestrain.F0",
+                                NOT_SUPPORTED,
+                                "nine numbers, no load curve",
+                            )
+                        )
+                    else:
+                        geometry[prestrain_material.FIELD] = F0.reshape(3, 3)  # FEBio reads a mat3d row by row
+                else:
+                    issues.append(MaterialIssue("material parameter", f"{where}.prestrain.{g.tag}", NOT_SUPPORTED))
+        else:
+            issues.append(MaterialIssue("material parameter", f"{where}.{c.tag}", NOT_SUPPORTED))
+    if uncoupled and "k" not in values:
+        issues.append(MaterialIssue("material parameter", f"{where}.k", NOT_SUPPORTED, "missing"))
+    # FEPrestrainElastic::Density: the density of the input divided by
+    # det Fp. It is a number of the material here, so it follows the ramp
+    # of the input and not a load curve on it.
+    Fp = np.eye(3) + values["ramp"] * (geometry[prestrain_material.FIELD] - np.eye(3))
+    Jp = float(np.linalg.det(Fp))
+    if abs(Jp - 1.0) > 1e-12 and density:
+        if "ramp" in curves or maps:
+            issues.append(
+                MaterialIssue(
+                    "material parameter",
+                    f"{where}.density",
+                    NOT_SUPPORTED,
+                    "FEBio divides the density by det Fp; with the ramp on a load curve or F0 as a map, and a "
+                    "prestrain that changes volume, that is not one number",
+                )
+            )
+        density = density / Jp
+    return model, values, curves, geometry, density
+
+
+def _resolve(record, issues, path="", maps=None):
     """Model, values, load-curve ids, geometry and density of one material record.
 
     `record` is a model Record with attrs["type"] and the parameters as
     children. Returns None for the model when the type cannot be resolved.
+    `maps` collects the geometry fields the input gives as a map over the
+    elements: {FEBio name of the parameter: (geometry field, ElementData name)}.
     """
+    maps = {} if maps is None else maps
     febio_type = record.attrs.get("type")
     where = f"{path}{febio_type}"
     values, curves, geometry, density = {}, {}, {}, 0.0
+
+    if febio_type in prestrain_material.TYPES:
+        return _resolve_prestrain(record, issues, where, maps)
 
     if febio_type == "solid mixture":
         solids = record.all("solid")
         parts = []
         for i, child in enumerate(solids):
             label = f"solid[{i}]"
-            sub = _resolve(child, issues, path=f"{label}.")
+            inner: dict = {}
+            sub = _resolve(child, issues, path=f"{label}.", maps=inner)
             if sub[0] is None:
                 return None, values, curves, geometry, density
+            for febio_name in inner:
+                # A map names its geometry field without the solid's label.
+                issues.append(
+                    MaterialIssue("material parameter", febio_name, NOT_SUPPORTED, "a map inside a solid mixture")
+                )
             cm, cv, cc, cg, _ = sub
             parts.append((label, cm))
             values.update({f"{label}.{k}": v for k, v in cv.items()})
@@ -302,7 +434,8 @@ def bind_material(material, model=None, uncoupled: bool = False):
     name = getattr(material, "name", None) or record.attrs.get("name", "")
     febio_type = record.attrs.get("type")
     issues: list = []
-    resolved, values, curves, geometry, density = _resolve(record, issues)
+    maps: dict = {}
+    resolved, values, curves, geometry, density = _resolve(record, issues, maps=maps)
     if resolved is None:
         return None, issues
     issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED))
@@ -351,6 +484,7 @@ def bind_material(material, model=None, uncoupled: bool = False):
         material=material_model.Material(model=resolved, params=values, density=density, schedules=schedules),
         geometry=geometry,
         tangent_scale=float(record.get("tangent_scale", 1.0)) if resolved.newton_tangent_correction else 1.0,
+        maps=dict(maps.values()),
     )
     return bound, issues
 
@@ -441,15 +575,79 @@ def element_axes(model, block, bound):
     ]
 
 
+def element_maps(model, block, bound):
+    """The geometry fields a material takes from a map over the elements of
+    one part: today the prestrain gradient, <F0 type="map">name</F0>.
+
+    FEBio counterpart: a mapped FEParamMat3d, which reads one value per
+    element from the <ElementData name="..." elem_set="part"> record of
+    that name (data_type "mat3", nine numbers per <e lid>, row by row).
+
+    Returns ({geometry field: (E, 3, 3) array}, issues). A map without a
+    record for this part, or with rows missing, is refused: FEBio would
+    leave the value of an element without a row unset.
+    """
+    fields, issues = {}, []
+    if bound is None:
+        return fields, issues
+    count = block.count
+    for geometry_field, name in bound.maps.items():
+        where = f"ElementData {name}, part {block.name}"
+        records = [
+            r
+            for r in model.mesh_data
+            if r.tag == "ElementData" and r.attrs.get("name") == name and r.attrs.get("elem_set") == block.name
+        ]
+        note = ""
+        values = np.full((count, 9), np.nan)
+        if len(records) != 1:
+            note = "no record of that name for the part" if not records else "more than one record for the part"
+        elif records[0].attrs.get("data_type") != "mat3":
+            note = 'data_type "mat3" is expected'
+        elif isinstance(records[0].value, np.ndarray):
+            # The reader holds rows <e lid="1">, <e lid="2">, ... in order
+            # as one array (io/feb.py).
+            rows = np.asarray(records[0].value, dtype=float)
+            if rows.ndim != 2 or rows.shape[1] != 9:
+                note = "nine numbers per element are expected"
+            elif len(rows) != count:
+                note = "no row for some elements of the part"
+            else:
+                values = rows
+        else:
+            for row in records[0].children:
+                try:
+                    lid = int(row.attrs["lid"]) - 1
+                    if row.tag not in ("e", "elem") or not 0 <= lid < count:
+                        raise ValueError
+                    values[lid] = np.asarray(row.value, dtype=float).ravel()
+                except (KeyError, ValueError, TypeError):
+                    note = f"a row that is not <e lid> with nine numbers, lid 1 to {count}"
+                    break
+            if not note and np.isnan(values).any():
+                note = "no row for some elements of the part"
+        if note:
+            issues.append(MaterialIssue("mesh data", where, NOT_SUPPORTED, note))
+        else:
+            fields[geometry_field] = values.reshape(count, 3, 3)
+            issues.append(
+                MaterialIssue("mesh data", where, IMPLEMENTED, f"one matrix per element, for {geometry_field}")
+            )
+    return fields, issues
+
+
 def with_element_axes(bound, model, block):
-    """The bound material of a part with its per-element axes, where the
-    input gives them (element_axes); otherwise `bound` itself. The geometry
-    rows of the domain (BoundMaterial.geometry_array) then differ by
-    element."""
+    """The bound material of a part with its per-element data, where the
+    input gives any: axes (element_axes) and mapped fields (element_maps);
+    otherwise `bound` itself. The geometry rows of the domain
+    (BoundMaterial.geometry_array) then differ by element."""
     axes, _ = element_axes(model, block, bound)
-    if axes is None:
+    fields, _ = element_maps(model, block, bound)
+    if axes is not None:
+        fields = {**fields, "mat_axis": axes}
+    if not fields:
         return bound
-    return replace(bound, geometry={**bound.geometry, "mat_axis": axes})
+    return replace(bound, geometry={**bound.geometry, **fields})
 
 
 def runnable(issues) -> bool:
