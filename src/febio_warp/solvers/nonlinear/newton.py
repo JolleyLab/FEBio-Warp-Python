@@ -59,7 +59,7 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
-from ...assembly.system import SolveError, State, System
+from ...assembly.system import SolveError, State, System, Term
 from ...coverage import QN_METHODS
 from ...discretization.fields import PRESCRIBED, UPDATE_RULE
 from ...elements.beam_domain import compose_rotation_vectors
@@ -459,6 +459,11 @@ class Strategy:
         """The step converged."""
         self._in_step = False
 
+    def after_augmentation(self) -> None:
+        """An augmentation has not converged and the iteration goes on from
+        a residual computed anew: FENewtonSolver::DoAugmentations calls the
+        strategy's PreSolveUpdate there. Nothing for most strategies."""
+
     def reform(self, system: System, state: State) -> None:
         """Build the tangent at the current state and factor it
         (FENewtonSolver::ReformStiffness). The caller has checked max_refs."""
@@ -768,6 +773,11 @@ class Broyden(Strategy):
         self.new_step = True
         return super().begin_step(settings)
 
+    def after_augmentation(self) -> None:
+        # FEBroydenStrategy::PreSolveUpdate: the next solve builds q anew
+        # from its right-hand side.
+        self.new_step = True
+
     def _allocate(self, like: wp.array) -> None:
         n, device = like.shape[0], like.device
         if self.R is None or self.R.shape[1] != n or self.R.device != device:
@@ -857,6 +867,12 @@ def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "auto"
         f'qn_method "{method}" is not built; nonlinear="input" follows {", ".join(QN_METHODS)}. '
         'With nonlinear="newton" the input runs with full Newton'
     )
+
+
+def _augments(term) -> bool:
+    """Whether a term defines its own `augment` (Term.augment is the default
+    that has nothing to augment)."""
+    return type(term).augment is not Term.augment
 
 
 def solve_step(
@@ -987,8 +1003,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     system.mask(R)
     normRi = normEi = normEm = 0.0
     it = 0
-    # Augmentations made after a converged iteration (a prestrain constraint).
-    augmentations = getattr(system, "augmentations", ())
+    # Augmentations made after a converged iteration: what the system
+    # lists that is not a term (System.augmentations: a prestrain
+    # constraint), and every term that acts in this analysis step and
+    # defines `Term.augment` (a constraint, an interface or a connector
+    # with augmented Lagrangian). `system.terms` holds the acting terms, as
+    # FEBio asks IsActive() before it calls Augment.
+    augmentations = [*getattr(system, "augmentations", ()), *(t for t in system.terms if _augments(t))]
     naug = 0
     while True:
         rhs = R  # the right-hand side of this iteration: FEBio's R0
@@ -1101,6 +1122,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             if not all(done):
                 R = evaluate_residual()
                 system.mask(R)
+                strategy.after_augmentation()
                 # FEBio reforms here with full Newton (max_ups 0) or with
                 # reform_augment; a strategy that is not FEBio's reforms always.
                 if not strategy.febio_rules or strategy.max_ups == 0 or settings.reform_augment:

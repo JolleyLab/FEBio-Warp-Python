@@ -287,6 +287,35 @@ class Term:
         mass damping: a body force (loads/body_force.py)."""
         return False
 
+    def augment(self, state: State, naug: int) -> bool:
+        """The augmentation of a term enforced by augmented Lagrangian.
+
+        Called by the Newton loop when the iteration of a time step has
+        converged (solvers/nonlinear/newton.py), on every term that acts in
+        the analysis step and defines this method, with
+
+            state   the converged iterate; the term's own data is that of
+                    its last `update` at this iterate
+            naug    the number of augmentations made before this one in
+                    the time step (FEBio's m_naug), from 0
+
+        Returns True if the term's multipliers have converged. If not, the
+        term replaces them here and returns False: the loop then computes
+        the residual anew at the same iterate and goes on iterating, and
+        calls again when that has converged. A term keeps the multipliers
+        of the last converged time step itself and returns to them in
+        `begin_time_step` and `rollback`, as it does with any history
+        (`commit`, `restart_data`).
+
+        The default, True, is a term with nothing to augment; the loop does
+        not call it. A term in penalty form that defines the method answers
+        True, as FEBio's Augment does with `laugon` off.
+
+        FEBio counterpart: the Augment of a contact interface, a nonlinear
+        constraint or a domain. FESolver::Augment calls it on every active
+        one, also after one has answered false, and so does the loop."""
+        return True
+
     def commit(self, trial_history: Any) -> None:
         """Accept trial history on a converged step. Nothing for most
         terms; a solid domain whose material has history makes the trial

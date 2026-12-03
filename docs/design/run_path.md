@@ -329,6 +329,28 @@ The table is the plan as first written. Built since, each as its row says and de
 | Dynamic analysis | Inertia from the domains through the same terms; generalized-alpha in the step | `analysis/`, `solvers/nonlinear/` |
 | Beams, rigid bodies | New variables in the field table with their own update rule | `discretization/fields.py` |
 
+### Augmentation: the hook of a term
+
+Added December 2, 2026 (Handoff K; decision R4 of the rigid bodies note, taken by MJ: one loop, built once, for every augmented term). The loop itself came with the prestrain constraints ([prestrain_constraints.md](prestrain_constraints.md), section 2); this makes a term part of it by one method.
+
+FEBio (`FENewtonSolver::DoAugmentations`, called from `FESolidSolver2::Quasin` when the iteration of a time step has converged; `FESolver::Augment`), at `e4df3f8`:
+
+1. Every active contact interface, nonlinear constraint and domain is asked to augment. All are asked, also after one has answered no.
+2. The count of augmentations of the time step goes up, and the count of reformations returns to zero.
+3. If one has not converged: the residual is computed anew at the same iterate, the strategy is told (`PreSolveUpdate`), and the stiffness is reformed only with `max_ups` 0 or `reform_augment`. The iteration goes on, with its count, its reference norms and the total increment of the time step as they are.
+
+Here:
+
+| What | Where |
+| --- | --- |
+| `Term.augment(state, naug) -> bool` | `assembly/system.py`. `state` is the converged iterate, with the term's data as its last `update` left it; `naug` the augmentations made before this one in the time step, from 0. True: the multipliers have converged. False: the term has replaced them, and the iteration goes on |
+| Who is asked | Every term that acts in the analysis step and defines the method (`system.terms` holds the acting terms), and what the system lists that is not a term (`System.augmentations`: the prestrain constraints). A term in penalty form that defines the method answers True |
+| What the term keeps | Its multipliers, as any history: those of the last converged time step, to which it returns in `begin_time_step` and `rollback`, taken in `commit`, and given to a restart by `restart_data` |
+| The strategy | `Strategy.after_augmentation`, for Broyden's `PreSolveUpdate`; `reform_augment` is read from the solver record |
+| Gradients | Nothing of the loop enters a gradient. A term with multipliers has history the State does not carry and sets `adjoint_ready` False |
+
+That is the whole interface: a contact interface or a rigid connector with `laugon` defines `augment` and needs nothing else of the solver. Checked by a fixture term in `tests/test_augmentation_hook.py`, and against FEBio by the terms that use it.
+
 ## 11. Limits
 
 - One analysis step as the template was first written (several since November 28; [steps.md](steps.md)). As first written: static analysis, hex8 and tet4 solids, quad4 shells, the materials the binding accepts, fixed and prescribed displacements, and pressure on quad4 facets given as one number with a load curve. Added since, each in its own note: dynamic steps with mass damping, trusses and springs, nodal loads, the contact potential.
