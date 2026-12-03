@@ -289,14 +289,31 @@ class ForwardSweep(unittest.TestCase):
 
     def test_the_jacobian_of_a_static_run_goes_through_the_steps(self):
         """`displacement_jacobian` takes the state alone for a static run;
-        with a part with history it takes the sweep."""
+        with a part with history it takes the sweep.
+
+        What is held is that the sweep is called, over all the states, and
+        that the Jacobian is its columns at the last state, exactly. A
+        second call of the sweep is not compared with: on a GPU two calls do
+        not repeat (the forward run repeats to rounding, about 1e-16, and
+        the difference of the residual with a relative step of 1e-5 makes
+        1e-8 to 1e-7 of that; measured on a Tesla P100, where the same call
+        four times differed by up to 1.5e-7 of the largest entry)."""
         problem = Problem("ve_block_relax")
         states = problem.run()
         directions, _ = unit_directions(problem.system, entries=5)
-        columns = run_sensitivity(problem.system, states, directions[3:5])[-1]
-        jacobian = displacement_jacobian(problem.system, states, directions[3:5])
-        expected = columns.reshape(2, -1).T
-        np.testing.assert_allclose(jacobian, expected, rtol=0, atol=1e-10 * abs(expected).max())
+        swept = []
+
+        def sweep(*args, **kwargs):
+            swept.append(run_sensitivity(*args, **kwargs))
+            return swept[-1]
+
+        with mock.patch.object(forward, "run_sensitivity", side_effect=sweep) as called:
+            jacobian = displacement_jacobian(problem.system, states, directions[3:5])
+        called.assert_called_once()
+        self.assertIs(called.call_args.args[1], states)
+        expected = np.asarray(swept[0][-1]).reshape(2, -1).T
+        self.assertGreater(abs(expected).max(), 0.0)
+        np.testing.assert_array_equal(jacobian, expected)
 
     def test_the_states_must_be_those_of_the_run(self):
         problem = Problem("ve_block_relax")
