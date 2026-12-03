@@ -1328,5 +1328,34 @@
    "offset_shells",
    "elastic-shell"
   ]
+ },
+ {
+  "case": "sd_blocks_one_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "non-symmetric"
+  ]
+ },
+ {
+  "case": "sd_blocks_two_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "two_pass",
+   "auto_penalty"
+  ]
+ },
+ {
+  "case": "sd_blocks_tension",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tension",
+   "offset"
+  ]
  }
 ]

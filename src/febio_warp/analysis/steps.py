@@ -840,7 +840,7 @@ def build_system(
     # Contact interfaces, after the domains and loads as in FEBio's solver.
     for record, steps in records_and_steps(model, "contact"):
         if record.type == sliding_elastic.TYPE:
-            terms.append(sliding_elastic.SlidingElastic(record, model, fields, device))
+            terms.append(sliding_elastic.term(record, model, fields, device))
             terms[-1].steps = steps
             continue
         if record.type == sticky.TYPE:

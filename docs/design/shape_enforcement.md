@@ -128,8 +128,8 @@ On the first, second and fourth case FEBio at `e71ed38` takes the iterations of 
 
 ## 9. Reserved
 
-- Friction, two passes, augmented Lagrangian, `auto_penalty`, an offset, shell bottoms, `tension` 0 (carried by the kernels, not checked against FEBio).
-- A secondary surface that can move; tri3 primary facets.
+- Friction, augmented Lagrangian, shell bottoms. Two passes, `auto_penalty`, an offset and `tension` 0 are built since December 2, 2026 for a secondary surface that can move, in a term of its own with FEBio's stiffness (`contact/sliding_pair.py`; [contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)); the term of this note keeps the fixed rigid target, with its exact tangent, unchanged.
+- tri3 primary facets.
 - Three-node edges; `seg_up`; augmented Lagrangian for the slide line (the multiplier is in the force and the tangent; the run path has no augmentation loop).
 - Rigid bodies that move, rigid loads and joints.
 - General math expressions for prescribed values.

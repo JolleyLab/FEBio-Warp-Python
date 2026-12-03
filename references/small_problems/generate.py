@@ -4099,6 +4099,10 @@ def main() -> None:
     from generate_tied import cases as tied_cases
 
     cases.update(tied_cases())
+    # Sliding-elastic between two deformable bodies (generate_sliding.py).
+    from generate_sliding import cases as sliding_cases
+
+    cases.update(sliding_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

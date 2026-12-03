@@ -344,13 +344,19 @@ class CoverageTests(unittest.TestCase):
             self.assertFalse(report.runnable, tag)
             self.assertIn(text, report.table())
 
-    def test_a_deformable_secondary_surface_is_refused(self):
+    def test_a_deformable_secondary_surface_is_read_by_the_pair_term(self):
+        """Refused until December 2, 2026. A secondary surface that is not a
+        fixed rigid body is now read by contact/sliding_pair.py
+        (tests/test_sliding_pair.py); the term of this file keeps the fixed
+        rigid target."""
         _, model = load()
         pair = next(r for r in model.mesh.other if r.tag == "SurfacePair")
         changed = copy.deepcopy(model)
         next(r for r in changed.mesh.other if r.tag == "SurfacePair").set("secondary", str(pair.get("primary")))
-        report = inspect_model(changed)
-        self.assertFalse(report.runnable)
+        row = next(e for e in inspect_model(changed).entries if e.febio_name == "sliding-elastic")
+        self.assertIn("between two surfaces that move", row.note)
+        row = next(e for e in inspect_model(model).entries if e.febio_name == "sliding-elastic")
+        self.assertIn("against a fixed rigid surface", row.note)
 
 
 if __name__ == "__main__":
