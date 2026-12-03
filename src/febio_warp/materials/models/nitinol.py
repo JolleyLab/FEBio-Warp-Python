@@ -27,18 +27,17 @@ for FEBio's step rule). `published_tpvr_frame` returns exactly that.
 
 Level 2: superelastic, uniaxial, for beam cross-sections (SHELL)
 ----------------------------------------------------------------
-This level is a shell. It fixes the interface a superelastic law plugs into
-(a uniaxial model with committed and trial history, a consistent tangent, and
-gradients through the history) and carries a simple law so that interface can
-be exercised and tested. Refining the law itself is separate, dedicated work.
-Do not use it for device results.
+This level fixes the interface a superelastic law plugs into (a uniaxial
+model with committed and trial history, a consistent tangent, and gradients
+through the history) and carries the simplest published law, so that the
+interface can be exercised and tested. Do not use it for device results.
 
 A stress-induced austenite to martensite transformation with a single internal
 variable, the martensite fraction xi, written for the fibers of a beam
 cross-section. Wire-frame devices deform mostly in bending, and a beam with a
 fiber-integrated section needs only this uniaxial law.
 
-Constitutive equations (isothermal, small axial strain, one elastic modulus):
+Constitutive equations (isothermal, one elastic modulus):
 
     sigma = E (eps - eps_L xi sgn(eps)),      0 <= xi <= 1
 
@@ -47,14 +46,53 @@ Constitutive equations (isothermal, small axial strain, one elastic modulus):
     reverse (martensite to austenite), while |sigma| falls between s_MA_s and s_MA_f:
         d(xi) = xi d|sigma| / (|sigma| - s_MA_f)
 
-with s_MA_f < s_MA_s < s_AM_s < s_AM_f. These are linear kinetic rules of the
-kind introduced by Auricchio, Taylor and Lubliner for superelastic alloys
-(Comput. Methods Appl. Mech. Engrg. 146 (1997) 281-312; the finite-strain
-companion, Auricchio and Taylor, 143 (1997) 175-194, is reference 56 of Zelonis
-et al.). THE EQUATIONS ABOVE WERE WRITTEN FROM THE GENERAL FORM OF THAT MODEL
-AND HAVE NOT YET BEEN CHECKED LINE BY LINE AGAINST THE PAPERS. Treat this as a
-draft of the structure and the update algorithm, to be verified against the
-primary source and against uniaxial test data before any use.
+with s_MA_f < s_MA_s < s_AM_s < s_AM_f.
+
+Source, and what was checked against it (December 2, 2026)
+    Auricchio and Taylor, "Shape-memory alloys: modelling and numerical
+    simulations of the finite-strain superelastic behavior", Comput. Methods
+    Appl. Mech. Engrg. 143 (1997) 175-194 (reference 56 of Zelonis et al.),
+    read in full. The two rules above are its linear flow rules, equations
+    (10) and (19), for uniaxial stress at one temperature: there the
+    loading function is F = |sigma| (sqrt(2/3) + alpha) ((3), (12)), and
+    the factor drops out of the ratio. The conditions under which each rule
+    runs are its (11) and (20). The stress is its (38) in uniaxial stress,
+    tau = E (e - eps_L xi), with e the logarithmic strain, tau the Kirchhoff
+    stress and eps_L its uniaxial transformation strain (the paper's
+    epsilon_L with a tilde, (46)): the truss domain gives this law the
+    logarithmic stretch and takes the Kirchhoff stress, as the paper does.
+    The paper integrates with backward Euler, (52) and (53); for the linear
+    rules that is exact, and the closed form below satisfies both equations
+    to round-off for a step of any size (tests/test_superelastic_against_paper.py,
+    with the paper's constants).
+
+    Differences from the paper, each a restriction and not a change:
+    - alpha = 0. The paper's alpha (0.15 in its examples) makes the start
+      and finish stresses and the transformation strain differ between
+      tension and compression. Here they are the same.
+    - The linear rule only; the paper also has an exponential one.
+    - Uniaxial only: no three-dimensional form and no reorientation of
+      martensite (its S -> S process).
+    - A step that enters a plateau from below its start stress counts the
+      transformation from the start stress (s_0 below), which integrates
+      the rate equation exactly. The paper's discrete equation counts from
+      the stress of the last step, F_n in (52), so for such a step its
+      result depends on the step size and this one does not.
+    - Which transformation is active is decided as in the algorithm of the
+      paper's reference [3] (Auricchio, Taylor and Lubliner, CMAME 146
+      (1997) 281-312, section 5.3, steps 3 to 5, read in full): the trial
+      stress past the start stress, moving away from the stress of the
+      last step, and the fraction not yet at its end; the complete
+      transformation is taken where the solution would pass it.
+    - The sign: sgn(eps) here, the direction of the stress in the paper.
+      They agree whenever xi > 0, since the reverse transformation is
+      complete at s_MA_f > 0, before the stress can change sign.
+
+    So the equations of the law are those of the paper for this case. It is
+    still not for device results: no constants of a device alloy, no
+    comparison with a measured curve, one modulus, and no asymmetry. The
+    second law of this file, `NITINOL_SUPERELASTIC_TWO_MODULI`, has two
+    moduli and the asymmetry.
 
 Both rules integrate exactly over a step. xi is linear in |sigma| along each
 branch, so with sigma linear in xi the update is one linear equation, with no
@@ -68,7 +106,7 @@ step: max(|sigma_n|, s_AM_s) on the forward branch, min(|sigma_n|, s_MA_s) on
 the reverse branch.
 
 Simplifications to remove later, in this order: equal moduli for austenite and
-martensite; symmetric tension and compression; isothermal; small axial strain.
+martensite; symmetric tension and compression (the paper's alpha); isothermal.
 There is no FEBio counterpart to verify against. FEBio has no shape-memory
 material, and adding one there is deferred.
 """
@@ -186,5 +224,165 @@ NITINOL_SUPERELASTIC_UNIAXIAL = UniaxialModel(
     state_names=("martensite_fraction", "abs_stress"),
     update=superelastic_update,
     initial_state=(0.0, 0.0),
-    source="Draft after Auricchio, Taylor and Lubliner, CMAME 146 (1997) 281-312; not yet verified against the paper",
+    source="Auricchio and Taylor, CMAME 143 (1997) 175-194: linear flow rule, uniaxial, alpha = 0",
+)
+
+
+# Tension and compression: sqrt(2/3), the norm of the deviator of a unit
+# uniaxial stress divided by the stress.
+_ROOT_2_3 = 0.816496580927726
+
+
+def asymmetry_from_alpha(alpha: float) -> tuple:
+    """(r_stress, r_strain) of the two-moduli law for the alpha of
+    Auricchio, Taylor and Lubliner: the loading function is
+    |sigma| (sqrt(2/3) + alpha) in tension and |sigma| (sqrt(2/3) - alpha)
+    in compression."""
+    r = (_ROOT_2_3 + alpha) / (_ROOT_2_3 - alpha)
+    return r, 1.0 / r
+
+
+@wp.func
+def superelastic_two_moduli_update(strain: Any, p: Any, committed: Any):
+    """One step of the uniaxial superelastic law with different moduli of
+    austenite and martensite and different behavior in tension and
+    compression.
+
+    Sources (both read in full, December 2, 2026)
+        AS97  Auricchio and Sacco, Int. J. Non-Linear Mech. 32 (1997)
+              1101-1114: the one-dimensional model with two moduli.
+        ATL97 Auricchio, Taylor and Lubliner, Comput. Methods Appl. Mech.
+              Engrg. 146 (1997) 281-312: the loading function with alpha.
+
+    Equations
+        kinetic rules          AS97 (1) to (4), linear in |sigma|, as the
+                               law above
+        strain                 eps = sigma / E(xi) + eps_L xi sgn(eps)
+                               AS97 (5), (6), (28)
+        modulus                1 / E = (1 - xi) / E_A + xi / E_S
+                               AS97 (21): the Reuss scheme, which the paper
+                               settles on
+        time-discrete form     AS97 (24), (25), backward Euler, which is
+                               exact for these rules: along a branch xi is
+                               linear in |sigma|, whatever the modulus
+        which branch           AS97 tables 1 to 3 and ATL97 section 5.3:
+                               loading or unloading, the trial stress with
+                               the fraction held against the start stress,
+                               and the trial stress of the complete
+                               transformation against the finish stress
+        tension, compression   two ratios: in compression every
+                               transformation stress is multiplied by
+                               r_stress and the transformation strain by
+                               r_strain. Auricchio and Sacco's beam paper
+                               (J. Intell. Mater. Syst. Struct. 8 (1997)
+                               489-501) gives a wire separate constants in
+                               compression and needs them to match a
+                               bending test (stresses doubled, a strain of
+                               7 % against 10 %). The loading function of
+                               ATL97, F = ||t|| + 3 alpha p, is the case
+                               r_stress = (sqrt(2/3) + alpha) /
+                               (sqrt(2/3) - alpha), r_strain = 1 / r_stress
+                               (`asymmetry_from_alpha`); alpha back from
+                               the start stresses is ATL97 (82)
+
+    With xi = a + k s along the active branch (s = |sigma|), the strain
+    relation is one quadratic in s,
+
+        k c s^2 + b s + (eps_L a - e) = 0,   c = 1 / E_S - 1 / E_A,
+        b = 1 / E_A + a c + eps_L k,
+
+    and the root taken is the one that stays finite as c goes to zero (the
+    admissible root of AS97 (33)), written so that no difference of nearly
+    equal numbers is formed. The tangent is 1 / (2 k c s + b), the
+    derivative of that relation.
+
+    Differences from the papers
+        - A step that enters a plateau counts the transformation from the
+          start stress, which integrates the rate equations exactly. The
+          papers' discrete equations count from the stress of the last
+          step, which for such a step depends on its size.
+        - Two moduli (AS97) with different tension and compression are in
+          neither of the two papers: AS97 has no asymmetry, and the model
+          of ATL97 has one modulus. The beam paper has both.
+        - AS97 allows a start stress equal to the finish stress (a flat
+          plateau). Here the finish stress must be the larger.
+
+    The same two points about differentiation as for the law above: the
+    state is built with a constructor, and branches not taken have their
+    denominators replaced by 1.
+    """
+    E_A = p[0]
+    E_S = p[1]
+    zero = strain.dtype(0.0)
+    one = strain.dtype(1.0)
+    two = strain.dtype(2.0)
+    four = strain.dtype(4.0)
+    # Compression: stresses times r_stress, transformation strain times r_strain.
+    r = wp.where(strain < zero, p[7], one)
+    eps_L = p[2] * wp.where(strain < zero, p[8], one)
+    s_AM_s = p[3] * r
+    s_AM_f = p[4] * r
+    s_MA_s = p[5] * r
+    s_MA_f = p[6] * r
+    xi_n = committed[0]
+    s_n = committed[1]
+
+    sign = wp.where(strain < zero, -one, one)
+    e = wp.abs(strain)
+    c = one / E_S - one / E_A
+
+    # Elastic trial with the fraction held (AS97, first trial state).
+    E_n = one / ((one - xi_n) / E_A + xi_n / E_S)
+    s_trial = E_n * (e - eps_L * xi_n)
+
+    # Forward. Complete if the stress with xi = 1 is past the finish
+    # stress (AS97, second trial state).
+    forward = (s_trial > s_n) and (s_trial > s_AM_s) and (xi_n < one)
+    gap_f = s_AM_f - wp.max(s_n, s_AM_s)
+    k_f = (one - xi_n) / wp.where(gap_f > zero, gap_f, one)
+    a_f = one - k_f * s_AM_f
+    full_f = (E_S * (e - eps_L) >= s_AM_f) or (gap_f <= zero)
+
+    # Reverse. Complete if the stress with xi = 0 is under the finish stress.
+    reverse = (s_trial < s_n) and (s_trial < s_MA_s) and (xi_n > zero)
+    gap_r = wp.min(s_n, s_MA_s) - s_MA_f
+    k_r = xi_n / wp.where(gap_r > zero, gap_r, one)
+    a_r = -k_r * s_MA_f
+    full_r = (E_A * e <= s_MA_f) or (gap_r <= zero)
+
+    # The quadratic of the active branch.
+    k = wp.where(forward, k_f, k_r)
+    a = wp.where(forward, a_f, a_r)
+    b = one / E_A + a * c + eps_L * k
+    rhs = e - eps_L * a
+    disc = wp.max(b * b + four * k * c * rhs, zero)
+    den = b + wp.sqrt(disc)
+    s_branch = two * rhs / wp.where(den > zero, den, one)
+    xi_branch = a + k * s_branch
+    slope = two * k * c * s_branch + b
+    tangent_branch = one / wp.where(slope > zero, slope, one)
+
+    moving_f = forward and (not full_f) and (xi_branch > xi_n) and (xi_branch < one)
+    moving_r = reverse and (not full_r) and (xi_branch < xi_n) and (xi_branch > zero)
+    done_f = forward and (full_f or xi_branch >= one)
+    done_r = reverse and (full_r or xi_branch <= zero)
+
+    xi = wp.where(moving_f or moving_r, xi_branch, wp.where(done_f, one, wp.where(done_r, zero, xi_n)))
+    E_now = one / ((one - xi) / E_A + xi / E_S)
+    s = E_now * (e - eps_L * xi)
+    tangent = wp.where(moving_f or moving_r, tangent_branch, E_now)
+    return sign * s, tangent, wp.vector(xi, s)
+
+
+NITINOL_SUPERELASTIC_TWO_MODULI = UniaxialModel(
+    name="nitinol_superelastic_two_moduli",
+    param_names=("E_A", "E_S", "eps_L", "s_AM_s", "s_AM_f", "s_MA_s", "s_MA_f", "r_stress", "r_strain"),
+    state_names=("martensite_fraction", "abs_stress"),
+    update=superelastic_two_moduli_update,
+    initial_state=(0.0, 0.0),
+    source=(
+        "Auricchio and Sacco, Int J Non-Linear Mech 32 (1997) 1101-1114 (two moduli, Reuss); "
+        "Auricchio, Taylor and Lubliner, CMAME 146 (1997) 281-312 (alpha); "
+        "Auricchio and Sacco, J Intell Mater Syst Struct 8 (1997) 489-501 (tension and compression apart)"
+    ),
 )
