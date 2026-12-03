@@ -367,6 +367,28 @@ FEBio test suite first (commit `986005f`), then small inputs for what the suite 
 
 `co62` and the first two small inputs can be compared with FEBio as soon as contact is a term. They are static and use only elements the run path has. The suite has no contact potential problem with shells, self-contact or more than one interface, which is why the small inputs stay.
 
+### Forward valve models with the dev law (December 3, 2026)
+
+Run once each, not held by a test (the inputs of project 134 are not stored here). `tangent_scale` 1 in every run: the FEBio runs used a copy of the published file with that one value changed, and FEBio-Warp the same copy. That setting may be what slowed FEBio dev on `P2Prolapse_Mitral`; it was not run with the published value. FEBio dev refuses `<laugon>PENALTY</laugon>` in the contact potential block of `P2Prolapse_Mitral.feb` (its commit be761a8a1 gave each interface its own `laugon`; see also [verification.md](verification.md), "Initial explorations"), so the copy run on both sides has `0` there, the value of `PENALTY`; the potential does not use it.
+
+- FEBio dev at `a2a2bdac`, MKL Pardiso, 8 threads on a CPU. Its contact force loop runs on one thread at this commit (the `#pragma omp` of `FEContactPotential::LoadVector` is commented out).
+- FEBio-Warp at this branch, `--preset febio_warp` with the contact value as listed (the input's BFGS, the exact material tangent, cuDSS), on a Tesla P100 (Warp 1.20.0, cuDSS 0.8.0, nvmath-python 1.0.1). Each run stopped itself after 5 minutes of wall time, setup included, and wrote the states it had reached; kernels were compiled beforehand.
+
+`P2Prolapse_Mitral.feb`, one dynamic step to time 0.02:
+
+| Run | Contact | Outcome | Time reached | Time steps | Iterations | Wall time |
+| --- | --- | --- | --- | --- | --- | --- |
+| FEBio dev | its own | Stopped by hand, still converging slowly (40 failed time steps, retried) | 0.01389 | 326 | 8,996 | 4,134 s |
+| FEBio-Warp | `"febio-dev"` | Stopped at 5 minutes | 0.01325 | 260 | 5,533 | 300 s |
+| FEBio-Warp | `"smooth"` | Completed | 0.02 | 254 | 1,559 | 76 s |
+
+- `"febio-dev"` against FEBio dev: the same 260 step times (failed steps and retries included) and the same iterations in every step. At time 0.01325 the largest displacement difference is 2e-8 of the largest displacement and the chord forces are the same, both at the precision of the plot file.
+- `"smooth"` against FEBio dev at time 0.01353: displacement 1.4 % of the largest, chord force 0.9 % of the largest.
+- Leaflet first principal stress, median and 95th percentile, and largest chord force: FEBio dev at 0.01353, 248.7, 654.3, 239.18; `"febio-dev"` at 0.01325, 248.6, 654.3, 239.18; `"smooth"` at 0.02, 256.3, 649.8, 238.40.
+- With the 4.13.0 law both FEBio and this code stop near time 0.0135 on this input as published. FEBio dev passes that point, slowly; the FEBio-Warp run stopped at its 5 minutes just before it.
+
+`Dilation_Mitral.feb`, FEBio dev only: completed to time 0.01 in 119 time steps, 1,356 iterations, 199 stiffness reformations and 325 s; contact area at the end 95.25 (FEBio's log record). FEBio 4.13.0 completed the file as published (`tangent_scale` 10) in 118 time steps and 196 s, with contact area 94.0 ([valve_workflow.md](valve_workflow.md), section 7).
+
 ## 9. Gradients
 
 Unchanged from the contact note: the pair list is frozen at the converged state and the potential is differentiated through it. `kc` of an interface is a parameter of the system (`"interface name.kc"`, a device array of one number), differentiated through the residual by the tape like any other; a load curve on `kc` is a factor passed beside it, which FEBio's law allows exactly because `FEContactPotential::Update` derives its constants from the current `kc`, so the whole law scales with it (at `kc` <= 0 the interface does nothing, as in FEBio). On `bk_contact_potential_ramped_kc` (the two blocks of `bk_contact_potential_patch` with `kc` rising from 0.5 to 2.5 times its value) the reaction force and the stress agree with FEBio to 1e-10 and the 93 iterations are FEBio's; with the smooth form the adjoint gradient of a displacement with respect to `kc` agrees with central differences to 1e-6 (`tests/test_parameter_load_curves.py`). An output that reads the tractions (the measures of `contact/objectives.py`) depends on `kc` directly too, and that direct part is not wired in the adjoint: its `kc` entry is then wrong and is not to be used. `CoaptationMeasures.output` warns of it and names the parameter (`direct_parameters`); the gradients with respect to the other parameters are complete. The radii and the exponent are not parameters yet; that is the remainder of piece 6. Gradients through a change of pairs are reserved.
