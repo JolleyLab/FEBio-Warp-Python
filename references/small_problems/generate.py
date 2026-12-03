@@ -3871,6 +3871,61 @@ def rigid_tied_nodes():
     )
 
 
+def rigid_spin(from_zero=False):
+    """A rigid body alone, spun up by moments: the dynamics of a body.
+
+    One skewed hex8 of material "rigid body" (density 2), so that its
+    inertia is not diagonal, free in all six components, in a dynamic
+    step of ten time steps of 0.1. Two `rigid_moment` loads, 0.4 about x
+    and 0.25 about z, and a `rigid_force` of 0.3 in y, load_type LOAD. The
+    body turns about an axis that is not a principal axis, so the angular
+    momentum and the rotational mass matrix of FEBio's rigid solver are
+    exercised, and it translates under the force.
+
+    Two forms. Ramped: the loads follow a curve from 0 to 1, the stiffness
+    is symmetric (FEBio then keeps the upper triangle of the rotational
+    mass block, which is not symmetric) and reformed in every iteration.
+    From zero: the loads act from time zero, so FEBio's initial
+    accelerations are not zero; the stiffness is non-symmetric, with BFGS
+    updates between reformations.
+
+    Logged: the displacement of the eight nodes.
+    """
+    grid = Grid(
+        (1, 1, 1), (1, 1, 1), mapping=lambda x, y, z: (x + 0.3 * y * z, y + 0.2 * x * z - 0.1 * x, z * (1 + 0.4 * x * y))
+    )
+    lc = "" if from_zero else ' lc="1"'
+    load = lambda name, kind, dof, value: (  # noqa: E731
+        f'\t\t<rigid_load name="{name}" type="{kind}">\n\t\t\t<rb>body</rb>\n\t\t\t<dof>{dof}</dof>\n'
+        f"\t\t\t<value{lc}>{value:g}</value>\n\t\t\t<load_type>LOAD</load_type>\n"
+        "\t\t\t<relative>0</relative>\n\t\t</rigid_load>"
+    )
+    step = control("DYNAMIC", steps=10, dt=0.1)
+    if from_zero:
+        step = step.replace(">symmetric<", ">non-symmetric<").replace("<max_ups>0<", "<max_ups>10<")
+    return deck(
+        inspect.cleandoc(rigid_spin.__doc__),
+        [
+            section(
+                "Material",
+                '\t\t<material id="1" name="body" type="rigid body">\n'
+                "\t\t\t<density>2</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>\n\t\t</material>",
+            ),
+            section("Mesh", grid.nodes_xml("Object1"), grid.elems_xml("Part1"), nodeset("all", list(grid.nodes))),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="body"/>'),
+            section(
+                "Rigid",
+                load("about x", "rigid_moment", "Ru", 0.4),
+                load("about z", "rigid_moment", "Rw", 0.25),
+                load("along y", "rigid_force", "Ry", 0.3),
+            ),
+            step,
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim="," node_set="all"/>'),
+        ],
+    )
+
+
 def _without_rigid_bc(text: str, name: str) -> str:
     """An input without its first rigid condition of the given name."""
     changed, count = re.subn(
@@ -4007,6 +4062,10 @@ def main() -> None:
         _without_rigid_bc(rigid_lid(), "down"), 2, ["rigid body", "unknowns", "release", "several steps"])  # fmt: skip
     cases["bk_rigid_lid_reopened"] = (
         _without_rigid_bc(rigid_lid(top=True), "again"), 2, ["rigid body", "unknowns", "release", "several steps"])  # fmt: skip
+    cases["rb_spin"] = (
+        rigid_spin(), 2, ["rigid body", "unknowns", "DYNAMIC", "rigid_moment", "rigid_force"])  # fmt: skip
+    cases["rb_spin_from_zero"] = (
+        rigid_spin(from_zero=True), 2, ["rigid body", "unknowns", "DYNAMIC", "initial accelerations", "non-symmetric"])  # fmt: skip
     cases["bk_rigid_tied_free"] = (
         _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).

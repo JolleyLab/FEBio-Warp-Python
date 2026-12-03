@@ -51,3 +51,29 @@ class RigidGeometryPart(Term):
 
 # The name this term had when only fixed bodies were read.
 FixedRigidPart = RigidGeometryPart
+
+
+class RigidBodyPart(RigidGeometryPart):
+    """A part of a rigid body with unknowns (constraints/rigid_system.py).
+
+    Like a part kept as geometry it has no stiffness, no internal force and
+    no element mass (FERigidSolidDomain): the mass and the inertia of the
+    body are those of the rigid system. It does carry a body force, as
+    FERigidSolidDomain::BodyForce does: minus the density times the force
+    per unit mass, integrated with the shape functions, on its nodes, from
+    where the system carries it to the body. `lumped_mass` gives those
+    integrals to loads/body_force.py.
+
+    Args:
+        name: The part.
+        entries: (n,) displacement entries of the nodes of the part.
+        nodal_mass: (n,) the integral of the density times the shape
+            function of each node.
+    """
+
+    def __init__(self, name: str, entries: np.ndarray, nodal_mass: np.ndarray):
+        super().__init__(name)
+        self._entries, self._nodal_mass = entries, nodal_mass
+
+    def lumped_mass(self) -> tuple:
+        return self._entries, self._nodal_mass

@@ -278,6 +278,10 @@ class RigidUnknown:
     steps: list
     ends: list
     loads: list = field(default_factory=list)  # RigidLoad
+    # FERigidBody::m_mass and m_moi: the mass, and the inertia about `center`
+    # in the reference orientation (`mass_properties`).
+    mass: float = 0.0
+    inertia: np.ndarray = field(default_factory=lambda: np.zeros((3, 3)))
 
     def rotations_known(self, step: int) -> bool:
         """True if a rotation component is prescribed in the step: then all
@@ -401,6 +405,81 @@ def volume_centroid(model, material: str) -> np.ndarray:
     if volume <= 0.0:
         raise RigidMotionError(f"rigid body {material!r} has no volume")
     return moment / volume
+
+
+def _quadrature(block, X: np.ndarray):
+    """(positions (e, q, 3), shape functions (q, n), weights (e, q)) of the
+    integration points of a tet4 or hex8 part in the reference
+    configuration, by the rules FEBio gives these elements by default:
+    one point for a tet4 (FE_TET4G1), 2 x 2 x 2 for a hex8 (FE_HEX8G8)."""
+    x = X[block.connectivity]
+    if block.febio_type == "tet4":
+        H = np.full((1, 4), 0.25)
+        volume = np.einsum("ei,ei->e", x[:, 1] - x[:, 0], np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0])) / 6.0
+        return x.mean(axis=1)[:, None, :], H, volume[:, None]
+    if block.febio_type == "hex8":
+        g = 1.0 / np.sqrt(3.0)
+        signs = np.array(
+            [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
+            dtype=np.float64,
+        )
+        H, weights = [], []
+        for point in signs * g:
+            H.append(0.125 * np.prod(1.0 + signs * point, axis=1))
+            dN = 0.125 * np.stack(
+                [signs[:, a] * np.prod(np.delete(1.0 + signs * point, a, axis=1), axis=1) for a in range(3)], axis=1
+            )
+            weights.append(np.linalg.det(np.einsum("na,eni->eia", dN, x)))
+        H = np.array(H)
+        return np.einsum("qn,eni->eqi", H, x), H, np.stack(weights, axis=1)
+    raise RigidMotionError(f"the mass of a rigid {block.febio_type} part is not computed here")
+
+
+def mass_properties(model, material: str, center: np.ndarray | None = None) -> tuple:
+    """Mass, center of mass and inertia of a rigid body, and the mass each
+    node of its parts carries.
+
+    FEBio counterpart: FERigidBody::UpdateMass, UpdateCOM and UpdateMOI with
+    FERigidSolidDomain::CalculateMass, CalculateCOM and CalculateMOI. The
+    density is integrated over the parts in the reference configuration;
+    the inertia about the origin is the integral of
+    density ((x . x) I - x x^T), with x interpolated to the integration
+    point, and is moved to the center by the parallel axis theorem,
+    m_moi = moi - m ((c . c) I - c c^T). FEBio uses the center of the body
+    there, which is the `center_of_mass` of the material where the input
+    gives one, whether or not that is the true center of mass.
+
+    Args:
+        model: The Model.
+        material: Name of the rigid material.
+        center: The center to use, or None for the center of mass.
+
+    Returns:
+        (mass, center, inertia (3, 3), nodes, nodal mass): the last two are
+        the nodes of the parts and the integral of density times the shape
+        function of each, which is how a body force acts on the body
+        (FERigidSolidDomain::BodyForce).
+    """
+    density = float(model.material(material).params.get("density", 1.0))
+    mass, moment, about_origin = 0.0, np.zeros(3), np.zeros((3, 3))
+    nodal = np.zeros(len(model.mesh.nodes))
+    for b in model.mesh.blocks:
+        if _block_material(model, b) != material:
+            continue
+        x, H, w = _quadrature(b, model.mesh.nodes)
+        w = density * w
+        mass += w.sum()
+        moment += np.einsum("eq,eqi->i", w, x)
+        about_origin += np.einsum("eq,eq->", w, np.einsum("eqi,eqi->eq", x, x)) * np.eye(3) - np.einsum(
+            "eq,eqi,eqj->ij", w, x, x
+        )
+        np.add.at(nodal, b.connectivity, np.einsum("eq,qn->en", w, H))
+    if mass <= 0.0:
+        raise RigidMotionError(f"rigid body {material!r} has no mass")
+    c = moment / mass if center is None else np.asarray(center, dtype=np.float64)
+    inertia = about_origin - mass * ((c @ c) * np.eye(3) - np.outer(c, c))
+    nodes = np.flatnonzero(nodal != 0.0).astype(np.int32)
+    return mass, c, 0.5 * (inertia + inertia.T), nodes, nodal[nodes]
 
 
 def _axis_index(axis) -> int | None:
@@ -698,12 +777,12 @@ def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
         return None, f"a rigid shell part with open components ({shells[0]}) is not read"
     declared = model.material(name).value("center_of_mass")
     try:
-        center = (
-            np.asarray(declared, dtype=np.float64).ravel() if declared is not None else volume_centroid(model, name)
+        mass, center, inertia, _, _ = mass_properties(
+            model, name, None if declared is None else np.asarray(declared, dtype=np.float64).ravel()
         )
     except RigidMotionError as err:
         return None, str(err)
-    return RigidUnknown(name, center, plan, ends, loads), None
+    return RigidUnknown(name, center, plan, ends, loads, mass, inertia), None
 
 
 def geometry_rigid_materials(model) -> set:
