@@ -23,6 +23,13 @@ others as they are. For a case in ``KEEP_FILES``, whose subject is the output
 itself, FEBio's plot file (single precision) and the data files its log
 records name with ``file=`` are stored beside the reference, as
 ``febio/<case>.xplt`` and ``febio/<case>.files/``.
+
+``--out FOLDER`` writes the references to ``FOLDER/`` in place of
+``febio/``: the references of another FEBio build beside those of the pin,
+not in place of them. ``febio_dev/`` holds those of FEBio develop at the
+commit each names, for the contact potential of FEBio's commit 95d1998a
+(``contact="febio-dev"``; docs/design/contact_in_run.md, decision K7).
+``--threads`` sets OMP_NUM_THREADS of the run (1 by default).
 """
 
 from __future__ import annotations
@@ -84,14 +91,17 @@ def read_log(text: str) -> list[dict]:
     return [records[k] for k in sorted(records)]
 
 
-def make_reference(febio: str, deck: Path, work: Path, build: str) -> dict | None:
+def make_reference(
+    febio: str, deck: Path, work: Path, build: str, out: Path | None = None, threads: int = 1
+) -> dict | None:
+    out = out or HERE / "febio"
     work.mkdir(parents=True, exist_ok=True)
     local = work / deck.name
     shutil.copy(deck, local)
     subprocess.run(
         [febio, "-i", local.name, "-silent"],
         cwd=work,
-        env={**os.environ, "OMP_NUM_THREADS": "1"},
+        env={**os.environ, "OMP_NUM_THREADS": str(threads)},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -101,8 +111,8 @@ def make_reference(febio: str, deck: Path, work: Path, build: str) -> dict | Non
         return None
     version = re.search(r"version (\d+\.\d+\.\d+)", text)
     if deck.stem in KEEP_FILES:
-        shutil.copy(local.with_suffix(".xplt"), HERE / "febio" / f"{deck.stem}.xplt")
-        files = HERE / "febio" / f"{deck.stem}.files"
+        shutil.copy(local.with_suffix(".xplt"), out / f"{deck.stem}.xplt")
+        files = out / f"{deck.stem}.files"
         files.mkdir(exist_ok=True)
         for name in re.findall(r'file\s*=\s*"([^"]+)"', deck.read_text()):
             shutil.copy(work / name, files / name)
@@ -120,17 +130,19 @@ def main() -> None:
     parser.add_argument("--build", required=True, help="description of the FEBio build")
     parser.add_argument("--work", type=Path, default=HERE / "outputs")
     parser.add_argument("--only", nargs="+", default=None, help="make the references of these cases only")
+    parser.add_argument("--out", default="febio", help="folder beside this script for the references (febio)")
+    parser.add_argument("--threads", type=int, default=1, help="OMP_NUM_THREADS of the FEBio runs (1)")
     args = parser.parse_args()
     febio = os.environ.get("FEBIO_BIN")
     if not febio:
         sys.exit("Set FEBIO_BIN to a FEBio executable.")
 
-    out = HERE / "febio"
+    out = HERE / args.out
     out.mkdir(exist_ok=True)
     for deck in sorted((HERE / "inputs").glob("*.feb")):
         if args.only and deck.stem not in args.only:
             continue
-        ref = make_reference(febio, deck, args.work, args.build)
+        ref = make_reference(febio, deck, args.work, args.build, out, args.threads)
         if ref is None:
             print(
                 f"{deck.stem}: FEBio did not terminate normally; no reference written"
