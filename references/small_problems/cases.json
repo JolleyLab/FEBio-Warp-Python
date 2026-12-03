@@ -428,6 +428,15 @@
   ]
  },
  {
+  "case": "bk_edge_on_plate_r0_min",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface contact potential",
+   "Edge",
+   "R0_min"
+  ]
+ },
+ {
   "case": "bk_penta6_block",
   "tier": 2,
   "tags": [

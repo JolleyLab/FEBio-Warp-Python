@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""FEBio's contact potential as on FEBio develop since commit 95d1998a
-(December 2, 2026): weights of the reference surface (contact="febio-dev",
-the default), against FEBio develop at that commit.
+"""FEBio's contact potential and edge-to-surface contact potential as on
+FEBio develop since its commits 95d1998a (December 2, 2026) and a2a2bdac
+(December 3): weights of the reference configuration (contact="febio-dev",
+the default), against FEBio develop at a2a2bdac, which has both.
 
 The references are in references/small_problems/febio_dev/, made with
-`make_references.py --out febio_dev` by FEBio develop at 95d1998a (MKL
-Pardiso, 8 threads; each file names its build), beside those of FEBio 4.13.0
+`make_references.py --out febio_dev` by FEBio develop at a2a2bdac (MKL
+Pardiso, 8 threads; each file names its build; those of the surface inputs
+agree with the ones of 95d1998a to 5e-12), beside those of FEBio 4.13.0
 in febio/, which the other tests compare with contact="febio-4.13". The runs
 here have FEBio's value in every area (`**FEBIO`), since FEBio develop also
 has the stiffness of mass damping and of the slide-line of its commits
@@ -20,7 +22,11 @@ fold inputs this code takes a few more iterations than FEBio in the steps
 with contact (the fold: 106 against 101; vl_fold_truss_chords: 260 against
 253, the same in every step to step 43), as it did with the law of 4.13.0
 (the fold: 110 against FEBio 4.13.0's 104). The counts are kept here, not
-gated beyond that.
+gated beyond that. The edge-to-surface inputs agree to 2e-12 with FEBio's
+iterations in every step: `bk_edge_on_plate` (R0_min 0), and its copy with
+R0_min 0.65, where FEBio develop compares the distance with R0_min per
+element pair (4.13.0 compared its square; question 21). No input of the
+FEBio test suite has an edge-to-surface contact potential.
 """
 
 import json
@@ -51,18 +57,20 @@ DEV = {
     "sh_self_contact_fold": (1e-9, None, 101),
     "vl_fold_truss_chords": (1e-8, None, 253),
     "vo_fold_with_chords": (1e-7, None, 101),
+    "bk_edge_on_plate": (1e-10, None, 35),
+    "bk_edge_on_plate_r0_min": (1e-10, None, 36),
 }
 #: The block inputs, whose iterations equal FEBio develop's in every step.
 SAME_ITERATIONS = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "bk_contact_potential_ramped_kc",
-                   "bk_two_step_contact")  # fmt: skip
-QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords")
+                   "bk_two_step_contact", "bk_edge_on_plate", "bk_edge_on_plate_r0_min")  # fmt: skip
+QUICK = ("bk_contact_potential_patch", "bk_contact_potential_w_tol", "vo_fold_with_chords", "bk_edge_on_plate_r0_min")
 
 
 def compare(test, case):
     """Run `case` with FEBio's value in every area and compare every record
     of FEBio develop's log, at every time. Returns the results."""
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
-    test.assertIn("95d1998a", ref["febio"]["build"])
+    test.assertIn("a2a2bdac", ref["febio"]["build"])
     model = read_feb(CASES / ref["input"])
     system = build_system(model, device=DEVICE, **FEBIO)
     test.assertEqual(system.choices["contact"], "febio-dev")
@@ -106,7 +114,8 @@ class FebioDevAgreementTests(unittest.TestCase):
 
 
 SUITE = os.environ.get("FEBIO_TEST_SUITE")
-#: co62 of the FEBio test suite in FEBio develop at 95d1998a (MKL Pardiso):
+#: co62 of the FEBio test suite in FEBio develop at 95d1998a and at a2a2bdac
+#: (MKL Pardiso), the same in both:
 #: 17 steps converge and step 18 (time 0.9) fails after max_refs 15
 #: reformations ("Max nr of reformations reached"); FEBio 4.13.0 completes
 #: the 20 steps. Its iterations in the 17 steps:
