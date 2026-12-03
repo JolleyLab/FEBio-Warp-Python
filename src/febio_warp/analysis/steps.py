@@ -44,7 +44,15 @@ import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
-from ..constraints import linear_constraint_set, node_distance, rigid, rigid_system, rigid_wall, slide_line
+from ..constraints import (
+    linear_constraint_set,
+    linear_constraints,
+    node_distance,
+    rigid,
+    rigid_system,
+    rigid_wall,
+    slide_line,
+)
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import body_nodes, rigid_unknowns
 from ..contact import edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
@@ -412,6 +420,7 @@ def inspect_model(model):
         rigid_body_unknowns=True,
         surface_conditions=True,
         deformation_conditions=True,
+        linear_constraints=linear_constraints.inspect_condition,
         three_field_support=is_three_field,
         step_constraints=STEP_CONSTRAINTS,
     )
@@ -919,15 +928,26 @@ def build_system(
         set_rest_lengths(terms, rest_length)
         for row in rest_length_rows(terms):
             report.add(*row)
+    rigid_bodies = None
     if fields.bodies:
         # Rigid bodies with unknowns: one term for all of them, which also
         # owns the dependent entries (their nodes).
-        terms.append(rigid_system.RigidSystem(model, fields, device))
+        rigid_bodies = rigid_system.RigidSystem(model, fields, device)
+        terms.append(rigid_bodies)
+    # Linear constraints of the Boundary section (FELinearConstraint): the
+    # owner of the system's table of dependent entries. The coverage report
+    # refuses a model that has both (one table per system).
+    eliminated = None
+    if linear_constraints.records(model):
+        eliminated = linear_constraints.LinearConstraints(model, fields, device)
+        terms.append(eliminated)
     system = System(model, fields, terms, device)
-    if fields.bodies:
-        system.rigid = terms[-1]
+    if rigid_bodies is not None:
+        system.rigid = rigid_bodies
         system.rigid.system = system
         system.set_reduction(system.rigid.reduction)
+    elif eliminated is not None:
+        system.set_reduction(eliminated.reduction)
     #: What the Newton loop calls after a converged iteration (FEBio's
     #: augmentations): the prestrain constraints of the input.
     system.augmentations = augmentations

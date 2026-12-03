@@ -146,6 +146,7 @@ def inspect(
     rigid_body_unknowns: bool = False,
     surface_conditions: bool = False,
     deformation_conditions: bool = False,
+    linear_constraints=None,
     three_field_support=None,
     step_constraints: tuple = (),
 ) -> CoverageReport:
@@ -173,6 +174,10 @@ def inspect(
     with more than one step is not supported.
     surface_conditions: True if the run path reads the prescribed conditions
     on a surface (`normal displacement`, constraints/normal_displacement.py).
+    linear_constraints: optional function (record, model, in_step) ->
+    (supported, note), by which a run path says whether it can build a
+    `linear constraint` boundary condition (FELinearConstraint, enforced by
+    elimination). Without it the condition is not supported.
     deformation_conditions: True if the run path reads the boundary condition
     `prescribed deformation` (constraints/prescribed_deformation.py).
     three_field_support: optional function (model, block, domain) -> bool,
@@ -539,6 +544,7 @@ def inspect(
             tied=tied,
             vector_conditions=surface_conditions,
             deformation_conditions=deformation_conditions,
+            linear_constraints=linear_constraints,
         )
     for step in model.steps:
         for r in step.boundary:
@@ -552,6 +558,7 @@ def inspect(
                 in_step=True,
                 vector_conditions=surface_conditions,
                 deformation_conditions=deformation_conditions,
+                linear_constraints=linear_constraints,
             )
     for r in model.loads:
         known = load_support(r, model) if load_support is not None else None
@@ -809,9 +816,23 @@ def _tied_support(r, model, tied, in_step) -> tuple:
 
 
 def _inspect_bc(
-    r, model, rep, prefix="", tied=None, in_step=False, vector_conditions=False, deformation_conditions=False
+    r,
+    model,
+    rep,
+    prefix="",
+    tied=None,
+    in_step=False,
+    vector_conditions=False,
+    deformation_conditions=False,
+    linear_constraints=None,
 ):
     where = prefix + (r.name or "")
+    if r.tag == "bc" and r.type == "linear constraint" and linear_constraints is not None:
+        # FELinearConstraint: a degree of freedom that follows others, by
+        # elimination (constraints/linear_constraints.py).
+        supported, note = linear_constraints(r, model, in_step)
+        rep.add("boundary condition", r.type, IMPLEMENTED if supported else NOT_SUPPORTED, where, note)
+        return
     if r.tag == "bc" and r.type == RIGID_TIED:
         status, note = _tied_support(r, model, tied, in_step)
         rep.add("boundary condition", r.type, status, where, note)
