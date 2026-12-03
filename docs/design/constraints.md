@@ -1,6 +1,6 @@
 # Constraints: normal displacement, and what masking reserves
 
-First template for discussion, November 26, 2026 (v0.2). Design only: there is no code for this note. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, November 26, 2026 (v0.2). Written as a design; what it proposes is built since, as the dated status paragraphs below record, most recent last. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
 **Status, November 28, 2026.** Still design only for constraints. On the loads side, `nodal_load`, `nodal_force` and `mass damping` now exist as templates ([trusses_and_springs.md](trusses_and_springs.md), [dynamics.md](dynamics.md)), and a load written inside the single step of a model is built as a load of the model. The constant body force (`const`, `body force`) exists too ([dynamics.md](dynamics.md)); suite problems `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` run with it.
 
@@ -36,7 +36,7 @@ Refused by the coverage report, with the reason: a nonzero `offset`; a child tha
 
 - **`normal displacement` is a prescribed displacement with a direction per node.** It fits the existing mask with no change to the matrix or the solver.
 - **The directions are fixed when the condition is activated**, from the reference geometry, as FEBio does.
-- **Linear constraints and rigid bodies do not fit masking as it is.** Two routes are outlined for later. Which one is a question already put to Steve in the run path note (point 1), and is not repeated.
+- **Linear constraints and rigid bodies do not fit masking as it is.** Two routes were outlined for later; both are built since December 2 (section 8, and [rigid_bodies.md](rigid_bodies.md)). Which one is a question already put to Steve in the run path note (point 1), and is not repeated.
 
 ## 2. How a constrained component is handled
 
@@ -50,7 +50,7 @@ flowchart LR
     rhs --> solve
 ```
 
-The first three record types exist in the run path. This note adds the fourth, which is not built.
+The first three record types existed in the run path when this was written. This note adds the fourth, built since November 30 (the status paragraphs above).
 
 ## 3. What FEBio does
 
