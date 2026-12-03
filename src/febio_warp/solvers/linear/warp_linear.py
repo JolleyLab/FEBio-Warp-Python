@@ -224,9 +224,9 @@ class Factors:
         B and X are two-dimensional vec3d arrays on the device of A, one
         right-hand side per row: shape (k, n_entries). A direct method does
         the k substitutions in one call where its library takes a matrix
-        right-hand side (SciPy's SuperLU on the host; cuDSS when the factors
-        were made with `factor(..., columns=...)`); the other methods solve
-        the rows one after the other, which gives the same answer.
+        right-hand side (SciPy's SuperLU on the host; cuDSS, on the factors
+        of the one solver that also serves `back_solve`); the other methods
+        solve the rows one after the other, which gives the same answer.
 
         FEBio counterpart: none in LinearSolver, whose BackSolve takes one
         vector; Pardiso itself takes several (its `nrhs`).
@@ -297,10 +297,10 @@ class _CudssFactors(Factors):
     of system, so these are valid until the next factorization there; a
     `back_solve` after that is refused."""
 
-    def __init__(self, solver, A):
+    def __init__(self, solver, A, columns: int = 0):
         from . import cudss
 
-        self.solver, self.errors = solver, cudss.CudssNumericalError
+        self.solver, self.errors, self.columns = solver, cudss.CudssNumericalError, columns
         try:
             self.generation = solver.factor(A)
         except self.errors as err:
@@ -317,14 +317,12 @@ class _CudssFactors(Factors):
             raise SolveError(str(err)) from err
 
     def _back_solve_many(self, B):
-        if not hasattr(self.solver, "back_solve_many"):
-            return super()._back_solve_many(B)  # the padded solvers: row by row
         if self.solver.generation != self.generation:
             raise RuntimeError(
                 "these cuDSS factors have been replaced by a later factorization on the same device and size of system"
             )
         try:
-            return self.solver.back_solve_many(B)
+            return self.solver.back_solve_many(B, self.columns)
         except self.errors as err:
             raise SolveError(str(err)) from err
 
@@ -340,13 +338,13 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
     `solve` and has no part here, where the caller decides when to factor).
     An iterative method keeps the matrix and solves in `back_solve`.
 
-    columns: how many right-hand sides `back_solve_many` will be given at a
-    time, or 0 for factors that are used one right-hand side at a time. Only
-    "cudss" reads it: a cuDSS solver is set up for one shape of right-hand
-    side (by our reading of nvmath-python 1.0.1, whose `reset_operands`
-    refuses another shape), so factors for a matrix right-hand side are
-    those of a solver of their own, with its own analysis. The other
-    methods take any number of rows whatever was said here.
+    columns: the most right-hand sides `back_solve_many` passes to one call
+    of the solver, or 0 for all of them in one: a bound on the memory of the
+    solve. Only the cuDSS methods read it. Their factors serve one vector
+    and any number of columns alike (_cudss_backend.solve_columns), so a
+    matrix right-hand side shares the analysis and factors of Newton's
+    solves. The other methods take any number of rows whatever was said
+    here.
 
     Raises SolveError if the factorization fails numerically (a singular
     matrix), so that the time stepper can cut the step.
@@ -360,11 +358,11 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
     elif method == "cudss":
         from . import cudss
 
-        factors = _CudssFactors(cudss.solver_for(A, columns), A)
+        factors = _CudssFactors(cudss.solver_for(A), A, columns)
     elif method in ("cudss-padded", "cudss-reuse"):
         from . import cudss_reuse
 
-        factors = _CudssFactors(cudss_reuse.solver_for(A), A)
+        factors = _CudssFactors(cudss_reuse.solver_for(A), A, columns)
     else:
         factors = _KrylovFactors(A, method, tol)
     if A.values.device.is_cuda:

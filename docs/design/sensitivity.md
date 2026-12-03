@@ -256,7 +256,7 @@ Every array of `System.parameters()`, as for the adjoint (decision S4): material
 | `output_jacobian(system, states, directions, output, at=-1)` | The Jacobian of any outputs of one state, (outputs, directions): `output` is a callable of a State that returns an array (chord tensions, a contact measure). The output is differenced along the direction and its forward column together, df = df/du du + df/dp dp, so an output that reads the parameters directly has its direct part in the result. Two evaluations of the output per direction; nothing is solved again |
 | `unit_directions(system, parameters, entries)` | One direction per scalar of the arrays named, with labels |
 
-The right-hand sides go to the linear solver together: `Factors.back_solve_many` ([linear_solve.md](linear_solve.md), "Several right-hand sides in one call"). The host sparse LU takes them as one matrix; cuDSS takes `batch` columns per call (256 at most by default), through a solver set up for a matrix right-hand side; the Krylov solvers take them one after the other.
+The right-hand sides go to the linear solver together: `Factors.back_solve_many` ([linear_solve.md](linear_solve.md), "Several right-hand sides in one call"). The host sparse LU takes them as one matrix; cuDSS takes `batch` columns per call (256 at most by default), on the factors of the same solver that serves a vector; the Krylov solvers take them one after the other.
 
 ### Directions that share an evaluation
 
@@ -342,7 +342,7 @@ Not measured: a model with truss chords at this size (the public valve inputs wi
 
 ### Not built
 
-- **The factors of the Newton solve are not reused.** The sweep runs after the run, on the stored states, and factors the exact tangent of each once more, as the reverse sweep does. A sweep carried along with the run would save that factorization where Newton's tangent is the exact one; with cuDSS it would also need factors that serve a vector and a matrix right-hand side ([linear_solve.md](linear_solve.md); request 7 of [cudss_needs.md](cudss_needs.md)).
+- **The factors of the Newton solve are not reused.** The sweep runs after the run, on the stored states, and factors the exact tangent of each once more, as the reverse sweep does. A sweep carried along with the run would save that factorization where Newton's tangent is the exact one. With cuDSS, factors that serve a vector and a matrix right-hand side alike are in place since December 3 ([linear_solve.md](linear_solve.md), "Several right-hand sides in one call").
 - **The transposed solve of cuDSS 1.0** would help the reverse sweep, not this one, and is not built on: nvmath-python 1.0.1 does not load cuDSS 1.0.
 - **Sharing for directions over several arrays, or over arrays that are not per element.** A direction that moves two arrays is differenced on its own, as is a material parameter of a part.
 - **Outputs that read the velocity or the acceleration**, and second derivatives.

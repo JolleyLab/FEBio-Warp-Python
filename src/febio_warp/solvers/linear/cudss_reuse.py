@@ -55,7 +55,7 @@ import time
 import numpy as np
 import warp as wp
 
-from . import cudss
+from . import _cudss_backend, cudss
 from .cudss import CudssNumericalError, CudssUnavailable, _modules
 
 #: Relative residual at which the preconditioned Krylov solve stops.
@@ -189,10 +189,8 @@ class PaddedCudssSolver:
         if cudss.DETERMINISTIC:
             cudss.set_deterministic(self.solver)
         if REORDERING is not None or HOST_THREADS is not None:
-            import nvmath.bindings.cudss as bindings
-
             if REORDERING is not None:
-                self.solver.plan_config.reordering_algorithm = bindings.ReorderingAlg[REORDERING]
+                self.solver.plan_config.reordering_algorithm = _cudss_backend.reordering_algorithm(REORDERING)
             if HOST_THREADS is not None:
                 self.solver.plan_config.host_nthreads = HOST_THREADS
         # The analysis itself is run by `_load`, once the values are in.
@@ -286,6 +284,21 @@ class PaddedCudssSolver:
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal):
             return self._finish(self._substitute(cp.asarray(b).reshape(-1)))
+
+    def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
+        """X with A X = B for the A last factored, B and X (k, n) vec3d, one
+        right-hand side per row: in one call of cuDSS's solve phase, or at
+        most `chunk` per call (cudss.solve_columns)."""
+        cp = self.cp
+        k = B.shape[0]
+        wp.synchronize_device(self.device)
+        out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
+        with cp.cuda.Device(self.device.ordinal):
+            cudss.solve_columns(
+                self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
+            )
+        STATS["solves"] += k
+        return out
 
     def solve(self, A, b: wp.array, reuse: bool) -> wp.array:
         cp = self.cp
