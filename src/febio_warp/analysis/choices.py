@@ -99,13 +99,14 @@ CHOICES = (
                 "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential as on "
                 "FEBio develop since its commit 95d1998a (December 2, 2026): the normal test w_tol, FEBio's contact "
                 "points, and weights of the reference surface, so the force is the gradient of an energy and the "
-                "stiffness its derivative for a fixed set of pairs. A smooth contact potential (FEBio-Warp only) is "
-                "the smooth form"
+                "stiffness its derivative for a fixed set of pairs; an edge-to-surface contact potential likewise "
+                "FEBio's since its commit a2a2bdac (December 3), with R0_min as a distance. A smooth contact "
+                "potential (FEBio-Warp only) is the smooth form"
             ),
             "febio-4.13": (
-                "the same with the weights of FEBio through 4.13.0: those of the current surface, not "
-                "differentiated, so the stiffness is not the derivative of the force. The law of the stored "
-                "references"
+                "the same with the weights of FEBio through 4.13.0, for both interfaces: those of the current "
+                "configuration, not differentiated, so the stiffness is not the derivative of the force. The laws "
+                "of the stored references"
             ),
             "smooth": (
                 "every contact potential of the input as the smooth form: no normal test w_tol; pairs excluded by "

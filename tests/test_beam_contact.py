@@ -416,22 +416,23 @@ class TheInput(unittest.TestCase):
         of 0.5), as an input for FEBio would have it. The smooth form then
         holds the centerline off the plate by about that much."""
         ends = {}
-        # FEBio's form of this interface keeps the current weights under
-        # either FEBio law between surfaces (edge_to_surface.FEBIO_WEIGHT_MODE).
+        # One value of `contact` governs this interface too: the weights of
+        # FEBio develop since a2a2bdac, or those of 4.13.0.
+        weights = {"febio-dev": "reference", "febio-4.13": "current", "smooth": "reference"}
         for form, contact in (("febio", "febio-dev"), ("febio", "febio-4.13"), ("smooth", "smooth")):
             text = wire_over_plate(height=1.0, contact=TYPE, r_in=0.25, r_out=0.5, kc=0.05)
             system, _, states = solve(text, contact=contact)
-            if form == "febio":
-                self.assertEqual(interface(system).potential.weight_mode, "current")
-            self.assertEqual(interface(system).tier, form)
+            self.assertEqual(interface(system).potential.weight_mode, weights[contact])
+            self.assertEqual(interface(system).tier, contact)
             self.assertEqual(interface(system).radius, 0.0)
-            ends[form] = 1.0 + wire_displacements(system, states)[:, 2]
+            ends[contact if form == "febio" else form] = 1.0 + wire_displacements(system, states)[:, 2]
         self.assertTrue(0.1 < ends["smooth"].min() < 0.5)
         # FEBio's form does not hold it on this mesh: its facet points are
         # at the facet nodes, 2 apart here against an R_out of 0.5, and the
         # wire goes down between them. FEBio's interface wants facets of
         # the size of R_out; the smooth form places points by facet size.
-        self.assertLess(ends["febio"].min(), 0.0)
+        self.assertLess(ends["febio-4.13"].min(), 0.0)
+        self.assertLess(ends["febio-dev"].min(), 0.0)
 
 
 if __name__ == "__main__":
