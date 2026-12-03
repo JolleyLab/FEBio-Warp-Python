@@ -24,7 +24,11 @@ jobs:
 
   cpu:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The full tier on CPU took 21 to 29 minutes over the pull requests of
+    # December 2, 2026 (#109 to #117), and the job of #118 was cancelled at the
+    # old limit of 30 with no test failing. The limit is there to stop a hung
+    # run, not to hold the tier to a time.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
