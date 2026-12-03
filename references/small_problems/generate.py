@@ -4003,6 +4003,10 @@ def main() -> None:
     from generate_alpha_f import cases as alpha_f_cases
 
     cases.update(alpha_f_cases())
+    # The node distance and the linear constraint set (generate_constraints.py).
+    from generate_constraints import cases as constraint_cases
+
+    cases.update(constraint_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

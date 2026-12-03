@@ -1162,5 +1162,32 @@
    "viscoelastic",
    "nodal_force"
   ]
+ },
+ {
+  "case": "bk_node_distance",
+  "tier": 2,
+  "tags": [
+   "node distance",
+   "augmented Lagrangian",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "bk_linear_constraint_set",
+  "tier": 2,
+  "tags": [
+   "linear constraint",
+   "augmented Lagrangian",
+   "nodal_load"
+  ]
+ },
+ {
+  "case": "bk_constraints_in_step",
+  "tier": 2,
+  "tags": [
+   "node distance",
+   "linear constraint",
+   "Constraints in a step"
+  ]
  }
 ]

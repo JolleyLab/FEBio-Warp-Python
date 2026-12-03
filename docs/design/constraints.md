@@ -10,6 +10,8 @@ First template for discussion, November 26, 2026 (v0.2). Design only: there is n
 
 **Status, November 30, 2026 (prescribed deformation).** `prescribed deformation` is built (`constraints/prescribed_deformation.py`): u = scale (F X - X) on the three displacement components of a node set, as `FEBCPrescribedDeformation::GetNodalValues`, laid on the field table as three prescribed displacements with the load curve of `scale`. `relative` and an `F` on a load curve are refused. Section 6 has what it was compared with.
 
+**Status, December 2, 2026 (constraints that are terms).** The linear constraint set and the node distance of FEBio's `Constraints` section are built as terms, with FEBio's augmentation of a converged time step through the hook of a term, and may be declared in a step (section 8). Suite `mi01`, `mi19` and `nl01` run on FEBio's steps and iterations. The linear constraint that is a boundary condition, which FEBio enforces by elimination, is not built: it shares its mechanism with the rigid bodies (the rigid bodies note of Handoff K, `rigid_bodies.md`, section 5.2, on its own branch at this date).
+
 **Scope.** The one boundary condition the open TPVR input needs that the run path does not have, `normal displacement`, and a statement of how the masking approach would extend to the constraint types that are reserved.
 
 ## 1. Summary
@@ -133,6 +135,79 @@ Masking keeps every unknown in the system and fixes the matrix pattern. Two cons
 
 Route A keeps FEBio's formulation and costs a matrix product per iteration with a pattern that is fixed once the constraints are known. No choice is proposed here.
 
-## 8. Depends on
+## 8. Constraints that are terms: the linear constraint set and the node distance
+
+Built December 2, 2026 (Handoff K, K3-3), to FEBio at `e4df3f8`. These two are route B of section 7 for what FEBio itself enforces that way: they are nonlinear constraints (`FENLConstraint`), which add a force and a stiffness and take part in the augmentation. The boundary condition `linear constraint` is another feature ([valve_workflow.md](valve_workflow.md), section 4.2) and is not this.
+
+### What FEBio does
+
+| Item | Linear constraint set (`FELinearConstraintSet`, `FECore/FEAugLagLinearConstraint.cpp`) | Node distance (`FEDistanceConstraint`, `FEBioMech/FEDistanceConstraint.cpp`) |
+| --- | --- | --- |
+| Declared as | `<constraint type="linear constraint">` with `linear_constraint` entries of `<node id bc>coefficient</node>` | `<constraint type="node distance">` with `node` (two IDs) |
+| Constraint | c_m = sum of coefficient times degree of freedom, one per entry | The distance l of the two nodes against l0: `target`, or with `relative` (the default) the distance at activation plus `target`; not below zero |
+| Parameters and defaults | `laugon` AUGLAG (PENALTY 0, AUGLAG 1, LAGMULT 2), `tol` 0.1, `penalty` 1, `rhs` 0, `minaug` 0, `maxaug` 50 | `laugon` 0, `augtol` 0.01, `penalty` 0, `minaug` 0, `maxaug` 10, `target` 0, `relative` 1 |
+| Force | -(lambda_m + eps c_m) times the coefficient, at each degree of freedom | Lm (x_a - x_b) / l with Lm = lambda + eps (l - l0): subtracted at node a, added at node b |
+| Stiffness | eps a_i a_j between the degrees of freedom of one equation: the derivative | (eps l0 / l^3) r (x) r + (Lm / l) I. The derivative has (eps l0 - lambda) in the first part, so the two agree until the first augmentation |
+| Augmentation | Over the set: L0 = norm of lambda, L1 = norm of lambda + eps (c - rhs); converged if abs(L1 - L0) / L1 is within `tol`. If not, lambda += eps (c - rhs) | Converged if abs((Lm - lambda) / Lm) is below `augtol`. If not, lambda = Lm |
+| `rhs` | Read by the augmentation and not by the force: in penalty form the set draws c to zero whatever `rhs` is, and with augmentation it converges to `rhs` | |
+| Activation | Nothing | The distance of the two nodes at that moment is kept (`Activate`): for a constraint of a step, in the state the step starts from |
+
+The augmentation is the solver's (`FENewtonSolver::DoAugmentations`, called from `FESolidSolver2::Quasin` when the iteration has converged and the model has a nonlinear constraint, an augmented contact interface or an augmented three-field domain):
+
+1. Every active component is asked to augment (`FESolver::Augment`): contact interfaces, nonlinear constraints, domains. All are called, also after one has answered no.
+2. The count of augmentations of the time step goes up and the count of reformations returns to zero.
+3. If one has not converged: the model is updated and the residual computed anew at the same iterate, since the multipliers have changed; the strategy is told (`PreSolveUpdate`); the stiffness is reformed only with `max_ups` 0 or `reform_augment`. The iteration then goes on, with its count, its reference norms and the total increment of the time step as they are. So the iterations of a time step include those after each augmentation.
+
+### What was built
+
+| Piece | How |
+| --- | --- |
+| The augmentation loop | Not new here: the Newton loop asks every term that acts in the analysis step and defines `Term.augment(state, naug)` ([run_path.md](run_path.md), "Augmentation: the hook of a term"), and follows the three points above. Each of the two terms defines it: it returns whether the multipliers have converged, and changes them if not. In penalty form it answers that it has converged, as FEBio's does |
+| Linear constraint set | `constraints/linear_constraint_set.py`: one term per set. The degrees of freedom of all its equations are one flat list, so the force is two launches (the sums c_m, then the forces) and the stiffness one launch over the pairs of each equation, at fixed blocks of the system's buffer. PENALTY and AUGLAG; degrees of freedom `x`, `y`, `z`, `sx`, `sy`, `sz` |
+| Node distance | `constraints/node_distance.py`: one term per constraint, four blocks. Newton gets FEBio's stiffness; `exact=True` the derivative. The penalty may follow a load curve |
+| History | The multipliers. A time step attempt starts from those of the last converged time step, as FEBio restores its state after a failed one; they are in the restart record of a State. The node distance also keeps its distance at activation there |
+| In a step | A `Constraints` section inside a step is read for these two types: the term acts in that step only, and the node distance takes its distance from the state the step starts from. The other constraint types are still refused there |
+| Refused, with the reason | LAGMULT (one more unknown per equation); other degrees of freedom; a setting that is not read |
+
+### What was measured
+
+FEBio 4.13.0 at `e4df3f8`, on CPU and on `cuda:6` (Tesla P100, cuDSS), December 2, 2026, with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`).
+
+| Input | What it has | Steps and iterations, here and FEBio | Agreement |
+| --- | --- | --- | --- |
+| Suite `nl01` | Four node distance constraints, penalty on a load curve, absolute target zero, quad4 shells, BFGS | 10 and 40; 10 and 40 | Solution norm to 8e-13 |
+| Suite `mi01` | A set of 3 equations with augmented Lagrangian on one hex8, BFGS | 10 and 52; 10 and 52 | Norm to 6e-13 |
+| Suite `mi19` | A set of 807 equations of six degrees of freedom between two hex8 parts, augmented Lagrangian, BFGS | 4 and 11; 4 and 11 | Norm to 6e-13 |
+| `bk_node_distance` | A relative target with augmented Lagrangian and an absolute one in penalty form, beside a nodal load | 47 and 47, the same in every time step | Displacement of every node and stress to 4e-12 |
+| `bk_linear_constraint_set` | Augmented Lagrangian with a nonzero `rhs`, three degrees of freedom in one equation; a penalty set with a nonzero `rhs` | 21 and 21 | To 4e-12. The augmented set ends at 0.0090 and 0.0101 for `rhs` 0.01; the penalty set at 0.0011 for `rhs` 0.02 |
+| `bk_constraints_in_step` | Both declared in the second of three steps | 27 and 27 | To 3e-12. The node distance takes the distance the nodes have when its step starts; after the step the block is where the load alone holds it |
+| The tangent against central differences of the residual | | | Penalty forms: FEBio's is the derivative, 1e-7. Node distance with a multiplier: the exact tangent is the derivative; FEBio's is not |
+| The gradient of a displacement with respect to `penalty`, `target`, the load and the material, penalty forms, adjoint against central differences | | | Within 1e-6 relative |
+
+### Gradients
+
+- **Penalty forms**: differentiable. `penalty` (both) and `target` (node distance) are device arrays and parameters of the system.
+- **Augmented forms**: refused by the adjoint (`adjoint_ready` False). The multipliers are what the iteration left, and they are not carried by the State. Carrying them, held as found in the forward run, is the same step as for the anchors of sticky contact (K3-4, [sensitivity.md](sensitivity.md)).
+- **A node distance with `relative` that a later step declares** is refused too: its distance at activation is that of an earlier state.
+
+### The boundary condition by elimination: what it needs of the shared table
+
+Not built. FEBio's `<bc type="linear constraint">` (`FELinearConstraint`, `FELinearConstraintManager`; suite `mi04`, `mi05`, `mi37`) removes the parent degree of freedom from the equations, which is the mechanism the rigid bodies need too, so it is to use the table of dependent entries of the rigid bodies note of Handoff K (`rigid_bodies.md`, section 5.2: for each dependent entry its master entries with a 3 x 3 matrix for columns and one for rows, and three operations: carry the residual, carry the blocks, spread a vector) and not a second one. That table is not on `main` at this date. Read at `e4df3f8`, this is what the linear constraint asks of it, beyond what a rigid node asks:
+
+| Point | FEBio | What the table needs |
+| --- | --- | --- |
+| One component | The parent is one degree of freedom, u_p = offset + sum of a_k u_k. It is marked fixed so that it gets no equation (`FELinearConstraint::Activate`); the other components of the node keep theirs | A dependent entry of which one component depends and two stay free: the row of the 3 x 3 matrices for that component, and the mask on that component only |
+| A child of another component | `mi05` ties z of one node to x of another, with -1 | Off-diagonal entries in the 3 x 3 matrix of a master |
+| Rows and columns | The same coefficients carry the residual (`AssembleResidual`: R_k += a_k R_p) and both sides of the stiffness (`AssembleStiffness`: a_k K a_l) | T = L, with both constant in the displacement: the reduced tangent is the derivative |
+| Coefficients on a load curve | `mi37` puts `value` of a child on a load curve; the manager reads the current value wherever it assembles | The matrices of a dependent entry refreshed at every time, as the arm of a rigid node is at every iterate |
+| The parent's value | Written after every update, u_p = offset + sum of a_k u_k with the current coefficients (`Update`) | "Spread" applied to the solution with the offset, not only to an increment |
+| The first right-hand side | `PrepStep` takes the increment the parent has to make, m_up = offset + sum of a_k u_k - u_p, and `AssembleStiffness` moves K m_up to the right-hand side only if the offset of the constraint is not zero. With an offset of zero and a coefficient that has changed with its load curve (`mi37`) the parent takes its new value at the first update and the right-hand side has nothing of it | The spread of a prescribed increment, as for the nodes of a body the input moves, switched by the offset |
+| Children that are prescribed | Their increment times the carried stiffness goes to the right-hand side | Nothing new: the carried blocks are in the buffer `apply_tangent` reads |
+| Chains | A parent may not be a child of an active constraint (`FELinearConstraintManager::Activate` fails) | None: one level, refused by the coverage report otherwise |
+| Steps | The constraint is a step component: the parent is fixed while it acts and open after | The same rule as a `rigid` condition declared in a step |
+
+Gradients: with a table that is constant in the displacement the three operations are linear maps, so the adjoint needs only their transposes, which the same kernels give with rows and columns exchanged.
+
+## 9. Depends on
 
 Masking of constrained components (run path, section 4). Step activation is in [steps.md](steps.md).
