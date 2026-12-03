@@ -98,7 +98,7 @@ import warp as wp
 from ..analysis.dynamics import _kinematics, interpolate
 from ..assembly.system import State, System
 from ..solvers.linear.warp_linear import solve
-from .adjoint import add_prescribed_parameter_gradients, adjoint_solve
+from .adjoint import add_prescribed_parameter_gradients, adjoint_solve, hold_history, update_holding
 
 vec3d = wp.vec3d
 
@@ -249,7 +249,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
                 trial = state.at(clone(state.u))
                 tape = wp.Tape()
                 with tape:
-                    system.update(trial)
+                    update_holding(system, trial, state)
                     R = system.residual(trial, requires_grad=True)
                 to_u, to_q, _ = first_pass(tape, trial, held, q_bar)
                 if to_u is not None:
@@ -302,7 +302,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             # alpha_f below 1: the configuration the domains read, which
             # depends on this step's displacement and on the state before.
             interpolate(system, trial, prev)
-            system.update(trial)
+            update_holding(system, trial, state)
             R = system.residual(trial, requires_grad=True)
         # With history: what the history of this step passes to its
         # displacements, before the solve. The update does not read the
@@ -365,4 +365,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     for array in params.values():
         array.grad.zero_()
     system.set_step(step_in_use)
+    # The terms with history back at the last state, where the run left them.
+    if states[-1].restart is not None:
+        hold_history(system, states[-1])
     return totals
