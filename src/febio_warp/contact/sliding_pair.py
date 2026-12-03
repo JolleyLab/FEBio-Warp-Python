@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sliding-elastic contact between two surfaces that both move, as a term of a run.
 
-FEBio's `sliding-elastic` interface in its penalty form without friction,
-where the secondary surface is on a deformable body (or on a rigid body the
-input moves): compared with FEBio 4.13.0 on co07 and co41 of FEBio's test
-suite and on stored cases (tests/test_sliding_pair.py). Design note:
+FEBio's `sliding-elastic` interface in its penalty form, where the secondary
+surface is on a deformable body (or on a rigid body the input moves):
+compared with FEBio 4.13.0 on co07, co41 and, with friction, co47 of FEBio's
+test suite and on stored cases (tests/test_sliding_pair.py). Design note:
 docs/design/contact.md, "Sliding-elastic between two deformable bodies".
 
 The case of a fixed rigid target, which shape enforcement uses, is
@@ -109,8 +109,14 @@ Different, and why
     projections. It is a matrix of its own (`contact_matrix`), as for the
     contact potential and the anchored-point term.
 
+Friction
+    `fric_coeff` above zero, `slip_tol`, and `knmult` 1 (which FEBio sets
+    itself with friction): contact/sliding_friction.py has the stick and
+    slip states and their stiffness; this term keeps the anchors and the
+    displacements of the last converged state for them.
+
 Not built (refused by the coverage report)
-    Friction (`fric_coeff`), where `knmult` is 1; augmented Lagrangian;
+    Augmented Lagrangian; friction with `tension` 1 (FEBio stops);
     `seg_up`; `node_reloc`; shell bottoms; facets other than quad4;
     `auto_penalty` on a material other than neo-Hookean, isotropic elastic
     and rigid body, and on a shell.
@@ -147,20 +153,17 @@ TYPE = "sliding-elastic"
 _FIXED_SETTINGS = {
     "seg_up": 0,
     "node_reloc": 0,
-    "fric_coeff": 0,
-    "knmult": 0,
     "shell_bottom_primary": 0,
     "shell_bottom_secondary": 0,
 }
 _READ = ("penalty", "auto_penalty", "two_pass", "tension", "offset", "search_tol", "search_radius",
-         "flip_primary", "flip_secondary")  # fmt: skip
+         "flip_primary", "flip_secondary", "fric_coeff", "knmult", "slip_tol")  # fmt: skip
 # No effect here: augmentation settings with PENALTY, the friction
 # regularization without friction, FEBio's own choice of stiffness storage
 # (which its StiffnessMatrix does not read), and `update_penalty`, which
 # computes the same numbers again (the auto penalty is a property of the
 # reference configuration and of the material at no strain).
-_NO_EFFECT = ("tolerance", "gaptol", "minaug", "maxaug", "smooth_aug", "update_penalty", "slip_tol",
-              "symmetric_stiffness")  # fmt: skip
+_NO_EFFECT = ("tolerance", "gaptol", "minaug", "maxaug", "smooth_aug", "update_penalty", "symmetric_stiffness")
 
 
 def _isotropic_modulus(params, n: np.ndarray) -> float:
@@ -311,6 +314,11 @@ def inspect_contact(record, model):
             return NOT_SUPPORTED, f"setting {c.tag!r}"
         if c.tag in _READ and c.tag != "penalty" and c.attrs.get("lc"):
             return NOT_SUPPORTED, f"a load curve on {c.tag!r} (only the penalty's is read)"
+    friction = float(record.get("fric_coeff", 0.0))
+    if friction != 0.0 and _flag(record, "tension"):
+        return NOT_SUPPORTED, "fric_coeff with tension 1 (FEBio stops: the two cannot be used together)"
+    if float(record.get("knmult", 0)) not in (0.0, 1.0):
+        return NOT_SUPPORTED, f"knmult = {record.get('knmult')}"
     if _flag(record, "auto_penalty"):
         sides = surfaces if _flag(record, "two_pass") else surfaces[:1]
         for surface in sides:
@@ -318,7 +326,8 @@ def inspect_contact(record, model):
             if problem:
                 return NOT_SUPPORTED, problem
     return IMPLEMENTED, (
-        "penalty form without friction between two surfaces that move: forces on both, "
+        ("penalty form with friction (stick and slip)" if friction else "penalty form without friction")
+        + " between two surfaces that move: forces on both, "
         + ("two passes, " if _flag(record, "two_pass") else "one pass, ")
         + ("auto_penalty, " if _flag(record, "auto_penalty") else "")
         + ("tension, " if _flag(record, "tension") else "released in tension, ")
@@ -667,6 +676,12 @@ class _Pass:
         self.normal = wp.zeros(points, dtype=vec3d, **on)
         self.pressure = wp.zeros(points, dtype=wp.float64, **on)
         self.kept = (wp.clone(self.hit), wp.clone(self.where))
+        # Friction: the anchors of the time step being solved (the facet and
+        # its coordinates at the last converged state: FEBio's m_pmep and
+        # m_rsp), and whether a point took the stick branch in the last residual.
+        self.prev_hit = wp.clone(self.hit)
+        self.prev_where = wp.clone(self.where)
+        self.stick = wp.zeros(points, dtype=wp.int32, **on)
         self.active_host = np.zeros(0, dtype=np.int32)
         self.active = wp.zeros(0, dtype=wp.int32, **on)
 
@@ -735,6 +750,21 @@ class SlidingElasticPair(Term):
         self.search_radius = float(record.get("search_radius", 1.0))
         self.offset = float(record.get("offset", 0.0))
         self.tension = int(_flag(record, "tension"))
+        # Friction. FEBio sets `knmult` to 1 whenever `fric_coeff` is not
+        # zero (FESlidingElasticInterface::Init). The kernels of
+        # contact/sliding_friction.py are used with friction or `knmult` 1;
+        # without either, those of this module.
+        self.fric_coeff = float(record.get("fric_coeff", 0.0))
+        self.knmult = 1.0 if self.fric_coeff != 0.0 else float(record.get("knmult", 0))
+        self.slip_tol = float(record.get("slip_tol", 0.0))
+        self._general = self.fric_coeff != 0.0 or self.knmult != 0.0
+        # The displacements of the last converged state (FEBio: the m_rp of
+        # the nodes), which the slip of a time step is measured from; those
+        # of the last residual, which a converged step keeps.
+        self.u_prev = wp.zeros(self.n, dtype=vec3d, **on)
+        self._u_kept = wp.zeros(self.n, dtype=vec3d, **on)
+        self._u_trial = wp.zeros(self.n, dtype=vec3d, **on)
+        self._scratch = wp.zeros(self.n, dtype=vec3d, **on)
         # Without a penalty in the input FEBio's is 1 (the constructor of FESlidingElasticInterface).
         penalty = record.child("penalty")
         lc = penalty.attrs.get("lc") if penalty is not None else None
@@ -773,10 +803,27 @@ class SlidingElasticPair(Term):
             each.set_active(self.device)
 
     def commit(self, trial_history: Any) -> None:
-        """Keep the facets of a converged step."""
+        """Keep the facets of a converged step, and its displacements.
+
+        With friction the facets kept are the projection of the converged
+        state, also for a point that sticks, whose facet the last residual
+        set back to its anchor: FESolidSolver2::PrepStep updates the model,
+        which projects every point at the last converged state, before it
+        calls the interface's PrepStep, which takes the anchors of the time
+        step. So a point that sticks is held, in each time step, to where it
+        was at the end of the one before (seen against FEBio on co47: with
+        the first anchor kept instead, the third time step is 1e-5 off)."""
+        if self._general and self._time is not None:
+            self._project(self._u_trial)
         for each in self.passes:
             wp.copy(each.kept[0], each.hit)
             wp.copy(each.kept[1], each.where)
+        wp.copy(self._u_kept, self._u_trial)
+
+    @property
+    def stick_points(self) -> int:
+        """Points that took the stick branch in the last residual."""
+        return int(sum(int(p.stick.numpy()[p.hit.numpy() >= 0].sum()) for p in self.passes))
 
     def rollback(self) -> None:
         self._restore()
@@ -803,20 +850,18 @@ class SlidingElasticPair(Term):
             start += points
         self._restore()
         self._time = None if data is None else state.time
+        # The slip of the next time step is measured from `state`.
+        if data is None:
+            self._u_kept.zero_()
+        else:
+            wp.copy(self._u_kept, state.u)
+        wp.copy(self._u_trial, self._u_kept)
 
     # -- Term ----------------------------------------------------------------
 
-    def update(self, state: State) -> int:
-        """The penalty at this time and the projection of each pass
-        (FESlidingElasticInterface::Update). A first update at a new time
-        starts from the facets of the last converged state."""
-        if self.load_controller is not None:
-            self._factor = float(self.model.load_controller(self.load_controller).value(state.time))
-            self.factor.assign([self._factor])
-        first = self._time is None
-        if not first and state.time != self._time:
-            self._restore()
-        self._time = state.time
+    def _project(self, u: wp.array) -> None:
+        """The projection of every pass at displacements `u`, with the
+        penalty of the current time (FESlidingElasticInterface::ProjectSurface)."""
         eps = float(self.penalty.numpy()[0]) * self._factor
         for each in self.passes:
             wp.launch(
@@ -824,7 +869,7 @@ class SlidingElasticPair(Term):
                 dim=(each.count, 4),
                 inputs=[
                     self.X,
-                    state.u,
+                    u,
                     each.facets,
                     self.H,
                     self.Gr,
@@ -841,6 +886,27 @@ class SlidingElasticPair(Term):
                 device=self.device,
             )
             each.set_active(self.device)
+
+    def update(self, state: State) -> int:
+        """The penalty at this time and the projection of each pass
+        (FESlidingElasticInterface::Update). A first update at a new time
+        starts from the facets of the last converged state."""
+        if self.load_controller is not None:
+            self._factor = float(self.model.load_controller(self.load_controller).value(state.time))
+            self.factor.assign([self._factor])
+        first = self._time is None
+        if not first and state.time != self._time:
+            # A time step starts, or is tried again: the facets of the last
+            # converged state, which are also the anchors of the step
+            # (FESlidingElasticSurface::InitSlidingSurface, from PrepStep),
+            # and its positions (the m_rp of the nodes).
+            self._restore()
+            for each in self.passes:
+                wp.copy(each.prev_hit, each.kept[0])
+                wp.copy(each.prev_where, each.kept[1])
+            wp.copy(self.u_prev, self._u_kept)
+        self._time = state.time
+        self._project(state.u)
         self.updates += 1
         pattern = tuple(p.hit.numpy().tobytes() for p in self.passes)
         if pattern != self._pattern:
@@ -854,25 +920,46 @@ class SlidingElasticPair(Term):
         return [each.targets, each.hit, each.where, each.gap, each.normal, self.tension, self.penalty, self.factor,
                 each.eps_facet]  # fmt: skip
 
+    def _friction(self):
+        return [self.fric_coeff, self.knmult, self.slip_tol, self.offset]
+
     def residual(self, state: State, history: Any, out: wp.array) -> None:
+        wp.copy(self._u_trial, state.u)
         for each in self.passes:
             each.pressure.zero_()
             if not len(each.active_host):
                 continue
+            shape = [each.active, each.facets, self.H, self.Gr, self.Gs, self.weight]
+            if self._general:
+                from . import sliding_friction
+
+                wp.launch(
+                    sliding_friction.add_forces,
+                    dim=len(each.active_host),
+                    inputs=[
+                        self.X,
+                        state.u,
+                        self.u_prev,
+                        *shape,
+                        each.targets,
+                        each.gap,
+                        each.normal,
+                        each.prev_hit,
+                        each.prev_where,
+                        self.tension,
+                        self.penalty,
+                        self.factor,
+                        each.eps_facet,
+                        *self._friction(),
+                    ],
+                    outputs=[each.hit, each.where, each.stick, out, each.pressure],
+                    device=self.device,
+                )
+                continue
             wp.launch(
                 _add_forces,
                 dim=len(each.active_host),
-                inputs=[
-                    self.X,
-                    state.u,
-                    each.active,
-                    each.facets,
-                    self.H,
-                    self.Gr,
-                    self.Gs,
-                    self.weight,
-                    *self._law(each),
-                ],
+                inputs=[self.X, state.u, *shape, *self._law(each)],
                 outputs=[out, each.pressure],
                 device=self.device,
             )
@@ -896,22 +983,65 @@ class SlidingElasticPair(Term):
         base = 0
         for each in self.passes:
             points = len(each.active_host)
-            if points:
+            shape = [each.active, each.facets, self.H, self.Gr, self.Gs, self.weight]
+            if points and self._general:
+                from . import sliding_friction
+
+                # FEBio's StiffnessMatrix evaluates the contact traction, and
+                # with it stick or slip, itself: the same here, so that the
+                # branch is that of this state whatever was called last.
                 wp.launch(
-                    _stiffness,
+                    sliding_friction.add_forces,
                     dim=points,
                     inputs=[
                         self.X,
                         state.u,
-                        each.active,
-                        each.facets,
-                        self.H,
-                        self.Gr,
-                        self.Gs,
-                        self.weight,
-                        *self._law(each),
-                        base,
+                        self.u_prev,
+                        *shape,
+                        each.targets,
+                        each.gap,
+                        each.normal,
+                        each.prev_hit,
+                        each.prev_where,
+                        self.tension,
+                        self.penalty,
+                        self.factor,
+                        each.eps_facet,
+                        *self._friction(),
                     ],
+                    outputs=[each.hit, each.where, each.stick, self._scratch, each.pressure],
+                    device=self.device,
+                )
+                wp.launch(
+                    sliding_friction.stiffness,
+                    dim=points,
+                    inputs=[
+                        self.X,
+                        state.u,
+                        self.u_prev,
+                        *shape,
+                        each.targets,
+                        each.hit,
+                        each.where,
+                        each.stick,
+                        each.gap,
+                        each.normal,
+                        self.tension,
+                        self.penalty,
+                        self.factor,
+                        each.eps_facet,
+                        *self._friction(),
+                        base,
+                        8,
+                    ],
+                    outputs=list(self._triplets),
+                    device=self.device,
+                )
+            elif points:
+                wp.launch(
+                    _stiffness,
+                    dim=points,
+                    inputs=[self.X, state.u, *shape, *self._law(each), base],
                     outputs=list(self._triplets),
                     device=self.device,
                 )
@@ -974,6 +1104,7 @@ class SlidingElasticPair(Term):
             "contact gap": first.gap.numpy().reshape(first.count, 4).mean(axis=1),
             "contact pressure": first.pressure.numpy().reshape(first.count, 4).mean(axis=1),
             "active points": self.active_points,
+            "stick points": self.stick_points,
         }
 
     def surface_data(self, state: State | None = None) -> dict:

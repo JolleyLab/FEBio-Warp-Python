@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and fifty-eight small FEBio 4.0 input files for features the FEBio test suite
+One hundred and sixty-one small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -114,10 +114,11 @@ and start apart (`ti_blocks`), with `max_distance` (`ti_blocks_max_distance`), d
 (`ti_blocks_in_step`), nodes above a ridge of the secondary surface with and without the special cases of the
 projection (`ti_ridge`, `ti_ridge_not_special`), and a shell on a block with `offset_shells` (`ti_shell_on_block`)
 (`tests/test_tied.py`, the pinned build; docs/design/contact.md, "Tied contact, node on facet");
-three inputs with sliding-elastic contact between two deformable bodies, written by `generate_sliding.py`: a block
+six inputs with sliding-elastic contact between two deformable bodies, written by `generate_sliding.py`: a block
 with a convex face pressed onto a flat one and slid along it, with one pass (`sd_blocks_one_pass`), with two passes
-and `auto_penalty` under a symmetric solver (`sd_blocks_two_pass`), and with `tension` and an `offset`
-(`sd_blocks_tension`) (`tests/test_sliding_pair.py`; the build of the same commit with MKL Pardiso, as for the
+and `auto_penalty` under a symmetric solver (`sd_blocks_two_pass`), with `tension` and an `offset`
+(`sd_blocks_tension`), with friction (`sd_blocks_friction`, `sd_blocks_friction_two_pass`) and with `knmult` 1
+(`sd_blocks_knmult`) (`tests/test_sliding_pair.py`; the build of the same commit with MKL Pardiso, as for the
 beam; docs/design/contact.md, "Sliding-elastic between two deformable bodies");
 four inputs with tied-elastic contact, written by `generate_tied_elastic.py`: two blocks held at the separation
 they start with, with one pass (`te_blocks`), with two passes and the symmetric stiffness (`te_blocks_two_pass`),

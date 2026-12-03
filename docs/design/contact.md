@@ -65,6 +65,7 @@ flowchart TB
 | `contact/tied.py` | Added December 2. `TiedNodeOnFacet`: FEBio's `tied-node-on-facet` in its penalty form: every primary node with a projection (within `max_distance`) is tied when the interface is activated and never released; `special`, `offset_shells`, a penalty on a load curve. See [Tied contact](#tied-contact-node-on-facet-penalty-form) below. |
 | `contact/sticky.py` | Added November 29; since December 2 a setting of the anchored-point term. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
 | `contact/sliding_pair.py` | Added December 2. `SlidingElasticPair`: the same interface where the secondary surface can move: forces on both surfaces, FEBio's stiffness, two passes, `auto_penalty`, `offset`, `tension` 0 or 1. See [Sliding-elastic between two deformable bodies](#sliding-elastic-between-two-deformable-bodies) below. |
+| `contact/sliding_friction.py` | Added December 2. The stick and slip states of that interface: FEBio's friction (`fric_coeff`, `slip_tol`) and its stiffness with `knmult` 1. See [Friction](#friction) below. |
 | `contact/sticky.py` | Added November 29. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
 | `contact/tied_elastic.py` | Added December 2. `TiedElastic`: FEBio's `tied-elastic` interface in its penalty form: the integration points of the primary surface are tied to the points of the secondary they project on at activation, at the separation they have then. See [Tied-elastic contact](#tied-elastic-contact) below. |
 | `tests/test_contact_potential.py` | Law continuity; force against finite differences of the energy and tangent action against finite differences of the force, in the blend region, in the stiff core, and with radius offsets; assembled symmetry; PSD projection; tape gradient in both weight modes; parameter adjoint against finite differences; exclusion rules; guards for coincident and overlapping points; pair classes; current weights; pair multiplicity; BSR against the matrix-free action; FEBio block translation; FEBio's contact diagnostic check; metrics. FP64. Run on CPU and on a GPU: `FEBIO_WARP_TEST_DEVICE=cuda:0` runs the same checks on a GPU, and one graph-capture test runs only there. |
@@ -311,7 +312,7 @@ So nearly every factorization of a sliding pair comes with an analysis under pla
 
 **Different from FEBio.** The candidates of a new projection (every facet, within the search radius on both sides of the point, where FEBio visits the leaves of an octree; the lower index wins a tie). Row 8c of [deviations.md](deviations.md) has it for the fixed target, and it holds here too.
 
-**Not built.** Friction and `knmult` 1; augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on other materials. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
+**Not built.** Augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on other materials. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
 
 **Gradients.** Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative of the force, and the exact one is not built for this case; the facet of a point is an event, held as found, and the release in tension is a kink of the force. The penalty is a device array and would carry a gradient once the exact tangent exists.
 ## Tied-elastic contact
@@ -348,6 +349,42 @@ The third case shows what the stored triangle costs: the same input converges in
 **Not built.** Augmented Lagrangian; `auto_penalty`, which is built with `sliding-elastic` between two deformable bodies and is to be shared from there; facets other than quad4. **Not compared with FEBio:** the surface outputs (zeros for `contact gap` and `contact pressure`, by our reading of `FETiedElasticSurface`).
 
 **Gradients.** Refused (`adjoint_ready` False), as for sticky contact: the anchors are kept for the state being solved and the reverse sweep does not yet put them back per state. After activation nothing here is an event, and with `symmetric_stiffness` 0 the stiffness is the exact derivative of the force, so this interface is ready for the reverse sweep once the anchors are.
+
+## Friction
+
+Added December 2, 2026 (Handoff K, K2-4): `contact/sliding_friction.py`, used by `SlidingElasticPair`; `tests/test_sliding_pair.py`. The friction of FEBio's `sliding-elastic` in its penalty form: `fric_coeff`, `slip_tol`, and `knmult`, which FEBio sets to 1 whenever there is friction. The local branch of this piece is cut from the one of the section above, which it needs.
+
+**Friction is the anchored-point force with a release rule** ([valve_workflow.md](valve_workflow.md#41-the-same-contacts-read-from-febios-source-and-its-test-suite), section 4.1; `FESlidingElasticInterface::ContactTraction`, `SlipTangent`, `StiffnessMatrix`, `PrepStep` at `e4df3f8`).
+
+| | FEBio | Where |
+| --- | --- | --- |
+| The anchor | At the start of a time step every integration point takes the secondary facet and the facet coordinates it has then as its anchor. **They are those of the projection of the last converged state, also for a point that stuck**: the solver's `PrepStep` updates the model, which projects every point anew at that state, before it calls the interface's `PrepStep`, which takes the anchors. So a point that sticks is held, in each time step, to where it was at the end of the one before, and not to where it first stuck | `FESolidSolver2::PrepStep`; the interface's `PrepStep`, `InitSlidingSurface`; seen against FEBio on `co47`: with the first anchor kept, the third time step is 1e-5 off, and with this rule 9e-14 |
+| Trial | In every residual, for a point that projects on the secondary surface now: t = eps (q_p - r - offset nu), the whole gap vector to the anchor q_p in the current configuration | `ContactTraction` |
+| Stick | If the normal part of t is compressive and its shear part is below `fric_coeff` times it: the traction is t, and the point's facet and coordinates are set back to the anchor's | |
+| Slip | Otherwise t = -p (nu + `fric_coeff` s), with p = eps g of the current projection and s the slip direction of the time step: the displacement of the point less that of its projection since the last converged state, in the tangent plane, over its length, or over sqrt(length^2 + (`slip_tol` sqrt(J))^2) | `SlipTangent` |
+| First contact | A point without an anchor slips. With `slip_tol` 0 its slip direction is a unit vector however little it moves | |
+| Stiffness | For stick, eps J w N N^T (x) I and a part for the change of the area. For slip, the full expression with its terms in `fric_coeff` and, with `knmult` 1, in the gap. Not symmetric | `StiffnessMatrix` |
+| With `tension` | FEBio stops the input | `Init` |
+
+**What is built.** The trial, stick and slip of `ContactTraction` in one kernel over the points in contact, which also sets a sticking point's facet back to its anchor as FEBio does; FEBio's two stiffness branches, transcribed with FEBio's names; the anchors and the displacements of the last converged state kept by the term, the anchors taken from a projection of that state when a time step converges; `slip_tol`; `knmult` 1 also without friction. With `fric_coeff` 0 and `knmult` 0 these kernels give the forces and the stiffness of the frictionless ones (tested), which stay in use for that case.
+
+**Stick or slip depends on the iterates,** as the attachment of `sticky` does: the branch is chosen in every residual. So agreement at round-off needs FEBio's iterates, and a run with another Newton strategy than the input's converges to a state that differs by what one iterate moves the surfaces ([deviations.md](deviations.md), row 8e, holds for friction too).
+
+**Checked against FEBio 4.13.0** (the build with MKL Pardiso; CPU and a Tesla P100, December 2, 2026).
+
+| Case | What it is | Displacement | Stress | Iterations |
+| --- | --- | --- | --- | --- |
+| Suite `co47` | 2,016 nodes of hex8; `fric_coeff` 0.5, two passes, `auto_penalty`, Broyden with `max_ups` 10, a non-symmetric solver | Norm of the solution 2.2e-12 from the stored value; every state within 9e-13 of FEBio's log of the same input | | The stored 51 steps and 292 iterations, and FEBio's count in each of the 51 steps |
+| Suite `co34` | `knmult` 1 without friction, two passes, `auto_penalty`, against a body tied to a fixed rigid one | Norm 1.2e-12 from the stored value | | The stored 20 steps and 42 iterations |
+| `sd_blocks_friction` | The blocks of `sd_blocks_one_pass` with `fric_coeff` 0.3 and `slip_tol` 0.001: every point that was in contact a time step before sticks while the block is pressed down (up to 24), and within three time steps of the drag all 24 slip | 5.6e-13 | 2.7e-12 | FEBio's in all 20 |
+| `sd_blocks_friction_two_pass` | Two passes, `auto_penalty`, `fric_coeff` 0.5, `slip_tol` 0.001 | 5.5e-13 | 2.5e-12 | FEBio's in all 20 |
+| `sd_blocks_knmult` | No friction, `knmult` 1: the same result as `sd_blocks_one_pass` (FEBio's own two agree to 1e-10) in fewer iterations | 5.3e-13 | 3.0e-12 | FEBio's in all 20 |
+
+FEBio's own results with and without friction on these blocks differ by 15 percent of the largest displacement. Without `slip_tol` FEBio 4.13.0 does not converge on the one-pass case in the time step in which the blocks first touch, with full Newton at `dtol` 1e-7; `co47` has no `slip_tol` and runs, with Broyden at `dtol` 1e-3.
+
+**Not built.** Augmented Lagrangian, which the suite's other two friction inputs set (`co48`, `co44`): it needs an augmentation loop in the Newton solver, which is not in this thread's files. The plot variable `stick status`.
+
+**Gradients.** Refused, with the term. Stick and slip is a choice made at iterates and a kink of the force; between two such events a sticking point is a linear spring to its anchor, as in the anchored-point term.
 
 ## Initial explorations
 
@@ -504,8 +541,8 @@ first two derivatives vanish at `R_out`.
   tension flag, penalty only and without friction, against a fixed rigid
   surface (`contact/sliding_elastic.py`,
   [shape_enforcement.md](shape_enforcement.md)), and since December 2 between
-  two deformable bodies (`contact/sliding_pair.py`, section above); friction
-  and augmented Lagrangian are not.
+  two deformable bodies (`contact/sliding_pair.py`, section above), there
+  with friction (`contact/sliding_friction.py`); augmented Lagrangian is not.
 * FP32 kernels: the module is FP64; the nondimensional law is the preparation
   for an FP32 variant once the linear solve is validated against FP64.
 

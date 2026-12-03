@@ -1359,6 +1359,37 @@
   ]
  },
  {
+  "case": "sd_blocks_friction",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "fric_coeff",
+   "slip_tol"
+  ]
+ },
+ {
+  "case": "sd_blocks_friction_two_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "fric_coeff",
+   "two_pass",
+   "auto_penalty",
+   "slip_tol"
+  ]
+ },
+ {
+  "case": "sd_blocks_knmult",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "knmult"
+  ]
+ },
+ {
   "case": "te_blocks",
   "tier": 2,
   "tags": [
