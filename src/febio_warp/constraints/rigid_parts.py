@@ -98,7 +98,8 @@ A body with unknowns (December 2026)
     load_type LOAD are read for it.
 
 Reserved, not implemented
-    Initial conditions, the other load types, connectors under load
+    Rigid materials whose parts share nodes, which FEBio merges into one
+    body (`merged_materials`; refused). Initial conditions, the other load types, connectors under load
     (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
     a rigid body from the field table.
 """
@@ -507,6 +508,45 @@ def rigid_motions(model) -> tuple:
     return _reading(model)[:2]
 
 
+def merged_materials(model) -> dict:
+    """Material name -> the other rigid materials FEBio would merge it with
+    into one rigid body, for every rigid material that is merged with
+    another; empty for a model in which every rigid material is a body of
+    its own.
+
+    FEBio counterpart: FERigidSystem::CreateObjects. It gives every node of
+    a rigid part the body of its material, a later part overwriting an
+    earlier one, and merges two materials whenever an element of one has a
+    node that carries the other: so two rigid materials whose parts share a
+    node are one body, and so on along a chain of shared nodes. Nodes tied
+    to a body by the boundary condition `rigid` do not merge bodies
+    (FERigidNodeSet sets the body of the node and nothing else).
+    """
+    names = rigid_materials(model)
+    nodes = {}
+    for b in model.mesh.blocks:
+        name = _block_material(model, b)
+        if name in names:
+            nodes.setdefault(name, []).append(np.unique(b.connectivity))
+    nodes = {name: np.unique(np.concatenate(parts)) for name, parts in nodes.items()}
+    group = {name: name for name in nodes}
+
+    def find(name):
+        while group[name] != name:
+            name = group[name]
+        return name
+
+    ordered = list(nodes)
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1 :]:
+            if find(a) != find(b) and np.intersect1d(nodes[a], nodes[b]).size:
+                group[find(b)] = find(a)
+    members = {}
+    for name in ordered:
+        members.setdefault(find(name), []).append(name)
+    return {name: [o for o in names_ if o != name] for names_ in members.values() if len(names_) > 1 for name in names_}
+
+
 def rigid_unknowns(model) -> dict:
     """Material name -> RigidUnknown, for every rigid body with a component
     the input leaves open in some step that the rigid system can solve for
@@ -530,6 +570,18 @@ def _reading(model) -> tuple:
 
     def problem(name, text):
         problems.setdefault(name, text)
+
+    # Rigid materials whose parts share a node are one rigid body in FEBio
+    # (FERigidSystem::CreateObjects merges them, and the body takes the data
+    # of its first material; a condition on any of them acts on that body).
+    # Here a body is one material, so such materials are refused: read as
+    # separate bodies, a shared node would follow two of them.
+    for name, others in merged_materials(model).items():
+        problem(
+            name,
+            f"its parts share nodes with rigid material(s) {', '.join(repr(o) for o in others)}: FEBio makes "
+            "them one rigid body (FERigidSystem::CreateObjects), which is not built",
+        )
 
     def read(records) -> list:
         """The records as (kind, body, ...) items, in file order."""

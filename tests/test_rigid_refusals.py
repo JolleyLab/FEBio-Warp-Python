@@ -37,6 +37,7 @@ adjoint, 2e-11 or less by differences).
 
 import copy
 import json
+import os
 import pathlib
 import tempfile
 import unittest
@@ -443,6 +444,70 @@ class GradientTests(unittest.TestCase):
         for r in rows:
             self.assertGreater(abs(r.finite_difference), 1e-2, msg=str(r.index))
             self.assertLess(r.relative_error, GRADIENT, msg=str(r.index))
+
+
+class MergedMaterialTests(unittest.TestCase):
+    """Rigid materials whose parts share a node. FEBio makes them one rigid
+    body (FERigidSystem::CreateObjects: the body of a node is that of the
+    last rigid part that has it, and two materials are merged whenever an
+    element of one has a node that carries the other). Here a body is one
+    material, so such materials are refused with the reason; before
+    December 2, 2026 an input with two such materials and open components
+    was reported runnable and then stopped with "a dependent entry is
+    listed twice" (`co27` of FEBio's test suite, a foot whose bones and
+    joints are eleven rigid materials in two chains)."""
+
+    def split_lid(self, case="bk_rigid_lid_released"):
+        """The stored input with the last element of its rigid lid given to
+        a second rigid material, "cap": the two share four nodes."""
+        from febio_warp.model.model import ElementBlock
+
+        model = load(case)
+        lid = next(b for b in model.mesh.blocks if model.domain_of(b.name).material == "lid")
+        cap = ElementBlock("Cap", lid.febio_type, lid.connectivity[-1:].copy(), lid.ids[-1:].copy())
+        lid.connectivity, lid.ids = lid.connectivity[:-1], lid.ids[:-1]
+        model.mesh.blocks.append(cap)
+        domain = copy.deepcopy(model.domain_of(lid.name))
+        domain.name, domain.material = "Cap", "cap"
+        model.domains.append(domain)
+        material = copy.deepcopy(model.material("lid"))
+        material.name, material.id = "cap", max(m.id for m in model.materials) + 1
+        model.materials.append(material)
+        return model
+
+    def test_materials_that_share_nodes_are_one_body_in_febio(self):
+        self.assertEqual(rigid_parts.merged_materials(load("bk_rigid_lid_released")), {})
+        self.assertEqual(rigid_parts.merged_materials(load("bk_rigid_lid_joint")), {})  # two bodies apart
+        model = self.split_lid()
+        self.assertEqual(rigid_parts.merged_materials(model), {"lid": ["cap"], "cap": ["lid"]})
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertEqual(motions, {})
+        self.assertEqual(rigid_parts.rigid_unknowns(model), {})
+        for name in ("lid", "cap"):
+            self.assertIn("FEBio makes them one rigid body", problems[name])
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertIn("its parts share nodes with rigid material(s) 'cap'", report.table())
+        # The same for bodies the input moves in every component: read as
+        # two bodies, the conditions of one would not reach the other.
+        moved = self.split_lid("bk_rigid_lid_moved")
+        self.assertFalse(inspect_model(moved).runnable)
+
+    @unittest.skipUnless(
+        os.environ.get("FEBIO_TEST_SUITE"), "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite"
+    )
+    def test_the_foot_of_the_suite(self):
+        """`co27`: FEBio runs it, with its eleven rigid materials merged
+        into two bodies beside the floor; here it is refused for that."""
+        model = read_feb(pathlib.Path(os.environ["FEBIO_TEST_SUITE"]) / "Verify" / "co27.feb")
+        merged = rigid_parts.merged_materials(model)
+        self.assertEqual(len(merged), 12)
+        self.assertEqual(sorted(merged["DPHAL"]), ["PPHAL", "PPHAL-DPHAL"])
+        self.assertEqual(len(merged["TALUS"]), 8)
+        self.assertNotIn("floor", merged)
+        report = inspect_model(model)
+        self.assertFalse(report.runnable)
+        self.assertIn("FEBio makes them one rigid body", report.table())
 
 
 if __name__ == "__main__":
