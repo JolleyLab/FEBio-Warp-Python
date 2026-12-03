@@ -75,6 +75,10 @@ COMPONENT = {
 UPDATE_RULE = {"displacement": "add", "shell displacement": "add", "rotation": "compose"}
 
 FREE, FIXED, PRESCRIBED = 0, 1, 2
+# A component that follows other unknowns: a node of a rigid body with
+# unknowns, the parent of a linear constraint (assembly/reduction.py). Not
+# solved for and not prescribed: the owner of the dependence writes its value.
+DEPENDENT = 3
 
 # Prescribed conditions read by this template. Which conditions the replay of
 # activation reads, fixed and prescribed, is in model/activity.py.

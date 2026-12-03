@@ -91,6 +91,11 @@ def adjoint_solve(
             "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
             "the dynamic step left (State.v_material), which a mass damping load reads"
         )
+    if getattr(system, "reduction", None) is not None:
+        raise NotImplementedError(
+            "gradients through a system with dependent entries (a rigid body with unknowns, a linear "
+            "constraint) are not built: the adjoint solution is not spread to the dependent entries"
+        )
     for term in system.terms:
         # A term with state that an update changes (the attachments of sticky
         # contact) would be brought to this state with the history of

@@ -424,6 +424,12 @@ def _mask_vector(x: wp.array(dtype=vec3d), free: wp.array(dtype=vec3d)):
 
 
 @wp.kernel
+def _add_vectors(x: wp.array(dtype=vec3d), y: wp.array(dtype=vec3d)):
+    i = wp.tid()
+    y[i] = y[i] + x[i]
+
+
+@wp.kernel
 def _constrain_blocks(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
@@ -657,6 +663,23 @@ class System:
         # Per analysis step: its TimeIntegration, or None for a static step.
         # None for a model whose steps are all static.
         self.step_time_integration = None
+        # Dependent entries (assembly/reduction.py): None for a system
+        # without any. Set by `set_reduction` before the first assembly.
+        self.reduction = None
+        self._rows_all = self._cols_all = None  # the block list with the carried blocks
+
+    def set_reduction(self, reduction) -> None:
+        """Give the system its dependent entries: unknowns that follow other
+        unknowns (the nodes of a rigid body, the parent of a linear
+        constraint), whose residual and blocks are carried to their masters
+        after the terms have assembled (assembly/reduction.py). The owner of
+        the table marks the dependent components DEPENDENT in the field
+        table, keeps the matrices of the table current and writes the values
+        of the dependent entries. Before the first assembly only: the
+        pattern of the matrix includes the carried blocks."""
+        if self._map is not None:
+            raise RuntimeError("set_reduction: the matrix pattern is already built")
+        self.reduction = reduction
 
     @property
     def has_damping(self) -> bool:
@@ -825,6 +848,10 @@ class System:
             self._dynamic_residual(state, R)
         elif self.time_integration is None and state.v_material is not None and self.damping_loads:
             self._static_damping_residual(state, R)
+        if self.reduction is not None:
+            # What the terms assembled on a dependent entry goes to its
+            # masters (FEResidualVector::Assemble for a rigid node).
+            self.reduction.carry_residual(R)
         return R
 
     def _static_damping_residual(self, state: State, R: wp.array) -> None:
@@ -994,6 +1021,21 @@ class System:
         """The matrix the linear solve uses, from the last `tangent`. The
         sparsity is analysed at the first call; later calls refill values."""
         total = self.block_count
+        rows, cols = self.rows, self.cols
+        if self.reduction is not None:
+            # The carried blocks follow the blocks of the terms and the
+            # diagonal in one longer list, with (row, column) pairs that are
+            # fixed once the terms have placed theirs.
+            if self._rows_all is None:
+                self.reduction.lay_out(self.rows.numpy()[:total], self.cols.numpy()[:total])
+                extra = self.reduction.carried
+                host = lambda own, carried: np.concatenate([own.numpy(), carried.numpy()]) if extra else own.numpy()
+                self._rows_all = wp.array(host(self.rows, self.reduction.rows), dtype=wp.int32, device=self.device)
+                self._cols_all = wp.array(host(self.cols, self.reduction.cols), dtype=wp.int32, device=self.device)
+                self.constrained_vals = wp.zeros(total + self.n + extra, dtype=mat33d, device=self.device)
+            rows, cols = self._rows_all, self._cols_all
+            if self.reduction.carried:
+                self.reduction.carry_blocks(self.vals, self.free, self.constrained_vals[total + self.n :])
         wp.launch(
             _constrain_blocks,
             dim=total + self.n,
@@ -1004,8 +1046,8 @@ class System:
         if self._map is None:
             self._map = warp.sparse.bsr_set_from_triplets(
                 self._A,
-                self.rows,
-                self.cols,
+                rows,
+                cols,
                 self.constrained_vals,
                 prune_numerical_zeros=False,
                 build_mapping=True,
@@ -1052,18 +1094,29 @@ class System:
         """y += alpha K x with the unconstrained K of the last `tangent`: the
         block buffer, and the terms that offer `apply_own_tangent`."""
         total = self.block_count
+        target = y
+        if self.reduction is not None:
+            # With dependent entries the product is that of the reduced
+            # matrix: the vector is spread to the dependent entries, K is
+            # applied, and the result is carried back to the masters.
+            x = wp.clone(x)
+            self.reduction.spread(x)
+            target = wp.zeros_like(y)
         wp.launch(
             _apply_blocks,
             dim=total,
             inputs=[self.rows, self.cols, self.vals, x, alpha],
-            outputs=[y],
+            outputs=[target],
             device=self.device,
         )
         # A term whose blocks are in a matrix of its own may add its product
         # itself (sticky contact: an attached node that the input moves).
         for term in self.terms:
             if hasattr(term, "apply_own_tangent"):
-                term.apply_own_tangent(x, y, alpha)
+                term.apply_own_tangent(x, target, alpha)
+        if self.reduction is not None:
+            self.reduction.carry_residual(target)
+            wp.launch(_add_vectors, dim=self.n, inputs=[target], outputs=[y], device=self.device)
 
     def matrix(self):
         """The unconstrained K of the last `tangent` as a matrix of its own.

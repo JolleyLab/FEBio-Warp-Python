@@ -464,6 +464,11 @@ class _Directions:
 
 
 def _check_terms(system: System) -> None:
+    if getattr(system, "reduction", None) is not None:
+        raise NotImplementedError(
+            "sensitivities through a system with dependent entries (a rigid body with unknowns, a linear "
+            "constraint) are not built"
+        )
     for term in system.terms:
         # As in the adjoint: a term whose history is not kept per state.
         if not getattr(term, "adjoint_ready", True):
