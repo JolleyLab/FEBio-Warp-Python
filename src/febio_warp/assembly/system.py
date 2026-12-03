@@ -626,6 +626,24 @@ class System:
         # 1 at the entries of the variable `rotation` (beam nodes), or None
         # for a model without any.
         mask = fields.rotation_mask()
+        # A beam whose nodal rotation is a rotation vector that an iterate
+        # adds to (elements/invariant_beam_domain.py) is not under FEBio's
+        # rule: its entries are updated as displacements are.
+        febio_rule = np.zeros_like(mask)
+        added = np.zeros_like(mask)
+        for term in terms:
+            # A beam part says which rule its rotation entries follow
+            # (`additive_rotations`: True for the invariant beam, False for
+            # FEBio's); other terms have no rotation entries of their own.
+            rule = getattr(term, "additive_rotations", None)
+            if rule is not None:
+                (added if rule else febio_rule)[np.asarray(term.rotation_entries).reshape(-1)] = 1
+        if (febio_rule & added).any():
+            raise NotImplementedError(
+                "a node is shared by a linear-beam part and an invariant-beam part: their rotations follow "
+                "different rules of update"
+            )
+        mask[added == 1] = 0
         self.is_rotation = wp.array(mask, dtype=wp.int32, device=device) if mask.any() else None
 
         # One block buffer for the whole system: a slice per term, then one

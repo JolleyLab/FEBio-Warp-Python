@@ -53,6 +53,18 @@ Different, and why
     (materials/uniaxial.py): stress and tangent from the logarithmic stretch.
     A nonlinear chord law can replace the linear one without touching this
     file (decision C2).
+
+A law with history (not in FEBio's truss)
+    A uniaxial law with history (materials/uniaxial.py; the superelastic
+    placeholder of materials/models/nitinol.py) keeps one state vector per
+    truss: committed and trial arrays, committed when a time step
+    converges, with each converged State holding the pair it started from
+    and ended with (elements/point_history.py; the brick domain does the
+    same at its integration points). The law is given the logarithmic
+    stretch as its strain and returns the Kirchhoff stress, as the laws
+    without history. The reverse and the forward sweep over the steps of a
+    run carry the sensitivity of the history (sensitivity/over_steps.py,
+    sensitivity/forward.py).
 """
 
 # No `from __future__ import annotations` here: the kernels below are built in a
@@ -71,8 +83,9 @@ from .line2 import (
     axial_internal_force,
     axial_stiffness,
     geometric_length,
-    require_no_history,
+    uniaxial_has_history,
 )
+from .point_history import PointHistory
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -84,9 +97,12 @@ def _make_update(model: UniaxialModel):
     """The update kernel of a truss domain for one uniaxial law."""
     if model in _KERNELS:
         return _KERNELS[model]
-    require_no_history(model)
     law = model.update
     pvec = model.param_vector(wp.float64)
+    if uniaxial_has_history(model):
+        kernel = wp.kernel(_history_update(law, pvec, model.state_vector(wp.float64)), module="unique")
+        _KERNELS[model] = kernel
+        return kernel
 
     def update(
         X: wp.array2d(dtype=vec3d),  # (E, 2) reference positions
@@ -136,6 +152,59 @@ def _make_update(model: UniaxialModel):
     return kernel
 
 
+def _history_update(law, pvec, svec):
+    """The update of a truss whose law has history: as the one without, with
+    the committed state read and the trial state written."""
+
+    def update(
+        X: wp.array2d(dtype=vec3d),
+        emap: wp.array2d(dtype=wp.int32),
+        u: wp.array(dtype=vec3d),
+        rest_length: wp.array(dtype=wp.float64),
+        area: wp.array(dtype=wp.float64),
+        region: wp.array(dtype=wp.int32),
+        params: wp.array(dtype=pvec),
+        committed: wp.array(dtype=svec),  # (E,) history at the last converged time step
+        length: wp.array(dtype=wp.float64),
+        axis: wp.array(dtype=vec3d),
+        stretch: wp.array(dtype=wp.float64),
+        tau: wp.array(dtype=wp.float64),
+        axial_force: wp.array(dtype=wp.float64),
+        axial_tangent: wp.array(dtype=wp.float64),
+        status: wp.array(dtype=wp.int32),
+        trial: wp.array(dtype=svec),  # (E,) history of this iterate
+    ):
+        """A truss that fails keeps its committed history, so the trial
+        array is always defined; the status stops the time step from being
+        committed."""
+        i = wp.tid()
+        r = (X[i, 1] + u[emap[i, 1]]) - (X[i, 0] + u[emap[i, 0]])
+        l = wp.length(r)
+        L = rest_length[i]
+        if l > wp.float64(0.0) and L > wp.float64(0.0):
+            lam = l / L
+            t, Et, new_state = law(wp.log(lam), params[region[i]], committed[i])
+            V = L * area[i]
+            N = t * V / l
+            if wp.isfinite(N):
+                length[i] = l
+                axis[i] = r / l
+                stretch[i] = lam
+                tau[i] = t
+                axial_force[i] = N
+                axial_tangent[i] = V / (l * l) * (Et - t)
+                status[i] = wp.static(OK)
+                trial[i] = new_state
+            else:
+                status[i] = wp.static(NON_FINITE)
+                trial[i] = committed[i]
+        else:
+            status[i] = wp.static(NEGATIVE_JACOBIAN)
+            trial[i] = committed[i]
+
+    return update
+
+
 @wp.kernel
 def _truss_mass(
     area: wp.array(dtype=wp.float64),  # (E,) A, reference
@@ -170,7 +239,7 @@ def _truss_lumped_mass(
     wp.atomic_add(out, emap[i, 1], m)
 
 
-class TrussDomain(AxialOutputs, Term):
+class TrussDomain(PointHistory, AxialOutputs, Term):
     """One part of two-node trusses with one truss material: FEBio "linear-truss".
 
     Args:
@@ -250,6 +319,10 @@ class TrussDomain(AxialOutputs, Term):
         self.status = wp.zeros(E, dtype=wp.int32, **dev)
         # Four 3x3 blocks per element, at fixed (row, column) positions.
         self.block_count = 4 * E
+        # A law with history: one state vector per truss.
+        if uniaxial_has_history(model):
+            rows = np.tile(np.asarray(model.initial_state, dtype=np.float64), (E, 1))
+            self._init_history(model.state_vector(wp.float64), rows)
 
     def _new_data(self, requires_grad: bool) -> dict:
         opts = dict(device=self.device, requires_grad=requires_grad)
@@ -263,29 +336,33 @@ class TrussDomain(AxialOutputs, Term):
             axial_tangent=wp.zeros(E, dtype=wp.float64, **opts),
         )
 
-    def _launch_update(self, state: State, data: dict, status: wp.array) -> None:
-        wp.launch(
-            self._update,
-            dim=self.count,
-            # FELinearTrussDomain::Update: the ends at alpha_f x + (1 - alpha_f) x_n
-            # (State.domain_u; the end of the time step when alpha_f = 1).
-            inputs=[self.X, self.emap, state.domain_u, self.rest_length, self.area, self.region, self.params],
-            outputs=[
-                data["length"],
-                data["axis"],
-                data["stretch"],
-                data["tau"],
-                data["axial_force"],
-                data["axial_tangent"],
-                status,
-            ],
-            device=self.device,
-        )
+    def _launch_update(self, state: State, data: dict, status: wp.array, trial: wp.array | None = None) -> None:
+        # FELinearTrussDomain::Update: the ends at alpha_f x + (1 - alpha_f) x_n
+        # (State.domain_u; the end of the time step when alpha_f = 1).
+        inputs = [self.X, self.emap, state.domain_u, self.rest_length, self.area, self.region, self.params]
+        outputs = [
+            data["length"],
+            data["axis"],
+            data["stretch"],
+            data["tau"],
+            data["axial_force"],
+            data["axial_tangent"],
+            status,
+        ]
+        if self.history:
+            # From the history the State holds, or the committed one. Only
+            # `update` writes the domain's trial array; an output evaluated
+            # on the side gets one of its own.
+            inputs.append(self._history_start(state))
+            outputs.append(self._new_trial() if trial is None else trial)
+        wp.launch(self._update, dim=self.count, inputs=inputs, outputs=outputs, device=self.device)
 
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
-        self._launch_update(state, self.data, self.status)
+        self._launch_update(state, self.data, self.status, self.trial if self.history else None)
+        if self.history:
+            self._history_evaluated(state, self._history_start(state))
         return int(self.status.numpy().max()) if self.count else OK
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:

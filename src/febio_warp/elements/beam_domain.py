@@ -553,6 +553,15 @@ class BeamDomain(Term):
     #: State does not hold: no gradient through this term yet
     #: (docs/design/beams.md, section 6).
     adjoint_ready = False
+    #: The rotation entries of this part follow FEBio's rule of update for a
+    #: beam node, composed and not added (assembly/system.py reads this; the
+    #: invariant beam has True).
+    additive_rotations = False
+
+    @property
+    def rotation_entries(self) -> np.ndarray:
+        """(E, nodes) the rotation entries of the elements."""
+        return self.emap.numpy()[:, self.nodes :]
 
     def __init__(self, name, element_type, X, displacement_entries, rotation_entries, params, n_entries, device):
         self.name = name

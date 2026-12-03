@@ -372,11 +372,17 @@ class FieldTable:
         return out
 
 
+#: The materials that make a line part a beam: FEBio's, and the fiber
+#: section of this code (elements/fiber_beam_domain.py; not a FEBio type).
+BEAM_MATERIALS = ("linear-beam", "superelastic beam")
+
+
 def is_beam_material(model, dom) -> bool:
-    """True if a line part has FEBio's beam material, "linear-beam", and so
-    runs as FEElasticBeamDomain with a rotation at its nodes."""
+    """True if a line part has a beam material (FEBio's "linear-beam", or
+    "superelastic beam" of this code), and so runs as FEElasticBeamDomain
+    with a rotation at its nodes."""
     try:
-        return model.material(dom.material).type == "linear-beam"
+        return model.material(dom.material).type in BEAM_MATERIALS
     except KeyError:
         return False
 

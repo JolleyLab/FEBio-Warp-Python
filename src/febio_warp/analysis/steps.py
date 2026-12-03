@@ -55,13 +55,13 @@ from ..constraints import (
 )
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import body_nodes, rigid_unknowns
-from ..contact import edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
+from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED, CoverageError
 from ..discretization.fields import FIXED, PRESCRIBED, build_field_table, is_beam_material
-from ..elements import beam_domain, three_field_domain
+from ..elements import beam_domain, fiber_beam_domain, invariant_beam_domain, three_field_domain
 from ..elements.brick_domain import BrickDomain, point_mean
 from ..elements.fem_domain import ELEMENTS as FEM_ELEMENTS
 from ..elements.fem_domain import FemSolidDomain
@@ -78,7 +78,8 @@ from ..elements.line_builders import (
     truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
-from ..materials.febio import bind_material, with_element_axes
+from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
+from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
@@ -106,16 +107,61 @@ def is_beam(model, block, dom) -> bool:
     return dom.kind == "BeamDomain" and block.febio_type in beam_domain.ELEMENTS and is_beam_material(model, dom)
 
 
+INVARIANT_BEAM_NOTE = (
+    "not a FEBio domain: FEBio-Warp only, FEBio will not read this input. A two-node beam whose state is a "
+    "function of its nodal rotation vectors, for gradients; with FEBio's linear-beam material it converges to "
+    "FEBio's beam under mesh refinement"
+)
+
+
+def is_invariant_beam(block, dom) -> bool:
+    """A beam part whose domain asks for the strain-invariant element."""
+    return dom.params.attrs.get("type") == invariant_beam_domain.TYPE and block.febio_type == "line2"
+
+
 def beam_coverage(model, block, dom) -> list:
     """Coverage rows of a beam part: the domain, its settings, its material."""
     where = f"part {block.name}"
     material = model.material(dom.material)
-    rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, "")]
-    if dom.params.attrs.get("type") not in (None, beam_domain.TYPE):
+    if is_invariant_beam(block, dom):
+        rows = [
+            ("domain", f"{invariant_beam_domain.TYPE}, {block.febio_type}", IMPLEMENTED, where, INVARIANT_BEAM_NOTE)
+        ]
+        if material.type not in (beam_domain.TYPE, SUPERELASTIC_BEAM):
+            rows.append(("material", material.type, NOT_SUPPORTED, where, f"on an {invariant_beam_domain.TYPE} part"))
+        for step in model.steps:
+            ti = TimeIntegration.from_control(step.control)
+            if ti is not None and ti.alpha_f != 1.0:
+                rows.append(
+                    (
+                        "analysis",
+                        "DYNAMIC",
+                        NOT_SUPPORTED,
+                        f"step {step.id}: {where}",
+                        "alpha_f below 1 is not built for it",
+                    )
+                )
+        if is_dynamic(model):
+            rows.append(
+                (
+                    "domain",
+                    "rotary inertia",
+                    IMPLEMENTED,
+                    where,
+                    "one number at each node, on the rotation vector (no gyroscopic term): for slender wire",
+                )
+            )
+    else:
+        rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, "")]
+    if dom.params.attrs.get("type") not in (None, beam_domain.TYPE, invariant_beam_domain.TYPE):
         rows.append(("domain", str(dom.params.attrs.get("type")), NOT_SUPPORTED, where, "with a linear-beam material"))
+    if dom.params.attrs.get("type") == invariant_beam_domain.TYPE and block.febio_type != "line2":
+        rows.append(("domain", f"{invariant_beam_domain.TYPE}, {block.febio_type}", NOT_SUPPORTED, where, "line2 only"))
     for c in dom.params.children:
         rows.append(("domain setting", c.tag, NOT_SUPPORTED, where, ""))
     dynamic = is_dynamic(model)
+    if material.type == SUPERELASTIC_BEAM:
+        return rows + fiber_beam_coverage(material, dynamic)
     rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
     for c in material.params.children:
         if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)) or c.attrs.get("lc"):
@@ -124,6 +170,47 @@ def beam_coverage(model, block, dom) -> list:
             rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
         else:
             rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", ""))
+    return rows
+
+
+#: What a "superelastic beam" material gives beside the law: FEBio's beam
+#: parameters (E is the law's modulus of austenite) and the section rule.
+FIBER_BEAM_SECTION = ("G", "A", "A1", "A2", "I1", "I2", "section", "section_points")
+
+
+def fiber_beam_material(material):
+    """A "superelastic beam" material -> (beam parameters in FEBio's order,
+    law, law values, section shape, section points, issues)."""
+    issues = []
+    record = material.params
+    law, values, density, issues = resolve_superelastic_law(
+        record, issues, SUPERELASTIC_BEAM, also=FIBER_BEAM_SECTION, two_moduli=True
+    )
+    refuse = lambda name, why: issues.append(
+        MaterialIssue("material parameter", f"{SUPERELASTIC_BEAM}.{name}", NOT_SUPPORTED, why)
+    )
+    numbers = {name: float(record.get(name, 0.0)) for name in ("G", "A", "A1", "A2", "I1", "I2")}
+    for name in ("A", "I1", "I2"):
+        if not numbers[name] > 0.0:
+            refuse(name, f"{name} must be positive: the fibers are placed from A, I1 and I2")
+    shape = str(record.get("section", "round"))
+    if shape not in fiber_beam_domain.SHAPES:
+        refuse("section", f"must be one of {fiber_beam_domain.SHAPES}")
+    points = int(record.get("section_points", 4))
+    if points < 1 or (shape == "rectangular" and points < 2):
+        refuse("section_points", "must be at least 1, and at least 2 for a rectangular section")
+    if law is None or any(i.status == NOT_SUPPORTED for i in issues):
+        return None, None, None, shape, points, issues
+    params = [density, values[0], *[numbers[name] for name in ("G", "A", "A1", "A2", "I1", "I2")]]
+    return params, law, values, shape, points, issues
+
+
+def fiber_beam_coverage(material, dynamic: bool) -> list:
+    where = f"material {material.name}"
+    *_, issues = fiber_beam_material(material)
+    rows = [(i.category, i.febio_name, i.status, where, i.note) for i in issues]
+    if not dynamic:
+        rows.append(("material parameter", "density", NO_EFFECT, where, "static analysis"))
     return rows
 
 
@@ -365,7 +452,16 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
 def constraint_support(record, model):
     """Coverage of one record of a Constraints section: (status, note), or
     None for a constraint this run path does not know."""
-    for module in (slide_line, edge_to_surface, prestrain_constraint, node_distance, linear_constraint_set, rigid_wall):
+    modules = (
+        slide_line,
+        edge_to_surface,
+        edge_sliding,
+        prestrain_constraint,
+        node_distance,
+        linear_constraint_set,
+        rigid_wall,
+    )
+    for module in modules:
         known = module.inspect_constraint(record, model)
         if known is not None:
             return known
@@ -463,9 +559,50 @@ def select_domain(
         return rigid.RigidBodyPart(block.name, *part_nodal_mass(model, block, fields))
     if is_beam(model, block, dom):
         material = model.material(dom.material)
+        if material.type == SUPERELASTIC_BEAM and is_invariant_beam(block, dom):
+            params, law, values, shape, points, _ = fiber_beam_material(material)
+            return invariant_beam_domain.InvariantBeamDomain(
+                block.name,
+                model.mesh.nodes[block.connectivity],
+                fields.entries_of("displacement", block.connectivity),
+                fields.entries_of("rotation", block.connectivity),
+                params,
+                fields.count,
+                device,
+                law=law,
+                law_params=values,
+                shape=shape,
+                points=points,
+            )
+        if material.type == SUPERELASTIC_BEAM:
+            params, law, values, shape, points, _ = fiber_beam_material(material)
+            return fiber_beam_domain.FiberBeamDomain(
+                block.name,
+                block.febio_type,
+                model.mesh.nodes[block.connectivity],
+                fields.entries_of("displacement", block.connectivity),
+                fields.entries_of("rotation", block.connectivity),
+                params,
+                fields.count,
+                device,
+                law=law,
+                law_params=values,
+                shape=shape,
+                points=points,
+            )
         # FEElasticBeamMaterial: density 1 and everything else 0 unless given.
         defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
         params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
+        if is_invariant_beam(block, dom):
+            return invariant_beam_domain.InvariantBeamDomain(
+                block.name,
+                model.mesh.nodes[block.connectivity],
+                fields.entries_of("displacement", block.connectivity),
+                fields.entries_of("rotation", block.connectivity),
+                params,
+                fields.count,
+                device,
+            )
         return beam_domain.BeamDomain(
             block.name,
             block.febio_type,
@@ -896,8 +1033,11 @@ def build_system(
                     constraint = prestrain_constraint.build(r, model, terms, device)
                     if constraint is not None:
                         augmentations.append(constraint)
-                if r.type == edge_to_surface.TYPE:
-                    terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device))
+                if r.type == edge_sliding.TYPE:
+                    terms.append(edge_sliding.EdgeSliding(r, model, fields, device))
+                if r.type in edge_to_surface.TYPES:
+                    tier = edge_to_surface.tier_of(r, contact)
+                    terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))
                 if r.type == rigid_wall.TYPE:
                     terms.append(rigid_wall.RigidWall(r, model, fields, device))
                 if r.type == slide_line.TYPE:
@@ -1120,7 +1260,7 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
                 for name, values in term.plot_by_set(variable).items():
                     out.discrete.setdefault(name, {})[variable] = values
             continue
-        if getattr(term, "febio_type", "") == beam_domain.TYPE:
+        if getattr(term, "febio_type", "") in (beam_domain.TYPE, invariant_beam_domain.TYPE):
             # A beam has section resultants, kept under FEBio's plot
             # variable names, and no stress tensor here.
             out.beam[term.name] = {name: term.plot(name) for name in beam_domain.PLOT_VARIABLES}

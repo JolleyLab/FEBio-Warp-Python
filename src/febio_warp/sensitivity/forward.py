@@ -76,6 +76,16 @@ Materials with history (docs/design/nitinol.md, stage 3)
     through it. Per step and direction this is one more evaluation of the
     update for each point of the stencil, on the parts with history.
 
+    Not across a switch of a law. The differences are two-sided, and the
+    partial derivatives of a law with branches (a superelastic law at a
+    point that sits on a transformation surface: every point of a part that
+    is holding still on a plateau) differ on the two sides, though the
+    derivative along the run does not. A difference across such a switch
+    is the mean of two branches and the column would be wrong, so each
+    difference is checked against the value at the state itself, and a
+    kink is refused (`_require_smooth`). The reverse sweep replays one
+    branch on a tape and is right there (docs/design/nitinol.md, 5.5).
+
     First version: dq is kept on the host, (directions, points, state size)
     per part, and with a part with history the directions are differenced
     one at a time and over the whole residual (`share` and `local` are not
@@ -499,6 +509,42 @@ def _residual_columns(system: System, state: State, dirs: _Directions, out: wp.a
     _timed(system, "seconds_columns", start)
 
 
+#: A difference is looked at again when the second difference of its two
+#: nearest points is more than this part of the first (for a smooth
+#: function with a slope the ratio is of the order of the step)...
+KINK = 1e-2
+#: ... and more than this part of the size of the numbers differenced, so
+#: that round-off in a difference that is zero does not count.
+KINK_FLOOR = 1e-9
+#: Looked at again at twice the step: the second difference of a smooth
+#: function grows by 4 (a curvature with no slope, as for an anchor moved
+#: out of the plane of a truss), that of a kink by 2. Below this it is a kink.
+KINK_GROWTH = 3.0
+
+
+def _require_smooth(evaluate, near: dict, base: np.ndarray, scale: float, what: str, state: State) -> None:
+    """Refuse a central difference that straddles a kink.
+
+    near: {1.0: f(+h), -1.0: f(-h)}. base: f(0). scale: the size of the
+    numbers f is made of (for a residual, which is zero at a converged
+    state, that of its forces). evaluate(offset): f at offset h, called
+    only when the difference looks suspicious.
+    """
+    first = abs(near[1.0] - near[-1.0]).max()
+    second = abs(near[1.0] + near[-1.0] - 2.0 * base).max()
+    if not (second > KINK * first and second > KINK_FLOOR * scale):
+        return
+    wider = abs(evaluate(2.0) + evaluate(-2.0) - 2.0 * base).max()
+    if wider > KINK_GROWTH * second:
+        return
+    raise NotImplementedError(
+        f"run_sensitivity: at the state of time {state.time:g} the {what} is not smooth along a parameter "
+        "direction: a point of a material with history sits on a switch of its law (a point holding still "
+        "on a transformation plateau, say), where the forward sweep's two-sided difference is wrong. The "
+        "reverse sweep is right there: use sensitivity.over_steps.run_gradient"
+    )
+
+
 def _history_terms(system: System) -> list:
     return [term for term in system.all_terms if getattr(term, "history", False)]
 
@@ -536,21 +582,47 @@ class _HistoryColumns:
         system, dirs = self.system, self.dirs
         held = self.held(state)
         start = time.perf_counter()
+        free = system.fields.free
+        system.update(state)
+        base = system.residual(state).numpy()
+        # The forces the residual is made of: the reactions at the
+        # constrained components are in it before it is masked.
+        scale = abs(base).max()
+        base = base * free
         for j in range(len(dirs)):
             h = dirs.steps[j]
-            for offset, weight in dirs.stencil:
+
+            def residual(offset, j=j, h=h):
                 dirs._set(j, offset)
                 moved = self._moved(state, held, j, offset * h)
                 system.update(moved)
                 STATS["residual_evaluations"] += 1
-                wp.launch(
-                    _add_to_row,
-                    dim=system.n,
-                    inputs=[system.residual(moved), weight / h, system.free, j],
-                    outputs=[out],
-                    device=system.device,
+                return system.residual(moved)
+
+            try:
+                near = {}
+                for offset, weight in dirs.stencil:
+                    R = residual(offset)
+                    if abs(offset) == 1.0:
+                        near[offset] = R.numpy() * free
+                    wp.launch(
+                        _add_to_row,
+                        dim=system.n,
+                        inputs=[R, weight / h, system.free, j],
+                        outputs=[out],
+                        device=system.device,
+                    )
+                _require_smooth(
+                    lambda offset: residual(offset).numpy() * free,
+                    near,
+                    base,
+                    max(scale, abs(near[1.0]).max()),
+                    "residual",
+                    state,
                 )
-            dirs._restore(j)
+            finally:
+                # Also when the difference is refused: the parameters back.
+                dirs._restore(j)
         _timed(system, "seconds_columns", start)
 
     def advance(self, state: State, dU: wp.array) -> None:
@@ -566,17 +638,35 @@ class _HistoryColumns:
         start = time.perf_counter()
         for j in range(len(dirs)):
             h = dirs.steps[j]
-            total = dict.fromkeys(new, 0.0)
-            for offset, weight in dirs.stencil:
+
+            def trial(offset, term, j=j, h=h):
                 dirs._set(j, offset)
                 at = wp.array(u + offset * h * du[j], dtype=vec3d, device=system.device)
-                moved = self._moved(state, held, j, offset * h, at)
+                term.update(self._moved(state, held, j, offset * h, at))
+                return term.trial.numpy().copy()  # on a CPU device numpy() is a view
+
+            try:
                 for term in held:
-                    term.update(moved)
-                    total[term.name] = total[term.name] + (weight / h) * term.trial.numpy()
-            dirs._restore(j)
-            for name, value in total.items():
-                new[name].append(value)
+                    total, near = 0.0, {}
+                    for offset, weight in dirs.stencil:
+                        value = trial(offset, term)
+                        total = total + (weight / h) * value
+                        if abs(offset) == 1.0:
+                            near[offset] = value
+                    # Against the history the state ended with in the run.
+                    ended = state.history[term.name][1].numpy()
+                    _require_smooth(
+                        lambda offset, term=term: trial(offset, term),
+                        near,
+                        ended,
+                        abs(ended).max(),
+                        f"history of {term.name!r}",
+                        state,
+                    )
+                    new[term.name].append(total)
+            finally:
+                # Also when the difference is refused: the parameters back.
+                dirs._restore(j)
         for name, rows in new.items():
             self.dq[name] = np.array(rows)
         _timed(system, "seconds_columns", start)

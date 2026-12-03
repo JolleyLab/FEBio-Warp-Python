@@ -27,11 +27,14 @@ scale = 1 and measure = elongation.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 
 from .febio import IMPLEMENTED, NOT_SUPPORTED, MaterialIssue
 from .models.linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .models.linear_truss import LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
+from .models.nitinol import NITINOL_SUPERELASTIC_TWO_MODULI, NITINOL_SUPERELASTIC_UNIAXIAL, asymmetry_from_alpha
 from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring
 from .models.ogden import C_NAMES, M_NAMES
 from .models.ogden_truss import OGDEN_TRUSS, SMOOTH_TENSION_ONLY_OGDEN_TRUSS, TENSION_ONLY_OGDEN_TRUSS
@@ -51,6 +54,22 @@ def _failed(issues) -> bool:
     return any(i.status == NOT_SUPPORTED for i in issues)
 
 
+#: The uniaxial superelastic placeholder (materials/models/nitinol.py) as a
+#: truss material. Not a FEBio type, and the first truss law with history.
+#: Its equations are the linear rule of Auricchio and Taylor (1997) in
+#: uniaxial stress, without that paper's tension-compression asymmetry; the
+#: coverage report says what it is for on every input that uses it.
+SUPERELASTIC_TRUSS = "superelastic truss"
+#: The same law over the fibers of a beam's cross section
+#: (elements/fiber_beam_domain.py). Not a FEBio type.
+SUPERELASTIC_BEAM = "superelastic beam"
+SUPERELASTIC_NOTE = (
+    "a published uniaxial superelastic law with linear kinetic rules (Auricchio and Taylor 1997; with "
+    "E_martensite, alpha or compression ratios, Auricchio and Sacco 1997 and Auricchio, Taylor and Lubliner 1997; "
+    "materials/models/nitinol.py), with no constants of a device alloy: for exercising history and gradients, "
+    "not for device results"
+)
+
 # Truss material type strings and their laws. "tension-only linear truss" is
 # not a FEBio type: it has the parameters of "linear truss" and no stress in
 # compression. "smooth tension-only linear truss" is not one either: the
@@ -65,6 +84,7 @@ TRUSS_LAWS = {
     "Ogden truss": OGDEN_TRUSS,
     "tension-only Ogden truss": TENSION_ONLY_OGDEN_TRUSS,
     "smooth tension-only Ogden truss": SMOOTH_TENSION_ONLY_OGDEN_TRUSS,
+    SUPERELASTIC_TRUSS: NITINOL_SUPERELASTIC_UNIAXIAL,
 }
 OGDEN_TRUSS_TYPES = ("Ogden truss", "tension-only Ogden truss", "smooth tension-only Ogden truss")
 FEBIO_WARP_ONLY = "not a FEBio material: FEBio-Warp only, FEBio will not read this input"
@@ -75,6 +95,8 @@ FEBIO_WARP_ONLY_TYPES = (
     "smooth tension-only linear truss",
     "smooth tension-only linear spring",
     *OGDEN_TRUSS_TYPES,
+    SUPERELASTIC_TRUSS,
+    SUPERELASTIC_BEAM,
 )
 
 
@@ -90,6 +112,8 @@ def resolve_truss_material(material):
     if febio_type not in TRUSS_LAWS:
         issues.append(MaterialIssue("material", str(febio_type), NOT_SUPPORTED, "not a truss material"))
         return None, None, None, issues
+    if febio_type == SUPERELASTIC_TRUSS:
+        return _resolve_superelastic_truss(record, issues)
     smooth = febio_type.startswith("smooth ")
     ogden = febio_type in OGDEN_TRUSS_TYPES
     names = (*C_NAMES, *M_NAMES, "density") if ogden else ("E", "v", "density")
@@ -135,6 +159,74 @@ def resolve_truss_material(material):
     issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, note))
     values = [float(E), v, w] if smooth else [float(E), v]
     return TRUSS_LAWS[febio_type], values, float(record.get("density", 1.0)), issues
+
+
+def _resolve_superelastic_truss(record, issues):
+    return resolve_superelastic_law(record, issues, SUPERELASTIC_TRUSS)
+
+
+def resolve_superelastic_law(record, issues, febio_type, also=(), two_moduli=False):
+    """The uniaxial superelastic law of a material record -> (law, values,
+    density, issues). `also` names the children that belong to the element
+    and not to the law (the section of a beam); `two_moduli` asks for the
+    law with two moduli whatever the record gives.
+
+    "superelastic truss": E, eps_L and the four transformation stresses,
+    all required, with s_MA_f < s_MA_s < s_AM_s < s_AM_f as the law's
+    closed-form update assumes. With `E_martensite`, `alpha`, or
+    `compression_stress_ratio` and `compression_strain_ratio`, it is the
+    law with two moduli and different tension and compression
+    (NITINOL_SUPERELASTIC_TWO_MODULI): E is then the modulus of austenite,
+    E_martensite defaults to it, and compression to the same as tension."""
+    law = NITINOL_SUPERELASTIC_UNIAXIAL
+    name_of = lambda parameter: f"{febio_type}.{parameter}"
+    refuse = lambda parameter, why: issues.append(
+        MaterialIssue("material parameter", name_of(parameter), NOT_SUPPORTED, why)
+    )
+    more = ("E_martensite", "alpha", "compression_stress_ratio", "compression_strain_ratio")
+    extended = two_moduli or any(record.get(name) is not None for name in more)
+    _unknown_children(record, (*law.param_names, *more, "density", *also), febio_type, issues)
+    values = {}
+    for name in law.param_names:
+        given = record.get(name)
+        if given is None or not float(given) > 0.0:
+            refuse(name, f"{name} must be positive")
+        else:
+            values[name] = float(given)
+    if not _failed(issues):
+        order = ("s_MA_f", "s_MA_s", "s_AM_s", "s_AM_f")
+        if not all(values[a] < values[b] for a, b in itertools.pairwise(order)):
+            refuse("s_AM_s", "the transformation stresses must be ordered s_MA_f < s_MA_s < s_AM_s < s_AM_f")
+    E_S = float(record.get("E_martensite", values.get("E", 1.0)))
+    if not E_S > 0.0:
+        refuse("E_martensite", "E_martensite must be positive")
+    # Tension and compression apart: by the alpha of Auricchio, Taylor and
+    # Lubliner, or by the two ratios themselves.
+    ratios = [record.get("compression_stress_ratio"), record.get("compression_strain_ratio")]
+    alpha = record.get("alpha")
+    if alpha is not None and any(r is not None for r in ratios):
+        refuse("alpha", "give alpha or the compression ratios, not both")
+    r_stress, r_strain = 1.0, 1.0
+    if alpha is not None:
+        # The loading function is |sigma| (sqrt(2/3) - alpha) in compression.
+        if not 0.0 <= float(alpha) < np.sqrt(2.0 / 3.0):
+            refuse("alpha", "alpha must be in [0, sqrt(2/3))")
+        else:
+            r_stress, r_strain = asymmetry_from_alpha(float(alpha))
+    else:
+        r_stress = float(ratios[0]) if ratios[0] is not None else 1.0
+        r_strain = float(ratios[1]) if ratios[1] is not None else 1.0
+        for name, value in (("compression_stress_ratio", r_stress), ("compression_strain_ratio", r_strain)):
+            if not value > 0.0:
+                refuse(name, f"{name} must be positive")
+    if _failed(issues):
+        return None, None, None, issues
+    issues.insert(0, MaterialIssue("material", febio_type, IMPLEMENTED, f"{FEBIO_WARP_ONLY}; {SUPERELASTIC_NOTE}"))
+    density = float(record.get("density", 1.0))
+    if extended:
+        rest = [values[name] for name in law.param_names[1:]]
+        return NITINOL_SUPERELASTIC_TWO_MODULI, [values["E"], E_S, *rest, r_stress, r_strain], density, issues
+    return law, [values[name] for name in law.param_names], density, issues
 
 
 def resolve_discrete_material(record):

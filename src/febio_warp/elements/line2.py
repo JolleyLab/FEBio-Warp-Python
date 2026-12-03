@@ -42,16 +42,22 @@ import warp as wp
 from ..assembly.system import State
 
 
-def require_no_history(model) -> None:
-    """Both domains call laws without history so far (linear truss, springs).
+def uniaxial_has_history(model) -> bool:
+    """True for a uniaxial law that keeps history. A law without any has one
+    state entry that is always zero (materials/uniaxial.py)."""
+    return tuple(model.initial_state) != (0.0,)
 
-    A law with history (a superelastic chord or strut, say) needs committed
-    and trial state arrays on the domain, swapped on convergence as
-    materials/uniaxial.py describes. That is reserved, so such a law is
-    refused here and not run with its history ignored.
+
+def require_no_history(model) -> None:
+    """The discrete (spring) domain calls laws without history only.
+
+    A law with history needs committed and trial state arrays on the
+    domain, committed on convergence (elements/point_history.py). The truss
+    domain has them; for springs that is reserved, so such a law is refused
+    there and not run with its history ignored.
     """
-    if tuple(model.initial_state) != (0.0,):
-        raise NotImplementedError(f"{model.name}: uniaxial laws with history are not yet supported on line elements")
+    if uniaxial_has_history(model):
+        raise NotImplementedError(f"{model.name}: uniaxial laws with history are not yet supported on springs")
 
 
 @wp.kernel
