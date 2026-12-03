@@ -4156,6 +4156,11 @@ def main() -> None:
         sticky_grasp_free_arm(), 2, ["sticky", "rigid body", "unknowns", "DYNAMIC", "rigid_moment"])  # fmt: skip
     cases["bk_rigid_lid_target"] = (
         rigid_lid(release=True), 2, ["rigid body", "unknowns", "rigid_force", "rigid_moment", "TARGET", "relative"])  # fmt: skip
+    # The same in dynamic steps: the reaction a TARGET load reads then holds
+    # the inertia of the elements at the nodes of the body as well.
+    cases["bk_rigid_lid_target_dynamic"] = (
+        rigid_lid(release=True).replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>"), 2,
+        ["rigid body", "unknowns", "TARGET", "relative", "DYNAMIC"])  # fmt: skip
     cases["bk_rigid_tied_free"] = (
         _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).

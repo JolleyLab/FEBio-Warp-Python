@@ -899,6 +899,17 @@
   ]
  },
  {
+  "case": "bk_rigid_lid_target_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "relative",
+   "DYNAMIC"
+  ]
+ },
+ {
   "case": "bk_rigid_tied_free",
   "tier": 2,
   "tags": [
