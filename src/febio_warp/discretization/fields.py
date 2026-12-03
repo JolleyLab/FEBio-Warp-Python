@@ -44,7 +44,14 @@ import numpy as np
 
 from ..constraints import normal_displacement, prescribed_deformation
 from ..constraints.prescribed import nodal_scale
-from ..constraints.rigid_parts import fixed_rigid_materials, fixed_rigid_nodes, moving_rigid_nodes, rigid_motions
+from ..constraints.rigid_parts import (
+    body_nodes,
+    fixed_rigid_materials,
+    fixed_rigid_nodes,
+    moving_rigid_nodes,
+    rigid_motions,
+    rigid_unknowns,
+)
 from ..model import activity as model_activity
 
 # FEBio variable names, and the component tags FEBio uses for them in input
@@ -130,6 +137,28 @@ class RigidPrescribed:
 
 
 @dataclass
+class RigidBodyEntries:
+    """A rigid body with unknowns in the field table (constraints/rigid_system.py).
+
+    FEBio counterpart: the six equations of an FERigidBody (m_LM), which
+    follow those of the nodes. Here they are two entries after the node
+    entries: `displacement` holds the translation of the center of mass
+    (FEBio's Rx, Ry, Rz; m_Ut[0..2]) and `rotation` the rotation vector
+    (Ru, Rv, Rw; m_Ut[3..5]). Each component is free, fixed or prescribed
+    per analysis step like every other. The displacement entries of the
+    nodes of the body are DEPENDENT: they follow the body.
+    """
+
+    material: str
+    displacement: int  # entry index
+    rotation: int  # entry index
+    nodes: np.ndarray  # (n,) node indices: those of the parts and those tied to the body
+    node_entries: np.ndarray  # (n,) their displacement entries
+    center: np.ndarray  # (3,) the center of mass in the reference configuration
+    unknown: object = None  # the RigidUnknown of constraints/rigid_parts.py
+
+
+@dataclass
 class StepFields:
     """The state of every component while one analysis step runs.
 
@@ -171,6 +200,9 @@ class FieldTable:
     # (material name -> RigidMotion). The same in every step.
     rigid: list = field(default_factory=list)
     rigid_motions: dict = field(default_factory=dict)
+    # Rigid bodies with unknowns: RigidBodyEntries per body, in the order of
+    # their entries, which follow those of the nodes.
+    bodies: list = field(default_factory=list)
     # Factors of prescribed conditions that are parameters (`Prescribed.parameter`):
     # name -> array of one number. A host array when the table is built; the
     # System replaces each by a device array with a gradient
@@ -383,12 +415,22 @@ def build_field_table(model) -> FieldTable:
     entry = np.full(active.shape, -1, dtype=np.int32)
     entry[active] = np.arange(active.sum(), dtype=np.int32)
     count = int(active.sum())
+    # Rigid bodies with unknowns: two entries each, after those of the nodes
+    # (FERigidSolver::InitEquations numbers the bodies after the nodes).
+    unknowns = rigid_unknowns(model)
+    bodies = []
+    for name, nodes in body_nodes(model, list(unknowns)).items():
+        bodies.append(
+            RigidBodyEntries(name, count, count + 1, nodes, entry[nodes, 0], unknowns[name].center, unknowns[name])
+        )
+        count += 2
 
     table = FieldTable(
         variables=VARIABLES,
         entry=entry,
         count=count,
         bc=np.full((count, 3), FREE, dtype=np.int32),
+        bodies=bodies,
     )
     # Nodes that no element uses. FEBio excludes them from the analysis
     # (FEMesh::RemoveIsolatedVertices, called by FEModel::Init); here they
@@ -472,6 +514,8 @@ def build_field_table(model) -> FieldTable:
                 p.entries, p.scale = p.entries[keep], p.scale[keep]
                 if p.offset is not None:
                     p.offset = p.offset[keep]
+        for body in table.bodies:
+            _lay_body(table, body, s)
         zeroed = table.steps[s].zeroed
         if s > 0 and zeroed.any():
             # The first time step of the step: see FieldTable.set_step.
@@ -484,6 +528,51 @@ def build_field_table(model) -> FieldTable:
             table.steps[s].first = first
     table.set_step(0)
     return table
+
+
+def _lay_body(table: FieldTable, body: RigidBodyEntries, s: int) -> None:
+    """Lay one rigid body with unknowns on step s: the state of its six
+    components from the replay of FEBio's activation (rigid_parts), its
+    prescribed components as prescribed conditions on its two entries, and
+    its nodes as dependent entries, whatever a nodal condition says of them
+    (in FEBio a rigid node has no equation of its own).
+
+    `relative`: FEBio takes the value the component has when the condition
+    is activated (FERigidPrescribedBC::Activate, m_ref), which is the value
+    of the entry then; `FieldTable.activate` stores it for a condition
+    declared in a step. A condition of the model is activated at time zero,
+    where it is zero.
+    """
+    fields = table.steps[s]
+    e = body.node_entries
+    fields.bc[e] = DEPENDENT
+    fields.zeroed[e] = False
+    fields.released[e] = False
+    for p in fields.prescribed:
+        keep = ~np.isin(p.entries, e)
+        p.entries, p.scale = p.entries[keep], p.scale[keep]
+        if p.offset is not None:
+            p.offset = p.offset[keep]
+    for c, how in enumerate(body.unknown.steps[s]):
+        target = body.displacement if c < 3 else body.rotation
+        if how is None:
+            continue  # open: an unknown
+        if how.kind == "fixed":
+            fields.bc[target, c % 3] = FIXED
+            continue
+        fields.bc[target, c % 3] = PRESCRIBED
+        declared = how.reference_step if how.relative and how.reference_step > 0 else None
+        fields.prescribed.append(
+            Prescribed(
+                np.array([target], dtype=np.int32),
+                c % 3,
+                np.array([how.value]),
+                how.load_controller,
+                relative=how.relative and declared is not None,
+                declared=declared,
+                offset=np.zeros(1) if how.relative and declared is not None else None,
+            )
+        )
 
 
 class _HostParameter:

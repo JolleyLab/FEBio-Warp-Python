@@ -43,6 +43,7 @@ from .constraints.rigid_parts import (
     rigid_materials,
     rigid_motions,
     rigid_part_nodes,
+    rigid_unknowns,
     rotations_returned_to_zero,
 )
 from .coverage import (
@@ -85,14 +86,26 @@ DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
 ACTIVATED_AT_TIME_ZERO_ONLY = ("sliding-elastic",)
 
 
-def _rigid_support(record, model, moved: dict, fixed: set) -> tuple:
+def _open_components(unknown, model) -> str:
+    """The open components of a body with unknowns, step by step, in words."""
+    names = ("x", "y", "z", "Ru", "Rv", "Rw")
+    parts = []
+    for s, plan in enumerate(unknown.steps):
+        open_ = [names[c] for c, how in enumerate(plan) if how is None]
+        parts.append(f"step {model.steps[s].id}: {', '.join(open_) if open_ else 'none'}")
+    return "; ".join(parts)
+
+
+def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None = None) -> tuple:
     """(status, note) of one entry of a Rigid section: read when every body
-    it names is kept as geometry (constraints/rigid_parts.py)."""
+    it names is kept as geometry, or has unknowns that the run path solves
+    for (`unknowns`; constraints/rigid_parts.py)."""
     by_id = {str(m.id): m.name for m in model.materials}
+    unknowns = unknowns or {}
 
     def body(tag):
         rb = str(record.get(tag))
-        return rb if rb in moved else by_id.get(rb.split(".", maxsplit=1)[0])
+        return rb if rb in moved or rb in unknowns else by_id.get(rb.split(".", maxsplit=1)[0])
 
     if record.tag == "rigid_bc" and record.type in (RIGID_FIXED, RIGID_DISPLACEMENT, RIGID_ROTATION):
         name = body("rb")
@@ -100,6 +113,15 @@ def _rigid_support(record, model, moved: dict, fixed: set) -> tuple:
             return IMPLEMENTED, "the body is fixed in all six components"
         if name in moved:
             return IMPLEMENTED, "the body is moved by the input: no unknowns"
+        if name in unknowns:
+            return IMPLEMENTED, "the body has unknowns; open components, " + _open_components(unknowns[name], model)
+        return NOT_SUPPORTED, ""
+    if record.tag == "rigid_load" and record.type in ("rigid_force", "rigid_moment"):
+        name = body("rb")
+        if name in unknowns and any(load.name == (record.name or "") for load in unknowns[name].loads):
+            return IMPLEMENTED, "load_type LOAD: the value times its load curve on one component of the body"
+        if name in moved:
+            return IMPLEMENTED, "no effect: the body has no open component"
         return NOT_SUPPORTED, ""
     if record.tag == "rigid_connector" and record.type == RIGID_REVOLUTE:
         if body("body_a") in moved and body("body_b") in moved:
@@ -121,6 +143,7 @@ def inspect(
     constraint_support=None,
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
+    rigid_body_unknowns: bool = False,
     surface_conditions: bool = False,
     deformation_conditions: bool = False,
     three_field_support=None,
@@ -154,6 +177,9 @@ def inspect(
     `prescribed deformation` (constraints/prescribed_deformation.py).
     three_field_support: optional function (model, block, domain) -> bool,
     True for a part the run path runs as FEBio's three-field solid.
+    rigid_body_unknowns: True if the run path solves for the open components
+    of a rigid body (constraints/rigid_system.py), in static steps.
+
     tied_rigid_nodes: True if the run path reads the boundary condition
     "rigid", which ties a node set to a rigid body that is fixed or moved by
     the input.
@@ -201,6 +227,16 @@ def inspect(
     # Domains, elements and materials.
     fixed_rigid = fixed_rigid_materials(model)
     rigid_moved, rigid_problems = rigid_motions(model)
+    unknown_bodies = rigid_unknowns(model) if rigid_body_unknowns else {}
+    if unknown_bodies and any(str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps):
+        for name in unknown_bodies:
+            rep.add(
+                "material",
+                "rigid body",
+                NOT_SUPPORTED,
+                f"material {name}",
+                "a body with open components in a dynamic step: its mass and inertia are not built",
+            )
     for block in model.mesh.blocks:
         try:
             dom = model.domain_of(block.name)
@@ -220,26 +256,32 @@ def inspect(
             # (constraints/rigid_parts.py).
             fixed = dom.material in fixed_rigid
             moved = dom.material in rigid_moved and not fixed
+            unknown = dom.material in unknown_bodies
             rep.add(
                 "domain",
                 f"rigid, {block.febio_type}",
-                IMPLEMENTED if fixed or moved else NOT_SUPPORTED,
+                IMPLEMENTED if fixed or moved or unknown else NOT_SUPPORTED,
                 where,
                 "fixed rigid body: geometry only, nodes fixed"
                 if fixed
                 else "rigid body moved by the input: geometry only, nodes prescribed"
                 if moved
+                else "rigid body with unknowns: its nodes follow it; open components, "
+                + _open_components(unknown_bodies[dom.material], model)
+                if unknown
                 else "a rigid body that can move: " + rigid_problems.get(dom.material, ""),
             )
             rep.add(
                 "material",
                 "rigid body",
-                IMPLEMENTED if fixed or moved else NOT_SUPPORTED,
+                IMPLEMENTED if fixed or moved or unknown else NOT_SUPPORTED,
                 f"material {dom.material}",
                 "its parameters have no effect on a fixed body"
                 if fixed
                 else "only center_of_mass is used: the body has no unknowns, so no mass"
                 if moved
+                else "center_of_mass, or the centroid of its parts; no mass in a static step"
+                if unknown
                 else "",
             )
             continue
@@ -470,7 +512,7 @@ def inspect(
         for r in step.other:
             if r.tag == "Rigid":
                 for c in r.children:
-                    status, note = _rigid_support(c, model, rigid_moved, fixed_rigid)
+                    status, note = _rigid_support(c, model, rigid_moved, fixed_rigid, unknown_bodies)
                     rep.add("Rigid", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
                 continue
             if r.tag == "Constraints" and step_constraints:
@@ -497,7 +539,7 @@ def inspect(
             "from the value the body had, as in FEBio. To keep them, prescribe all three rotation components "
             "with relative 1 (zero for those to keep)",
         )
-    tied = rigid_moved if tied_rigid_nodes else None
+    tied = {**rigid_moved, **unknown_bodies} if tied_rigid_nodes else None
     for r in model.boundary:
         _inspect_bc(
             r,
@@ -535,7 +577,7 @@ def inspect(
             continue
         if r.tag == "Rigid":
             for c in r.children:
-                status, note = _rigid_support(c, model, rigid_moved, fixed_rigid)
+                status, note = _rigid_support(c, model, rigid_moved, fixed_rigid, unknown_bodies)
                 rep.add("Rigid", c.type or c.tag, status, c.name or "", note)
             continue
         if r.children:
@@ -769,6 +811,8 @@ def _tied_support(r, model, tied, in_step) -> tuple:
             continue
         if shell and nodes & set(np.unique(b.connectivity).tolist()):
             return NOT_SUPPORTED, f"nodes of shell part {b.name!r} (their shell displacements are clamped in FEBio)"
+    if not hasattr(tied[body], "moves"):
+        return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which has unknowns"
     how = "moved by the input" if tied[body].moves else "fixed"
     return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
 

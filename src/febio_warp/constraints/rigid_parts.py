@@ -89,11 +89,18 @@ Different, and why
     section 7: 4.4e-5 rad apart in the first time step, 4.2e-7 from the
     third on).
 
+A body with unknowns (December 2026)
+    A body with a component that no condition holds in some step is not
+    geometry: it is listed by `rigid_unknowns`, with the same replay of
+    activation, and solved for by constraints/rigid_system.py
+    (docs/design/rigid_bodies.md). `rigid_motions` still names it among the
+    bodies that are not geometry. `rigid_force` and `rigid_moment` with
+    load_type LOAD are read for it.
+
 Reserved, not implemented
-    A rigid body with an unknown component, rigid loads, initial
-    conditions, other connectors (decision W1 (b), B1 of
-    docs/design/constraints.md), a moving rigid shell part, and dropping the
-    nodes of a rigid body from the field table.
+    Initial conditions, the other load types, connectors under load
+    (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
+    a rigid body from the field table.
 """
 
 from __future__ import annotations
@@ -107,6 +114,11 @@ FIXED = "rigid_fixed"
 DISPLACEMENT = "rigid_displacement"
 ROTATION = "rigid_rotation"
 REVOLUTE = "rigid revolute joint"
+FORCE = "rigid_force"
+MOMENT = "rigid_moment"
+# The `dof` of a rigid load -> index among the six components
+# (FERigidBodyForce: "Rx", "Ry", "Rz"; FERigidBodyMoment: "Ru", "Rv", "Rw").
+_LOAD_DOF = {FORCE: {"Rx": 0, "Ry": 1, "Rz": 2}, MOMENT: {"Ru": 3, "Rv": 4, "Rw": 5}}
 TIED = "rigid"  # the boundary condition that ties a node set to a body
 _COMPONENTS = ("Rx_dof", "Ry_dof", "Rz_dof", "Ru_dof", "Rv_dof", "Rw_dof")
 # The `dof` of a prescribed rigid condition -> index among the six components.
@@ -236,6 +248,63 @@ class _Component:
 
 
 @dataclass
+class RigidLoad:
+    """One `rigid_force` or `rigid_moment` with `load_type` LOAD: the value
+    times its load curve on one component of a body (FERigidBodyForce,
+    FERigidBodyMoment)."""
+
+    material: str
+    component: int  # 0 to 5: x, y, z, Ru, Rv, Rw
+    value: float
+    load_controller: int | None
+    name: str = ""
+    # Indices of the analysis steps in which the load acts; None for every
+    # step (a load of the model).
+    steps: tuple | None = None
+
+
+@dataclass
+class RigidUnknown:
+    """A rigid body with a component the input leaves open in some step: a
+    body with unknowns (docs/design/rigid_bodies.md).
+
+    `steps[s][c]` says how component c (x, y, z, Ru, Rv, Rw) is set while
+    analysis step s runs, as for a RigidMotion, with None for an open
+    component, which is an unknown.
+    """
+
+    material: str
+    center: np.ndarray  # (3,) the center of mass in the reference configuration
+    steps: list
+    ends: list
+    loads: list = field(default_factory=list)  # RigidLoad
+
+    def rotations_known(self, step: int) -> bool:
+        """True if a rotation component is prescribed in the step: then all
+        three are known, and the rotation is that of the prescribed values
+        (FEBio's m_bpofr; a mix with open components is refused)."""
+        return any(how is not None and how.kind == "prescribed" for how in self.steps[step][3:])
+
+
+def _read_load(model, r) -> tuple:
+    """(RigidLoad, None) for a rigid load that is read, (None, body, reason)
+    for one of a kind that is not built, (None, None, None) for one whose
+    entries are not read at all."""
+    name = _body_name(model, r.get("rb"))
+    value = r.child("value")
+    c = _LOAD_DOF[r.type].get(str(r.get("dof")))
+    if name is None or c is None or value is None or not isinstance(value.value, (int, float)):
+        return None, None, None
+    kind = str(r.get("load_type", "LOAD")).upper()
+    if kind not in ("LOAD", "0"):
+        return None, name, f"{r.type} {r.name or ''}: load_type {kind} is not built"
+    if int(float(r.get("relative", 0))) != 0:
+        return None, name, f"{r.type} {r.name or ''}: relative is not built"
+    lc = value.attrs.get("lc")
+    return RigidLoad(name, c, float(value.value), int(lc) if lc else None, r.name or ""), None, None
+
+
+@dataclass
 class RigidMotion:
     """The motion of one rigid body that the input sets completely.
 
@@ -351,13 +420,30 @@ def rigid_motions(model) -> tuple:
         (motions, problems): `motions` maps the material name of every rigid
         body whose six components are set in every step to its RigidMotion
         (a body fixed throughout included, with `moves` False); `problems`
-        maps the name of every other rigid body to the reason.
+        maps the name of every other rigid body to the reason. A body with
+        an open component is among the problems here, since it is not
+        geometry; `rigid_unknowns` has those of them that can be given
+        unknowns.
     """
+    return _reading(model)[:2]
+
+
+def rigid_unknowns(model) -> dict:
+    """Material name -> RigidUnknown, for every rigid body with a component
+    the input leaves open in some step that the rigid system can solve for
+    (constraints/rigid_system.py). A body that is refused for another reason
+    is not here, and `rigid_motions` has the reason."""
+    return _reading(model)[2]
+
+
+def _reading(model) -> tuple:
+    """(motions, problems, unknowns): see `rigid_motions` and `rigid_unknowns`."""
     from ..model.activity import step_spans
 
     names = rigid_materials(model)
     if not names:
-        return {}, {}
+        return {}, {}, {}
+    loads = {name: [] for name in names}
     ends = [span.end for span in step_spans(model)]
     plans = {name: [[None] * 6 for _ in ends] for name in names}
     joints = [[] for _ in ends]
@@ -414,6 +500,18 @@ def rigid_motions(model) -> tuple:
                 how = _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or "")
                 how.origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
                 items.append(("joint", a, 3 + axis, how))
+            elif r.tag == "rigid_load" and r.type in _LOAD_DOF:
+                # A load on a component with no equation does nothing in
+                # FEBio, so a load that is read is no problem for a body
+                # kept as geometry either.
+                load, body, reason = _read_load(model, r)
+                if load is not None:
+                    items.append(("load", load.material, load))
+                elif body is not None:
+                    problem(body, reason)
+                else:
+                    for name in names:
+                        problem(name, f"Rigid entry <{r.tag}> is not read")
             else:
                 for name in names:
                     problem(name, f"Rigid entry <{r.tag}> is not read")
@@ -461,12 +559,19 @@ def rigid_motions(model) -> tuple:
 
     top = read(rigid_records(model))
     activate(top, 0)
+    for kind, name, *rest in top:
+        if kind == "load":
+            loads[name].append(rest[0])
     for s in range(len(ends)):
         own = read([c for r in model.steps[s].other if r.tag == "Rigid" for c in r.children])
         activate(own, s)
+        for kind, name, *rest in own:
+            if kind == "load":
+                rest[0].steps = (s,)
+                loads[name].append(rest[0])
         for name in names:
             plans[name][s] = list(state[name])
-        joints[s] = [(name, c, how) for kind, name, c, how in top + own if kind == "joint"]
+        joints[s] = [(item[1], item[2], item[3]) for item in top + own if item[0] == "joint"]
         deactivate(own, model.steps[s].id)
         for name in names:
             for c in range(6):
@@ -497,12 +602,19 @@ def rigid_motions(model) -> tuple:
                 )
 
     motions: dict = {}
+    unknowns: dict = {}
     for name in names:
         if name in problems:
             continue
         plan = plans[name]
         open_ = [(s, c) for s in range(len(ends)) for c in range(6) if plan[s][c] is None]
         if open_:
+            unknown, reason = _unknown(model, name, plan, ends, loads[name])
+            if unknown is not None:
+                unknowns[name] = unknown
+            elif reason:
+                problems[name] = reason
+                continue
             s, c = open_[0]
             why = opened_before[name][s][c]
             problems[name] = (
@@ -559,7 +671,39 @@ def rigid_motions(model) -> tuple:
                         problems[name] = reason
                         del motions[name]
                         changed = True
-    return motions, problems
+    return motions, problems, unknowns
+
+
+def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
+    """(RigidUnknown, None) for a body with open components that the rigid
+    system can solve for, or (None, reason). An empty reason leaves the
+    message of `rigid_motions` (the body is not geometry) as it is."""
+    for s, step in enumerate(plan):
+        if any(how is not None and how.kind == "joint" for how in step):
+            return None, "a joint with a prescribed rotation on a body with open components is not built"
+        rotations = step[3:]
+        if any(how is not None and how.kind == "prescribed" for how in rotations) and any(
+            how is None for how in rotations
+        ):
+            return None, (
+                f"step {model.steps[s].id}: a rotation component is prescribed and another is open; FEBio stops "
+                'with "Rigid body rotations cannot mix prescribed and free components"'
+            )
+    shells = [
+        b.name
+        for b in model.mesh.blocks
+        if _block_material(model, b) == name and model.domain_of(b.name).kind == "ShellDomain"
+    ]
+    if shells:
+        return None, f"a rigid shell part with open components ({shells[0]}) is not read"
+    declared = model.material(name).value("center_of_mass")
+    try:
+        center = (
+            np.asarray(declared, dtype=np.float64).ravel() if declared is not None else volume_centroid(model, name)
+        )
+    except RigidMotionError as err:
+        return None, str(err)
+    return RigidUnknown(name, center, plan, ends, loads), None
 
 
 def geometry_rigid_materials(model) -> set:

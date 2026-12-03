@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and forty small FEBio 4.0 input files for features the FEBio test suite
+One hundred and forty-three small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -96,6 +96,10 @@ of the model beside those of steps, through a dynamic step, and by a revolute jo
 prescribed rotation, `bk_rigid_lid_moved`, `bk_rigid_lid_top_level`, `bk_rigid_lid_dynamic` and
 `bk_rigid_lid_joint`, and nodes of an elastic block tied to such a body, `bk_rigid_tied_nodes`
 (`tests/test_rigid_moved.py`, same build);
+three of these with one rigid condition taken out, so that a component of the body is open and
+the body has unknowns: `bk_rigid_lid_released` (a translation open in one step of four),
+`bk_rigid_lid_reopened` (a rotation that FEBio opens when a condition of a step ends) and
+`bk_rigid_tied_free` (tied nodes and a free rotation) (`tests/test_rigid_unknowns.py`, same build);
 seven inputs with sticky contact, a rigid arm that turns into a shell patch and holds it
 (`st_grasp_tri3`, `st_grasp_quad4`, and `st_grasp_in_step` with the interface declared in
 a second step) and an elastic block held to an elastic slab, without release (`st_block_on_slab`) and with

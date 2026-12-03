@@ -32,6 +32,7 @@ FEBio input format: https://help.febio.org/docs/FEBioUser-4-7/UM47-Chapter-3.htm
 
 from __future__ import annotations
 
+import re
 import inspect
 import itertools
 import json
@@ -3870,6 +3871,16 @@ def rigid_tied_nodes():
     )
 
 
+def _without_rigid_bc(text: str, name: str) -> str:
+    """An input without its first rigid condition of the given name."""
+    changed, count = re.subn(
+        rf'[ \t]*<rigid_bc name="{re.escape(name)}".*?</rigid_bc>\n', "", text, count=1, flags=re.DOTALL
+    )
+    if count != 1:
+        raise ValueError(f"no rigid_bc named {name!r}")
+    return changed
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {}
@@ -3984,6 +3995,20 @@ def main() -> None:
         sticky_block_snap_in_step(), 2, ["sticky", "several steps", "snap_tol"])  # fmt: skip
     cases["bk_rigid_tied_nodes"] = (
         rigid_tied_nodes(), 2, ["rigid body", "rigid node set", "rigid_displacement", "rigid_rotation"])  # fmt: skip
+    # A rigid body with a component that no condition holds: an unknown
+    # (docs/design/rigid_bodies.md). Each is one of the inputs above with one
+    # rigid condition taken out. The lid moved through four steps, without
+    # the displacement of step 2: z is open in that step, and the lid goes
+    # where the block pushes it. The lid with conditions of the model,
+    # without the fixed condition of step 2: the rotation that step 1
+    # prescribed is open in step 2. The tied nodes, without the rotation of
+    # the body: it turns as the block it is tied to lets it.
+    cases["bk_rigid_lid_released"] = (
+        _without_rigid_bc(rigid_lid(), "down"), 2, ["rigid body", "unknowns", "release", "several steps"])  # fmt: skip
+    cases["bk_rigid_lid_reopened"] = (
+        _without_rigid_bc(rigid_lid(top=True), "again"), 2, ["rigid body", "unknowns", "release", "several steps"])  # fmt: skip
+    cases["bk_rigid_tied_free"] = (
+        _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).
     from generate_trusses import cases as truss_cases
 

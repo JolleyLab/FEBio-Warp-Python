@@ -834,6 +834,35 @@
   ]
  },
  {
+  "case": "bk_rigid_lid_released",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "release",
+   "several steps"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_reopened",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "release",
+   "several steps"
+  ]
+ },
+ {
+  "case": "bk_rigid_tied_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "rigid node set"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [
