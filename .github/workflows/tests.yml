@@ -49,9 +49,52 @@ jobs:
           ref: 986005fc1865f5de7f2c789b8153d6f8fe2c0acd
           path: TestSuite
           persist-credentials: false
+      - name: Restore Warp's compiled kernels (pull requests)
+        # More than half of this job was compiling Warp kernels for the CPU,
+        # every one of them on every run (measured on #117: 356 modules, 15 of
+        # 26.5 minutes). A run on main saves the kernels it compiled; a pull
+        # request starts from the latest of those and compiles only what it
+        # changed. Warp names a compiled module by a hash of its source, its
+        # compiler flags and, with its default -march=native, the instruction
+        # sets of the CPU (warp.config.cpu_compiler_flags, Warp 1.20.0), so a
+        # restored kernel is used only where it is the same kernel for this
+        # runner, and anything else is compiled as before. A run on main does
+        # not restore: it compiles everything, so what it saves holds the
+        # kernels of that commit and nothing older.
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/warp-kernels
+          key: warp-kernels-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: |
+            warp-kernels-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}-
       - name: Unit tests, full tier (CPU; tests that need a GPU or a missing optional dependency are skipped)
         # GPU runs are made on a workstation with a GPU, as CONTRIBUTING describes.
         env:
           FEBIO_WARP_TEST_LEVEL: full
           FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
-        run: uv run --no-sync -m unittest discover -s tests -v
+          WARP_CACHE_PATH: ${{ runner.temp }}/warp-kernels
+        run: uv run --no-sync -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+      - name: Kernel compilation, for the job summary
+        # How many kernel modules this run compiled and how many it took from
+        # the cache, and the time the compilation took: the numbers to watch
+        # as the package grows.
+        if: ${{ !cancelled() }}
+        run: |
+          log="$RUNNER_TEMP/unit-tests.log"
+          {
+            echo "### Warp kernels on the CPU"
+            echo
+            awk '/load on device .cpu. took/ {
+                   if ($0 ~ /\(compiled\)/) { n++; for (i = 1; i <= NF; i++) if ($i == "took") t += $(i + 1) }
+                   else if ($0 ~ /\(cached\)/) c++
+                 }
+                 END { printf "- compiled: %d modules, %.1f minutes\n- taken from the cache: %d modules\n", n, t / 60000, c }' "$log"
+            echo "- $(grep -E '^Ran [0-9]+ tests in' "$log" | tail -1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Warp's compiled kernels (main)
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/warp-kernels
+          key: warp-kernels-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
