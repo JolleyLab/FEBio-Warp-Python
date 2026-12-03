@@ -44,7 +44,7 @@ import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
 from ..compiled import inspect, shell_directors, shell_thickness
-from ..constraints import linear_constraint_set, node_distance, rigid, slide_line
+from ..constraints import linear_constraint_set, node_distance, rigid, rigid_wall, slide_line
 from ..constraints import prestrain as prestrain_constraint
 from ..contact import edge_to_surface, sliding_elastic, sticky
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
@@ -255,7 +255,7 @@ def contact_support(record, model):
 def constraint_support(record, model):
     """Coverage of one record of a Constraints section: (status, note), or
     None for a constraint this run path does not know."""
-    for module in (slide_line, edge_to_surface, prestrain_constraint, node_distance, linear_constraint_set):
+    for module in (slide_line, edge_to_surface, prestrain_constraint, node_distance, linear_constraint_set, rigid_wall):
         known = module.inspect_constraint(record, model)
         if known is not None:
             return known
@@ -769,6 +769,8 @@ def build_system(
                         augmentations.append(constraint)
                 if r.type == edge_to_surface.TYPE:
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device))
+                if r.type == rigid_wall.TYPE:
+                    terms.append(rigid_wall.RigidWall(r, model, fields, device))
                 if r.type == slide_line.TYPE:
                     terms.append(slide_line.SlideLine(r, model, fields, device))
                     terms[-1].tangent = slide_line_tangent
