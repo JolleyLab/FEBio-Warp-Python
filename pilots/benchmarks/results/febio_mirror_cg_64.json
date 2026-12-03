@@ -1,0 +1,98 @@
+[
+  {
+    "res": 64,
+    "threads": 8,
+    "driver": "rci",
+    "storage": "sym",
+    "iterations": 248,
+    "solve_s": 4.255928699858487,
+    "ms_per_iteration": 17.161002822010026,
+    "product_ms": 13.587799854576588,
+    "other_ms_per_iteration": 3.5732029674334385,
+    "max_error_m": 6.409798161536619e-15
+  },
+  {
+    "res": 64,
+    "threads": 8,
+    "driver": "rci",
+    "storage": "bsr",
+    "iterations": 248,
+    "solve_s": 3.0185958000365645,
+    "ms_per_iteration": 12.171757258211953,
+    "product_ms": 9.913700050674379,
+    "other_ms_per_iteration": 2.2580572075375738,
+    "max_error_m": 6.4097973145036714e-15
+  },
+  {
+    "res": 64,
+    "threads": 8,
+    "driver": "own",
+    "storage": "sym",
+    "iterations": 248,
+    "solve_s": 3.7740627999883145,
+    "ms_per_iteration": 15.217995161243204,
+    "product_ms": 13.587799854576588,
+    "other_ms_per_iteration": 1.6301953066666162,
+    "max_error_m": 6.409800279118987e-15
+  },
+  {
+    "res": 64,
+    "threads": 8,
+    "driver": "own",
+    "storage": "bsr",
+    "iterations": 248,
+    "solve_s": 2.5629327001515776,
+    "ms_per_iteration": 10.334406048998297,
+    "product_ms": 9.913700050674379,
+    "other_ms_per_iteration": 0.42070599832391764,
+    "max_error_m": 6.409799008569566e-15
+  },
+  {
+    "res": 64,
+    "threads": 24,
+    "driver": "rci",
+    "storage": "sym",
+    "iterations": 248,
+    "solve_s": 4.443942200159654,
+    "ms_per_iteration": 17.919121774837315,
+    "product_ms": 15.561250038444996,
+    "other_ms_per_iteration": 2.357871736392319,
+    "max_error_m": 6.409798161536619e-15
+  },
+  {
+    "res": 64,
+    "threads": 24,
+    "driver": "rci",
+    "storage": "bsr",
+    "iterations": 248,
+    "solve_s": 2.9177097000647336,
+    "ms_per_iteration": 11.764958468002957,
+    "product_ms": 9.568049921654165,
+    "other_ms_per_iteration": 2.1969085463487925,
+    "max_error_m": 6.4097973145036714e-15
+  },
+  {
+    "res": 64,
+    "threads": 24,
+    "driver": "own",
+    "storage": "sym",
+    "iterations": 248,
+    "solve_s": 3.923216599971056,
+    "ms_per_iteration": 15.819421774076838,
+    "product_ms": 15.561250038444996,
+    "other_ms_per_iteration": 0.2581717356318425,
+    "max_error_m": 6.409801549668408e-15
+  },
+  {
+    "res": 64,
+    "threads": 24,
+    "driver": "own",
+    "storage": "bsr",
+    "iterations": 248,
+    "solve_s": 2.485264399787411,
+    "ms_per_iteration": 10.021227418497626,
+    "product_ms": 9.568049921654165,
+    "other_ms_per_iteration": 0.45317749684346076,
+    "max_error_m": 6.409796467470724e-15
+  }
+]

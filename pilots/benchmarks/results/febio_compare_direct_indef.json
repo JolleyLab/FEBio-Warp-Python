@@ -1,0 +1,262 @@
+[
+  {
+    "res": 16,
+    "config": "cpu_dss_indef",
+    "free_dof": 10125,
+    "threads": 24,
+    "steps": 1,
+    "equations": 10125,
+    "stored_nonzeros_upper": 362844,
+    "relative_residual": 6.34726504509573e-16,
+    "max_error_m": 2.286988957586611e-20,
+    "assembly_s": 0.00505969999358058,
+    "conversion_excluded_s": 0.01913319993764162,
+    "analysis_s": 0.03363109985366464,
+    "factorization_s": 0.012887299992144108,
+    "solve_s": 0.0052622000221163034,
+    "residual_s": 0.0011702000629156828,
+    "total_s": 0.058436900144442916,
+    "total_range_s": [
+      0.05804029991850257,
+      0.05882339971140027
+    ]
+  },
+  {
+    "res": 16,
+    "config": "cpu_dss_indef_mixed",
+    "free_dof": 10125,
+    "threads": 24,
+    "steps": 2,
+    "equations": 10125,
+    "stored_nonzeros_upper": 362844,
+    "relative_residual": 4.0842994451763126e-13,
+    "max_error_m": 2.1888178389998375e-17,
+    "assembly_s": 0.004274900071322918,
+    "conversion_excluded_s": 0.015520700020715594,
+    "analysis_s": 0.03288280009292066,
+    "factorization_s": 0.008720299927517772,
+    "solve_s": 0.006344699999317527,
+    "residual_s": 0.003301100106909871,
+    "total_s": 0.05537690012715757,
+    "total_range_s": [
+      0.05510730016976595,
+      0.0582246002741158
+    ]
+  },
+  {
+    "res": 16,
+    "config": "gpu_cudss_sym_mixed",
+    "free_dof": 10125,
+    "threads": 24,
+    "steps": 2,
+    "relative_residual": 2.120132199751913e-12,
+    "max_error_m": 1.5681375062403038e-16,
+    "hybrid_memory": false,
+    "assembly_s": 0.0031952999997884035,
+    "conversion_excluded_s": 0.0058228999841958284,
+    "analysis_s": 0.062437199987471104,
+    "factorization_s": 0.006758600007742643,
+    "solve_s": 0.0014267999213188887,
+    "residual_s": 0.0008701998740434647,
+    "total_s": 0.07474889978766441,
+    "total_range_s": [
+      0.07377909985370934,
+      0.0748546002432704
+    ]
+  },
+  {
+    "res": 32,
+    "config": "cpu_dss_indef",
+    "free_dof": 89373,
+    "threads": 24,
+    "steps": 1,
+    "equations": 89373,
+    "stored_nonzeros_upper": 3435756,
+    "relative_residual": 9.478278740495294e-16,
+    "max_error_m": 5.590417451878382e-20,
+    "assembly_s": 0.03364409995265305,
+    "conversion_excluded_s": 0.16766520007513463,
+    "analysis_s": 0.23237819992937148,
+    "factorization_s": 0.3337065000087023,
+    "solve_s": 0.10135809984058142,
+    "residual_s": 0.006902799941599369,
+    "total_s": 0.7060491000302136,
+    "total_range_s": [
+      0.6983165999408811,
+      0.7575408997945487
+    ]
+  },
+  {
+    "res": 32,
+    "config": "cpu_dss_indef_mixed",
+    "free_dof": 89373,
+    "threads": 24,
+    "steps": 2,
+    "equations": 89373,
+    "stored_nonzeros_upper": 3435756,
+    "relative_residual": 2.3320351698342105e-12,
+    "max_error_m": 4.1417708835072425e-16,
+    "assembly_s": 0.02665559994056821,
+    "conversion_excluded_s": 0.14471350004896522,
+    "analysis_s": 0.23259349982254207,
+    "factorization_s": 0.14683420001529157,
+    "solve_s": 0.10475589986890554,
+    "residual_s": 0.021026300033554435,
+    "total_s": 0.5395002996083349,
+    "total_range_s": [
+      0.5393101000227034,
+      0.5499527999199927
+    ]
+  },
+  {
+    "res": 32,
+    "config": "gpu_cudss_sym_mixed",
+    "free_dof": 89373,
+    "threads": 24,
+    "steps": 2,
+    "relative_residual": 2.0190970832821963e-11,
+    "max_error_m": 5.5461150876381406e-15,
+    "hybrid_memory": false,
+    "assembly_s": 0.015457599889487028,
+    "conversion_excluded_s": 0.017342100152745843,
+    "analysis_s": 0.5251575000584126,
+    "factorization_s": 0.11652850010432303,
+    "solve_s": 0.0050680001731961966,
+    "residual_s": 0.0019155999179929495,
+    "total_s": 0.6654329998418689,
+    "total_range_s": [
+      0.6612339003477246,
+      0.6690778997726738
+    ]
+  },
+  {
+    "res": 48,
+    "config": "cpu_dss_indef",
+    "free_dof": 311469,
+    "threads": 24,
+    "steps": 1,
+    "equations": 311469,
+    "stored_nonzeros_upper": 12241020,
+    "relative_residual": 1.0954634959849023e-15,
+    "max_error_m": 9.656175598699024e-20,
+    "assembly_s": 0.09915170003660023,
+    "conversion_excluded_s": 0.5648954999633133,
+    "analysis_s": 0.9007129000965506,
+    "factorization_s": 7.095545400166884,
+    "solve_s": 0.45348430005833507,
+    "residual_s": 0.024736899882555008,
+    "total_s": 8.537988300202414,
+    "total_range_s": [
+      8.438710799906403,
+      8.90181429986842
+    ]
+  },
+  {
+    "res": 48,
+    "config": "cpu_dss_indef_mixed",
+    "free_dof": 311469,
+    "threads": 24,
+    "steps": 2,
+    "equations": 311469,
+    "stored_nonzeros_upper": 12241020,
+    "relative_residual": 3.151576063163315e-12,
+    "max_error_m": 1.0271284572247992e-15,
+    "assembly_s": 0.08264379994943738,
+    "conversion_excluded_s": 0.5139852000866085,
+    "analysis_s": 0.8787820001598448,
+    "factorization_s": 2.6230313000269234,
+    "solve_s": 0.5291621000505984,
+    "residual_s": 0.07322120014578104,
+    "total_s": 4.185420099878684,
+    "total_range_s": [
+      4.108857900137082,
+      4.249943299219012
+    ]
+  },
+  {
+    "res": 48,
+    "config": "gpu_cudss_sym_mixed",
+    "free_dof": 311469,
+    "threads": 24,
+    "steps": 2,
+    "relative_residual": 2.4252161679555667e-11,
+    "max_error_m": 6.718903353879289e-15,
+    "hybrid_memory": false,
+    "assembly_s": 0.05410549999214709,
+    "conversion_excluded_s": 0.051018600119277835,
+    "analysis_s": 2.2191411999519914,
+    "factorization_s": 0.6211057000327855,
+    "solve_s": 0.02080890000797808,
+    "residual_s": 0.005154700018465519,
+    "total_s": 2.9212587003130466,
+    "total_range_s": [
+      2.919293699786067,
+      2.9682763000018895
+    ]
+  },
+  {
+    "res": 64,
+    "config": "cpu_dss_indef",
+    "free_dof": 750141,
+    "threads": 24,
+    "steps": 1,
+    "equations": 750141,
+    "stored_nonzeros_upper": 29801484,
+    "relative_residual": 1.386878303398899e-15,
+    "max_error_m": 2.176874674443552e-19,
+    "assembly_s": 0.23535329988226295,
+    "conversion_excluded_s": 1.3556790999136865,
+    "analysis_s": 2.202414399944246,
+    "factorization_s": 47.0879416000098,
+    "solve_s": 1.4043477999512106,
+    "residual_s": 0.05475839995779097,
+    "total_s": 51.04774059983902,
+    "total_range_s": [
+      50.79683189978823,
+      51.883588400203735
+    ]
+  },
+  {
+    "res": 64,
+    "config": "cpu_dss_indef_mixed",
+    "free_dof": 750141,
+    "threads": 24,
+    "steps": 2,
+    "equations": 750141,
+    "stored_nonzeros_upper": 29801484,
+    "relative_residual": 1.2488654796711494e-11,
+    "max_error_m": 5.6828456870827715e-15,
+    "assembly_s": 0.16698410012759268,
+    "conversion_excluded_s": 1.2510172999463975,
+    "analysis_s": 2.2151731001213193,
+    "factorization_s": 18.76781479991041,
+    "solve_s": 1.5034368000924587,
+    "residual_s": 0.1690774995367974,
+    "total_s": 22.80848400038667,
+    "total_range_s": [
+      22.75786229991354,
+      22.92471129959449
+    ]
+  },
+  {
+    "res": 64,
+    "config": "gpu_cudss_sym_mixed",
+    "free_dof": 750141,
+    "threads": 24,
+    "steps": 3,
+    "relative_residual": 9.278016605621694e-15,
+    "max_error_m": 6.265926227313687e-18,
+    "hybrid_memory": false,
+    "assembly_s": 0.13095770007930696,
+    "conversion_excluded_s": 0.11842869990505278,
+    "analysis_s": 6.6507677000481635,
+    "factorization_s": 2.4919137998949736,
+    "solve_s": 0.09124420001171529,
+    "residual_s": 0.016309300437569618,
+    "total_s": 9.391279200324789,
+    "total_range_s": [
+      9.36748579936102,
+      9.414813400479034
+    ]
+  }
+]

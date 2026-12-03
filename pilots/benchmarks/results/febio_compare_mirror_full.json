@@ -1,0 +1,107 @@
+[
+  {
+    "res": 16,
+    "config": "cpu_mirror",
+    "free_dof": 10125,
+    "threads": 24,
+    "iterations": 63,
+    "steps": 1,
+    "equations": 14739,
+    "stored_nonzeros_lower": 536790,
+    "relative_residual": 9.118738048251612e-11,
+    "max_error_m": 1.4445312587969047e-15,
+    "assembly_s": 0.008444400038570166,
+    "conversion_excluded_s": 0.016818000003695488,
+    "solve_s": 0.014757900033146143,
+    "residual_s": 0.0010426000226289034,
+    "total_s": 0.024233800126239657,
+    "total_range_s": [
+      0.024182300083339214,
+      0.024470499949529767
+    ]
+  },
+  {
+    "res": 32,
+    "config": "cpu_mirror",
+    "free_dof": 89373,
+    "threads": 24,
+    "iterations": 126,
+    "steps": 1,
+    "equations": 107811,
+    "stored_nonzeros_lower": 4160934,
+    "relative_residual": 9.418732487657184e-11,
+    "max_error_m": 2.7202268283493987e-15,
+    "assembly_s": 0.05668159993365407,
+    "conversion_excluded_s": 0.13325920002534986,
+    "solve_s": 0.3055932999122888,
+    "residual_s": 0.0067369998432695866,
+    "total_s": 0.3711347999051213,
+    "total_range_s": [
+      0.3513860998209566,
+      0.37731629982590675
+    ]
+  },
+  {
+    "res": 48,
+    "config": "cpu_mirror",
+    "free_dof": 311469,
+    "threads": 24,
+    "iterations": 187,
+    "steps": 1,
+    "equations": 352947,
+    "stored_nonzeros_lower": 13895286,
+    "relative_residual": 9.455739164238773e-11,
+    "max_error_m": 4.8795658032024184e-15,
+    "assembly_s": 0.17350090015679598,
+    "conversion_excluded_s": 0.4443152998574078,
+    "solve_s": 1.5783061999827623,
+    "residual_s": 0.023068899987265468,
+    "total_s": 1.7728451997973025,
+    "total_range_s": [
+      1.7581701001618057,
+      1.783364100381732
+    ]
+  },
+  {
+    "res": 64,
+    "config": "cpu_mirror",
+    "free_dof": 750141,
+    "threads": 24,
+    "iterations": 248,
+    "steps": 1,
+    "equations": 823875,
+    "stored_nonzeros_lower": 32762694,
+    "relative_residual": 9.05618925931841e-11,
+    "max_error_m": 6.409798161536619e-15,
+    "assembly_s": 0.38837320008315146,
+    "conversion_excluded_s": 1.0675961000379175,
+    "solve_s": 4.913599899969995,
+    "residual_s": 0.053621500032022595,
+    "total_s": 5.354910100111738,
+    "total_range_s": [
+      5.323506700107828,
+      5.402572400169447
+    ]
+  },
+  {
+    "res": 80,
+    "config": "cpu_mirror",
+    "free_dof": 1479117,
+    "threads": 24,
+    "iterations": 308,
+    "steps": 1,
+    "equations": 1594323,
+    "stored_nonzeros_lower": 63786006,
+    "relative_residual": 9.103285331667933e-11,
+    "max_error_m": 7.958156601425587e-15,
+    "assembly_s": 0.7536392000038177,
+    "conversion_excluded_s": 2.071767099900171,
+    "solve_s": 11.893393300008029,
+    "residual_s": 0.10551890009082854,
+    "total_s": 12.745441399980336,
+    "total_range_s": [
+      12.69549630000256,
+      12.841358300065622
+    ]
+  }
+]

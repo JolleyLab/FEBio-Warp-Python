@@ -285,3 +285,131 @@ def internal_forces(X, conn, ne_offsets, ne_entries, U, lame, shear, Fe, f):
         X, conn, U, np.array([lame, shear]), _CORNERS, constants(np.float64), Fe
     )
     gather_nodes(ne_offsets, ne_entries, Fe, f)
+
+
+# ----------------------------------------------------------------------------
+# FEBio-style reduced assembly: prescribed nodes get no equations, and their
+# known displacements are moved to the right-hand side while assembling.
+
+
+@nb.njit(parallel=True, cache=True)
+def row_sizes_reduced(conn, ne_offsets, ne_entries, eq, free_nodes, sizes):
+    for r in nb.prange(free_nodes.shape[0]):
+        node = free_nodes[r]
+        start, end = ne_offsets[node], ne_offsets[node + 1]
+        cols = np.empty((end - start) * 8, dtype=np.int64)
+        m = 0
+        for k in range(start, end):
+            e = ne_entries[k] // 8
+            for b in range(8):
+                c = eq[conn[e, b]]
+                if c >= 0:
+                    cols[m] = c
+                    m += 1
+        cols[:m].sort()
+        unique = 0
+        for k in range(m):
+            if k == 0 or cols[k] != cols[k - 1]:
+                unique += 1
+        sizes[r] = unique
+
+
+@nb.njit(parallel=True, cache=True)
+def fill_rows_reduced(
+    conn, ne_offsets, ne_entries, eq, free_nodes, Ke, u_d, offsets, columns, values, rhs
+):
+    """Rows of free nodes only; blocks coupling to prescribed nodes go to rhs (FP64)."""
+    for r in nb.prange(free_nodes.shape[0]):
+        node = free_nodes[r]
+        start, end = ne_offsets[node], ne_offsets[node + 1]
+        cols = np.empty((end - start) * 8, dtype=np.int64)
+        src = np.empty((end - start) * 8, dtype=np.int64)
+        m = 0
+        f0 = f1 = f2 = 0.0
+        for k in range(start, end):
+            e = ne_entries[k] // 8
+            a = ne_entries[k] % 8
+            for b in range(8):
+                nb_ = conn[e, b]
+                c = eq[nb_]
+                if c >= 0:
+                    cols[m] = c
+                    src[m] = e * 64 + a * 8 + b
+                    m += 1
+                else:
+                    u0, u1, u2 = u_d[nb_, 0], u_d[nb_, 1], u_d[nb_, 2]
+                    f0 -= (
+                        Ke[e, a, b, 0, 0] * u0
+                        + Ke[e, a, b, 0, 1] * u1
+                        + Ke[e, a, b, 0, 2] * u2
+                    )
+                    f1 -= (
+                        Ke[e, a, b, 1, 0] * u0
+                        + Ke[e, a, b, 1, 1] * u1
+                        + Ke[e, a, b, 1, 2] * u2
+                    )
+                    f2 -= (
+                        Ke[e, a, b, 2, 0] * u0
+                        + Ke[e, a, b, 2, 1] * u1
+                        + Ke[e, a, b, 2, 2] * u2
+                    )
+        rhs[r, 0] = f0
+        rhs[r, 1] = f1
+        rhs[r, 2] = f2
+        order = np.argsort(cols[:m], kind="mergesort")
+        out = offsets[r] - 1
+        previous = -1
+        for t in range(m):
+            k = order[t]
+            if cols[k] != previous:
+                out += 1
+                previous = cols[k]
+                columns[out] = cols[k]
+                values[out] = 0
+            e = src[k] // 64
+            a = (src[k] // 8) % 8
+            b = src[k] % 8
+            for i in range(3):
+                for j in range(3):
+                    values[out, i, j] += Ke[e, a, b, i, j]
+
+
+def assemble_reduced(X, conn, eq, u_d, lame, shear, dtype=np.float64):
+    """FEBio-style assembly of the free-node system.
+
+    eq[node] = free-node equation index or -1 for prescribed nodes; u_d (nodes x 3)
+    holds the prescribed displacements. Returns (offsets, columns, values) of the
+    free-node 3x3-block matrix in `dtype` and the FP64 right-hand side -K_fd u_d.
+    """
+    Ke = np.empty((conn.shape[0], 8, 8, 3, 3), dtype=dtype)
+    element_blocks(
+        X,
+        conn,
+        np.array([lame, shear], dtype=dtype),
+        _CORNERS.astype(dtype),
+        constants(dtype),
+        Ke,
+    )
+    ne_offsets, ne_entries = node_to_elements(conn, len(X))
+    free_nodes = np.nonzero(eq >= 0)[0]
+    sizes = np.empty(len(free_nodes), dtype=np.int32)
+    row_sizes_reduced(conn, ne_offsets, ne_entries, eq, free_nodes, sizes)
+    offsets = np.zeros(len(free_nodes) + 1, dtype=np.int32)
+    np.cumsum(sizes, out=offsets[1:])
+    columns = np.empty(offsets[-1], dtype=np.int32)
+    values = np.empty((offsets[-1], 3, 3), dtype=dtype)
+    rhs = np.empty((len(free_nodes), 3))
+    fill_rows_reduced(
+        conn,
+        ne_offsets,
+        ne_entries,
+        eq,
+        free_nodes,
+        Ke,
+        u_d,
+        offsets,
+        columns,
+        values,
+        rhs,
+    )
+    return offsets, columns, values, rhs
