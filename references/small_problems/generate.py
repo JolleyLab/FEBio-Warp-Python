@@ -4095,6 +4095,10 @@ def main() -> None:
     from generate_static_after_dynamic import cases as static_after_dynamic_cases
 
     cases.update(static_after_dynamic_cases())
+    # Tied contact, node on facet (generate_tied.py).
+    from generate_tied import cases as tied_cases
+
+    cases.update(tied_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

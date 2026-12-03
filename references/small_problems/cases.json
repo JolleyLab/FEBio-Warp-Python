@@ -1278,5 +1278,55 @@
    "viscoelastic",
    "nodal_force"
   ]
+ },
+ {
+  "case": "ti_blocks",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "initial gap"
+  ]
+ },
+ {
+  "case": "ti_blocks_max_distance",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "max_distance"
+  ]
+ },
+ {
+  "case": "ti_blocks_in_step",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "several steps",
+   "parameter load curve"
+  ]
+ },
+ {
+  "case": "ti_ridge",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "special"
+  ]
+ },
+ {
+  "case": "ti_ridge_not_special",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "special"
+  ]
+ },
+ {
+  "case": "ti_shell_on_block",
+  "tier": 2,
+  "tags": [
+   "tied-node-on-facet",
+   "offset_shells",
+   "elastic-shell"
+  ]
  }
 ]

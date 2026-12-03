@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and forty-five small FEBio 4.0 input files for features the FEBio test suite
+One hundred and fifty-one small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -109,6 +109,11 @@ a second step) and an elastic block held to an elastic slab, without release (`s
 `max_traction` and `snap_tol` (`st_block_released`), with nodes that come off and attach again
 (`st_block_reattached`), and declared in a second step with `snap_tol` (`st_block_snap_in_step`)
 (`tests/test_sticky.py`, same build; docs/design/contact.md, "Sticky contact");
+six inputs with tied contact, node on facet, written by `generate_tied.py`: two blocks whose faces do not match
+and start apart (`ti_blocks`), with `max_distance` (`ti_blocks_max_distance`), declared in a second step
+(`ti_blocks_in_step`), nodes above a ridge of the secondary surface with and without the special cases of the
+projection (`ti_ridge`, `ti_ridge_not_special`), and a shell on a block with `offset_shells` (`ti_shell_on_block`)
+(`tests/test_tied.py`, the pinned build; docs/design/contact.md, "Tied contact, node on facet");
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
