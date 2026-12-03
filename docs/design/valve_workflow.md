@@ -124,6 +124,8 @@ In the open model repository copies here, project 137 uses `sliding-elastic` (pe
 
 **Against what is built.** The `sliding-elastic` term on `main` ([shape_enforcement.md](shape_enforcement.md)) covers the case project 137 uses: penalty, one pass, `tension` 1, no friction, a fixed rigid target. The suite's inputs need what it leaves out: a deformable secondary surface (forces on its nodes, and the tangent that couples the two surfaces), two passes, `auto_penalty`, the release of a point in tension when `tension` is 0, and then friction. All but friction are built since December 2, 2026 (`contact/sliding_pair.py`).
 
+**`tied-elastic` (December 2, 2026).** Built in its penalty form (`contact/tied_elastic.py`; [contact.md](contact.md#tied-elastic-contact)): one or two passes, both forms of FEBio's stiffness, also declared in a step. It agrees with FEBio on four generated two-block cases to 2e-12 with FEBio's iterations. The suite's `co52` and `co53` wait on rigid bodies with unknowns and on its augmented Lagrangian form.
+
 ### 4.2 What the published repairs use
 
 Added in v0.4, from the methods of Aslan et al. (arXiv:2509.22865v1; the journal version, doi:10.1007/s10439-025-03959-w, was not opened and should be checked for differences). The paper simulates four repairs on the two valves of project 134. It names two contact interfaces and no others: no tied interface, no `sliding-elastic`, no friction, no augmented Lagrangian in contact.

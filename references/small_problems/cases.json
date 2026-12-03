@@ -1357,5 +1357,39 @@
    "tension",
    "offset"
   ]
+ },
+ {
+  "case": "te_blocks",
+  "tier": 2,
+  "tags": [
+   "tied-elastic",
+   "non-symmetric"
+  ]
+ },
+ {
+  "case": "te_blocks_two_pass",
+  "tier": 2,
+  "tags": [
+   "tied-elastic",
+   "two_pass",
+   "symmetric_stiffness"
+  ]
+ },
+ {
+  "case": "te_blocks_stored",
+  "tier": 2,
+  "tags": [
+   "tied-elastic",
+   "symmetric solver"
+  ]
+ },
+ {
+  "case": "te_blocks_in_step",
+  "tier": 2,
+  "tags": [
+   "tied-elastic",
+   "several steps",
+   "parameter load curve"
+  ]
  }
 ]
