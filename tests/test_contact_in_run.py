@@ -60,7 +60,7 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_two_blocks_pressed_together(self):
         ref, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE, contact="febio")
+        system = build_system(model, device=DEVICE, contact="febio-4.13")
         results = run(system)
         mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")
         self.assertLess(abs(mine - logged).max() / abs(logged).max(), 1e-10)
@@ -92,7 +92,7 @@ class FebioAgreementTests(unittest.TestCase):
         test. With the test per point pair this input does not converge
         (time 0.35), which is how the difference was first seen."""
         ref, model = load("bk_contact_potential_w_tol")
-        system = build_system(model, device=DEVICE, contact="febio")
+        system = build_system(model, device=DEVICE, contact="febio-4.13")
         (contact,) = contact_terms(system)
         self.assertTrue(contact.element_pairs)
         results = run(system)
@@ -112,7 +112,7 @@ class FebioAgreementTests(unittest.TestCase):
         every element pair in range is active, and the path is the one it
         was. The smooth form of the law never uses the rule."""
         _, model = load("bk_contact_potential_patch")
-        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="febio"))
+        (contact,) = contact_terms(build_system(model, device=DEVICE, contact="febio-4.13"))
         self.assertFalse(contact.element_pairs)
         _, model = load("bk_contact_potential_w_tol")
         (contact,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
@@ -125,7 +125,7 @@ class FebioAgreementTests(unittest.TestCase):
         `bk_contact_potential_w_tol` and tests/test_contact_element_pairs.py
         do.)"""
         ref, model = load("sh_self_contact_fold")
-        results = run(build_system(model, device=DEVICE, contact="febio"))
+        results = run(build_system(model, device=DEVICE, contact="febio-4.13"))
         mine, logged = self.nodal(model, results, ref, "Rz", "reaction_force")
         self.assertLess(abs(mine - logged).max() / abs(logged).max(), 1e-8)
         for name in ("ux", "uy"):
@@ -170,18 +170,35 @@ class SmoothTierTests(unittest.TestCase):
         (row,) = [e for e in smooth.report.entries if 'contact="smooth"' in e.note]
         self.assertNotIn("the default", row.note)
         self.assertIn('"smooth contact potential"', row.note)
-        self.assertIn('contact="febio"', row.note)
+        self.assertIn('contact="febio-dev"', row.note)
         self.assertEqual(contact.potential.weight_mode, "reference")
         self.assertEqual(contact.potential.params.r_self, 1.5 * 0.5)  # 1.5 R_out
         # A `contact potential` runs FEBio's law unless the run or the input says otherwise.
-        for chosen in ({}, {"contact": "febio"}):
+        # FEBio's law since its commit 95d1998a, with reference weights, is
+        # the default and FEBio's value.
+        for chosen in ({}, {"contact": "febio-dev"}):
             asked = build_system(model, device=DEVICE, **chosen)
-            self.assertEqual(asked.choices["contact"], "febio")
+            self.assertEqual(asked.choices["contact"], "febio-dev")
             (febio,) = contact_terms(asked)
-            self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio", "current"))
+            self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio-dev", "reference"))
             self.assertFalse(any('contact="' in e.note for e in asked.report.entries))
+        # The law of 4.13.0, by name, with the current weights, and a row in
+        # the report that says how to get FEBio's.
+        earlier = build_system(model, device=DEVICE, contact="febio-4.13")
+        (febio,) = contact_terms(earlier)
+        self.assertEqual((febio.tier, febio.potential.weight_mode), ("febio-4.13", "current"))
+        (row,) = [e for e in earlier.report.entries if 'contact="febio-4.13"' in e.note]
+        self.assertIn("4.13.0", row.note)
+        self.assertNotIn("smooth contact potential", row.note)
+        self.assertIn('build_system(model, contact="febio-dev")', row.note)
         with self.assertRaises(ValueError):
             build_system(model, device=DEVICE, contact="other")
+        # The value of before December 3, 2026 is refused, with a message
+        # that names the two laws, so that no call changes its law unseen.
+        with self.assertRaises(ValueError) as caught:
+            build_system(model, device=DEVICE, contact="febio")
+        self.assertIn('"febio-dev"', str(caught.exception))
+        self.assertIn('"febio-4.13"', str(caught.exception))
 
     def smooth_input(self, folder, w_tol=None):
         """The fold input with its interface named as the smooth type, as a
@@ -212,7 +229,7 @@ class SmoothTierTests(unittest.TestCase):
         self.assertEqual((entry.febio_name, entry.status), (SMOOTH_TYPE, "implemented"))
         self.assertIn(FEBIO_WARP_ONLY, entry.note)
         system = build_system(model, device=DEVICE)
-        self.assertEqual(system.choices["contact"], "febio")  # as the input has them: it names the smooth form
+        self.assertEqual(system.choices["contact"], "febio-dev")  # as the input has them: it names the smooth form
         (contact,) = contact_terms(system)
         self.assertEqual((contact.tier, contact.potential.weight_mode), ("smooth", "reference"))
         self.assertTrue(contact.step_rule)
@@ -238,11 +255,11 @@ class SmoothTierTests(unittest.TestCase):
         _, model = load("sh_self_contact_fold")
         for chosen in ({}, FEBIO):
             (febio,) = contact_terms(build_system(model, device=DEVICE, **chosen))
-            self.assertEqual((febio.tier, febio.step_rule, febio.max_move), ("febio", False, None))
+            self.assertEqual((febio.tier, febio.step_rule, febio.max_move), ("febio-dev", False, None))
         (smooth,) = contact_terms(build_system(model, device=DEVICE, contact="smooth"))
         self.assertEqual((smooth.step_rule, smooth.max_move), (True, smooth.r_out))
         (limited,) = contact_terms(build_system(model, device=DEVICE, contact_step_limit="R_out"))
-        self.assertEqual((limited.tier, limited.max_move), ("febio", limited.r_out))
+        self.assertEqual((limited.tier, limited.max_move), ("febio-dev", limited.r_out))
 
     def test_margin_of_the_pair_list_does_not_change_the_run(self):
         """The smooth tier keeps its pair list over iterates with a margin
@@ -271,7 +288,7 @@ class SmoothTierTests(unittest.TestCase):
         the same active pairs."""
         for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
             with self.subTest(case=case):
-                _, febio, a, _ = self.at_the_end(case, "febio")
+                _, febio, a, _ = self.at_the_end(case, "febio-dev")
                 _, smooth, b, _ = self.at_the_end(case, "smooth")
                 self.assertEqual(smooth.pairs, febio.pairs)
                 u, v = a.states[-1].displacement, b.states[-1].displacement
@@ -284,11 +301,13 @@ class SmoothTierTests(unittest.TestCase):
         contact force is minus the gradient of the contact energy, and the
         contact tangent is minus the derivative of the force, both checked by
         central differences along random directions at a state with contact.
-        With FEBio's form the weights follow the current configuration and
-        are not differentiated, so the tangent is not that derivative."""
+        So also with FEBio's form since its commit 95d1998a ("febio-dev",
+        reference weights), for the pairs of the state. With FEBio's form
+        through 4.13.0 the weights follow the current configuration and are
+        not differentiated, so the tangent is not that derivative."""
         rng = np.random.default_rng(0)
         errors = {}
-        for tier in ("smooth", "febio"):
+        for tier in ("smooth", "febio-dev", "febio-4.13"):
             system, contact, _, state = self.at_the_end("sh_self_contact_fold", tier)
             u = state.u.numpy().copy()
             self.assertGreater(contact.pairs, 0)
@@ -312,8 +331,14 @@ class SmoothTierTests(unittest.TestCase):
             errors[tier] = (worst_energy, worst_tangent)
         self.assertLess(errors["smooth"][0], 1e-6)
         self.assertLess(errors["smooth"][1], 1e-6)
-        # FEBio's form: off by far more than the difference quotient's error.
-        self.assertGreater(errors["febio"][1], 100 * errors["smooth"][1])
+        # FEBio's form since its commit 95d1998a: weights of the reference
+        # surface, so for the pairs held the force is the gradient of the
+        # energy and the tangent its derivative.
+        self.assertLess(errors["febio-dev"][0], 1e-6)
+        self.assertLess(errors["febio-dev"][1], 1e-6)
+        # FEBio's form through 4.13.0: off by far more than the difference
+        # quotient's error.
+        self.assertGreater(errors["febio-4.13"][1], 100 * errors["smooth"][1])
 
 
 class GradientThroughContactTests(unittest.TestCase):
@@ -367,7 +392,7 @@ class GradientThroughContactTests(unittest.TestCase):
         """Not a defect of FEBio, which has no adjoint: its contact tangent
         is a Newton tangent. The point is that this code's adjoint must not
         be built on it (decision K7)."""
-        self.assertGreater(self.gradients("febio"), 1e-2)  # 7e-2 when this was written
+        self.assertGreater(self.gradients("febio-4.13"), 1e-2)  # 7e-2 when this was written
 
 
 class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
@@ -393,7 +418,7 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
         return contact, run(system)
 
     def test_same_run_as_one_surface_against_itself(self):
-        for tier in ("febio", "smooth"):
+        for tier in ("febio-dev", "smooth"):
             with self.subTest(tier=tier):
                 one, a = self.run_fold(tier, two_names=False)
                 two, b = self.run_fold(tier, two_names=True)
@@ -411,13 +436,13 @@ class OneSurfaceUnderTwoNamesTests(unittest.TestCase):
         flat piece of the fold are within R_out of each other from the
         start; the report of the system says how many."""
         _, model = load("sh_self_contact_fold")
-        for form in ("febio", "smooth"):
+        for form in ("febio-dev", "febio-4.13", "smooth"):
             clean = build_system(model, device=DEVICE, contact=form)
             self.assertFalse(any("undeformed configuration" in e.note for e in clean.report.entries))
         record = model.contact[0]
         record.set("exclude_neighbors", 0)
         record.set("w_tol", 0.0)
-        loose = build_system(model, device=DEVICE, contact="febio")
+        loose = build_system(model, device=DEVICE, contact="febio-4.13")
         (row,) = [e for e in loose.report.entries if "undeformed configuration" in e.note]
         self.assertIn("point pairs are within R_out", row.note)
 
@@ -428,7 +453,7 @@ class StepRuleTests(unittest.TestCase):
         rule is on (the smooth form, or contact_step_limit="R_out"). Taking
         the whole approach of the two blocks in one step breaks the rule."""
         _, model = load("bk_contact_potential_patch")
-        system = build_system(model, device=DEVICE, contact="febio", contact_step_limit="R_out")
+        system = build_system(model, device=DEVICE, contact="febio-4.13", contact_step_limit="R_out")
         (contact,) = contact_terms(system)
         self.assertEqual(contact.max_move, 0.5)
         contact.r_out = 0.01  # far below the driven displacement of one step

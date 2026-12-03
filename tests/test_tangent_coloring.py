@@ -140,7 +140,7 @@ class TangentTests(unittest.TestCase):
         largest entry of the whole tangent on the fold)."""
         options = dict(steps=30, dynamic=True)
         self.exact_is_the_derivative("sh_self_contact_fold", contact="smooth", **options)
-        system = system_of("sh_self_contact_fold", contact="febio", **options)
+        system = system_of("sh_self_contact_fold", contact="febio-4.13", **options)
         state, before = last_two(system)
         self.assertGreater(check_tangent(system, state, before).relative, 1e-5)
         self.exact_is_the_derivative(
@@ -189,7 +189,7 @@ class TapeTests(unittest.TestCase):
         derivative, and the tape is the sharper comparison where the
         dependence is recorded."""
         system, state, before = self.tape_is_the_assembled_tangent(
-            "sh_self_contact_fold", steps=30, dynamic=True, contact="febio"
+            "sh_self_contact_fold", steps=30, dynamic=True, contact="febio-4.13"
         )
         self.assertGreater(check_tangent(system, state, before).relative, 1e-5)
 

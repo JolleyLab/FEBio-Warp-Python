@@ -136,9 +136,22 @@ _SETTINGS = ("kc", "p", "R_in", "R_out", "R0_min", "w_tol", "edgelist")
 _SMOOTH_SETTINGS = ("radius", "points_per_segment")
 
 
-def tier_of(record, contact: str = "febio") -> str:
+#: The weights of FEBio's form of this constraint. FEBio's commit 95d1998a
+#: (develop, December 2, 2026) moved its contact potential between surfaces
+#: to the weights of the reference surface; FEEdgeToSurfaceContactPotential
+#: keeps those of the current surface (m_Jt) at that commit, and Steve Maas
+#: notes that it likely has the same problem. So FEBio's form here keeps the
+#: current weights under every value of `contact`, "febio-dev" included;
+#: following FEBio's fix, when it comes, is this line ("reference") and a new
+#: reference. The coverage report says so (`inspect_constraint`).
+FEBIO_WEIGHT_MODE = "current"
+
+
+def tier_of(record, contact: str = "febio-dev") -> str:
     """The form one constraint runs: "smooth" where the input names the
-    smooth type or the run is built with contact="smooth", else FEBio's."""
+    smooth type or the run is built with contact="smooth", else FEBio's
+    ("febio", with FEBIO_WEIGHT_MODE, whichever FEBio law the run asks for
+    between surfaces)."""
     return "smooth" if record.type == SMOOTH_TYPE or contact == "smooth" else "febio"
 
 
@@ -186,6 +199,11 @@ def inspect_constraint(record, model):
             "an exact tangent, a wire radius; for gradients"
         )
     note = "pairs found at every iterate; tangent in a matrix of its own"
+    if FEBIO_WEIGHT_MODE == "current":
+        note += (
+            "; weights of the current surface, as FEBio has them for this interface through its commit 95d1998a "
+            "(the contact potential between surfaces has reference weights since then)"
+        )
     if float(record.get("w_tol", 0.0)) != 0.0:
         note += "; w_tol has no effect, as in FEBio, which declares it for this interface and does not use it"
     return IMPLEMENTED, note
@@ -206,7 +224,7 @@ class EdgeToSurfacePotential(Term):
         own = ("edgelist", *_SMOOTH_SETTINGS)
         block = {c.tag: c.value for c in record.children if c.value is not None and c.tag not in own}
         block["w_tol"] = 0.0  # declared and not used by FEBio for this interface
-        params, kwargs, rule = from_febio_block(block, scale=1.0)
+        params, kwargs, rule = from_febio_block(block, scale=1.0, weight_mode=FEBIO_WEIGHT_MODE)
         kwargs["exclusion"] = "none"  # FEBio excludes nothing here, neighbors included
         self.r_out = float(np.max(params.r_out))
         smooth = tier == "smooth"

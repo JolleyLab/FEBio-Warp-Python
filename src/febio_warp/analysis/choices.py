@@ -61,6 +61,9 @@ class Choice:
         changes_model: The values that change the model, and so the
             converged solution, and not only the path to it. `describe`
             puts them first.
+        retired: Earlier values that are refused, each with the message
+            that says which values replace it, so that no call changes its
+            behavior without being looked at.
     """
 
     area: str
@@ -72,21 +75,37 @@ class Choice:
     febio_warp: str | None = None
     febio_4_13: str | None = None
     changes_model: tuple = ()
+    retired: dict | None = None
 
 
 CHOICES = (
     Choice(
         area="contact potential",
         argument="contact",
-        default="febio",
-        febio="febio",
+        default="febio-dev",
+        febio="febio-dev",
+        febio_4_13="febio-4.13",
         febio_warp="smooth",
         changes_model=("smooth",),
-        values={
+        retired={
             "febio": (
-                "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential (the normal "
-                "test w_tol, current weights, FEBio's contact points), and a smooth contact potential (FEBio-Warp "
-                "only) is the smooth form"
+                'contact="febio" is no longer a value: FEBio changed its contact potential after 4.13.0 '
+                '(develop, commit 95d1998a, December 2, 2026). Say which law: "febio-dev" (FEBio\'s law since that '
+                'commit, the default) or "febio-4.13" (the law of FEBio 4.13.0, which the stored references have)'
+            ),
+        },
+        values={
+            "febio-dev": (
+                "the interfaces as the input has them: a contact potential is FEBio's FEContactPotential as on "
+                "FEBio develop since its commit 95d1998a (December 2, 2026): the normal test w_tol, FEBio's contact "
+                "points, and weights of the reference surface, so the force is the gradient of an energy and the "
+                "stiffness its derivative for a fixed set of pairs. A smooth contact potential (FEBio-Warp only) is "
+                "the smooth form"
+            ),
+            "febio-4.13": (
+                "the same with the weights of FEBio through 4.13.0: those of the current surface, not "
+                "differentiated, so the stiffness is not the derivative of the force. The law of the stored "
+                "references"
             ),
             "smooth": (
                 "every contact potential of the input as the smooth form: no normal test w_tol; pairs excluded by "
@@ -95,10 +114,14 @@ CHOICES = (
             ),
         },
         why=(
-            "FEBio's law is the default: the smooth form is another model, so it has a name of its own and has to be "
-            "asked for. It is the form of the preset of this code: a smooth contact energy with an exact tangent, "
-            "which gradients through closure need, and the open mitral input closes with it in 58 s on a Tesla "
-            "P100, where FEBio's law stops near time 0.0135 in this code as it does in FEBio 4.13.0 "
+            "FEBio's law is the default, as FEBio develop has it since commit 95d1998a: weights of the reference "
+            "surface (Steve Maas: the current weights of 4.13.0 were not differentiated, a bug). It changes the "
+            "converged solution against FEBio 4.13.0 by the area stretch of the surface, 0.1 to 1 percent of the "
+            "largest displacement on the small cases measured (docs/design/contact_in_run.md, decision K7). The "
+            "smooth form is another model, so it has a name of its own and has to be asked for. It is the form of "
+            "the preset of this code: a smooth contact energy with an exact tangent, which gradients through "
+            "closure need, and the open mitral input closes with it in 58 s on a Tesla P100, where the law of "
+            "4.13.0 stops near time 0.0135 in this code as it does in FEBio 4.13.0 "
             "(docs/design/contact_in_run.md, 'What changed from v0.9')"
         ),
     ),
@@ -296,6 +319,8 @@ def check(argument: str, value: str) -> str:
     """`value` if it is one of the values of the area, else a ValueError that
     lists them."""
     c = choice(argument)
+    if c.retired and value in c.retired:
+        raise ValueError(c.retired[value])
     if value not in c.values:
         listed = ", ".join(f'"{v}"' for v in c.values)
         raise ValueError(f'{argument} must be one of {listed} (FEBio\'s: "{c.febio}"), got {value!r}')

@@ -154,7 +154,7 @@ class PotentialParams:
         return self.kcs[cls] * g
 
 
-def from_febio_block(block, scale: float = 1.0):
+def from_febio_block(block, scale: float = 1.0, weight_mode: str = "current"):
     """Translate a FEBio ``contact type="contact potential"`` block into module options.
 
     ``block`` is the contact record of the central model as the reader
@@ -167,9 +167,12 @@ def from_febio_block(block, scale: float = 1.0):
 
     Returns ``(params, contact_kwargs, point_rule)``: ``contact_kwargs`` are
     keyword arguments of ``ContactPotential`` and ``ContactPotentialTerm``
-    (``w_tol``, ``exclusion``, ``weight_mode="current"``); ``point_rule`` is
+    (``w_tol``, ``exclusion``, ``weight_mode``); ``point_rule`` is
     ``{"quad_n_per_edge": 2 or 4, "tri_order": "3" or "7"}`` for
     ``quad_facet_points(n_per_edge=...)`` and ``tri_facet_points(order=...)``.
+    ``weight_mode`` is that of the law: ``"current"`` for FEBio through 4.13.0
+    and for its edge-to-surface potential, ``"reference"`` for FEBio's
+    contact potential since its commit 95d1998a (develop, December 2, 2026).
     Pass ``scale=2`` when the block's primary and secondary surfaces are the
     same surface (module notes on pair multiplicity). search.py lists where
     ``w_tol`` and ``R0_min`` are applied differently from FEBio unless the
@@ -199,7 +202,7 @@ def from_febio_block(block, scale: float = 1.0):
         # FEContactPotential: m_excludeNeighbors = true unless the input says
         # otherwise (before FEBio 4.12 neighbors were always excluded).
         "exclusion": ("neighbors" if int(get("exclude_neighbors", 1)) == 1 else "element"),
-        "weight_mode": "current",
+        "weight_mode": weight_mode,
     }
     point_rule = {
         "quad_n_per_edge": 4 if higher else 2,

@@ -335,7 +335,7 @@ class SuiteProblems(unittest.TestCase):
                 with self.subTest(problem=name, nonlinear=nonlinear):
                     model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
                     self.assertTrue(inspect_model(model).runnable)
-                    chosen = dict(FEBIO_4_13) if nonlinear == "input" else dict(contact="febio")
+                    chosen = dict(FEBIO_4_13) if nonlinear == "input" else dict(contact="febio-4.13")
                     system = build_system(model, device=DEVICE, **chosen)
                     results, states = run(system, keep_states=True, linear_solver="direct")
                     norm = float(np.linalg.norm(states[-1].u.numpy()[system.fields.bc == FREE]))

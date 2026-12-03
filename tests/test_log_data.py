@@ -161,7 +161,7 @@ class ClosureOutputSectionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.ref = json.loads((CASES / "febio" / f"{CASE}.json").read_text())
         cls.model = read_feb(CASES / cls.ref["input"])
-        cls.results = run(build_system(cls.model, device=DEVICE, contact="febio"))
+        cls.results = run(build_system(cls.model, device=DEVICE, contact="febio-4.13"))
         cls.tmp = tempfile.TemporaryDirectory()
         cls.folder = pathlib.Path(cls.tmp.name)
         cls.written = write_logfile(cls.model, cls.results, cls.folder / f"{CASE}.log")

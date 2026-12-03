@@ -32,7 +32,7 @@ from febio_warp.solvers.nonlinear import newton
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 
-def system_of(case, steps, contact="febio", dynamic=False, nonlinear="newton"):
+def system_of(case, steps, contact="febio-4.13", dynamic=False, nonlinear="newton"):
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     model = read_feb(CASES / ref["input"])
     control = model.steps[0].control

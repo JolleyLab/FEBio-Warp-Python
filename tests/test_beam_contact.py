@@ -416,9 +416,13 @@ class TheInput(unittest.TestCase):
         of 0.5), as an input for FEBio would have it. The smooth form then
         holds the centerline off the plate by about that much."""
         ends = {}
-        for form in ("febio", "smooth"):
+        # FEBio's form of this interface keeps the current weights under
+        # either FEBio law between surfaces (edge_to_surface.FEBIO_WEIGHT_MODE).
+        for form, contact in (("febio", "febio-dev"), ("febio", "febio-4.13"), ("smooth", "smooth")):
             text = wire_over_plate(height=1.0, contact=TYPE, r_in=0.25, r_out=0.5, kc=0.05)
-            system, _, states = solve(text, contact=form)
+            system, _, states = solve(text, contact=contact)
+            if form == "febio":
+                self.assertEqual(interface(system).potential.weight_mode, "current")
             self.assertEqual(interface(system).tier, form)
             self.assertEqual(interface(system).radius, 0.0)
             ends[form] = 1.0 + wire_displacements(system, states)[:, 2]
