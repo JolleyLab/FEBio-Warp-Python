@@ -154,7 +154,7 @@ Added December 2, 2026 (Handoff K, K2-0): `contact/anchored.py`. Decision W3 of 
 
 **Each FEBio interface is one setting** of `AnchoredPoints`:
 
-| Setting | `sticky` (`contact/sticky.py`) | `tied-node-on-facet` (`contact/tied.py`) | Not built: `tied-elastic`, the stick state of `sliding-elastic` |
+| Setting | `sticky` (`contact/sticky.py`) | `tied-node-on-facet` (`contact/tied.py`) | `tied-elastic`, the stick state of `sliding-elastic` (built since as terms of their own: the sections "Tied-elastic contact" and "Friction" below) |
 | --- | --- | --- | --- |
 | Points | Nodes of the primary surface | The same | Integration points of the primary facets |
 | Anchor found by | FEBio's closest point projection, special cases on | The same; `special` switches the special cases | A ray along the primary normal, within `search_radius` |
@@ -382,7 +382,7 @@ Added December 2, 2026 (Handoff K, K2-4): `contact/sliding_friction.py`, used by
 
 FEBio's own results with and without friction on these blocks differ by 15 percent of the largest displacement. Without `slip_tol` FEBio 4.13.0 does not converge on the one-pass case in the time step in which the blocks first touch, with full Newton at `dtol` 1e-7; `co47` has no `slip_tol` and runs, with Broyden at `dtol` 1e-3.
 
-**Not built.** Augmented Lagrangian, which the suite's other two friction inputs set (`co48`, `co44`): it needs an augmentation loop in the Newton solver, which is not in this thread's files. The plot variable `stick status`.
+**Not built.** Augmented Lagrangian, which the suite's other two friction inputs set (`co48`, `co44`): it needs this interface in the augmentation loop of the Newton solver, which `main` has since December 2 for the constraint terms. The plot variable `stick status`.
 
 **Gradients.** Refused, with the term. Stick and slip is a choice made at iterates and a kink of the force; between two such events a sticking point is a linear spring to its anchor, as in the anchored-point term.
 
@@ -536,7 +536,7 @@ first two derivatives vanish at `R_out`.
   of a run and settings of one anchored-point term (`contact/anchored.py`,
   `contact/sticky.py`, `contact/tied.py`, sections above); their augmented
   Lagrangian forms, a tri3 secondary, `node_reloc` and their gradients are
-  not, and neither are `tied-elastic` and `tied-facet-on-facet`. One case of sliding contact is built since, as a term
+  not, and neither is `tied-facet-on-facet` (`tied-elastic` is built in its penalty form, section above). One case of sliding contact is built since, as a term
   of a run and not behind this seam: FEBio's `sliding-elastic` with the
   tension flag, penalty only and without friction, against a fixed rigid
   surface (`contact/sliding_elastic.py`,

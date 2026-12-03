@@ -2,7 +2,7 @@
 
 Template for discussion, November 27, 2026 (v0.3). Nothing here is settled.
 
-**What changed from v0.2.** That version was design only. This one comes with a first implementation for one dynamic step with alpha_f = 1: velocity and acceleration in the State, consistent mass for hex8 solids, quad4 shells and trusses, FEBio's time integration and initial accelerations, and mass damping. Two stored FEBio references are reproduced (section 6). alpha_f below 1 is still design only (tet4 mass is built since November 30: the added paragraph below). Several steps are built since and have their own note ([steps.md](steps.md)). Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+**What changed from v0.2.** That version was design only. This one comes with a first implementation for one dynamic step with alpha_f = 1: velocity and acceleration in the State, consistent mass for hex8 solids, quad4 shells and trusses, FEBio's time integration and initial accelerations, and mass damping. Two stored FEBio references are reproduced (section 6). alpha_f below 1 was design only then (built December 2, and tet4 mass November 30: the added paragraphs below). Several steps are built since and have their own note ([steps.md](steps.md)). Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
 **Added November 28, 2026 (loads).** The constant body force (`const`, `body force`), a load curve on the `C` of mass damping, and body loads on an element set as FEBio applies them: sections 3, 4 and 6, with the suite problems `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` and three new small references.
 
