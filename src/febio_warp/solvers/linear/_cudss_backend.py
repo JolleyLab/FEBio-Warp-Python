@@ -1,0 +1,106 @@
+"""The parts of nvmath-python's cuDSS solver that are not its documented
+interface, in one place.
+
+cudss.py and cudss_reuse.py reach cuDSS through nvmath-python's
+`DirectSolver`. Two things they need are not in its documented interface
+(nvmath-python 1.0.1):
+
+- a solve with a right-hand side of another number of columns than the
+  solver was made with. `DirectSolver` fixes the shape of the right-hand
+  side when it is made and `reset_operands` refuses another shape. cuDSS's
+  solve phase itself takes any number of columns on the factors at hand
+  (cudssExecute with CUDSS_PHASE_SOLVE and dense matrices of k columns,
+  https://docs.nvidia.com/cuda/cudss/), so `solve_columns` calls it directly;
+- a configuration parameter that nvmath-python has no option for, such as
+  cuDSS's deterministic mode (CUDSS_CONFIG_DETERMINISTIC_MODE).
+
+Both use attributes of the `DirectSolver` object that nvmath-python keeps
+for itself: `handle`, `config_ptr`, `data_ptr` and `a_ptr`. They are internal
+to nvmath-python 1.0.1 and may change with any release, which is why the
+version is pinned exactly (pyproject.toml) and why this module is the only
+one that reads them or imports `nvmath.bindings.cudss`: a change there is a
+change in this file.
+
+Measured here (December 2026, nvmath-python 1.0.1, cuDSS 0.8.0.10, Quadro RTX
+8000): factors of a solver made for one vector solve 1, 8 and 256 columns
+in one call to the accuracy of column-by-column solves
+(tests/test_cudss_reuse.py).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def _bindings():
+    import nvmath.bindings.cudss as bindings
+
+    return bindings
+
+
+def solve_columns(solver, B):
+    """X with A X = B on the factors `solver` holds, for any number of columns.
+
+    Args:
+        solver: An nvmath-python `DirectSolver` that has been planned and
+            factored; the shape of the right-hand side it was made with does
+            not matter.
+        B: CuPy array (n, k) of float64 on the solver's device, column-major
+            (`cupy.asfortranarray`); it is not changed.
+
+    Returns:
+        X, a new CuPy array (n, k), column-major. It is complete when this
+        returns: the solve runs on CuPy's current stream, which is
+        synchronized here.
+    """
+    import cupy as cp
+
+    bindings = _bindings()
+    n, k = B.shape
+    if not B.flags.f_contiguous:
+        raise ValueError("solve_columns takes a column-major right-hand side")
+    X = cp.empty_like(B, order="F")
+    stream = cp.cuda.get_current_stream()
+    data_type = bindings.DataType.R_64F
+    layout = bindings.Layout.COL_MAJOR
+    mb = bindings.matrix_create_dn(n, k, n, B.data.ptr, data_type, layout)
+    try:
+        mx = bindings.matrix_create_dn(n, k, n, X.data.ptr, data_type, layout)
+        try:
+            bindings.set_stream(solver.handle, stream.ptr)
+            bindings.execute(
+                solver.handle, bindings.Phase.SOLVE, solver.config_ptr, solver.data_ptr, solver.a_ptr, mx, mb
+            )
+            stream.synchronize()
+        finally:
+            bindings.matrix_destroy(mx)
+    finally:
+        bindings.matrix_destroy(mb)
+    return X
+
+
+def set_config(solver, name: str, value: int) -> None:
+    """Set cuDSS configuration parameter `name` (a name of
+    `nvmath.bindings.cudss.ConfigParam`, such as "DETERMINISTIC_MODE") of an
+    nvmath-python `DirectSolver` to an int32 value. Parameters read by the
+    analysis must be set before `plan`."""
+    bindings = _bindings()
+    data = np.array([value], dtype=np.int32)
+    bindings.config_set(solver.config_ptr, bindings.ConfigParam[name], data.ctypes.data, data.nbytes)
+
+
+def get_config(solver, name: str) -> int:
+    """The int32 value of cuDSS configuration parameter `name` of an
+    nvmath-python `DirectSolver` (for tests)."""
+    bindings = _bindings()
+    data, written = np.zeros(1, dtype=np.int32), np.zeros(1, dtype=np.uint64)
+    bindings.config_get(
+        solver.config_ptr, bindings.ConfigParam[name], data.ctypes.data, data.nbytes, written.ctypes.data
+    )
+    return int(data[0])
+
+
+def reordering_algorithm(name: str):
+    """cuDSS's reordering algorithm `name`, a name of
+    `nvmath.bindings.cudss.ReorderingAlg`, for `DirectSolver.plan_config`."""
+    return _bindings().ReorderingAlg[name]

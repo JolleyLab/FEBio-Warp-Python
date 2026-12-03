@@ -43,16 +43,25 @@ the hybrid-memory or multi-GPU modes.
 from __future__ import annotations
 
 import time
+import warnings
 
-import numpy as np
 import warp as wp
+
+from . import _cudss_backend
 
 #: cuDSS's deterministic mode (CUDSS_CONFIG_DETERMINISTIC_MODE, cuDSS 0.7.0
 #: and later) for solvers made from here on, in this module and in
 #: cudss_reuse.py. Off, cuDSS's default: a factorization and solve of the
 #: same matrix can then differ in the last digits from one call to the next.
-#: nvmath-python 1.0.1 has no option for it; it is set through its bindings.
+#: nvmath-python 1.0.1 has no option for it; it is set through its bindings
+#: (_cudss_backend.py). The cuDSS documentation says the mode is set before
+#: the analysis and supports one right-hand side only
+#: (https://docs.nvidia.com/cuda/cudss/), so with it on `back_solve_many`
+#: solves one column at a time, and says so once (until `reset`).
 DETERMINISTIC = False
+
+#: Set once the one-column path of the deterministic mode has been reported.
+_said_one_column = False
 
 #: Counters, for measurements: analyses (reordering and symbolic
 #: factorization) by CudssSolver, and the seconds in them.
@@ -65,12 +74,36 @@ def reset_stats() -> None:
 
 def set_deterministic(solver) -> None:
     """Switch an nvmath DirectSolver to cuDSS's deterministic mode, before
-    its analysis. Uses the solver's configuration pointer, which
-    nvmath-python keeps as a plain attribute (1.0.1; not documented)."""
-    import nvmath.bindings.cudss as bindings
+    its analysis (_cudss_backend.set_config)."""
+    _cudss_backend.set_config(solver, "DETERMINISTIC_MODE", 1)
 
-    value = np.array([1], dtype=np.int32)
-    bindings.config_set(solver.config_ptr, bindings.ConfigParam.DETERMINISTIC_MODE, value.ctypes.data, value.nbytes)
+
+def solve_columns(solver, rows_in, rows_out, chunk: int = 0) -> None:
+    """rows_out[j] = A^-1 rows_in[j] for every row j, on the factors an
+    nvmath DirectSolver holds: CuPy arrays (k, m), one right-hand side per
+    row. At most `chunk` columns per call of cuDSS (0: all k in one), and one
+    at a time in the deterministic mode, which takes one right-hand side
+    only. Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
+    import cupy as cp
+
+    global _said_one_column  # noqa: PLW0603
+    k = rows_in.shape[0]
+    if DETERMINISTIC:
+        chunk = 1
+        if not _said_one_column and k > 1:
+            _said_one_column = True
+            warnings.warn(
+                "cuDSS's deterministic mode takes one right-hand side at a time: back_solve_many solves "
+                f"its {k} right-hand sides one after the other",
+                stacklevel=3,
+            )
+    chunk = chunk or k
+    for start in range(0, k, chunk):
+        stop = min(start + chunk, k)
+        X = _cudss_backend.solve_columns(solver, cp.asfortranarray(rows_in[start:stop].T))
+        if not bool(cp.isfinite(X).all()):
+            raise CudssNumericalError("cuDSS returned a non-finite solution")
+        rows_out[start:stop] = X.T
 
 
 class CudssUnavailable(RuntimeError):
@@ -155,19 +188,17 @@ class CudssSolver:
     `factor(A)` for new values and `back_solve(b)` for each right-hand side
     (FEBio: LinearSolver::Factor and BackSolve); `solve` is the two in one.
 
-    With `columns` above zero the solver is set up for a matrix right-hand
-    side of that many columns, and `back_solve_many` does that many
-    substitutions in one call of cuDSS (fewer are padded with zero columns,
-    more go in several calls). nvmath-python 1.0.1 fixes the shape of the
-    right-hand side when a DirectSolver is made, so this is a solver of its
-    own beside the one Newton uses, with its own analysis and factors.
+    The solver is made for one vector, and `back_solve_many` solves any
+    number of right-hand sides on the same factors, in one call of cuDSS's
+    solve phase (_cudss_backend.solve_columns). So Newton's solves and a
+    matrix right-hand side, as the forward sensitivities have, share one
+    analysis and one set of factors.
 
     Args:
         A: The BSR matrix whose pattern is analysed.
-        columns: Right-hand sides per call, or 0 for one vector.
     """
 
-    def __init__(self, A, columns: int = 0):
+    def __init__(self, A):
         cp, csp, nsa = _modules()
         if not A.values.device.is_cuda:
             raise CudssUnavailable('the "cudss" linear solver runs on a CUDA device')
@@ -182,10 +213,7 @@ class CudssSolver:
             self.columns = cp.asarray(A.columns)[: self.nnz].copy()
             data = cp.asarray(A.values).reshape(-1)[self.gather]
             self.matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
-            self.rhs_columns = int(columns)
-            # A matrix right-hand side is column-major, as cuDSS takes it.
-            shape = (3 * self.n, self.rhs_columns) if self.rhs_columns else 3 * self.n
-            self.rhs = cp.zeros(shape, dtype=cp.float64, order="F")
+            self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
             options = nsa.DirectSolverOptions(
                 sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
                 blocking=True,
@@ -228,9 +256,6 @@ class CudssSolver:
     def back_solve(self, b: wp.array) -> wp.array:
         """x with A x = b for the A last factored."""
         cp = self.cp
-        if self.rhs_columns:
-            # A solver for a matrix right-hand side: the vector as one row.
-            return self.back_solve_many(b.reshape((1, self.n)))[0].contiguous()
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal):
             self.rhs[...] = cp.asarray(b).reshape(-1)
@@ -242,31 +267,19 @@ class CudssSolver:
             cp.cuda.Stream.null.synchronize()
         return out
 
-    def back_solve_many(self, B: wp.array) -> wp.array:
+    def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
         """X with A X = B for the A last factored; B and X of shape
-        (k, n) vec3d, one right-hand side per row. `columns` of them per
-        call of cuDSS, the last call padded with zero columns."""
+        (k, n) vec3d, one right-hand side per row. All k in one call of
+        cuDSS's solve phase, or at most `chunk` per call where that is
+        above zero (a bound on the memory of the solve)."""
         cp = self.cp
         k = B.shape[0]
-        if not self.rhs_columns:
-            out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-            for j in range(k):
-                wp.copy(out[j], self.back_solve(B[j].contiguous()))
-            return out
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
         with cp.cuda.Device(self.device.ordinal):
-            rows_in = cp.asarray(B).reshape(k, 3 * self.n)
-            rows_out = cp.asarray(out).reshape(k, 3 * self.n)
-            for start in range(0, k, self.rhs_columns):
-                m = min(self.rhs_columns, k - start)
-                self.rhs[:, :m] = rows_in[start : start + m].T
-                self.rhs[:, m:] = 0.0
-                X = self.solver.solve()
-                if not bool(cp.isfinite(X).all()):
-                    raise CudssNumericalError("cuDSS returned a non-finite solution")
-                rows_out[start : start + m] = X[:, :m].T
-            cp.cuda.Stream.null.synchronize()
+            solve_columns(
+                self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
+            )
         return out
 
     def solve(self, A, b: wp.array) -> wp.array:
@@ -284,11 +297,11 @@ class CudssSolver:
 _SOLVERS: dict = {}
 
 
-def solver_for(A, columns: int = 0) -> CudssSolver:
+def solver_for(A) -> CudssSolver:
     """The solver for the device and size of A, with an analysis of A's
     pattern: the one at hand while the pattern stays, a new one otherwise.
-    One per number of right-hand side columns (0: a vector)."""
-    key = (A.values.device.alias, A.nrow, int(columns))
+    It serves one vector and any number of columns alike."""
+    key = (A.values.device.alias, A.nrow)
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
         if solver is not None:
@@ -296,7 +309,7 @@ def solver_for(A, columns: int = 0) -> CudssSolver:
             # Factors handed out from the old solver are no longer valid.
             solver.generation = -1
             solver.close()
-        solver = _SOLVERS[key] = CudssSolver(A, columns)
+        solver = _SOLVERS[key] = CudssSolver(A)
     return solver
 
 
@@ -307,6 +320,8 @@ def reset() -> None:
         solver.close()
     _SOLVERS.clear()
     reset_stats()
+    global _said_one_column  # noqa: PLW0603
+    _said_one_column = False
 
 
 def solve(A, b: wp.array) -> wp.array:

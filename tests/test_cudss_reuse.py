@@ -13,8 +13,11 @@ skipped otherwise.
     factor   `factor` and then `back_solve` for several right-hand sides,
              with "cudss" and on the padded pattern; factors replaced by a
              later factorization are refused
-    deterministic   with cuDSS's deterministic mode, repeated factorizations
-             of one matrix give the same numbers to the last bit
+    columns  `back_solve_many`: 1, 8 and 256 right-hand sides in one call
+             of cuDSS on the factors of a solver made for one vector, as
+             column-by-column solves give them
+    deterministic   cuDSS's deterministic mode reaches the solver, and
+             `back_solve_many` then solves one column at a time
     non-symmetric   `se_patch_to_target`, whose tangent is not symmetric
              (sliding-elastic against a fixed target), with each method
              against FEBio 4.13.0, as tightly as with the host direct solve
@@ -144,11 +147,12 @@ class SolverTests(unittest.TestCase):
 
     def test_many_right_hand_sides_in_one_call(self):
         """`back_solve_many` against the host sparse LU, to the 1e-8 of the
-        test above. With `columns` the "cudss" factors are those of a solver
-        set up for a matrix right-hand side: 5 columns per call here, so 12
-        right-hand sides go in three calls, the last one padded. Without it,
-        and on the padded pattern, the rows are solved one after the other."""
+        test above. The factors are those of the one solver that also serves
+        a vector; `columns` only bounds the right-hand sides per call of
+        cuDSS: 5 per call here, so 12 go in three calls, the last of 2."""
         import warp as wp
+
+        from febio_warp.solvers.linear import cudss
 
         rng = np.random.default_rng(8)
         A, _ = tangent_at(self.system, 0.5, 0.002, seed=0)
@@ -156,9 +160,10 @@ class SolverTests(unittest.TestCase):
             rng.standard_normal((12, self.system.n, 3)) * self.system.fields.free, dtype=wp.vec3d, device=DEVICE
         )
         want = factor(A, "sparse").back_solve_many(B).numpy()
-        for method, columns in (("cudss", 5), ("cudss", 16), ("cudss", 0), ("cudss-padded", 0)):
+        for method, columns in (("cudss", 5), ("cudss", 16), ("cudss", 0), ("cudss-padded", 0), ("cudss-padded", 5)):
             with self.subTest(method=method, columns=columns):
                 self.module.reset()
+                cudss.reset()
                 factors = factor(A, method, columns=columns)
                 X = factors.back_solve_many(B)
                 self.assertEqual(X.shape, (12, self.system.n))
@@ -166,39 +171,108 @@ class SolverTests(unittest.TestCase):
                 # One vector from the same factors.
                 x = factors.back_solve(B[3].contiguous()).numpy()
                 self.assertLess(abs(x - want[3]).max(), 1e-8 * abs(want).max())
-        # Factors for a matrix right-hand side are replaced by the next
-        # factorization for the same number of columns, and only by that.
-        first = factor(A, "cudss", columns=5)
+        # A vector and a matrix right-hand side share one solver: one
+        # analysis, whatever the number of columns asked for.
+        cudss.reset()
         factor(A, "cudss")
-        first.back_solve_many(B)
         factor(A, "cudss", columns=5)
-        with self.assertRaises(RuntimeError):
-            first.back_solve_many(B)
+        factor(A, "cudss", columns=16)
+        self.assertEqual(cudss.STATS["analyses"], 1)
+
+    def test_columns_on_factors_of_a_vector_solver(self):
+        """1, 8 and 256 right-hand sides in one call of cuDSS's solve phase,
+        on the factors of a solver made for one vector, against the same
+        factors solving one column at a time; with "cudss" and on the padded
+        pattern. Two direct solves on the same factors: 1e-12 of the
+        largest entry."""
+        import warp as wp
+
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        calls = []
+        inner = _cudss_backend.solve_columns
+
+        def counted(solver, B):
+            calls.append(B.shape[1])
+            return inner(solver, B)
+
+        rng = np.random.default_rng(9)
+        A, _ = tangent_at(self.system, 0.5, 0.002, seed=0)
+        free = self.system.fields.free
+        for method in ("cudss", "cudss-padded"):
+            self.module.reset()
+            cudss.reset()
+            factors = factor(A, method)
+            for k in (1, 8, 256):
+                with self.subTest(method=method, k=k):
+                    B = wp.array(rng.standard_normal((k, self.system.n, 3)) * free, dtype=wp.vec3d, device=DEVICE)
+                    one_by_one = np.stack([factors.back_solve(B[j].contiguous()).numpy() for j in range(k)])
+                    _cudss_backend.solve_columns, calls[:] = counted, []
+                    try:
+                        X = factors.back_solve_many(B).numpy()
+                    finally:
+                        _cudss_backend.solve_columns = inner
+                    self.assertEqual(calls, [k])  # all k in one call
+                    np.testing.assert_allclose(X, one_by_one, rtol=0, atol=1e-12 * abs(one_by_one).max())
+
+    def test_columns_follow_a_new_factorization(self):
+        """After a new `factor` on the same solver, `back_solve_many` of the
+        new factors answers for the new matrix (its generation has moved on),
+        and the earlier factors are refused."""
+        import warp as wp
+
+        from febio_warp.solvers.linear import cudss
+
+        rng = np.random.default_rng(10)
+        A, _ = tangent_at(self.system, 0.5, 0.002, seed=0)
+        C, _ = tangent_at(self.system, 0.5, 0.004, seed=1)
+        B = wp.array(
+            rng.standard_normal((8, self.system.n, 3)) * self.system.fields.free, dtype=wp.vec3d, device=DEVICE
+        )
+        want = factor(C, "sparse").back_solve_many(B).numpy()
+        for method in ("cudss", "cudss-padded"):
+            with self.subTest(method=method):
+                self.module.reset()
+                cudss.reset()
+                first = factor(A, method, columns=8)
+                first.back_solve_many(B)
+                later = factor(C, method, columns=3)
+                self.assertNotEqual(later.generation, first.generation)
+                X = later.back_solve_many(B).numpy()
+                self.assertLess(abs(X - want).max(), 1e-8 * abs(want).max())
+                with self.assertRaises(RuntimeError):
+                    first.back_solve_many(B)
 
     def test_deterministic_mode_is_set_and_solves(self):
         """cuDSS's deterministic mode (cudss.DETERMINISTIC, off by default)
         reaches the solver's configuration, and the solve with it agrees
-        with the host solve. What the mode buys, the same numbers from one
-        factorization to the next, was measured (docs/design/linear_solve.md,
-        "Repeatability from run to run") and is not asserted: no test here
-        rests on two computed results agreeing bit for bit."""
-        import nvmath.bindings.cudss as bindings
+        with the host solve; `back_solve_many` then takes the one-column
+        path (the mode supports one right-hand side, by the cuDSS
+        documentation) and says so once. What the mode buys, the same
+        numbers from one factorization to the next, was measured
+        (docs/design/linear_solve.md, "Repeatability from run to run") and
+        is not asserted: no test here rests on two computed results agreeing
+        bit for bit."""
+        import warnings
 
-        from febio_warp.solvers.linear import cudss
+        import warp as wp
 
-        def mode(solver):
-            value, written = np.zeros(1, dtype=np.int32), np.zeros(1, dtype=np.uint64)
-            bindings.config_get(
-                solver.config_ptr,
-                bindings.ConfigParam.DETERMINISTIC_MODE,
-                value.ctypes.data,
-                value.nbytes,
-                written.ctypes.data,
-            )
-            return int(value[0])
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        calls = []
+        inner = _cudss_backend.solve_columns
+
+        def counted(solver, B):
+            calls.append(B.shape[1])
+            return inner(solver, B)
 
         A, R = tangent_at(self.system, 0.5, 0.002, seed=0)
+        rng = np.random.default_rng(11)
+        B = wp.array(
+            rng.standard_normal((4, self.system.n, 3)) * self.system.fields.free, dtype=wp.vec3d, device=DEVICE
+        )
         want, _ = solve(A, R, "sparse")
+        want_many = factor(A, "sparse").back_solve_many(B).numpy()
         cudss.DETERMINISTIC = True
         try:
             for method in ("cudss", "cudss-padded"):
@@ -206,11 +280,22 @@ class SolverTests(unittest.TestCase):
                     self.module.reset()
                     cudss.reset()  # so that the solver is made with the mode on
                     factors = factor(A, method)
-                    self.assertEqual(mode(factors.solver.solver), 1)
+                    self.assertEqual(_cudss_backend.get_config(factors.solver.solver, "DETERMINISTIC_MODE"), 1)
                     # A direct solve in double precision against another:
                     # 1e-8 of the largest entry, as in the tests above.
                     x = factors.back_solve(R).numpy()
                     self.assertLess(abs(x - want.numpy()).max(), 1e-8 * abs(want.numpy()).max())
+                    _cudss_backend.solve_columns, calls[:] = counted, []
+                    try:
+                        with warnings.catch_warnings(record=True) as said:
+                            warnings.simplefilter("always")
+                            X = factors.back_solve_many(B).numpy()
+                            factors.back_solve_many(B)
+                    finally:
+                        _cudss_backend.solve_columns = inner
+                    self.assertEqual(calls, [1] * 8)
+                    self.assertEqual(sum("deterministic" in str(w.message) for w in said), 1)
+                    self.assertLess(abs(X - want_many).max(), 1e-8 * abs(want_many).max())
         finally:
             cudss.DETERMINISTIC = False
             self.module.reset()
