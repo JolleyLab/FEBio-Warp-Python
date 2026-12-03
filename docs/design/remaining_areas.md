@@ -53,7 +53,7 @@ Solid boxes exist on `main`, as a template or as a first draft. Dashed boxes are
 flowchart TB
     have["Run path template<br/>static step, hex8, tet4,<br/>quad4 shell, pressure,<br/>adjoint through equilibrium"]
 
-    dyn["Dynamics<br/>mass, mass damping,<br/>FEBio's time stepper<br/><i>template; alpha_f below 1 not yet</i>"]
+    dyn["Dynamics<br/>mass, mass damping,<br/>FEBio's time stepper<br/><i>template</i>"]
     chd["Chordae<br/>trusses and springs<br/><i>template</i>"]
     con["Contact in the run<br/>term, own matrix<br/><i>template</i>"]
     lin["Linear solve and<br/>nonlinear strategy<br/>sparse LU, cuDSS,<br/>FEBio's quasi-Newton<br/><i>template; preconditioners<br/>not studied</i>"]
@@ -96,7 +96,7 @@ In the order of the path. Each note's decision points are linked.
 
 | # | Area | Note | Decisions | Needed by | Built | Still to do |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Dynamics, mass damping, steps | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Both | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, consistent mass (hex8, tet4 at FEBio's one-point rule, quad4 shell, truss), mass damping (also with `C` on a load curve) and a constant body force, on whole parts as FEBio applies them | alpha_f below 1. Several steps with activation by step are built since ([steps.md](steps.md)) |
+| 1 | Dynamics, mass damping, steps | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Both | One implicit dynamic step series at alpha_f = 1, FEBio's time stepper, consistent mass (hex8, tet4 at FEBio's one-point rule, quad4 shell, truss), mass damping (also with `C` on a load curve) and a constant body force, on whole parts as FEBio applies them. alpha_f below 1 is built since December 2 ([dynamics.md](dynamics.md), section 12) | Several steps with activation by step are built since ([steps.md](steps.md)) |
 | 2 | Chordae: truss and spring elements | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points) | Valve | Both elements, static and dynamic, with gradients; a constant body force on trusses (suite `dy17`) | Chords attached to rigid bodies |
 | 3 | Contact in the run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Both | The potential as a term, FEBio's form and a smooth form, objectives for coaptation, a count of facet crossings | Element-pair `w_tol`; a step cut on a crossing; gradients in the radii and the exponent (`kc` has a load curve and a gradient); a measure before contact starts |
 | 4 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Both | FEBio's line search; FEBio's quasi-Newton strategies (BFGS, Broyden) with `tangent_scale` as an option; sparse LU on the host; cuDSS on the device (optional), also with a pattern that only grows and reused factors | Preconditioners for shells; the transpose solve and a symmetric factorization with cuDSS |
@@ -125,7 +125,7 @@ The pilot-phase examples and data are not used for testing. They were explorator
 
 | Area | Suite problems that fit | What the suite lacks | Small input that fills it | Runs and agrees today |
 | --- | --- | --- | --- | --- |
-| Dynamics | `dy01`, `dy07` (hex8); `sh32`, `sh34`, `sh58` (quad4 shells); `dy10`, `dy11`, `dy13`, `dy14` (`rhoi` 1) | A simple problem at `rhoi` 0 | To add | `dy01`, `dy07`, `sh32`, `sh34`, `sh58`. The `rhoi` 1 problems need alpha_f below 1 |
+| Dynamics | `dy01`, `dy07` (hex8); `sh32`, `sh34`, `sh58` (quad4 shells); `dy10`, `dy11`, `dy13`, `dy14` (`rhoi` 1) | A simple problem at `rhoi` 0 | To add | `dy01`, `dy07`, `sh32`, `sh34`, `sh58`, and since December 2 the `rhoi` 1 problems `dy10`, `dy11`, `dy13`, `dy14` |
 | Several steps | `ms01`, `ms02`, `ms03`, `ms05` (one static and one dynamic step) | A load or contact switched on by step | Added: `sh_two_step_pressure`, `bk_two_step_fix`, `bk_two_step_contact` | All four, with FEBio's time steps and iterations ([steps.md](steps.md#12-what-was-built-and-measured)) |
 | Mass damping | `dy17` (on trusses) | Mass damping on solids or shells | `bk_mass_damping`, `sh_lee_sacks_pressure` | Both small inputs, and `dy17` |
 | Trusses | `bt01` (static), `dy16`, `dy17` (dynamic) | Trusses sharing nodes with shells | `ch_truss_chords` | `bt01`, `dy16`, `dy17`, `ch_truss_chords`, and `shell_patch_truss_chords` for trusses that share nodes with shells |

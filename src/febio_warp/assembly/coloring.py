@@ -51,7 +51,7 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
-from ..analysis.dynamics import _kinematics
+from ..analysis.dynamics import _kinematics, interpolate
 from .system import State, System
 
 vec3d = wp.vec3d
@@ -148,6 +148,7 @@ def _residual_function(system: System, state: State, before: State | None):
                 outputs=[trial.v, trial.a, trial.a_mass],
                 device=device,
             )
+            interpolate(system, trial, before)  # alpha_f below 1
         system.update(trial)
         return system.residual(trial).numpy() * free
 
@@ -285,6 +286,7 @@ def tangent_by_tape(system: System, state: State, before: State | None = None, p
                 outputs=[trial.v, trial.a, trial.a_mass],
                 device=device,
             )
+            interpolate(system, trial, before)  # alpha_f below 1
         system.update(trial)
         R = system.residual(trial, requires_grad=True)
     blocks = np.zeros((len(rows), 3, 3))
@@ -379,4 +381,5 @@ def _with_kinematics(system: System, state: State, before: State) -> State:
         outputs=[out.v, out.a, out.a_mass],
         device=device,
     )
+    interpolate(system, out, before)  # alpha_f below 1
     return out

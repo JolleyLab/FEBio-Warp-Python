@@ -42,7 +42,24 @@ ElementDilatationalStiffness)
     note).
 
 Same as FEBio
-    All of the above, for alpha_f = 1 and without augmentation.
+    All of the above, without augmentation.
+
+alpha_f below 1 (a dynamic step with rhoi above 0)
+    FEBio evaluates the whole domain at alpha_f x + (1 - alpha_f) x_n: the
+    element volume, the pressure and the point data (UpdateElementStress),
+    so the passes below read State.domain_u. Its stiffness has alpha_f on
+    the material and geometric parts, and alpha_f squared on the
+    dilatational part, because the vectors g_a are each formed with a
+    weight of alpha_f (ElementDilatationalStiffness, "Jt = invjact(...) *
+    m_alphaf") and enter as a product. The derivative of the internal force
+    has alpha_f once. Newton gets FEBio's, the adjoint the derivative
+    (`linearize`, exact).
+
+    At alpha_f = 1/2 (rhoi = 1) FEBio replaces the stress: the deviatoric
+    part gets the energy-conserving correction of the solid domain, and the
+    pressure U'(eJ) is replaced by a difference quotient of U over the time
+    step (`point_pass_midpoint`). The stiffness is unchanged, so it is not
+    the derivative, and the adjoint refuses such a step.
 
 How it is built
     A subclass of the brick domain (elements/brick_domain.py), which gives
@@ -56,7 +73,7 @@ How it is built
 
 Not implemented, and refused
     The augmented Lagrangian (`laugon` 1 on the domain: the run path has no
-    augmentation loop), and alpha_f below 1.
+    augmentation loop).
 """
 
 # No `from __future__ import annotations` here: Warp evaluates the annotations
@@ -69,7 +86,7 @@ import warp as wp
 from ..assembly.system import BlockTangent, State
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from ..materials.volumetric import make_volumetric
-from .brick_domain import BrickDomain, mat66d
+from .brick_domain import _EPSILON, BrickDomain, mat66d
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -107,7 +124,9 @@ def _make_kernels(bound, nodes: int, points: int):
     stress_and_tangent = bound.stress_and_tangent()  # the deviatoric response
     pvec = bound.model.param_vector(wp.float64)
     gvec = bound.model.geometry_vector(wp.float64)
-    _, dU, d2U = make_volumetric(dict(bound.model.options)["pressure_model"])
+    U, dU, d2U = make_volumetric(dict(bound.model.options)["pressure_model"])
+    energy = bound.model.energy  # the deviatoric strain energy
+    EPSILON = wp.constant(wp.float64(_EPSILON))
     K_INDEX = bound.model.param_names.index("k")  # the bulk modulus
     NODES = nodes
     POINTS = points
@@ -212,16 +231,108 @@ def _make_kernels(bound, nodes: int, points: int):
         eJ: wp.array(dtype=wp.float64),
         V0: wp.array(dtype=wp.float64),
         gbar: wp.array2d(dtype=vec3d),
+        scale: wp.float64,
         vals: wp.array(dtype=mat33d),
     ):
-        """vals += (U''(eJ) / V) g_i (x) g_j: ElementDilatationalStiffness.
-        Not taped: the tangent is not differentiated."""
+        """vals += scale (U''(eJ) / V) g_i (x) g_j: ElementDilatationalStiffness.
+        `scale` is 1 unless alpha_f is below 1 (`linearize`). Not taped: the
+        tangent is not differentiated."""
         e, i, j = wp.tid()
-        k = d2U(eJ[e], params[0][K_INDEX]) / V0[e]
+        k = scale * d2U(eJ[e], params[0][K_INDEX]) / V0[e]
         t = (e * NODES + i) * NODES + j
         vals[t] = vals[t] + k * wp.outer(gbar[e, i], gbar[e, j])
 
-    kernels = tuple(wp.kernel(f, module="unique") for f in (element_pass, point_pass, dilatational))
+    def point_pass_midpoint(
+        X: wp.array2d(dtype=vec3d),
+        emap: wp.array2d(dtype=wp.int32),
+        u_alpha: wp.array(dtype=vec3d),  # (u + u_n) / 2
+        u: wp.array(dtype=vec3d),  # at the end of the time step
+        u_n: wp.array(dtype=vec3d),  # at its start
+        dN: wp.array3d(dtype=wp.float64),
+        gw: wp.array(dtype=wp.float64),
+        params: wp.array(dtype=pvec),
+        geom: wp.array(dtype=gvec),
+        by_point: int,  # 0: a geometry row per element; 1: per integration point
+        ep: wp.array(dtype=wp.float64),  # (E,) U'(eJ), eJ at the midpoint
+        eJ: wp.array(dtype=wp.float64),  # (E,) at the midpoint
+        eJt: wp.array(dtype=wp.float64),  # (E,) at the end
+        eJp: wp.array(dtype=wp.float64),  # (E,) at the start
+        dt: wp.float64,
+        energy_reference: int,
+        sigma: wp.array2d(dtype=mat33d),
+        c: wp.array2d(dtype=mat66d),
+        grad: wp.array3d(dtype=vec3d),
+        w: wp.array2d(dtype=wp.float64),
+        status: wp.array2d(dtype=wp.int32),
+    ):
+        """Point data of the midpoint rule, alpha_f = 1/2
+        (FE3FieldElasticSolidDomain::UpdateElementStress, "adjust stress for
+        strain energy conservation"). With F the midpoint deformation, D the
+        rate of deformation over the time step as in the solid domain
+        (brick_domain.py, `update_midpoint`), W the deviatoric strain energy
+        and U the volumetric one:
+
+            s  = dev(F)
+            s += D ((W(F_t) - W_p) / (dt J) - s : D) / (D : D)   if D : D > epsilon
+            s += 1 (U(eJt) - U(eJp)) / (eJ (eJt - eJp))          if |eJt - eJp| > epsilon
+
+        The last line stands in place of the pressure U'(eJ), which is not
+        added at all when eJt = eJp. W_p is FEBio's m_Wp, which this domain
+        stores as the deviatoric energy plus U(eJt) of the time step before
+        ("store total strain energy density at current time"), while the W
+        it is subtracted from is deviatoric only; followed as FEBio has it.
+        The tangent keeps the pressure U'(eJ) (ElementMaterialStiffness)."""
+        e, q = wp.tid()
+        J0 = mat33d()
+        Ja = mat33d()
+        Jt = mat33d()
+        Jp = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            k = emap[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Ja = Ja + wp.outer(Xi + u_alpha[k], dn)
+            Jt = Jt + wp.outer(Xi + u[k], dn)
+            Jp = Jp + wp.outer(Xi + u_n[k], dn)
+        detJ0 = wp.determinant(J0)
+        detJa = wp.determinant(Ja)
+        if detJ0 > wp.float64(0.0) and detJa > wp.float64(0.0) and wp.determinant(Jt) > wp.float64(0.0):
+            J0i = wp.inverse(J0)
+            F = Ja * J0i
+            Ft = Jt * J0i
+            Fp = Jp * J0i
+            JaiT = wp.transpose(wp.inverse(Ja))
+            bulk = params[0][K_INDEX]
+            g = geom[e * (1 + by_point * (POINTS - 1)) + q * by_point]
+            s, cc = stress_and_tangent(F, g, params[0])
+            Wt = energy(Ft, g, params[0])
+            Wp = wp.float64(0.0)
+            if energy_reference == 1:
+                Wp = energy(Fp, g, params[0]) + U(eJp[e], bulk)
+            L = (Ft - Fp) * wp.inverse(F) / dt
+            D = wp.float64(0.5) * (L + wp.transpose(L))
+            D2 = wp.ddot(D, D)
+            if D2 > EPSILON:
+                s = s + D * (((Wt - Wp) / (dt * wp.determinant(F)) - wp.ddot(s, D)) / D2)
+            if wp.abs(eJt[e] - eJp[e]) > EPSILON:
+                pressure = (U(eJt[e], bulk) - U(eJp[e], bulk)) / (eJ[e] * (eJt[e] - eJp[e]))
+                s = s + pressure * wp.identity(n=3, dtype=wp.float64)
+            if wp.isfinite(s) and wp.isfinite(cc):
+                sigma[e, q] = s
+                c[e, q] = cc + ep[e] * Cp
+                w[e, q] = detJa * gw[q]
+                for i in range(NODES):
+                    grad[e, q, i] = JaiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+                status[e, q] = wp.static(OK)
+            else:
+                status[e, q] = wp.static(NON_FINITE)
+        else:
+            status[e, q] = wp.static(NEGATIVE_JACOBIAN)
+
+    kernels = tuple(
+        wp.kernel(f, module="unique") for f in (element_pass, point_pass, dilatational, point_pass_midpoint)
+    )
     _KERNELS[key] = kernels
     return kernels
 
@@ -234,7 +345,10 @@ class ThreeFieldDomain(BrickDomain):
             raise ValueError("the three-field solid is for an uncoupled material")
         super().__init__(name, "elastic-solid", bound, X, emap, n_entries, model, device, element=element)
         self.febio_type = TYPE
-        self._element_pass, self._point_pass, self._dilatational = _make_kernels(bound, self.nodes, self.points)
+        self._element_pass, self._point_pass, self._dilatational, self._point_pass_midpoint = _make_kernels(
+            bound, self.nodes, self.points
+        )
+        self._midpoint_arrays = None  # work arrays of the midpoint rule, made when first needed
         E = self.count
         grad_on = dict(requires_grad=True, device=device)
         self.eJ = wp.zeros(E, dtype=wp.float64, **grad_on)
@@ -246,40 +360,99 @@ class ThreeFieldDomain(BrickDomain):
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
+        # Where FEBio evaluates the domain: the end of the time step, or
+        # alpha_f x + (1 - alpha_f) x_n when alpha_f is below 1.
+        u = state.domain_u
         wp.launch(
             self._element_pass,
             dim=self.count,
-            inputs=[self.X, self.emap, state.u, self.dN, self.gw, self.params],
+            inputs=[self.X, self.emap, u, self.dN, self.gw, self.params],
             outputs=[self.eJ, self.ep, self.V0, self.gbar, self.element_status],
             device=self.device,
         )
+        if self._midpoint(state):
+            self._update_midpoint(state)
+        else:
+            wp.launch(
+                self._point_pass,
+                dim=(self.count, self.points),
+                inputs=[
+                    self.X,
+                    self.emap,
+                    u,
+                    self.dN,
+                    self.gw,
+                    self.params,
+                    self.geom,
+                    self.geometry_by_point,
+                    self.ep,
+                ],
+                outputs=[self.sigma, self.c, self.grad, self.w, self.status],
+                device=self.device,
+            )
+        if not self.count:
+            return OK
+        return max(int(self.status.numpy().max()), int(self.element_status.numpy().max()))
+
+    def _update_midpoint(self, state: State) -> None:
+        """The point data of a time step at alpha_f = 1/2. FEBio's eJt is
+        the dilatation of the element at the end of the time step and its
+        eJp that at the start (ELEM_DATA; PreSolveUpdate copies eJt to eJp
+        in every time step, whatever alpha_f is), so both are taken from
+        the two displacements by the element pass."""
+        E = self.count
+        if self._midpoint_arrays is None:
+            opts = dict(device=self.device, requires_grad=True)
+            self._midpoint_arrays = dict(
+                eJt=wp.zeros(E, dtype=wp.float64, **opts),
+                eJp=wp.zeros(E, dtype=wp.float64, **opts),
+                ep=wp.zeros(E, dtype=wp.float64, **opts),
+                V0=wp.zeros(E, dtype=wp.float64, **opts),
+                gbar=wp.zeros((E, self.nodes), dtype=vec3d, **opts),
+                status=wp.zeros(E, dtype=wp.int32, device=self.device),
+            )
+        work = self._midpoint_arrays
+        for u, key in ((state.u, "eJt"), (state.u_previous, "eJp")):
+            wp.launch(
+                self._element_pass,
+                dim=E,
+                inputs=[self.X, self.emap, u, self.dN, self.gw, self.params],
+                outputs=[work[key], work["ep"], work["V0"], work["gbar"], work["status"]],
+                device=self.device,
+            )
         wp.launch(
-            self._point_pass,
-            dim=(self.count, self.points),
+            self._point_pass_midpoint,
+            dim=(E, self.points),
             inputs=[
                 self.X,
                 self.emap,
+                state.u_alpha,
                 state.u,
+                state.u_previous,
                 self.dN,
                 self.gw,
                 self.params,
                 self.geom,
                 self.geometry_by_point,
                 self.ep,
+                self.eJ,
+                work["eJt"],
+                work["eJp"],
+                state.dt,
+                int(state.energy_reference),
             ],
             outputs=[self.sigma, self.c, self.grad, self.w, self.status],
             device=self.device,
         )
-        if not self.count:
-            return OK
-        return max(int(self.status.numpy().max()), int(self.element_status.numpy().max()))
 
     def linearize(self, state: State, history: Any, exact: bool = False) -> BlockTangent:
         tangent = super().linearize(state, history, exact)
         wp.launch(
             self._dilatational,
             dim=(self.count, self.nodes, self.nodes),
-            inputs=[self.params, self.eJ, self.V0, self.gbar],
+            # FEBio forms each g_a with a weight of alpha_f, so their product
+            # has alpha_f squared; the derivative of the force has it once.
+            inputs=[self.params, self.eJ, self.V0, self.gbar, state.alpha_f if exact else state.alpha_f**2],
             outputs=[self.vals],
             device=self.device,
         )

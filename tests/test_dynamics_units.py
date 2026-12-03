@@ -67,13 +67,16 @@ class TimeIntegrationRules(unittest.TestCase):
         control.set("analysis", "STATIC")
         self.assertIsNone(TimeIntegration.from_control(control))
 
-    def test_alpha_f_below_one_is_refused(self):
+    def test_alpha_f_below_one_is_reported(self):
+        """Refused until December 2026 (this test then asserted the
+        refusal); built since: tests/test_alpha_f.py."""
         model, _ = free_body("hex_block")
         model.steps[0].control.child("solver").set("rhoi", 1)
         report = inspect_model(model)
-        self.assertFalse(report.runnable)
+        self.assertTrue(report.runnable)
         entry = next(e for e in report.entries if e.category == "analysis")
-        self.assertIn("alpha_f below 1", entry.note)
+        self.assertIn("alpha_f 0.5", entry.note)
+        self.assertIn("midpoint", entry.note)
 
 
 class ConsistentMass(unittest.TestCase):

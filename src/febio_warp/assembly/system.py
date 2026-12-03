@@ -132,6 +132,34 @@ class State:
     # (FEBio's rn in FESolidSolver2::UpdateKinematics). The angular velocity
     # and acceleration of the entry follow from it (analysis/dynamics.py).
     rotation_increment: wp.array | None = None
+    # A dynamic step with alpha_f below 1 (generalized alpha; FEBio's rhoi
+    # above 0, or its alpha below 1): what the domains FEBio evaluates at the
+    # intermediate configuration read (analysis/dynamics.py, `interpolate`).
+    # With alpha_f = 1 the arrays are None and every term reads `u` and `v`,
+    # as before these fields existed.
+    alpha_f: float = 1.0
+    u_alpha: wp.array | None = None  # alpha_f u + (1 - alpha_f) u_n
+    v_alpha: wp.array | None = None  # alpha_f v + (1 - alpha_f) v_n
+    # alpha_f = 1/2 only (the midpoint rule), for FEBio's stress correction
+    # that conserves energy: the displacement the time step started from,
+    # and whether FEBio holds the strain energy of that state (it does once
+    # a time step at alpha_f = 1/2 has converged; before that its stored
+    # value is zero). elements/brick_domain.py, `update_midpoint`.
+    u_previous: wp.array | None = None
+    energy_reference: bool = False
+
+    @property
+    def domain_u(self) -> wp.array:
+        """The displacement a domain is evaluated at: FEBio's
+        alpha_f x_t + (1 - alpha_f) x_p (FESolidDomain::GetCurrentNodalCoordinates
+        with alpha), which is the end of the time step when alpha_f = 1."""
+        return self.u if self.u_alpha is None else self.u_alpha
+
+    @property
+    def domain_v(self) -> wp.array | None:
+        """The velocity a body force reads at a material point
+        (FEElasticMaterialPoint::m_v): alpha_f v + (1 - alpha_f) v_n."""
+        return self.v if self.v_alpha is None else self.v_alpha
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
@@ -218,6 +246,11 @@ class Term:
     #: body force to K (BodyForceStiffness). +1 for solids and trusses. The
     #: shell domain adds it with the opposite sign (see BrickDomain).
     body_force_stiffness_sign: float = 1.0
+    #: Whether FEBio's domain of this kind scales the stiffness of a body
+    #: force with alpha_f (FEElasticSolidDomain::BodyForceStiffness and
+    #: FEElasticShellDomain::ElementBodyForceStiffness do, at e4df3f8;
+    #: FELinearTrussDomain::BodyForceStiffness does not).
+    body_force_stiffness_alpha_f: bool = True
     #: Number of 3x3 blocks the term contributes to the tangent. Fixed for
     #: the life of the system, with fixed (row, column) pairs.
     block_count: int = 0
@@ -459,6 +492,38 @@ def _add_damping_blocks(
 
 
 @wp.kernel
+def _add_damping_blocks_scaled(
+    coefficient: wp.array(dtype=wp.float64),
+    scaled: wp.array(dtype=wp.float64),
+    C: wp.array(dtype=wp.float64),
+    scale: wp.float64,
+    alpha_f: wp.float64,
+    vals: wp.array(dtype=mat33d),
+):
+    """vals += (C scale coefficient) I, times alpha_f on the blocks of the
+    domains whose body force stiffness FEBio scales with it (`scaled` 1)."""
+    k = wp.tid()
+    c = C[0] * scale * coefficient[k]
+    if scaled[k] != wp.float64(0.0):
+        c = c * alpha_f
+    if c != wp.float64(0.0):
+        vals[k] = vals[k] + wp.diag(vec3d(c, c, c))
+
+
+@wp.kernel
+def _scale_blocks(vals: wp.array(dtype=mat33d), scale: wp.float64):
+    k = wp.tid()
+    vals[k] = scale * vals[k]
+
+
+def scale_blocks(vals: wp.array, scale: float) -> None:
+    """vals *= scale, for a term whose stiffness FEBio scales with alpha_f
+    and whose own kernel has no such factor. Nothing is launched at 1."""
+    if scale != 1.0 and vals.shape[0]:
+        wp.launch(_scale_blocks, dim=vals.shape[0], inputs=[vals, scale], device=vals.device)
+
+
+@wp.kernel
 def _masked_mass(mass: wp.array(dtype=wp.float64), on: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
     """out = on * mass: the mass on the blocks one mass damping load acts on."""
     k = wp.tid()
@@ -580,6 +645,7 @@ class System:
         """
         mass = np.zeros(self.block_count)
         sign = np.zeros(self.block_count)
+        scaled = np.zeros(self.block_count)
         slices = {}
         offset = 0
         for term in self.all_terms:
@@ -588,10 +654,14 @@ class System:
             if m is not None:
                 mass[offset:end] = m
                 sign[offset:end] = term.body_force_stiffness_sign
+                scaled[offset:end] = 1.0 if term.body_force_stiffness_alpha_f else 0.0
                 slices[term.name] = slice(offset, end)
             offset = end
         self.time_integration = time_integration
         self.mass = wp.array(mass, dtype=wp.float64, device=self.device, requires_grad=True)
+        # 1 on the blocks of the domains whose body force stiffness FEBio
+        # scales with alpha_f (Term.body_force_stiffness_alpha_f).
+        self._damping_alpha_f = wp.array(scaled, dtype=wp.float64, device=self.device)
         # Terms whose mass follows their parameters (Term.write_mass), with
         # the place of their blocks: the mass is brought up to date at every
         # `update`, so it follows a changed parameter and carries a gradient.
@@ -730,7 +800,11 @@ class System:
         rows, cols = self.rows[:total], self.cols[:total]
         wp.launch(_apply_scalar_blocks, inputs=[rows, cols, self.mass, state.a_mass, -1.0], **args)
         for load in self.damping_loads:
-            wp.launch(_apply_damping, inputs=[rows, cols, load.coefficient, load.C, load.factor, state.v], **args)
+            # C v at the material point, with FEBio's v there: the velocity
+            # at alpha_f (State.domain_v), which is `v` when alpha_f = 1.
+            wp.launch(
+                _apply_damping, inputs=[rows, cols, load.coefficient, load.C, load.factor, state.domain_v], **args
+            )
 
     def tangent(self, state: State, exact: bool = False) -> None:
         """Every term writes its blocks of K at the last `update` into the
@@ -778,20 +852,42 @@ class System:
                 outputs=[self.vals],
                 device=self.device,
             )
+            alpha_f = state.alpha_f
             for load in self.damping_loads:
                 # C at this time is the value of the input times its load
                 # curve (FEMassDamping::stiffness reads the current m_C).
-                wp.launch(
-                    _add_damping_blocks,
-                    dim=self.block_count,
-                    inputs=[
-                        load.newton if choice == "febio-4.13" else load.coefficient,
-                        load.C,
-                        load.factor * damping_scale,
-                    ],
-                    outputs=[self.vals],
-                    device=self.device,
-                )
+                if alpha_f == 1.0:
+                    wp.launch(
+                        _add_damping_blocks,
+                        dim=self.block_count,
+                        inputs=[
+                            load.newton if choice == "febio-4.13" else load.coefficient,
+                            load.C,
+                            load.factor * damping_scale,
+                        ],
+                        outputs=[self.vals],
+                        device=self.device,
+                    )
+                elif choice == "febio-4.13":
+                    # FEBio's solid and shell domains scale the stiffness of
+                    # a body force with alpha_f; its truss domain does not.
+                    wp.launch(
+                        _add_damping_blocks_scaled,
+                        dim=self.block_count,
+                        inputs=[load.newton, self._damping_alpha_f, load.C, load.factor * damping_scale, alpha_f],
+                        outputs=[self.vals],
+                        device=self.device,
+                    )
+                else:
+                    # The force reads alpha_f v + (1 - alpha_f) v_n, so its
+                    # derivative has the factor alpha_f on every domain.
+                    wp.launch(
+                        _add_damping_blocks,
+                        dim=self.block_count,
+                        inputs=[load.coefficient, load.C, load.factor * damping_scale * alpha_f],
+                        outputs=[self.vals],
+                        device=self.device,
+                    )
         elif (
             not exact
             and self.damping_tangent == "febio-4.13"

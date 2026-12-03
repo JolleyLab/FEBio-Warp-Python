@@ -147,15 +147,100 @@ def discrete_support(model):
 
 
 def dynamic_support(control):
-    """Coverage of a DYNAMIC step: (status, note). FEBio's scheme with
-    alpha_f = 1, which the defaults and rhoi = 0 or -1 give. Below 1 the
-    stress is evaluated at an interpolated deformation (decision D3 of
-    docs/design/dynamics.md), which is reserved."""
+    """Coverage of a DYNAMIC step: (status, note). FEBio's scheme, for every
+    alpha_f its rules give (TimeIntegration): 1 with the defaults and with
+    rhoi = 0 or -1, below 1 with rhoi above 0 or with `alpha` below 1. Below
+    1 the elastic domains and the trusses are evaluated at an interpolated
+    configuration (analysis/dynamics.py, `interpolate`)."""
     ti = TimeIntegration.from_control(control)
     note = f"alpha_f {ti.alpha_f:g}, alpha_m {ti.alpha_m:g}, beta {ti.beta:g}, gamma {ti.gamma:g}"
-    if ti.alpha_f != 1.0:
-        return NOT_SUPPORTED, note + ": alpha_f below 1 is not yet supported"
+    if ti.alpha_f == 0.5:
+        note += (
+            ": the midpoint rule, with FEBio's stress correction that conserves the strain energy; no gradients "
+            "through such a step (the correction is in no tangent)"
+        )
+    elif ti.alpha_f != 1.0:
+        note += ": domains at the configuration alpha_f x + (1 - alpha_f) x_n, as FEBio"
     return IMPLEMENTED, note
+
+
+def beam_alpha_rows(model) -> list:
+    """Coverage rows for a beam part in a dynamic step with alpha_f below 1
+    and alpha_m other than 1 (rhoi above 0 and not 0.5): refused.
+
+    FEBio's beam takes its translational inertia on the acceleration of the
+    end of the time step (FEElasticBeamDomain: `mp.m_dpt = mp.m_at * A_rho`,
+    with no alpha_m), where this code applies the mass of every domain to
+    alpha_m a + (1 - alpha_m) a_n. With alpha_m = 1 the two are the same,
+    and bm_spun_arm at rhoi 0.5 then gives FEBio's 585 iterations and its
+    displacements to 2e-12. At rhoi 1 (alpha_m 1/2) the end state is 3e-3
+    from FEBio's. The same holds at rhoi 0 (alpha_m 2, 7e-3 on that input),
+    which ran before alpha_f below 1 was built and is left as it was: it is
+    a matter of the beam's mass, not of alpha_f."""
+    rows = []
+    for step in model.steps:
+        ti = TimeIntegration.from_control(step.control)
+        if ti is None or ti.alpha_f == 1.0 or ti.alpha_m == 1.0:
+            continue
+        for block in model.mesh.blocks:
+            dom = model.domain_of(block.name)
+            if dom is not None and is_beam(model, block, dom):
+                rows.append(
+                    (
+                        "analysis",
+                        "DYNAMIC",
+                        NOT_SUPPORTED,
+                        f"step {step.id}: part {block.name}",
+                        f"a beam with alpha_m {ti.alpha_m:g}: FEBio's beam takes its inertia on the acceleration of "
+                        "the end of the time step, which is built for alpha_m = 1 only (rhoi 0.5, or the defaults)",
+                    )
+                )
+    return rows
+
+
+def midpoint_rows(model) -> list:
+    """Coverage rows for what the midpoint rule (alpha_f = 1/2, rhoi = 1)
+    is not built for: a part whose material has history at the integration
+    points. Empty for a model without such a step. (A solid through
+    warp.fem has no place for FEBio's energy-conserving stress either; that
+    path is a choice of `build_system`, solids="warp.fem", not of the
+    input, so the report does not know of it and the domain raises,
+    elements/fem_domain.py. On the dedicated kernels hex8, penta6, tet4 and
+    the shells have the correction.)
+
+    FEBio corrects the stress of the midpoint rule with the strain energy
+    density of the material at the end of the time step and of the one
+    before (FEElasticSolidDomain::UpdateElementStress), which for its
+    viscoelastic material is a function of the history
+    (FEViscoElasticMaterial::StrainEnergyDensity). The materials with
+    history here give a stress and a tangent and no energy
+    (materials/history.py), so the correction cannot be formed. With rhoi
+    below 1 such a part runs: its history is updated from the deformation
+    gradient at alpha_f, as FEBio's."""
+    midpoint = any(
+        ti is not None and ti.alpha_f == 0.5 for ti in (TimeIntegration.from_control(s.control) for s in model.steps)
+    )
+    if not midpoint:
+        return []
+    rows = []
+    for domain in model.domains:
+        try:
+            bound, _ = bind_material(model.material(domain.material), model)
+        except (KeyError, NotImplementedError, ValueError):
+            continue  # reported where the material is inspected
+        if bound is not None and bound.has_history:
+            rows.append(
+                (
+                    "analysis",
+                    "DYNAMIC",
+                    NOT_SUPPORTED,
+                    f"part {domain.name}",
+                    f"alpha_f = 1/2 (rhoi = 1) with {bound.febio_type}: FEBio's energy-conserving stress of the "
+                    "midpoint rule needs the strain energy of the material, which a material with history does "
+                    "not give here. rhoi below 1 runs",
+                )
+            )
+    return rows
 
 
 def contact_support(record, model):
@@ -199,6 +284,8 @@ def inspect_model(model):
         deformation_conditions=True,
         three_field_support=is_three_field,
     )
+    for row in midpoint_rows(model) + beam_alpha_rows(model):
+        report.add(*row)
     return report
 
 

@@ -96,6 +96,25 @@ def adjoint_solve(
                 f"{term.name!r}: its material has history, so the gradient at one state is not the gradient of "
                 "the run; use sensitivity.over_steps.run_gradient with every state of the run"
             )
+    ti = system.time_integration
+    if ti is not None and ti.alpha_f != 1.0 and state.v is not None and state.dt > 0.0:
+        if state.u_alpha is None:
+            # A State that did not come from a time step of this run (read
+            # from a file, or made by hand): the domains would be linearized
+            # at the end of the step and not where the run evaluated them.
+            raise ValueError(
+                "a state of a dynamic step with alpha_f below 1 needs the configuration its domains were "
+                "evaluated at (State.u_alpha): take the State from run(system, keep_states=True)"
+            )
+        if ti.alpha_f == 0.5 and any(getattr(term, "midpoint_correction", False) for term in system.terms):
+            # FEBio's stress correction of the midpoint rule
+            # (elements/brick_domain.py, `update_midpoint`). FEBio's tangent
+            # leaves it out, and its derivative is not built here, so there
+            # is no exact tangent to solve the adjoint with.
+            raise NotImplementedError(
+                "gradients through a dynamic step at alpha_f = 1/2 (rhoi = 1) are not built: the derivative of "
+                "FEBio's energy-conserving stress correction is not in the tangent. rhoi below 1 has gradients"
+            )
     system.update(state)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()

@@ -317,7 +317,7 @@ The suite inputs are not copied into this repository; the suite has no license f
 
 ## 11. Reserved
 
-- alpha_f below 1 (length at interpolated positions), with [dynamics.md](dynamics.md).
+- Built since (December 2, 2026): alpha_f below 1, the length and the axis at interpolated positions ([dynamics.md](dynamics.md), section 12; `ch_truss_chords_rhoi05`, `ch_truss_chords_midpoint`).
 - Uniaxial laws with history on these elements (a superelastic strut, say). Such a law is refused for now, not run with its history ignored.
 - Other discrete materials (`experimental spring`, `discrete composite`, `Hill`, `torsion spring`), and `smooth` and other curve interpolations.
 - Springs and trusses attached to rigid bodies. Both FEBio domains also carry rigid rotation.

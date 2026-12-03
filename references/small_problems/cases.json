@@ -1041,5 +1041,126 @@
    "nodal_force",
    "time_stepper"
   ]
+ },
+ {
+  "case": "bk_mass_damping_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "mass damping",
+   "pressure"
+  ]
+ },
+ {
+  "case": "bk_three_field_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "three-field-solid",
+   "Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "sh_lee_sacks_pressure_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "elastic-shell",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "ch_truss_chords_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "bk_tet4_mass_damping_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "tet4",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "bk_mass_damping_midpoint",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "mass damping",
+   "pressure"
+  ]
+ },
+ {
+  "case": "bk_three_field_midpoint",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "three-field-solid",
+   "Mooney-Rivlin"
+  ]
+ },
+ {
+  "case": "sh_lee_sacks_pressure_midpoint",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "elastic-shell",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "ch_truss_chords_midpoint",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "bk_tet4_mass_damping_midpoint",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "tet4",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "ve_block_creep_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "viscoelastic",
+   "nodal_force"
+  ]
  }
 ]

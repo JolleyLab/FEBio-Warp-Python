@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and nineteen small FEBio 4.0 input files for features the FEBio test suite
+One hundred and thirty-three small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -30,7 +30,8 @@ refined as needed). Older references name a GCC 13 build of the same commit or
 of `552138d`; where a case has been remade with the pinned build its values did
 not change (`ch_truss_chords`). They are not remade for the build string alone.
 
-FEBio-Warp is compared with these references in `tests/`. Compared today: five inputs of FEBio's `viscoelastic`
+FEBio-Warp is compared with these references in `tests/`. Compared today: eleven dynamic inputs with `rhoi` 0.5 and 1 added December 2 (alpha_f below 1 and the midpoint rule; the pinned build), written by `generate_alpha_f.py` from inputs of this folder: `bk_mass_damping_rhoi05`, `bk_mass_damping_midpoint`, `bk_three_field_rhoi05`, `bk_three_field_midpoint`, `ch_truss_chords_rhoi05`, `ch_truss_chords_midpoint`, `sh_lee_sacks_pressure_rhoi05`, `sh_lee_sacks_pressure_midpoint`, `bk_tet4_mass_damping_rhoi05`, `bk_tet4_mass_damping_midpoint`, and `ve_block_creep_rhoi05`, the viscoelastic block under a held force as a dynamic step (`tests/test_alpha_f.py`; docs/design/dynamics.md, section 12; three of them set `max_refs` to 2000 because FEBio's own iteration converges linearly there);
+five inputs of FEBio's `viscoelastic`
 material, the first with history at the integration points, written by `generate_viscoelastic.py`
 (`ve_neo_hookean_point`, `ve_three_terms_point`, `ve_block_relax`, `ve_block_creep`, and `ve_block_creep_cut`, in which FEBio cuts two time steps; `tests/test_viscoelastic.py`,
 the pinned build; docs/design/materials.md); five material point inputs of

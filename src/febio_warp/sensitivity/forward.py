@@ -701,6 +701,15 @@ def run_sensitivity(
             "run_sensitivity is for a run with a dynamic step; a static one needs only parameter_sensitivity at "
             "its last state"
         )
+    if any(ti is not None and ti.alpha_f != 1.0 for ti in system.step_time_integration or [system.time_integration]):
+        # With alpha_f below 1 the residual of a step reads the state before
+        # it through the configuration of the domains as well
+        # (analysis/dynamics.py, `interpolate`), which the columns carried
+        # here do not include. The reverse sweep does (sensitivity/over_steps.py).
+        raise NotImplementedError(
+            "run_sensitivity is not built for a dynamic step with alpha_f below 1 (rhoi above 0); "
+            "run_gradient, the reverse sweep, covers it"
+        )
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)
