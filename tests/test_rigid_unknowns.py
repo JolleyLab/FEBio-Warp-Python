@@ -36,7 +36,7 @@ the rotation. What is covered:
                 dependent entries, the coverage report naming the open
                 components per step; and what is refused: a prescribed
                 rotation beside an open one (an error in FEBio), a dynamic
-                step after a static one, the load types that are not built,
+                step after a static one, the load type that is not built,
                 gradients
 
 Tolerances. Suite: observed on CPU and on a Tesla P100 (December 2, 2026)
@@ -197,6 +197,43 @@ class FebioAgreementTests(unittest.TestCase):
     def test_tied_nodes_and_a_free_rotation(self):
         self.against_febio("bk_rigid_tied_free", 26)
 
+    def test_released_by_target_loads(self):
+        """`bk_rigid_lid_target`: the lid is moved in x and turned about z
+        in step 1; in step 2 those components are open and a `rigid_force`
+        and a `rigid_moment` of load_type TARGET go from the reaction of
+        the lid at the start of the step to -0.01 and to 0; in step 3 a
+        `rigid_force` with `relative` adds 0.005 to the reaction at the
+        start of that step. Observed 2.7e-12 against FEBio, with FEBio's
+        iterations in every time step (3 3 3 3 3, 6 6 5 4 5, 3 1 1 1 1), on
+        CPU and on a Tesla P100."""
+        ref = json.loads((CASES / "febio" / "bk_rigid_lid_target.json").read_text())
+        model = read_feb(CASES / ref["input"])
+        report = inspect_model(model)
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("load_type TARGET", report.table())
+        self.assertIn("(relative)", report.table())
+        system = build_system(model, device=DEVICE)
+        results, states = run(system, keep_states=True)
+        record = next(r for r in ref["records"] if "ux" in r["data"])
+        logged = np.array(record["values"])
+        u = np.stack([s.displacement[model.mesh.node_index(record["items"])] for s in results.states])
+        self.assertLess(abs(u - logged).max() / abs(logged).max(), 1e-9)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 48), 2)
+        # What the loads read. The TARGET loads took the force and the
+        # torque that held the lid at the end of step 1, which are not
+        # zero; the relative load took the reaction at the end of step 2,
+        # which on an open component in equilibrium is the load applied
+        # there, -0.01.
+        loads = {load.name: load for load in system.rigid._loads}
+        self.assertGreater(abs(loads["let go x"].reference), 1e-3)
+        self.assertGreater(abs(loads["let go w"].reference), 1e-3)
+        self.assertAlmostEqual(loads["more x"].reference, -0.01, delta=1e-8)
+        # And where the lid ends: with the moment gone the rotation about z
+        # is back at zero, and the force in x is -0.005.
+        body = system.fields.bodies[0]
+        self.assertAlmostEqual(states[10].u.numpy()[body.rotation][2], 0.0, delta=1e-8)
+        self.assertAlmostEqual(system.rigid.reaction[0, 0], -0.005, delta=1e-8)
+
 
 def as_unknowns(reading):
     """The reading of rigid_parts with every body that the input moves given
@@ -339,11 +376,7 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("with a rigid body that has open components: built for alpha_f = 1", report.table())
         # Load types that are not built, and a load that is not read.
         base = self.freed()
-        for extra, reason in (
-            ([Record("load_type", {}, "FOLLOW")], "load_type FOLLOW is not built"),
-            ([Record("load_type", {}, "TARGET")], "load_type TARGET is not built"),
-            ([Record("relative", {}, 1)], "relative is not built"),
-        ):
+        for extra, reason in (([Record("load_type", {}, "FOLLOW")], "load_type FOLLOW is not built"),):
             model = copy.deepcopy(base)
             load = Record(
                 "rigid_load",
@@ -377,6 +410,47 @@ class ReadingTests(unittest.TestCase):
             _, states = run(system, keep_states=True)
             angles.append(states[-1].u.numpy()[system.fields.bodies[0].rotation][2])
         self.assertGreater(angles[1] - angles[0], 1e-4)
+
+    def test_target_loads_in_dynamic_steps(self):
+        """`bk_rigid_lid_target_dynamic`: the release input with its three
+        steps dynamic. The reaction the loads read then also holds the
+        inertial force of the elements at the nodes of the lid. Observed
+        1.4e-12 against FEBio 4.13.0, with FEBio's iterations in every time
+        step (3 3 3 3 3, 5 5 5 5 4, 5 5 5 5 6: 64 in all)."""
+        ref = json.loads((CASES / "febio" / "bk_rigid_lid_target_dynamic.json").read_text())
+        model = read_feb(CASES / ref["input"])
+        self.assertTrue(inspect_model(model).runnable)
+        system = build_system(model, device=DEVICE)
+        results = run(system)
+        record = next(r for r in ref["records"] if "ux" in r["data"])
+        logged = np.array(record["values"])
+        u = np.stack([s.displacement[model.mesh.node_index(record["items"])] for s in results.states])
+        self.assertLess(abs(u - logged).max() / abs(logged).max(), 1e-9)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 64), 2)
+        # In motion the reaction is not the load applied: the relative load
+        # of step 3 took something other than the -0.01 of the static case.
+        loads = {load.name: load for load in system.rigid._loads}
+        self.assertGreater(abs(loads["more x"].reference + 0.01), 0.1)
+
+    def test_target_loads_beside_alpha_f_and_mixed_steps(self):
+        """A body with `TARGET` loads meets the same two refusals as every
+        body with unknowns: static and dynamic steps in one run (FEBio gives
+        a body velocities in a static step), and a dynamic step with alpha_f
+        below 1. The reaction a `TARGET` load reads would be taken across
+        such a step boundary, or at the interpolated configuration, and
+        neither is built."""
+        mixed = small("bk_rigid_lid_target")
+        mixed.steps[1].control.set("analysis", "DYNAMIC")
+        report = inspect_model(mixed)
+        self.assertFalse(report.runnable)
+        self.assertIn("static and dynamic steps in one run with a rigid body", report.table())
+        damped = small("bk_rigid_lid_target")
+        for step in damped.steps:
+            step.control.set("analysis", "DYNAMIC")
+            step.control.child("solver").children.append(Record("rhoi", {}, 0.5))
+        report = inspect_model(damped)
+        self.assertFalse(report.runnable)
+        self.assertIn("with a rigid body that has open components: built for alpha_f = 1", report.table())
 
     def test_gradients_are_refused(self):
         system = build_system(self.freed(), device=DEVICE)

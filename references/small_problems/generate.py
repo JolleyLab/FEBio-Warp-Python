@@ -3220,7 +3220,7 @@ def two_step_held_map():
     )
 
 
-def rigid_lid(joint=False, top=False, dynamic=False):
+def rigid_lid(joint=False, top=False, dynamic=False, release=False):
     """A rigid body that the input moves, on top of an elastic block.
 
     A skewed block of 2 x 2 x 3 hex8: the lower two layers are neo-Hookean,
@@ -3353,6 +3353,66 @@ def rigid_lid(joint=False, top=False, dynamic=False):
                     load_curve(2, [(1, 0), (2, 1)]),
                     load_curve(3, [(0, 0), (2, 1)]),
                 ),
+                out,
+            ],
+        )
+    if release:
+        # A release, as the last stage of a clip procedure makes one: the
+        # lid is moved in x and turned about z in step 1, and in step 2
+        # those two components are open, with a `rigid_force` and a
+        # `rigid_moment` of load_type TARGET that go, over the step, from
+        # the reaction the lid had when the step started to -0.01 and to
+        # zero. In step 3 a `rigid_force` of load_type LOAD with `relative`
+        # adds 0.005 to the reaction of the start of that step.
+        def load(name, kind, dof, value, load_type, relative=0):
+            return (
+                f'\t\t<rigid_load name="{name}" type="{kind}">\n\t\t\t<rb>lid</rb>\n\t\t\t<dof>{dof}</dof>\n'
+                f"\t\t\t<value>{value:g}</value>\n\t\t\t<load_type>{load_type}</load_type>\n"
+                f"\t\t\t<relative>{relative}</relative>\n\t\t</rigid_load>"
+            )
+
+        return deck(
+            "A rigid lid on an elastic block, moved and then released by loads of type TARGET.\n\n"
+            "The mesh and step 1 are those of bk_rigid_lid_moved. In step 2 the translation in x\n"
+            "and the rotation about z of the lid are open; a rigid_force and a rigid_moment of\n"
+            "load_type TARGET go from the reaction force and torque of the lid at the start of the\n"
+            "step to -0.01 and to 0. In step 3 a rigid_force of load_type LOAD with relative 1 adds\n"
+            "0.005 to the reaction at the start of that step.",
+            [
+                section("Material", material_xml(1, "m", "neo_hookean"), rigid_material.format("")),
+                section("Mesh", *mesh, *sets),
+                section("MeshDomains", *domains),
+                boundary,
+                section(
+                    "Step",
+                    step_xml(
+                        1, "move", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f1", ("Ry", "Rz", "Ru", "Rv")),
+                            moved("x", "rigid_displacement", "x", 0.1, 1),
+                            moved("twist", "rigid_rotation", "Rw", 0.15, 1),
+                        ),
+                    ),
+                    step_xml(
+                        2, "let go", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f2", ("Ry", "Rz", "Ru", "Rv")),
+                            load("let go x", "rigid_force", "Rx", -0.01, "TARGET"),
+                            load("let go w", "rigid_moment", "Rw", 0.0, "TARGET"),
+                        ),
+                    ),
+                    step_xml(
+                        3, "more", control("STATIC", steps=5, dt=0.2),
+                        section(
+                            "Rigid",
+                            fixed("f3", ("Ry", "Rz", "Ru", "Rv")),
+                            load("more x", "rigid_force", "Rx", 0.005, "LOAD", relative=1),
+                        ),
+                    ),
+                ),  # fmt: skip
+                section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
                 out,
             ],
         )
@@ -3926,6 +3986,32 @@ def rigid_spin(from_zero=False):
     )
 
 
+def sticky_grasp_free_arm():
+    """`st_grasp_tri3` with its arm free to turn: sticky contact on a rigid
+    body with unknowns.
+
+    The prescribed rotation of the arm is taken out, so its rotation about
+    x is open, and a `rigid_moment` of 400 about x on the same curve turns
+    it into the patch. The step is dynamic: before a node attaches nothing
+    but its inertia resists the arm. Twelve time steps pass before the arm
+    reaches the patch; then 16 of its nodes attach and the patch is carried
+    along. The stiffness of the interface acts on nodes of the arm, which
+    have no unknowns of their own, so it has to reach the unknowns of the
+    body.
+    """
+    text = _without_rigid_bc(sticky_grasp(), "turn")
+    load = (
+        '\t\t<rigid_load name="press" type="rigid_moment">\n\t\t\t<rb>arm</rb>\n\t\t\t<dof>Ru</dof>\n'
+        '\t\t\t<value lc="1">400</value>\n\t\t\t<load_type>LOAD</load_type>\n'
+        "\t\t\t<relative>0</relative>\n\t\t</rigid_load>\n"
+    )
+    for old, new in (("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>"), ("\t</Rigid>", load + "\t</Rigid>")):
+        if text.count(old) != 1:
+            raise ValueError(f"expected one {old!r}")
+        text = text.replace(old, new)
+    return text
+
+
 def _without_rigid_bc(text: str, name: str) -> str:
     """An input without its first rigid condition of the given name."""
     changed, count = re.subn(
@@ -4066,6 +4152,15 @@ def main() -> None:
         rigid_spin(), 2, ["rigid body", "unknowns", "DYNAMIC", "rigid_moment", "rigid_force"])  # fmt: skip
     cases["rb_spin_from_zero"] = (
         rigid_spin(from_zero=True), 2, ["rigid body", "unknowns", "DYNAMIC", "initial accelerations", "non-symmetric"])  # fmt: skip
+    cases["st_grasp_free_arm"] = (
+        sticky_grasp_free_arm(), 2, ["sticky", "rigid body", "unknowns", "DYNAMIC", "rigid_moment"])  # fmt: skip
+    cases["bk_rigid_lid_target"] = (
+        rigid_lid(release=True), 2, ["rigid body", "unknowns", "rigid_force", "rigid_moment", "TARGET", "relative"])  # fmt: skip
+    # The same in dynamic steps: the reaction a TARGET load reads then holds
+    # the inertia of the elements at the nodes of the body as well.
+    cases["bk_rigid_lid_target_dynamic"] = (
+        rigid_lid(release=True).replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>"), 2,
+        ["rigid body", "unknowns", "TARGET", "relative", "DYNAMIC"])  # fmt: skip
     cases["bk_rigid_tied_free"] = (
         _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).

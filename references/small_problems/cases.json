@@ -876,6 +876,40 @@
   ]
  },
  {
+  "case": "st_grasp_free_arm",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "rigid body",
+   "unknowns",
+   "DYNAMIC",
+   "rigid_moment"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_target",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "rigid_force",
+   "rigid_moment",
+   "TARGET",
+   "relative"
+  ]
+ },
+ {
+  "case": "bk_rigid_lid_target_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "relative",
+   "DYNAMIC"
+  ]
+ },
+ {
   "case": "bk_rigid_tied_free",
   "tier": 2,
   "tags": [

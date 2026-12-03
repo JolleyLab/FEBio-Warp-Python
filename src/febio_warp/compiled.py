@@ -118,8 +118,17 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
         return NOT_SUPPORTED, ""
     if record.tag == "rigid_load" and record.type in ("rigid_force", "rigid_moment"):
         name = body("rb")
-        if name in unknowns and any(load.name == (record.name or "") for load in unknowns[name].loads):
-            return IMPLEMENTED, "load_type LOAD: the value times its load curve on one component of the body"
+        load = (
+            next((x for x in unknowns[name].loads if x.name == (record.name or "")), None) if name in unknowns else None
+        )
+        if load is not None and load.kind == "TARGET":
+            return IMPLEMENTED, (
+                "load_type TARGET: over the step, from the reaction of the body when the step starts to the value"
+            )
+        if load is not None:
+            return IMPLEMENTED, "load_type LOAD: the value times its load curve on one component of the body" + (
+                ", plus the reaction of the body when the load is activated (relative)" if load.relative else ""
+            )
         if name in moved:
             return IMPLEMENTED, "no effect: the body has no open component"
         return NOT_SUPPORTED, ""

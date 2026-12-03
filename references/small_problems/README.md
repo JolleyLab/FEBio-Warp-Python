@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and sixty-one small FEBio 4.0 input files for features the FEBio test suite
+One hundred and sixty-four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -100,6 +100,9 @@ three of these with one rigid condition taken out, so that a component of the bo
 the body has unknowns: `bk_rigid_lid_released` (a translation open in one step of four),
 `bk_rigid_lid_reopened` (a rotation that FEBio opens when a condition of a step ends) and
 `bk_rigid_tied_free` (tied nodes and a free rotation) (`tests/test_rigid_unknowns.py`, same build);
+the same lid released by loads of type `TARGET` and loaded with `relative`, `bk_rigid_lid_target`, and
+the same in dynamic steps, `bk_rigid_lid_target_dynamic` (`tests/test_rigid_unknowns.py`, same build);
+a sticky grasp by an arm that is free to turn, `st_grasp_free_arm` (`tests/test_rigid_contact.py`, same build);
 a rigid body alone, spun up by moments in a dynamic step, `rb_spin` and `rb_spin_from_zero`
 (`tests/test_rigid_dynamics.py`; the second has a non-symmetric stiffness, which FEBio's skyline
 solver does not take, so its reference is of the build with MKL Pardiso at the same commit);

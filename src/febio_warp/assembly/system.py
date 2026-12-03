@@ -1058,7 +1058,14 @@ class System:
         # Terms whose pattern follows the solution (contact) keep their
         # blocks in a matrix of their own. The structural matrix and its map
         # stay as they are; the sum is a new matrix.
-        extra = [K for K in (t.contact_matrix(self.free) for t in self.terms if hasattr(t, "contact_matrix")) if K]
+        mask = self.free
+        if self.reduction is not None:
+            # A term that masks a matrix of its own keeps the blocks on the
+            # dependent entries, which are then carried to their masters.
+            mask = wp.array(self.reduction.keep_mask(self.fields.free), dtype=vec3d, device=self.device)
+        extra = [K for K in (t.contact_matrix(mask) for t in self.terms if hasattr(t, "contact_matrix")) if K]
+        if self.reduction is not None:
+            extra = [self.reduction.transform(K, self.free) for K in extra]
         if not extra or not with_contact:
             return self._A
         total = warp.sparse.bsr_copy(self._A)

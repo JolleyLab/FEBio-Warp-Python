@@ -130,6 +130,31 @@ def _carry_blocks(
     out[k] = wp.diag(free[rows[k]]) * block * wp.diag(free[cols[k]])
 
 
+@wp.kernel
+def _transformation_values(
+    n: int,
+    diagonal: wp.array(dtype=vec3d),
+    link_master: wp.array(dtype=wp.int32),
+    T: wp.array(dtype=mat33d),
+    A: wp.array(dtype=mat33d),
+    free: wp.array(dtype=vec3d),
+    column_values: wp.array(dtype=mat33d),
+    row_values: wp.array(dtype=mat33d),
+):
+    """The blocks of the two matrices of `Reduction.transform`: one diagonal
+    block per entry, then one block per link, with the constrained
+    components of the master zeroed."""
+    k = wp.tid()
+    if k < n:
+        column_values[k] = wp.diag(diagonal[k])
+        row_values[k] = wp.diag(diagonal[k])
+    else:
+        link = k - n
+        on = wp.diag(free[link_master[link]])
+        column_values[k] = T[link] * on
+        row_values[k] = on * A[link]
+
+
 class Reduction:
     """The dependent entries of a system and the three operations on them.
 
@@ -176,6 +201,7 @@ class Reduction:
         self.carried = 0
         self.rows = self.cols = None
         self._source = self._left = self._right = None
+        self._transform = None  # the two matrices of `transform`, built at its first call
 
     def set_matrices(self, T: np.ndarray, A: np.ndarray | None = None) -> None:
         """Write the matrices of every link from host arrays (l, 3, 3). With
@@ -262,6 +288,66 @@ class Reduction:
         as_array = lambda x: wp.array(x.astype(np.int32), dtype=wp.int32, device=self.device)
         self.rows, self.cols = as_array(target_rows), as_array(target_cols)
         self._source, self._left, self._right = as_array(source), as_array(left), as_array(right)
+
+    def keep_mask(self, free: np.ndarray) -> np.ndarray:
+        """(n, 3) the mask `free` with 1 at the components of the dependent
+        entries that follow masters: what a term that masks a matrix of its
+        own is given, so that the blocks on those components are still
+        there to be carried (`transform`)."""
+        keep = np.array(free, dtype=np.float64, copy=True)
+        keep[self._dependent] = np.where(self._own == 0.0, 1.0, keep[self._dependent])
+        return keep
+
+    def transform(self, K, free: wp.array):
+        """The reduced form A K T of a block matrix that is not in the block
+        buffer of the system: the stiffness of a contact term, whose pattern
+        follows the solution. The same matrix `carry_blocks` gives for the
+        buffer, here by two matrix products, since the pattern is not fixed.
+
+        Args:
+            K: The matrix (warp.sparse, 3x3 blocks, n x n), with the rows and
+                columns of constrained components zeroed, but not those of
+                the dependent entries (`keep_mask`).
+            free: The mask of the system.
+
+        Returns:
+            A new matrix: rows and columns of a dependent component are
+            zero, and what was there is on the masters, with the constrained
+            components of the masters zeroed.
+        """
+        import warp.sparse
+
+        if self._transform is None:
+            n = self.n
+            diagonal = np.ones((n, 3))
+            diagonal[self._dependent] = self._own
+            entries = np.arange(n, dtype=np.int32)
+            dependent = self._dependent[self._link_position]
+            as_int = lambda x: wp.array(np.asarray(x, dtype=np.int32), dtype=wp.int32, device=self.device)
+            self._transform = dict(
+                diagonal=wp.array(diagonal, dtype=vec3d, device=self.device),
+                # T: u_i = sum T_im u_m, the block (i, m). A: R_m += A_im R_i, the block (m, i).
+                column_rows=as_int(np.concatenate([entries, dependent])),
+                column_cols=as_int(np.concatenate([entries, self._link_master])),
+                row_rows=as_int(np.concatenate([entries, self._link_master])),
+                row_cols=as_int(np.concatenate([entries, dependent])),
+                column_values=wp.zeros(n + self.links, dtype=mat33d, device=self.device),
+                row_values=wp.zeros(n + self.links, dtype=mat33d, device=self.device),
+            )
+        t = self._transform
+        wp.launch(
+            _transformation_values,
+            dim=self.n + self.links,
+            inputs=[self.n, t["diagonal"], self.link_master, self.T, self.A, free],
+            outputs=[t["column_values"], t["row_values"]],
+            device=self.device,
+        )
+        triplets = lambda rows, cols, vals: warp.sparse.bsr_from_triplets(
+            self.n, self.n, rows, cols, vals, prune_numerical_zeros=False
+        )
+        columns = triplets(t["column_rows"], t["column_cols"], t["column_values"])
+        rows = triplets(t["row_rows"], t["row_cols"], t["row_values"])
+        return warp.sparse.bsr_mm(rows, warp.sparse.bsr_mm(K, columns))
 
     def carry_blocks(self, vals: wp.array, free: wp.array, out: wp.array) -> None:
         """The values of the carried blocks, from the blocks the terms have
