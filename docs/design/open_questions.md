@@ -43,6 +43,7 @@ The questions are numbered as in [deviations.md, section 5](deviations.md#5-ques
 | 3 | Would a tension-only truss, a smooth form of it, and an axial force plot variable for trusses, be of use in FEBio? | Welcome in FEBio? | Open |
 | 15 | Would a rest length, or a prestretch, per truss element be of use in FEBio, and an area per element? Today a truss has the length of its node distance and the one area of its domain ([deviations.md](deviations.md), rows 9 and 9a) | Welcome in FEBio? | Open |
 | 16 | Would a nonlinear truss material be of use in FEBio, and is `elastic-truss` meant to do that job? In one trial, `Ogden` on one truss of `elastic-truss` did not converge (FEBio 4.13.0; the input is not stored). Here an `Ogden truss` (FEBio's six terms) is checked against one hex8 of FEBio's `Ogden` in uniaxial stress ([deviations.md](deviations.md), row 10b) | Welcome in FEBio? | Open |
+| 30 | Would FEBio want an analytic cylinder beside its rigid wall: nodes held inside or outside a cylinder whose radius follows a load curve, a crimping tool or a sheath with no mesh of the tool ([deviations.md](deviations.md), row 14k)? | Welcome in FEBio? | Open |
 
 One practical question, stated here since it belongs to no note: FEBio's test suite repository (`febiosoftware/TestSuite`) shows no license. This project's tests read its inputs and stored values from a checkout at commit `986005f`, and CI fetches it at that commit for each run; no file of the suite is copied into this repository. Is that use acceptable? Status: open.
 

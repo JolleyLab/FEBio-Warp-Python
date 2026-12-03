@@ -280,12 +280,12 @@ Why it matters here: a covered frame does not slide in the vessel as a bare one 
 
 ### 13.4 Steps toward a beam-based TPVR expansion
 
-Each a small piece with its tests; none started beyond the first.
+Each a small piece with its tests; T1 and T2 are built.
 
 | # | Piece | Needs |
 | --- | --- | --- |
 | T1 | The ring in a vessel, with gradients | Built (13.1) |
-| T2 | A crimping tool that is moved: a cylinder of facets with a `normal displacement`, in contact with the ring, in place of crimping forces | The penalty contact against a surface whose motion is prescribed (it is a surface like any other); the release as the tool opening, or sliding off axially as a sheath does |
+| T2 | A crimping tool that is moved, in place of crimping forces | Built as an analytic cylinder, not a meshed tool: the constraint `rigid cylinder` (`constraints/rigid_cylinder.py`, FEBio-Warp only), whose radius follows a load curve, with an extent along its axis for a sheath drawn back (13.6) |
 | T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius as arguments), so that frame geometry is a set of numbers | Beam nodes shared by more than two elements, which the element allows; the reference positions as parameters carry gradients already |
 | T4 | A vessel that is not a straight tube: a curved and tapered one, generated | Nothing new |
 | T5 | The vessel material: neo-Hookean, then HGO with fibers, then prestretch | All on `main` for solids; the prestrain constraints for a vessel that is in equilibrium as imaged |
@@ -294,3 +294,63 @@ Each a small piece with its tests; none started beyond the first.
 | T8 | A comparison with one of the open tet-meshed TPVR inputs: the same frame as beams and as tets, in the same vessel | The effective-modulus frame of the open inputs as the tet reference; a statement of what is expected to differ (a beam has no section deformation) |
 
 T2 and T3 come first: they make the crimp robust and the frame real. The inverse problem of the nitinol note (the vessel's properties from the deployed shape) can be tried on T1 already.
+
+### 13.5 The inverse problem on the ring: what a deployed shape determines (December 3, 2026)
+
+The question of the nitinol note, on the model of 13.1 as it is: run the ring in a vessel, take the deployed positions of its 48 nodes as the measurement, and recover the vessel's modulus with `levenberg_marquardt` (`sensitivity/fit.py`). Nothing was added for it. Runs on a Quadro RTX 8000; scripts not kept, the numbers are from them. Unverified against anything but the model itself: the target is the model's own result.
+
+**The modulus is recovered.** Elastic ring, vessel modulus 1, Jacobian from the forward columns at the last state (`displacement_jacobian`): from starts of 0.2, 5 and 30 the fit returns 1 to 1e-11 in 14, 6 and 12 runs.
+
+**A ring measures one number.** Every parameter moves the deployed ring in the same way, a change of its radius: the columns of the Jacobian for the vessel's modulus, its Poisson ratio, the contact penalty, the wire radius of the contact, and the wire's modulus and second moment are parallel to within 0.2% (cosines of 0.998 to 1.000 in size; the wire's against the vessel's with the sign reversed). So:
+
+| Asked of the ring's shape | Result |
+|---|---|
+| Vessel modulus alone, the rest known | Determined. Standard deviation of log E per unit of position noise per coordinate: 3.1 (E = 0.3), 1.1 (1), 0.53 (3), 0.44 (10), 0.70 (30). With noise of 0.1 on a ring of radius 11, 5% at E = 3; six fits with noise gave 4.4% |
+| Vessel modulus and the wire's modulus | Not separable (the factor is 53 in place of 0.53): only the ratio of the two stiffnesses is in the shape. The device has to be known; it is the force gauge |
+| Vessel modulus and Poisson ratio | Not separable (235) |
+| Vessel modulus and wall thickness | Trade against each other: wall 2 with E 1.5 and wall 0.5 with E 6 give the radius of wall 1 with E 3 to 0.045 and 0.013 (a change of E by a factor 2 moves it by 0.27). It is close to the product E t that is measured |
+| With the lumen's nodes measured as well | Modulus alone 0.34; with the Poisson ratio 1.1; with the wire's modulus 7.3. The shape of the wall around the ring separates what the ring alone cannot, at a cost of a factor 3 to 20 in noise |
+
+**Where it is sensitive.** The radius answers to the modulus where the ring and the vessel are of comparable stiffness (d(radius)/d(log E) of -0.04, -0.13, -0.27, -0.32, -0.20 for E = 0.3 to 30). A vessel much softer than the ring leaves it open at its own radius, a much stiffer one holds it at the lumen's, and in both the shape says little.
+
+**The superelastic ring.** The ring of 13.1 with the superelastic section, crimped by forces (level 0.8, 60 steps), in vessels of four moduli. Measured on the same GPU, December 3, 2026:
+
+| Vessel modulus | Deployed radius | Largest martensite fraction, deployed | d(radius)/d(log E), reverse sweep |
+|---|---|---|---|
+| 1 | 10.857 | 0 | -0.129 |
+| 3 | 10.379 | 0.19 | -0.600 |
+| 10 | 9.913 | 0.37 | -0.216 |
+| 30 | 9.767 | 0.42 | -0.075 |
+
+On the unloading plateau the ring pushes back with a nearly constant force, a softer spring than the elastic ring, so at E = 3 the radius is about twice as sensitive to the vessel as the elastic ring's best (-0.60 against -0.32). At the same point the radius is also sensitive to the law (d(radius)/d(log p): `s_MA_f` 0.45, `r_stress` 0.30, `s_MA_s` 0.09): the law has to be known, as the wire's modulus had to be for the elastic ring.
+
+**The superelastic fit.** The measurement is the mean radius alone and the Jacobian is 1 x 1, from the reverse sweep through the history (`run_gradient`), because the forward sweep refuses the run (below). Vessel modulus 3, bounds 0.5 to 100 on the modulus: from starts of 1.5, 10 and 30 the fit returns 3 to 1e-12 in 7, 16 and 16 runs (47 s, 99 s and 93 s). The misfit falls by orders of magnitude per step near the solution, as with an exact Jacobian.
+
+**A known problem, not investigated.** `run_sensitivity` refuses the superelastic ring at its first state (time 0.05) for the direction of the vessel's modulus, where the vessel is not yet loaded. It looks like a false positive of `_require_smooth` in `sensitivity/forward.py`: a difference of the residual that is zero but for round-off, read as a corner. The reverse sweep is not affected.
+
+**Tests.** `tests/test_ring_inverse.py`: the elastic fit from a start of 5 and the parallel columns (quick tier), the superelastic fit from 1.5 (full tier). The target is the model's own result: these hold the fit and its Jacobian, not the mechanics, and nothing here is verified against FEBio.
+
+### 13.6 The crimping tool as an analytic cylinder: built and measured (December 3, 2026)
+
+T2 of 13.4, built as a formula rather than a meshed tool: the constraint `rigid cylinder` (`constraints/rigid_cylinder.py`; [deviations.md](deviations.md), row 14k; [beyond_febio.md](beyond_febio.md), A23). The nodes of a set are held inside a cylinder about an axis by a penalty on the gap between the wire's surface (`offset`, the wire's radius) and the cylinder; the radius follows a load curve, so the crimp is prescribed as a displacement of the tool. An extent along the axis with a smooth `ramp` is there for a sheath drawn back, not yet used in a run. FEBio-Warp only, and unverified against FEBio: FEBio would crimp with a meshed tool and a contact interface, and its nearest constraint is the rigid wall (a plane). In `tests/test_ring_in_tube.py` the option `crimp_to` replaces the crimping forces by this cylinder (radius 11.25 at time 0, `crimp_to` at times 1 and 2, 12.5 at time 3; penalty 2000).
+
+**What is held** (`tests/test_rigid_cylinder.py`). The force and the blocks against the formulas written out, inside and outside, with an offset, a tilted axis and an extent with ramps; the blocks are symmetric and the derivative of the force; the radius and an end follow their curves. The elastic ring alone is crimped to 4 and returns to its shape to 1e-6; its crimped radius has the adjoint gradient of the differences of runs for the cylinder's radius, penalty and offset. The superelastic ring crimped to 6 has the reverse sweep through its history, with the cylinder, against differences (4e-11 to 1e-8).
+
+**Radial force against the cylinder's radius**, the superelastic ring alone crimped to 4 (sum of the radial forces of the 12 crowns that press, on a Quadro RTX 8000):
+
+| Cylinder radius | Loading (closing) | Unloading (opening) | Largest martensite fraction, unloading |
+|---|---|---|---|
+| 10.5 | 26.5 | 12.2 | 0.25 |
+| 10.0 | 27.6 | 12.4 | 0.44 |
+| 9.0 | 27.1 | 12.7 | 0.78 |
+| 8.0 | 26.4 | 13.2 | 1.0 |
+| 7.0 | 27.1 | 17.6 | 1.0 |
+| 6.0 | 31.8 | 25.2 | 1.0 |
+| 5.0 | 38.9 | 34.4 | 1.0 |
+| 4.0 | 46.7 (held from time 1 to 2) | 46.7 | 1.0 |
+
+The two plateaus show: about 26 to 28 while the fibers transform on loading (radius 10.5 to 7.6), about 12.1 to 12.9 while they transform back (8.5 to 10.5; values read off the steps, interpolated to the radii of the table), and the martensite's elastic line between. The ring leaves the cylinder at 11.0 and returns to radius 11.000 with no martensite left. The elastic ring of the same section, crimped to 4, rises from 75 to 169 with no plateau.
+
+**Into the vessel.** Crimped to 4 into the vessel of modulus 3 and released, the superelastic ring deploys to 10.3781 (crimped by forces at level 0.8: 10.3794); crimped to 3 into the vessel of modulus 30, to 9.7660 (by forces: 9.767). Both converge.
+
+**What is not robust yet.** The release from a full crimp takes small steps: about 800 time steps for the 60 asked, with the steps cut to about 5e-4 of the time while the ring unloads from martensite (17 min and 13 min for the two vessel runs on the GPU). The ring alone crimped to 3 does not converge in its release, with a penalty of 2000 or 200, and with 60 or 120 steps: with 60, one step at time 2.81 lands on another equilibrium (all 48 nodes pressing, force 1900, the fibers transformed again) and Newton fails later at 2.96; with 120 it fails at 2.07. The cylinder's force and tangent are held by the tests above, so this is the solution path of the superelastic beam under a held displacement, not yet investigated. The full-tier test therefore holds the vessel run by its convergence and deployed radius, and the gradient there by its sign only.

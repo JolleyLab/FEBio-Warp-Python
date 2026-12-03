@@ -42,8 +42,11 @@ What is tested
                        modulus and the radius of the wire (all tier)
 
 Crimping by forces is the simple thing and is fragile with a superelastic
-ring (a force on a plateau): some force levels do not converge. A crimping
-tool that is moved, as the TPVR inputs have, is the next step.
+ring (a force on a plateau): some force levels do not converge. With
+`crimp_to` the forces are replaced by a crimping tool that is moved, the
+constraint `rigid cylinder` (its radius on load curve 3: at the ring at
+time 0, `crimp_to` at times 1 and 2, `release_to` at time 3); `vessel=False`
+is the ring alone. Those are tested in tests/test_rigid_cylinder.py.
 """
 
 import unittest
@@ -77,6 +80,10 @@ def ring_in_tube(
     steps=30,
     superelastic=False,
     wire_E=50000.0,
+    crimp_to=None,
+    release_to=12.5,
+    cylinder_penalty=2000.0,
+    vessel=True,
 ):
     A, I = np.pi * wire**2, np.pi * wire**4 / 4.0
     struts = 2 * crowns
@@ -130,7 +137,7 @@ def ring_in_tube(
     else:
         wire_mat = f'<material id="1" name="wire" type="linear-beam"><density>1</density><E>{f(wire_E)}</E>{section}</material>'
     sets, loads = "", ""
-    for i in range(count):
+    for i in range(count if crimp_to is None else 0):
         x, y, _ = nodes[i]
         r = np.hypot(x, y)
         sets += f'<NodeSet name="n{i + 1}">{i + 1}</NodeSet>'
@@ -146,6 +153,36 @@ def ring_in_tube(
         f'<penalty lc="2">{f(penalty)}</penalty><radius>{f(wire)}</radius><search_radius>3.0</search_radius>'
         "<edgelist>ring_edge</edgelist></constraint>"
     )
+    cylinder, cylinder_curve = "", ""
+    if crimp_to is not None:
+        # The crimping tool: a cylinder that starts at the ring, closes to
+        # `crimp_to` (the radius of the wire's surface), holds while the
+        # contact comes on, and opens past the ring.
+        cylinder = (
+            '<constraint name="crimper" type="rigid cylinder" node_set="ring_nodes">'
+            f'<penalty>{f(cylinder_penalty)}</penalty><radius lc="3">1.0</radius><offset>{f(wire)}</offset></constraint>'
+        )
+        cylinder_curve = (
+            '<load_controller id="3" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>'
+            f"<points><pt>0,{f(ring_radius + wire)}</pt><pt>1,{f(crimp_to)}</pt><pt>2,{f(crimp_to)}</pt>"
+            f"<pt>3,{f(release_to)}</pt></points></load_controller>"
+        )
+        sets += f'<NodeSet name="ring_nodes">{join(range(1, count + 1))}</NodeSet>'
+    if not vessel:
+        constraint = ""
+    vessel_elements = "".join(f'<elem id="{1000 + i}">{join(h)}</elem>' for i, h in enumerate(hexes))
+    vessel_mesh = f'<Elements type="hex8" name="Vessel">{vessel_elements}</Elements>'
+    vessel_sets = f'<NodeSet name="vessel_ends">{join(ends)}</NodeSet>'
+    facet_xml = "".join(f'<quad4 id="{i + 1}">{join(q)}</quad4>' for i, q in enumerate(facets))
+    lumen = f'<Surface name="lumen">{facet_xml}</Surface>'
+    vessel_domain = '<SolidDomain name="Vessel" mat="vessel"/>'
+    vessel_bc = '<bc name="ends" node_set="vessel_ends" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>'
+    if not vessel:
+        # The ring alone, for the radial force of a crimp.
+        node_xml = "".join(
+            f'<node id="{i + 1}">{f(x)},{f(y)},{f(z)}</node>' for i, (x, y, z) in enumerate(nodes[:count])
+        )
+        constraint = vessel_mesh = vessel_sets = lumen = vessel_domain = vessel_bc = ""
     text = f"""<?xml version="1.0"?>
 <febio_spec version="4.0"><Module type="solid"/>
 <Control><analysis>STATIC</analysis><time_steps>{steps}</time_steps><step_size>{f(3.0 / steps)}</step_size>
@@ -157,26 +194,26 @@ def ring_in_tube(
 <material id="2" name="vessel" type="neo-Hookean"><density>1</density><E>{f(tube_E)}</E><v>0.3</v></material></Material>
 <Mesh><Nodes name="N">{node_xml}</Nodes>
 <Elements type="line2" name="Ring">{"".join(f'<elem id="{i + 1}">{a},{b}</elem>' for i, (a, b) in enumerate(ring_elems))}</Elements>
-<Elements type="hex8" name="Vessel">{"".join(f'<elem id="{1000 + i}">{join(h)}</elem>' for i, h in enumerate(hexes))}</Elements>
-{sets}<NodeSet name="vessel_ends">{join(ends)}</NodeSet><NodeSet name="mid_struts">{join(mid)}</NodeSet>
+{vessel_mesh}
+{sets}{vessel_sets}<NodeSet name="mid_struts">{join(mid)}</NodeSet>
 <NodeSet name="at_0">1</NodeSet><NodeSet name="at_90">{quarter}</NodeSet>
 <Edge name="ring_edge">{"".join(f'<line2 id="{i + 1}">{a},{b}</line2>' for i, (a, b) in enumerate(ring_elems))}</Edge>
-<Surface name="lumen">{"".join(f'<quad4 id="{i + 1}">{join(q)}</quad4>' for i, q in enumerate(facets))}</Surface></Mesh>
-<MeshDomains><BeamDomain name="Ring" mat="wire" type="invariant-beam"/><SolidDomain name="Vessel" mat="vessel"/></MeshDomains>
+{lumen}</Mesh>
+<MeshDomains><BeamDomain name="Ring" mat="wire" type="invariant-beam"/>{vessel_domain}</MeshDomains>
 <Boundary>
-<bc name="ends" node_set="vessel_ends" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>
+{vessel_bc}
 <bc name="plane" node_set="mid_struts" type="zero displacement"><x_dof>0</x_dof><y_dof>0</y_dof><z_dof>1</z_dof></bc>
 <bc name="no_y" node_set="at_0" type="zero displacement"><x_dof>0</x_dof><y_dof>1</y_dof><z_dof>0</z_dof></bc>
 <bc name="no_x" node_set="at_90" type="zero displacement"><x_dof>1</x_dof><y_dof>0</y_dof><z_dof>0</z_dof></bc>
 </Boundary>
 <Loads>{loads}</Loads>
-<Constraints>{constraint}</Constraints>
+<Constraints>{constraint}{cylinder}</Constraints>
 <LoadData>
 <load_controller id="1" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
 <points><pt>0,0</pt><pt>1,1</pt><pt>2,1</pt><pt>3,0</pt></points></load_controller>
 <load_controller id="2" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
 <points><pt>0,0</pt><pt>1,0</pt><pt>2,1</pt><pt>3,1</pt></points></load_controller>
-</LoadData></febio_spec>"""
+{cylinder_curve}</LoadData></febio_spec>"""
     return text, count
 
 
