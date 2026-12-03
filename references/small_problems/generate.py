@@ -4007,6 +4007,10 @@ def main() -> None:
     from generate_constraints import cases as constraint_cases
 
     cases.update(constraint_cases())
+    # A static step after a dynamic one (generate_static_after_dynamic.py).
+    from generate_static_after_dynamic import cases as static_after_dynamic_cases
+
+    cases.update(static_after_dynamic_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

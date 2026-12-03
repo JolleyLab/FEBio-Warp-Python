@@ -193,6 +193,9 @@ class TrussDomain(AxialOutputs, Term):
 
     internal = True
     febio_type = "linear-truss"
+    # FELinearTrussDomain::Update sets the velocity of a material point in
+    # every analysis type (Term.static_velocity_update).
+    static_velocity_update = True
     element_type = "line2"
     # FELinearTrussDomain::BodyForceStiffness has no alpha_f, where the
     # solid and shell domains have one (read at e4df3f8).

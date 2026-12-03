@@ -124,19 +124,26 @@ class TangentCheck:
         return self.difference / max(self.scale, 1e-300)
 
 
+def _is_dynamic(system: System, state: State) -> bool:
+    """Whether `state` is of a dynamic step. A state of a static step that
+    follows a dynamic one carries a velocity too (State.v_material), which
+    no displacement changes, so it is checked as a static state."""
+    return system.time_integration is not None and state.v is not None
+
+
 def _residual_function(system: System, state: State, before: State | None):
     """u (host) -> R on the free components (host), at the time and step of
     `state`. For a state of a dynamic step, `before` is the state it was
     stepped from: velocity and acceleration follow u by FEBio's update."""
     n, device = system.n, system.device
     free = system.fields.free
-    if state.v is not None and before is None:
+    if _is_dynamic(system, state) and before is None:
         raise ValueError("a state of a dynamic step needs `before`, the state it was stepped from")
     zeros = lambda: wp.zeros(n, dtype=vec3d, device=device)
 
     def residual(u):
         trial = state.at(wp.array(u, dtype=vec3d, device=device))
-        if state.v is not None:
+        if _is_dynamic(system, state):
             ti = system.time_integration
             trial.v, trial.a, trial.a_mass = zeros(), zeros(), zeros()
             v_before = before.v if before.v is not None else zeros()
@@ -241,7 +248,7 @@ def tangent_by_tape(system: System, state: State, before: State | None = None, p
     """
     n, device = system.n, system.device
     free = system.fields.free
-    if state.v is not None and before is None:
+    if _is_dynamic(system, state) and before is None:
         raise ValueError("a state of a dynamic step needs `before`, the state it was stepped from")
     if pattern is None:
         system.update(state)
@@ -267,7 +274,7 @@ def tangent_by_tape(system: System, state: State, before: State | None = None, p
     trial = state.at(wp.clone(state.u, requires_grad=True))
     tape = wp.Tape()
     with tape:
-        if state.v is not None:
+        if _is_dynamic(system, state):
             ti = system.time_integration
             trial.v, trial.a, trial.a_mass = zeros(), zeros(), zeros()
             wp.launch(
@@ -334,7 +341,7 @@ def check_tangent(
     if method not in ("differences", "tape"):
         raise ValueError('method must be "differences" or "tape"')
     free = system.fields.free
-    if state.v is not None and before is not None:
+    if _is_dynamic(system, state) and before is not None:
         # The velocity and acceleration of the state as the run computed
         # them, for the tangent's own update.
         state = _with_kinematics(system, state, before)

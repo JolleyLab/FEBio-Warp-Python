@@ -1189,5 +1189,43 @@
    "linear constraint",
    "Constraints in a step"
   ]
+ },
+ {
+  "case": "sh_two_step_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "static after dynamic",
+   "mass damping",
+   "elastic-shell",
+   "pressure"
+  ]
+ },
+ {
+  "case": "bk_three_field_dynamic_then_static",
+  "tier": 2,
+  "tags": [
+   "static after dynamic",
+   "mass damping",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "ch_truss_dynamic_static_dynamic",
+  "tier": 2,
+  "tags": [
+   "static after dynamic",
+   "mass damping",
+   "linear-truss",
+   "several steps"
+  ]
+ },
+ {
+  "case": "ve_block_dynamic_then_static",
+  "tier": 2,
+  "tags": [
+   "static after dynamic",
+   "viscoelastic",
+   "nodal_force"
+  ]
  }
 ]

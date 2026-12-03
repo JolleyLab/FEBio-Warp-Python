@@ -710,6 +710,11 @@ def run_sensitivity(
             "run_sensitivity is not built for a dynamic step with alpha_f below 1 (rhoi above 0); "
             "run_gradient, the reverse sweep, covers it"
         )
+    if any(s.v_material is not None for s in states):
+        raise NotImplementedError(
+            "sensitivities through a static step that follows a dynamic one are not built: its state carries the "
+            "velocity the dynamic step left (State.v_material), which a mass damping load reads"
+        )
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)
