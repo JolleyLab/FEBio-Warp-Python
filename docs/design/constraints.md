@@ -24,11 +24,13 @@ First template for discussion, November 26, 2026 (v0.2). Written as a design; wh
 | Residual and stiffness | R_k += a_k R_parent; a_k K a_l on both sides (`AssembleResidual`, `AssembleStiffness`) | One link per (parent entry, child entry), with the coefficients at (parent component, child component) of its 3 x 3 matrix; the residual is carried by the transpose |
 | The parent's value | Written after every update (`Update`) | The table's `spread`, from the hook of the Newton loop |
 | A coefficient on a load curve | Read at the current time wherever the manager assembles | The matrices are rewritten at the time being solved |
-| The first right-hand side | K times the parent's pending change is moved there only for a nonzero offset. With an offset of zero a parent whose coefficient has changed takes its new value at the first update | The same; a nonzero offset is refused |
+| The first right-hand side | K times the parent's pending change is moved there only for a nonzero offset. With an offset of zero a parent whose coefficient has changed takes its new value at the first update | The same; a nonzero offset is built since December 4 (section 10) |
 
 Measured against the suite's stored values (FEBio 4.13.0 at `e4df3f8`), on CPU and on `cuda:7` (Tesla P100, cuDSS), with the value of FEBio 4.13.0 in every area: `mi04` (x of three nodes follows x of a fourth) 10 steps and 31 iterations, norm to 3e-14; `mi05` (z of a node is minus x of another) 10 and 50, 6e-13; `mi37` (two coefficients on a load curve) 10 and 49, 4e-12. All three are FEBio's counts. `tests/test_linear_constraints_bc.py`.
 
-Refused by the coverage report, with the reason: a nonzero `offset`; a child that is a parent (an error in FEBio too); a child at a node that is a parent in another component, which FEBio accepts and the table, which rules by entry, does not; a constraint declared in a step; a parent that another condition names; degrees of freedom other than the displacement and the shell displacement. A model with both this and a rigid body with unknowns would need the two tables merged, which is not built. Gradients: the table is constant in the displacement, so the reduced tangent is the derivative, but the adjoint does not yet spread its solution to the dependent entries and refuses a system with a table.
+Refused by the coverage report, with the reason (a nonzero `offset` was refused until December 4, section 10): a child that is a parent (an error in FEBio too); a child at a node that is a parent in another component, which FEBio accepts and the table, which rules by entry, does not; a constraint declared in a step; a parent that another condition names; degrees of freedom other than the displacement and the shell displacement. A model with both this and a rigid body with unknowns would need the two tables merged, which is not built. Gradients: the table is constant in the displacement, so the reduced tangent is the derivative, but the adjoint does not yet spread its solution to the dependent entries and refuses a system with a table.
+
+**Status, December 4, 2026 (the offset, and a suture on a ring).** The `linear constraint` boundary condition reads a nonzero `offset`, constant or on a load curve, and the `node distance` a `target` on a load curve; both as FEBio does (section 10). Three ways to hold a suture are compared with FEBio on a small ring, to 3e-12 with FEBio's iterations (`tests/test_suture_ring.py`). A `linear constraint` declared in a step is still refused.
 
 **Scope.** The one boundary condition the open TPVR input needs that the run path does not have, `normal displacement`, and a statement of how the masking approach would extend to the constraint types that are reserved.
 
@@ -229,3 +231,51 @@ Gradients: with a table that is constant in the displacement the three operation
 ## 9. Depends on
 
 Masking of constrained components (run path, section 4). Step activation is in [steps.md](steps.md).
+
+## 10. A suture on a ring: three ways to hold it
+
+December 4, 2026 (Handoff S, S3). A suture annuloplasty draws the end node E of a suture toward its start node S along the annulus, stopping short by a set distance, and holds it there while the valve is loaded (Aslan et al., arXiv:2509.22865, section 2.2.3). The paper names "a linear constraint boundary condition" and gives no FEBio form ([valve_workflow.md](valve_workflow.md), section 4.2). Which form the authors used is decision ANN-4, open: the paper's wording is followed here as the interim rule, and the other two forms are kept beside it.
+
+### What FEBio does, read before building (`e4df3f8`)
+
+| Question | FEBio | Source |
+| --- | --- | --- |
+| A `linear constraint` declared in a step | A step component like any boundary condition (`FEModelBuilder::AddComponent`: added to the step, deactivated). When the step starts, `FEAnalysis::Activate` activates it, which marks the parent `DOF_FIXED` so that it gets no equation (`FELinearConstraint::Activate`), and then `FELinearConstraintManager::Activate` rebuilds its table from the active constraints only. When the step ends the parent is opened again (`Deactivate`). Nothing is stored at activation: the constraint is in total displacements, u_p = offset + sum a_k u_k, so at the first time step of the step the parent jumps to what its children give it | `FEBioXML/FEModelBuilder.cpp`, `FECore/FEAnalysis.cpp`, `FECore/FELinearConstraint.cpp`, `FECore/FELinearConstraintManager.cpp` |
+| How the jump is made | `PrepStep` (from `FESolidSolver2::PrepStep`, every time step) takes m_up = sum a_k u_k + offset - u_p from the state the time step starts from. `AssembleStiffness` moves K m_up to the right-hand side only when the constraint's offset is not zero; `Update`, after every update of the solution, writes u_p = sum a_k u_k + offset. With an offset of zero the first iterate does not see the jump and the first update makes it | The same |
+| A nonzero `offset` | Read in total displacement: the parent is held at offset plus the sum. It may follow a load curve (`<offset lc="n">`, `ParseLinearConstraint` attaches a load controller to the parameter), and the current value is what `PrepStep`, `AssembleStiffness` and `Update` read | `FEBioXML/FEBioBoundarySection3.cpp`, `FECore/FELinearConstraint.cpp` |
+| Holding E relative to S after a draw | Two ways: one top-level constraint per component, u_E = u_S + offset, with the offset on a curve that rises over the draw and is constant after; or a prescribed draw and a constraint declared in the hold step with the offset the draw left. The first needs a nonzero offset only, and is the form built and tested | |
+| The `node distance` target on a load curve | `target` is a double parameter, so volatile, and the file reader attaches a load controller to it when it has `lc` (`FileImport.cpp`); `LoadVector` and `StiffnessMatrix` read it in every evaluation. With `relative` 1, l0 = (distance at activation) + target(t). Here the target's curve was read and ignored until December 4: a silent difference, now followed | `FEBioMech/FEDistanceConstraint.cpp`, `FECore/FEParam.cpp`, `FEBioXML/FileImport.cpp` |
+
+### What was built
+
+| Piece | How |
+| --- | --- |
+| The offset of a `linear constraint` | `constraints/linear_constraints.py`. The parent's value after every update is the table's spread plus the offset at the time being solved (`Reduction.spread` takes a lift). At the start of a time step, for a constraint whose offset is not zero at that time, m_up is taken from the start state and goes to the first right-hand side with the prescribed increments (`first_lift`, read by the Newton loop and passed to `System.apply_tangent`), as FEBio's `AssembleStiffness` does. A constant offset and one on a load curve |
+| The target of a `node distance` on a load curve | `constraints/node_distance.py`: the curve's value at the time being solved multiplies `target`, in the force and the stiffness |
+| Not built | A `linear constraint` declared in a step (refused as before). Gradients through either (refused as before) |
+
+### The ring
+
+`sh_two_step_suture_ring_prescribed`, `sh_two_step_suture_ring_linear`, `sh_two_step_suture_ring_distance` of `references/small_problems` (`generate_suture_ring.py`): 36 x 2 quad4 shells of the Lee-Sacks leaflet material, thickness 0.396, between radii 6 and 10 as a shallow cone; the outer edge is the annulus. The inner edge is pinned. The annulus is pinned except an arc of eight nodes around S (0 degrees) and E (30 degrees, three element edges along, a chord of 5.18), which is free. Static, two steps of ten time steps: step 1 draws E toward S until the two are 3 apart; step 2 applies 3 kPa with the suture held. At 6 and 13.3 kPa FEBio 4.13.0 does not complete the prescribed form (it diverges in step 2 with no time stepper to cut the step); the other two complete there. FEBio 4.13.0 at `e4df3f8`, skyline, one thread, under a second each.
+
+| Form | What step 2 holds | FEBio's iterations (step 1, step 2) | Here, CPU; on a P100 (`cuda:1`, cuDSS) FEBio's counts in all three | Displacement and stress, every node and element, 21 states, CPU and P100 |
+| --- | --- | --- | --- | --- |
+| Prescribed displacement of E, top level, held | E in space | 57, 65 | 58, 65 (6 against 5 in one time step) | 2.2e-12, 1.1e-12 |
+| `linear constraint` u_E = u_S + offset(t), per component | The vector from S to E | 55, 62 | 55, 62, the same in every time step | 3.2e-12, 2.0e-12 |
+| `node distance`, relative, target(t), augmented Lagrangian | The distance from S to E | 91, 72 | 91, 72, the same in every time step | 3.2e-12, 1.9e-12 |
+
+The three side by side, the same in FEBio's results and here to the digits shown. The force in the suture is the residual at E of the same state on the model without the suture (in mN: kPa times mm²; FEBio logs no reaction at an eliminated parent).
+
+| Form | S to E after step 1 | After step 2 | E moves in step 2 | S moves in step 2 | Annulus polygon, end of step 1 and end, against the start | Force in the suture, end of step 1 and end |
+| --- | --- | --- | --- | --- | --- | --- |
+| Prescribed | 3.810 | 3.403 | 0 | 1.523 | 2.73 % and 2.84 % longer | 443 and 463 |
+| Linear constraint | 3.000 | 3.000 | 1.133 | 1.133 | 2.81 % and 3.31 % longer | 198 and 203 |
+| Node distance | 3.000 | 3.000 | 1.133 | 1.133 | 2.81 % and 3.31 % longer | 198 and 203 |
+
+What the ring shows:
+
+- The prescribed form does not draw E to 3 from S: S is free and follows E, so the two end 3.81 apart, and in step 2 the pressure moves S a further 1.5 with E fixed. It pulls E with more than twice the force of the other two, because it pulls against the ring where the other two pull S and E together.
+- The `linear constraint` with an offset and the `node distance` give the same states here to 2e-5 of the S to E distance: the line from S to E barely turns in this case. They would differ where it turns: the linear constraint keeps the vector, the node distance only its length.
+- The annulus gets longer, not shorter: with the rest of the annulus pinned, the edge beyond E is stretched by about what the arc between S and E loses. On the valve, a suture shortens the annulus only as far as the annulus next to it is free to follow, which matters for how the suture input of S4 holds its annulus (to be read with the authors' file, ANN-1).
+
+Tests: `tests/test_suture_ring.py` (quick tier, `constraints`): each form against FEBio's log at every state with FEBio's iteration counts per step within 2, what each holds in step 2, and the coverage report. Run on CPU and on a P100.
