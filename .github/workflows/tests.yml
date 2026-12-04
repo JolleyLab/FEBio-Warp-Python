@@ -24,11 +24,12 @@ jobs:
 
   cpu:
     runs-on: ubuntu-latest
-    # The full tier on CPU took 21 to 29 minutes over the pull requests of
-    # December 2, 2026 (#109 to #117), and the job of #118 was cancelled at the
-    # old limit of 30 with no test failing. The limit is there to stop a hung
-    # run, not to hold the tier to a time.
-    timeout-minutes: 60
+    # Actions runs the ci tier: the tests named in tests/unittest_suites.py,
+    # about two per area, chosen to answer "is something broken" in a few
+    # minutes from an empty kernel cache. The comprehensive tier runs on a lab
+    # machine, CPU and GPU, before a merge, and the pull request says so
+    # (CONTRIBUTING, "Writing and running tests"). The limit stops a hung run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
@@ -49,9 +50,7 @@ jobs:
           ref: 986005fc1865f5de7f2c789b8153d6f8fe2c0acd
           path: TestSuite
           persist-credentials: false
-      - name: Unit tests, full tier (CPU; tests that need a GPU or a missing optional dependency are skipped)
-        # GPU runs are made on a workstation with a GPU, as CONTRIBUTING describes.
+      - name: Unit tests, ci tier (CPU)
         env:
-          FEBIO_WARP_TEST_LEVEL: full
           FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
-        run: uv run --no-sync -m unittest discover -s tests -v
+        run: uv run --no-sync tools/run_tests.py --tier ci -v

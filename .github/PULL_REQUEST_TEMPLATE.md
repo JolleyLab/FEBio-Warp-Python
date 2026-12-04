@@ -13,12 +13,12 @@ Say how the change was checked, in enough detail that a reviewer can repeat it.
 -->
 - Tests added or changed:
 - FEBio reference (input file, quantity compared, tolerance, FEBio version), or N/A:
-- Devices the full tier ran on (CPU, and the GPU model if CUDA; say so clearly if no GPU was used):
+- Where the comprehensive tier passed (the CPU, and the GPU model with the `gpu` extra for code that runs on the device; say so clearly if no GPU was used). GitHub Actions runs only the `ci` tier:
 
 ## Checklist
 
 - [ ] I have read the [contributing guide](https://github.com/JolleyLab/FEBio-Warp-Python/blob/main/CONTRIBUTING.md).
 - [ ] `uvx pre-commit run --all-files` passes.
-- [ ] The full tier passes: `FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests`, and with `FEBIO_WARP_TEST_DEVICE=cuda:0` for code that runs on the device.
+- [ ] The comprehensive tier passed locally: `uv run tools/run_tests.py --tier comprehensive` on CPU, and with `--device cuda:0` for code that runs on the device (stated above with the hardware).
 - [ ] If this changes what a design note says, the note is updated; open design questions are in its decision points, not only in this pull request.
 - [ ] The change is focused, and every commit is signed off (`git commit -s`).

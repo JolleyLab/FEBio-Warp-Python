@@ -24,7 +24,7 @@ e4df3f8, GCC 11.5, no MKL, skyline, one thread), at the last state. The
 comparison is to FEBio's convergence tolerances over 100 dynamic steps with
 contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
-at the test. It is in the full tier, on a GPU with cuDSS only (the linear
+at the test. It is in the comprehensive tier, on a GPU with cuDSS only (the linear
 solver "cudss-padded"; nvmath-python and CuPy, which are not dependencies of
 the project: CONTRIBUTING, "Writing and running tests"), and is skipped
 without it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without

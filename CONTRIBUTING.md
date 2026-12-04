@@ -133,29 +133,50 @@ Every contribution that changes numerical behavior needs evidence that it is cor
 
 Tests use `unittest` and live in `tests/`.
 
+The tests come in four nested tiers, each including the one before it:
+
+| Tier | What it is for | Where it runs |
+| --- | --- | --- |
+| `ci` | Is something broken: the repository checks and one to three small tests per area, named in [`tests/unittest_suites.py`](tests/unittest_suites.py) | GitHub Actions, CPU, on every pull request and on `main` |
+| `quick` | Working on a change: one representative case per area | A lab machine, CPU or GPU |
+| `comprehensive` | Before a merge: adds every FEBio suite parameter set, every linear solver on every case and the larger problems | A lab machine, CPU and GPU |
+| `all` | A specific workflow: adds whole application runs and the slow sweeps | A lab machine, mostly a GPU with cuDSS |
+
 ```bash
-# quick tier on CPU (the default): one representative case per area, about two minutes
+# quick tier on CPU (the default)
+uv run tools/run_tests.py
+
+# what GitHub Actions runs
+uv run tools/run_tests.py --tier ci
+
+# comprehensive tier, before merging to main, on CPU and on a GPU
+uv run tools/run_tests.py --tier comprehensive
+uv run tools/run_tests.py --tier comprehensive --device cuda:0
+
+# the tests of some areas only (the areas are in tests/unittest_suites.py)
+uv run tools/run_tests.py --tier quick --domain contact --domain rigid
+
+# the names of the tests a run would select, with each one's tier; nothing is run
+uv run tools/run_tests.py --tier comprehensive --list
+
+# each test's seconds and outcome, as JSON
+uv run tools/run_tests.py --tier all --times times.json
+
+# unittest discovery works as before, with the tier in FEBIO_WARP_TEST_LEVEL
 uv run -m unittest discover -s tests -v
-
-# the same on a GPU
-FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
-
-# full tier, before merging to main: about 6 minutes on CPU and on a GPU. With FEBIO_MODEL_REPOSITORY set and the
-# gpu extra installed (uv sync --extra dev --extra gpu), the GPU run adds Parametric_Mitral against FEBio, about
-# 2.5 minutes (it prints a line every 50 steps)
-FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v
-FEBIO_WARP_TEST_LEVEL=full FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
+FEBIO_WARP_TEST_LEVEL=comprehensive FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v
+uv run -m unittest discover -s tests -p 'test_material*.py' -v
 
 # CPU with CUDA hidden, which shows that nothing reaches the GPU
-CUDA_VISIBLE_DEVICES= uv run -m unittest discover -s tests -v
-
-# a subset
-uv run -m unittest discover -s tests -p 'test_material*.py' -v
+CUDA_VISIBLE_DEVICES= uv run tools/run_tests.py
 
 # with the FEBio test suite problems (skipped without it): a checkout of
 # https://github.com/febiosoftware/TestSuite, whose stored values the tests read
-FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
+FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/run_tests.py
 ```
+
+How long a tier takes depends on the machine and on whether Warp's kernel cache is warm. On reslnjolleyweb01 (Xeon, 32 threads; Tesla P100) with Warp 1.20.0, the tests themselves took, warm: quick about 12 minutes on CPU and 17 on the GPU, comprehensive about 21 and 29, all about 35 and 40. From an empty kernel cache the CPU quick tier took about 31 minutes, most of it compiling kernels. [docs/design/testing.md](docs/design/testing.md) has the measurements.
+
 
 - `tools/suite_scoreboard.py` is the loop to work in when adding a feature the suite exercises: it runs the coverage report over every solid-module input of the suite, runs the runnable ones on the device named, and compares steps, iterations and the solution norm with the suite's stored values. `--only dy01 sh10` runs a few, `--no-run` gives the coverage alone in seconds, and `--json after.json --compare before.json` lists what a change moved. It is a tool, not a test: the lists in the tests stay the record of what is verified. Its own logic (how a row is classified) is tested in `tests/test_suite_scoreboard.py`.
 
@@ -172,11 +193,12 @@ FEBIO_TEST_SUITE=/path/to/TestSuite uv run -m unittest discover -s tests -v
 - A FEBio reference is made with FEBio built by `tools/build_febio.sh` (see the script for its options). State the FEBio version and commit with every reference, and where a comparison is to FEBio's convergence tolerance and not to round-off, say so in the test.
 
 - Run kernel tests on CPU and, where available, on CUDA. Pass the device explicitly, through `wp.ScopedDevice(device)` or `device=device`, instead of relying on the default device. On a machine with a GPU, Warp's default device is `cuda:0`, so a test that relies on it runs on the GPU even in a CPU run.
-- Two environment variables, read in [`tests/support.py`](tests/support.py): `FEBIO_WARP_TEST_DEVICE` names the device (`cpu` by default, `cuda:0` for a GPU), and `FEBIO_WARP_TEST_LEVEL` the tier (`quick` by default, or `full`).
+- Two environment variables, read in [`tests/support.py`](tests/support.py): `FEBIO_WARP_TEST_DEVICE` names the device (`cpu` by default, `cuda:0` for a GPU), and `FEBIO_WARP_TEST_LEVEL` the tier (`quick` by default, `comprehensive` or `all`). `tools/run_tests.py` sets both from `--tier` and `--device`. The value `full` of earlier versions stops with a message: it is now `comprehensive`.
 - A test module that uses Warp starts with `from support import DEVICE, setUpModule, tearDownModule`. While its tests run, `DEVICE` is Warp's current device, and calls that name a device pass `device=DEVICE`. A test that compares CUDA with CPU on purpose names both devices.
-- The quick tier is one representative case per area and is what to run while working. The full tier adds every FEBio suite parameter set, every linear solver on every case and the larger problems. Mark a test that takes more than about 5 seconds on CPU or on a GPU with `@full_tier("what it adds, and about how long")` from `support`, and keep a fast case of the same check in the quick tier. For a gradient check, `check_parameter_gradients` takes `parameters` and `entries` to check a few scalars in the quick tier and all of them in the full tier. In a quick run, full-tier tests show in the skip count with that reason.
-- Before a change is merged to `main`, the full tier passes on CPU and, for code that runs on the device, on a GPU. CI runs the full tier on CPU only, so state in the pull request which GPU the full tier ran on. Run the full tier on a GPU locally with the `gpu` extra installed (`uv sync --extra dev --extra gpu`). That is the one GPU configuration that is tested: with it the default linear solver of a run (`"auto"`) is cuDSS on a GPU, as it is for a user, and the tests that need cuDSS run (they are skipped without it, because the runs they make are too slow with the CPU solver: the `Parametric_Mitral` comparison with FEBio takes 2.5 minutes with cuDSS and 18 without). A GPU without cuDSS is not a tier of its own; what a run does there (the host solve, with a warning) is covered by tests that hide cuDSS (`tests/test_linear_solvers.py`, `Auto`), and the tests that ask for `"direct"` by name solve on the host on any device. The CPU job of CI installs the `dev` extra alone and downloads none of the CUDA libraries. The `gpu-cu13` extra is the same packages for CUDA 13; when the pinned versions of nvmath-python, CuPy or cuDSS change, run `tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` and `tests/test_valve_closure.py` on a GPU in an environment with it as well (`UV_PROJECT_ENVIRONMENT=/some/other/venv uv sync --extra dev --extra gpu-cu13`). Say in the pull request that the `gpu` extra was installed for the GPU run.
-- GPU time in CI is billed, so it is used sparingly. The workflow `gpu (manual)` runs the quick tier on the project's GPU runner and starts only by hand (Actions, "gpu (manual)", "Run workflow", or `gh workflow run gpu.yml`); it never runs on a push or a pull request. Do routine GPU testing, and the full tier on a GPU, on a workstation with a GPU.
+- The quick tier is one representative case per area and is what to run while working. The comprehensive tier adds every FEBio suite parameter set, every linear solver on every case and the larger problems. Mark a test that takes more than about 5 seconds on CPU or on a GPU with `@comprehensive_tier("what it adds, and about how long")` from `support`, and keep a fast case of the same check in the quick tier. A test that takes more than about 30 seconds warm, on CPU or on a GPU, or that is a whole application run, takes `@all_tier(...)` instead, again with a faster case of the same check left in a lower tier. For a gradient check, `check_parameter_gradients` takes `parameters` and `entries` to check a few scalars in the quick tier and all of them in a higher one. In a lower run, these tests show in the skip count with that reason.
+- Every test file is in at least one area of `DOMAINS` in [`tests/unittest_suites.py`](tests/unittest_suites.py); put a new file there. A test joins the `ci` tier only by being named in `CI` there, and only a quick-tier test may be. `tests/test_suites.py` fails otherwise. Add to `CI` sparingly: without a kept kernel cache every Actions run compiles the kernels its tests use, so choose small tests that share kernels with those already listed.
+- Before a change is merged to `main`, the comprehensive tier passes on CPU and, for code that runs on the device, on a GPU, run by the author on a lab machine. GitHub Actions runs only the `ci` tier, so state in the pull request on which CPU and which GPU the comprehensive tier passed; nothing else checks it. Run the comprehensive tier on a GPU locally with the `gpu` extra installed (`uv sync --extra dev --extra gpu`). That is the one GPU configuration that is tested: with it the default linear solver of a run (`"auto"`) is cuDSS on a GPU, as it is for a user, and the tests that need cuDSS run (they are skipped without it, because the runs they make are too slow with the CPU solver: the `Parametric_Mitral` comparison with FEBio takes 2.5 minutes with cuDSS and 18 without). A GPU without cuDSS is not a tier of its own; what a run does there (the host solve, with a warning) is covered by tests that hide cuDSS (`tests/test_linear_solvers.py`, `Auto`), and the tests that ask for `"direct"` by name solve on the host on any device. The CPU job of CI installs the `dev` extra alone and downloads none of the CUDA libraries. The `gpu-cu13` extra is the same packages for CUDA 13; when the pinned versions of nvmath-python, CuPy or cuDSS change, run `tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` and `tests/test_valve_closure.py` on a GPU in an environment with it as well (`UV_PROJECT_ENVIRONMENT=/some/other/venv uv sync --extra dev --extra gpu-cu13`). Say in the pull request that the `gpu` extra was installed for the GPU run.
+- GPU time in CI is billed, so it is used sparingly. The workflow `gpu (manual)` runs the quick tier on the project's GPU runner and starts only by hand (Actions, "gpu (manual)", "Run workflow", or `gh workflow run gpu.yml`); it never runs on a push or a pull request. Do routine GPU testing, and the comprehensive tier on a GPU, on a workstation with a GPU.
 - Library functions take `device=None`, meaning Warp's current device, rather than `device="cpu"`, so that a `wp.ScopedDevice` takes effect.
 - To confirm that a run stayed on one device, look for `load on device` in the output: each Warp module load names its device.
 - When a test cannot run in an environment (no CUDA device, missing optional dependency), skip it with a `unittest` skip decorator so it shows up in the skip count. Do not leave it out silently.
@@ -222,7 +244,7 @@ Review time is limited, and focused changes with thorough validation are easier 
 - **Keep changes focused.** A pull request should address a single bug fix, feature, or improvement. Keep it small, avoid unrelated edits, and split unrelated changes into separate pull requests.
 - **Include a test plan.** Explain how you verified the change and which devices it ran on, in enough detail that a reviewer can reproduce and confirm the result.
 - **Link the issue.** If the pull request resolves an issue, include `closes #ISSUE_NUMBER` in the description or commit message.
-- **Design notes for large sections, merge often.** When templating a large section or changing structure (interfaces, file formats, solver architecture), propose it in a design note in `docs/design/`, with its decision points, so reviewers can comment before the design settles. Smaller changes go straight to a pull request. Keep pull requests short-lived: merge within days once the full tier passes, and do not stack pull requests on each other's branches. A draft pull request is fine for code you want looked at early, but it should not hold the plan.
+- **Design notes for large sections, merge often.** When templating a large section or changing structure (interfaces, file formats, solver architecture), propose it in a design note in `docs/design/`, with its decision points, so reviewers can comment before the design settles. Smaller changes go straight to a pull request. Keep pull requests short-lived: merge within days once the comprehensive tier passes, and do not stack pull requests on each other's branches. A draft pull request is fine for code you want looked at early, but it should not hold the plan.
 - **Minimize review cost.** Well-tested, clearly described contributions with a clean commit history are reviewed faster. Contributions that take substantial reviewer effort to verify may be deprioritized or declined.
 
 Open pull requests against `main`.

@@ -45,6 +45,7 @@ compared with FEBio where a counterpart exists; no design here is settled. The
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
 | Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#11-forward-sensitivities), [G1 to G5](sensitivity.md#12-reach-and-coloring-as-a-shared-tool), [H1 to H3](sensitivity.md#13-a-fit-with-the-jacobian) | Built |
 | Verification against FEBio | [verification.md](verification.md) | [V1 to V6](verification.md#decision-points) | Built: references and suite comparisons. Not built: a runner that compares fields with a pinned FEBio build |
+| Test tiers (`ci`, `quick`, `comprehensive`, `all`) and runs by area | [testing.md](testing.md) | [TT1 to TT5](testing.md#6-decision-points) | Built |
 
 [integration.md](integration.md) is a record: how the first drafts were made to fit together before
 they were merged to `main` on November 27, 2026.
