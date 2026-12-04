@@ -37,9 +37,9 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 
 | Preset | What it is |
 |---|---|
-| `--preset febio` | FEBio's value in every area. The defaults |
-| `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line as FEBio 4.13.0 has them (FEBio corrected both on December 1, 2026), for comparing iteration counts with that version |
-| `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's: a smooth contact potential, which is another contact model, and the exact material tangent |
+| `--preset febio` | FEBio's value in every area. The defaults. |
+| `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line as FEBio 4.13.0 has them. |
+| `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's. |
 
 `run` prints the settings in use before it starts, and says so in a line of its own when the contact
 model is not FEBio's; see
