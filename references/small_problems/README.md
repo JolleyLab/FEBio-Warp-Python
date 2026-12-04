@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and sixty-four small FEBio 4.0 input files for features the FEBio test suite
+One hundred and sixty-five small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -28,7 +28,11 @@ workstation: FEBio 4.13.0 from source at commit `e4df3f8`, GCC 11.5, no MKL,
 skyline solver, one thread (MJ, November 29, 2026: the build used so far, to be
 refined as needed). Older references name a GCC 13 build of the same commit or
 of `552138d`; where a case has been remade with the pinned build its values did
-not change (`ch_truss_chords`). They are not remade for the build string alone.
+not change (`ch_truss_chords`). They are not remade for the build string alone. The seven references of `se_patch_to_target`, `se_patch_to_target_flipped`,
+`se_patch_to_quad_target`, `sh_annulus_map` and the three `sl_` inputs were remade with the pinned
+build on December 4, 2026, when `generate.py` began to take its comments from the docstrings without
+their indentation (the same on every Python version); only the comment of each input changed, and
+every logged value of the remade references is the same.
 
 FEBio-Warp is compared with these references in `tests/`. Compared today: four inputs added December 2 with a static step after a dynamic one (the pinned build), written by `generate_static_after_dynamic.py` from inputs of this folder: `sh_two_step_dynamic_static`, `bk_three_field_dynamic_then_static`, `ch_truss_dynamic_static_dynamic`, and `ve_block_dynamic_then_static`, the viscoelastic block under a held force (`tests/test_static_after_dynamic.py`; docs/design/steps.md, section 13; two of them set `max_refs` to 2000 in the static step, where FEBio's own iteration converges linearly);
 three static inputs added December 2 for the constraints that are terms (the pinned build), written by `generate_constraints.py`: `bk_node_distance`, `bk_linear_constraint_set` and `bk_constraints_in_step` (`tests/test_constraint_terms.py`; docs/design/constraints.md, section 8);
