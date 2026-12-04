@@ -4640,5 +4640,25 @@
    "pressure",
    "linear constraint"
   ]
+ },
+ {
+  "case": "tp_tri3_held",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_tri3_relax",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
  }
 ]

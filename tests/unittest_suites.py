@@ -41,6 +41,7 @@ DOMAINS = {
         "test_febio_agreement_material_point.py",
         "test_element_axes.py",
         "test_prestrain.py",
+        "test_template_prestrain.py",
         "test_viscoelastic.py",
         "test_tangent_scale.py",
         "test_superelastic_against_paper.py",

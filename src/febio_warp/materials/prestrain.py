@@ -65,6 +65,11 @@ The generator "in-situ stretch"
     per element from a map) and the fiber, and this file needs nothing
     more. A gradient with respect to the stretch goes through F0.
 
+F0 from a flat template
+    materials/template_prestrain.py writes F0 per tri3 element from the
+    element's triangle in a flat template and on the 3D mesh, as the map
+    above (a patch sewn onto a planned surface).
+
 The "prestrain" and "in-situ stretch" constraints
     (FEGPAConstraint, FEInSituStretchConstraint) replace a correction Fc to
     Fp = Fc F0 at every integration point after a converged step
