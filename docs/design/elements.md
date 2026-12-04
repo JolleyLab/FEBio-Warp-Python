@@ -1,6 +1,6 @@
 # Elements: what each path needs, and in what order
 
-First template for discussion, November 26, 2026 (v0.2). Design only: there is no code for this note. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, November 26, 2026 (v0.2). Written as a design; the elements it orders are built since, as the dated status paragraphs below record. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
 **Status, November 29, 2026.** The note itself is still a plan, but the elements of orders 0 to 3 of section 2 are on `main` (quad4 shell, truss, spring, hex8, tet4; `select_domain` in `analysis/steps.py`). Orders 4 to 6 (three-field solid, penta6, tri3 shell) and beams have no code, and the coverage report refuses them. Of rigid parts, one case is built: a rigid body fixed in all six components is read as geometry ([shape_enforcement.md](shape_enforcement.md)).
 

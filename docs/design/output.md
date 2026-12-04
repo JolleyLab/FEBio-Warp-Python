@@ -7,7 +7,7 @@ Template for discussion, November 29, 2026 (v0.3). v0.3 has a first registry in 
 ## 1. Summary
 
 - **One table says what is written.** `output/registry.py` maps FEBio's plot variable name to its dictionary section, type, storage format and producer. The plot file writer, the VTKHDF writer and the coverage report read it.
-- **Twenty plot variables are written**: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
+- **Twenty plot variables were written when this note was revised, and 26 are on December 3, 2026**, with the four beam variables, `rotation` and `nodal acceleration` added since. The twenty: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
 - **Log data is written as FEBio writes it** (`output/logdata.py`): `node_data`, `element_data`, `face_data` and `surface_data`, to the files the records name or to the log file. The command line `run` writes them beside the plot file, which it did not do before (section 3.3).
 - **The closure input reports no output as "not written"**, and its written files agree with FEBio's within about 1 percent in the published measures (section 6).
 - **Outputs follow FEBio's definitions**, also where they surprise: the gap of a contact potential is not the smallest distance (section 3.2), and the element log names `Ux`, `Uy`, `Uz` are stretches, not displacements (section 3.3).
@@ -197,7 +197,7 @@ With FEBio's form of the contact potential (`contact="febio"`, now `"febio-4.13"
 
 ## 7. Open and reserved
 
-- **More names.** Not written, and each needs a value the terms do not hold yet: `nodal acceleration` and the log names `ax`, `ay`, `az`; `strain energy density` and `sed`; `contact traction` and `contact force`; `discrete element strain energy`; the deformation gradient and the other stress and strain measures of the log (`Fxx`, `Sx`, `Pxx`, `hx`); `fiber stretch`. A name that is not written is reported by `inspect`, and the run proceeds.
+- **More names.** Not written, and each needs a value the terms do not hold yet: the log names `ax`, `ay`, `az` (the plot variable `nodal acceleration` is written since); `strain energy density` and `sed`; `contact traction` and `contact force`; `discrete element strain energy`; the deformation gradient and the other stress and strain measures of the log (`Fxx`, `Sx`, `Pxx`, `hx`); `fiber stretch`. A name that is not written is reported by `inspect`, and the run proceeds.
 - **A file has not been opened in FEBio Studio** (section 3.5).
 - **`Lagrange strain` of solids through `warp.fem`** (`solids="warp.fem"`). On the default route a tet4 part has it since December 2, 2026 (against the closed form of one deformation gradient per element, `tests/test_tet4_dedicated.py`; not against a FEBio plot file).
 - **Streaming** results to the writer (O3).

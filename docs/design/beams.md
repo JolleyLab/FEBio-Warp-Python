@@ -1,6 +1,6 @@
 # Beams: FEBio's `linear-beam`
 
-Design note, November 30, 2026 (v0.3). Sections 1 to 8 were written before the code, as a record of the plan; sections 9 and 10 say what is built and measured since. The static and the dynamic element are built.
+Design note, November 30, 2026 (v0.3). Sections 1 to 8 were written before the code, as a record of the plan; sections 9 and 10 say what is built and measured since. The static and the dynamic element are built. Sections 11 to 13 (December 2, 2026; on `main` since December 3) add a fiber-integrated section, a two-node beam that carries gradients (`invariant-beam`), contact of an edge with a surface, and the first steps toward a beam-based device.
 
 **Scope.** FEBio's geometrically exact beam (`FEElasticBeamDomain`, `FEElasticBeamMaterial`) on line2 and line3 elements, static and dynamic, with the boundary conditions and outputs the four suite inputs `bt02` to `bt05` use. It is the frame-wire element of the device path. [elements.md](elements.md), section 9, reserved the place.
 
@@ -11,7 +11,7 @@ Design note, November 30, 2026 (v0.3). Sections 1 to 8 were written before the c
 - **A beam node has two entries of the field table**: `displacement` and `rotation`, each a 3-vector. The matrix keeps its 3x3 blocks; an element of n nodes has (2n)^2 of them. Nothing about the solver changes for that.
 - **The rotation is not updated by addition.** FEBio keeps the rotation of the cross section at the integration points, as a quaternion, and updates it by the exponential map of the interpolated increment of an iterate. The nodal rotation vector is a by-product. So the domain has history, and the Newton loop must tell it about every iterate. This is the one structural addition: a hook `Term.incremental_update`.
 - **The result depends on the iterates.** Interpolating rotation increments and composing them is not the same for two different sequences of increments that end at the same nodal values. FEBio's result is the one of its own sequence. With the same Newton strategy the iterates here are FEBio's to round-off, and the comparison with the suite's stored values holds this; with another strategy the result differs at the level of the discretization error of that interpolation.
-- **Gradients are not built for a beam.** The state of a converged time step depends on the iterates that led to it, not only on the equilibrium equations, so the adjoint of one state is not the derivative of the run. The domain says so (`adjoint_ready` False) and exposes no parameter yet (section 6).
+- **Gradients are not built for FEBio's beam** (the `invariant-beam` of section 12 has them). The state of a converged time step depends on the iterates that led to it, not only on the equilibrium equations, so the adjoint of one state is not the derivative of the run. The domain says so (`adjoint_ready` False) and exposes no parameter yet (section 6).
 
 ## 2. What the suite inputs need
 
@@ -237,7 +237,7 @@ flowchart LR
 
 Not built for it: friction, an augmented Lagrangian, a penalty on a load curve.
 
-**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A curved reference. Three-node elements. A hand-derived geometric stiffness. Contact of a beam with a surface. Crossings in a braid are not planned (MJ, December 2).
+**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A curved reference. Three-node elements. A hand-derived geometric stiffness. Crossings in a braid are not planned (MJ, December 2).
 
 ## 13. Toward a beam-based TPVR expansion (December 2, 2026)
 
