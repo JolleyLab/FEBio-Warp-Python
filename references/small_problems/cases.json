@@ -1465,5 +1465,16 @@
    "several steps",
    "parameter load curve"
   ]
+ },
+ {
+  "case": "sh_two_step_idle_map",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "prescribed displacement",
+   "NodeData",
+   "dynamic",
+   "nothing moves"
+  ]
  }
 ]
