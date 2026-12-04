@@ -181,7 +181,7 @@ def _isotropic_modulus(params, n: np.ndarray) -> float:
     an oblique one (the shear compliance enters four times over), where the
     compliance tensor itself gives 1 / E in every direction. Followed as it
     is, since the penalty of every facet that is not aligned with an axis
-    depends on it (question 28 of docs/design/open_questions.md).
+    depends on it (question 28 of docs/design/deviations.md, section 5).
     """
     E, v = float(params.get("E")), float(params.get("v", 0.0))
     lam = v * E / ((1.0 + v) * (1.0 - 2.0 * v))

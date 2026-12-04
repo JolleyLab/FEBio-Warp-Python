@@ -402,6 +402,8 @@ In the [work plan](work_plan.md) per-element material axes were package W12; the
 
 ## Questions for reviewers
 
+**Not an open list (December 3, 2026).** These are the questions as first put, kept as the detail behind the decision points above, which refer to them by number. None is being asked now. What needs someone's input is the short list in [open_questions.md](open_questions.md).
+
 Each question was checked before being asked: against the FEBio source (develop, commit `552138d`), the FEBio test suite (commit `986005f`), the Warp 1.19.0 source and documentation, the immersed FSI plugin source, or the project papers. What we found is stated with the question. Four questions from the previous version were answered by those sources and have been removed; they are recorded under Decisions or as findings above.
 
 **Steve**

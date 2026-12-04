@@ -13,10 +13,10 @@ compared with FEBio where a counterpart exists; no design here is settled. The
 | Page | What it is |
 |---|---|
 | [overview.md](overview.md) | How the pieces fit, and where the design follows FEBio and where it differs |
-| [open_questions.md](open_questions.md) | What is open and who is asked, on one page, kept current |
+| [open_questions.md](open_questions.md) | The short list of what needs someone's input, in order of priority |
 | [deviations.md](deviations.md) | Where the code differs from FEBio, why, and how to get FEBio's behavior back |
 | [beyond_febio.md](beyond_febio.md) | What runs here and is not in FEBio, and how each addition is kept equivalent |
-| [remaining_areas.md](remaining_areas.md) | What stands between the code and the applications; decisions by reviewer |
+| [remaining_areas.md](remaining_areas.md) | What stands between the code and the applications |
 | [valve_workflow.md](valve_workflow.md) | The open valve inputs: what runs, and what a repair still needs |
 | [work_plan.md](work_plan.md) | Record of the first work packages and milestones; states [decision P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system), how a new term enters the system |
 

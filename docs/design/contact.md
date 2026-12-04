@@ -426,6 +426,9 @@ In the [work plan](work_plan.md) contact in a run is package W5, verified first 
 
 ## Open question for review (Steve Maas and all)
 
+**Not on the short list (December 3, 2026).** This is the detail behind decision N2 above and is not being asked now. What needs someone's input is in [open_questions.md](open_questions.md).
+
+
 How `kc` should be specified with more than one pair class. With the force and
 its slope continuous at `R_in`, the force at the core boundary is
 `p kc (R_out - R_in) / (2 R_in^(p+1))`: at fixed `kc` the stiffness scales as

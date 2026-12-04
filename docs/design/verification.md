@@ -227,6 +227,8 @@ In the [work plan](work_plan.md) the comparison runner is item C of the spine. I
 
 ## Questions
 
+**Not an open list (December 3, 2026).** These are the questions as first put, kept as the detail behind the decision points above, which refer to them by number. Question 2 is row 3 of the short list; the others are not being asked now. What needs someone's input is the short list in [open_questions.md](open_questions.md).
+
 1. Which FEBio release should references be pinned to?
 2. The test suite repository has no license file. May its input files be stored here, or should they stay referenced by commit?
 3. Where should larger references live once fields are compared? Small ones are in git now.

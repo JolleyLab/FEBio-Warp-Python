@@ -133,7 +133,7 @@ Each package owns its files, attaches through contract v0, and is done when the 
 
 ### P1, the first open question: how a new term enters the system
 
-**State: open. Work continues with option (a) in the meantime.** This is the one statement of the question; [open_questions.md](open_questions.md#4-decisions-for-reviewers), [run_path.md](run_path.md#9-points-for-review) and [remaining_areas.md](remaining_areas.md#5-decisions-by-who-is-best-placed-to-make-them) link here.
+**State: open. Work continues with option (a) in the meantime.** This is the one statement of the question; [open_questions.md](open_questions.md#1-needs-input), [run_path.md](run_path.md#9-points-for-review) and [remaining_areas.md](remaining_areas.md#5-decisions-by-who-is-best-placed-to-make-them) link here.
 
 > **Open question for the FEBio and Warp teams: how should a new term enter the system?** Today every new domain, load, interface or constraint is added by editing `select_domain`, `select_load` or `build_system` in `analysis/steps.py`, together with its entry in the coverage functions beside them. FEBio registers each class under its type string and creates it through a factory. Would a registry keyed by FEBio's type names, where a term registers its own builder, be the structure you would choose here, and is there a Warp or Newton convention it should follow? Work continues the current way in the meantime, and a change would be one migration.
 

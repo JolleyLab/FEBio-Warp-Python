@@ -32,7 +32,7 @@ FEBio's rule, as its source has it
     zero at its other points, and the facet value, the mean over the points,
     is about a quarter of a distance. This is followed here because the
     variable is FEBio's and the published post-processing reads it; it is
-    listed for the FEBio developers in docs/design/open_questions.md.
+    listed for the FEBio developers in docs/design/deviations.md, section 5.
 
     Only the primary surface has a gap: the points of the secondary keep zero.
 

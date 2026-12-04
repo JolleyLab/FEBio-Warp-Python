@@ -154,67 +154,7 @@ The three small load terms the suite problems named above need, `nodal_load`, `n
 
 ## 5. Decisions, by who is best placed to make them
 
-A selection. Every decision has an ID and sits in a table in its note with the options and what is proposed. This includes the notes of the earlier pull requests (M model and I/O, T materials, N contact law, V verification, R run path).
-
-**Steve and Jeff (formulation and fidelity to FEBio)**
-
-| ID | Decision | Note |
-| --- | --- | --- |
-| P1 | **Open, and asked first:** how a new term enters the system, by editing `build_system` as now or through a registry keyed by FEBio's type names | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) |
-| C1 | Chords in compression: FEBio's `linear truss` has no tension-only form | [trusses_and_springs.md](trusses_and_springs.md#7-decision-points) |
-| C2 | The route to a nonlinear chord material (follows question 7 of the materials note) | [trusses_and_springs.md](trusses_and_springs.md#7-decision-points) |
-| D3 | Whether to build stress at an interpolated deformation now, to use the suite's `rhoi` 1 problems | [dynamics.md](dynamics.md#7-decision-points) |
-| K3 | Contact gates per element pair, as FEBio, for the reference tier | [contact_in_run.md](contact_in_run.md#7-decision-points) |
-| O1 | How suite problems are compared: plot file, or a copy with log data added | [output.md](output.md#5-decision-points) |
-| E1 | Quad shell formulation for valves | [elements.md](elements.md#7-decision-points) |
-| S2 | The exact-tangent contract for every term | [sensitivity.md](sensitivity.md#6-decision-points) |
-| R1, R2, R3 | Contract v0: unknowns by (node, variable), one term contract, FEBio's residual sign | [run_path.md](run_path.md#12-decision-points) |
-| M1, M2 | Features as generic records or typed classes; where FEBio's parameter defaults come from | [model.md](model.md#9-decision-points) |
-| T1 to T6 | Material trees composed before compilation, fiber geometry, fixed options, Lee-Sacks ranges, HGO at k2 = 0, the material-point reference | [materials.md](materials.md#decision-points) |
-| T8, T14 | Uncoupled or coupled HGO for the vessel wall; the true tangent beside `tangent_scale` | [materials.md](materials.md#decision-points) |
-| N1, N2 | Pair multiplicity in self-contact; how `kc` is specified with more than one pair class | [contact.md](contact.md#decision-points) |
-| V1, V2 | The FEBio build references are pinned to; suite inputs referenced by commit, not copied | [verification.md](verification.md#decision-points) |
-
-**Warp team (device-side structure and differentiation)**
-
-| ID | Decision | Note |
-| --- | --- | --- |
-| P1 | **Open, and asked first:** how a new term enters the system, by editing `build_system` as now or through a registry keyed by FEBio's type names, and whether a Warp or Newton convention applies | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) |
-| S1 | Adjoint per converged step, or a tape over the whole run | [sensitivity.md](sensitivity.md#6-decision-points) |
-| S3 | How non-differentiable choices (contact pairs, gates, step sizes) are treated | [sensitivity.md](sensitivity.md#6-decision-points) |
-| L2 | Iterative or direct linear solve at application size | [linear_solve.md](linear_solve.md#7-decision-points) |
-| L5 | The adjoint solve may be non-symmetric even where Newton's matrix is symmetric | [linear_solve.md](linear_solve.md#7-decision-points) |
-| K2 | Contact blocks in their own matrix | [contact_in_run.md](contact_in_run.md#7-decision-points) |
-| E2 | Whether shells belong in `warp.fem` | [elements.md](elements.md#7-decision-points) |
-| S9 | A nodal-force term as the port to Newton, the physics library | [sensitivity.md](sensitivity.md#6-decision-points) |
-| M3, M4 | Precision where a model meets Newton; elements Newton does not have | [model.md](model.md#9-decision-points) |
-| T10 to T13 | How kernels are grouped and shipped, precision by domain, `warp.fem` for nonlinear solids, shells | [materials.md](materials.md#decision-points) |
-| R5, R6 | Running the forward solve without recording it; a direct solver or stronger preconditioner for shells | [run_path.md](run_path.md#12-decision-points) |
-| N3, N7 | Integration weights where exact derivatives matter; precision of contact queries and kernels | [contact.md](contact.md#decision-points) |
-
-**Ryan (solvers and assembly)**
-
-| ID | Decision | Note |
-| --- | --- | --- |
-| L2, L4 | Solver choice, and indefinite tangents from slack chords and contact | [linear_solve.md](linear_solve.md#7-decision-points) |
-| K2 | One operator or a summed matrix for structure and contact | [contact_in_run.md](contact_in_run.md#7-decision-points) |
-| T9 | What the MFEM exchange returns from the material layer | [materials.md](materials.md#decision-points) |
-
-**Andras (3D Slicer and SlicerHeart)**
-
-| ID | Decision | Note |
-| --- | --- | --- |
-| M5, M6, M7 | How SlicerHeart gets the code; units and coordinate system; a FEBio model in the Slicer scene | [model.md](model.md#9-decision-points) |
-
-**MJ (scope and order)**
-
-| ID | Decision | Note |
-| --- | --- | --- |
-| C4, C5 | Trusses before springs; an open valve input with truss chordae | [trusses_and_springs.md](trusses_and_springs.md#7-decision-points) |
-| L1 | Measure Warp's preconditioners and try cuDSS before choosing between an iterative and a direct solve | [linear_solve.md](linear_solve.md#7-decision-points) |
-| S4 | Which parameters are differentiable from the start | [sensitivity.md](sensitivity.md#6-decision-points) |
-| V3 | Where larger references live once fields are compared | [verification.md](verification.md#decision-points) |
-| M8, R8 | Decided November 27: the test fixture of pull request 5 was corrected before the merge | [model.md](model.md#9-decision-points) |
+This section listed some forty decision points by reviewer. Most have since been taken or built, so the list is removed (December 3, 2026). What needs someone's input now is the short list in [open_questions.md](open_questions.md), in order of priority; the first is how a new term enters the system ([work_plan.md, P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system)). Every decision point, with its options and what was taken, stays in the table at the end of its note, and the [list of design notes](README.md) links each one.
 
 ## 6. Adjoints and automatic differentiation
 
@@ -321,4 +261,4 @@ Not checked:
 
 - TPVR files 3598 and 3600 to 3603 were not re-read. Statements about TPVR are from file 3599, and no TPVR input has been run.
 - Whether an open valve input with truss chordae exists in the FEBio model repository.
-- The decisions of section 5 were not re-read against what was built; a decision listed there may have been settled in its note since.
+- The decision list of section 5 was removed on December 3, 2026, not re-read item by item; the tables in the notes are the record.
