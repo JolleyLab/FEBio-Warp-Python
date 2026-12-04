@@ -127,7 +127,7 @@ Section 9 has an example found on a small case.
 
 ## 9. What was built and measured
 
-November 30, 2026, on WS02 (CPU, and a Quadro RTX 8000 that other work shared, so times are for comparison within a row and not benchmarks).
+November 30, 2026, on a workstation (CPU, and a Quadro RTX 8000 that other work shared, so times are for comparison within a row and not benchmarks).
 
 ### Built
 
