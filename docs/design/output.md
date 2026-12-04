@@ -134,6 +134,35 @@ Beyond what the two valve inputs request, the registry holds the variables a use
 
 Not done: no file written here has been opened in FEBio Studio itself. The check so far is the reader of this package on both files. Opening the closure's plot file in FEBio Studio is a step for a person with the program.
 
+### 3.6 Shell outputs: what FEBio writes and what is written here
+
+December 4, 2026, step 4 of the order in [patch_planning.md](patch_planning.md) (decision P2). Read from FEBio's source at `e4df3f8` (4.13.0): the plot classes registered in `FEBioMech/FEBioMechModule.cpp`, their `Save` in `FEBioMech/FEBioMechPlot.cpp`, and the log classes in `FEBioMech/FEBioMechData.cpp`. Both shell domains FEBio-Warp follows, `elastic-shell` (`FEElasticShellDomain`) and `three-field-shell` (`FE3FieldElasticShellDomain`, derived from it), are `FESSIShellDomain`s, and a tri3 and a quad4 shell use FEBio's `FE_SHELL_TRI3G6` and `FE_SHELL_QUAD4G8` rules, two points through the thickness. Nothing in this table has been run against FEBio yet; it is a reading of the source.
+
+| Name | Kind | What FEBio writes for these shells | Here |
+| --- | --- | --- | --- |
+| `stress` | plot, element | Mean over the points of the Cauchy stress | yes |
+| `Lagrange strain` | plot, element | Mean over the points of E | yes |
+| `relative volume` | plot, element | Mean over the points of J | yes |
+| `shell thickness` | plot, element and node | Length of the current director at each node | yes |
+| `sx` ... `sxz`, `s1` ... `s3`, `Ex` ... `E3`, `Ux` ... `U3`, `J`, `effective stress` | log, element | As for a solid: means over the points, all points of the shell | yes |
+| `shell strain` | plot, element | Mean over the points of E, the same numbers as `Lagrange strain` for these domains (the EAS and ANS domains write their own strain `m_E`) | no |
+| `shell relative volume` | plot, element | Mean over the points of J, the same as `relative volume`; marked deprecated in the source | no |
+| `shell director` | plot, element and node (`FMT_MULT`) | At each node of each element, the reference director (nodal `m_d0` with `shell_normal_nodal`, else the element's `m_d0[j]`) plus the displacement less the shell displacement, `d0 + u - s` | no |
+| `nodal shell director` | plot, node | The current director `FENode::m_dt`, zero at a node without a shell | no |
+| `shell displacement` | plot, node | The shell displacement degrees of freedom `sx`, `sy`, `sz` | no |
+| `shell top stress`, `shell bottom stress` | plot, element | Stress extrapolated linearly from the two points through the thickness to the face (`writeShellElementValues`), then the mean over the points of the mid-surface | no |
+| `shell top strain`, `shell bottom strain` | plot, element | As above with E | no |
+| `shell top nodal stress`, `shell bottom nodal stress`, `shell top nodal strain`, `shell bottom nodal strain` | plot, element and node | The face values above projected to the nodes (`writeShellNodalProjectedElementValues`) | no |
+| `element strain energy` | plot, element | Integral over the element volume of the strain energy density | no |
+| `current element strain energy` | plot, element | Integral of the material point's `m_Wt` | no |
+| `sed` | log, element | Mean over the points of `StrainEnergyDensity`; 0 for a rigid material | no |
+| `devsed` | log, element | As `sed` with the deviatoric energy of an uncoupled material; 0 for any other | no |
+| `strain energy density`, `deviatoric strain energy density`, `specific strain energy` | plot, element | **Not written for a shell**: `Save` returns false for a domain that is not solid, so the shell part is left out of the file | not needed |
+
+Two details matter for the energy outputs. FEBio's `StrainEnergyDensity` is 0 for `viscoelastic` (overridden to return 0 in `FEViscoElasticMaterial.h`; the full form in the `.cpp` is commented out) and for `prestrain elastic` (`FEPrestrainElastic` does not override the base, which returns 0), so `sed` and `element strain energy` are 0 for both. And the strain energy measure the patch work needs for a shell is the log's `sed` or the plot's `element strain energy`, not the plot's `strain energy density`, which FEBio does not write for shells.
+
+Not listed: the general element variables that are not shell-specific (`PK2 stress`, `PK1 stress`, `infinitesimal strain`, `Almansi strain`, `deformation gradient`, the Cauchy-Green and left stretch tensors, the log's `Fxx`, `Sxx`, `Pxx`, `Hx`, `Vx`, `ex` families and others). Some apply to shells; which do was not read here. Seventeen shell-related names above, in twelve rows, are missing, more than this step was to build without a choice, so none was built (section 7).
+
 ## 4. How it is built
 
 | Topic | Proposed in v0.2 | Built |
@@ -203,6 +232,7 @@ With FEBio's form of the contact potential (`contact="febio"`, now `"febio-4.13"
 - **Streaming** results to the writer (O3).
 - `beam stress` and other beam variables; variables of sticky contact; `rigid_body_data` and the other record kinds.
 - Output to OpenUSD, which the model note mentions.
+- **The shell outputs FEBio writes that are missing here** (section 3.6): seventeen names. Which to build, and in what order, is MJ's choice; the patch work needs a strain energy measure first, which for a shell is FEBio's log `sed` or plot `element strain energy`.
 - Two areas are kept. `results.surface[surface]["contact area"]` is FEBio's (current areas, per surface) and is the one written. `results.contact[interface]["reference contact area"]` sums reference areas over both surfaces; it is the limit of the soft contact area of `contact/objectives.py` and the value `tests/test_valve_closure.py` pins. It had the name `contact area` until November 29. Whether to keep it is open.
 
 ## 8. Depends on
