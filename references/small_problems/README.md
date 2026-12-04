@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Three hundred and twenty-nine small FEBio 4.0 input files for features the FEBio test suite
+Three hundred and eighty-nine small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -122,6 +122,12 @@ values. The midsurface pin is a `linear constraint` with the parent on the displ
 eighty-fifth input, `sh_cf_hencky_mid_sx_parent_tri3_t01_h10`, writes it the other way round (sx = -x),
 which FEBio 4.13.0 appears to assemble without the parent's residual (docs/design/deviations.md, row 8k)
 (`tests/test_shell_closed_forms.py`, the pinned build; docs/design/elements.md, section 6);
+sixty more of the same grid added December 4, 2026, the quad4 cases of the biaxial stretch, the cantilever,
+the two plates and Hencky's membrane pinned on the midsurface on FEBio's `elastic-shell-eas` and
+`elastic-shell-ans` (`sh_cf_<problem>_quad4_<eas|ans>_<t>_<h>`, the pinned build), which FEBio-Warp does
+not build: their references measure the two formulations against the closed forms. FEBio stops
+`sh_cf_hencky_mid_quad4_eas_t01_h10` in its first step with a negative Jacobian, so it has no reference
+(`tests/test_shell_eas_ans.py`; docs/design/elements.md, section 5, "EAS and ANS shells");
 FEBio's three-field solid in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
 Holzapfel-Gasser-Ogden stretched with the sides free; `bk_hgo_three_field` without `laugon`) and
 `bk_three_field_wedges` (16 penta6 of the same material under a nodal force and a body force)
