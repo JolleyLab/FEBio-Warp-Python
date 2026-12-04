@@ -25,6 +25,16 @@ Cases (sh_cf_<problem>_<element>_t<t>_h<h>, t01 = 0.1 mm, h05 = 0.5 mm)
                    ways: mid (the midsurface pinned), front (the front face
                    pinned, the back face free) and clamp (both faces held).
 
+FEBio's EAS and ANS shells (December 4, 2026; step 5 of the patch order)
+    The quad4 cases of biaxial, cantilever, clamped, simple and hencky_mid
+    again on FEBio's `elastic-shell-eas` and `elastic-shell-ans` domains
+    (FEElasticEASShellDomain, FEElasticANSShellDomain), the same mesh, loads
+    and edges: sh_cf_<problem>_quad4_<eas|ans>_<t>_<h>. Only the domain type
+    and a last paragraph of the comment differ; the `elastic-shell` inputs
+    are as they were. FEBio-Warp does not build these domains; the
+    references measure the two formulations against the closed forms
+    (docs/design/elements.md, section 5, "EAS and ANS shells").
+
 How the edge is held on a two-face shell
     A shell node carries the `displacement` u of its front face (the node
     itself) and the `shell displacement` w of its back face (the node less
@@ -142,6 +152,11 @@ MU = E / (2 * (1 + NU))
 THICKNESSES = {"t01": 0.1, "t03": 0.3, "t10": 1.0}
 EDGES = {"h10": 1.0, "h05": 0.5}
 ELEMENTS = ("tri3", "quad4")
+SHELL = "elastic-shell"
+#: FEBio's two other shell domains of quad4 (FEElasticEASShellDomain,
+#: FEElasticANSShellDomain), run on the quad4 cases of the grid only, with the
+#: suffix of their case names (sh_cf_<problem>_quad4_<suffix>_<t>_<h>).
+FORMULATIONS = {"elastic-shell-eas": "eas", "elastic-shell-ans": "ans"}
 STRETCH = 1.05  # biaxial
 SQUARE = 10.0  # side of the stretched square, mm
 STRIP = (10.0, 2.0)  # length and width of the cantilever strip, mm
@@ -341,10 +356,10 @@ def material():
     )
 
 
-def domain(t):
+def domain(t, kind=SHELL):
     return section(
         "MeshDomains",
-        f'\t\t<ShellDomain name="Part1" mat="m" type="elastic-shell">\n'
+        f'\t\t<ShellDomain name="Part1" mat="m" type="{kind}">\n'
         f"\t\t\t<shell_thickness>{t:g}</shell_thickness>\n\t\t</ShellDomain>",
     )
 
@@ -438,15 +453,26 @@ def logs(probe_nodes="probe", probe_elems="probe_e"):
     return section("Output", plot, log)
 
 
-def header(text, **values):
-    """The module docstring's section for a case, filled in."""
-    return inspect.cleandoc(text).format(**values)
+def header(text, kind=SHELL, **values):
+    """The module docstring's section for a case, filled in.
+
+    For a domain other than `elastic-shell` a last paragraph names it; the
+    inputs of `elastic-shell` are as they were (their references hold the
+    hash of the input).
+    """
+    out = inspect.cleandoc(text).format(**values)
+    if kind != SHELL:
+        out += (
+            f"\n\nThe shell domain is FEBio's `{kind}` in place of `elastic-shell` (the same mesh, loads and\n"
+            "edges): docs/design/elements.md, section 5, \"EAS and ANS shells\"."
+        )
+    return out
 
 
 # --------------------------------------------------------------------------
 # Cases
 # --------------------------------------------------------------------------
-def biaxial(element, t, h):
+def biaxial(element, t, h, kind=SHELL):
     """Uniform biaxial stretch of {stretch} on a {side:g} mm square of {element} shells, t = {t:g}, h = {h:g}.
 
     The edges x = 0 and y = 0 are held in their normal direction on both
@@ -470,7 +496,7 @@ def biaxial(element, t, h):
         "corner": mesh.find(lambda x, y: abs(x) < eps and abs(y) < eps),
         "probe": list(range(1, len(mesh.nodes) + 1)),
     }
-    doc = header(biaxial.__doc__, stretch=STRETCH, side=SQUARE, element=element, t=t, h=h, d=d, sxx=sxx, sz=sz)
+    doc = header(biaxial.__doc__, kind, stretch=STRETCH, side=SQUARE, element=element, t=t, h=h, d=d, sxx=sxx, sz=sz)
     return deck(
         doc,
         [
@@ -482,7 +508,7 @@ def biaxial(element, t, h):
                 *(nodeset(k, v) for k, v in sets.items()),
                 element_set("probe_e", range(1, len(mesh.cells(element)) + 1)),
             ),
-            domain(t),
+            domain(t, kind),
             section(
                 "Boundary",
                 fixed("left_front", "left", ["x"]),
@@ -501,7 +527,7 @@ def biaxial(element, t, h):
     ), {"quantity": "sigma_xx of every element (MPa)", "value": sxx, "thickness_stretch": sz}
 
 
-def cantilever(element, t, h):
+def cantilever(element, t, h, kind=SHELL):
     """A cantilever strip of {element} shells, {length:g} x {width:g} mm, t = {t:g}, h = {h:g}: tip line force.
 
     The end x = 0 is clamped (both faces held). uy is held on both faces of
@@ -530,7 +556,7 @@ def cantilever(element, t, h):
             "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
             f'\t\t\t<scale lc="1">{-f:.17g}</scale>\n\t\t</nodal_load>'
         )
-    doc = header(cantilever.__doc__, element=element, length=L, width=b, t=t, h=h, P=P, kirchhoff=kirchhoff, shear=shear)
+    doc = header(cantilever.__doc__, kind, element=element, length=L, width=b, t=t, h=h, P=P, kirchhoff=kirchhoff, shear=shear)
     return deck(
         doc,
         [
@@ -545,7 +571,7 @@ def cantilever(element, t, h):
                 nodeset("probe", list(range(1, len(mesh.nodes) + 1))),
                 element_set("probe_e", range(1, len(mesh.cells(element)) + 1)),
             ),
-            domain(t),
+            domain(t, kind),
             section(
                 "Boundary",
                 *rim("root", "clamp", "root", None),
@@ -564,7 +590,7 @@ def cantilever(element, t, h):
     }
 
 
-def plate(element, t, h, support):
+def plate(element, t, h, support, kind=SHELL):
     """A {side:g} mm square plate of {element} shells, t = {t:g}, h = {h:g}, {how}, under a uniform pressure.
 
     {held} A follower pressure of {q:.10g} MPa on the front face (FEBio's
@@ -604,7 +630,7 @@ def plate(element, t, h, support):
         k + 1 for k, c in enumerate(mesh.cells(element)) if a / 2 < mesh.centroid(c)[1] < a / 2 + h - eps
     ]
     centre = mesh.find(lambda x, y: abs(x - a / 2) < eps and abs(y - a / 2) < eps)
-    doc = header(plate.__doc__, side=a, element=element, t=t, h=h, how=how, held=held, q=q, coef=coef, w=w, note=note)
+    doc = header(plate.__doc__, kind, side=a, element=element, t=t, h=h, how=how, held=held, q=q, coef=coef, w=w, note=note)
     boundary = rim("edge", "clamp" if support == "clamped" else "mid", "edge", edge)
     return deck(
         doc,
@@ -619,7 +645,7 @@ def plate(element, t, h, support):
                 element_set("probe_e", probe_e),
                 facets(mesh, element),
             ),
-            domain(t),
+            domain(t, kind),
             section("Boundary", *boundary),
             pressure(q),
             section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
@@ -634,7 +660,7 @@ def plate(element, t, h, support):
     }
 
 
-def hencky(element, t, h, mode):
+def hencky(element, t, h, mode, kind=SHELL):
     """Hencky's membrane: a disk of {element} shells, radius {a:g} mm, t = {t:g}, h = {h:g}, rim {how}.
 
     A quarter of the disk (x > 0, y > 0) with symmetry on both cut edges: on
@@ -684,7 +710,7 @@ def hencky(element, t, h, mode):
     probe = sorted(sym_y, key=lambda i: mesh.nodes[i - 1][0])
     probe_e = [k + 1 for k, cell in enumerate(mesh.cells(element)) if mesh.centroid(cell)[1] < h / 2]
     centre = mesh.find(lambda x, y: math.hypot(x, y) < 1e-9)
-    doc = header(hencky.__doc__, element=element, a=a, t=t, h=h, how=how, held=held, q=q, c=c, w=w, regime=regime)
+    doc = header(hencky.__doc__, kind, element=element, a=a, t=t, h=h, how=how, held=held, q=q, c=c, w=w, regime=regime)
     return deck(
         doc,
         [
@@ -700,7 +726,7 @@ def hencky(element, t, h, mode):
                 element_set("probe_e", probe_e),
                 facets(mesh, element),
             ),
-            domain(t),
+            domain(t, kind),
             section(
                 "Boundary",
                 fixed("sym_x_front", "sym_x", ["x"]),
@@ -723,38 +749,49 @@ def hencky(element, t, h, mode):
 
 
 def _grid():
-    """(name, builder, arguments) of every case."""
+    """(name, builder, arguments, shell domain) of every case."""
     out = []
     for element in ELEMENTS:
         for tk, t in THICKNESSES.items():
             for hk, h in EDGES.items():
                 tail = f"{element}_{tk}_{hk}"
-                out.append((f"sh_cf_biaxial_{tail}", biaxial, (element, t, h)))
-                out.append((f"sh_cf_cantilever_{tail}", cantilever, (element, t, h)))
-                out.append((f"sh_cf_clamped_{tail}", plate, (element, t, h, "clamped")))
-                out.append((f"sh_cf_simple_{tail}", plate, (element, t, h, "simple")))
+                out.append((f"sh_cf_biaxial_{tail}", biaxial, (element, t, h), SHELL))
+                out.append((f"sh_cf_cantilever_{tail}", cantilever, (element, t, h), SHELL))
+                out.append((f"sh_cf_clamped_{tail}", plate, (element, t, h, "clamped"), SHELL))
+                out.append((f"sh_cf_simple_{tail}", plate, (element, t, h, "simple"), SHELL))
                 for mode in ("mid", "front", "clamp"):
-                    out.append((f"sh_cf_hencky_{mode}_{tail}", hencky, (element, t, h, mode)))
+                    out.append((f"sh_cf_hencky_{mode}_{tail}", hencky, (element, t, h, mode), SHELL))
     # The midsurface pin with the parent on the shell displacement (the module docstring).
-    out.append(("sh_cf_hencky_mid_sx_parent_tri3_t01_h10", hencky, ("tri3", 0.1, 1.0, "mid_sx")))
+    out.append(("sh_cf_hencky_mid_sx_parent_tri3_t01_h10", hencky, ("tri3", 0.1, 1.0, "mid_sx"), SHELL))
+    # FEBio's EAS and ANS shells on the quad4 cases: the membrane patch, the
+    # three bending problems and Hencky's membrane pinned on the midsurface.
+    for kind, suffix in FORMULATIONS.items():
+        for tk, t in THICKNESSES.items():
+            for hk, h in EDGES.items():
+                tail = f"quad4_{suffix}_{tk}_{hk}"
+                out.append((f"sh_cf_biaxial_{tail}", biaxial, ("quad4", t, h), kind))
+                out.append((f"sh_cf_cantilever_{tail}", cantilever, ("quad4", t, h), kind))
+                out.append((f"sh_cf_clamped_{tail}", plate, ("quad4", t, h, "clamped"), kind))
+                out.append((f"sh_cf_simple_{tail}", plate, ("quad4", t, h, "simple"), kind))
+                out.append((f"sh_cf_hencky_mid_{tail}", hencky, ("quad4", t, h, "mid"), kind))
     return out
 
 
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     out = {}
-    for name, build, args in _grid():
-        text, _ = build(*args)
+    for name, build, args, kind in _grid():
+        text, _ = build(*args, kind=kind)
         problem = name.split("_")[2]
-        out[name] = (text, 2, [args[0], "elastic-shell", "isotropic elastic", "closed form", problem])
+        out[name] = (text, 2, [args[0], kind, "isotropic elastic", "closed form", problem])
     return out
 
 
 def write_closed_forms() -> None:
     """Write shell_closed_forms.json: the closed form of every case, with its quantity."""
     forms = {}
-    for name, build, args in _grid():
-        _, form = build(*args)
+    for name, build, args, kind in _grid():
+        _, form = build(*args, kind=kind)
         element, t, h = args[:3]
-        forms[name] = {"element": element, "thickness": t, "edge": h, **form}
+        forms[name] = {"element": element, "domain": kind, "thickness": t, "edge": h, **form}
     (HERE / "shell_closed_forms.json").write_text(json.dumps(forms, indent=1) + "\n")

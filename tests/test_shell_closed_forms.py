@@ -80,7 +80,13 @@ from febio_warp.sensitivity.check import check_parameter_gradients
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
-FORMS = json.loads((CASES / "shell_closed_forms.json").read_text())
+#: The cases on `elastic-shell`; those on FEBio's EAS and ANS shells, which FEBio-Warp does
+#: not build, are held in test_shell_eas_ans.py.
+FORMS = {
+    case: form
+    for case, form in json.loads((CASES / "shell_closed_forms.json").read_text()).items()
+    if form["domain"] == "elastic-shell"
+}
 
 #: Tolerances against FEBio, relative to the largest logged value of the record.
 DISPLACEMENT = 1e-7
