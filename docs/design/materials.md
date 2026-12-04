@@ -303,6 +303,8 @@ What is read: one record per part, named by the part, with a row for every eleme
 
 The uncoupled `Holzapfel-Gasser-Ogden` takes the first path too, so the frames reach it by the same call once it runs on the three-field solid.
 
+On shells (read at `e4df3f8`, December 4, 2026): the record is read the same way for a shell part, and FEBio uses each frame as it is at every integration point of both faces. Neither `FEElasticShellDomain` nor `FESSIShellDomain` turns it into the plane of the shell, and `FEMaterial::GetLocalCS` composes it only with a parent material's axes. Checked on tri3: `sm_patch_hgo_unconstrained` (18 tri3 of `HGO unconstrained`, a frame per element tipped out of the sheet, under pressure) matches FEBio 4.13.0 to 6e-11 of the largest value; the same run without the frames is off by 79 percent of the largest displacement, and a test holds that it is far off (`tests/test_shell_materials.py`).
+
 Measured against FEBio 4.13.0 (`e4df3f8`), on CPU and on a Tesla P100 (`tests/test_element_axes.py`): `bk_hgo_element_axes`, eight hex8 of `HGO unconstrained` with eight frames, held at one face and pulled 5 percent at the other, the remaining nodes free. Displacement and reaction force agree to 1e-12 of the largest value and stress to 4e-12, in FEBio's 34 iterations. The input's material also has global axes of its own; run with those instead of the element data, the same input is 17 percent away in displacement, so the comparison holds the frames and FEBio's rule that the element data replaces the material's. The frames are geometry and not parameters: gradients in the material parameters pass the check with the frames in place, and no gradient with respect to a frame is exposed.
 
 ## Relation to warp.fem

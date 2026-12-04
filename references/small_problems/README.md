@@ -42,6 +42,10 @@ the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic
 series with three bulk moduli on both domains (`sm_*_bend_*`). FEBio-Warp refuses uncoupled materials
 on shells, so these are not compared with it; `tests/test_shell_materials.py` holds the references to
 what docs/design/elements.md (section 5, "Uncoupled materials on shells") says they show.
+The coupled patch materials (isotropic Lee-Sacks, HGO unconstrained with axes per element,
+Fung-ortho-compressible, Ogden unconstrained) on one tri3 element (`sm_tri3_<material>`) and on the
+18 tri3 of the `sh_tri3_patch` sheet under a pressure (`sm_patch_<material>`) are compared with
+FEBio-Warp in the same test.
 
 FEBio-Warp is compared with these references in `tests/`. Compared today: three inputs added December 4 with a suture on a ring of shells, held three ways (the pinned build), written by `generate_suture_ring.py`: `sh_two_step_suture_ring_prescribed`, `sh_two_step_suture_ring_linear` (a `linear constraint` with an offset on a load curve) and `sh_two_step_suture_ring_distance` (a `node distance` with its target on a load curve) (`tests/test_suture_ring.py`; docs/design/constraints.md, section 10);
 one input added December 4 with a dynamic step in which nothing moves and no load acts (the pinned build), written by `generate_idle_dynamic.py`: `sh_two_step_idle_map` (`tests/test_idle_dynamic_step.py`; docs/design/steps.md, section 12);

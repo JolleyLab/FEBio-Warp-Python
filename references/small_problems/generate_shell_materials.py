@@ -76,6 +76,11 @@ COUPLED = {
     "ogden_unconstrained": 0.1,
 }
 
+#: Sheets whose residual is small in absolute terms (HGO: c = 0.00764 under a
+#: pressure of 2e-4): FEBio's default `min_residual` of 1e-20 would end the
+#: iterations of a time step before dtol and etol are met, so it is lowered.
+LOW_MIN_RESIDUAL = ("hgo_unconstrained",)
+
 #: Element axes are written for these materials (ElementData mat_axis).
 ELEMENT_AXES = ("hgo_unconstrained",)
 
@@ -239,7 +244,7 @@ def patch(mat_key):
     The curved sheet z = 0.2 x^2 + 0.1 x y over the unit square, 3 x 3 cells
     cut into 18 tri3 `elastic-shell` elements, thickness {thickness:g}. The
     edge x = 0 is clamped on both faces. A follower pressure of {p:g} on the
-    front face of every facet, ramped over ten static steps. {axes}
+    front face of every facet, ramped over ten static steps. {axes}{residual}
     """
     n = 3
     sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
@@ -254,8 +259,18 @@ def patch(mat_key):
         else ""
     )
     doc = inspect.cleandoc(patch.__doc__).format(
-        material=MATERIALS[mat_key][0], thickness=THICKNESS, p=COUPLED[mat_key], axes=axes
+        material=MATERIALS[mat_key][0],
+        thickness=THICKNESS,
+        p=COUPLED[mat_key],
+        axes=axes,
+        residual=(
+            "\n\nThe residual is small in absolute terms, so min_residual is 1e-40: with FEBio's\n"
+            "default of 1e-20 the iterations of a time step end before dtol and etol are met."
+            if mat_key in LOW_MIN_RESIDUAL
+            else ""
+        ),
     )
+    extra = "\t\t\t<min_residual>1e-40</min_residual>\n" if mat_key in LOW_MIN_RESIDUAL else ""
     node_rows = "\n".join(
         f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in sheet.nodes.items()
     )
@@ -263,7 +278,7 @@ def patch(mat_key):
     return deck(
         doc,
         [
-            control(steps=10, dt=0.1),
+            control(steps=10, dt=0.1, extra=extra),
             section("Material", material_xml(1, "m", mat_key)),
             section(
                 "Mesh",
@@ -312,4 +327,9 @@ def cases():
                     2,
                     ["Mooney-Rivlin", domain_type, shape, "uncoupled", "locking"],
                 )
+    for key in COUPLED:
+        ftype = MATERIALS[key][0]
+        tags = [ftype, "elastic-shell", "tri3"] + (["ElementData mat_axis"] if key in ELEMENT_AXES else [])
+        out[f"sm_tri3_{key}"] = (single_element("tri3", key), 2, tags)
+        out[f"sm_patch_{key}"] = (patch(key), 2, [*tags, "pressure"])
     return out

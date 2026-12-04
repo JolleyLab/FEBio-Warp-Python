@@ -2887,5 +2887,83 @@
    "uncoupled",
    "locking"
   ]
+ },
+ {
+  "case": "sm_tri3_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "isotropic Lee-Sacks",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "isotropic Lee-Sacks",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_hgo_unconstrained",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "elastic-shell",
+   "tri3",
+   "ElementData mat_axis"
+  ]
+ },
+ {
+  "case": "sm_patch_hgo_unconstrained",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "elastic-shell",
+   "tri3",
+   "ElementData mat_axis",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_fung_ortho_compressible",
+  "tier": 2,
+  "tags": [
+   "Fung-ortho-compressible",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_fung_ortho_compressible",
+  "tier": 2,
+  "tags": [
+   "Fung-ortho-compressible",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_ogden_unconstrained",
+  "tier": 2,
+  "tags": [
+   "Ogden unconstrained",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_ogden_unconstrained",
+  "tier": 2,
+  "tags": [
+   "Ogden unconstrained",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
  }
 ]
