@@ -1115,9 +1115,11 @@ class System:
         # contact stiffness, even if pairs are active at time zero.
         return self.constrained_matrix(with_contact=False)
 
-    def apply_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+    def apply_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0, lift: wp.array | None = None) -> None:
         """y += alpha K x with the unconstrained K of the last `tangent`: the
-        block buffer, and the terms that offer `apply_own_tangent`."""
+        block buffer, and the terms that offer `apply_own_tangent`. `lift`:
+        with dependent entries, an increment of their own added after the
+        spread (Reduction.spread)."""
         total = self.block_count
         target = y
         if self.reduction is not None:
@@ -1125,7 +1127,7 @@ class System:
             # matrix: the vector is spread to the dependent entries, K is
             # applied, and the result is carried back to the masters.
             x = wp.clone(x)
-            self.reduction.spread(x)
+            self.reduction.spread(x, lift)
             target = wp.zeros_like(y)
         wp.launch(
             _apply_blocks,

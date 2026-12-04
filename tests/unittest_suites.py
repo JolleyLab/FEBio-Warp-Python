@@ -111,6 +111,7 @@ DOMAINS = {
         "test_prescribed_deformation.py",
         "test_prescribed_nodal_map.py",
         "test_two_step_held_map.py",
+        "test_suture_ring.py",
         "test_slide_line.py",
         "test_rigid_wall.py",
         "test_rigid_cylinder.py",
@@ -157,6 +158,7 @@ DOMAINS = {
         "test_activity.py",
         "test_step_fields.py",
         "test_two_step_held_map.py",
+        "test_idle_dynamic_step.py",
         "test_rigid_dynamics.py",
     ),
     "sensitivity": (

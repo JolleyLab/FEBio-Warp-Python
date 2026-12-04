@@ -4222,6 +4222,14 @@ def main() -> None:
     from generate_tied_elastic import cases as tied_elastic_cases
 
     cases.update(tied_elastic_cases())
+    # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
+    from generate_idle_dynamic import cases as idle_dynamic_cases
+
+    cases.update(idle_dynamic_cases())
+    # A suture on a ring, three ways to hold it (generate_suture_ring.py).
+    from generate_suture_ring import cases as suture_ring_cases
+
+    cases.update(suture_ring_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

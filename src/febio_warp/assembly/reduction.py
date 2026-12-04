@@ -106,6 +106,13 @@ def _spread(
 
 
 @wp.kernel
+def _add_at(dependent: wp.array(dtype=wp.int32), lift: wp.array(dtype=vec3d), x: wp.array(dtype=vec3d)):
+    """x_i += lift_i at every dependent entry."""
+    k = wp.tid()
+    x[dependent[k]] = x[dependent[k]] + lift[k]
+
+
+@wp.kernel
 def _carry_blocks(
     source: wp.array(dtype=wp.int32),
     left: wp.array(dtype=wp.int32),
@@ -225,9 +232,12 @@ class Reduction:
             device=self.device,
         )
 
-    def spread(self, x: wp.array) -> None:
+    def spread(self, x: wp.array, lift: wp.array | None = None) -> None:
         """x_i = own_i x_i + sum of T_im x_m at every dependent entry: an
-        increment of the unknowns, as the nodes see it."""
+        increment of the unknowns, as the nodes see it. With `lift` (one
+        vec3d per dependent entry, zero on the components it keeps) also
+        + lift_i: the offset of a linear constraint, or the increment its
+        parent has to make (FELinearConstraintManager::Update, PrepStep)."""
         wp.launch(_keep_own, dim=self.count, inputs=[self.dependent, self.own], outputs=[x], device=self.device)
         wp.launch(
             _spread,
@@ -236,6 +246,8 @@ class Reduction:
             outputs=[x],
             device=self.device,
         )
+        if lift is not None:
+            wp.launch(_add_at, dim=self.count, inputs=[self.dependent, lift], outputs=[x], device=self.device)
 
     def lay_out(self, rows: np.ndarray, cols: np.ndarray) -> None:
         """Find the carried blocks of a block list: for each block (i, j)

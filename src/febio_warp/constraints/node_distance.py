@@ -31,8 +31,8 @@ FEBio counterpart
 Same as FEBio
     All of the above: the parameter names and defaults, the distance taken
     at activation (in a step that declares the constraint: at the state the
-    step starts from), the penalty on a load curve, and the stiffness Newton
-    gets.
+    step starts from), the penalty and the target on a load curve, and the
+    stiffness Newton gets.
 
 The tangent, and where it differs
     The derivative of Fc with respect to x_a is
@@ -116,6 +116,7 @@ def _update(
     penalty: wp.array(dtype=wp.float64),  # (1,)
     factor: wp.float64,  # load curve value of the penalty
     target: wp.array(dtype=wp.float64),  # (1,)
+    target_factor: wp.float64,  # load curve value of the target
     relative: int,
     activation_length: wp.array(dtype=wp.float64),  # (1,) the distance at activation
     multiplier: wp.array(dtype=wp.float64),  # (1,) lambda
@@ -127,9 +128,9 @@ def _update(
     the target, Lm = lambda + eps (l - l0) and Fc = Lm r / l."""
     r = (X[0] + u[nodes[0]]) - (X[1] + u[nodes[1]])
     l = wp.length(r)
-    l0 = target[0]
+    l0 = target[0] * target_factor
     if relative == 1:
-        l0 = activation_length[0] + target[0]
+        l0 = activation_length[0] + target[0] * target_factor
     if l0 < wp.float64(0.0):
         l0 = wp.float64(0.0)
     eps = penalty[0] * factor
@@ -231,6 +232,12 @@ class NodeDistance(Term):
         value = 0.0 if penalty is None else float(penalty.value)
         self.penalty = wp.array([value], dtype=wp.float64, requires_grad=True, **dev)
         self.target = wp.array([float(record.get("target", 0.0))], dtype=wp.float64, requires_grad=True, **dev)
+        # FEBio reads `target` in every LoadVector, so a load curve on it is
+        # followed: the draw of a suture to a distance, for example.
+        target = record.child("target")
+        lc = target.attrs.get("lc") if target is not None else None
+        self.target_controller = int(lc) if lc else None
+        self.target_factor = 1.0
         self.relative = _flag(record.get("relative", 1))
         self.augmented = _flag(record.get("laugon", 0))
         self.augtol = float(record.get("augtol", 0.01))
@@ -275,6 +282,8 @@ class NodeDistance(Term):
     def update(self, state: State) -> int:
         if self.load_controller is not None:
             self.factor = float(self.model.load_controller(self.load_controller).value(state.time))
+        if self.target_controller is not None:
+            self.target_factor = float(self.model.load_controller(self.target_controller).value(state.time))
         wp.launch(
             _update,
             dim=1,
@@ -285,6 +294,7 @@ class NodeDistance(Term):
                 self.penalty,
                 self.factor,
                 self.target,
+                self.target_factor,
                 int(self.relative),
                 self.activation_length,
                 self.multiplier,
