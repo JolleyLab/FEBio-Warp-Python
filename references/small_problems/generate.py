@@ -484,6 +484,16 @@ def control(analysis="STATIC", steps=10, dt=0.1, extra=""):
     )
 
 
+def docstring(*functions):
+    """The docstrings of the functions, without their indentation, for a comment.
+
+    Python 3.13 removes a docstring's indentation when it compiles it, and
+    earlier versions keep it, so a comment made from ``__doc__`` as it is
+    differs between versions, and with it the hash a reference records.
+    """
+    return "\n\n".join(inspect.cleandoc(f.__doc__) for f in functions)
+
+
 def deck(comment, sections):
     body = "\n".join(s for s in sections if s)
     return (
@@ -569,7 +579,7 @@ def chord():
     upper = Grid((1, 1, 1), (1, 1, 1), origin=(0, 0, 11), first_node=9, first_elem=2)
     a, b = lower.nid(0, 0, 1), upper.nid(0, 0, 0)  # 10 mm apart along z
     return deck(
-        chord.__doc__,
+        docstring(chord),
         [
             control(steps=24, dt=0.5),
             section("Material", material_xml(1, "block", "neo_hookean")),
@@ -719,7 +729,7 @@ def truss_chords():
         return mesh, domains, []
 
     feb = _chord_network(
-        truss_chords.__doc__,
+        docstring(truss_chords),
         sections,
         ['<element_data data="sx;sy;sz;sxy;syz;sxz" delim="," elem_set="Chords"/>'],
         [
@@ -780,7 +790,7 @@ def spring_chords():
         return mesh, [], [discrete]
 
     return _chord_network(
-        spring_chords.__doc__,
+        docstring(spring_chords),
         sections,
         [
             f'<element_data data="discrete element elongation;discrete element force" delim="," elem_set="{name}"/>'
@@ -814,7 +824,7 @@ def hgo_three_field_block():
     grid = Grid((2, 2, 2), (1, 1, 1))
     sets, bcs = _block_bcs(grid)
     return deck(
-        hgo_three_field_block.__doc__,
+        docstring(hgo_three_field_block),
         [
             control(steps=10, dt=0.1),
             section("Material", material_xml(1, "m", "hgo_uncoupled")),
@@ -923,7 +933,7 @@ def damped_block(doc=None, damping="<C>2</C>", curves=(), steps=200):
     grid = Grid((1, 1, 1), (1, 1, 1))
     sets, bcs = _block_bcs(grid)
     return deck(
-        doc or damped_block.__doc__,
+        doc or docstring(damped_block),
         [
             control("DYNAMIC", steps=steps, dt=0.1),
             section("Material", material_xml(1, "m", "neo_hookean")),
@@ -1217,7 +1227,7 @@ def three_field_penalty_block():
     end = text.index("\t\t</SolidDomain>")
     assert text.count("<laugon>1</laugon>") == 1
     text = text[:start] + text[end:]
-    return text.replace(hgo_three_field_block.__doc__.strip(), inspect.cleandoc(three_field_penalty_block.__doc__))
+    return text.replace(docstring(hgo_three_field_block).strip(), inspect.cleandoc(three_field_penalty_block.__doc__))
 
 
 def three_field_wedges():
@@ -1964,7 +1974,7 @@ def modulus_step_block():
     grid = Grid((1, 1, 1), (1, 1, 1))
     sets, bcs = _block_bcs(grid)
     return deck(
-        modulus_step_block.__doc__,
+        docstring(modulus_step_block),
         [
             control(steps=10, dt=0.1),
             section(
@@ -2019,7 +2029,7 @@ def contact_potential_patch(doc=None, kc="<kc>1e-2</kc>", curves=()):
         (2, 2, 1), (2, 2, 1), origin=(0.5, 0.5, 1.6), first_node=33, first_elem=10
     )
     return deck(
-        doc or contact_potential_patch.__doc__,
+        doc or docstring(contact_potential_patch),
         [
             control(
                 steps=20,
@@ -2196,7 +2206,7 @@ def lee_sacks_shell_patch():
     center = sheet.nid(n // 2, n // 2)
     domain, data = sheet.domain_xml("Part1", "m")
     return deck(
-        lee_sacks_shell_patch.__doc__,
+        docstring(lee_sacks_shell_patch),
         [
             _dynamic_control(steps=100, dt=2e-4),
             section("Material", material_xml(1, "m", "lee_sacks")),
@@ -2274,7 +2284,7 @@ def shell_annulus_map():
         for axis, kind in zip("xyz", ("math", "math", "map"))
     ]
     return deck(
-        shell_annulus_map.__doc__,
+        docstring(shell_annulus_map),
         [
             control(steps=10, dt=0.1),
             section("Material", material_xml(1, "m", "lee_sacks")),
@@ -2407,7 +2417,7 @@ def slide_line_smooth_step():
     problem with this interpolation on a constraint parameter.
     """
     return _slide_line_patch(
-        slide_line_smooth_step.__doc__ + _slide_line_patch.__doc__, target_fixed=True, interpolate="SMOOTH STEP"
+        docstring(slide_line_smooth_step, _slide_line_patch), target_fixed=True, interpolate="SMOOTH STEP"
     )
 
 
@@ -2417,7 +2427,7 @@ def slide_line_fixed_curve():
     The curve is an edge of a strip whose nodes are all held, so only the
     leaflet deforms. The suite has no problem with a "slide-line".
     """
-    return _slide_line_patch(slide_line_fixed_curve.__doc__ + _slide_line_patch.__doc__, target_fixed=True)
+    return _slide_line_patch(docstring(slide_line_fixed_curve, _slide_line_patch), target_fixed=True)
 
 
 def slide_line_moving_curve():
@@ -2427,7 +2437,7 @@ def slide_line_moving_curve():
     the curve is pulled toward the leaflet as the leaflet is pulled toward
     it: the forces on the secondary line are exercised.
     """
-    return _slide_line_patch(slide_line_moving_curve.__doc__ + _slide_line_patch.__doc__, target_fixed=False)
+    return _slide_line_patch(docstring(slide_line_moving_curve, _slide_line_patch), target_fixed=False)
 
 
 def shell_patch_to_rigid_target(flip=0, facets="tri3"):
@@ -2500,7 +2510,7 @@ def shell_patch_to_rigid_target(flip=0, facets="tri3"):
         + "\n\t\t</ElementData>"
     )
     return deck(
-        shell_patch_to_rigid_target.__doc__,
+        docstring(shell_patch_to_rigid_target),
         [
             control(steps=10, dt=0.1),
             section(
@@ -2612,7 +2622,7 @@ def shell_self_contact(doc=None, extra=None):
     # after the contact and output records: (mesh, sections, output section).
     extra_mesh, extra_sections, out = extra(sheet, n_flap, nu) if extra else ((), (), None)
     return deck(
-        doc or shell_self_contact.__doc__,
+        doc or docstring(shell_self_contact),
         [
             control(
                 steps=30,
@@ -2771,7 +2781,7 @@ def ring_in_tube():
         "<E>@</E>", '<E lc="2">1</E>'
     )
     return deck(
-        ring_in_tube.__doc__,
+        docstring(ring_in_tube),
         [
             control(
                 steps=25,
