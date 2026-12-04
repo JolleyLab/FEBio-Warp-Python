@@ -195,6 +195,12 @@ def _effective_stress(state):
 ELEMENT_DATA = {
     "J": _by_part("relative_volume", None),
     "effective stress": _effective_stress,
+    # FELogElemStrainEnergyDensity and FELogElemDevStrainEnergyDensity: the
+    # mean over the integration points of the strain energy density, and of
+    # the deviatoric strain energy of an uncoupled material (0 for any other
+    # material, and for a part without them, as for a rigid one in FEBio).
+    "sed": _by_part("strain_energy_density", None),
+    "devsed": _by_part("dev_strain_energy_density", None),
     # FELogDiscreteElementScalarForce: the log's force is the signed number,
     # the plot file's the vector.
     "discrete element force": _spring("discrete element signed force"),

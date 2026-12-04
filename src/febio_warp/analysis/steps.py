@@ -1404,6 +1404,15 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
                 axis=1,
             )
             out.principal_strain[term.name] = point_mean(principal)
+        if getattr(term, "energy_kind", None) is not None:
+            # FEBio's log variables sed and devsed (the mean over the
+            # points of the strain energy density and of its deviatoric
+            # part) and plot variable "element strain energy" (its integral
+            # over the reference volume); brick_domain._make_energy_kernels.
+            W, W_dev, element = term.strain_energy(state)
+            out.strain_energy_density[term.name] = point_mean(W)
+            out.dev_strain_energy_density[term.name] = point_mean(W_dev)
+            out.element_strain_energy[term.name] = np.array(element.numpy())
     return out
 
 

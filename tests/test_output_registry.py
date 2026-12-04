@@ -45,6 +45,7 @@ NOT_IN_THE_FOLD_CASE = (
     "beam stress couple",
     "beam strain",
     "beam curvature",
+    "element strain energy",
 )
 
 
@@ -63,7 +64,8 @@ class RegistryTests(unittest.TestCase):
         # Integers that FEBio wrote: compared exactly.
         # The fold case, the truss case for `truss stretch`, the held block
         # for `surface reaction force`, and the beam cases for `rotation`,
-        # the beam variables and `nodal acceleration`.
+        # the beam variables and `nodal acceleration`, and a shell element for
+        # `element strain energy`.
         seen = set()
         for febio in (
             self.febio,
@@ -71,6 +73,7 @@ class RegistryTests(unittest.TestCase):
             read_xplt(CASES / "febio" / "bk_surface_reaction_force.xplt"),
             read_xplt(CASES / "febio" / "bm_cantilever_3d.xplt"),
             read_xplt(CASES / "febio" / "bm_spun_arm.xplt"),
+            read_xplt(CASES / "febio" / "en_pressure_quad4.xplt"),
         ):
             for category, items in febio.dictionary.items():
                 for item in items:
@@ -82,7 +85,7 @@ class RegistryTests(unittest.TestCase):
                         self.assertEqual(variable.category, category)
                         self.assertEqual(variable.type, item.type)
                         self.assertEqual(variable.fmt, item.fmt)
-        # The four inputs request every registered name, so none goes unchecked.
+        # The inputs request every registered name, so none goes unchecked.
         self.assertEqual(seen, set(registry.PLOT_VARIABLES))
 
     def test_writer_takes_its_variables_from_the_registry(self):

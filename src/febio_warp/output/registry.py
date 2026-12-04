@@ -221,6 +221,10 @@ def _relative_volume(model, state):
     return {name: values[:, None] for name, values in state.relative_volume.items()}
 
 
+def _element_strain_energy(model, state):
+    return {name: values[:, None] for name, values in state.element_strain_energy.items()}
+
+
 def _shell_thickness(model, state):
     return dict(state.shell_thickness)
 
@@ -361,6 +365,24 @@ register(PlotVariable("relative volume", "FEPlotRelativeVolume", "domain", PLT_F
 # FESSIShellDomain::Update sets to the length of the node's current
 # director. One value per element and node, not per element.
 register(PlotVariable("shell thickness", "FEPlotShellThickness", "domain", PLT_FLOAT, FMT_MULT, _shell_thickness))
+# FEPlotElementStrainEnergy(PLT_FLOAT, FMT_ITEM): per element, the sum over
+# the integration points of StrainEnergyDensity detJ0 w, the integral over
+# the reference volume (writeIntegratedElementValue; for a shell
+# _writeIntegratedElementValueT of FESSIShellDomain.cpp). Produced by the
+# brick and three-field domains (elements/brick_domain.py,
+# _make_energy_kernels); 0 for `viscoelastic` and `prestrain elastic`,
+# whose StrainEnergyDensity is FEBio's base class's 0. FEBio's "strain
+# energy density" plot variable is for solid domains only and is not this.
+register(
+    PlotVariable(
+        "element strain energy",
+        "FEPlotElementStrainEnergy",
+        "domain",
+        PLT_FLOAT,
+        FMT_ITEM,
+        _element_strain_energy,
+    )
+)
 # FEPlotContactGap and FEPlotContactPressure (PLT_FLOAT, FMT_ITEM): one value
 # per facet of every surface of a contact interface, the mean over its
 # integration points of FEContactMaterialPoint::m_gap and m_Ln. What the

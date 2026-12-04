@@ -4251,6 +4251,11 @@ def main() -> None:
 
     cases.update(patch_constraint_cases())
 
+    # Strain energy outputs of shells (generate_shell_energy.py).
+    from generate_shell_energy import cases as shell_energy_cases
+
+    cases.update(shell_energy_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)

@@ -227,6 +227,144 @@ def _make_state_kernels(nodes: int):
     return kernels
 
 
+#: How a material's strain energy is reported, as FEBio's StrainEnergyDensity
+#: and DevStrainEnergyDensity give it (`energy_kind`).
+ENERGY_COUPLED = 0  # W = energy(F); no deviatoric energy
+ENERGY_UNCOUPLED = 1  # W_dev = energy(F), the deviatoric part; W = W_dev + U(J)
+ENERGY_ZERO = 2  # FEBio's StrainEnergyDensity is 0 for the material
+
+#: FEBio's materials whose StrainEnergyDensity is the base class's, 0:
+#: FEViscoElasticMaterial overrides it to return 0 (FEViscoElasticMaterial.h;
+#: the full form in the .cpp is commented out) and FEPrestrainElastic does
+#: not override FEElasticMaterial::StrainEnergyDensity, which returns 0
+#: (FEElasticMaterial.cpp). Read at e4df3f8; both seen as 0 in FEBio 4.13.0
+#: (se_biaxial_quad4_viscoelastic, se_biaxial_quad4_prestrain).
+ZERO_ENERGY_TYPES = ("viscoelastic", "prestrain elastic")
+
+
+def energy_kind(bound) -> int | None:
+    """How FEBio reports the strain energy of a part's material, or None
+    where this code does not produce it.
+
+    None for a material with no energy here (a material with history other
+    than `viscoelastic`), for "uncoupled prestrain elastic" (FEBio's sed
+    there is U(J) alone, its deviatoric energy being the base class's 0;
+    not built, as no case runs it), and for a mixture that holds a
+    prestrain or viscoelastic material (FEBio sums the children, those
+    giving 0; not built)."""
+    febio_type = bound.febio_type
+    if febio_type in ZERO_ENERGY_TYPES:
+        return ENERGY_ZERO
+    name = bound.model.name
+    if febio_type == "uncoupled prestrain elastic" or "prestrain" in name or "viscoelastic" in name:
+        return None
+    if bound.model.energy is None:
+        return None
+    return ENERGY_UNCOUPLED if bound.model.formulation == "uncoupled" else ENERGY_COUPLED
+
+
+_ENERGY_KERNELS = {}
+
+
+def _make_energy_kernels(bound, kind: int, nodes: int, points: int):
+    """The strain energy kernels of a domain for one material tree: the
+    energy densities at every point, and the element integral.
+
+    FEBio counterpart
+        sed (FELogElemStrainEnergyDensity, FEBioMechData.cpp): the mean over
+        the points of StrainEnergyDensity(mp).
+        devsed (FELogElemDevStrainEnergyDensity): the same with
+        DevStrainEnergyDensity of an uncoupled material, 0 for any other.
+        element strain energy (FEPlotElementStrainEnergy, FEBioMechPlot.cpp):
+        sum over the points of StrainEnergyDensity(mp) detJ0 w, the integral
+        over the reference volume of the element; for a shell
+        _writeIntegratedElementValueT of FESSIShellDomain.cpp, with detJ0 the
+        determinant of the reference covariant basis at the point
+        (FESSIShellDomain::detJ0), which is the J0 of the brick here.
+        For an uncoupled material StrainEnergyDensity is
+        DevStrainEnergyDensity + U(J) with J = det F of the point
+        (FEUncoupledMaterial::StrainEnergyDensity), not the element's
+        dilatation of the three-field domain.
+
+    The deformation gradient is the one the update kernel forms, at
+    State.domain_u, as `lagrange_strain`. Written for reverse mode: the
+    launches declare their inputs and outputs, so an objective built on the
+    element strain energy is on the tape, through the displacement and the
+    material parameters."""
+    key = (bound.model.name, kind, nodes, points)
+    if key in _ENERGY_KERNELS:
+        return _ENERGY_KERNELS[key]
+    NODES = nodes
+    POINTS = points
+    KIND = kind
+    pvec = bound.model.param_vector(wp.float64)
+    gvec = bound.model.geometry_vector(wp.float64)
+    if kind == ENERGY_ZERO:
+
+        @wp.func
+        def energy(F: mat33d, g: gvec, p: pvec):
+            return wp.float64(0.0)
+
+    else:
+        energy = bound.model.energy
+    if kind == ENERGY_UNCOUPLED:
+        from ..materials.volumetric import make_volumetric
+
+        U, _, _ = make_volumetric(dict(bound.model.options).get("pressure_model", "default"))
+        K_INDEX = bound.model.param_names.index("k")
+    else:
+
+        @wp.func
+        def U(J: wp.float64, k: wp.float64):
+            return wp.float64(0.0)
+
+        K_INDEX = 0
+
+    def densities(
+        X: wp.array2d(dtype=vec3d),  # (E, nodes) reference positions
+        emap: wp.array2d(dtype=wp.int32),
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),  # (Q, nodes, 3)
+        gw: wp.array(dtype=wp.float64),  # (Q,)
+        params: wp.array(dtype=pvec),
+        geom: wp.array(dtype=gvec),
+        by_point: int,
+        W: wp.array2d(dtype=wp.float64),  # (E, Q) StrainEnergyDensity
+        W_dev: wp.array2d(dtype=wp.float64),  # (E, Q) DevStrainEnergyDensity, 0 for a coupled material
+        W_dv: wp.array2d(dtype=wp.float64),  # (E, Q) W detJ0 w
+    ):
+        e, q = wp.tid()
+        J0 = mat33d()
+        Jt = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+        F = Jt * wp.inverse(J0)
+        p = params[0]
+        w0 = energy(F, geom[e * (1 + by_point * (POINTS - 1)) + q * by_point], p)
+        total = w0
+        dev = wp.float64(0.0)
+        if wp.static(KIND == ENERGY_UNCOUPLED):
+            dev = w0
+            total = w0 + U(wp.determinant(F), p[K_INDEX])
+        W[e, q] = total
+        W_dev[e, q] = dev
+        W_dv[e, q] = total * wp.determinant(J0) * gw[q]
+
+    def integral(W_dv: wp.array2d(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+        e = wp.tid()
+        total = wp.float64(0.0)
+        for q in range(POINTS):
+            total = total + W_dv[e, q]
+        out[e] = total
+
+    kernels = (wp.kernel(densities, module="unique"), wp.kernel(integral, module="unique"))
+    _ENERGY_KERNELS[key] = kernels
+    return kernels
+
+
 @wp.kernel
 def _shell_thickness(
     X: wp.array2d(dtype=vec3d),  # (E, 2 m): the m nodes of the back face, then those of the front face
@@ -1010,6 +1148,47 @@ class BrickDomain(Term):
             device=self.device,
         )
         return thickness
+
+    @property
+    def energy_kind(self) -> int | None:
+        """How FEBio reports this part's strain energy (`energy_kind`), or
+        None where it is not produced."""
+        return energy_kind(self.material)
+
+    def strain_energy(self, state: State):
+        """FEBio's strain energy densities at every integration point of
+        `state` and the element integral, on the device: (W, W_dev, element
+        strain energy), (E, Q), (E, Q) and (E,). Arrays that can sit on a
+        tape (`_make_energy_kernels`). Raises KeyError where the part's
+        energy is not produced (`energy_kind` None)."""
+        kind = self.energy_kind
+        if kind is None:
+            raise KeyError(f"strain energy: not produced for {self.material.febio_type!r}")
+        densities, integral = _make_energy_kernels(self.material, kind, self.nodes, self.points)
+        Q = self.points
+        dev = dict(device=self.device, requires_grad=True)
+        W = wp.zeros((self.count, Q), dtype=wp.float64, **dev)
+        W_dev = wp.zeros((self.count, Q), dtype=wp.float64, **dev)
+        W_dv = wp.zeros((self.count, Q), dtype=wp.float64, **dev)
+        element = wp.zeros(self.count, dtype=wp.float64, **dev)
+        wp.launch(
+            densities,
+            dim=(self.count, Q),
+            inputs=[
+                self.X,
+                self.emap,
+                state.domain_u,
+                self.dN,
+                self.gw,
+                self.params,
+                self.geom,
+                self.geometry_by_point,
+            ],
+            outputs=[W, W_dev, W_dv],
+            device=self.device,
+        )
+        wp.launch(integral, dim=self.count, inputs=[W_dv], outputs=[element], device=self.device)
+        return W, W_dev, element
 
     def plot(self, variable: str, state: State | None = None) -> np.ndarray:
         """Host copy of a plot variable, FEBio's name: "stress" at the last

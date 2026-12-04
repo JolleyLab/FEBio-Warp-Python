@@ -60,6 +60,7 @@ DOMAINS = {
         "test_run_path_fem.py",
         "test_step_fields.py",
         "test_shell_materials.py",
+        "test_shell_energy.py",
     ),
     "beams": (
         "test_beam.py",
@@ -193,6 +194,7 @@ DOMAINS = {
         "test_truss_force_output.py",
         "test_valve_outputs.py",
         "test_plot_range.py",
+        "test_shell_energy.py",
     ),
     "valve": (
         "test_valve_closure.py",

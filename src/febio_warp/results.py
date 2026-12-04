@@ -39,6 +39,19 @@ class StateResult:
     relative_volume     part name -> (E,) mean over the integration points
                         of J = det F: FEBio's plot variable "relative
                         volume" and log variable J
+    strain_energy_density
+                        part name -> (E,) mean over the integration points
+                        of the material's strain energy density: FEBio's
+                        log variable sed (0 for `viscoelastic` and
+                        `prestrain elastic`, as FEBio)
+    dev_strain_energy_density
+                        part name -> (E,) the same of the deviatoric strain
+                        energy of an uncoupled material, 0 for a coupled
+                        one: FEBio's log variable devsed
+    element_strain_energy
+                        part name -> (E,) integral of the strain energy
+                        density over the reference volume of each element:
+                        FEBio's plot variable "element strain energy"
     shell_thickness     shell part name -> (E, 4) current thickness at the
                         nodes of each element, the length of the current
                         director: FEBio's plot variable "shell thickness"
@@ -74,6 +87,9 @@ class StateResult:
     right_stretch: dict = field(default_factory=dict)
     relative_volume: dict = field(default_factory=dict)
     shell_thickness: dict = field(default_factory=dict)
+    strain_energy_density: dict = field(default_factory=dict)
+    dev_strain_energy_density: dict = field(default_factory=dict)
+    element_strain_energy: dict = field(default_factory=dict)
     iterations: int = 0
     #: Time steps completed in the analysis step when the state was reached
     #: (FEBio's FEAnalysis::m_ntimesteps, the "Step" of a log data record);
