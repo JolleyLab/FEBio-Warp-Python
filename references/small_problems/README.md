@@ -35,6 +35,14 @@ build on December 4, 2026, when `generate.py` began to take its comments from th
 their indentation (the same on every Python version); only the comment of each input changed, and
 every logged value of the remade references is the same.
 
+Materials on shells (December 4, 2026, the pinned build), written by `generate_shell_materials.py`:
+the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic-shell` element
+(`sm_tri3_*`, `sm_quad4_*`), Mooney-Rivlin on a shell domain without a type
+(`sm_*_mooney_rivlin_default`: `three-field-shell` on quad4, `elastic-shell` on tri3), and a bending
+series with three bulk moduli on both domains (`sm_*_bend_*`). FEBio-Warp refuses uncoupled materials
+on shells, so these are not compared with it; `tests/test_shell_materials.py` holds the references to
+what docs/design/elements.md (section 5, "Uncoupled materials on shells") says they show.
+
 FEBio-Warp is compared with these references in `tests/`. Compared today: three inputs added December 4 with a suture on a ring of shells, held three ways (the pinned build), written by `generate_suture_ring.py`: `sh_two_step_suture_ring_prescribed`, `sh_two_step_suture_ring_linear` (a `linear constraint` with an offset on a load curve) and `sh_two_step_suture_ring_distance` (a `node distance` with its target on a load curve) (`tests/test_suture_ring.py`; docs/design/constraints.md, section 10);
 one input added December 4 with a dynamic step in which nothing moves and no load acts (the pinned build), written by `generate_idle_dynamic.py`: `sh_two_step_idle_map` (`tests/test_idle_dynamic_step.py`; docs/design/steps.md, section 12);
 four inputs added December 2 with a static step after a dynamic one (the pinned build), written by `generate_static_after_dynamic.py` from inputs of this folder: `sh_two_step_dynamic_static`, `bk_three_field_dynamic_then_static`, `ch_truss_dynamic_static_dynamic`, and `ve_block_dynamic_then_static`, the viscoelastic block under a held force (`tests/test_static_after_dynamic.py`; docs/design/steps.md, section 13; two of them set `max_refs` to 2000 in the static step, where FEBio's own iteration converges linearly);

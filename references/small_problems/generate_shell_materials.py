@@ -1,0 +1,315 @@
+"""Materials on shells, written by generate.py (Handoff X, step X4).
+
+The materials a patch could use, on FEBio's `elastic-shell` with tri3 and
+quad4 elements: one element on its own, and the curved tri3 sheet of
+sh_tri3_patch under a follower pressure.
+
+Cases
+    sm_tri3_<material>     one tri3 shell, `type="elastic-shell"`
+    sm_quad4_<material>    one quad4 shell, `type="elastic-shell"`
+    sm_tri3_mooney_rivlin_default, sm_quad4_mooney_rivlin_default
+                           the same without the domain's `type`: FEBio then
+                           picks the domain from the element and the
+                           material (FESolidDomainFactory). With an
+                           uncoupled material that is "elastic-shell" on
+                           tri3 and "three-field-shell" on quad4
+    sm_patch_<material>    the 18 tri3 of sh_tri3_patch under a pressure
+
+The uncoupled materials (Mooney-Rivlin, Ogden, Veronda-Westmann,
+Holzapfel-Gasser-Ogden, trans iso Mooney-Rivlin, Fung orthotropic) are run on
+one element of each shape. The coupled ones (isotropic Lee-Sacks, HGO
+unconstrained with axes per element, Fung-ortho-compressible, Ogden
+unconstrained) on one tri3 and on the sheet.
+"""
+
+import inspect
+import math
+
+from generate import (
+    MATERIALS,
+    S_VARS,
+    Sheet,
+    _facet_surface,
+    control,
+    deck,
+    load_curve,
+    material_xml,
+    nodeset,
+    output,
+    section,
+)
+
+THICKNESS = 0.1
+
+#: Single element: the stretch of the free edge in x and the force in z on
+#: each of its nodes, per material (chosen for strains of a few to fifteen
+#: percent and a visible bending; not fits to data).
+SINGLE = {
+    "mooney_rivlin": (0.15, 2e-3),
+    "ogden_uncoupled": (0.15, 5e-4),
+    "veronda_westmann": (0.15, 1e-3),
+    "hgo_uncoupled_rotated": (0.04, 5e-5),
+    "trans_iso_mooney_rivlin": (0.06, 5e-5),
+    "fung_orthotropic": (0.1, 1e-3),
+    "lee_sacks": (0.1, 2e-3),
+    "hgo_unconstrained": (0.04, 5e-5),
+    "fung_ortho_compressible": (0.1, 1e-3),
+    "ogden_unconstrained": (0.15, 5e-4),
+}
+
+#: Uncoupled materials, on tri3 and quad4 (Part 1 of X4).
+UNCOUPLED = (
+    "mooney_rivlin",
+    "ogden_uncoupled",
+    "veronda_westmann",
+    "hgo_uncoupled_rotated",
+    "trans_iso_mooney_rivlin",
+    "fung_orthotropic",
+)
+
+#: Coupled patch materials, on one tri3 and on the sheet (Part 2 of X4).
+#: The pressure on the sheet, per material.
+COUPLED = {
+    "lee_sacks": 0.3,
+    "hgo_unconstrained": 2e-4,
+    "fung_ortho_compressible": 0.2,
+    "ogden_unconstrained": 0.1,
+}
+
+#: Element axes are written for these materials (ElementData mat_axis).
+ELEMENT_AXES = ("hgo_unconstrained",)
+
+# One flat-ish element, tipped out of the xy plane so that the shell's
+# normal is no global axis. The edge at x = 0 is clamped on both faces.
+TRI3 = {1: (0.0, 0.0, 0.0), 2: (1.0, 0.1, 0.1), 3: (0.2, 1.0, 0.05)}
+TRI3_CLAMPED, TRI3_FREE = (1, 3), (2,)
+QUAD4 = {1: (0.0, 0.0, 0.0), 2: (1.0, 0.05, 0.1), 3: (1.1, 1.0, 0.15), 4: (0.0, 1.0, 0.02)}
+QUAD4_CLAMPED, QUAD4_FREE = (1, 4), (2, 3)
+
+
+def _axes_rows(count):
+    """Vectors a and d per element: a turns in the sheet by 25 degrees from
+    one element to the next and tips out of it, d is neither a unit vector
+    nor perpendicular to a (as in bk_hgo_element_axes)."""
+    rows = []
+    for lid in range(1, count + 1):
+        angle = math.radians(25.0 * (lid - 1))
+        a = (1.5 * math.cos(angle), 1.5 * math.sin(angle), 0.2 * ((lid % 5) - 2))
+        d = (-0.7 * math.sin(angle) + 0.2, 0.7 * math.cos(angle), 0.3)
+        rows.append(
+            f'\t\t\t<e lid="{lid}">\n'
+            f"\t\t\t\t<a>{a[0]:.12g},{a[1]:.12g},{a[2]:.12g}</a>\n"
+            f"\t\t\t\t<d>{d[0]:.12g},{d[1]:.12g},{d[2]:.12g}</d>\n"
+            "\t\t\t</e>"
+        )
+    return rows
+
+
+def _domain(domain_type):
+    kind = f' type="{domain_type}"' if domain_type else ""
+    return section(
+        "MeshDomains",
+        f'\t\t<ShellDomain name="Part1" mat="m"{kind}>\n'
+        f"\t\t\t<shell_thickness>{THICKNESS:g}</shell_thickness>\n\t\t</ShellDomain>",
+    )
+
+
+def _mesh_data(mat_key, count):
+    if mat_key not in ELEMENT_AXES:
+        return ""
+    return section(
+        "MeshData",
+        '\t\t<ElementData type="mat_axis" elem_set="Part1">\n' + "\n".join(_axes_rows(count)) + "\n\t\t</ElementData>",
+    )
+
+
+def _clamp(node_set):
+    return (
+        f'\t\t<bc name="clamp_front" node_set="{node_set}" type="zero displacement">\n'
+        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+        f'\t\t<bc name="clamp_back" node_set="{node_set}" type="zero shell displacement">\n'
+        "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+    )
+
+
+def single_element(shape, mat_key, domain_type="elastic-shell", loads=None, overrides=None, doc=None):
+    """One {shape} shell element of {material}, {domain}.
+
+    The element is tipped out of the xy plane. The edge at x = 0 is clamped
+    on both faces (displacement and shell displacement). Both faces of the
+    other {free} are pulled {pull:g} in x by a prescribed displacement and
+    shell displacement, free in y and z, and a nodal force of {fz:g} in z
+    acts on the front face of each. Both ramp over ten static steps.
+    Thickness {thickness:g} from the domain.
+
+    {why}
+    """
+    nodes, clamped, free = (TRI3, TRI3_CLAMPED, TRI3_FREE) if shape == "tri3" else (QUAD4, QUAD4_CLAMPED, QUAD4_FREE)
+    pull, fz = loads or SINGLE[mat_key]
+    ftype = MATERIALS[mat_key][0]
+    if domain_type:
+        domain = f'the domain of type "{domain_type}"'
+        why = (
+            "FEBio-Warp is compared with FEBio on the displacement of the free nodes and the stress\n"
+            "of the element (the mean over its integration points)."
+        )
+    else:
+        domain = "the domain without a type"
+        why = (
+            "Without a type FEBio picks the domain class from the element and the material\n"
+            "(FESolidDomainFactory::CreateDomain): with an uncoupled material, \"elastic-shell\"\n"
+            "on tri3 and \"three-field-shell\" on quad4 (FEModelBuilder: m_b3field_quad is\n"
+            "true and m_b3field_tri false by default)."
+        )
+    doc = doc or inspect.cleandoc(single_element.__doc__).format(
+        shape=shape,
+        material=ftype,
+        domain=domain,
+        free="node" if len(free) == 1 else "two nodes",
+        pull=pull,
+        fz=fz,
+        thickness=THICKNESS,
+        why=why,
+    )
+    node_rows = "\n".join(f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in nodes.items())
+    elem = ",".join(str(i) for i in nodes)
+    return deck(
+        doc,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", mat_key, overrides)),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="{shape}" name="Part1">\n\t\t\t<elem id="1">{elem}</elem>\n\t\t</Elements>',
+                nodeset("clamped", clamped),
+                nodeset("free", free),
+            ),
+            _domain(domain_type),
+            _mesh_data(mat_key, 1),
+            section(
+                "Boundary",
+                *_clamp("clamped"),
+                '\t\t<bc name="pull" node_set="free" type="prescribed displacement">\n'
+                f'\t\t\t<dof>x</dof>\n\t\t\t<value lc="1">{pull:g}</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+                '\t\t<bc name="pull_back" node_set="free" type="prescribed shell displacement">\n'
+                f'\t\t\t<dof>sx</dof>\n\t\t\t<value lc="1">{pull:g}</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>",
+            ),
+            section(
+                "Loads",
+                '\t\t<nodal_load name="lift" node_set="free" type="nodal_load">\n'
+                "\t\t\t<relative>0</relative>\n\t\t\t<dof>z</dof>\n"
+                f'\t\t\t<scale lc="1">{fz:g}</scale>\n\t\t</nodal_load>',
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+#: The bulk moduli of the bending series (Mooney-Rivlin, c1 + c2 = 155, so the
+#: small-strain shear modulus is 310): k / mu of about 1, 16 and 1600.
+BEND_K = (310, 5000, 500000)
+BEND_FORCE = 2e-2
+
+
+def bend(shape, domain_type, k):
+    """An uncoupled material bending one shell element: k = {k:g}, "{domain_type}".
+
+    The element of the sm_{shape}_ cases held in x on both faces at the free
+    {free}, bent by a nodal force of {fz:g} in z, in Mooney-Rivlin with the
+    bulk modulus k = {k:g}. Run on the domain types "elastic-shell" (the
+    stress of the material at each integration point, pressure U'(J) at the
+    point: FEElasticShellDomain) and "three-field-shell" (the element's mean
+    dilatation and one pressure per element: FE3FieldElasticShellDomain), for
+    k / mu of about 1, 16 and 1600. The deflection of the first shrinks as k
+    grows and that of the second moves by less than three percent:
+    volumetric locking of the pointwise form.
+    """
+    free = "node" if shape == "tri3" else "two nodes"
+    doc = inspect.cleandoc(bend.__doc__).format(k=k, domain_type=domain_type, shape=shape, free=free, fz=BEND_FORCE)
+    return single_element(shape, "mooney_rivlin", domain_type, loads=(0.0, BEND_FORCE), overrides={"k": k}, doc=doc)
+
+
+def patch(mat_key):
+    """The tri3 sheet of sh_tri3_patch in {material}, under a pressure.
+
+    The curved sheet z = 0.2 x^2 + 0.1 x y over the unit square, 3 x 3 cells
+    cut into 18 tri3 `elastic-shell` elements, thickness {thickness:g}. The
+    edge x = 0 is clamped on both faces. A follower pressure of {p:g} on the
+    front face of every facet, ramped over ten static steps. {axes}
+    """
+    n = 3
+    sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
+    triangles = []
+    for c in sheet.elems.values():
+        triangles.append([c[0], c[1], c[2]])
+        triangles.append([c[0], c[2], c[3]])
+    axes = (
+        "Each element has its own material axes (ElementData mat_axis): a turns in the sheet\n"
+        "by 25 degrees from one element to the next and tips out of it."
+        if mat_key in ELEMENT_AXES
+        else ""
+    )
+    doc = inspect.cleandoc(patch.__doc__).format(
+        material=MATERIALS[mat_key][0], thickness=THICKNESS, p=COUPLED[mat_key], axes=axes
+    )
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in sheet.nodes.items()
+    )
+    elem_rows = "\n".join(f'\t\t\t<elem id="{k + 1}">{",".join(map(str, t))}</elem>' for k, t in enumerate(triangles))
+    return deck(
+        doc,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", mat_key)),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tri3" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
+                _facet_surface("loaded", triangles),
+            ),
+            _domain("elastic-shell"),
+            _mesh_data(mat_key, len(triangles)),
+            section("Boundary", *_clamp("clamped")),
+            section(
+                "Loads",
+                '\t\t<surface_load name="inflate" surface="loaded" type="pressure">\n'
+                f'\t\t\t<pressure lc="1">{COUPLED[mat_key]:g}</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</surface_load>",
+            ),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+def _name(mat_key):
+    return mat_key.replace("_rotated", "")
+
+
+def cases():
+    out = {}
+    for key in UNCOUPLED:
+        ftype = MATERIALS[key][0]
+        for shape in ("tri3", "quad4"):
+            out[f"sm_{shape}_{_name(key)}"] = (single_element(shape, key), 2, [ftype, "elastic-shell", shape, "uncoupled"])
+    for shape in ("tri3", "quad4"):
+        out[f"sm_{shape}_mooney_rivlin_default"] = (
+            single_element(shape, "mooney_rivlin", domain_type=None),
+            2,
+            ["Mooney-Rivlin", "shell domain without a type", shape, "uncoupled"],
+        )
+    for shape in ("tri3", "quad4"):
+        for domain_type in ("elastic-shell", "three-field-shell"):
+            for k in BEND_K:
+                out[f"sm_{shape}_bend_{domain_type.split('-')[0]}_k{k}"] = (
+                    bend(shape, domain_type, k),
+                    2,
+                    ["Mooney-Rivlin", domain_type, shape, "uncoupled", "locking"],
+                )
+    return out

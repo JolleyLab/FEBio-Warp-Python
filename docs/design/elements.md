@@ -83,6 +83,37 @@ From `FEBioMech/FESolidDomainFactory.cpp`, `FEBioXML/FEModelBuilder.cpp`, `FECor
 
 In TPVR file 3599 the vessel is hex8 and penta6 with `Holzapfel-Gasser-Ogden`. Its `SolidDomain` records give no type, so FEBio's defaults apply and both run as `three-field-solid`. The device is tet4 with `isotropic elastic`, a plain `elastic-solid`. The tubes are tri3 shells with `neo-Hookean`.
 
+### Uncoupled materials on shells (read December 4, 2026; not built)
+
+Read at `e4df3f8` for step X4 of the patch work (Handoff X; its design note, `patch_planning.md`, is on its own branch). FEBio has two shell domains an uncoupled material can run on, and which one it gets depends on the element and on the input.
+
+| Item | FEBio |
+| --- | --- |
+| `elastic-shell` (`FEElasticShellDomain`) | No special case for an uncoupled material. `UpdateElementStress` calls the material's `Stress`, and the stiffness its `SolidTangent`, at each integration point. For an uncoupled material those are `FEUncoupledMaterial::Stress` = `DevStress` + U'(J) 1 and `FEUncoupledMaterial::Tangent` = `DevTangent` + U'(J) (1 (x) 1 - 2 I4) + U''(J) J 1 (x) 1, with J the point's own det F. No average over the element |
+| `three-field-shell` (`FE3FieldElasticShellDomain`) | As the three-field solid: the element's dilatation eJ = v / V, one pressure U'(eJ) per element (plus an augmented Lagrangian term, off by default) added to `DevStress` at each point, and a dilatational stiffness. Registered in `FEBioMechModule.cpp` |
+| Which one, with no `type` on the `ShellDomain` | `FESolidDomainFactory::CreateDomain`: an uncoupled material on a shell goes to `three-field-shell` when the element spec has `m_bthree_field`, otherwise `elastic-shell`. `FEModelBuilder` sets that flag from `m_b3field_shell` (false) or `m_b3field_quad` (true) on quad4 and from `m_b3field_shell` or `m_b3field_tri` (false) on tri3. So by default quad4 runs three-field and tri3 runs the pointwise form. A coupled material always gets `elastic-shell` |
+| With a `type` | Format 4 (`FEBioMeshDomainsSection4::ParseShellDomainSection`) creates the named class directly (`CreateDomainExplicit`), whatever the material. Every shell input of `references/small_problems` and the open mitral input write `type="elastic-shell"` |
+| Other switches | `use_three_field_shell`, `use_three_field_quad` and `use_three_field_tri` in `Control` are read by `FEBioControlSection.cpp` (format 2.5 and earlier), not by `FEBioControlSection3` or `FEBioControlSection4`; the `three_field` attribute of a domain by `FEBioMeshSection.cpp` (format 3), not by `FEBioMeshDomainsSection4` |
+| `elastic-shell-eas`, `elastic-shell-ans` | Quad only (decision E1); not read further here |
+
+So the guess of the patch handoff holds for `elastic-shell`, but not for a quad4 domain without a type.
+
+**Run in FEBio 4.13.0 (`e4df3f8`, the pinned build), December 4, 2026.** Inputs from `references/small_problems/generate_shell_materials.py`, references in `references/small_problems/febio/sm_*.json`. One tri3 and one quad4 shell element, tipped out of the xy plane, clamped at one edge on both faces, the other nodes pulled in x on both faces with a small force in z, thickness 0.1.
+
+- All six uncoupled materials a patch could use run on both elements with `type="elastic-shell"` and converge (`Mooney-Rivlin`, `Ogden`, `Veronda-Westmann`, `Holzapfel-Gasser-Ogden`, `trans iso Mooney-Rivlin`, `Fung orthotropic`; 30 to 55 iterations over ten steps).
+- Without a type, the tri3 result is the same as with `type="elastic-shell"` to every logged digit (`sm_tri3_mooney_rivlin_default`), and the quad4 result is not (`sm_quad4_mooney_rivlin_default`, three-field): with Mooney-Rivlin, k = 5000 and c1 + c2 = 155 (k / mu about 16), the free nodes end at uz = -0.316 and +0.216 on `elastic-shell` and at -0.026 and -0.032 on `three-field-shell`; the element stress is (sx, sy, sz) = (175, 66, 55) against (137, 11, 6.7).
+- The pointwise form locks as the bulk modulus grows. The same elements, held in x and bent by a force of 0.02 in z (`sm_<shape>_bend_<domain>_k<k>`), deflection of the free nodes:
+
+| k (k / mu) | tri3 `elastic-shell` | tri3 `three-field-shell` | quad4 `elastic-shell` | quad4 `three-field-shell` |
+| --- | --- | --- | --- | --- |
+| 310 (1) | 1.240e-3 | 1.241e-3 | 1.228e-3, 1.534e-3 | 1.227e-3, 1.536e-3 |
+| 5000 (16) | 1.192e-3 | 1.214e-3 | 1.163e-3, 1.467e-3 | 1.217e-3, 1.522e-3 |
+| 500000 (1600) | 1.043e-3 | 1.209e-3 | 0.188e-3, 0.301e-3 | 1.215e-3, 1.520e-3 |
+
+  At k = 500000 the quad4 on `elastic-shell` deflects about a fifth of what it does on `three-field-shell`, and its through-thickness stress sz is 3.0 against 0.09. The tri3 loses 14 percent. Neither domain is FEBio's default for the other shape, so a tri3 mesh and a quad4 mesh of the same patch with a near-incompressible uncoupled material run on different formulations unless the input names one.
+
+Not built here, and the refusal stays ("uncoupled; needs a multi-field element", on shells as on solids): building `elastic-shell` for an uncoupled material would reproduce this locking, and `three-field-shell` is a second element. Decision E7. The draft question for the FEBio developers is in the X4 report, not yet in [open_questions.md](open_questions.md).
+
 ## 6. Proposed for the device elements
 
 | Topic | Proposal | Why |
@@ -179,6 +210,7 @@ Not measured, or not built:
 | E3 | The vessel wall | (a) Uncoupled HGO on a three-field element, as the open TPVR input. (b) Coupled HGO on standard elements for the faster tier | (a) for the reference tier. (b) is question 8 to Jeff in the materials note | Jeff |
 | E4 | One wedge kernel for penta6 and tri3 shell | (a) Shared. (b) Separate | (a), if single elements match FEBio. Built as (a): the penta6 solid and the tri3 shell both run on the brick kernel generalized to n nodes, and both match FEBio (section 6, as built). Open for Steve to confirm | Steve |
 | E6 | The default route of tet4 (December 2, 2026) | (a) The dedicated kernels, as hex8, with `solids="warp.fem"` for the route until then. (b) `warp.fem` stays the default for tet4 and the dedicated kernels are asked for. (c) Two arguments, one per shape | (a), as built: one argument, `solids`, names the route of both shapes (`"dedicated"`, the default and FEBio's value, or `"warp.fem"`). Both routes are FEBio's formulation and agree to round-off, so no result changes; the dedicated route is the one with `tangent_scale`, material geometry at the integration point and the strain outputs, and the one material history at integration points will be on (stage 7 of the nitinol design note, `docs/design/nitinol.md` of pull request 94). Recorded in [deviations.md](deviations.md), section 0. For MJ to confirm | MJ |
+| E7 | Uncoupled materials on shells (December 4, 2026) | (a) Keep them refused on shells; use the coupled forms. (b) Build `elastic-shell` with the pointwise pressure, as FEBio, locking included (`FEUncoupledMaterial::Stress`). (c) Build `three-field-shell` as well, on the three-field solid's passes, with FEBio's defaults for which shape gets which | (a) until MJ decides: FEBio runs them, but its default form on tri3 locks near incompressibility (section 5, "Uncoupled materials on shells"). (c) is the one that would also follow FEBio's quad4 default | MJ, Steve |
 | E5 | Three-field tangent for the adjoint | Whether FEBio's three-field stiffness is the exact derivative of its force has not been checked | Checked on one distorted hex8 and one distorted penta6: it is the exact derivative, to 1e-7 against central differences, and symmetric (section 6, as built) | Closed |
 
 For gradients: every element here is a kernel over elements or points, so the tape differentiates `update` and `residual` as written. The check each new element owes is its tangent against finite differences of its own residual, which decides whether `linearize(exact=True)` can reuse the Newton tangent.
