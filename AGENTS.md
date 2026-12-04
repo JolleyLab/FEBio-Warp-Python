@@ -38,13 +38,13 @@ Always use `unittest`, not pytest.
 ```bash
 uv run tools/run_tests.py                                     # quick tier, CPU
 uv run tools/run_tests.py --tier ci                           # what GitHub Actions runs
-uv run tools/run_tests.py --tier comprehensive                # before a merge; also with --device cuda:0
+uv run tools/run_tests.py --tier comprehensive                # before a merge; add --domain for the touched areas, and --device cuda:0
 uv run tools/run_tests.py --tier quick --domain contact       # one area (areas: tests/unittest_suites.py)
 uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEBIO_WARP_TEST_LEVEL names the tier
 ```
 
 - Test modules that use Warp import `DEVICE`, `setUpModule` and `tearDownModule` from `tests/support.py`; tests over about 5 s carry `@comprehensive_tier(...)`, and over about 30 s warm or whole application runs `@all_tier(...)`, each with a fast case of the same check kept in a lower tier. A new test file goes into an area of `DOMAINS` in `tests/unittest_suites.py`; a test is in the `ci` tier only if `CI` there names it. `tests/test_suites.py` checks both. See CONTRIBUTING, "Writing and running tests".
-- Run the comprehensive tier on CPU and, for device code, on a GPU before a change is merged, and state in the pull request which CPU and GPU it passed on; GitHub Actions runs only the `ci` tier. Run the GPU comprehensive tier locally with cuDSS installed (an environment of its own, not a project dependency; see CONTRIBUTING, "Writing and running tests"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
+- Before a merge, run the comprehensive tier for the areas the change reaches (`--domain`), on CPU and, for device code, on a GPU; run the whole tier for shared code (assembly, the Newton loop, input reading, `tests/support.py`) or when unsure. State in the pull request which tiers and areas ran, on which CPU and GPU; GitHub Actions runs only the `ci` tier. Run the GPU comprehensive tier locally with cuDSS installed (an environment of its own, not a project dependency; see CONTRIBUTING, "Writing and running tests"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
 
 - Verify that a regression test fails without the fix before committing.
 - Code that implements mechanics also found in FEBio is tested against an FEBio reference from the same input. Record the quantity compared, the tolerance and the FEBio version.
@@ -64,7 +64,7 @@ Follow Google-style docstrings. Document `__init__` parameters in the class docs
 - Create a feature branch named `username/short-description` before committing. Do not commit to `main` unless a maintainer asks for it.
 - Use imperative mood in commit messages ("Fix X", not "Fixed X"), with a subject of about 50 characters. The body explains why.
 - Always use `git commit --signoff` (or `-s`) to add a `Signed-off-by` line (DCO).
-- Run `uvx pre-commit run -a` and the test suite before committing.
+- Run `uvx pre-commit run -a` and the `ci` tier before committing.
 - When opening a pull request, use the template in `.github/PULL_REQUEST_TEMPLATE.md`.
 - For a large section, plan in a design note under `docs/design/`, not in a long-lived draft pull request. Keep pull requests short-lived and do not stack them.
 - Never push, open a pull request, or set, change or clear reviewers or assignees unless explicitly asked.

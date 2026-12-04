@@ -2,6 +2,8 @@
 
 First version, December 3, 2026. The tiers and the runner are built; the choice of the `ci` list and of the tests in `all` is open to review (section 6).
 
+Decided December 4, 2026: before a merge, the comprehensive tier runs for the areas the change reaches (`--domain`), on CPU and, for code that runs on the device, on a GPU, and the whole tier for shared code or when unsure; the pull request states what ran.
+
 **Why.** GitHub Actions ran the full tier on every pull request: 1,372 tests, 20 to 37 minutes cold on a hosted runner, most of it compiling Warp kernels. Actions should answer one question quickly, whether something is broken, and the deeper runs belong on the lab's machines, chosen by tier and by area.
 
 ## 1. At a glance
@@ -41,7 +43,7 @@ The counts are at the merge of `main` at `2e2fb06` (1,379 tests); the measuremen
 
 ## 3. Measurements
 
-Machine: reslnjolleyweb01, two Xeon sockets (32 threads), Tesla P100 16 GB (driver 580.178.04); Warp 1.20.0+cu12, Python 3.12.16; cuDSS 0.8.0.10 through nvmath-python 1.0.1 and CuPy 14.2.0 for the GPU runs; the FEBio test suite at `986005f` and the model repository present; FEBio Studio's reader not built (those tests skipped). Base commit `66447ca`, where every test was in quick or full. `OMP_NUM_THREADS=4`.
+Machine: a workstation with two Xeon sockets (32 threads) and a Tesla P100 16 GB (driver 580.178.04); Warp 1.20.0+cu12, Python 3.12.16; cuDSS 0.8.0.10 through nvmath-python 1.0.1 and CuPy 14.2.0 for the GPU runs; the FEBio test suite at `986005f` and the model repository present; FEBio Studio's reader not built (those tests skipped). Base commit `66447ca`, where every test was in quick or full. `OMP_NUM_THREADS=4`.
 
 | Run | Tests | Skipped | Failed | Wall |
 | --- | --- | --- | --- | --- |
@@ -100,7 +102,7 @@ Until this change Actions ran every quick and full test on CPU. It now runs 56: 
 
 | # | Question | As built |
 | --- | --- | --- |
-| TT1 | Is the `ci` list the right one? | 56 tests, about two per area, 232 s cold on reslnjolleyweb01. If Actions is over budget: one material for the material-point test (about -100 s), one Krylov method for the linear solvers (about -20 s), drop the tet4 test (about -18 s) |
+| TT1 | Is the `ci` list the right one? | 56 tests, about two per area, 232 s cold on the workstation of section 3. If Actions is over budget: one material for the material-point test (about -100 s), one Krylov method for the linear solvers (about -20 s), drop the tet4 test (about -18 s) |
 | TT2 | Move the five tests with no faster case of the same check to `all`? | Left where they are; listed in section 4 |
 | TT3 | A scheduled run of quick or comprehensive, on a hosted or a lab runner | None. A merge that skips the local comprehensive run is caught by nothing |
 | TT4 | Remove redundant tests | Section 7: nine removed after a review of the whole suite; the merges of tests that share a run are the next lever for quick-tier time; the first candidates |
@@ -117,4 +119,4 @@ And from `FEBIO_STRATEGY` of `test_febio_suite`, six contact problems (co26, co0
 
 In the same change, `test_sensitivity_over_steps` was found to run its "static" quasi-Newton case as a dynamic one (the input is dynamic and the helper only ever set DYNAMIC). It now runs static, and passes on CPU and on a P100: the first test of a static quasi-Newton solve with its adjoint.
 
-The changed files at the all level, on reslnjolleyweb01, warm: 157 tests, passed on CPU (387 s) and on a P100 with cuDSS (339 s, one skip).
+The changed files at the all level, on the workstation of section 3, warm: 157 tests, passed on CPU (387 s) and on a P100 with cuDSS (339 s, one skip).
