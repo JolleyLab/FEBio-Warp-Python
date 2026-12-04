@@ -34,6 +34,14 @@ references/small_problems), with FEBio's value in every area:
                   FEBio's iterations in each of the 40 time steps; on
                   `mc_clip_b` its 86 augmentation reports in order, with
                   the same six raised penalties
+    mini clip c   `mc_clip_c` and `mc_clip_c_turned`: stage c, a third
+                  step in which the arms close and two `sticky` interfaces
+                  (declared in the step, gap_offset 0.2, flip_secondary 1)
+                  grasp the strips; without them FEBio's strips end 0.96
+                  away from where they end with them. FEBio's iterations in
+                  each time step (61 with the arms turned, where FEBio cuts
+                  one), and on `mc_clip_c` its 130 augmentation reports;
+                  the third step within 1e-11 on CPU and on a P100
     reading       the joint as read: FEBio's basis from rotation_axis and
                   transverse_axis (a transverse axis along the rotation
                   axis leaves e1 and e2 zero, as in the clip input), the
@@ -112,6 +120,13 @@ _STEP_2 = [7, 8, 10, 12, 12, 13, 12, 11, 8, 8, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7]
 FEBIO_ITERATIONS["mc_clip_b"] = FEBIO_ITERATIONS["mc_clip_a"] + _STEP_2
 FEBIO_ITERATIONS["mc_clip_b_turned"] = FEBIO_ITERATIONS["mc_clip_a_turned"] + _STEP_2
 MC_CLIP_B_REPORTS = 86
+#: Stage c: stage b, then the third step; with the arms turned by the input
+#: FEBio cuts one time step (at 0.028) and takes 21.
+FEBIO_ITERATIONS["mc_clip_c"] = FEBIO_ITERATIONS["mc_clip_b"] + [
+    8, 8, 9, 8, 11, 20, 6, 6, 5, 7, 12, 7, 7, 10, 11, 9, 11, 6, 5, 5]  # fmt: skip
+FEBIO_ITERATIONS["mc_clip_c_turned"] = FEBIO_ITERATIONS["mc_clip_b_turned"] + [
+    8, 8, 9, 8, 11, 18, 7, 5, 7, 7, 7, 7, 6, 7, 8, 22, 4, 6, 12, 10, 6]  # fmt: skip
+MC_CLIP_C_REPORTS = 130
 
 #: FEBio develop's augmentation reports on `mc_clip_a` (its log of
 #: December 4, 2026): 46, the first eight as (joint, angle, the moment
@@ -167,7 +182,7 @@ class AgainstFEBioDevelop(unittest.TestCase):
         self.assertEqual(system.choices["contact"], "febio-dev")
         self.assertEqual([s.iterations for s in results.states[1:]], FEBIO_ITERATIONS[case])
         for names, times, mine, logged in records:
-            snap = (times >= SNAP[0]) & (times <= SNAP[1]) if case.startswith("mc_clip_b") else times < 0
+            snap = (times >= SNAP[0]) & (times <= SNAP[1]) if case[:9] in ("mc_clip_b", "mc_clip_c") else times < 0
             loose = SNAP_STRESS if names[0] == "sx" else SNAP_STATES
             with self.subTest(record=";".join(names)):
                 scale = abs(logged).max()
@@ -210,6 +225,16 @@ class AgainstFEBioDevelop(unittest.TestCase):
     @comprehensive_tier("the mini clip through its second step, arms turned by the input; seconds on CPU")
     def test_mini_clip_stage_b_turned(self):
         self.check("mc_clip_b_turned")
+
+    @comprehensive_tier("the mini clip through its third step, the grasps; seconds on CPU")
+    def test_mini_clip_stage_c(self):
+        reports = self.check("mc_clip_c")
+        self.assertEqual(len(reports), MC_CLIP_C_REPORTS)
+        self.assertTrue(all(r[1] < 1e-12 and r[3] == 5.0 for r in reports))
+
+    @comprehensive_tier("the mini clip through its third step, arms turned by the input; seconds on CPU")
+    def test_mini_clip_stage_c_turned(self):
+        self.check("mc_clip_c_turned")
 
 
 class Reading(unittest.TestCase):

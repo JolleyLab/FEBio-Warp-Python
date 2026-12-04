@@ -442,6 +442,7 @@ CLIP_ROTATION = 1.22173  # rad, the opening of each arm (70 degrees)
 CLIP_PRESSURE = -13.3  # kPa, on the leaflets
 CLIP_DAMPING = 2000  # mass damping of the leaflets
 CLIP_SHIFT = 1.0  # mm, the move of the clip in x in step 1 (2 in the valve)
+CLIP_STICKY = 1000  # the penalty of the sticky grasps, on a curve that rises just after step 3 starts
 CLIP_LIFT = 2.0  # mm, the move of the clip toward the strips in step 2 (not in the published input)
 
 #: What each stage after the first adds to the input's comment, so that the
@@ -460,6 +461,15 @@ chosen so that the inner face of the posterior arm comes within R_out of
 the posterior strip). The rigid conditions and the second contact
 potential are declared again in the step, as FEBio ends those of a step
 with it; the joints, of the model, hold the arms open.
+""",
+    "c": """
+Stage c, the published step 3 (the arms close on the leaflets): a third
+step of twenty time steps to time 0.03. The joints' curve takes the arms
+back to closed from 0.02 to 0.03 (from 0.04 to 0.05 in the published
+input). Two `sticky` interfaces, declared in the step as published:
+the inner face of each arm (primary) on its strip (secondary), penalty
+1000 on a curve that rises from 0.02 to 0.021, `gap_offset` 0.2,
+`flip_secondary` 1, penalty form.
 """,
 }
 
@@ -577,6 +587,18 @@ def mini_clip(stage="a", joints=True, lift=None):
             "\t\t\t\t\t<integration_rule>default</integration_rule>\n\t\t\t\t</contact>"
         )
 
+    def sticky(name):
+        return (
+            f'\t\t\t\t<contact name="{name}" surface_pair="{name}" type="sticky">\n'
+            "\t\t\t\t\t<laugon>PENALTY</laugon>\n\t\t\t\t\t<tolerance>1e-06</tolerance>\n"
+            f'\t\t\t\t\t<penalty lc="9">{CLIP_STICKY:g}</penalty>\n'
+            "\t\t\t\t\t<minaug>2</minaug>\n\t\t\t\t\t<maxaug>20</maxaug>\n"
+            "\t\t\t\t\t<search_tolerance>0.02</search_tolerance>\n"
+            "\t\t\t\t\t<max_traction>0</max_traction>\n\t\t\t\t\t<snap_tol>0</snap_tol>\n"
+            "\t\t\t\t\t<flip_secondary>1</flip_secondary>\n"
+            "\t\t\t\t\t<gap_offset>0.2</gap_offset>\n\t\t\t\t</contact>"
+        )
+
     dt, steps = 0.0005, 20
     control_xml = (
         "\t\t\t<Control>\n\t\t\t\t<analysis>DYNAMIC</analysis>\n"
@@ -636,34 +658,40 @@ def mini_clip(stage="a", joints=True, lift=None):
             )
 
         bodies = ("Clip-Posterior", "Clip-Anterior", "Clip-Base")
-        later.append(
-            '\t\t<step id="2" name="Step02">\n' + control_xml + "\n\t\t\t<Loads>\n"
-            '\t\t\t\t<surface_load name="Valve Pressure - Reversed" surface="leaflets" type="pressure">\n'
-            f'\t\t\t\t\t<pressure lc="8">{-2 * CLIP_PRESSURE:g}</pressure>\n'
-            "\t\t\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
-            "\t\t\t\t\t<linear>0</linear>\n\t\t\t\t\t<shell_bottom>0</shell_bottom>\n\t\t\t\t</surface_load>\n"
-            "\t\t\t</Loads>\n\t\t\t<Rigid>\n"
-            + "\n".join(
-                [
-                    fixed("Step 2 Clip Posterior - Fixed", "Clip-Posterior", ("Ry", "Rv", "Rw")),
-                    fixed("Step 2 Clip Anterior - Fixed", "Clip-Anterior", ("Ry", "Rv", "Rw")),
-                    fixed("Step 2 Clip Base -Fixed", "Clip-Base", ("Ry", "Ru", "Rv", "Rw")),
-                ]
-                + [shift(f"Step 2 {rb.lower()}-x-disp", rb) for rb in bodies]
-                + [lifted(f"Step 2 {rb.lower()}-z-disp", rb) for rb in bodies]
-                + (
-                    []
-                    if joints
-                    else [
-                        turn("Step 2 clip-anterior-turn", "Clip-Anterior", -CLIP_ROTATION),
-                        turn("Step 2 clip-posterior-turn", "Clip-Posterior", CLIP_ROTATION),
+
+        def later_step(n, contacts=()):
+            return (
+                f'\t\t<step id="{n}" name="Step0{n}">\n' + control_xml + "\n\t\t\t<Loads>\n"
+                '\t\t\t\t<surface_load name="Valve Pressure - Reversed" surface="leaflets" type="pressure">\n'
+                f'\t\t\t\t\t<pressure lc="8">{-2 * CLIP_PRESSURE:g}</pressure>\n'
+                "\t\t\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t\t\t<linear>0</linear>\n\t\t\t\t\t<shell_bottom>0</shell_bottom>\n\t\t\t\t</surface_load>\n"
+                "\t\t\t</Loads>\n\t\t\t<Rigid>\n"
+                + "\n".join(
+                    [
+                        fixed(f"Step {n} Clip Posterior - Fixed", "Clip-Posterior", ("Ry", "Rv", "Rw")),
+                        fixed(f"Step {n} Clip Anterior - Fixed", "Clip-Anterior", ("Ry", "Rv", "Rw")),
+                        fixed(f"Step {n} Clip Base -Fixed", "Clip-Base", ("Ry", "Ru", "Rv", "Rw")),
                     ]
+                    + [shift(f"Step {n} {rb.lower()}-x-disp", rb) for rb in bodies]
+                    + [lifted(f"Step {n} {rb.lower()}-z-disp", rb) for rb in bodies]
+                    + (
+                        []
+                        if joints
+                        else [
+                            turn(f"Step {n} clip-anterior-turn", "Clip-Anterior", -CLIP_ROTATION),
+                            turn(f"Step {n} clip-posterior-turn", "Clip-Posterior", CLIP_ROTATION),
+                        ]
+                    )
                 )
+                + "\n\t\t\t</Rigid>\n\t\t\t<Contact>\n"
+                + "\n".join([potential("ContactPotential4", "ContactPotential4", 4, 0.2, 0.2), *contacts])
+                + "\n\t\t\t</Contact>\n\t\t</step>"
             )
-            + "\n\t\t\t</Rigid>\n\t\t\t<Contact>\n"
-            + potential("ContactPotential4", "ContactPotential4", 4, 0.2, 0.2)
-            + "\n\t\t\t</Contact>\n\t\t</step>"
-        )
+
+        later.append(later_step(2))
+        if stage >= "c":
+            later.append(later_step(3, [sticky("Sticky Anterior"), sticky("Sticky Posterior")]))
     stage_curves = (
         [
             load_curve(7, [(0.01, 0), (0.02, 1)]),
@@ -671,10 +699,26 @@ def mini_clip(stage="a", joints=True, lift=None):
         ]
         if stage >= "b"
         else []
-    )
+    ) + ([load_curve(9, [(0.02, 0), (0.021, 1)])] if stage >= "c" else [])
+    # The arms open by 0.01 and stay open; from stage c they close again in
+    # step 3 (the published curve closes them from 0.04 to 0.05).
+    opening = [(0, 0), (0.01, 1), (0.03, 1), (0.04, 1), (0.05, 0)] if stage < "c" else [(0, 0), (0.01, 1), (0.02, 1), (0.03, 0)]
     # The inner face of the posterior arm (toward y = 0), which turns up to
     # face the strips when the arm opens.
     arm_p_inner = arm_p.face_quads(1, 1)
+    # From stage c, the sticky grasps: each arm's inner face (primary) on its
+    # strip (secondary), as in the published input.
+    grasp = (
+        [
+            surface("arm_a_inner", arm_a.face_quads(1, 0)),
+            '\t\t<SurfacePair name="Sticky Anterior">\n\t\t\t<primary>arm_a_inner</primary>\n'
+            "\t\t\t<secondary>anterior</secondary>\n\t\t</SurfacePair>",
+            '\t\t<SurfacePair name="Sticky Posterior">\n\t\t\t<primary>arm_p_inner</primary>\n'
+            "\t\t\t<secondary>posterior</secondary>\n\t\t</SurfacePair>",
+        ]
+        if stage >= "c"
+        else []
+    )
     return deck(
         inspect.cleandoc(mini_clip.__doc__)
         + "".join("\n\n" + inspect.cleandoc(MINI_CLIP_STAGES[k]) for k in sorted(MINI_CLIP_STAGES) if k <= stage),
@@ -707,6 +751,7 @@ def mini_clip(stage="a", joints=True, lift=None):
                 "\t\t\t<secondary>posterior</secondary>\n\t\t</SurfacePair>",
                 '\t\t<SurfacePair name="ContactPotential4">\n\t\t\t<primary>leaflets</primary>\n'
                 "\t\t\t<secondary>arm_p_inner</secondary>\n\t\t</SurfacePair>",
+                *grasp,
             ),
             section(
                 "MeshDomains",
@@ -752,7 +797,7 @@ def mini_clip(stage="a", joints=True, lift=None):
             section("Step", step1, *later),
             section(
                 "LoadData",
-                load_curve(1, [(0, 0), (0.01, 1), (0.03, 1), (0.04, 1), (0.05, 0)]),
+                load_curve(1, opening),
                 load_curve(2, [(0, 0), (0.005, 1)], interpolate="SMOOTH"),
                 load_curve(3, [(0, 1), (0.05, 1)]),
                 load_curve(4, [(0, 0), (0.0099, 0), (0.01, 1)]),
@@ -794,4 +839,11 @@ def cases() -> dict:
         "mc_clip_b": (
             mini_clip("b"), 2, ["contact potential", "rigid revolute joint", "mass damping", "elastic-shell",
                                 "dynamic", "rigid_displacement", "multiple steps"]),  # fmt: skip
+        "mc_clip_c_turned": (
+            mini_clip("c", joints=False), 2, ["contact potential", "sticky", "rigid_rotation", "mass damping",
+                                              "elastic-shell", "dynamic", "rigid_displacement",
+                                              "multiple steps"]),  # fmt: skip
+        "mc_clip_c": (
+            mini_clip("c"), 2, ["contact potential", "sticky", "rigid revolute joint", "mass damping",
+                                "elastic-shell", "dynamic", "rigid_displacement", "multiple steps"]),  # fmt: skip
     }

@@ -1587,5 +1587,33 @@
    "rigid_displacement",
    "multiple steps"
   ]
+ },
+ {
+  "case": "mc_clip_c_turned",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "sticky",
+   "rigid_rotation",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
+  "case": "mc_clip_c",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "sticky",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
  }
 ]
