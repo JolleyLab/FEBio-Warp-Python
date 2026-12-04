@@ -4064,5 +4064,581 @@
    "three-field-shell",
    "pressure"
   ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
  }
 ]

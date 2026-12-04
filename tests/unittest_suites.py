@@ -55,6 +55,7 @@ DOMAINS = {
         "test_tri3_shell.py",
         "test_shell_closed_forms.py",
         "test_shell_eas_ans.py",
+        "test_patch_shell_compare.py",
         "test_run_path.py",
         "test_run_path_checks.py",
         "test_run_path_fem.py",
