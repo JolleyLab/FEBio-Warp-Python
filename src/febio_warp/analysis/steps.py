@@ -49,6 +49,7 @@ from ..constraints import (
     linear_constraints,
     node_distance,
     rigid,
+    rigid_cylinder,
     rigid_system,
     rigid_wall,
     slide_line,
@@ -460,6 +461,7 @@ def constraint_support(record, model):
         node_distance,
         linear_constraint_set,
         rigid_wall,
+        rigid_cylinder,
     )
     for module in modules:
         known = module.inspect_constraint(record, model)
@@ -1053,6 +1055,8 @@ def build_system(
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))
                 if r.type == rigid_wall.TYPE:
                     terms.append(rigid_wall.RigidWall(r, model, fields, device))
+                if r.type == rigid_cylinder.TYPE:
+                    terms.append(rigid_cylinder.RigidCylinder(r, model, fields, device))
                 if r.type == slide_line.TYPE:
                     terms.append(slide_line.SlideLine(r, model, fields, device))
                     terms[-1].tangent = slide_line_tangent
