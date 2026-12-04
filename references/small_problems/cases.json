@@ -1632,5 +1632,53 @@
    "rigid_displacement",
    "multiple steps"
   ]
+ },
+ {
+  "case": "sh_two_step_idle_map",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "prescribed displacement",
+   "NodeData",
+   "dynamic",
+   "nothing moves"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_prescribed",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_linear",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_distance",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "node distance",
+   "target",
+   "load curve"
+  ]
  }
 ]

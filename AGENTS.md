@@ -2,6 +2,8 @@
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [README](README.md) before changing code. This file holds the workflow instructions for coding agents; CONTRIBUTING.md is authoritative for style, testing and review. The layout follows the `AGENTS.md` files in [Warp](https://github.com/NVIDIA/warp/blob/main/AGENTS.md) and [Newton](https://github.com/newton-physics/newton/blob/main/AGENTS.md).
 
+Workflows that repeat are written as skills in `.agents/skills/`: porting a FEBio feature, a small case with its FEBio reference, an application run, and a review.
+
 ## Environment and tooling
 
 - Use `uv` for all commands. Prefer `uv run` to run Python (`uv run script.py`, `uv run -m module_name`), or activate `.venv` first. Do not use the system Python directly. Fall back to `venv` and `pip` only if `uv` is unavailable.

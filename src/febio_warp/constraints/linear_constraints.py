@@ -34,7 +34,13 @@ Same as FEBio
     moves nothing of the parent's pending change to the first right-hand
     side of a time step (AssembleStiffness adds K m_up only for a nonzero
     offset): a parent whose coefficient has changed with its load curve
-    takes its new value at the first update. So it does here.
+    takes its new value at the first update. So it does here. With an
+    offset that is not zero at the time being solved (constant, or on a
+    load curve, which FEBio reads wherever it reads the offset), m_up =
+    offset + sum a_k u_k - u_p is taken from the state the time step starts
+    from (PrepStep) and K m_up goes to the first right-hand side, as a
+    prescribed increment does; the parent's value after every update is
+    offset + sum a_k u_k.
 
 How it is built
     On the shared table of dependent entries (assembly/reduction.py,
@@ -48,11 +54,12 @@ How it is built
     marks the parent components DEPENDENT, rewrites the matrices when a
     coefficient follows a load curve, and writes the parents through the
     hook of the Newton loop (`incremental_update`), by the table's own
-    `spread`. It adds no force and no block.
+    `spread`, with the offsets as its lift. It adds no force and no block;
+    the first right-hand side of a time step gets the parents' own
+    increment through `first_lift`.
 
 Not implemented, and refused by the coverage report
-    A nonzero `offset` (the table has no place for the increment FEBio then
-    moves to the first right-hand side). A parent that is the child of
+    A parent that is the child of
     another constraint (refused by FEBio too), and, which FEBio accepts, a
     child at a node that is a parent in another component: the table rules
     by entry, FEBio by degree of freedom. A constraint declared in a step.
@@ -72,8 +79,9 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import warp as wp
 
-from ..assembly.reduction import Reduction
+from ..assembly.reduction import Reduction, vec3d
 from ..assembly.system import State, Term
 from ..discretization.fields import DEPENDENT, FREE
 from ..materials.status import OK
@@ -108,9 +116,12 @@ def read(record, model) -> dict:
             raise ValueError("a child_dof needs `dof`, `node` and `value`")
         lc = value.attrs.get("lc")
         children.append((index(child.get("node")), str(child.get("dof")), float(value.value), int(lc) if lc else None))
+    offset = record.child("offset")
+    lc = offset.attrs.get("lc") if offset is not None else None
     return {
         "parent": (index(record.get("node")), str(record.get("dof"))),
         "offset": float(record.get("offset", 0.0)),
+        "offset_lc": int(lc) if lc else None,
         "children": children,
     }
 
@@ -145,8 +156,6 @@ def inspect_condition(record, model, in_step: bool = False):
         return False, f"degree(s) of freedom {', '.join(other)}: only {', '.join(DOFS)} are read"
     if not mine["children"]:
         return False, "no child_dof"
-    if mine["offset"] != 0.0:
-        return False, "a nonzero offset is not built"
     parent = mine["parent"]
     if sum(1 for c in every if c["parent"] == parent) > 1:
         return False, "two linear constraints have the same parent"
@@ -174,9 +183,16 @@ def inspect_condition(record, model, in_step: bool = False):
         if parent[0] in nodes and (other_record.get(parent[1] + "_dof", 0) or other_record.get("dof") == parent[1]):
             return False, f"the parent is also named by the condition {other_record.name!r}"
     curve = any(lc is not None for _, _, _, lc in mine["children"])
+    offset = ""
+    if mine["offset_lc"] is not None:
+        offset = f", with an offset of {mine['offset']:g} on load curve {mine['offset_lc']}"
+    elif mine["offset"] != 0.0:
+        offset = f", with an offset of {mine['offset']:g}"
     return True, (
         f"by elimination: {parent[1]} of node {int(model.mesh.node_ids[parent[0]])} follows "
-        f"{len(mine['children'])} degree(s) of freedom" + (", with a coefficient on a load curve" if curve else "")
+        f"{len(mine['children'])} degree(s) of freedom"
+        + (", with a coefficient on a load curve" if curve else "")
+        + offset
     )
 
 
@@ -207,6 +223,8 @@ class LinearConstraints(Term):
         dependent, own, link_of = [], [], {}
         # One row per coefficient: (link, parent component, child component, value, load curve).
         self._coefficients = []
+        # One row per offset: (position of the dependent entry, component, value, load curve).
+        self._offsets = []
         for c in constraints:
             parent_entry, parent_comp = entry_of(*c["parent"])
             if parent_entry < 0:
@@ -216,6 +234,8 @@ class LinearConstraints(Term):
                 own.append([1.0, 1.0, 1.0])
             position = dependent.index(parent_entry)
             own[position][parent_comp] = 0.0
+            if c["offset"] != 0.0 or c["offset_lc"] is not None:
+                self._offsets.append((position, parent_comp, c["offset"], c["offset_lc"]))
             for node, dof, value, lc in c["children"]:
                 child_entry, child_comp = entry_of(node, dof)
                 if child_entry < 0:
@@ -242,6 +262,16 @@ class LinearConstraints(Term):
         self._time_dependent = any(lc is not None for *_, lc in self._coefficients)
         self._written_for = None
         self._write(0.0)
+        self._time = 0.0
+        self.offset = wp.zeros(len(dependent), dtype=vec3d, device=device) if self._offsets else None
+
+    def _offset_values(self, time: float) -> np.ndarray:
+        """The offsets at `time`, one row per dependent entry, zero on the
+        components it keeps."""
+        values = np.zeros((self.reduction.count, 3))
+        for position, comp, value, lc in self._offsets:
+            values[position, comp] += value * (1.0 if lc is None else float(self.model.load_controller(lc).value(time)))
+        return values
 
     def _write(self, time: float) -> None:
         """The matrices of the links with the coefficients at `time`: T has
@@ -263,7 +293,33 @@ class LinearConstraints(Term):
         # the first residual of a time step too (the manager reads the
         # current value wherever it assembles).
         self._write(state.time)
+        if self.offset is not None and self._time != state.time:
+            self.offset.assign(self._offset_values(state.time))
+        self._time = state.time
         return OK
+
+    def first_lift(self, u, time: float):
+        """FELinearConstraintManager::PrepStep and AssembleStiffness: for a
+        constraint whose offset is not zero at `time`, the increment its
+        parent has to make from `u`, the state the time step starts from,
+        m_up = offset + sum a_k u_k - u_p, as a lift of the table (one row per
+        dependent entry); FEBio moves K m_up to the first right-hand side.
+        None if no offset is nonzero at `time`, as FEBio skips it then."""
+        if not self._offsets:
+            return None
+        self._write(time)
+        offsets = self._offset_values(time)
+        if not offsets.any():
+            return None
+        x = wp.clone(u)
+        self.reduction.spread(x)  # sum a_k u_k at the parents, other components kept
+        dependent = self.reduction.dependent.numpy()
+        lift = (x.numpy()[dependent] - u.numpy()[dependent]) + offsets
+        # Only the components of the constraints with a nonzero offset.
+        nonzero = np.zeros_like(offsets, dtype=bool)
+        for position, comp, _value, _lc in self._offsets:
+            nonzero[position, comp] |= offsets[position, comp] != 0.0
+        return wp.array(np.where(nonzero, lift, 0.0), dtype=vec3d, device=self.device)
 
     def residual(self, state: State, history: Any, out) -> None:
         """Nothing: the constraint is in the table, not a force."""
@@ -273,7 +329,7 @@ class LinearConstraints(Term):
         solution: each parent takes the value its children give it. The
         table's `spread` is that sum, with the other components of the
         parent's entry kept."""
-        self.reduction.spread(u)
+        self.reduction.spread(u, self.offset)
 
     # -- beyond Term ---------------------------------------------------------
 
@@ -287,4 +343,6 @@ class LinearConstraints(Term):
         position = {int(e): k for k, e in enumerate(dependent)}
         for link, (i, m) in enumerate(zip(self.reduction.link_dependent.numpy(), self.reduction.link_master.numpy())):
             value[position[int(i)]] += T[link] @ u[int(m)]
+        if self._offsets:
+            value += self._offset_values(state.time)
         return float(abs((u[dependent] - value) * (1.0 - own)).max())

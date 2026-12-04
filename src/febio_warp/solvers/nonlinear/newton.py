@@ -993,19 +993,25 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     # first residual. (FEBio forms the stiffness first; both are taken at
     # the same state, so the order does not matter here.)
     reform_first = strategy.begin_step(settings)
+    # The increment the dependent entries have to make of their own at the
+    # start of this time step (a linear constraint with an offset that is
+    # not zero: FELinearConstraintManager::PrepStep), carried to the first
+    # right-hand side as a prescribed increment is. None without one.
+    lifts = [t.first_lift(u, time) for t in system.terms if hasattr(t, "first_lift")]
+    lift = next((x for x in lifts if x is not None), None)
     R = evaluate_residual()
     if reform_first:
         reform()
-        if any_prescribed:
+        if any_prescribed or lift is not None:
             # FEBio moves K * (prescribed increment) to the right-hand side.
-            system.apply_tangent(du_first, R, alpha=-1.0)
+            system.apply_tangent(du_first, R, alpha=-1.0, lift=lift)
             if not (settings.reform_each_time_step or strategy.max_ups == 0):
                 # Kept for a later step that does not start with a
                 # reformation: FEBio's m_Fd stays as the last reformation
                 # left it and is added to that step's first right-hand side.
                 strategy.Fd = wp.zeros(n, dtype=vec3d, device=device)
-                system.apply_tangent(du_first, strategy.Fd, alpha=-1.0)
-    elif any_prescribed and strategy.Fd is not None:
+                system.apply_tangent(du_first, strategy.Fd, alpha=-1.0, lift=lift)
+    elif (any_prescribed or lift is not None) and strategy.Fd is not None:
         wp.launch(_add, dim=n, inputs=[R, strategy.Fd], device=device)
     system.mask(R)
     normRi = normEi = normEm = 0.0

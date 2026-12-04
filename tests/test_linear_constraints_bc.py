@@ -140,7 +140,11 @@ class SuiteProblems(unittest.TestCase):
             notes = [e.note for e in rows(changed) if e.status == "not yet supported"]
             self.assertTrue(any(reason in note for note in notes), msg=f"{reason!r} not in {notes}")
 
-        refused(lambda c: c[0].set("offset", 0.1), "offset")
+        # An offset is read since December 4, 2026 (tests/test_suture_ring.py runs one on a load curve).
+        offset = copy.deepcopy(model)
+        constraints_of(offset)[0].set("offset", 0.1)
+        self.assertEqual(rows(offset)[0].status, "implemented")
+        self.assertIn("with an offset of 0.1", rows(offset)[0].note)
         refused(lambda c: c[0].child("child_dof").set("dof", "u"), "degree(s) of freedom u")
         # A child that is the parent of another constraint: an error in FEBio.
         refused(lambda c: c[0].child("child_dof").set("node", 6), "parent of another")
