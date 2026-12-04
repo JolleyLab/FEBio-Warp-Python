@@ -54,6 +54,18 @@ KEEP_FILES = (
     "bk_surface_reaction_force",
     "bm_cantilever_3d",
     "bm_spun_arm",
+    # The strain energy outputs of shells (generate_shell_energy.py).
+    "en_biaxial_tri3_isotropic_elastic",
+    "en_biaxial_tri3_neo_hookean",
+    "en_biaxial_tri3_mooney_rivlin_three",
+    "en_biaxial_quad4_isotropic_elastic",
+    "en_biaxial_quad4_neo_hookean",
+    "en_biaxial_quad4_mooney_rivlin_three",
+    "en_biaxial_quad4_viscoelastic",
+    "en_biaxial_quad4_prestrain",
+    "en_pressure_tri3",
+    "en_pressure_quad4",
+    "en_patch_mooney_rivlin",
 )
 
 RECORD = re.compile(

@@ -3955,5 +3955,114 @@
    "rhs",
    "shell displacement"
   ]
+ },
+ {
+  "case": "en_biaxial_tri3_isotropic_elastic",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "strain energy",
+   "isotropic_elastic",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_tri3_neo_hookean",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "strain energy",
+   "neo_hookean",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_tri3_mooney_rivlin_three",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "strain energy",
+   "mooney_rivlin_three",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_quad4_isotropic_elastic",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "isotropic_elastic",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_quad4_neo_hookean",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "neo_hookean",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_quad4_mooney_rivlin_three",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "mooney_rivlin_three",
+   "closed form"
+  ]
+ },
+ {
+  "case": "en_biaxial_quad4_viscoelastic",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "viscoelastic"
+  ]
+ },
+ {
+  "case": "en_biaxial_quad4_prestrain",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "prestrain"
+  ]
+ },
+ {
+  "case": "en_pressure_tri3",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "strain energy",
+   "neo_hookean",
+   "pressure"
+  ]
+ },
+ {
+  "case": "en_pressure_quad4",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "strain energy",
+   "neo_hookean",
+   "pressure"
+  ]
+ },
+ {
+  "case": "en_patch_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "strain energy",
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "pressure"
+  ]
  }
 ]
