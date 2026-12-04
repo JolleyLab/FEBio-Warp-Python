@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Two hundred and sixty-eight small FEBio 4.0 input files for features the FEBio test suite
+Three hundred and nineteen small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -40,9 +40,13 @@ the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic
 (`sm_tri3_*`, `sm_quad4_*`), Mooney-Rivlin on a shell domain without a type
 (`sm_*_mooney_rivlin_default`: `three-field-shell` on quad4, `elastic-shell` on tri3), and a bending
 series with three bulk moduli on both domains (`sm_*_bend_*`), and the 18-tri3 sheet of `sh_tri3_patch`
-in Mooney-Rivlin under pressure on both domains with three bulk moduli (`sm_patch_mooney_rivlin_*`). FEBio-Warp refuses uncoupled materials
-on shells, so these are not compared with it; `tests/test_shell_materials.py` holds the references to
-what docs/design/elements.md (section 5, "Uncoupled materials on shells") says they show.
+in Mooney-Rivlin under pressure on both domains with three bulk moduli (`sm_patch_mooney_rivlin_*`)
+and in each of the other five on `three-field-shell` (`sm_patch_<material>`), one tri3 and one quad4
+`three-field-shell` element stretched and under a pressure (`sm_<shape>_three_<load>`), the same sheet as 9
+quad4 without a type (`sm_patch_quad4_mooney_rivlin`), and as 72 tri3 (`sm_patch_fine_mooney_rivlin_three`). FEBio-Warp runs `three-field-shell` and refuses
+an uncoupled material on `elastic-shell`; `tests/test_shell_materials.py` compares it with the cases it
+runs and holds the others to what docs/design/elements.md (section 5, "Uncoupled materials on shells")
+says they show.
 The coupled patch materials (isotropic Lee-Sacks, HGO unconstrained with axes per element,
 Fung-ortho-compressible, Ogden unconstrained) on one tri3 element (`sm_tri3_<material>`) and on the
 18 tri3 of the `sh_tri3_patch` sheet under a pressure (`sm_patch_<material>`) are compared with

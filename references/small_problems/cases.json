@@ -2757,6 +2757,50 @@
   ]
  },
  {
+  "case": "sm_tri3_three_stretch",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "stretch"
+  ]
+ },
+ {
+  "case": "sm_tri3_three_pressure",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_quad4_three_stretch",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "stretch"
+  ]
+ },
+ {
+  "case": "sm_quad4_three_pressure",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
   "case": "sm_tri3_bend_elastic_k310",
   "tier": 2,
   "tags": [
@@ -2963,6 +3007,83 @@
    "Ogden unconstrained",
    "elastic-shell",
    "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_ogden_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_veronda_westmann",
+  "tier": 2,
+  "tags": [
+   "Veronda-Westmann",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_hgo_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_trans_iso_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "trans iso Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_fung_orthotropic",
+  "tier": 2,
+  "tags": [
+   "Fung orthotropic",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_fine_mooney_rivlin_three",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_quad4_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "shell domain without a type",
+   "quad4",
+   "uncoupled",
    "pressure"
   ]
  },

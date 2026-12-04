@@ -6,12 +6,16 @@ Inputs written by references/small_problems/generate_shell_materials.py,
 references from FEBio 4.13.0 at e4df3f8 (the pinned build).
 
 Uncoupled materials (docs/design/elements.md, section 5, "Uncoupled
-materials on shells"). FEBio runs them on `elastic-shell` with the
-material's own pointwise pressure, and by default puts them on
-`three-field-shell` for quad4 and on `elastic-shell` for tri3. The
-pointwise form locks as the bulk modulus grows. Not built here: the
-refusal stays, and the tests hold it and hold the stored references to
-what the note says they show (decision E7 of the note).
+materials on shells", decision E7). FEBio runs them on `elastic-shell` with
+the material's own pressure at each point, and on `three-field-shell` with
+one pressure per element; without a type it takes `three-field-shell` for
+quad4 and `elastic-shell` for tri3. The pointwise form locks as the bulk
+modulus grows, which the references show and the tests hold. Built:
+`three-field-shell`, by name or as FEBio's default for quad4, in static
+steps; compared with FEBio on a bending series in the bulk modulus on both
+shapes, on the tri3 sheet and on a quad4 sheet. Refused, with a message
+that names `three-field-shell`: an uncoupled material on `elastic-shell`,
+by name or as FEBio's default for tri3.
 
 Coupled patch materials on tri3 `elastic-shell`: isotropic Lee-Sacks, HGO
 unconstrained with axes per element (<ElementData type="mat_axis">),
@@ -33,7 +37,8 @@ import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.io import read_feb
+from febio_warp.compiled import SHELL_POINTWISE_NOTE
+from febio_warp.io import read_feb, read_feb_string
 from febio_warp.materials.febio import bind_material, element_axes
 from febio_warp.materials.geometry import axes_from_element_vectors
 from febio_warp.sensitivity.check import check_parameter_gradients
@@ -65,18 +70,33 @@ def free_deflection(case):
     return u[moved, 2]
 
 
-class UncoupledOnShellsTests(unittest.TestCase):
-    def test_refused_on_tri3_and_quad4(self):
-        """The coverage report refuses every uncoupled material on both
-        shapes, with or without the domain's type."""
-        cases = [f"sm_{shape}_{m}" for shape in ("tri3", "quad4") for m in UNCOUPLED]
-        cases += ["sm_tri3_mooney_rivlin_default", "sm_quad4_mooney_rivlin_default"]
-        for case in cases:
-            with self.subTest(case):
-                report = inspect_model(read_feb(CASES / "inputs" / f"{case}.feb"))
-                self.assertFalse(report.runnable)
-                notes = [e.note for e in report.missing()]
-                self.assertIn("uncoupled; needs a multi-field element", notes, msg=report.table())
+def model_of(case):
+    reference(case)  # the input is the one the reference came from
+    return read_feb(CASES / "inputs" / f"{case}.feb")
+
+
+def compare(test, case, tolerance):
+    """Displacement of every node and stress of every element at every
+    state against FEBio's log, to `tolerance` of the largest value."""
+    ref, model = reference(case), model_of(case)
+    report = inspect_model(model)
+    test.assertTrue(report.runnable, msg=report.table())
+    results = run(build_system(model, device=DEVICE))
+    parts = [b.name for b in model.mesh.blocks]
+    get = {
+        "ux": lambda s: s.displacement,
+        "sx": lambda s: np.concatenate([np.asarray(s.stress[part]).reshape(-1, 6) for part in parts]),
+    }
+    for rec in ref["records"]:
+        logged = np.array(rec["values"])
+        mine = np.stack([get[rec["data"][0]](s) for s in results.states]).reshape(logged.shape)
+        with test.subTest(case=case, record=rec["data"][0]):
+            test.assertGreater(abs(logged).max(), 1e-4)  # the record is not near zero
+            np.testing.assert_allclose(mine, logged, rtol=0, atol=tolerance * abs(logged).max())
+
+
+class UncoupledReferenceTests(unittest.TestCase):
+    """What FEBio's references show, on their own (no run here)."""
 
     def test_febio_default_domain_by_shape(self):
         """Without a type FEBio runs tri3 on `elastic-shell` (the reference
@@ -120,29 +140,75 @@ class UncoupledOnShellsTests(unittest.TestCase):
             self.assertTrue(low < ratio < high, msg=f"k {k}: {ratio}")
 
 
-def model_of(case):
-    reference(case)  # the input is the one the reference came from
-    return read_feb(CASES / "inputs" / f"{case}.feb")
+class UncoupledOnShellsTests(unittest.TestCase):
+    """Measured on CPU (December 4, 2026), largest difference over all states
+    as a fraction of the largest value: one element stretched or under a
+    pressure 2e-11 or less; one quad4 without a type 4e-12; the
+    bending series on three-field-shell 6e-10 or less (the stress at
+    k / mu of 1600); the sheets 8e-12 or less."""
 
+    def test_domain_by_type_and_shape(self):
+        """The coverage report runs the part on three-field-shell where FEBio
+        does (by name, or quad4 without a type) and refuses an uncoupled
+        material on elastic-shell (by name, or tri3 without a type)."""
+        for case, want in (
+            ("sm_quad4_mooney_rivlin_default", "three-field-shell, quad4"),
+            ("sm_tri3_bend_three_k5000", "three-field-shell, tri3"),
+            ("sm_quad4_bend_three_k5000", "three-field-shell, quad4"),
+        ):
+            with self.subTest(case):
+                report = inspect_model(model_of(case))
+                self.assertTrue(report.runnable, msg=report.table())
+                self.assertIn(want, [e.febio_name for e in report.entries if e.category == "domain"])
+        cases = [f"sm_{shape}_{m}" for shape in ("tri3", "quad4") for m in UNCOUPLED]
+        cases += ["sm_tri3_mooney_rivlin_default", "sm_tri3_bend_elastic_k5000", "sm_patch_mooney_rivlin_elastic_k5000"]
+        for case in cases:
+            with self.subTest(case):
+                report = inspect_model(model_of(case))
+                self.assertFalse(report.runnable)
+                self.assertIn(SHELL_POINTWISE_NOTE, [e.note for e in report.missing()], msg=report.table())
 
-def compare(test, case, tolerance):
-    """Displacement of every node and stress of every element at every
-    state against FEBio's log, to `tolerance` of the largest value."""
-    ref, model = reference(case), model_of(case)
-    report = inspect_model(model)
-    test.assertTrue(report.runnable, msg=report.table())
-    results = run(build_system(model, device=DEVICE))
-    parts = [b.name for b in model.mesh.blocks]
-    get = {
-        "ux": lambda s: s.displacement,
-        "sx": lambda s: np.concatenate([np.asarray(s.stress[part]).reshape(-1, 6) for part in parts]),
-    }
-    for rec in ref["records"]:
-        logged = np.array(rec["values"])
-        mine = np.stack([get[rec["data"][0]](s) for s in results.states]).reshape(logged.shape)
-        with test.subTest(case=case, record=rec["data"][0]):
-            test.assertGreater(abs(logged).max(), 1e-3)
-            np.testing.assert_allclose(mine, logged, rtol=0, atol=tolerance * abs(logged).max())
+    def test_basics_on_one_element(self):
+        """Mooney-Rivlin at k / mu of 16 on one tri3 and one quad4
+        three-field-shell: stretched, then under a small pressure. Measured on
+        CPU: 3e-13 and 3e-12 (stretch), 2e-11 or less (pressure)."""
+        for shape in ("tri3", "quad4"):
+            for load in ("stretch", "pressure"):
+                compare(self, f"sm_{shape}_three_{load}", 1e-9)
+
+    def test_single_elements_on_three_field_shell(self):
+        compare(self, "sm_quad4_mooney_rivlin_default", 1e-9)
+        for shape in ("tri3", "quad4"):
+            for k in (310, 5000, 500000):
+                compare(self, f"sm_{shape}_bend_three_k{k}", 1e-8)
+
+    def test_mooney_rivlin_sheets(self):
+        for k in (310, 5000, 50000):
+            compare(self, f"sm_patch_mooney_rivlin_three_k{k}", 1e-9)
+        compare(self, "sm_patch_quad4_mooney_rivlin", 1e-9)
+        compare(self, "sm_patch_fine_mooney_rivlin_three", 1e-9)  # 72 tri3
+
+    @comprehensive_tier("five more sheets of 18 tri3 under pressure; up to 18 seconds each to compile")
+    def test_sheets_under_pressure(self):
+        for key in UNCOUPLED[1:]:
+            compare(self, f"sm_patch_{key}", 1e-9)
+
+    def test_three_field_shell_refused_in_a_dynamic_step(self):
+        """FEBio's three-field shell has dynamic terms of its own (the
+        dilatation at the end of the step, no alpha_f in its stiffness),
+        which are not built. A coupled material on elastic-shell is not
+        refused for it."""
+        why = "three-field-shell in a dynamic step: FEBio's dynamic terms of this domain are not built"
+        for case, refused in (
+            ("sm_quad4_mooney_rivlin_default", True),
+            ("sm_tri3_bend_three_k5000", True),
+            ("sm_tri3_lee_sacks", False),
+        ):
+            with self.subTest(case):
+                text = (CASES / "inputs" / f"{case}.feb").read_text()
+                self.assertIn("<analysis>STATIC</analysis>", text)
+                report = inspect_model(read_feb_string(text.replace("STATIC", "DYNAMIC")))
+                self.assertEqual(why in [e.note for e in report.missing()], refused, msg=report.table())
 
 
 class CoupledOnTri3Tests(unittest.TestCase):
@@ -219,13 +285,13 @@ def deflection_output(system, states):
 
 
 class GradientTests(unittest.TestCase):
-    def check(self, case, tolerance):
+    def check(self, case, tolerance, count=4, parameters=("Part1.material",)):
         system = build_system(model_of(case), device=DEVICE)
         _, states = run(system, keep_states=True)
         rows = check_parameter_gradients(
-            system, deflection_output(system, states), rel_step=1e-5, parameters=["Part1.material"]
+            system, deflection_output(system, states), rel_step=1e-5, parameters=list(parameters)
         )
-        self.assertGreater(len(rows), 3)
+        self.assertGreaterEqual(len(rows), count)
         for r in rows:
             self.assertNotEqual(r.adjoint, 0.0, msg=f"{r.index}")
             self.assertLess(r.relative_error, tolerance, msg=f"{case} {r.index}")
@@ -245,6 +311,18 @@ class GradientTests(unittest.TestCase):
         form, so convergence is linear) and the check gave 5e-6 for every
         step size; the input now sets 1e-40 (generate_shell_materials.py)."""
         self.check("sm_patch_hgo_unconstrained", 1e-6)
+
+    def test_mooney_rivlin_and_pressure_on_three_field_sheets(self):
+        """c1, c2 and k of Mooney-Rivlin and the pressure, through the tri3
+        sheet at k / mu of 16 and the quad4 sheet without a type, both on
+        three-field-shell. Measured on CPU: 1.9e-8 relative or less on tri3;
+        on quad4 2.1e-9 or less, but 7.7e-7 for k, whose derivative is a
+        millionth of that of c1 (central differences resolve it to that)."""
+        both = ("Part1.material", "inflate.pressure")
+        with self.subTest("tri3"):
+            self.check("sm_patch_mooney_rivlin_three_k5000", 1e-6, count=4, parameters=both)
+        with self.subTest("quad4"):
+            self.check("sm_patch_quad4_mooney_rivlin", 1e-5, count=4, parameters=both)
 
 
 if __name__ == "__main__":

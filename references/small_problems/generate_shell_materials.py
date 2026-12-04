@@ -13,13 +13,18 @@ Cases
                            material (FESolidDomainFactory). With an
                            uncoupled material that is "elastic-shell" on
                            tri3 and "three-field-shell" on quad4
+    sm_<shape>_three_<stretch|pressure>
+                           Mooney-Rivlin on one `three-field-shell` element,
+                           stretched or under a small pressure: the basics
     sm_patch_<material>    the 18 tri3 of sh_tri3_patch under a pressure
 
 The uncoupled materials (Mooney-Rivlin, Ogden, Veronda-Westmann,
 Holzapfel-Gasser-Ogden, trans iso Mooney-Rivlin, Fung orthotropic) are run on
-one element of each shape. The coupled ones (isotropic Lee-Sacks, HGO
-unconstrained with axes per element, Fung-ortho-compressible, Ogden
-unconstrained) on one tri3 and on the sheet.
+one element of each shape and on the sheet (Mooney-Rivlin on both shell
+domains at three bulk moduli and as 9 quad4 without a type, the others on
+`three-field-shell` at k / mu of about 16). The coupled
+ones (isotropic Lee-Sacks, HGO unconstrained with axes per element,
+Fung-ortho-compressible, Ogden unconstrained) on one tri3 and on the sheet.
 """
 
 import inspect
@@ -79,13 +84,29 @@ COUPLED = {
 #: Sheets whose residual is small in absolute terms (HGO: c = 0.00764 under a
 #: pressure of 2e-4): FEBio's default `min_residual` of 1e-20 would end the
 #: iterations of a time step before dtol and etol are met, so it is lowered.
-LOW_MIN_RESIDUAL = ("hgo_unconstrained",)
+LOW_MIN_RESIDUAL = ("hgo_unconstrained", "hgo_uncoupled_rotated", "trans_iso_mooney_rivlin")
 
 #: The sheet with Mooney-Rivlin on both shell domains (decision E7 of
 #: docs/design/elements.md): the pressure, and the bulk moduli, k / mu of
 #: about 1, 16 and 160 (c1 + c2 = 155, so the small-strain mu is 310).
 SHEET_PRESSURE = {**COUPLED, "mooney_rivlin": 0.3}
 SHEET_K = (310, 5000, 50000)
+
+#: The other uncoupled materials on the sheet, on `three-field-shell`
+#: (decision E7 of docs/design/elements.md), at k / mu of about 16 as
+#: Mooney-Rivlin's 5000 / 310, with mu the small-strain shear modulus: of the
+#: whole material for Ogden (sum c_i m_i / 2 = 75), Veronda-Westmann
+#: (c1 c2 = 68) and Fung orthotropic (G of 60 to 100, taken as 80); of the
+#: matrix for HGO (c = 0.00764) and trans iso Mooney-Rivlin (2 (c1 + c2) =
+#: 11.1), whose fibers are stiffer. Per material: (pressure, k).
+SHEET_UNCOUPLED = {
+    "ogden_uncoupled": (0.1, 1200),
+    "veronda_westmann": (0.2, 1100),
+    "hgo_uncoupled_rotated": (2e-4, 0.12),
+    "trans_iso_mooney_rivlin": (5e-3, 180),
+    "fung_orthotropic": (0.2, 1300),
+}
+SHEET_PRESSURE.update({key: p for key, (p, _) in SHEET_UNCOUPLED.items()})
 
 #: Element axes are written for these materials (ElementData mat_axis).
 ELEMENT_AXES = ("hgo_unconstrained",)
@@ -168,8 +189,8 @@ def single_element(shape, mat_key, domain_type="elastic-shell", loads=None, over
         domain = "the domain without a type"
         why = (
             "Without a type FEBio picks the domain class from the element and the material\n"
-            "(FESolidDomainFactory::CreateDomain): with an uncoupled material, \"elastic-shell\"\n"
-            "on tri3 and \"three-field-shell\" on quad4 (FEModelBuilder: m_b3field_quad is\n"
+            '(FESolidDomainFactory::CreateDomain): with an uncoupled material, "elastic-shell"\n'
+            'on tri3 and "three-field-shell" on quad4 (FEModelBuilder: m_b3field_quad is\n'
             "true and m_b3field_tri false by default)."
         )
     doc = doc or inspect.cleandoc(single_element.__doc__).format(
@@ -220,6 +241,82 @@ def single_element(shape, mat_key, domain_type="elastic-shell", loads=None, over
     )
 
 
+#: The basic cases of `three-field-shell` (decision E7 of
+#: docs/design/elements.md): Mooney-Rivlin at k / mu of about 16, one element
+#: stretched, then one element under a small follower pressure.
+BASIC_PULL = 0.15
+BASIC_PRESSURE = 0.05
+
+
+def basic(shape, load):
+    """One {shape} shell element of Mooney-Rivlin on `three-field-shell`, {what}.
+
+    The element is tipped out of the xy plane. The edge at x = 0 is clamped
+    on both faces (displacement and shell displacement).
+    {how}
+    Ten static steps, thickness {thickness:g} from the domain, k = 5000
+    against c1 + c2 = 155 (k / mu about 16).
+
+    FEBio-Warp is compared with FEBio on the displacement of every node and
+    the stress of the element (the mean over its integration points).
+    """
+    nodes, clamped, free = (TRI3, TRI3_CLAMPED, TRI3_FREE) if shape == "tri3" else (QUAD4, QUAD4_CLAMPED, QUAD4_FREE)
+    if load == "stretch":
+        what = "stretched"
+        how = (
+            f"Both faces of the other {'node' if len(free) == 1 else 'two nodes'} are pulled {BASIC_PULL:g} in x by a\n"
+            "prescribed displacement and shell displacement, free in y and z."
+        )
+    else:
+        what = "under a pressure"
+        how = f"A follower pressure of {BASIC_PRESSURE:g} on the front face; the other nodes are free."
+    doc = inspect.cleandoc(basic.__doc__).format(shape=shape, what=what, how=how, thickness=THICKNESS)
+    node_rows = "\n".join(f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in nodes.items())
+    elem = [int(i) for i in nodes]
+    mesh = [
+        f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+        f'\t\t<Elements type="{shape}" name="Part1">\n\t\t\t<elem id="1">{",".join(map(str, elem))}</elem>\n\t\t</Elements>',
+        nodeset("clamped", clamped),
+    ]
+    boundary = list(_clamp("clamped"))
+    loads = []
+    if load == "stretch":
+        mesh.append(nodeset("free", free))
+        for name, kind, dof in (
+            ("pull", "prescribed displacement", "x"),
+            ("pull_back", "prescribed shell displacement", "sx"),
+        ):
+            boundary.append(
+                f'\t\t<bc name="{name}" node_set="free" type="{kind}">\n'
+                f'\t\t\t<dof>{dof}</dof>\n\t\t\t<value lc="1">{BASIC_PULL:g}</value>\n'
+                "\t\t\t<relative>0</relative>\n\t\t</bc>"
+            )
+    else:
+        mesh.append(_facet_surface("loaded", [elem]))
+        loads.append(
+            section(
+                "Loads",
+                '\t\t<surface_load name="inflate" surface="loaded" type="pressure">\n'
+                f'\t\t\t<pressure lc="1">{BASIC_PRESSURE:g}</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</surface_load>",
+            )
+        )
+    return deck(
+        doc,
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "mooney_rivlin")),
+            section("Mesh", *mesh),
+            _domain("three-field-shell"),
+            section("Boundary", *boundary),
+            *loads,
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
 #: The bulk moduli of the bending series (Mooney-Rivlin, c1 + c2 = 155, so the
 #: small-strain shear modulus is 310): k / mu of about 1, 16 and 1600.
 BEND_K = (310, 5000, 500000)
@@ -244,18 +341,20 @@ def bend(shape, domain_type, k):
     return single_element(shape, "mooney_rivlin", domain_type, loads=(0.0, BEND_FORCE), overrides={"k": k}, doc=doc)
 
 
-def patch(mat_key, domain_type="elastic-shell", overrides=None):
-    """The tri3 sheet of sh_tri3_patch in {material}, under a pressure.
+def patch(mat_key, domain_type="elastic-shell", overrides=None, shape="tri3", n=3):
+    """The {shape} sheet of sh_tri3_patch in {material}, under a pressure.
 
-    The curved sheet z = 0.2 x^2 + 0.1 x y over the unit square, 3 x 3 cells
-    cut into 18 tri3 `{domain}` elements, thickness {thickness:g}. The
+    The curved sheet z = 0.2 x^2 + 0.1 x y over the unit square, {n} x {n} cells
+    {cells} elements, thickness {thickness:g}. The
     edge x = 0 is clamped on both faces. A follower pressure of {p:g} on the
     front face of every facet, ramped over ten static steps. {axes}{residual}{k}
     """
-    n = 3
     sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
     triangles = []
     for c in sheet.elems.values():
+        if shape == "quad4":
+            triangles.append(list(c))
+            continue
         triangles.append([c[0], c[1], c[2]])
         triangles.append([c[0], c[2], c[3]])
     axes = (
@@ -264,18 +363,27 @@ def patch(mat_key, domain_type="elastic-shell", overrides=None):
         if mat_key in ELEMENT_AXES
         else ""
     )
-    doc = inspect.cleandoc(patch.__doc__).format(
-        material=MATERIALS[mat_key][0],
-        thickness=THICKNESS,
-        p=SHEET_PRESSURE[mat_key],
-        domain=domain_type,
-        k=(
+    if overrides and mat_key != "mooney_rivlin":
+        k = f"\n\nThe bulk modulus is k = {overrides['k']:g}, about 16 times the small-strain shear modulus"
+        k += " (of the matrix)." if mat_key in ("hgo_uncoupled_rotated", "trans_iso_mooney_rivlin") else "."
+    elif overrides:
+        k = (
             f"\n\nThe bulk modulus is k = {overrides['k']:g}. On `elastic-shell` the material's pressure is\n"
             "U'(J) at each integration point, on `three-field-shell` one per element (U' of the\n"
             "element's mean dilatation); the deflections of the two show the locking of the first."
-            if overrides
-            else ""
-        ),
+        )
+    else:
+        k = ""
+    if shape == "quad4":
+        k += "\n\nThe ShellDomain has no type: FEBio runs an uncoupled material on quad4 as three-field-shell."
+    doc = inspect.cleandoc(patch.__doc__).format(
+        shape=shape,
+        n=n,
+        cells=(f"cut into {2 * n * n} tri3 `{domain_type}`" if shape == "tri3" else f"as {n * n} quad4 shell"),
+        material=MATERIALS[mat_key][0],
+        thickness=THICKNESS,
+        p=SHEET_PRESSURE[mat_key],
+        k=k,
         axes=axes,
         residual=(
             "\n\nThe residual is small in absolute terms, so min_residual is 1e-40: with FEBio's\n"
@@ -297,7 +405,7 @@ def patch(mat_key, domain_type="elastic-shell", overrides=None):
             section(
                 "Mesh",
                 f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
-                f'\t\t<Elements type="tri3" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                f'\t\t<Elements type="{shape}" name="Part1">\n{elem_rows}\n\t\t</Elements>',
                 nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
                 _facet_surface("loaded", triangles),
             ),
@@ -326,13 +434,24 @@ def cases():
     for key in UNCOUPLED:
         ftype = MATERIALS[key][0]
         for shape in ("tri3", "quad4"):
-            out[f"sm_{shape}_{_name(key)}"] = (single_element(shape, key), 2, [ftype, "elastic-shell", shape, "uncoupled"])
+            out[f"sm_{shape}_{_name(key)}"] = (
+                single_element(shape, key),
+                2,
+                [ftype, "elastic-shell", shape, "uncoupled"],
+            )
     for shape in ("tri3", "quad4"):
         out[f"sm_{shape}_mooney_rivlin_default"] = (
             single_element(shape, "mooney_rivlin", domain_type=None),
             2,
             ["Mooney-Rivlin", "shell domain without a type", shape, "uncoupled"],
         )
+    for shape in ("tri3", "quad4"):
+        for load in ("stretch", "pressure"):
+            out[f"sm_{shape}_three_{load}"] = (
+                basic(shape, load),
+                2,
+                ["Mooney-Rivlin", "three-field-shell", shape, "uncoupled", load],
+            )
     for shape in ("tri3", "quad4"):
         for domain_type in ("elastic-shell", "three-field-shell"):
             for k in BEND_K:
@@ -346,6 +465,24 @@ def cases():
         tags = [ftype, "elastic-shell", "tri3"] + (["ElementData mat_axis"] if key in ELEMENT_AXES else [])
         out[f"sm_tri3_{key}"] = (single_element("tri3", key), 2, tags)
         out[f"sm_patch_{key}"] = (patch(key), 2, [*tags, "pressure"])
+    for key, (_, k) in SHEET_UNCOUPLED.items():
+        out[f"sm_patch_{_name(key)}"] = (
+            patch(key, "three-field-shell", overrides={"k": k}),
+            2,
+            [MATERIALS[key][0], "three-field-shell", "tri3", "uncoupled", "pressure"],
+        )
+    # The tri3 sheet on a finer mesh, 6 x 6 cells (72 tri3), at k / mu of 16.
+    out["sm_patch_fine_mooney_rivlin_three"] = (
+        patch("mooney_rivlin", "three-field-shell", overrides={"k": 5000}, n=6),
+        2,
+        ["Mooney-Rivlin", "three-field-shell", "tri3", "uncoupled", "pressure"],
+    )
+    # The same sheet as 9 quad4, without a type: FEBio's three-field shell.
+    out["sm_patch_quad4_mooney_rivlin"] = (
+        patch("mooney_rivlin", None, shape="quad4"),
+        2,
+        ["Mooney-Rivlin", "shell domain without a type", "quad4", "uncoupled", "pressure"],
+    )
     for domain_type in ("elastic-shell", "three-field-shell"):
         for k in SHEET_K:
             out[f"sm_patch_mooney_rivlin_{domain_type.split('-')[0]}_k{k}"] = (

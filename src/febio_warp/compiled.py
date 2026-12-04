@@ -16,7 +16,7 @@ model (output history now; reverse-mode differentiation later).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -152,6 +152,35 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
             return IMPLEMENTED, f"{form}: holds {what}, with FEBio's tangent (constraints/rigid_revolute.py)"
         return NOT_SUPPORTED, ""
     return NOT_SUPPORTED, ""
+
+
+#: Shell shapes and the domain FEBio gives an uncoupled material on each
+#: when the ShellDomain names no type (FESolidDomainFactory::CreateDomain
+#: with FEModelBuilder's defaults: m_b3field_quad true, m_b3field_tri and
+#: m_b3field_shell false).
+SHELL_UNCOUPLED_DEFAULT = {"quad4": "three-field-shell", "tri3": "elastic-shell"}
+
+
+def shell_uncoupled_domain(block, dom):
+    """The domain class FEBio runs an uncoupled material on for a shell
+    part: "elastic-shell" or "three-field-shell", or None for a part that is
+    not a tri3 or quad4 shell. A `type` on the ShellDomain is taken as it is
+    (FEBioMeshDomainsSection4::ParseShellDomainSection, CreateDomainExplicit);
+    without one, FEBio's default for the shape. Decision E7 of
+    docs/design/elements.md."""
+    if dom.kind != "ShellDomain" or block.febio_type not in SHELL_UNCOUPLED_DEFAULT:
+        return None
+    return dom.params.attrs.get("type") or SHELL_UNCOUPLED_DEFAULT[block.febio_type]
+
+
+#: The refusal of an uncoupled material on a shell part FEBio runs as
+#: "elastic-shell" (by name, or tri3 without a type): FEBio takes the pressure
+#: U'(J) at each point there (FEUncoupledMaterial::Stress), which locks
+#: (docs/design/elements.md, section 5). Not built (decision E7).
+SHELL_POINTWISE_NOTE = (
+    "uncoupled on elastic-shell: FEBio's pressure at each point, which locks, is not built; "
+    'name type="three-field-shell" on the ShellDomain to run it'
+)
 
 
 def inspect(
@@ -310,9 +339,11 @@ def inspect(
             continue
         three_field = three_field_support is not None and three_field_support(model, block, dom)
         if three_field:
-            # An uncoupled material on hex8 or penta6: FEBio's three-field
-            # solid, by default or by name (elements/three_field_domain.py).
-            rep.add("domain", f"three-field-solid, {block.febio_type}", IMPLEMENTED, where)
+            # An uncoupled material on hex8 or penta6, or on a quad4 or tri3
+            # shell: FEBio's three-field solid or shell, by default or by
+            # name (elements/three_field_domain.py).
+            kind = "three-field-shell" if dom.kind == "ShellDomain" else "three-field-solid"
+            rep.add("domain", f"{kind}, {block.febio_type}", IMPLEMENTED, where)
         elif dom.kind == "SolidDomain" and block.febio_type == "hex8" and dtype in (None, "elastic-solid"):
             rep.add("domain", "elastic-solid, hex8", IMPLEMENTED, where)
         elif dom.kind == "ShellDomain" and block.febio_type == "quad4" and dtype in (None, "elastic-shell"):
@@ -367,6 +398,11 @@ def inspect(
         # with compile: materials/febio.py. A solid mixture is reported with
         # its children's parameters under FEBio-style names (solid[0].E).
         bound, issues = bind_material(mat, model, uncoupled=bool(three_field))
+        if shell_uncoupled_domain(block, dom) == "elastic-shell":
+            issues = [
+                replace(i, note=SHELL_POINTWISE_NOTE) if i.note == "uncoupled; needs a multi-field element" else i
+                for i in issues
+            ]
         # Axes per element from mesh data, for this part (materials/febio.py,
         # element_axes).
         _, axis_issues = element_axes(model, block, bound)

@@ -92,6 +92,9 @@ vec3d = wp.vec3d
 mat33d = wp.mat33d
 
 TYPE = "three-field-solid"
+# FE3FieldElasticShellDomain: the same element pass on the solid a shell's two
+# faces make (quad4 as hex8, tri3 as penta6), in static steps only.
+SHELL_TYPE = "three-field-shell"
 #: Element shapes FEBio runs an uncoupled material on as three-field by
 #: default (FESolidDomainFactory), of those this code has.
 ELEMENTS = ("hex8", "penta6")
@@ -338,18 +341,35 @@ def _make_kernels(bound, nodes: int, points: int):
 
 
 class ThreeFieldDomain(BrickDomain):
-    """FEBio "three-field-solid" on hex8 or penta6, with an uncoupled material."""
+    """FEBio "three-field-solid" on hex8 or penta6, or "three-field-shell" on
+    quad4 or tri3, with an uncoupled material.
+
+    A shell part comes as the solid of its two faces, as for "elastic-shell"
+    (X and emap of the back and the front face; analysis/steps.py,
+    select_domain), and `shell` is True. FE3FieldElasticShellDomain has the
+    same element dilatation eJ = v / V, pressure U'(eJ) and dilatational
+    stiffness, over the same points this code uses for "elastic-shell". It
+    differs where alpha_f is
+    below 1 (eJ at the end of the step, no alpha_f in the stiffness), so the
+    coverage report refuses it in a dynamic step (decision E7 of
+    docs/design/elements.md). Checked against FEBio on the sm_* cases of
+    references/small_problems (tests/test_shell_materials.py).
+    """
 
     # FE3FieldElasticSolidDomain::UpdateElementStress sets the velocity of a
     # material point in every analysis type, where the solid domain it
     # derives from does so in a dynamic step only (Term.static_velocity_update).
+    # FE3FieldElasticShellDomain sets it only in a dynamic step.
     static_velocity_update = True
 
-    def __init__(self, name, bound, X, emap, n_entries, model, device, element: str = "hex8"):
+    def __init__(self, name, bound, X, emap, n_entries, model, device, element: str = "hex8", shell: bool = False):
         if bound.model.formulation != "uncoupled":
             raise ValueError("the three-field solid is for an uncoupled material")
-        super().__init__(name, "elastic-solid", bound, X, emap, n_entries, model, device, element=element)
-        self.febio_type = TYPE
+        base = "elastic-shell" if shell else "elastic-solid"
+        super().__init__(name, base, bound, X, emap, n_entries, model, device, element=element)
+        self.febio_type = SHELL_TYPE if shell else TYPE
+        if shell:
+            self.static_velocity_update = False
         self._element_pass, self._point_pass, self._dilatational, self._point_pass_midpoint = _make_kernels(
             bound, self.nodes, self.points
         )
