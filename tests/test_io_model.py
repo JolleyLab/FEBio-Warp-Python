@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.io import read_feb, read_feb_string, read_xplt, write_feb, write_xplt
 

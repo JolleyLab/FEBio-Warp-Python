@@ -52,7 +52,7 @@ def check_parameter_gradients(
     parameters: keys of System.parameters() to check, or None for all of
     them. entries: how many scalars of each parameter array to check (the
     first ones), or None for all. Each scalar costs two runs of the model,
-    so a quick test checks a few and the full tier checks every one.
+    so a quick test checks a few and the comprehensive tier checks every one.
     Returns one GradientRow per scalar parameter checked.
     """
 

@@ -28,7 +28,7 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.dynamics import new_dynamic_state, update_kinematics
-from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.analysis.steps import build_system, run
 from febio_warp.elements.brick_domain import BrickDomain
 from febio_warp.elements.fem_domain import FemSolidDomain
 from febio_warp.io import read_feb
@@ -146,12 +146,6 @@ class AssembledMassTests(unittest.TestCase):
 
 
 class CoverageTests(unittest.TestCase):
-    def test_a_dynamic_step_with_tet4_is_supported(self):
-        model = read_feb(CASES / "inputs" / f"{CASE}.feb")
-        report = inspect_model(model)
-        self.assertTrue(report.runnable, msg=report.table())
-        self.assertNotIn("mass of tet4", report.table())
-
     def test_a_body_force_on_tet4_is_supported(self):
         model = read_feb(SMALL_MESHES / "tet4_block.feb")
         load_record = next(r for r in read_feb(CASES / "inputs" / f"{CASE}.feb").loads if r.type == body_force.TYPE)

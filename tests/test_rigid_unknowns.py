@@ -59,7 +59,7 @@ from unittest import mock
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -118,7 +118,7 @@ class SuiteTests(unittest.TestCase):
     def test_a_free_body_and_the_peel_as_published(self):
         self.compare(QUICK)
 
-    @full_tier("a body with prescribed and open components, and a knee; about 20 s on CPU or on a GPU")
+    @comprehensive_tier("a body with prescribed and open components, and a knee; about 20 s on CPU or on a GPU")
     def test_prescribed_beside_open_components_and_a_knee(self):
         self.compare(FULL)
 

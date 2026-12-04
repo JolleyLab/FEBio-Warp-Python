@@ -41,7 +41,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import DEFAULTS, FEBIO, FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -370,7 +370,7 @@ class FebioAgreementTests(unittest.TestCase):
     def test_dynamic_block_with_damping_and_body_force(self):
         self.dynamic_block("dedicated")
 
-    @full_tier("the dynamic tet4 block through warp.fem as well; about 10 s")
+    @comprehensive_tier("the dynamic tet4 block through warp.fem as well; about 10 s")
     def test_dynamic_block_through_warp_fem(self):
         self.dynamic_block("warp.fem")
 

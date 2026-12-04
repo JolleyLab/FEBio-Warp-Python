@@ -52,7 +52,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -232,7 +232,9 @@ class StaticTests(Checks):
             ]
         )
 
-    @full_tier("the Krylov solvers, a column at a time; about 4 s on CPU and 14 s on a GPU, most of it kernel loading")
+    @comprehensive_tier(
+        "the Krylov solvers, a column at a time; about 4 s on CPU and 14 s on a GPU, most of it kernel loading"
+    )
     def test_the_krylov_solvers_give_the_same_columns(self):
         """To 1e-6: they stop at their own tolerance."""
         self.options_give_the_default([(dict(linear_solver="gmres"), 1e-6), (dict(linear_solver="bicgstab"), 1e-6)])
@@ -466,7 +468,7 @@ class DynamicTests(Checks):
         are held, as in the reverse sweep."""
         self.contact_fold(30, ["self.kc", "Part1.material"], 2)
 
-    @full_tier("every parameter, and whole runs for the differences; about 15 s on CPU")
+    @comprehensive_tier("every parameter, and whole runs for the differences; about 15 s on CPU")
     def test_through_dynamic_steps_with_self_contact_against_differences(self):
         system, states, (dU, labels, _) = self.contact_fold(30)
         for j, (key, index) in enumerate(labels):
@@ -474,7 +476,7 @@ class DynamicTests(Checks):
                 value = system.parameters()[key].numpy()[index]
                 self.against_differences(system, key, index, dU[j], 1e-3 * abs(value))
 
-    @full_tier("a folded leaflet with truss chords and contact, every parameter; about 30 s on CPU")
+    @comprehensive_tier("a folded leaflet with truss chords and contact, every parameter; about 30 s on CPU")
     def test_leaflet_with_truss_chords_and_contact(self):
         """Smooth contact and the smooth tension-only truss: 73 scalar
         parameters through the dynamic steps, against the adjoint."""

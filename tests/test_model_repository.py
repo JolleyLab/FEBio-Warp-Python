@@ -24,7 +24,7 @@ e4df3f8, GCC 11.5, no MKL, skyline, one thread), at the last state. The
 comparison is to FEBio's convergence tolerances over 100 dynamic steps with
 contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
-at the test. It is in the full tier, on a GPU with cuDSS only (the linear
+at the test. It is in the comprehensive tier, on a GPU with cuDSS only (the linear
 solver "cudss-padded"; nvmath-python and CuPy, which are not dependencies of
 the project: CONTRIBUTING, "Writing and running tests"), and is skipped
 without it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without
@@ -45,7 +45,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -109,7 +109,9 @@ class Project153(unittest.TestCase):
         system = build_system(model, device=DEVICE, **FEBIO_4_13)
         self.assertTrue(system.report.runnable)
 
-    @full_tier("Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact")
+    @comprehensive_tier(
+        "Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact"
+    )
     @unittest.skipUnless(
         wp.get_device(DEVICE).is_cuda and HAVE_CUDSS,
         "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N: about 2.5 minutes with cuDSS on a GPU, "

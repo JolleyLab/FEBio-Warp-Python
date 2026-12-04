@@ -26,7 +26,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.constraints import prescribed_deformation
@@ -216,7 +216,7 @@ class FebioAgreementTests(unittest.TestCase):
             with self.subTest(case):
                 self.compare(case)
 
-    @full_tier("twenty-one more material point inputs through the run path; a few seconds each")
+    @comprehensive_tier("twenty-one more material point inputs through the run path; a few seconds each")
     def test_every_other_material_point_input(self):
         for case in FULL + UNCOUPLED:
             with self.subTest(case):

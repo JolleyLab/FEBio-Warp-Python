@@ -39,7 +39,7 @@ What is tested
                        reverse sweep through the history, with contact,
                        against differences of runs for the vessel's
                        stiffness, the reverse start stress of the law, the
-                       modulus and the radius of the wire (full tier)
+                       modulus and the radius of the wire (all tier)
 
 Crimping by forces is the simple thing and is fragile with a superelastic
 ring (a force on a plateau): some force levels do not converge. A crimping
@@ -49,7 +49,7 @@ tool that is moved, as the TPVR inputs have, is the next step.
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
@@ -280,7 +280,7 @@ class SuperelasticRing(unittest.TestCase):
         np.testing.assert_allclose(d.radius(d.states[-1]) + WIRE, VESSEL_RADIUS, atol=0.05)
 
     def test_the_sweep_runs_through_the_whole_history(self):
-        """Without differences (those are in the full tier): the gradient
+        """Without differences (those are in the all tier): the gradient
         has the signs the mechanics gives. A stiffer vessel and a thicker
         wire hold the centerline smaller; a higher reverse start stress,
         which is the force the ring pushes back with, opens it."""
@@ -291,7 +291,9 @@ class SuperelasticRing(unittest.TestCase):
         names = self.beam.law.param_names
         self.assertGreater(np.asarray(gradients["Ring.law"])[0, names.index("s_MA_s")], 0.0)
 
-    @full_tier("differences of whole runs of the superelastic deployment")
+    @all_tier(
+        "differences of whole runs of the superelastic deployment; 92 s on CPU, 50 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_the_gradient_through_the_history(self):
         d = self.deployed
         gradients = run_gradient(d.system, d.states, {-1: d.radius_weights()})

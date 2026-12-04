@@ -116,7 +116,7 @@ settled design. Names are FEBio's; a star marks what FEBio does not have, each l
 | **[Solvers](docs/design/linear_solve.md)**<br/>`solvers/` | The strategy the input asks for, as FEBio runs it: BFGS, Broyden, full or modified Newton<br/>FEBio's line search<br/>Augmentation loop<br/>CG, BiCGSTAB, GMRES on the device<br/>Sparse LU on the host<br/>cuDSS on the device (the default on a GPU), with reused factors | Preconditioning for shells<br/>Transpose solve from cuDSS factors |
 | **[Analysis](docs/design/steps.md)**<br/>`analysis/` | Static and implicit dynamic steps<br/>FEBio's automatic time stepper<br/>Every `alpha_f` that FEBio's `rhoi` and `alpha` give<br/>Several steps in sequence, with activation by step<br/>Restart from a state | Initial conditions (the `Initial` section)<br/>`rigid` node sets declared in a step |
 | **[Sensitivity](docs/design/sensitivity.md)**<br/>`sensitivity/` | Adjoint through one equilibrium solve<br/>Reverse sweep over the steps of a dynamic run<br/>Through self-contact, step boundaries, material history, tied and sticky anchors<br/>Forward sensitivities, all directions solved together<br/>Fits with the Jacobian (Levenberg-Marquardt) | Contact radii and exponent<br/>Mass<br/>Rigid bodies with unknowns; linear constraints by elimination<br/>A static step after a dynamic one; `alpha_f` = 1/2 |
-| **[Verification](docs/design/verification.md)**<br/>`tests/`, `references/` | FEBio references: material points, single elements, small meshes, small problems<br/>FEBio test suite problems<br/>Open mitral valve inputs (spring chordae, truss chordae)<br/>Quick and full test tiers, CPU and GPU | Field comparison against a pinned FEBio build<br/>The open TPVR and clip inputs as tests |
+| **[Verification](docs/design/verification.md)**<br/>`tests/`, `references/` | FEBio references: material points, single elements, small meshes, small problems<br/>FEBio test suite problems<br/>Open mitral valve inputs (spring chordae, truss chordae)<br/>Test tiers `ci`, `quick`, `comprehensive` and `all`, by area, on CPU and GPU ([testing](docs/design/testing.md)) | Field comparison against a pinned FEBio build<br/>The open TPVR and clip inputs as tests |
 
 Where to read more:
 
@@ -174,12 +174,13 @@ The project uses [uv](https://docs.astral.sh/uv/) for environments and
 
 ```bash
 uv sync --extra dev                                                      # CPU; add --extra gpu on a machine with a GPU
-uv run -m unittest discover -s tests -v                                  # quick tier, CPU, about two minutes
-FEBIO_WARP_TEST_DEVICE=cuda:0 uv run -m unittest discover -s tests -v    # the same on a GPU
-FEBIO_WARP_TEST_LEVEL=full uv run -m unittest discover -s tests -v       # full tier, before merging
+uv run tools/run_tests.py                                                # quick tier, CPU
+uv run tools/run_tests.py --device cuda:0                                # the same on a GPU
+uv run tools/run_tests.py --tier comprehensive                           # before merging, CPU and GPU
+uv run tools/run_tests.py --tier ci                                      # what GitHub Actions runs
 ```
 
-The tests run on CPU or on a GPU and come in two tiers; [CONTRIBUTING](CONTRIBUTING.md#writing-and-running-tests)
+The tests run on CPU or on a GPU and come in four tiers (`ci`, `quick`, `comprehensive`, `all`), and can be run by area; [CONTRIBUTING](CONTRIBUTING.md#writing-and-running-tests)
 has the details, with formatting and the pre-commit hooks.
 
 `uv sync` creates `.venv` with the versions recorded in `uv.lock`. The `dev` extra installs

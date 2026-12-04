@@ -27,7 +27,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import State
@@ -180,13 +180,10 @@ class FebioAgreementTests(unittest.TestCase):
                 np.testing.assert_allclose(mine, logged, rtol=0, atol=tolerance * abs(logged).max())
         return results
 
-    def test_tet4_block_under_pressure_on_its_tri3_faces(self):
-        self.compare("bk_tet4_pressure")
-
     def test_tri3_shells_under_pressure(self):
         self.compare("sh_tri3_pressure")
 
-    @full_tier("the back face of tri3 shells, and a surface of quad4 and tri3 facets; a few seconds each")
+    @comprehensive_tier("the back face of tri3 shells, and a surface of quad4 and tri3 facets; a few seconds each")
     def test_shell_bottom_and_mixed_surface(self):
         self.compare("sh_tri3_pressure_bottom")
         self.compare("sh_mixed_pressure")

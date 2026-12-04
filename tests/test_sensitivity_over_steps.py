@@ -20,7 +20,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.objectives import coaptation_measures
@@ -32,14 +32,16 @@ from febio_warp.solvers.nonlinear import newton
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 
-def system_of(case, steps, contact="febio-4.13", dynamic=False, nonlinear="newton"):
+def system_of(case, steps, contact="febio-4.13", dynamic=None, nonlinear="newton"):
+    """dynamic: True or False to set the analysis, None for the input's own
+    (sh_lee_sacks_pressure and bk_mass_damping are dynamic)."""
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     model = read_feb(CASES / ref["input"])
     control = model.steps[0].control
     control.set("time_steps", steps)
     control.child("solver").set("dtol", 1e-11)
-    if dynamic:
-        control.set("analysis", "DYNAMIC")
+    if dynamic is not None:
+        control.set("analysis", "DYNAMIC" if dynamic else "STATIC")
     if nonlinear == "input":
         # The stored inputs ask for full Newton (max_ups 0). FEBio's default,
         # ten updates between reformations, for the strategy to act.
@@ -105,7 +107,7 @@ class RunGradientTests(unittest.TestCase):
         """Static, three steps: the strategy acts and the gradients hold."""
         self.quasi_newton_forward_solve(3, (False,))
 
-    @full_tier("six steps, static and dynamic, with FEBio's BFGS strategy; about 6 s on CPU, 16 s on a GPU")
+    @comprehensive_tier("six steps, static and dynamic, with FEBio's BFGS strategy; about 6 s on CPU, 16 s on a GPU")
     def test_forward_solve_with_febio_quasi_newton_strategy_over_six_steps(self):
         self.quasi_newton_forward_solve(6, (False, True))
 
@@ -139,7 +141,7 @@ class RunGradientTests(unittest.TestCase):
         again = run_gradient(system, states, lambda i: seed if i in (3, 6) else None)
         np.testing.assert_allclose(again["p.pressure"], gradients["p.pressure"], rtol=1e-12)
 
-    @full_tier("30 dynamic steps with self-contact, twice per parameter; about 10 s on a GPU")
+    @comprehensive_tier("30 dynamic steps with self-contact, twice per parameter; about 10 s on a GPU")
     def test_soft_contact_area_through_dynamic_steps_with_self_contact(self):
         """What an optimization of coaptation needs, on a small case: the
         gradient of the soft contact area at the end of a dynamic run in

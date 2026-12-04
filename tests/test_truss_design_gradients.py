@@ -51,7 +51,13 @@ import warnings
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.dynamics import lumped_mass
 from febio_warp.analysis.steps import build_system, run
@@ -396,7 +402,7 @@ class ClosureGradientTests(unittest.TestCase):
                 worst[name] = max(worst[name], abs(got - fd) / scale)
                 self.assertLess(abs(got - fd), 1e-4 * scale, msg=f"{name}: {key}{index}")
         # Where the network is anchored: the papillary tip, with the chords
-        # kept and, in the full tier, as FEBio's model of the node moved.
+        # kept and, in the comprehensive tier, as FEBio's model of the node moved.
         term, e, k = truss_ends_at(system, self.TIP)[0]
         base = term.X.numpy()[e, k].copy()
         for follows in ((False, True) if full else (False,)) if anchors else ():
@@ -441,7 +447,7 @@ class ClosureGradientTests(unittest.TestCase):
         self.assertLess(adjoint["trunk tension"]["Chords.rest_length"][0], 0.0)
         self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
 
-    @full_tier("20 steps with an area and the anchor of the network; 12 s on CPU")
+    @comprehensive_tier("20 steps with an area and the anchor of the network; 12 s on CPU")
     def test_trunk_tension_through_twenty_dynamic_steps(self):
         """The first 2 ms, before the flaps meet."""
         system = self.build(steps=20)
@@ -453,7 +459,9 @@ class ClosureGradientTests(unittest.TestCase):
         self.assertLess(adjoint["trunk tension"]["Chords.rest_length"][0], 0.0)
         self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
 
-    @full_tier("the whole closure, 60 steps with self-contact, two or four runs per scalar; minutes on CPU")
+    @all_tier(
+        "the whole closure, 60 steps with self-contact, two or four runs per scalar; 217 s on CPU, 145 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_trunk_tension_and_contact_area_through_the_closure(self):
         system = self.build()
         _, states = run(system, keep_states=True)

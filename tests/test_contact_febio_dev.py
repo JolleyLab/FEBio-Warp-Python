@@ -36,7 +36,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, run
@@ -100,7 +100,7 @@ class FebioDevAgreementTests(unittest.TestCase):
             with self.subTest(case=case):
                 compare(self, case)
 
-    @full_tier("the other small contact cases against FEBio develop; about 10 s on CPU")
+    @comprehensive_tier("the other small contact cases against FEBio develop; about 10 s on CPU")
     def test_other_small_cases(self):
         for case in DEV:
             if case not in QUICK:

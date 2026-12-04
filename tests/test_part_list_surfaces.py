@@ -45,7 +45,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -340,7 +340,7 @@ class ContactOnAPartList(unittest.TestCase):
         np.testing.assert_array_equal(a._point_facet, b._point_facet)
         self.assertGreater(len(a._point_facet), 54)
 
-    @full_tier("contact on a part list against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
+    @comprehensive_tier("contact on a part list against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
     def test_against_febio(self):
         """With FEBio's value in every area of choice; the contact area is
         that of the surface made from the list."""

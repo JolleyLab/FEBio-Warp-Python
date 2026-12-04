@@ -366,7 +366,7 @@ Three things met on the way:
 
 **Order recommended.** G1 and G2 first: they are small, and they settle what a chord result means before more results are made. Then G3, since every later item is checked on it. Then G4, G5, G6. G5 can move ahead of G4 if the nonlinear response matters more to the lab than slack chords.
 
-**Extent of the gradients.** What "gradients through trusses" covers, in one place. Each cell is the adjoint against central differences of the run on `ch_truss_rest_length` (three trusses to a free junction), for two outputs: a displacement of the junction, and a weighted sum of the axial forces at the end of the run (`chord_tension_gradient`, which adds the direct dependence on the truss parameters). Agreement is 1.5e-7 of the largest gradient of the parameter array or better, on CPU and on CUDA, and the tests hold it at 1e-6 (`tests/test_truss_gradient_table.py`; a few scalars of each parameter in the quick tier, every scalar in the full tier).
+**Extent of the gradients.** What "gradients through trusses" covers, in one place. Each cell is the adjoint against central differences of the run on `ch_truss_rest_length` (three trusses to a free junction), for two outputs: a displacement of the junction, and a weighted sum of the axial forces at the end of the run (`chord_tension_gradient`, which adds the direct dependence on the truss parameters). Agreement is 1.5e-7 of the largest gradient of the parameter array or better, on CPU and on CUDA, and the tests hold it at 1e-6 (`tests/test_truss_gradient_table.py`; a few scalars of each parameter in the quick tier, every scalar in the all tier).
 
 | Law | Parameters | Through a static solve | Through dynamic steps |
 | --- | --- | --- | --- |

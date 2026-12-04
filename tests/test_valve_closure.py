@@ -32,7 +32,7 @@ import pathlib
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MITRAL = ROOT / "references/febio/originals/cardiofem/valve_pressurization/mitral_p2prolapse.feb"
@@ -52,7 +52,7 @@ STORED = dict(
 
 @unittest.skipUnless(HAVE and DEVICE.startswith("cuda"), "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N")
 class FirstContactOfTheOpenMitralInput(unittest.TestCase):
-    @full_tier("the open mitral input to its first leaflet contact with cuDSS; about 20 s on a GPU")
+    @comprehensive_tier("the open mitral input to its first leaflet contact with cuDSS; about 20 s on a GPU")
     def test_run_to_first_contact_is_unchanged(self):
         from febio_warp.analysis.choices import FEBIO_WARP
         from febio_warp.analysis.steps import build_system, run

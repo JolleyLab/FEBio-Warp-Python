@@ -40,7 +40,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.restart import equilibrate
@@ -393,7 +393,7 @@ class AgainstFEBio(unittest.TestCase):
     def test_a_material_point_input_through_the_run_path(self):
         self.through_the_run_path("ve_neo_hookean_point")
 
-    @full_tier("the second viscoelastic material point input through the run path; a few seconds")
+    @comprehensive_tier("the second viscoelastic material point input through the run path; a few seconds")
     def test_the_other_material_point_input_through_the_run_path(self):
         self.through_the_run_path("ve_three_terms_point")
 
@@ -419,7 +419,7 @@ class AgainstFEBio(unittest.TestCase):
         self.assertLess(size[-1], 0.6 * size[4])
         self.assertGreater(abs(u[-1] - u[4]).max(), 1e-4)
 
-    @full_tier("the viscoelastic block under a held force (creep); a few seconds")
+    @comprehensive_tier("the viscoelastic block under a held force (creep); a few seconds")
     def test_block_under_a_held_force(self):
         """`ve_block_creep`: the force is on after one time step, and the
         block goes on stretching."""

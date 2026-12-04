@@ -59,7 +59,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import CoverageError
@@ -209,9 +209,12 @@ def gradients_and_differences(system, scalars=None, tension=False):
 
 
 def quick_scalars(law):
-    """A few scalars of each kind of parameter: every material value, and
-    for the first truss its area, its rest length and one component of each
-    of its ends (a fixed anchor and the junction)."""
+    """A few scalars of each kind of parameter: every material value; for
+    the first truss its area, its rest length and one component of each of
+    its ends (a fixed anchor and the junction); and the area and rest length
+    of the truss the input's load shortens (SLACK), which is slack or
+    compressed, the other branch of the tension-only and smooth laws. The
+    other entries of each array take the same kernels at another index."""
     # The Ogden row is c1 ... c6, m1 ... m6: the term the input gives is
     # entries 0 and 6. The smoothing strain is the last entry of a smooth row.
     material = [0, 6] if "Ogden" in law else [0, 1]
@@ -219,8 +222,8 @@ def quick_scalars(law):
         material.append(12 if "Ogden" in law else 2)
     return {
         "Chords.material": [(0, k) for k in material],
-        "Chords.area": [(0,)],
-        "Chords.rest_length": [(0,)],
+        "Chords.area": [(0,), (SLACK,)],
+        "Chords.rest_length": [(0,), (SLACK,)],
         "Chords.reference_position": [(0, 0, 0), (0, 1, 2)],
         "pull_z.scale": [(0,)],
     }
@@ -261,9 +264,8 @@ class TrussGradientTableTests(unittest.TestCase):
             # A truss that is slack at the end carried load earlier in the
             # run and has mass: its area and its rest length still matter.
             self.assertNotEqual(whole["Chords.area"][SLACK], 0.0, msg=tag)
-            if every:
-                self.assertNotEqual(whole["Chords.rest_length"][SLACK], 0.0, msg=tag)
-        elif every:
+            self.assertNotEqual(whole["Chords.rest_length"][SLACK], 0.0, msg=tag)
+        else:
             # In a static step a slack truss is not there: exact zeros.
             self.assertEqual(whole["Chords.area"][SLACK], 0.0, msg=tag)
             self.assertEqual(whole["Chords.rest_length"][SLACK], 0.0, msg=tag)
@@ -280,21 +282,15 @@ class TrussGradientTableTests(unittest.TestCase):
     def test_dynamic_a_few_scalars_of_each_parameter(self):
         self.table(dynamic=True, every=False)
 
-    @full_tier("every scalar of every parameter array for the six laws; 15 s on CPU")
-    def test_static_every_scalar(self):
-        self.table(dynamic=False, every=True)
-
-    @full_tier("every scalar of every parameter array for the six laws through ten steps; 15 s on CPU")
-    def test_dynamic_every_scalar(self):
-        self.table(dynamic=True, every=True)
-
     def test_chord_tension_a_few_scalars(self):
         """The output with a direct dependence on the truss parameters, for
         the two laws no other test has it for."""
         self.table(dynamic=False, every=False, tension=True, laws=("tension-only Ogden truss",))
         self.table(dynamic=True, every=False, tension=True, laws=("smooth tension-only Ogden truss",))
 
-    @full_tier("the chord tension output for the six laws, static and dynamic, every scalar; 30 s on CPU")
+    @all_tier(
+        "the chord tension output for the six laws, static and dynamic, every scalar; 49 s on CPU, 101 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_chord_tension_every_scalar(self):
         self.table(dynamic=False, every=True, tension=True)
         self.table(dynamic=True, every=True, tension=True)

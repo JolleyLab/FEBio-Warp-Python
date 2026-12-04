@@ -30,7 +30,7 @@ import unittest
 import numpy as np
 import warp as wp
 import warp.sparse
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
@@ -693,11 +693,13 @@ class AgainstFebio(unittest.TestCase):
     def test_iterations_and_reformations_of_the_first_steps(self):
         self.step_by_step(QUICK_STEPS)
 
-    @full_tier("ten steps of each small input with BFGS, Broyden and modified Newton; about 3 s")
+    @comprehensive_tier("ten steps of each small input with BFGS, Broyden and modified Newton; about 3 s")
     def test_iterations_and_reformations_step_by_step(self):
         self.step_by_step(10)
 
-    @full_tier("all 100 steps of the shell patch with BFGS, Broyden and modified Newton, 3,100 iterations; about 7 s")
+    @comprehensive_tier(
+        "all 100 steps of the shell patch with BFGS, Broyden and modified Newton, 3,100 iterations; about 7 s"
+    )
     def test_the_whole_run_of_the_shell_patch(self):
         for method, (iterations, reformations) in FEBIO_PATCH_TOTALS.items():
             with self.subTest(method=method):

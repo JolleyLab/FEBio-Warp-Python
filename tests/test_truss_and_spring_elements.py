@@ -21,7 +21,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import State
@@ -777,7 +777,7 @@ class SuiteTests(unittest.TestCase):
     def test_truss_and_spring_problems(self):
         self.compare([name for name in self.GOLD if name not in self.SLOW])
 
-    @full_tier("bt01, a truss with mechanisms solved by conjugate gradients; about 7 s on CPU")
+    @comprehensive_tier("bt01, a truss with mechanisms solved by conjugate gradients; about 7 s on CPU")
     def test_truss_with_mechanisms(self):
         self.assertTrue(set(self.SLOW) <= set(self.GOLD))
         self.compare(self.SLOW)
@@ -835,7 +835,7 @@ class ShellPatchOnSpringChordsTests(unittest.TestCase):
 
     PATCH = ROOT / "references/febio/originals/patchwarp/four_chords_static_prepared"
 
-    @full_tier("a 1863-shell patch on spring chords against FEBio; about 20 s on a GPU")
+    @comprehensive_tier("a 1863-shell patch on spring chords against FEBio; about 20 s on a GPU")
     @unittest.skipUnless(
         wp.get_device(DEVICE).is_cuda,
         "on a GPU only: with the solvers there are today this patch takes over 25 minutes on CPU",

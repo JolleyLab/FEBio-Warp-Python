@@ -14,7 +14,7 @@ import os
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.io import read_feb
 from febio_warp.model.model import Record, Surface
@@ -364,7 +364,7 @@ except ImportError:
 
 @unittest.skipUnless(HAVE_WARP and HAVE_SCIPY, "needs Warp, and SciPy for a sparse direct solve")
 class PressureAgainstFEBio(unittest.TestCase):
-    @full_tier("a 1,863-element shell patch against FEBio 4.9, about 15 s")
+    @comprehensive_tier("a 1,863-element shell patch against FEBio 4.9, about 15 s")
     def test_shell_patch_under_pressure(self):
         """A FEBio 4.9 run of a 1,863-element quad4 shell patch under a
         follower pressure (static, isotropic elastic), stored in the

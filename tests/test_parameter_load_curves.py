@@ -27,7 +27,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
@@ -229,7 +229,9 @@ class ContactStiffnessCurve(unittest.TestCase):
         and the curve value is 1.5. About 1.5 s on CPU."""
         self.gradient_with_respect_to_kc(10, 1.5)
 
-    @full_tier("the kc gradient at the end of the whole run, curve value 2.5; about 3.5 s on CPU, 8 s on cuda:0")
+    @comprehensive_tier(
+        "the kc gradient at the end of the whole run, curve value 2.5; about 3.5 s on CPU, 8 s on cuda:0"
+    )
     def test_gradient_with_respect_to_kc_at_the_end_of_the_run(self):
         self.gradient_with_respect_to_kc(20, 2.5)
 

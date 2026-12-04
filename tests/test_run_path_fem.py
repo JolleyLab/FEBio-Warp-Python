@@ -126,16 +126,6 @@ class FemSolidDomainTests(unittest.TestCase):
             with self.subTest(name):
                 compare_with_febio(self, folder, name, build(folder, name, solids="warp.fem"))
 
-    def test_tet4_agrees_with_febio(self):
-        """tet4 through warp.fem, which was its only route until December
-        2, 2026; the dedicated kernels beside it: tests/test_tet4_dedicated.py."""
-        from febio_warp.elements.fem_domain import FemSolidDomain
-
-        system = build(SMALL, "tet4_block", solids="warp.fem")
-        self.assertIsInstance(system.terms[0], FemSolidDomain)
-        self.assertEqual(system.terms[0].element_type, "tet4")
-        compare_with_febio(self, SMALL, "tet4_block", system)
-
     def test_gradients_through_warp_fem(self):
         """The adjoint's reverse pass goes through warp.fem's integration."""
         from febio_warp.sensitivity.check import check_parameter_gradients

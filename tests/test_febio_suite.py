@@ -13,14 +13,17 @@ of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
 and the coverage report accepts 70 of those (December 2, 2026). Of these, 60
-are compared with FEBio: the 24 of the two groups below here with full Newton, five in
-other test modules, dy02 with FEBio's strategy only, the four with two
+are compared with FEBio: the 24 of the two groups below here with full Newton, eleven in
+other test modules (among them co26, tied contact node on facet, in
+tests/test_tied.py, and co07, co41, sh28, co34 and co47, sliding-elastic
+between two surfaces that move, in tests/test_sliding_pair.py, each at its
+own tier), dy02 with FEBio's strategy only, the four with two
 analysis steps (ms01, ms02, ms03, ms05) in tests/test_steps.py, the four
 of the Ogden and Fung orthotropic materials (ma01, ma02, ma12, ma48) and the
 seven of Mooney-Rivlin (mi03, mi09, mi26, mi27, mi30, tu01, tu02), the
 three of trans iso Mooney-Rivlin (fi02, fi04, fi08), the four of prestrain
 (ps01 to ps04) and the two of the viscoelastic material (ma05, ma06), with
-FEBio's strategy only, and co26 (tied contact, node on facet), and co07, co41, sh28, co34 and co47 (sliding-elastic between two surfaces that move, co34 with knmult 1 and co47 with friction), likewise. Three more that the new materials
+FEBio's strategy only. Three more that the new materials
 make runnable, oi01, oi03 and oi04, are tests of FEBio's output with no
 stored norm. The 18 of the first groups that FEBio ran with BFGS
 are run with FEBio's strategy as well (analysis/choices.py, `nonlinear`).
@@ -41,10 +44,10 @@ solution norm at the end agrees to FEBio's convergence tolerance. Two of
 them, di03 and sh06, need the line search to run at all: without it they
 stop on a negative Jacobian.
 
-FEBIO_STRATEGY: 44 problems FEBio ran with BFGS or, co47, Broyden (the 18 described here,
+FEBIO_STRATEGY: 38 problems FEBio ran with BFGS (the 18 described here,
 the four of the Ogden and Fung orthotropic materials, the seven of
 Mooney-Rivlin, the three of trans iso Mooney-Rivlin, the four of
-prestrain, the two of the viscoelastic material, co26, and co07, co41, sh28, co34 and co47), with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`:
+prestrain and the two of the viscoelastic material), with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`:
 its strategy, and its tangents, which dy17 needs for its mass damping; FEBio
 at e71ed38, with the corrected damping stiffness, takes 2,526 iterations on
 dy17, as the default here): the twelve of NORM, dy02, and the five that the default
@@ -77,7 +80,13 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -241,21 +250,11 @@ FEBIO_STRATEGY = {
     # iterations on CPU (25 and 30; 14 and 19), the norm to 5e-14 and 5e-12.
     "ma05": ("direct", 1e-10),
     "ma06": ("direct", 1e-10),
-    # Added December 2, 2026 with tied contact, node on facet: two blocks of
-    # hex8 tied at matching faces. FEBio's counts on CPU and on a Tesla P100,
-    # and the norm to 2.6e-13. Also in tests/test_tied.py, in the quick tier.
-    "co26": ("direct", 1e-10),
-    # Added December 2, 2026 with sliding-elastic between two deformable
-    # bodies (contact/sliding_pair.py): FEBio's counts on CPU and on a Tesla
-    # P100, and the norm to 2e-12 and 3e-13. co07 asks for a symmetric
-    # stiffness, of which FEBio stores one triangle; a minute on CPU.
-    "co41": ("direct", 1e-10),
-    "co07": ("direct", 1e-10),
-    "sh28": ("direct", 1e-10),  # quad4 shells against a rigid body the input moves, two passes; a minute on CPU
-    # With friction (contact/sliding_friction.py): Broyden with max_ups 10
-    # and a non-symmetric matrix; half a minute on CPU.
-    "co47": ("direct", 1e-10),
-    "co34": ("direct", 1e-10),  # knmult 1 without friction, two passes, auto_penalty
+    # The contact problems of the suite that FEBio ran with BFGS or Broyden,
+    # co26 (tied, node on facet) and co07, co41, sh28, co34 and co47
+    # (sliding-elastic between two deformable bodies), are compared in
+    # tests/test_tied.py and tests/test_sliding_pair.py with the same build and
+    # the same stored steps, iterations and norm, each at its own tier.
 }
 # dy02 is here only: an undamped beam swinging under a constant body force,
 # followed over 168 dynamic steps at dtol 1e-3, so what each step leaves at
@@ -350,21 +349,21 @@ class SuiteProblems(unittest.TestCase):
                 self.assertLess(abs(mine[2] - norm) / norm, limit)
 
     def test_steps_iterations_and_norm(self):
-        """One problem of each kind (QUICK_EXACT); all of EXACT in the full tier."""
+        """One problem of each kind (QUICK_EXACT); all of EXACT in the comprehensive tier."""
         self.assertTrue(set(QUICK_EXACT) <= set(EXACT))
         self.exact("newton", QUICK_EXACT)
 
-    @full_tier("every problem of EXACT with full Newton; about 9 s on CPU")
+    @comprehensive_tier("every problem of EXACT with full Newton; about 9 s on CPU")
     def test_steps_iterations_and_norm_on_every_problem(self):
         self.exact("newton")
 
-    @full_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
+    @comprehensive_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
     def test_steps_iterations_and_norm_with_febio_strategy(self):
         """max_ups 0 in the input, or steps so short that no update is
         made: FEBio's loop takes the same path as full Newton."""
         self.exact("input")
 
-    @full_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")
+    @comprehensive_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")
     def test_norm_where_febio_takes_another_path(self):
         stored = stored_values()
         for name, (tolerance, _) in NORM.items():
@@ -398,7 +397,9 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other 41 problems FEBio ran with BFGS or Broyden, with FEBio's strategy; about 190 s on CPU")
+    @all_tier(
+        "the other 35 problems FEBio ran with BFGS, with FEBio's strategy; 45 s on CPU, 44 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

@@ -8,6 +8,15 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's older run. Runs on
+# main each get a group of their own (the run id), so they are never cancelled
+# or held in a queue: each one makes the kernel cache that pull requests start
+# from. With a shared group and cancel-in-progress off, GitHub keeps one run
+# pending and cancels any older pending one, which would skip a commit on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -24,11 +33,14 @@ jobs:
 
   cpu:
     runs-on: ubuntu-latest
-    # The full tier on CPU took 21 to 29 minutes over the pull requests of
-    # December 2, 2026 (#109 to #117), and the job of #118 was cancelled at the
-    # old limit of 30 with no test failing. The limit is there to stop a hung
-    # run, not to hold the tier to a time.
-    timeout-minutes: 60
+    # Actions runs the ci tier: the tests named in tests/unittest_suites.py,
+    # about two per area, chosen to answer "is something broken" in a few
+    # minutes from an empty kernel cache. The comprehensive tier runs on a lab
+    # machine, CPU and GPU, before a merge, and the pull request says so
+    # (CONTRIBUTING, "Writing and running tests"). The limit stops a hung run.
+    timeout-minutes: 20
+    outputs:
+      warp-cache-key-prefix: ${{ steps.warp-cache-key.outputs.prefix }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
@@ -39,6 +51,48 @@ jobs:
         # versions from uv.lock. The dev extra carries Warp and the optional
         # file-format dependencies wherever the package makes them optional.
         run: uv sync --locked --extra dev
+      - name: Warp kernel cache key
+        # Compiling kernels is most of this job when the cache is cold (the ci
+        # tier took 232 s from an empty cache on reslnjolleyweb01, and its tests
+        # 25 s of a warm run, December 3, 2026), so the kernel cache is kept
+        # between runs, as Newton does. Warp names CPU objects after the host's
+        # instruction set (-march=native), which varies across hosted runners,
+        # so the key starts with Warp's own CPU target key. The rest of the key
+        # hashes everything that can change a kernel: the lockfile, the package
+        # and the tests (several test files define kernels). "-ci-" names the
+        # tier whose kernels the cache holds, and leaves room for other tiers
+        # to keep caches of their own.
+        id: warp-cache-key
+        env:
+          SOURCE_HASH: ${{ hashFiles('uv.lock', 'src/**/*.py', 'tests/**/*.py') }}
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import os
+          import warp as wp
+
+          prefix = f"warp-kernels-{wp.get_cpu_kernel_cache_key()}-ci-"
+          key = prefix + os.environ["SOURCE_HASH"]
+          print(f"Warp kernel cache key: {key}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"prefix={prefix}\nkey={key}\n")
+          EOF
+      - name: Restore Warp kernel cache
+        # Pushes to main start cold, to catch anything a stale cache would
+        # hide, and to save a cache with no leftover modules. A restore by
+        # prefix (older source) is safe: each module is cached under a hash of
+        # its own source and options, so changed modules are compiled again.
+        id: restore-warp-cache
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/warp
+          key: ${{ steps.warp-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ steps.warp-cache-key.outputs.prefix }}
+      - name: Count cached kernels before the tests
+        run: |
+          mkdir -p ~/.cache/warp
+          echo "WARP_CACHE_OBJECTS_BEFORE=$(find ~/.cache/warp -name '*.cpu*.o' | wc -l)" >> "$GITHUB_ENV"
       - name: FEBio test suite, at the commit the tests name
         # The inputs and stored values (steps, iterations, norm) that the
         # comparisons with FEBio read. Fetched for the run, not copied into
@@ -49,9 +103,84 @@ jobs:
           ref: 986005fc1865f5de7f2c789b8153d6f8fe2c0acd
           path: TestSuite
           persist-credentials: false
-      - name: Unit tests, full tier (CPU; tests that need a GPU or a missing optional dependency are skipped)
-        # GPU runs are made on a workstation with a GPU, as CONTRIBUTING describes.
+      - name: Unit tests, ci tier (CPU)
+        # --durations lists the slowest tests at the end of the log.
         env:
-          FEBIO_WARP_TEST_LEVEL: full
           FEBIO_TEST_SUITE: ${{ github.workspace }}/TestSuite
-        run: uv run --no-sync -m unittest discover -s tests -v
+        run: uv run --no-sync tools/run_tests.py --tier ci -v --durations 25
+      - name: Warp kernel cache report
+        if: always()
+        env:
+          PREFIX: ${{ steps.warp-cache-key.outputs.prefix }}
+          KEY: ${{ steps.warp-cache-key.outputs.key }}
+          EVENT: ${{ github.event_name }}
+          CACHE_HIT: ${{ steps.restore-warp-cache.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.restore-warp-cache.outputs.cache-matched-key }}
+        run: |
+          if [ "$EVENT" = "push" ]; then
+            restore="none (push to main starts cold)"
+          elif [ "$CACHE_HIT" = "true" ]; then
+            restore="exact key"
+          elif [ -n "$MATCHED_KEY" ]; then
+            restore="by prefix, from \`$MATCHED_KEY\`"
+          else
+            restore="none (no cache for this prefix)"
+          fi
+          after=$(find ~/.cache/warp -name '*.cpu*.o' | wc -l)
+          before=${WARP_CACHE_OBJECTS_BEFORE:-0}
+          size=$(du -sh ~/.cache/warp | cut -f1)
+          cpu=$(lscpu | sed -n 's/^Model name:[[:space:]]*//p')
+          {
+            echo "### Warp kernel cache"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Key prefix | \`$PREFIX\` |"
+            echo "| Key | \`$KEY\` |"
+            echo "| Restore | $restore |"
+            echo "| CPU kernel objects before tests | $before |"
+            echo "| CPU kernel objects after tests | $after |"
+            echo "| Compiled in this run | $((after - before)) |"
+            echo "| Cache size after tests | $size |"
+            echo "| Runner CPU | $cpu |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save Warp kernel cache
+        # Runs only when the tests passed. Cache keys are immutable, so a run
+        # saves only when its key is new; a push to main whose key already
+        # exists (no hashed file changed) ends this step with a warning.
+        if: steps.restore-warp-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/warp
+          key: ${{ steps.warp-cache-key.outputs.key }}
+
+  prune-warp-cache:
+    # Keeps only the newest main cache for each key prefix, after a push to
+    # main has saved one. Adapted from Newton's prune-warp-cache job
+    # (push_aws_gpu.yml), which prunes its GPU caches. Pull request caches are
+    # left to GitHub's own expiry.
+    name: Prune older Warp kernel caches on main
+    needs: cpu
+    if: github.event_name == 'push' && needs.cpu.result == 'success' && needs.cpu.outputs.warp-cache-key-prefix != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write  # to delete caches
+    steps:
+      - name: Delete all but the newest cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY_PREFIX: ${{ needs.cpu.outputs.warp-cache-key-prefix }}
+          REF: ${{ github.ref }}
+        run: |
+          set -o pipefail
+          gh cache list --ref "$REF" --key "$KEY_PREFIX" --sort created_at --order desc --limit 100 \
+            --json id,key --jq '.[1:][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "Deleting $key"
+              if ! out=$(gh api -X DELETE "repos/$GH_REPO/actions/caches/$id" 2>&1); then
+                # A concurrent run may have deleted it already; fail on anything else.
+                [[ "$out" == *"HTTP 404"* ]] || { echo "$out"; exit 1; }
+              fi
+            done

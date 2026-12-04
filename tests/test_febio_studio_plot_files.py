@@ -43,7 +43,7 @@ from studio_support import (
     assert_same_in_studio,
     studio_view,
 )
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.io.xplt import PLT_DIC_ITEM_TYPE, PLT_NODE_COORDS
 
@@ -133,14 +133,14 @@ class WrittenFiles(unittest.TestCase):
                 with self.subTest(name, covers=covers):
                     self.check(folder, name)
 
-    @full_tier("the other five sample problems, about 3 seconds each")
+    @comprehensive_tier("the other five sample problems, about 3 seconds each")
     def test_every_sample_problem_loads_like_febio_s(self):
         for folder, name, covers in SAMPLES:
             if name not in QUICK:
                 with self.subTest(name, covers=covers):
                     self.check(folder, name)
 
-    @full_tier("two small problems with springs, trusses and contact output")
+    @comprehensive_tier("two small problems with springs, trusses and contact output")
     def test_spring_truss_and_contact_output_loads_like_febio_s(self):
         """The variables beyond displacement, stress and strain: every field
         FEBio Studio finds in FEBio's file it finds here, with the same

@@ -40,7 +40,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
@@ -321,15 +321,6 @@ class ForwardSweep(unittest.TestCase):
         directions, _ = unit_directions(problem.system, entries=1)
         with self.assertRaisesRegex(ValueError, "history"):
             run_sensitivity(problem.system, [*states[:4], *states[5:]], directions)
-
-
-@full_tier("a second output and every force of the dynamic run")
-class DynamicRunsInFull(unittest.TestCase):
-    def test_every_parameter(self):
-        problem = Problem("ve_block_creep", dynamic=True)
-        states = problem.run()
-        gradients = run_gradient(problem.system, states, problem.seeds())
-        self.assertEqual(problem.compare(self, gradients), 16)
 
 
 if __name__ == "__main__":

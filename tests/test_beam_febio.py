@@ -28,7 +28,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import NO_EFFECT
@@ -216,7 +216,7 @@ class DynamicAgreementTests(unittest.TestCase):
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class SpunArmOfTheSuiteTests(unittest.TestCase):
-    @full_tier("suite problem bt04, 3600 dynamic time steps; about 30 s on CPU")
+    @all_tier("suite problem bt04, 3600 dynamic time steps; 26 s on CPU, 50 s on a P100 (on reslnjolleyweb01, warm)")
     def test_bt04_runs_its_3600_steps_near_febio_iteration_count(self):
         """Suite problem bt04: an arm of four line3 beams spun about its
         base through two steps, 3600 time steps in all.

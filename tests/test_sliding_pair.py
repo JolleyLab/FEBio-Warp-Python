@@ -10,10 +10,10 @@ The case of a fixed rigid target is tests/test_sliding_elastic.py. What is
 covered:
 
     suite       co41, co07 and sh28 of FEBio's test suite against its stored
-                steps, iterations and solution norm. sh28 (full tier): quad4
+                steps, iterations and solution norm. sh28 (all tier): quad4
                 shells against a rigid body that the input moves, two passes. co41: two blocks of
                 hex8 pressed on a third, two interfaces of one pass with
-                `auto_penalty`, a non-symmetric solver. co07 (full tier, a
+                `auto_penalty`, a non-symmetric solver. co07 (all tier, a
                 minute on CPU): 1,980 nodes, two passes, `auto_penalty`, and
                 a solver that asks for a symmetric stiffness
     one pass    `sd_blocks_one_pass` of references/small_problems against
@@ -31,7 +31,7 @@ covered:
                 0.5), both with `slip_tol`: the points stick while the block
                 is pressed down, each held to where it was at the end of the
                 time step before, and slip when it is dragged. co47 of the
-                suite (full tier): friction 0.5 without `slip_tol`, two
+                suite (comprehensive tier): friction 0.5 without `slip_tol`, two
                 passes, Broyden; the stored 51 steps, 292 iterations and norm
     knmult      `sd_blocks_knmult`: no friction and `knmult` 1, the
                 higher-order terms of FEBio's stiffness; FEBio's iterations,
@@ -75,7 +75,13 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -260,13 +266,15 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertEqual(len(pairs), 2)
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
-    @full_tier("co07 of the suite: 1,980 nodes, 40 steps, two passes under a symmetric solver; about a minute on CPU")
+    @all_tier(
+        "co07 of the suite: 1,980 nodes, 40 steps, two passes under a symmetric solver; 63 s on CPU, 15 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_suite_co07(self):
         self.suite("co07")
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
-    @full_tier(
-        "sh28 of the suite: quad4 shells against a rigid body the input moves, two passes; about a minute on CPU"
+    @all_tier(
+        "sh28 of the suite: quad4 shells against a rigid body the input moves, two passes; 51 s on CPU, 1 s on a P100 (on reslnjolleyweb01, warm)"
     )
     def test_suite_sh28_shells_against_a_moved_rigid_body(self):
         """The secondary surface is on a rigid body that the input moves:
@@ -276,7 +284,7 @@ class FebioAgreementTests(unittest.TestCase):
         self.suite("sh28")
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
-    @full_tier("co34 of the suite: knmult 1 without friction, two passes, auto_penalty; about 8 s on CPU")
+    @comprehensive_tier("co34 of the suite: knmult 1 without friction, two passes, auto_penalty; about 8 s on CPU")
     def test_suite_co34_knmult(self):
         """`knmult` 1 without friction, on an input of the suite: the
         stored 20 steps and 42 iterations, the norm to 1.2e-12 (CPU and a
@@ -285,7 +293,7 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertEqual((term_of(system).fric_coeff, term_of(system).knmult), (0.0, 1.0))
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
-    @full_tier("co47 of the suite: friction, 2,016 nodes, 51 steps, Broyden; about half a minute on CPU")
+    @comprehensive_tier("co47 of the suite: friction, 2,016 nodes, 51 steps, Broyden; about half a minute on CPU")
     def test_suite_co47_with_friction(self):
         system = self.suite("co47")
         self.assertEqual(term_of(system).fric_coeff, 0.5)

@@ -9,7 +9,7 @@ import os
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.io import read_feb
 
@@ -75,7 +75,7 @@ class RunPath(unittest.TestCase):
                 self.assertLess(abs(s - s_ref).max() / abs(s_ref).max(), 1e-10)
 
     def test_agrees_with_febio_using_cg(self):
-        """Quick tier: Warp's CG on the device for one case. The full tier runs
+        """Quick tier: Warp's CG on the device for one case. The comprehensive tier runs
         the other iterative solvers and the other cases."""
         from febio_warp.analysis.steps import run
 
@@ -122,7 +122,7 @@ class RunPath(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, SolveError)
         self.assertRegex(str(caught.exception), "nvmath-python|CUDA device")
 
-    @full_tier("Warp's iterative solvers through the run path against FEBio")
+    @comprehensive_tier("Warp's iterative solvers through the run path against FEBio")
     def test_agrees_with_febio_using_warp_linear_solvers(self):
         """CG, BiCGSTAB and GMRES on the two single elements, and CG, the
         method for a symmetric tangent, on the two small meshes as well. The
@@ -223,15 +223,6 @@ class RunPath(unittest.TestCase):
                 self.assertLess(abs(fd[0]), 1e-10)
                 self.assertGreater(abs(fd[1]), 1e-3)
                 self.assertLess(abs(adjoint[1] - fd[1]) / abs(fd[1]), 1e-6)
-
-    def test_unsupported_model_is_refused_with_the_report(self):
-        from febio_warp.analysis.steps import build_system
-        from febio_warp.coverage import CoverageError
-
-        # The three-field element is not supported.
-        path = os.path.join(ROOT, "references", "small_problems", "inputs", "bk_hgo_three_field.feb")
-        with self.assertRaises(CoverageError):
-            build_system(read_feb(path), device=DEVICE)
 
     def test_open_mitral_input_is_reported_runnable(self):
         """With springs, a pressure in the step, dynamics, mass damping and

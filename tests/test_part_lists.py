@@ -63,7 +63,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -421,7 +421,7 @@ class ListAndExpansion(unittest.TestCase):
             plot.element_sets[3][2], np.concatenate([mesh.block("Chords").ids, mesh.block("FlapChord").ids])
         )
 
-    @full_tier("a load on a part list against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
+    @comprehensive_tier("a load on a part list against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
     def test_against_febio(self):
         """FEBio's log for the generated input is that of the stored one
         (head of this file), so the stored reference is FEBio's result for
