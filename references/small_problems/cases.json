@@ -2604,5 +2604,16 @@
    "closed form",
    "hencky"
   ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_sx_parent_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
  }
 ]

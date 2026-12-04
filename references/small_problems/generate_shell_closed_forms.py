@@ -36,11 +36,25 @@ How the edge is held on a two-face shell
     clamped   `zero displacement` x, y, z and `zero shell displacement`
               sx, sy, sz: position and rotation held.
     mid pin   for each rim node and each component c, a `linear constraint`
-              boundary condition (FELinearConstraint) with parent s<c> and
-              child <c> of the same node, value -1, offset 0: w = -u, so the
+              boundary condition (FELinearConstraint) with parent <c> and
+              child s<c> of the same node, value -1, offset 0: u = -w, so the
               midsurface stays where the mesh puts it and the director is
               free to turn. This is the true simple support (and the pin of
               a membrane) at the mesh position; it needs no offset.
+              The parent is the front face on purpose. With the parent on
+              the shell displacement (s<c> = -<c>) FEBio 4.13.0 appears not
+              to carry the parent's residual and stiffness to the child for
+              an elastic-shell element: FELinearConstraintManager::
+              AssembleResidual and AssembleStiffness (FECore/
+              FELinearConstraintManager.cpp, lines 381, 428, 432 at e4df3f8)
+              look the constraint up as m_LCT(en[nodei], i % ndn), the
+              element-local position of the degree of freedom, and an
+              elastic-shell element packs x, y, z, sx, sy, sz (local 3 to 5)
+              where sx is global 12 (FEElasticShellDomain::UnpackLM, FEBioMech/
+              FESolidModule.cpp). Parent and child swapped, the lookup finds
+              the parent (local 0 to 2 equal global 0 to 2) and FEBio and
+              FEBio-Warp agree. sh_cf_hencky_mid_sx_parent_tri3_t01_h10 keeps
+              the other form as the record of the difference.
     front pin `zero displacement` x, y, z only; the back face is free. The
               support acts t / 2 off the midsurface, so turning the edge
               moves the midsurface in its plane: an eccentric support,
@@ -356,8 +370,13 @@ def prescribed(name, node_set, dof, value):
     )
 
 
-def midsurface_pin(nodes, held=None):
-    """w = -u for each node and component: FEBio's linear constraint, offset 0.
+def midsurface_pin(nodes, held=None, parent="front"):
+    """u = -w for each node and component: FEBio's linear constraint, offset 0.
+
+    The parent is the front-face component (`x`) and the child the shell
+    displacement (`sx`), or with parent="back" the other way round, the form
+    FEBio 4.13.0 appears to assemble without the parent's residual for an
+    elastic-shell element (the module docstring).
 
     `held` maps a node to the components a symmetry condition already holds
     on both faces; those get no constraint (FEBio refuses a parent that is
@@ -368,10 +387,11 @@ def midsurface_pin(nodes, held=None):
         for c in "xyz":
             if c in (held or {}).get(node, ""):
                 continue
+            first, second = (c, f"s{c}") if parent == "front" else (f"s{c}", c)
             rows.append(
                 f'\t\t<bc name="pin{node}{c}" type="linear constraint">\n'
-                f"\t\t\t<dof>s{c}</dof>\n\t\t\t<node>{node}</node>\n"
-                f"\t\t\t<child_dof>\n\t\t\t\t<dof>{c}</dof>\n\t\t\t\t<node>{node}</node>\n"
+                f"\t\t\t<dof>{first}</dof>\n\t\t\t<node>{node}</node>\n"
+                f"\t\t\t<child_dof>\n\t\t\t\t<dof>{second}</dof>\n\t\t\t\t<node>{node}</node>\n"
                 "\t\t\t\t<value>-1</value>\n\t\t\t</child_dof>\n\t\t</bc>"
             )
     return rows
@@ -383,7 +403,7 @@ def rim(name, mode, nodes_name, nodes, held=None):
         return [fixed(f"{name}_front", nodes_name, "xyz"), fixed(f"{name}_back", nodes_name, ["sx", "sy", "sz"])]
     if mode == "front":
         return [fixed(f"{name}_front", nodes_name, "xyz")]
-    return midsurface_pin(nodes, held)
+    return midsurface_pin(nodes, held, "back" if mode == "mid_sx" else "front")
 
 
 def pressure(q):
@@ -567,8 +587,8 @@ def plate(element, t, h, support):
     else:
         coef, how = navier_simple_square(), "simply supported on the midsurface"
         held = (
-            "Every edge node is pinned on the midsurface: a `linear constraint` sx = -x, sy = -y,\n"
-            "sz = -z (offset 0), so the midsurface stays put and the edge is free to turn."
+            "Every edge node is pinned on the midsurface: a `linear constraint` x = -sx, y = -sy,\n"
+            "z = -sz (offset 0), so the midsurface stays put and the edge is free to turn."
         )
         mindlin = navier_simple_square(t)
         note = (
@@ -631,9 +651,21 @@ def hencky(element, t, h, mode):
     q = (HENCKY_W0 / c) ** 3 * E * t / a
     w = c * a * (q * a / (E * t)) ** (1 / 3)
     edge = mesh.find(lambda x, y: math.hypot(x, y) > a - 1e-6)
-    how = {"mid": "pinned on the midsurface", "front": "pinned on the front face", "clamp": "clamped"}[mode]
+    how = {
+        "mid": "pinned on the midsurface",
+        "mid_sx": "pinned on the midsurface, parent on the shell displacement",
+        "front": "pinned on the front face",
+        "clamp": "clamped",
+    }[mode]
     held = {
-        "mid": "Each rim node is pinned on the midsurface: a `linear constraint` sx = -x, sy = -y,\nsz = -z (offset 0).",
+        "mid": "Each rim node is pinned on the midsurface: a `linear constraint` x = -sx, y = -sy,\nz = -sz (offset 0).",
+        "mid_sx": (
+            "Each rim node is pinned on the midsurface with the parent on the shell displacement:\n"
+            "a `linear constraint` sx = -x, sy = -y, sz = -z (offset 0). The same pin as\n"
+            "sh_cf_hencky_mid_tri3_t01_h10 written the other way round, which FEBio 4.13.0 appears to\n"
+            "assemble without the parent's residual (generate_shell_closed_forms.py): kept as the record\n"
+            "of that difference."
+        ),
         "front": "The front face of the rim is held (`zero displacement`); the back face is free.",
         "clamp": "Both faces of the rim are held: `zero displacement` and `zero shell displacement`.",
     }[mode]
@@ -703,6 +735,8 @@ def _grid():
                 out.append((f"sh_cf_simple_{tail}", plate, (element, t, h, "simple")))
                 for mode in ("mid", "front", "clamp"):
                     out.append((f"sh_cf_hencky_{mode}_{tail}", hencky, (element, t, h, mode)))
+    # The midsurface pin with the parent on the shell displacement (the module docstring).
+    out.append(("sh_cf_hencky_mid_sx_parent_tri3_t01_h10", hencky, ("tri3", 0.1, 1.0, "mid_sx")))
     return out
 
 

@@ -17,9 +17,8 @@ the regime of each thickness and how each edge is held:
 
 on tri3 and quad4, thickness 0.1, 0.3 and 1.0 mm, mesh edge 1.0 and 0.5 mm.
 
-Against FEBio (4.13.0 at e4df3f8, the pinned build), every case pinned
-on the front face or clamped (and the biaxial stretch and the cantilever,
-held the same ways): FEBio's iterations, and the front-face
+Against FEBio (4.13.0 at e4df3f8, the pinned build), every case of the
+grid: FEBio's iterations, and the front-face
 displacement of the probe nodes and the stress of the probe elements at
 every time step, to a tolerance of the largest logged value (DISPLACEMENT,
 STRESS below). FEBio writes 12 significant digits. The thin plates are
@@ -33,17 +32,19 @@ difference between elements or edge conditions. FEBio-Warp's own CPU
 (SuperLU) and GPU (cuDSS) solutions differ from each other by as much
 (3e-6 of the stress, 5e-9 of the displacement, on the thin cantilever).
 
-Not agreed: the midsurface pin by FEBio's `linear constraint` boundary
-condition (sh_cf_simple_*, sh_cf_hencky_mid_*). There FEBio takes three to
-four times FEBio-Warp's iterations and ends 1 to 9 percent of the largest
-displacement away; on the plates at t = 0.1 and 0.3 and on
-sh_cf_hencky_mid_tri3_t10_h05 it stops at max_refs with its residual at
-round-off, so those nine inputs have no reference. Written as FEBio's
-`linear constraint` set in the Constraints section, FEBio gives FEBio-Warp's
-answer to 1e-10 (checked on sh_cf_hencky_mid_tri3_t01_h10 and
-sh_cf_simple_quad4_t10_h10, December 4, 2026, not stored). The cause is open
-(Handoff X1, for a Fable session); KnownDifference records one case so that
-the test shows when it changes.
+The midsurface pin is written with the parent on the front face, x = -sx
+(and y, z), offset 0. Written the other way, sx = -x, FEBio appears not to
+carry the parent's residual and stiffness to the child for an elastic-shell
+element: FELinearConstraintManager::AssembleResidual and AssembleStiffness
+(FECore/FELinearConstraintManager.cpp, lines 381, 428, 432 at e4df3f8) look
+the constraint up as m_LCT(en[nodei], i % ndn), the element-local position,
+and FEElasticShellDomain::UnpackLM puts sx at local 3 where it is global 12
+(FEBioMech/FESolidModule.cpp, lines 37 to 53). FEBio then takes 267
+iterations against 80 on sh_cf_hencky_mid_sx_parent_tri3_t01_h10 and ends
+1.2e-2 of the largest displacement away; here the parent is carried either
+way (docs/design/deviations.md, row 8k; open_questions.md, question 31).
+FebioDifference holds FEBio-Warp on that input to FEBio's reference of the
+same pin written the other way round.
 
 Against the closed form: the biaxial stretch is exact for both elements
 (the patch test), and Hencky's membrane at t = 0.1 is within 1 percent on
@@ -84,12 +85,8 @@ FORMS = json.loads((CASES / "shell_closed_forms.json").read_text())
 #: Tolerances against FEBio, relative to the largest logged value of the record.
 DISPLACEMENT = 1e-7
 STRESS = 1e-5
-#: The midsurface pin by FEBio's `linear constraint` boundary condition: not agreed (see the docstring).
-MIDSURFACE_PIN = ("sh_cf_simple_", "sh_cf_hencky_mid_")
-
-
-def agreed(case):
-    return not case.startswith(MIDSURFACE_PIN)
+#: The record of FEBio's difference with the parent on the shell displacement (the module docstring).
+SX_PARENT = "sh_cf_hencky_mid_sx_parent_tri3_t01_h10"
 
 
 def load(case):
@@ -136,40 +133,60 @@ class FebioAgreement(unittest.TestCase):
             "sh_cf_clamped_tri3_t03_h10",
             "sh_cf_hencky_clamp_tri3_t03_h10",
             "sh_cf_hencky_front_quad4_t01_h10",
+            "sh_cf_hencky_mid_tri3_t03_h10",
+            "sh_cf_simple_quad4_t03_h10",
         ):
             self.compare(case)
 
     @comprehensive_tier("every case of the grid at the mesh edge 1.0 mm; about a minute")
     def test_coarse_grid(self):
         for case in sorted(FORMS):
-            if case.endswith("_h10") and agreed(case):
+            if case.endswith("_h10") and case != SX_PARENT:
                 self.compare(case)
 
     @all_tier("every case of the grid at the mesh edge 0.5 mm; a few minutes")
     def test_fine_grid(self):
         for case in sorted(FORMS):
-            if case.endswith("_h05") and agreed(case):
+            if case.endswith("_h05") and case != SX_PARENT:
                 self.compare(case)
 
 
-class KnownDifference(unittest.TestCase):
-    @unittest.expectedFailure
-    def test_midsurface_pin_by_the_boundary_condition(self):
-        """FEBio's `linear constraint` boundary condition with a shell
-        displacement as parent: FEBio and FEBio-Warp differ (the module
-        docstring). Expected to fail until the cause is settled."""
-        FebioAgreement().compare("sh_cf_hencky_mid_tri3_t01_h10")
+class FebioDifference(unittest.TestCase):
+    def test_midsurface_pin_with_the_parent_on_the_shell_displacement(self):
+        """The pin written as sx = -x: FEBio-Warp on that input against FEBio's
+        reference of the same pin written x = -sx (sh_cf_hencky_mid_tri3_t01_h10),
+        at the tolerances of FebioAgreement. FEBio's own result for this input
+        is 1e-3 or more of the largest displacement away from it (1.2e-2 when
+        measured): the difference of deviations.md, row 8k."""
+        same = "sh_cf_hencky_mid_tri3_t01_h10"
+        swapped, _ = load(same)
+        own, model = load(SX_PARENT)
+        results = run(build_system(model, device=DEVICE))
+        for rec, febio_sx in zip(swapped["records"], own["records"]):
+            logged = np.array(rec["values"])
+            items = np.array(rec["items"]) - 1
+            if rec["data"][0] == "ux":
+                mine, tolerance = np.stack([s.displacement[items] for s in results.states]), DISPLACEMENT
+            else:
+                stress = [np.asarray(s.stress["Part1"]).reshape(-1, 6)[items] for s in results.states]
+                mine, tolerance = np.stack(stress), STRESS
+            with self.subTest(record=rec["data"][0]):
+                np.testing.assert_allclose(mine, logged, rtol=0, atol=tolerance * abs(logged).max())
+                if rec["data"][0] == "ux":
+                    self.assertGreater(abs(np.array(febio_sx["values"]) - logged).max(), 1e-3 * abs(logged).max())
 
     def test_the_pin_holds_the_midsurface(self):
-        """Without FEBio: in FEBio-Warp the rim's midsurface (u + w) / 2 stays
-        at the mesh position and the front face moves (the edge turns)."""
-        model = read_feb(CASES / "inputs" / "sh_cf_hencky_mid_tri3_t01_h10.feb")
-        results = run(build_system(model, device=DEVICE))
-        last = results.states[-1]
-        rim = np.array(model.mesh.node_sets["rim"])
-        mid = 0.5 * (last.displacement[rim] + last.shell_displacement[rim])
-        np.testing.assert_allclose(mid, 0.0, atol=1e-14)
-        self.assertGreater(abs(last.displacement[rim]).max(), 1e-3)
+        """Without FEBio: the rim's midsurface (u + w) / 2 stays at the mesh
+        position and the front face moves (the edge turns), with the parent on
+        either face."""
+        for case in ("sh_cf_hencky_mid_tri3_t01_h10", SX_PARENT):
+            with self.subTest(case):
+                model = read_feb(CASES / "inputs" / f"{case}.feb")
+                last = run(build_system(model, device=DEVICE)).states[-1]
+                rim = np.array(model.mesh.node_sets["rim"])
+                mid = 0.5 * (last.displacement[rim] + last.shell_displacement[rim])
+                np.testing.assert_allclose(mid, 0.0, atol=1e-14)
+                self.assertGreater(abs(last.displacement[rim]).max(), 1e-3)
 
 
 class ClosedForms(unittest.TestCase):

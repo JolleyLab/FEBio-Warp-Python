@@ -970,5 +970,17 @@
    1
   ],
   "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_mid_sx_parent_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
  }
 }
