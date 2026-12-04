@@ -1,0 +1,974 @@
+{
+ "sh_cf_biaxial_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.001,
+  "with_shear": 0.0010000857142857143,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.0010000000000000002,
+  "nodes": [
+   221
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.001,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.0010001295367194577
+ },
+ "sh_cf_hencky_mid_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_front_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_clamp_tri3_t01_h10": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_biaxial_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.001,
+  "with_shear": 0.0010000857142857143,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.0010000000000000002,
+  "nodes": [
+   841
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.001,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.0010001295367194577
+ },
+ "sh_cf_hencky_mid_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_front_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_clamp_tri3_t01_h05": {
+  "element": "tri3",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_biaxial_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.003,
+  "with_shear": 0.003002314285714286,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   221
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.0030034974914253314
+ },
+ "sh_cf_hencky_mid_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_front_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_clamp_tri3_t03_h10": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_biaxial_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.003,
+  "with_shear": 0.003002314285714286,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   841
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.0030034974914253314
+ },
+ "sh_cf_hencky_mid_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_front_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_clamp_tri3_t03_h05": {
+  "element": "tri3",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_biaxial_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.01,
+  "with_shear": 0.010085714285714286,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.010000000000000002,
+  "nodes": [
+   221
+  ],
+  "thick": true
+ },
+ "sh_cf_simple_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.01,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.010129536719456936
+ },
+ "sh_cf_hencky_mid_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_front_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_clamp_tri3_t10_h10": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_biaxial_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.01,
+  "with_shear": 0.010085714285714286,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.010000000000000002,
+  "nodes": [
+   841
+  ],
+  "thick": true
+ },
+ "sh_cf_simple_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.01,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.010129536719456936
+ },
+ "sh_cf_hencky_mid_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_front_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_clamp_tri3_t10_h05": {
+  "element": "tri3",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_biaxial_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.001,
+  "with_shear": 0.0010000857142857143,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.0010000000000000002,
+  "nodes": [
+   221
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.001,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.0010001295367194577
+ },
+ "sh_cf_hencky_mid_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_front_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_clamp_quad4_t01_h10": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_biaxial_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.001,
+  "with_shear": 0.0010000857142857143,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.0010000000000000002,
+  "nodes": [
+   841
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.001,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.0010001295367194577
+ },
+ "sh_cf_hencky_mid_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_front_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_hencky_clamp_quad4_t01_h05": {
+  "element": "quad4",
+  "thickness": 0.1,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0000000000000004,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 20: the membrane regime."
+ },
+ "sh_cf_biaxial_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.003,
+  "with_shear": 0.003002314285714286,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   221
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.0030034974914253314
+ },
+ "sh_cf_hencky_mid_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_front_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_clamp_quad4_t03_h10": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_biaxial_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.003,
+  "with_shear": 0.003002314285714286,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   841
+  ],
+  "thick": false
+ },
+ "sh_cf_simple_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.003,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.0030034974914253314
+ },
+ "sh_cf_hencky_mid_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_front_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_hencky_clamp_quad4_t03_h05": {
+  "element": "quad4",
+  "thickness": 0.3,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 2.0,
+  "membrane_value": 2.0,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 6.67: near the membrane regime; the bending stiffness carries a few percent."
+ },
+ "sh_cf_biaxial_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.01,
+  "with_shear": 0.010085714285714286,
+  "nodes": [
+   11,
+   22,
+   33
+  ]
+ },
+ "sh_cf_clamped_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.010000000000000002,
+  "nodes": [
+   221
+  ],
+  "thick": true
+ },
+ "sh_cf_simple_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.01,
+  "nodes": [
+   221
+  ],
+  "thick": false,
+  "with_shear": 0.010129536719456936
+ },
+ "sh_cf_hencky_mid_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_front_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_clamp_quad4_t10_h10": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 1.0,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_biaxial_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "sigma_xx of every element (MPa)",
+  "value": 0.7665922050900331,
+  "thickness_stretch": 0.955061703317046
+ },
+ "sh_cf_cantilever_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the tip (mm), mean over the tip nodes",
+  "value": 0.01,
+  "with_shear": 0.010085714285714286,
+  "nodes": [
+   21,
+   42,
+   63,
+   84,
+   105
+  ]
+ },
+ "sh_cf_clamped_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.010000000000000002,
+  "nodes": [
+   841
+  ],
+  "thick": true
+ },
+ "sh_cf_simple_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": 0.01,
+  "nodes": [
+   841
+  ],
+  "thick": false,
+  "with_shear": 0.010129536719456936
+ },
+ "sh_cf_hencky_mid_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_front_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ },
+ "sh_cf_hencky_clamp_quad4_t10_h05": {
+  "element": "quad4",
+  "thickness": 1.0,
+  "edge": 0.5,
+  "quantity": "-uz at the centre (mm)",
+  "value": null,
+  "membrane_value": 2.0000000000000004,
+  "nodes": [
+   1
+  ],
+  "regime": "w0 / t = 2: plate and membrane act together; no closed form applies."
+ }
+}
