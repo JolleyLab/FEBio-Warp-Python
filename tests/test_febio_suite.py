@@ -77,7 +77,13 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -398,8 +404,8 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @comprehensive_tier(
-        "the other 41 problems FEBio ran with BFGS or Broyden, with FEBio's strategy; about 190 s on CPU"
+    @all_tier(
+        "the other 41 problems FEBio ran with BFGS or Broyden, with FEBio's strategy; 207 s on CPU, 173 s on a P100 (on reslnjolleyweb01, warm)"
     )
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])

@@ -51,7 +51,13 @@ import warnings
 
 import numpy as np
 import warp as wp
-from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.dynamics import lumped_mass
 from febio_warp.analysis.steps import build_system, run
@@ -453,7 +459,9 @@ class ClosureGradientTests(unittest.TestCase):
         self.assertLess(adjoint["trunk tension"]["Chords.rest_length"][0], 0.0)
         self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
 
-    @comprehensive_tier("the whole closure, 60 steps with self-contact, two or four runs per scalar; minutes on CPU")
+    @all_tier(
+        "the whole closure, 60 steps with self-contact, two or four runs per scalar; 217 s on CPU, 145 s on a P100 (on reslnjolleyweb01, warm)"
+    )
     def test_trunk_tension_and_contact_area_through_the_closure(self):
         system = self.build()
         _, states = run(system, keep_states=True)
