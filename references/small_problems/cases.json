@@ -2615,5 +2615,548 @@
    "closed form",
    "hencky"
   ]
+ },
+ {
+  "case": "sm_tri3_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_ogden_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_ogden_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_veronda_westmann",
+  "tier": 2,
+  "tags": [
+   "Veronda-Westmann",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_veronda_westmann",
+  "tier": 2,
+  "tags": [
+   "Veronda-Westmann",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_hgo_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_hgo_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_trans_iso_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "trans iso Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_trans_iso_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "trans iso Mooney-Rivlin",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_fung_orthotropic",
+  "tier": 2,
+  "tags": [
+   "Fung orthotropic",
+   "elastic-shell",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_fung_orthotropic",
+  "tier": 2,
+  "tags": [
+   "Fung orthotropic",
+   "elastic-shell",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_mooney_rivlin_default",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "shell domain without a type",
+   "tri3",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_quad4_mooney_rivlin_default",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "shell domain without a type",
+   "quad4",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "sm_tri3_three_stretch",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "stretch"
+  ]
+ },
+ {
+  "case": "sm_tri3_three_pressure",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_quad4_three_stretch",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "stretch"
+  ]
+ },
+ {
+  "case": "sm_quad4_three_pressure",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_elastic_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_elastic_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_elastic_k500000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_three_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_three_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_bend_three_k500000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_elastic_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_elastic_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_elastic_k500000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_three_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_three_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_quad4_bend_three_k500000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "quad4",
+   "uncoupled",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_tri3_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "isotropic Lee-Sacks",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "isotropic Lee-Sacks",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_hgo_unconstrained",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "elastic-shell",
+   "tri3",
+   "ElementData mat_axis"
+  ]
+ },
+ {
+  "case": "sm_patch_hgo_unconstrained",
+  "tier": 2,
+  "tags": [
+   "HGO unconstrained",
+   "elastic-shell",
+   "tri3",
+   "ElementData mat_axis",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_fung_ortho_compressible",
+  "tier": 2,
+  "tags": [
+   "Fung-ortho-compressible",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_fung_ortho_compressible",
+  "tier": 2,
+  "tags": [
+   "Fung-ortho-compressible",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_tri3_ogden_unconstrained",
+  "tier": 2,
+  "tags": [
+   "Ogden unconstrained",
+   "elastic-shell",
+   "tri3"
+  ]
+ },
+ {
+  "case": "sm_patch_ogden_unconstrained",
+  "tier": 2,
+  "tags": [
+   "Ogden unconstrained",
+   "elastic-shell",
+   "tri3",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_ogden_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Ogden",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_veronda_westmann",
+  "tier": 2,
+  "tags": [
+   "Veronda-Westmann",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_hgo_uncoupled",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_trans_iso_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "trans iso Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_fung_orthotropic",
+  "tier": 2,
+  "tags": [
+   "Fung orthotropic",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_fine_mooney_rivlin_three",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_quad4_mooney_rivlin",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "shell domain without a type",
+   "quad4",
+   "uncoupled",
+   "pressure"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k50000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k50000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
  }
 ]
