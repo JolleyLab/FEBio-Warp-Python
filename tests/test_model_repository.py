@@ -45,7 +45,13 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, all_tier, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, inspect_model, run
