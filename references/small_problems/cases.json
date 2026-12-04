@@ -1682,6 +1682,49 @@
   ]
  },
  {
+  "case": "sh_two_step_suture_ring_pinned_linear",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve",
+   "prescribed shell displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_pinned_distance",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "node distance",
+   "target",
+   "load curve",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_pinned_distance_tied",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "node distance",
+   "target",
+   "load curve",
+   "linear constraint",
+   "linear constraint set"
+  ]
+ },
+ {
   "case": "sh_cf_biaxial_tri3_t01_h10",
   "tier": 2,
   "tags": [
