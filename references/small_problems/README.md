@@ -39,7 +39,8 @@ Materials on shells (December 4, 2026, the pinned build), written by `generate_s
 the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic-shell` element
 (`sm_tri3_*`, `sm_quad4_*`), Mooney-Rivlin on a shell domain without a type
 (`sm_*_mooney_rivlin_default`: `three-field-shell` on quad4, `elastic-shell` on tri3), and a bending
-series with three bulk moduli on both domains (`sm_*_bend_*`). FEBio-Warp refuses uncoupled materials
+series with three bulk moduli on both domains (`sm_*_bend_*`), and the 18-tri3 sheet of `sh_tri3_patch`
+in Mooney-Rivlin under pressure on both domains with three bulk moduli (`sm_patch_mooney_rivlin_*`). FEBio-Warp refuses uncoupled materials
 on shells, so these are not compared with it; `tests/test_shell_materials.py` holds the references to
 what docs/design/elements.md (section 5, "Uncoupled materials on shells") says they show.
 The coupled patch materials (isotropic Lee-Sacks, HGO unconstrained with axes per element,

@@ -2965,5 +2965,77 @@
    "tri3",
    "pressure"
   ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_elastic_k50000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "elastic-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k310",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k5000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
+ },
+ {
+  "case": "sm_patch_mooney_rivlin_three_k50000",
+  "tier": 2,
+  "tags": [
+   "Mooney-Rivlin",
+   "three-field-shell",
+   "tri3",
+   "uncoupled",
+   "pressure",
+   "locking"
+  ]
  }
 ]

@@ -102,6 +102,23 @@ class UncoupledOnShellsTests(unittest.TestCase):
                 self.assertTrue(np.all(pointwise < keep), msg=f"{pointwise}")
                 np.testing.assert_allclose(free_deflection(f"sm_{shape}_bend_elastic_k310"), soft, rtol=0.01)
 
+    def test_sheet_locks_at_the_patch_bulk_modulus(self):
+        """The 18 tri3 of the sheet under pressure, Mooney-Rivlin: on
+        `three-field-shell` the largest displacement moves by 1.1 percent
+        from k / mu of 1 to 160; on `elastic-shell` it is 0.89 of
+        that at k / mu of 1, 0.41 at 16 (the k of the patch materials here)
+        and 0.15 at 160."""
+
+        def largest(case):
+            return abs(final(case)[0]).max()
+
+        three = largest("sm_patch_mooney_rivlin_three_k310")
+        for k in (5000, 50000):
+            np.testing.assert_allclose(largest(f"sm_patch_mooney_rivlin_three_k{k}"), three, rtol=0.02)
+        for k, low, high in ((310, 0.85, 0.95), (5000, 0.35, 0.45), (50000, 0.1, 0.2)):
+            ratio = largest(f"sm_patch_mooney_rivlin_elastic_k{k}") / three
+            self.assertTrue(low < ratio < high, msg=f"k {k}: {ratio}")
+
 
 def model_of(case):
     reference(case)  # the input is the one the reference came from

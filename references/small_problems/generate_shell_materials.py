@@ -81,6 +81,12 @@ COUPLED = {
 #: iterations of a time step before dtol and etol are met, so it is lowered.
 LOW_MIN_RESIDUAL = ("hgo_unconstrained",)
 
+#: The sheet with Mooney-Rivlin on both shell domains (decision E7 of
+#: docs/design/elements.md): the pressure, and the bulk moduli, k / mu of
+#: about 1, 16 and 160 (c1 + c2 = 155, so the small-strain mu is 310).
+SHEET_PRESSURE = {**COUPLED, "mooney_rivlin": 0.3}
+SHEET_K = (310, 5000, 50000)
+
 #: Element axes are written for these materials (ElementData mat_axis).
 ELEMENT_AXES = ("hgo_unconstrained",)
 
@@ -238,13 +244,13 @@ def bend(shape, domain_type, k):
     return single_element(shape, "mooney_rivlin", domain_type, loads=(0.0, BEND_FORCE), overrides={"k": k}, doc=doc)
 
 
-def patch(mat_key):
+def patch(mat_key, domain_type="elastic-shell", overrides=None):
     """The tri3 sheet of sh_tri3_patch in {material}, under a pressure.
 
     The curved sheet z = 0.2 x^2 + 0.1 x y over the unit square, 3 x 3 cells
-    cut into 18 tri3 `elastic-shell` elements, thickness {thickness:g}. The
+    cut into 18 tri3 `{domain}` elements, thickness {thickness:g}. The
     edge x = 0 is clamped on both faces. A follower pressure of {p:g} on the
-    front face of every facet, ramped over ten static steps. {axes}{residual}
+    front face of every facet, ramped over ten static steps. {axes}{residual}{k}
     """
     n = 3
     sheet = Sheet((n, n), lambda u, v: (u, v, 0.2 * u * u + 0.1 * u * v))
@@ -261,7 +267,15 @@ def patch(mat_key):
     doc = inspect.cleandoc(patch.__doc__).format(
         material=MATERIALS[mat_key][0],
         thickness=THICKNESS,
-        p=COUPLED[mat_key],
+        p=SHEET_PRESSURE[mat_key],
+        domain=domain_type,
+        k=(
+            f"\n\nThe bulk modulus is k = {overrides['k']:g}. On `elastic-shell` the material's pressure is\n"
+            "U'(J) at each integration point, on `three-field-shell` one per element (U' of the\n"
+            "element's mean dilatation); the deflections of the two show the locking of the first."
+            if overrides
+            else ""
+        ),
         axes=axes,
         residual=(
             "\n\nThe residual is small in absolute terms, so min_residual is 1e-40: with FEBio's\n"
@@ -279,7 +293,7 @@ def patch(mat_key):
         doc,
         [
             control(steps=10, dt=0.1, extra=extra),
-            section("Material", material_xml(1, "m", mat_key)),
+            section("Material", material_xml(1, "m", mat_key, overrides)),
             section(
                 "Mesh",
                 f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
@@ -287,13 +301,13 @@ def patch(mat_key):
                 nodeset("clamped", sheet.edge(lambda i, j: i == 0)),
                 _facet_surface("loaded", triangles),
             ),
-            _domain("elastic-shell"),
+            _domain(domain_type),
             _mesh_data(mat_key, len(triangles)),
             section("Boundary", *_clamp("clamped")),
             section(
                 "Loads",
                 '\t\t<surface_load name="inflate" surface="loaded" type="pressure">\n'
-                f'\t\t\t<pressure lc="1">{COUPLED[mat_key]:g}</pressure>\n'
+                f'\t\t\t<pressure lc="1">{SHEET_PRESSURE[mat_key]:g}</pressure>\n'
                 "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
                 "\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</surface_load>",
             ),
@@ -332,4 +346,11 @@ def cases():
         tags = [ftype, "elastic-shell", "tri3"] + (["ElementData mat_axis"] if key in ELEMENT_AXES else [])
         out[f"sm_tri3_{key}"] = (single_element("tri3", key), 2, tags)
         out[f"sm_patch_{key}"] = (patch(key), 2, [*tags, "pressure"])
+    for domain_type in ("elastic-shell", "three-field-shell"):
+        for k in SHEET_K:
+            out[f"sm_patch_mooney_rivlin_{domain_type.split('-')[0]}_k{k}"] = (
+                patch("mooney_rivlin", domain_type, overrides={"k": k}),
+                2,
+                ["Mooney-Rivlin", domain_type, "tri3", "uncoupled", "pressure", "locking"],
+            )
     return out
