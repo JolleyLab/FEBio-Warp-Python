@@ -76,10 +76,10 @@ class CommandLine(unittest.TestCase):
             self.assertIn("NOT FEBIO'S MODEL: contact interface 'self'", text)
             # A single option beside the preset comes first, and is said.
             code, text = call(
-                ["run", fold, "-o", out, "--device", DEVICE, "--preset", "febio_warp", "--contact", "febio"]
+                ["run", fold, "-o", out, "--device", DEVICE, "--preset", "febio_warp", "--contact", "febio-dev"]
             )
             self.assertEqual(code, 0)
-            self.assertIn('Settings of this run: preset febio_warp, with contact="febio".', text)
+            self.assertIn('Settings of this run: preset febio_warp, with contact="febio-dev".', text)
             self.assertNotIn("NOT FEBIO'S MODEL", text)
             code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--febio"])
             self.assertIn("Settings of this run: preset febio.", text)

@@ -147,7 +147,7 @@ class ContactStiffnessCurve(unittest.TestCase):
         kc on a load curve: reaction force on the driven face and stress,
         with FEBio's form of the law."""
         ref, model = load("bk_contact_potential_ramped_kc")
-        system = build_system(model, device=DEVICE, contact="febio")
+        system = build_system(model, device=DEVICE, contact="febio-4.13")
         results = run(system)
         # FEBio 4.13.0 at e4df3f8 takes 93 iterations: 20 steps of four or
         # five, compared exactly. 20 runs on cuda:0 gave 93 every time
@@ -163,14 +163,14 @@ class ContactStiffnessCurve(unittest.TestCase):
         stress = np.stack([np.concatenate([s.stress[b.name] for b in model.mesh.blocks]) for s in results.states])
         np.testing.assert_allclose(stress[:, np.array(items) - 1], logged, rtol=0, atol=1e-10 * abs(logged).max())
 
-    def last_displacement(self, model, tier="febio"):
+    def last_displacement(self, model, tier="febio-4.13"):
         system = build_system(model, device=DEVICE, contact=tier)
         return system, run(system).states[-1].displacement
 
     def test_constant_curve_value_scales_kc(self):
         """kc = 0.04 on a curve that is 0.25 throughout is kc = 0.01, in
         both forms of the law."""
-        for tier in ("febio", "smooth"):
+        for tier in ("febio-4.13", "smooth"):
             with self.subTest(contact=tier):
                 _, model = load("bk_contact_potential_patch")
                 _, expected = self.last_displacement(model, tier)
@@ -188,7 +188,7 @@ class ContactStiffnessCurve(unittest.TestCase):
             with self.subTest(curve_value=value):
                 _, model = load("bk_contact_potential_patch")
                 model.contact[0].set("kc", 0.01, lc=constant_curve(model, value))
-                system = build_system(model, device=DEVICE, contact="febio")
+                system = build_system(model, device=DEVICE, contact="febio-4.13")
                 results = run(system)
                 self.assertGreater(contact_term(system).pairs, 0)
                 # The lower block stays undeformed: its stress is round-off

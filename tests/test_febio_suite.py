@@ -321,7 +321,7 @@ class SuiteProblems(unittest.TestCase):
         # and the default in the other areas. With FEBio's strategy: FEBio's
         # value in every area, so that the path can be FEBio's
         # (analysis/choices.py).
-        chosen = dict(FEBIO_4_13) if nonlinear == "input" else dict(contact="febio")
+        chosen = dict(FEBIO_4_13) if nonlinear == "input" else dict(contact="febio-4.13")
         system = build_system(model, device=DEVICE, **chosen)
         results, states = run(system, keep_states=True, linear_solver=linear_solver)
         # FEBio's norm is that of its total solution vector, in which the

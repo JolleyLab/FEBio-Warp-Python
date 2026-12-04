@@ -164,7 +164,8 @@ class CoaptationMeasures:
                 "gradients of the contact measures need the smooth form of the law "
                 '(the type "smooth contact potential" in the input, or build_system(model, contact="smooth"), '
                 "which the preset of this code includes): "
-                "with FEBio's form of the law the weights are not differentiated and the normal test switches pairs"
+                "with FEBio's form of the law the normal test switches pairs, and through 4.13.0 "
+                '(contact="febio-4.13") the weights are not differentiated either'
             )
         if gradient_of is not None and gradient_of not in MEASURES:
             raise ValueError(f"measure must be one of {MEASURES}, got {gradient_of!r}")

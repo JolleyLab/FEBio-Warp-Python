@@ -160,7 +160,11 @@ def point_pressure(
     points of the pair force per area times their integration weight. The
     force on point i here is that sum times the weight of i (and times
     `scale`, 2 where one surface is in contact with itself and each pair is
-    listed once), so the traction is the force over `scale` times the weight."""
+    listed once), so the traction is the force over `scale` times the weight.
+    `weight` is the current weight of the point for FEBio's laws (through
+    4.13.0 and since 95d1998a, which scales m_tc by m_J0 / m_Jt so that it
+    stays a traction per unit current area); the weight of the law for the
+    smooth form."""
     i = wp.tid()
     w = scale * weight[i]
     if w > f64(0.0):
