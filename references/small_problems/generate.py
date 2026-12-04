@@ -4261,6 +4261,11 @@ def main() -> None:
 
     cases.update(patch_shell_compare_cases())
 
+    # A prestrain from a flat template on a tri3 shell, Handoff X3 (generate_template_prestrain.py).
+    from generate_template_prestrain import cases as template_prestrain_cases
+
+    cases.update(template_prestrain_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)
