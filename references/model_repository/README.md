@@ -7,6 +7,7 @@ holds, per input, a short record of what FEBio produced for it, and the script t
 | Path | Contents |
 |---|---|
 | `make_reference.py` | Runs FEBio on an input and writes the reference. It records FEBio's output and checks nothing |
+| `../../tools/compare_with_reference.py` | Compares a run of FEBio-Warp with a reference here, at the last state: displacement and chord force (not `log_data`) |
 | `project_<number>_<input>.json` | The last state of FEBio's run: the displacement of every 50th node (102 nodes), the largest and the root mean square displacement over all nodes, the axial force of every truss, the number of states, FEBio's iteration count, its version and build, and the hash of the input. Where the input asks for log data of `s1`, `E1` or `contact area`, their median and 95th percentile (or the value of the surface) at the last state. Where FEBio ran an edited copy (`--reuse --ran`), that copy's hash and a note of the edit |
 
 ```bash

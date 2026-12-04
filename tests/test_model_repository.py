@@ -25,9 +25,9 @@ comparison is to FEBio's convergence tolerances over 100 dynamic steps with
 contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
 at the test. It is in the comprehensive tier, on a GPU with cuDSS only (the linear
-solver "cudss-padded"; nvmath-python and CuPy, which are not dependencies of
-the project: CONTRIBUTING, "Writing and running tests"), and is skipped
-without it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without
+solver "cudss-padded"; nvmath-python and CuPy, from the optional `gpu`
+extra: CONTRIBUTING, "Writing and running tests"), and is skipped without
+it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without
 cuDSS the "direct" solve is SciPy's sparse LU on one CPU core and the same
 run takes about 18 minutes on that GPU and 34 on CPU (FEBio: 2 hours 42
 minutes on one thread), which is why the test does not run that way. It
@@ -62,7 +62,7 @@ from febio_warp.output.logdata import log_records, record_values
 wp.config.quiet = True
 
 REPOSITORY = os.environ.get("FEBIO_MODEL_REPOSITORY")
-#: cuDSS is not a dependency of the project; found as in tests/test_cudss_reuse.py.
+#: cuDSS, from the `gpu` (or `gpu-cu13`) extra; found as in tests/test_cudss_reuse.py.
 HAVE_CUDSS = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references" / "model_repository"
 PROJECT_153 = (
@@ -71,6 +71,16 @@ PROJECT_153 = (
     "Parametric_Annular_Dilation.feb",
     "Patient_Mitral.feb",
 )
+
+
+def compare_with_reference():
+    """tools/compare_with_reference.py, whose measures the comparison uses."""
+    spec = importlib.util.spec_from_file_location(
+        "compare_with_reference", REFERENCES.parents[1] / "tools" / "compare_with_reference.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def project_file(project, name):
@@ -175,22 +185,19 @@ class Project153(unittest.TestCase):
         # with either linear solver (December 1, 2026): 0.006 percent at the
         # nodes of the reference, 0.0003 percent in the largest and 0.00001
         # percent in the root mean square over all nodes.
-        u = last.displacement
-        scale = ref["displacement"]["largest"]
-        nodes = model.mesh.node_index(ref["displacement"]["node_ids"])
-        np.testing.assert_allclose(u[nodes], np.array(ref["displacement"]["values"]), rtol=0, atol=5e-3 * scale)
-        self.assertLess(abs(np.linalg.norm(u, axis=1).max() - scale), 1e-3 * scale)
-        rms = ref["displacement"]["root_mean_square"]
-        self.assertLess(abs(np.sqrt((u**2).sum(axis=1).mean()) - rms), 1e-3 * rms)
+        # The measures are those of tools/compare_with_reference.py, as
+        # fractions of the reference's largest.
+        found = compare_with_reference().differences(model, ref, last.displacement, last.axial_force)
+        d = found["displacement"]
+        self.assertLess(d["at_nodes"], 5e-3, d)
+        self.assertLess(d["largest"], 1e-3, d)
+        self.assertLess(d["root_mean_square"], 1e-3, d)
         # Chord force, every truss, to 1 percent of the largest of its part
         # (791 and 851). Measured: 0.36 and 0.03 percent.
         self.assertEqual(sorted(ref["axial_force"]), sorted(last.axial_force))
         for part, values in ref["axial_force"].items():
-            force = np.array(values)
-            self.assertGreater(force.max(), 100.0)
-            np.testing.assert_allclose(
-                last.axial_force[part], force, rtol=0, atol=1e-2 * abs(force).max(), err_msg=part
-            )
+            self.assertGreater(max(values), 100.0)
+            self.assertLess(found["axial_force"][part], 1e-2, part)
 
 
 class Project134(unittest.TestCase):
