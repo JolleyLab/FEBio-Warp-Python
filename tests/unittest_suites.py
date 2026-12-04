@@ -106,6 +106,7 @@ DOMAINS = {
     ),
     "constraints": (
         "test_constraint_terms.py",
+        "test_rigid_lock.py",
         "test_augmentation_hook.py",
         "test_linear_constraints_bc.py",
         "test_normal_displacement.py",
@@ -122,6 +123,7 @@ DOMAINS = {
         "test_contact_moved_rigid.py",
         "test_rigid_contact.py",
         "test_rigid_dynamics.py",
+        "test_rigid_lock.py",
         "test_rigid_moved.py",
         "test_rigid_refusals.py",
         "test_rigid_unknowns.py",

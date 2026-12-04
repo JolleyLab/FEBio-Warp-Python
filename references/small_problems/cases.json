@@ -1476,5 +1476,55 @@
    "rigid_rotation",
    "elastic-shell"
   ]
+ },
+ {
+  "case": "rl_lock_penalty",
+  "tier": 2,
+  "tags": [
+   "rigid lock",
+   "rigid_connector",
+   "rigid_rotation",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
+  "case": "rl_lock_auglag",
+  "tier": 2,
+  "tags": [
+   "rigid lock",
+   "rigid_connector",
+   "rigid_rotation",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
+  "case": "rl_lock_auglag_bfgs",
+  "tier": 2,
+  "tags": [
+   "rigid lock",
+   "rigid_connector",
+   "rigid_rotation",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
+  "case": "rl_lock_free_pair",
+  "tier": 2,
+  "tags": [
+   "rigid lock",
+   "rigid_connector",
+   "rigid_rotation",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
+  "case": "rl_lock_free_pair_swapped",
+  "tier": 2,
+  "tags": [
+   "rigid lock",
+   "rigid_connector",
+   "rigid_rotation",
+   "rigid_moment TARGET"
+  ]
  }
 ]

@@ -150,8 +150,9 @@ class RefusalTests(unittest.TestCase):
         _, problems = self.refused(model, "lid", "without a prescribed rotation leaves the body to the loads")
         self.assertIn("'rigid revolute joint'", problems["lid"])
         self.assertIn("without a prescribed rotation", problems["base"])
-        # Another connector type, with the prescribed rotation still asked for.
-        for kind in ("rigid spherical joint", "rigid lock", "rigid spring"):
+        # Another connector type, with the prescribed rotation still asked for
+        # (a `rigid lock` is read: tests/test_rigid_lock.py).
+        for kind in ("rigid spherical joint", "rigid spring"):
             model = copy.deepcopy(base)
             entry(model, "hinge").attrs["type"] = kind
             _, problems = self.refused(model, "lid", f"connector {kind!r} without a prescribed rotation")

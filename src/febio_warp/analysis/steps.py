@@ -50,12 +50,13 @@ from ..constraints import (
     node_distance,
     rigid,
     rigid_cylinder,
+    rigid_lock,
     rigid_system,
     rigid_wall,
     slide_line,
 )
 from ..constraints import prestrain as prestrain_constraint
-from ..constraints.rigid_parts import body_nodes, rigid_unknowns
+from ..constraints.rigid_parts import body_nodes, rigid_locks, rigid_unknowns
 from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -1094,6 +1095,14 @@ def build_system(
         # owns the dependent entries (their nodes).
         rigid_bodies = rigid_system.RigidSystem(model, fields, device)
         terms.append(rigid_bodies)
+        # The `rigid lock` connectors between them (constraints/rigid_lock.py),
+        # after the rigid system, which takes the reaction of the bodies first.
+        # Its bodies have unknowns, which the coverage report refuses where
+        # alpha_f is below 1, and so the lock as well.
+        for lock in rigid_locks(model):
+            made = rigid_lock.RigidLockTerm(lock, rigid_bodies, device)
+            made.steps = lock.steps
+            terms.append(made)
     # Linear constraints of the Boundary section (FELinearConstraint): the
     # owner of the system's table of dependent entries. The coverage report
     # refuses a model that has both (one table per system).

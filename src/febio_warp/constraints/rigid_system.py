@@ -105,7 +105,8 @@ Reserved, not implemented
     `initial_rigid_angular_velocity`), the velocities FEBio gives a body in
     a static step (static and dynamic steps in one run are refused for
     such a body), the load type FOLLOW,
-    connectors, clamped shell nodes, a parent body, the interpolation of the
+    connectors other than the `rigid lock` (constraints/rigid_lock.py, a
+    term of its own on the entries of two bodies), clamped shell nodes, a parent body, the interpolation of the
     row arm with alpha_f below 1, and the body state in the State (it is
     held by this term and committed with the time step, as the beam domain
     holds its rotations).

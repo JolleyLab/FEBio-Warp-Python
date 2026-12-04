@@ -97,10 +97,19 @@ A body with unknowns (December 2026)
     bodies that are not geometry. `rigid_force` and `rigid_moment` with
     load_type LOAD are read for it.
 
+The `rigid lock` (December 2026)
+    Read as a RigidLock (`rigid_locks`), with the steps of its declaration,
+    and built by constraints/rigid_lock.py. The two bodies it joins are
+    bodies with unknowns even where the input holds all six components of
+    one: FEBio numbers a prescribed component and moves the lock's
+    stiffness on it to the right-hand side. `laugon` LAGMULT is refused,
+    and so are both bodies, as is the other body of a lock one of whose
+    bodies is refused.
+
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
     body (`merged_materials`; refused). Initial conditions, the other load types, connectors under load
-    (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
+    other than the `rigid lock` (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
     a rigid body from the field table.
 """
 
@@ -115,6 +124,7 @@ FIXED = "rigid_fixed"
 DISPLACEMENT = "rigid_displacement"
 ROTATION = "rigid_rotation"
 REVOLUTE = "rigid revolute joint"
+LOCK = "rigid lock"
 FORCE = "rigid_force"
 MOMENT = "rigid_moment"
 # The `dof` of a rigid load -> index among the six components
@@ -310,6 +320,78 @@ class RigidUnknown:
         three are known, and the rotation is that of the prescribed values
         (FEBio's m_bpofr; a mix with open components is refused)."""
         return any(how is not None and how.kind == "prescribed" for how in self.steps[step][3:])
+
+
+@dataclass
+class RigidLock:
+    """A `rigid lock` connector (FERigidLock), in penalty or augmented
+    Lagrangian form: it holds body_b to body_a as they were at time zero
+    (constraints/rigid_lock.py; docs/design/rigid_bodies.md, section 14).
+
+    The parameters are those of FERigidLock, with its defaults: `laugon`
+    AUGLAG, the penalties 1, the tolerances 0 (not checked), minaug 0,
+    maxaug 10, auto_penalty off.
+    """
+
+    name: str
+    body_a: str
+    body_b: str
+    laugon: int  # 0 PENALTY, 1 AUGLAG
+    tolerance: float
+    gaptol: float
+    angtol: float
+    force_penalty: float
+    moment_penalty: float
+    origin: np.ndarray  # (3,) joint_origin
+    axes: np.ndarray  # (3, 3) the joint basis as FERigidLock::Init makes it, rows e0, e1, e2
+    minaug: int
+    maxaug: int
+    auto_penalty: bool
+    # Indices of the analysis steps in which the lock acts; None for every
+    # step (a lock of the model).
+    steps: tuple | None = None
+
+
+#: `laugon` of a connector: FEBio's enum names, or their numbers.
+_LAUGON = {"PENALTY": 0, "AUGLAG": 1, "LAGMULT": 2}
+
+
+def _read_lock(model, r) -> tuple:
+    """(RigidLock, None) for a `rigid lock` that is read, or (None, reason)."""
+    a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
+    if a is None or b is None or a == b:
+        return None, f"rigid lock {r.name or ''}: body_a and body_b must be two rigid bodies"
+    laugon = r.get("laugon", 1)
+    laugon = _LAUGON.get(str(laugon).strip().upper(), None) if not isinstance(laugon, (int, float)) else int(laugon)
+    if laugon not in (0, 1):
+        return None, f"rigid lock {r.name or ''}: laugon LAGMULT (Lagrange multipliers) is not built"
+    # FEBio's vec3d parameters default to zero, and vec3d::unit leaves a zero
+    # vector as it is: without the axes the basis is zero and the lock holds
+    # no rotation, as in FEBio.
+    vector = lambda tag: np.zeros(3) if r.get(tag) is None else np.asarray(r.get(tag), dtype=np.float64).ravel()
+    unit = lambda v: v / np.linalg.norm(v) if np.linalg.norm(v) != 0.0 else v
+    origin, e0, e1 = vector("joint_origin"), vector("first_axis"), vector("second_axis")
+    # FERigidLock::Init: e0 made a unit vector, e2 = e0 x e1, e1 = e2 x e0.
+    e0 = unit(e0)
+    e2 = unit(np.cross(e0, e1))
+    e1 = unit(np.cross(e2, e0))
+    lock = RigidLock(
+        r.name or "",
+        a,
+        b,
+        laugon,
+        float(r.get("tolerance", 0.0)),
+        float(r.get("gaptol", 0.0)),
+        float(r.get("angtol", 0.0)),
+        float(r.get("force_penalty", 1.0)),
+        float(r.get("moment_penalty", 1.0)),
+        origin,
+        np.array([e0, e1, e2]),
+        int(r.get("minaug", 0)),
+        int(r.get("maxaug", 10)),
+        bool(r.get("auto_penalty", 0)),
+    )
+    return lock, None
 
 
 def _read_load(model, r) -> tuple:
@@ -579,13 +661,20 @@ def rigid_unknowns(model) -> dict:
     return _reading(model)[2]
 
 
+def rigid_locks(model) -> list:
+    """The `rigid lock` connectors of the model (RigidLock), each between
+    two bodies of `rigid_unknowns`, with the steps in which it acts."""
+    return _reading(model)[3]
+
+
 def _reading(model) -> tuple:
-    """(motions, problems, unknowns): see `rigid_motions` and `rigid_unknowns`."""
+    """(motions, problems, unknowns, locks): see `rigid_motions`,
+    `rigid_unknowns` and `rigid_locks`."""
     from ..model.activity import step_spans
 
     names = rigid_materials(model)
     if not names:
-        return {}, {}, {}
+        return {}, {}, {}, []
     loads = {name: [] for name in names}
     ends = [span.end for span in step_spans(model)]
     plans = {name: [[None] * 6 for _ in ends] for name in names}
@@ -637,6 +726,14 @@ def _reading(model) -> tuple:
                     items.append(("prescribed", name, c, how))
                 else:
                     problem(name, f"rigid condition {r.type!r} is not read")
+            elif r.tag == "rigid_connector" and r.type == LOCK:
+                lock, reason = _read_lock(model, r)
+                if lock is None:
+                    for name in (_body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))):
+                        if name is not None:
+                            problem(name, reason)
+                    continue
+                items.append(("lock", lock.body_a, lock))
             elif r.tag == "rigid_connector":
                 a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
                 for name in (a, b):
@@ -712,11 +809,14 @@ def _reading(model) -> tuple:
                 state[name][c] = None
                 opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
 
+    locks = []
     top = read(rigid_records(model))
     activate(top, 0)
     for kind, name, *rest in top:
         if kind == "load":
             loads[name].append(rest[0])
+        elif kind == "lock":
+            locks.append(rest[0])
     for s in range(len(ends)):
         own = read([c for r in model.steps[s].other if r.tag == "Rigid" for c in r.children])
         activate(own, s)
@@ -724,6 +824,12 @@ def _reading(model) -> tuple:
             if kind == "load":
                 rest[0].steps = (s,)
                 loads[name].append(rest[0])
+            elif kind == "lock":
+                # A connector declared in a step acts in that step only
+                # (FEStepComponent: activated when the step starts,
+                # deactivated when it ends).
+                rest[0].steps = (s,)
+                locks.append(rest[0])
         for name in names:
             plans[name][s] = list(state[name])
         joints[s] = [(item[1], item[2], item[3]) for item in top + own if item[0] == "joint"]
@@ -756,6 +862,10 @@ def _reading(model) -> tuple:
                     "FEBio stops with an error on this",
                 )
 
+    # A body that a lock joins has unknowns, even where the input holds all
+    # six of its components: FEBio gives a prescribed component an equation
+    # number and moves the lock's stiffness on it to the right-hand side.
+    locked = {name for lock in locks for name in (lock.body_a, lock.body_b)}
     motions: dict = {}
     unknowns: dict = {}
     for name in names:
@@ -763,12 +873,15 @@ def _reading(model) -> tuple:
             continue
         plan = plans[name]
         open_ = [(s, c) for s in range(len(ends)) for c in range(6) if plan[s][c] is None]
-        if open_:
+        if open_ or name in locked:
             unknown, reason = _unknown(model, name, plan, ends, loads[name])
             if unknown is not None:
                 unknowns[name] = unknown
             elif reason:
                 problems[name] = reason
+                continue
+            if not open_:
+                problems[name] = "a rigid lock joins it: a body with unknowns, not geometry"
                 continue
             s, c = open_[0]
             why = opened_before[name][s][c]
@@ -826,7 +939,22 @@ def _reading(model) -> tuple:
                         problems[name] = reason
                         del motions[name]
                         changed = True
-    return motions, problems, unknowns
+    # A lock acts only between two bodies with unknowns: where one of them
+    # is refused, so is the other, which the lock would leave to the loads.
+    changed = True
+    while changed:
+        changed = False
+        for lock in locks:
+            pair = (lock.body_a, lock.body_b)
+            if all(name in unknowns for name in pair) or not any(name in unknowns for name in pair):
+                continue
+            for name in pair:
+                if name in unknowns:
+                    del unknowns[name]
+                    problems[name] = f"rigid lock {lock.name!r}: the body it joins this one to is refused"
+            changed = True
+    locks = [lock for lock in locks if lock.body_a in unknowns and lock.body_b in unknowns]
+    return motions, problems, unknowns, locks
 
 
 def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:

@@ -12,6 +12,10 @@ it, small:
                            block that the input moves into it, up and
                            turned, then back down; a contact potential
                            between the two
+    rl_lock_*              two rigid blocks joined, from the second step, by
+                           a `rigid lock`, one of them on an elastic block:
+                           the joining of the arms to the base at the last
+                           stage of the clip procedure
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import inspect
 import math
 
 from generate import (
+    step_xml,
     S_VARS,
     THICKNESS,
     Grid,
@@ -196,10 +201,158 @@ def strip_moved_block(pressure=STRIP_PRESSURE, kc=STRIP_KC):
     )
 
 
+#: The forms of the lock cases: {case: (laugon, penalty, auto_penalty, BFGS
+#: updates, base free in step 2, body_a and body_b swapped)}. Under BFGS
+#: auto_penalty fails in FEBio 4.13.0: the first augmentation raises the
+#: penalties by 1e5 while the stiffness matrix stays the one formed before,
+#: and the next iterate has a negative jacobian (penalty 1 and 10 alike). The
+#: BFGS form therefore keeps its penalty, 100.
+LOCK_FORMS = {
+    "rl_lock_penalty": (0, 1, 0, 0, False, False),
+    "rl_lock_auglag": (1, 1, 1, 0, False, False),
+    "rl_lock_auglag_bfgs": (1, 100, 0, 10, False, False),
+    "rl_lock_free_pair": (0, 1, 0, 0, True, False),
+    "rl_lock_free_pair_swapped": (0, 1, 0, 0, True, True),
+}
+
+
+def rigid_lock(laugon=0, penalty=1, auto_penalty=0, max_ups=0, free_a=False, swapped=False):
+    """Two rigid blocks that a `rigid lock` joins from the second step, one on an elastic block.
+
+    The joining of the clip arms to the base at the last stage of the clip
+    procedure, in small. A column of two hex8, 1 x 1 x 2 and skewed: the
+    lower one neo-Hookean (E 1, v 0.3) with its bottom face fixed, the upper
+    one the rigid body "arm" that shares its lower nodes with it. Beside it,
+    apart, one hex8 of the rigid body "base". Neither material declares a
+    center_of_mass, so FEBio computes them from the mesh.
+
+        step 1  (five time steps of 0.2) the input turns the arm about z by
+                0.35 and the base about z by 0.175, each about its own center
+                of mass, all other components of both held
+        step 2  (ten time steps of 0.1) the arm is free in all six
+                components, with a `rigid_moment` about z of load_type
+                TARGET that goes from the reaction of the arm at the start of
+                the step to zero; the input turns the base on, about z, to
+                0.2625; and a `rigid lock` (declared in step 2) joins the
+                base (body_a) and the arm (body_b) at the joint origin
+                (1.75, 0.5, 1.5), force and moment penalty 1 (100 in the
+                BFGS form)
+
+    FEBio's lock takes as its reference the relation of the two bodies at
+    time zero, not at the start of step 2: it pulls the arm toward the
+    rotation of the base against the elastic block, which pulls it toward
+    zero. The base turns on in step 2 so that every time step has something
+    to solve: with the base held, once the augmentations have made the lock
+    stiff (auto_penalty raises the penalties to 1e7) the arm hardly moves,
+    the first correction of a time step is of the order of round-off, and
+    FEBio's relative displacement norm cannot be met.
+
+    Forms (LOCK_FORMS): laugon 0 (penalty) or 1 (augmented Lagrangian,
+    gaptol and angtol 1e-6, at most 50 augmentations), with auto_penalty
+    under full Newton, or at penalty 100 without it under BFGS with 10
+    updates; and the base free in step 2 as well (held by the lock only),
+    with body_a and body_b as above or swapped. Static, symmetric stiffness.
+    The nodes are numbered without gaps: with the base's nodes numbered 101
+    to 108, FEBio 4.13.0 logs their displacement as zero, though the body
+    turns. Logged: the displacement of every node and the stress of the
+    elastic element.
+    """
+    column = Grid((1, 1, 2), (1.0, 1.0, 2.0), mapping=lambda x, y, z: (x + 0.1 * z, y, z * (1 + 0.1 * x)))
+    base = Grid((1, 1, 1), (1.0, 1.0, 1.0), origin=(2.5, 0.0, 1.0), first_node=13, first_elem=3)
+
+    def elems(name, items):
+        rows = "\n".join(f'\t\t\t<elem id="{i}">{",".join(map(str, c))}</elem>' for i, c in items.items())
+        return f'\t\t<Elements type="hex8" name="{name}">\n{rows}\n\t\t</Elements>'
+
+    def fixed(name, rb, flags):
+        rows = "".join(f"\n\t\t\t<{d}_dof>{int(d in flags)}</{d}_dof>" for d in ("Rx", "Ry", "Rz", "Ru", "Rv", "Rw"))
+        return f'\t\t<rigid_bc name="{name}" type="rigid_fixed">\n\t\t\t<rb>{rb}</rb>{rows}\n\t\t</rigid_bc>'
+
+    def turned(name, rb, value):
+        return (
+            f'\t\t<rigid_bc name="{name}" type="rigid_rotation">\n\t\t\t<rb>{rb}</rb>\n\t\t\t<dof>Rw</dof>\n'
+            f'\t\t\t<value lc="1">{value:g}</value>\n\t\t\t<relative>0</relative>\n\t\t</rigid_bc>'
+        )
+
+    rigid = '\t\t<material id="{}" name="{}" type="rigid body">\n\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0</v>\n\t\t</material>'
+    a, b = ("arm", "base") if swapped else ("base", "arm")
+    lock = (
+        '\t\t<rigid_connector name="lock" type="rigid lock">\n'
+        f"\t\t\t<body_a>{a}</body_a>\n\t\t\t<body_b>{b}</body_b>\n"
+        f"\t\t\t<laugon>{laugon}</laugon>\n\t\t\t<tolerance>0</tolerance>\n"
+        "\t\t\t<gaptol>1e-6</gaptol>\n\t\t\t<angtol>1e-6</angtol>\n"
+        f"\t\t\t<force_penalty>{penalty:g}</force_penalty>\n\t\t\t<moment_penalty>{penalty:g}</moment_penalty>\n"
+        "\t\t\t<joint_origin>1.75,0.5,1.5</joint_origin>\n"
+        "\t\t\t<first_axis>1,0,0</first_axis>\n\t\t\t<second_axis>0,1,0</second_axis>\n"
+        "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>50</maxaug>\n"
+        f"\t\t\t<auto_penalty>{auto_penalty}</auto_penalty>\n\t\t</rigid_connector>"
+    )
+    release = (
+        '\t\t<rigid_load name="let go" type="rigid_moment">\n\t\t\t<rb>arm</rb>\n\t\t\t<dof>Rw</dof>\n'
+        "\t\t\t<value>0</value>\n\t\t\t<load_type>TARGET</load_type>\n"
+        "\t\t\t<relative>0</relative>\n\t\t</rigid_load>"
+    )
+    held = () if free_a else (fixed("base held", "base", ("Rx", "Ry", "Rz", "Ru", "Rv")), turned("base turned", "base", 0.175))
+    step2 = control("STATIC", steps=10, dt=0.1)
+    if max_ups:
+        step2 = step2.replace("<max_ups>0<", f"<max_ups>{max_ups}<")
+    return deck(
+        inspect.cleandoc(rigid_lock.__doc__),
+        [
+            section("Material", material_xml(1, "m", "neo_hookean"), rigid.format(2, "arm"), rigid.format(3, "base")),
+            section(
+                "Mesh",
+                column.nodes_xml("Object1"),
+                base.nodes_xml("Object2"),
+                elems("Part1", {1: column.elems[1]}),
+                elems("Part2", {2: column.elems[2]}),
+                base.elems_xml("Part3"),
+                nodeset("bottom", column.face_nodes(2, 0)),
+                nodeset("all", list(column.nodes) + list(base.nodes)),
+                '\t\t<ElementSet name="soft">1</ElementSet>',
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<SolidDomain name="Part1" mat="m"/>',
+                '\t\t<SolidDomain name="Part2" mat="arm"/>',
+                '\t\t<SolidDomain name="Part3" mat="base"/>',
+            ),
+            section(
+                "Boundary",
+                '\t\t<bc name="bottom" node_set="bottom" type="zero displacement">\n'
+                "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
+            ),
+            section(
+                "Step",
+                step_xml(
+                    1, "turn", control("STATIC", steps=5, dt=0.2),
+                    section(
+                        "Rigid",
+                        fixed("arm held", "arm", ("Rx", "Ry", "Rz", "Ru", "Rv")),
+                        turned("arm turned", "arm", 0.35),
+                        fixed("base held", "base", ("Rx", "Ry", "Rz", "Ru", "Rv")),
+                        turned("base turned", "base", 0.175),
+                    ),
+                ),
+                step_xml(2, "lock", step2, section("Rigid", *held, release, lock)),
+            ),  # fmt: skip
+            section("LoadData", load_curve(1, [(0, 0), (1, 1), (2, 1.5)])),
+            output(
+                '<node_data data="ux;uy;uz" delim="," node_set="all"/>',
+                f'<element_data data="{S_VARS}" delim="," elem_set="soft"/>',
+            ),
+        ],
+    )
+
+
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     return {
         "cp_strip_moved_block": (
             strip_moved_block(), 2, ["contact potential", "rigid body", "rigid_displacement", "rigid_rotation",
                                      "elastic-shell"]),  # fmt: skip
+        **{
+            name: (rigid_lock(*form), 2, ["rigid lock", "rigid_connector", "rigid_rotation", "rigid_moment TARGET"])
+            for name, form in LOCK_FORMS.items()
+        },
     }
