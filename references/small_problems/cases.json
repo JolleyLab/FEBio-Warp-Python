@@ -1680,5 +1680,940 @@
    "target",
    "load curve"
   ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_tri3_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_biaxial_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "biaxial"
+  ]
+ },
+ {
+  "case": "sh_cf_cantilever_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "cantilever"
+  ]
+ },
+ {
+  "case": "sh_cf_clamped_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "clamped"
+  ]
+ },
+ {
+  "case": "sh_cf_simple_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "simple"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_front_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_clamp_quad4_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
+ },
+ {
+  "case": "sh_cf_hencky_mid_sx_parent_tri3_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "closed form",
+   "hencky"
+  ]
  }
 ]

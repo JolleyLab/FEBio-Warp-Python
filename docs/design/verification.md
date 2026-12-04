@@ -182,6 +182,8 @@ Notes for reading a reference:
 
 Set per case, with a recorded reason, and never chosen to make a case pass. In double precision the floor is the precision of the reference. Single precision is looser and reported separately.
 
+Thin shells are a case where the floor is the conditioning, not the log: the closed-form shell inputs `sh_cf_*` (docs/design/elements.md, section 6) at t = 0.1 agree with FEBio to about 3e-9 of the displacement and 3e-6 of the stress, and FEBio-Warp's CPU and GPU solutions differ from each other by as much. Those inputs also add a third reference beside FEBio, the closed form, so a case can tell a port difference from a property of the element.
+
 One measured guide: the suite stores its values separately for Linux, macOS and Windows. Of 563 problems with a value on all three, 446 are identical, 28 differ by more than 1e-6, and 8 by more than 1 percent. A tolerance tighter than FEBio achieves between its own platforms on a problem is not meaningful for that problem.
 
 ## What is needed
