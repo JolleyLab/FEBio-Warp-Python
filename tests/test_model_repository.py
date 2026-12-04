@@ -45,12 +45,13 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, all_tier, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.choices import FEBIO_4_13
+from febio_warp.analysis.choices import FEBIO_4_13, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.io import read_feb
 from febio_warp.loads import mass_damping
+from febio_warp.output.logdata import log_records, record_values
 
 wp.config.quiet = True
 
@@ -184,6 +185,94 @@ class Project153(unittest.TestCase):
             np.testing.assert_allclose(
                 last.axial_force[part], force, rtol=0, atol=1e-2 * abs(force).max(), err_msg=part
             )
+
+
+class Project134(unittest.TestCase):
+    """Project 134, the mitral repairs of Aslan et al. (arXiv 2509.22865).
+
+    `Dilation_Mitral.feb` holds step 1 of the edge-to-edge clip procedure:
+    7,230 quad4 leaflet shells (isotropic Lee-Sacks, `tangent_scale` 10)
+    with 95 nonlinear-spring chords, mass damping, pressure, a `contact
+    potential` between the leaflets and a second one, on from time 0.0099,
+    between a leaflet and the posterior arm, three rigid clip bodies (tet4)
+    on fixed and prescribed rigid conditions with two prescribed revolute
+    joints, and two `sticky` interfaces between the arms and the leaflets
+    (penalty zero until time 0.00999), one dynamic step to time 0.01.
+
+    Against FEBio: on the preset of this code, against FEBio develop at
+    a2a2bdac (references/model_repository). In the all tier, on a GPU with
+    cuDSS only, as the Parametric_Mitral test: about 75 s on a P100.
+    """
+
+    @all_tier(
+        "Dilation_Mitral of project 134 against FEBio dev: step 1 of the clip on the preset, about 75 s on a P100"
+    )
+    @unittest.skipUnless(
+        wp.get_device(DEVICE).is_cuda and HAVE_CUDSS,
+        "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N",
+    )
+    def test_dilation_mitral_on_the_preset_against_febio_dev(self):
+        path = project_file(134, "Dilation_Mitral.feb")
+        ref = json.loads((REFERENCES / "project_134_Dilation_Mitral.json").read_text())
+        if hashlib.sha256(path.read_bytes()).hexdigest() != ref["input_sha256"]:
+            self.skipTest(f"{path} is not the file the reference was made from")
+        model = read_feb(path)
+        # The preset of this code: the smooth contact form, the exact
+        # material tangent (so the input's tangent_scale is not applied) and
+        # cuDSS. The reference is FEBio develop at a2a2bdac with its contact
+        # potential, run on a copy with tangent_scale 1 (the record's "ran"),
+        # which changes how FEBio iterates and not what it solves. The two
+        # contact models differ, so the counts are not compared, and the
+        # tolerances below allow for the smooth form's difference.
+        results = run(build_system(model, device=DEVICE, **FEBIO_WARP))
+        last = results.states[-1]
+        self.assertAlmostEqual(last.time, ref["time"], places=8)
+        # Displacement. Measured on one P100 (cuda, December 4, 2026; 151
+        # time steps, 1,351 iterations, 104 s): the largest displacement
+        # (21.96) and the root mean square over all nodes agree to 0.002 and
+        # 0.12 percent, and at the 248 nodes of the reference the median
+        # difference is 0.04 percent of the largest. Near one commissure,
+        # about 11 mm from the clip, the leaflets fold differently in the two
+        # contact models (FEBio's w_tol, the smooth form's exclusion by
+        # reference distance): 480 of 7,471 leaflet nodes differ by more
+        # than 5 percent of the largest displacement, up to 17 percent (14 at
+        # the nodes of the reference). Neither result has facets that pass
+        # through each other. So the nodes are held in the median, and the
+        # largest difference only against a gross change.
+        u = last.displacement
+        scale = ref["displacement"]["largest"]
+        nodes = model.mesh.node_index(ref["displacement"]["node_ids"])
+        diff = np.linalg.norm(u[nodes] - np.array(ref["displacement"]["values"]), axis=1)
+        self.assertLess(np.median(diff), 5e-3 * scale)
+        self.assertLess(diff.max(), 0.25 * scale)
+        self.assertLess(abs(np.linalg.norm(u, axis=1).max() - scale), 5e-3 * scale)
+        rms = ref["displacement"]["root_mean_square"]
+        self.assertLess(abs(np.sqrt((u**2).sum(axis=1).mean()) - rms), 1e-2 * rms)
+        # The leaflet measures of the input's log data, at the last state:
+        # s1 and E1 of the element set "mitral" (file mitral_p2Prolapse.csv)
+        # and the contact area of the surface "ContactLeaflet".
+        measures = {}
+        for record in log_records(model):
+            if record.file == "mitral_p2Prolapse.csv" or record.surface == "ContactLeaflet":
+                where = record.surface or "mitral"
+                values = record_values(model, record, last)
+                for j, name in enumerate(record.names):
+                    measures[f"{where}.{name}"] = values[:, j]
+        # The 95th percentiles of s1 and E1 over the 7,230 leaflet elements,
+        # to 1 percent. Measured: s1 521.4 against 520.3 (0.2 percent), E1
+        # 0.3282 against 0.3287 (0.14 percent).
+        for key in ("mitral.s1", "mitral.E1"):
+            p95 = np.percentile(measures[key], 95)
+            self.assertLess(abs(p95 / ref["log_data"][key]["p95"] - 1), 1e-2, (key, p95))
+        # The contact area is another measure in the two models: the smooth
+        # form does not count the pairs between nearby points of one leaflet
+        # that FEBio's w_tol leaves active (docs/design/contact_in_run.md,
+        # section 6; on P2Prolapse_Mitral 74.0 against 91.6). Measured: 74.70
+        # against FEBio's 95.25, a ratio of 0.784. Held to that ratio within
+        # 0.03.
+        area = float(measures["ContactLeaflet.contact area"][0])
+        febio_area = ref["log_data"]["ContactLeaflet.contact area"][0]
+        self.assertLess(abs(area / febio_area - 0.784), 0.03, (area, febio_area))
 
 
 if __name__ == "__main__":
