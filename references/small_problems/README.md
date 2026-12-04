@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Two hundred and sixty-eight small FEBio 4.0 input files for features the FEBio test suite
+Three hundred and twenty-nine small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -35,7 +35,25 @@ build on December 4, 2026, when `generate.py` began to take its comments from th
 their indentation (the same on every Python version); only the comment of each input changed, and
 every logged value of the remade references is the same.
 
-FEBio-Warp is compared with these references in `tests/`. Compared today: three inputs added December 4 with a suture on a ring of shells, held three ways (the pinned build), written by `generate_suture_ring.py`: `sh_two_step_suture_ring_prescribed`, `sh_two_step_suture_ring_linear` (a `linear constraint` with an offset on a load curve) and `sh_two_step_suture_ring_distance` (a `node distance` with its target on a load curve) (`tests/test_suture_ring.py`; docs/design/constraints.md, section 10);
+Materials on shells (December 4, 2026, the pinned build), written by `generate_shell_materials.py`:
+the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic-shell` element
+(`sm_tri3_*`, `sm_quad4_*`), Mooney-Rivlin on a shell domain without a type
+(`sm_*_mooney_rivlin_default`: `three-field-shell` on quad4, `elastic-shell` on tri3), and a bending
+series with three bulk moduli on both domains (`sm_*_bend_*`), and the 18-tri3 sheet of `sh_tri3_patch`
+in Mooney-Rivlin under pressure on both domains with three bulk moduli (`sm_patch_mooney_rivlin_*`)
+and in each of the other five on `three-field-shell` (`sm_patch_<material>`), one tri3 and one quad4
+`three-field-shell` element stretched and under a pressure (`sm_<shape>_three_<load>`), the same sheet as 9
+quad4 without a type (`sm_patch_quad4_mooney_rivlin`), and as 72 tri3 (`sm_patch_fine_mooney_rivlin_three`). FEBio-Warp runs `three-field-shell` and refuses
+an uncoupled material on `elastic-shell`; `tests/test_shell_materials.py` compares it with the cases it
+runs and holds the others to what docs/design/elements.md (section 5, "Uncoupled materials on shells")
+says they show.
+The coupled patch materials (isotropic Lee-Sacks, HGO unconstrained with axes per element,
+Fung-ortho-compressible, Ogden unconstrained) on one tri3 element (`sm_tri3_<material>`) and on the
+18 tri3 of the `sh_tri3_patch` sheet under a pressure (`sm_patch_<material>`) are compared with
+FEBio-Warp in the same test.
+
+FEBio-Warp is compared with these references in `tests/`. Compared today: ten inputs added December 4 for a patch held at its edge by a `linear constraint` with a shell degree of freedom as child, in four stages (the pinned build), written by `generate_patch_constraints.py`: `sh_patch_offset_constant`, `sh_patch_offset_curve` and `sh_patch_offset_set` (two tri3 shells, an edge's midsurface raised), `sh_two_step_patch_edge_pin` and `sh_two_step_patch_edge_clamp` (a square's edge raised, then a pressure), `sh_two_step_patch_rim_pin`, `sh_two_step_patch_rim_clamp` and `sh_two_step_patch_rim_set` (a disk's rim drawn to a target), and `sh_two_step_patch_dart_tie` and `sh_two_step_patch_dart_set` (a dart closed) (`tests/test_patch_constraints.py`; docs/design/patch_planning.md, section 6, X2);
+three inputs added December 4 with a suture on a ring of shells, held three ways (the pinned build), written by `generate_suture_ring.py`: `sh_two_step_suture_ring_prescribed`, `sh_two_step_suture_ring_linear` (a `linear constraint` with an offset on a load curve) and `sh_two_step_suture_ring_distance` (a `node distance` with its target on a load curve) (`tests/test_suture_ring.py`; docs/design/constraints.md, section 10);
 one input added December 4 with a dynamic step in which nothing moves and no load acts (the pinned build), written by `generate_idle_dynamic.py`: `sh_two_step_idle_map` (`tests/test_idle_dynamic_step.py`; docs/design/steps.md, section 12);
 four inputs added December 2 with a static step after a dynamic one (the pinned build), written by `generate_static_after_dynamic.py` from inputs of this folder: `sh_two_step_dynamic_static`, `bk_three_field_dynamic_then_static`, `ch_truss_dynamic_static_dynamic`, and `ve_block_dynamic_then_static`, the viscoelastic block under a held force (`tests/test_static_after_dynamic.py`; docs/design/steps.md, section 13; two of them set `max_refs` to 2000 in the static step, where FEBio's own iteration converges linearly);
 three static inputs added December 2 for the constraints that are terms (the pinned build), written by `generate_constraints.py`: `bk_node_distance`, `bk_linear_constraint_set` and `bk_constraints_in_step` (`tests/test_constraint_terms.py`; docs/design/constraints.md, section 8);

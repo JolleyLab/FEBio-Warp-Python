@@ -652,9 +652,11 @@ class BrickDomain(Term):
     def __init__(self, name, febio_type, bound, X, emap, n_entries, model, device, element: str = "hex8"):
         self.name = name
         self.febio_type = febio_type
-        # A shell is run as the solid its two faces make: quad4 as the brick,
-        # tri3 as the wedge.
-        self.element_type = element if febio_type == "elastic-solid" else {"hex8": "quad4", "penta6": "tri3"}[element]
+        # A shell part ("elastic-shell" here, or "three-field-shell" through
+        # ThreeFieldDomain) is run as the solid its two faces make: quad4 as
+        # the brick, tri3 as the wedge.
+        self.shell = febio_type != "elastic-solid"
+        self.element_type = element if not self.shell else {"hex8": "quad4", "penta6": "tri3"}[element]
         self.element = element
         _, shape_derivatives, weights = element_tables(element)
         self.nodes = shape_derivatives.shape[1]
@@ -712,7 +714,7 @@ class BrickDomain(Term):
         # domain, which reproduces its iteration counts (902 of 902 on
         # bk_mass_damping; 1400 against 1397 on sh_lee_sacks_pressure, where
         # +C/dt would take 744). Decision D4 of docs/design/dynamics.md.
-        self.body_force_stiffness_sign = -1.0 if febio_type == "elastic-shell" else 1.0
+        self.body_force_stiffness_sign = -1.0 if self.shell else 1.0
         # FEBio's material setting `tangent_scale` (isotropic Lee-Sacks): a
         # tangent for Newton that is not the derivative of the stress.
         # `tangent_scale` is the input's value. It is applied to the tangent
@@ -996,7 +998,7 @@ class BrickDomain(Term):
         """Current thickness at the four nodes of every shell element of
         `state`, on the device: (E, 4) for quad4, (E, 3) for tri3. Shell
         parts only."""
-        if self.febio_type != "elastic-shell":
+        if not self.shell:
             raise KeyError("shell thickness: not a shell part")
         corners = self.nodes // 2
         thickness = wp.zeros((self.count, corners), dtype=wp.float64, device=self.device, requires_grad=True)

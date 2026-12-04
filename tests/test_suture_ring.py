@@ -126,6 +126,18 @@ class LinearConstraintTests(_Ring, unittest.TestCase):
             np.testing.assert_allclose(self.position(k, E) - self.position(k, S), v, rtol=0, atol=WRITTEN * 10)
         self.assertGreater(np.linalg.norm(self.position(20, E) - self.position(STEP_1, E)), 0.5)
 
+    def test_reaction_at_the_suture_is_febio_s(self):
+        """FEBio's Rx, Ry, Rz at S (the child) and E (the parent): zero at
+        the parent, which has no equation, and at the child minus the
+        residual after the parent's share is carried to it
+        (constraints/linear_constraints.py, `carry_reaction`). Observed
+        3.7e-11 of the largest value (8.3)."""
+        rec = next(r for r in self.ref["records"] if "Rx" in r["data"])
+        logged = np.array(rec["values"])
+        reaction = np.stack([s.reaction_force[self.model.mesh.node_index(rec["items"])] for s in self.results.states])
+        self.assertEqual(reaction.shape, logged.shape)
+        self.assertLess(abs(reaction - logged).max() / abs(logged).max(), AGAINST_FEBIO)
+
     def test_coverage_names_the_offset(self):
         notes = [e.note for e in inspect_model(self.model).entries if "by elimination" in (e.note or "")]
         self.assertEqual(len(notes), 3)

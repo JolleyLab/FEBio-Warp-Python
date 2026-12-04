@@ -43,7 +43,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import RestartRecord, SolveError, State, System
-from ..compiled import inspect, shell_directors, shell_thickness
+from ..compiled import inspect, shell_directors, shell_thickness, shell_uncoupled_domain
 from ..constraints import (
     linear_constraint_set,
     linear_constraints,
@@ -99,7 +99,8 @@ def domain_support(kind, element_type, domain_type) -> bool:
     solid = element_type in FEM_ELEMENTS or element_type == "penta6"
     if kind == "ShellDomain":
         # A tri3 shell with a coupled material runs as "elastic-shell", the
-        # domain quad4 uses (an uncoupled one is refused by the material binding).
+        # domain quad4 uses (an uncoupled one is refused by the material
+        # binding there; "three-field-shell" is reported by is_three_field).
         return element_type == "tri3" and domain_type in (None, "elastic-shell")
     return kind == "SolidDomain" and solid and domain_type in (None, "elastic-solid")
 
@@ -218,13 +219,21 @@ def fiber_beam_coverage(material, dynamic: bool) -> list:
 
 
 def is_three_field(model, block, dom) -> bool:
-    """A part FEBio runs as "three-field-solid": a solid part of hex8 or
-    penta6 with an uncoupled material, unless its domain names another type
-    (FESolidDomainFactory: three_field is on by default for these shapes,
-    and never for tet4)."""
-    if dom.kind != "SolidDomain" or block.febio_type not in three_field_domain.ELEMENTS:
+    """A part FEBio runs as "three-field-solid" or "three-field-shell".
+
+    A solid part of hex8 or penta6 with an uncoupled material, unless its
+    domain names another type (FESolidDomainFactory: three_field is on by
+    default for these shapes, and never for tet4). A shell part with an
+    uncoupled material where its domain names "three-field-shell", or a
+    quad4 shell that names no type: FEBio's default is the three-field shell
+    for quad4 and "elastic-shell" for tri3 (compiled.shell_uncoupled_domain;
+    decision E7 of docs/design/elements.md)."""
+    if dom.kind == "ShellDomain":
+        if shell_uncoupled_domain(block, dom) != three_field_domain.SHELL_TYPE:
+            return False
+    elif dom.kind != "SolidDomain" or block.febio_type not in three_field_domain.ELEMENTS:
         return False
-    if dom.params.attrs.get("type") not in (None, three_field_domain.TYPE):
+    elif dom.params.attrs.get("type") not in (None, three_field_domain.TYPE):
         return False
     try:
         bound, _ = bind_material(model.material(dom.material), model, uncoupled=True)
@@ -294,6 +303,34 @@ def beam_alpha_rows(model) -> list:
                         "the end of the time step, which is built for alpha_m = 1 only (rhoi 0.5, or the defaults)",
                     )
                 )
+    return rows
+
+
+def three_field_shell_rows(model) -> list:
+    """Coverage rows for a "three-field-shell" part in a dynamic step: refused.
+
+    FE3FieldElasticShellDomain differs from the three-field solid where the
+    step is dynamic: it takes the element's dilatation at the end of the
+    time step and not at alpha_f, its stiffness has no alpha_f factors, at
+    the midpoint rule its pressure stays U'(eJ), and it sets the velocity of
+    a material point only when the domain updates for dynamics (read at
+    e4df3f8). None of this is built or compared with FEBio, so such a part
+    runs in static steps only (decision E7 of docs/design/elements.md)."""
+    if not any(str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps):
+        return []
+    rows = []
+    for block in model.mesh.blocks:
+        dom = model.domain_of(block.name)
+        if dom is not None and dom.kind == "ShellDomain" and is_three_field(model, block, dom):
+            rows.append(
+                (
+                    "analysis",
+                    "DYNAMIC",
+                    NOT_SUPPORTED,
+                    f"part {block.name}",
+                    "three-field-shell in a dynamic step: FEBio's dynamic terms of this domain are not built",
+                )
+            )
     return rows
 
 
@@ -529,7 +566,11 @@ def inspect_model(model):
         step_constraints=STEP_CONSTRAINTS,
     )
     for row in (
-        midpoint_rows(model) + beam_alpha_rows(model) + static_after_dynamic_rows(model) + rigid_body_rows(model)
+        midpoint_rows(model)
+        + beam_alpha_rows(model)
+        + static_after_dynamic_rows(model)
+        + rigid_body_rows(model)
+        + three_field_shell_rows(model)
     ):
         report.add(*row)
     return report
@@ -626,7 +667,7 @@ def select_domain(
     bound = with_element_axes(bound, model, block)
     conn = block.connectivity
     nodes = model.mesh.nodes
-    if three_field:
+    if three_field and dom.kind == "SolidDomain":
         return three_field_domain.ThreeFieldDomain(
             block.name,
             bound,
@@ -694,6 +735,11 @@ def select_domain(
     # quad4 as the brick of its two faces; tri3 as their wedge (FEShellTri3G6
     # has the points of FEPenta6G6).
     element = "penta6" if block.febio_type == "tri3" else "hex8"
+    if three_field:
+        # "three-field-shell" (FE3FieldElasticShellDomain), static steps only.
+        return three_field_domain.ThreeFieldDomain(
+            block.name, bound, X, emap, fields.count, model, device, element=element, shell=True
+        )
     return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element=element)
 
 
@@ -1219,6 +1265,13 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     for term in system.terms:
         if term.internal:
             term.residual(state, None, internal)  # adds minus the internal force
+    # A linear constraint boundary condition carries what lands on a parent
+    # to its children, and its parent has no equation, as in FEBio
+    # (constraints/linear_constraints.py, `carry_reaction`).
+    for term in system.terms:
+        carry = getattr(term, "carry_reaction", None)
+        if carry is not None:
+            carry(internal)
     reaction = internal.numpy() * (fields.bc != FIXED)
     prescribed = fields.bc == PRESCRIBED
     if prescribed.any():
@@ -1331,7 +1384,7 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             out.relative_volume[term.name] = point_mean(term.relative_volume(state))
         elif hasattr(term, "detF"):  # solids through warp.fem: det F of the last update
             out.relative_volume[term.name] = term.plot("relative volume").mean(axis=1)
-        if getattr(term, "febio_type", "") == "elastic-shell":
+        if getattr(term, "shell", False):
             # FEBio's "shell thickness": per element and node.
             out.shell_thickness[term.name] = np.array(term.plot("shell thickness", state))
         if hasattr(term, "lagrange_strain"):

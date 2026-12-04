@@ -45,6 +45,7 @@ DOMAINS = {
         "test_tangent_scale.py",
         "test_superelastic_against_paper.py",
         "test_ogden_truss.py",
+        "test_shell_materials.py",
     ),
     "elements": (
         "test_penta6.py",
@@ -57,6 +58,7 @@ DOMAINS = {
         "test_run_path_checks.py",
         "test_run_path_fem.py",
         "test_step_fields.py",
+        "test_shell_materials.py",
     ),
     "beams": (
         "test_beam.py",
@@ -117,6 +119,7 @@ DOMAINS = {
         "test_prescribed_nodal_map.py",
         "test_two_step_held_map.py",
         "test_suture_ring.py",
+        "test_patch_constraints.py",
         "test_slide_line.py",
         "test_rigid_wall.py",
         "test_rigid_cylinder.py",

@@ -232,13 +232,18 @@ class Reduction:
             device=self.device,
         )
 
+    def keep_own(self, x: wp.array) -> None:
+        """x_i = own_i x_i at every dependent entry: zero on the components
+        that follow masters, the others kept."""
+        wp.launch(_keep_own, dim=self.count, inputs=[self.dependent, self.own], outputs=[x], device=self.device)
+
     def spread(self, x: wp.array, lift: wp.array | None = None) -> None:
         """x_i = own_i x_i + sum of T_im x_m at every dependent entry: an
         increment of the unknowns, as the nodes see it. With `lift` (one
         vec3d per dependent entry, zero on the components it keeps) also
         + lift_i: the offset of a linear constraint, or the increment its
         parent has to make (FELinearConstraintManager::Update, PrepStep)."""
-        wp.launch(_keep_own, dim=self.count, inputs=[self.dependent, self.own], outputs=[x], device=self.device)
+        self.keep_own(x)
         wp.launch(
             _spread,
             dim=self.links,

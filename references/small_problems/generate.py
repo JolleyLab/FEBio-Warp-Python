@@ -4241,6 +4241,16 @@ def main() -> None:
     cases.update(shell_closed_form_cases())
     write_closed_forms()
 
+    # Materials on shells, tri3 and quad4 (generate_shell_materials.py).
+    from generate_shell_materials import cases as shell_material_cases
+
+    cases.update(shell_material_cases())
+
+    # A flat patch sewn by its rim and by a dart (generate_patch_constraints.py).
+    from generate_patch_constraints import cases as patch_constraint_cases
+
+    cases.update(patch_constraint_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)
