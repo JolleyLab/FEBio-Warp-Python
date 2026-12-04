@@ -1,0 +1,195 @@
+# Patch planning: a flat template on a 3D suture line, posed in FEBio-Warp
+
+Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pull request 136). Nothing here is built and nothing is settled. Step X0 of Handoff X: bring the physics of the patch planner (`JolleyLab/slicerheart_patch_flattening`, `physics_ml/`) into FEBio-Warp so the planner can pose its problems here and drop its own membrane (`warp_membrane.py`). All mechanics go into FEBio-Warp; the planner only poses the problem (MJ, December 4, 2026).
+
+**Direction (MJ, December 4, 2026).** Follow FEBio's formulations, input names and outputs; build for Warp; make differentiation a first concern. So every gap and every step below says what gradient it has or would need: which arrays are parameters, whether the terms involved are `adjoint_ready`, and what is held as geometry. Decision P1 is weighed with the gradient with respect to the template first.
+
+**What this rests on.** Three kinds of evidence, named in the table of section 3 row by row.
+
+- **`inspect` runs** (`uv run -m febio_warp inspect`), on CPU (Intel Core i9-9940X, CUDA hidden), at `main` `d330a68`, on copies of `references/small_problems/inputs/sh_tri3_pressure.feb` (18 tri3 `elastic-shell` elements, thickness 0.1, a follower pressure on every facet). 26 material types were tried by copying the first parameter block of each type found in `references/**/*.feb`: 22 had a block and were inspected, 4 had none. Nine more inputs were inspected for the rim and the seam (section 4). `inspect` says whether the reader and the builder accept an input; **nothing was solved**, so no statement here is about a result.
+- **Reading the source** of FEBio-Warp at `d330a68`, file by file as cited.
+- **The planner** as Handoff X read it (`physics_ml/warp_membrane.py`, `inverse.py`, `synthetic_dataset.py`, reports 03 and 05 at `7a0dc9f`), with the header and the `inflate` kernel of `warp_membrane.py` reread for this note. The numbers of Handoff R (a pinned circular membrane at 1.04 to 1.16 of Hencky's solution, a held edge at 0.87 to 0.95, at `7eb1104`) are quoted from there and were not rerun.
+- **Handoff S** (annuloplasty, step S3: a suture on a small ring), which also needs the offset. Thread S runs on another machine and its local state was not seen; it built the offset in its step S3, merged to `main` as pull request 136 (`b79c39f`, December 4, 2026), after the rest of this note was read at `d330a68`. The rows on the offset below were rechecked by `inspect` at `b79c39f`.
+
+## 1. Summary
+
+- **What the planner solves.** "Inflate": the rest shape is a flat 2D template (the cut patch); the unknowns are 3D positions; rim vertices are held on the 3D suture line; a transmural pressure acts as a follower load; a discrete hinge term (rest angle zero, so a flat sheet) gives some bending stiffness. Materials are StVK, an incompressible neo-Hookean membrane, and that plus an HGO fiber term. Equilibrium is found by L-BFGS on the energy. The inverse finds the template from a loaded target by an adjoint through that equilibrium.
+- **What FEBio-Warp has.** tri3 and quad4 `elastic-shell`, follower pressure on tri3 facets, the coupled materials a patch would use (all runnable on tri3 by `inspect`), `prestrain elastic` with one `F0` per element (now also accepted on tri3 shells by `inspect`), a linear constraint by elimination and a Constraints-section linear constraint set, and an adjoint through one equilibrium with respect to every parameter array.
+- **What it lacks.** A reference that is not the mesh as written (the template), uncoupled materials on shells, gradients with respect to anything that is geometry (node coordinates, `F0`, shell thickness), the adjoint of the elimination, and a strain energy measure.
+- **The prestrain route (P1 b) looks like the shorter way, and especially for gradients.** The planner's own `inflate` already treats the template as a rest metric over unknown 3D positions, which is what `prestrain elastic` with `F0` = the gradient of the template-to-surface map does. With the mesh on the planned 3D surface the rim is already on the suture line, so a pin on the midsurface needs no offset (section 4), darts are shared nodes, and the gradient with respect to the template is the existing adjoint plus `F0` as a parameter array and a small per-element kernel. The sewing route needs the reserved shape gradient and an adjoint for its constraints. This is a reading of the code, not a result: X3 decides.
+- **Steps.** X0 this note; X1 the tri3 and quad4 shell against closed forms and FEBio; X2 the two patch cases (a midsurface pin that moves the rim, a seam whose sides start apart) on the offset that thread S built in its step S3 (decision P5, on `main` since pull request 136; needed by the sewing route, not by the prestrain route); X3 the two routes compared; X4 materials on shells; X5 the gradient design. Each step is its own pull request, small cases only, CPU and one GPU.
+
+## 2. How the steps depend on each other
+
+```mermaid
+flowchart TD
+    X0["X0 Design note (this note, docs only)"] --> X1["X1 Shell on closed forms, tri3 and quad4<br/>stop for P2"]
+    S3["Handoff S, S3:<br/>nonzero offset of the linear constraint<br/>(thread S, decision P5; merged, PR 136)"]:::outside --> X2
+    X0 --> X2["X2 Two patch cases on the offset:<br/>midsurface pin, dart seam"]
+    X0 --> X4["X4 Materials on shells"]
+    X1 --> X3["X3 Template as reference:<br/>prestrain route, sewing route<br/>stop for P1"]
+    X2 --> X3
+    X3 --> X5["X5 Gradients with respect to the template<br/>design only, stop for MJ"]
+    X4 --> X5
+    classDef outside stroke-dasharray: 5 5
+```
+
+S3 is another thread's step (dashed), done. X2 feeds only the sewing route of X3. If P1 settles on the prestrain route, X2 can wait for a case that needs it.
+
+## 3. What the planner uses, and where FEBio-Warp stands
+
+Basis: **I** an `inspect` run for this note, **S** reading FEBio-Warp's source, **H** Handoff X or R (planner side, or a measurement not rerun). Gradient: what exists at `d330a68`, or what the piece would need.
+
+| What the planner does | FEBio-Warp at `d330a68` | Basis | Gap | Gradient |
+| --- | --- | --- | --- | --- |
+| Triangle membrane (constant strain, 2D to 3D map) with a hinge bending term (Grinspun et al. 2003, rest angle zero) | tri3 and quad4 `elastic-shell`: the tri3 shell is the six-node wedge of its two faces with FEBio's six points (`elements.md`, "As built: tri3 shell"). No membrane element, no hinge term | S, H | X1. Handoff R measured 1.04 to 1.16 of Hencky's solution for a pinned circular membrane and 0.87 to 0.95 with a held edge, mesh dependent. Whether that is the element (locking of the linear wedge) or the edge condition is not separated | Material parameters of a tri3 shell: adjoint against central differences (`tests/test_tri3_shell.py`). A hinge element would need its own adjoint and a row in [beyond_febio.md](beyond_febio.md) |
+| Other shell formulations | Only `elastic-shell`. FEBio's `elastic-shell-eas` and `-ans` are quad shell domains (`elements.md`, section 4 and decision E1: `elastic-shell` only for now) | S | Open until X1 says whether they matter at 0.3 to 1 mm | None today; an EAS element would carry its enhanced strains as unknowns to be condensed, which the adjoint would have to follow |
+| Reference = flat template, current = 3D | The reference is the mesh as written. `prestrain elastic` evaluates the child at F Fp with Fp = (1 - ramp) I + ramp F0, one F0 per element from a `mat3` map (`materials/prestrain.py`) | S | X3: two routes (P1) | Node coordinates are not parameters ("Shape gradients" reserved, [sensitivity.md](sensitivity.md), section 9). F0 is held in the domain's geometry array, which is not in `parameters()` and has no `requires_grad` (`elements/brick_domain.py`: `parameters()` returns the material row only). `ramp` is a material parameter and has a gradient |
+| `prestrain elastic` on tri3 shells | With an `F0_map` of 18 elements: material and map "implemented", verdict runnable. FEBio's `prestrain` constraint on the same part: "not yet supported: part Part1: tri3 (hex8, penta6 and tet4 are built)". `uncoupled prestrain elastic`: refused, uncoupled | I | Not solved: whether it gives FEBio's answer on a shell, and whether FEBio runs it on `elastic-shell`, is for X3 | As the row above. The prestrain constraint's update is not differentiated anywhere ([prestrain_constraints.md](prestrain_constraints.md), section 4); the patch does not need it |
+| Rim held on the 3D suture line (a membrane, so on the midsurface, free to rotate) | A displacement prescribed per node from a map; `zero shell displacement`. Holding both faces clamps the rim. A midsurface pin at the mesh position is accepted today two ways (section 4). A pin that moves the rim (the sewing route) is a linear constraint with a nonzero offset, constant or on a load curve: runnable at `b79c39f` (Handoff S, S3; pull request 136) | I, S | X2: the patch case, for the sewing route only | Prescribed values are not parameters (sensitivity.md, section 11, "Which parameters"). The elimination has `adjoint_ready = False` for any offset: the adjoint does not yet spread its solution to dependent entries (the README's "Next" for sensitivity). The penalty form of the constraint set is adjoint-ready (section 4) |
+| Darts: a slit in the template whose two sides meet on one 3D seam | Two nodes that start apart, tied: a nonzero offset (runnable at `b79c39f`), or one constraint set per component with its own `rhs` in the augmented form (accepted by `inspect`) | I, S | X2 on the offset, or none on the prestrain route where the seam nodes are shared | Augmented form: not adjoint-ready. Shared nodes: nothing to differentiate |
+| Follower pressure on triangles | Built for tri3 facets, front or back face, FEBio's three-point rule | S | None | The pressure value is a parameter; adjoint against central differences on tri3 facets of a tet4 block (`tests/test_tri3_pressure.py`) and on a quad4 shell over six steps (`tests/test_sensitivity_over_steps.py`) |
+| Start from a 3D guess (the planned surface), solve at full load | `equilibrate` (`analysis/restart.py`) asks for a converged State of the system and refuses a part with history. Not a FEBio feature (row A15 of beyond_febio.md). A static run from flat failed on a sphere cap near 37 percent of the load (Handoff R) | S, H | X3. On the prestrain route the mesh is the guess, so a start from a given shape may not be needed | The adjoint is at a converged state however it was reached, so the start does not enter the gradient |
+| StVK | `isotropic elastic`: runnable on tri3 | I | None. FEBio's is a 3D St Venant-Kirchhoff in a shell, not a plane-stress membrane law | Material parameters |
+| Incompressible neo-Hookean membrane (plane stress) | `neo-Hookean` (compressible, 3D): runnable. Refused on shells with "uncoupled; needs a multi-field element": `Mooney-Rivlin`, `Ogden`, `Yeoh`, `Veronda-Westmann`, `Arruda-Boyce`, `Fung orthotropic`, `Holzapfel-Gasser-Ogden`, `trans iso Mooney-Rivlin`, `uncoupled solid mixture`, `uncoupled prestrain elastic` (10 of 10 tried) | I | X4 | Material parameters, once runnable |
+| HGO fiber term, angle in template coordinates | Runnable on tri3: `HGO unconstrained` (with a `mat_axis` vector), `solid mixture` holding `fiber-exp-pow`, `coupled trans-iso Mooney-Rivlin`. Axes per element are read | I | X4: check on tri3 against FEBio. On the prestrain route an axis given in template coordinates has to be carried to the 3D mesh through F0; how FEBio composes the axes with Fp is to be read in X3 | Axes are geometry, not parameters, like F0 |
+| Patch materials to come (pericardium, ePTFE, Dacron) | Runnable on tri3: `isotropic Lee-Sacks`, `Fung-ortho-compressible`, `Ogden unconstrained`, `coupled Mooney-Rivlin`, `coupled Veronda-Westmann`, `viscoelastic`. No parameter block in `references/` and not inspected: `wrinkle Ogden`, `elastic membrane`, anisotropic Lee-Sacks, `uncoupled viscoelastic`. The first three are deferred in [materials.md](materials.md); `uncoupled viscoelastic` is not read (history on the three-field solid is not built) | I, S | Only if MJ names a material that is missing | Material parameters. `viscoelastic` has history: the reverse sweep carries it, and `equilibrate` refuses it |
+| Equilibrium by L-BFGS on the energy | Newton or FEBio's quasi-Newton with a direct solve | S | None. Expected to be faster; to measure in X3 | The adjoint uses the assembled tangent: one transpose solve |
+| Inverse: adjoint through equilibrium with respect to the template coordinates, Hessian products by finite differences | Adjoint through one equilibrium and through the steps of a run; forward sensitivities and a Levenberg-Marquardt fit with their Jacobian. Node coordinates, F0 and shell thickness are not parameters. The one geometry that is a parameter is a truss end (`reference_position`, row A12 of beyond_febio.md) | S | X5 | X5: F0 (prestrain route) or node coordinates (sewing route), thickness. Hessian products: forward over adjoint is not built; the forward sensitivities give the Jacobian of the displacements, which a Gauss-Newton product needs |
+| Objective: nodal distance to the target, plus the membrane strain energy of the loaded state as a criterion | No strain energy output (strain energy density is in the README's "Next" for output). Material models carry an energy function, used by the midpoint rule; `viscoelastic` defines none, as in FEBio. For `prestrain elastic` this code defines the child's energy at F Fp over det Fp, where FEBio reports zero (`materials/prestrain.py`, "Not in FEBio") | S | X5 | A reduction over the integration points, taped, so its direct part and its part through the displacements both reach the adjoint. For prestrain the energy is past FEBio and needs its register row |
+| Level 1 "flatten" (3D rest to 2D, no load) | Not a FEBio problem | H | Decision P3 | Stays in the planner, with its own tape |
+| Dataset: about 5 000 shapes x 4 states of small solves | One model per run; no batch of models | H | Later. Measure the cost per solve first | None |
+| Python 3.10 minimum | `requires-python >= 3.11` | S | Decision P4 | None |
+
+**Changed from the table of Handoff X, by these runs and readings.**
+
+1. `prestrain elastic` is accepted on tri3 shells by `inspect` once an `F0_map` is supplied (the design session's input had none, so its refusal was of the map). FEBio's `prestrain` constraint is refused on tri3 shells by name.
+2. A midsurface pin at the mesh position needs no offset: `inspect` accepts it by elimination with offset 0, and in the constraint set in both forms. The refusal of the offset stands for a pin that moves the rim.
+3. The elimination is not adjoint-ready at any offset, which the handoff did not say; its gradient is a gap of its own.
+4. The planner's `inflate` already takes the template as the rest metric of unknown 3D positions, which is the arrangement of the prestrain route.
+5. The FEBio-Warp side of the HGO row: an axis in template coordinates has to pass through F0 on the prestrain route.
+6. The offset is built by thread S in its step S3 (decision P5, MJ, December 4, 2026), merged as pull request 136, with an offset on a load curve and a `node distance` target on a load curve, checked against FEBio 4.13.0 on a suture ring ([constraints.md](constraints.md), section 10). X2 keeps only the two patch cases.
+
+[materials.md](materials.md) still lists "the other prestrain generators (`in-situ stretch`) and FEBio's `prestrain` constraint" as deferred; both are on `main` since December 2 ([prestrain_constraints.md](prestrain_constraints.md)). That line is out of date; it is left for a change to that note.
+
+## 4. Holding the rim, tying a seam
+
+A shell node here has two variables: the `displacement` u of the front face and the `shell displacement` w of the back face (the back face is the node less its director; [elements.md](elements.md), "As built: tri3 shell"). Through the thickness the shell is interpolated between the faces, so the point halfway through the thickness moves by (u + w) / 2. A membrane pin holds that point and leaves the rotation free. Clamping both faces also holds the rotation.
+
+Inspected on `sh_tri3_pressure.feb` (I = `inspect`, CPU):
+
+| Way | Written as | FEBio name | `inspect` | Gradient |
+| --- | --- | --- | --- | --- |
+| Clamp both faces | `zero displacement` and `zero shell displacement` | Same | Runnable (the base input) | Nothing to differentiate; not a pin |
+| Pin at the mesh position, by elimination | For each rim node and component, `<bc type="linear constraint">` with parent `sx` (`sy`, `sz`), child `x` (`y`, `z`) of the same node with value -1, `offset` 0: w = -u | `FELinearConstraint` | Runnable, 12 records on 4 nodes ("by elimination: sx of node 1 follows 1 degree(s) of freedom") | `adjoint_ready = False` for any elimination (`constraints/linear_constraints.py`, "Differentiation") |
+| Pin at the mesh position, in the constraint set | `<constraint type="linear constraint">` with `0.5 z + 0.5 sz` per equation | `FELinearConstraintSet` | Runnable: one equation and three equations, penalty and augmented | Penalty (`laugon` 0): adjoint-ready, `penalty` is a parameter, and the pin is approximate by the penalty. Augmented: "no gradients (the multipliers are history)" |
+| Move the midsurface to a target, in the constraint set | The same with `rhs` = the target, augmented (`laugon` 1) | `FELinearConstraintSet` | Runnable ("1 equation(s), augmented Lagrangian") | Not adjoint-ready. With `laugon` 0 the `rhs` is not read, as in FEBio: the residual enforces c = 0 (noted by `inspect`) |
+| Move a degree of freedom to a target, by elimination | `offset` nonzero, constant or on a load curve | `FELinearConstraint` | Runnable at `b79c39f` ("with an offset of 0.05 on load curve 1") | Forward built by thread S (S3, P5; pull request 136), with the offset held in a device array. The adjoint refuses any system with a table of dependent entries: "the adjoint solution is not spread to the dependent entries" (`sensitivity/adjoint.py`) |
+| A seam whose sides start apart | Augmented set, `16 z - 13 z` = `rhs` | `FELinearConstraintSet` | Runnable | Not adjoint-ready. `rhs` is one value per set, so a seam of n node pairs needs 3 n sets of one equation each |
+| Two nodes drawn to a distance | `<constraint type="node distance">` with `target`, `relative`, penalty or augmented | `FEDistanceConstraint` | Not inspected here; built on `main` and read inside a step (`constraints/node_distance.py`) | Penalty form: adjoint-ready, with `penalty` and `target` as parameters, unless a later step declares it with `relative` 1 (the activation distance is then history). Augmented: not adjoint-ready. It acts on the front-face `displacement` only, so it cannot hold a midsurface; its force is along (x_a - x_b) / l, which has no direction when the two nodes meet, so a seam closed to zero gap is not its case (to confirm on a run). At `d330a68` only `penalty` was read on a load curve; since pull request 136 `target` follows its load curve too |
+
+Readings.
+
+- **On the prestrain route** the mesh is the planned surface and the rim is on the suture line, so the pin is at the mesh position: the elimination with offset 0 runs forward today, and the penalty set runs with a gradient today. X2's offset is not on this path.
+- **On the sewing route** the rim moves from the flat template to the suture line: a nonzero offset on a load curve (built, S3; the patch cases are X2), or the augmented set with `rhs`, or a displacement prescribed on both faces (a clamp). The two force forms (the set with `rhs`, `node distance`) remain alternatives. None of the three has a gradient today, though for the planner the suture line is data, so no gradient with respect to it is wanted; what is wanted is that the constraint lets the adjoint through, which the elimination does not yet and the augmented set does not.
+- Both constraint forms are FEBio's; nothing here is past FEBio.
+
+## 5. Decision points
+
+| # | Decision | Options | Interim rule | For |
+| --- | --- | --- | --- | --- |
+| P1 | How the flat template becomes the reference | (a) **Sew**: mesh the template flat, drive the rim to the suture line, then pressure. Needs X2 and a way past the buckling seen from flat. (b) **Prestrain**: mesh the planned 3D surface and give each element F0 = the gradient of the template-to-surface map (`prestrain elastic`, one matrix per element). No sewing step, darts are shared nodes, the template enters as F0 | Try (b) first on small cases because its pieces exist; keep (a) as the check. Choose after X3. A proposal from reading the code, not a result | MJ |
+| P2 | Triangle element for a patch | (a) tri3 `elastic-shell` as FEBio has it. (b) quad4, with a quad remesh in the planner. (c) A triangle membrane with hinge bending, which FEBio does not have (a starred item, with its row in beyond_febio.md and deviations.md, section 2) | Measure in X1, then decide. No new element before that | MJ, Steve |
+| P3 | Level 1 flatten | Stays in the planner as a geometric method (no load, no FEBio counterpart), or moves | Stays | MJ |
+| P4 | Planner's minimum Python once it depends on FEBio-Warp | 3.11 for the physics extra only, or for the package. Check the Python of the current 3D Slicer release first | Physics extra only | MJ |
+| P5 | Who builds the nonzero `offset` of the `linear constraint` boundary condition | (a) Thread S, in its step S3 (a suture on a ring needs it too). (b) This thread, in X2 | **Decided (MJ, December 4, 2026): (a). Done:** pull request 136, with FEBio's reading in [constraints.md](constraints.md), section 10. What X2 needed from it is in section 6, X2 | MJ |
+
+These are numbered for this note; [prestrain_constraints.md](prestrain_constraints.md) and [work_plan.md](work_plan.md) have decisions named P1 of their own.
+
+### P1 weighed with the gradient first
+
+The gradient wanted is dJ/dT, with T the template's 2D node coordinates and J the distance of the loaded state to the target (plus, as a criterion, its membrane strain energy).
+
+| | (a) Sew | (b) Prestrain |
+| --- | --- | --- |
+| Where T enters | The reference node coordinates of the flat mesh, read by every element, the pressure (through its facets) and the directors | Only F0 per element: for a tri3, F0 = [surface edges][template edges]^-1 in the element's plane, with unit stretch along the normal. A closed form in T, smooth while no template triangle degenerates |
+| What the adjoint needs | dR/dX for every term that reads X: the reserved shape gradient (sensitivity.md, section 9). In Warp the kernels take X as an input array, so a tape could carry it if X were a parameter array, but every term (shell, pressure, directors) has to be checked for it | dR/dF0, which is the material kernel's dependence on its geometry row, already on the tape inside the material evaluation; F0 has to become a parameter array (`requires_grad`, in `parameters()`). Then dF0/dT, a small kernel on the same tape. One transpose solve as now |
+| The path | A dynamic or staged run from flat, through the buckling. The reverse sweep over steps exists, but the sewing constraint must be adjoint-ready (section 4: none is today), and a gradient through a buckled path is sensitive to which branch the run took | One static solve from the 3D mesh; the gradient is at that converged state and does not depend on how it was reached |
+| Other parameters | Material parameters, pressure, as now | The same, and `ramp` |
+| What it misses | Nothing of the planner's formulation | F0 is one matrix through the thickness, so the bending moment of a flat sheet bent to the surface is left out: the stress-free state is the curved surface with the template's metric, where the planner's hinge has rest angle zero. A per-point F0 that varies through the thickness would put it back: the wedge kernel of tri3 shells is the one that has per-point geometry for the prestrain constraints (`use_point_geometry`), but whether that path is reachable from a shell part is not checked |
+| FEBio counterpart | A FEBio input | A FEBio input, if FEBio runs `prestrain elastic` on `elastic-shell`: to be run in FEBio in X3 |
+
+Reading: (b) asks for one array to become a parameter and one small kernel; (a) asks for the shape gradient across every shell term, an adjoint for the sewing constraint, and a path that is hard to differentiate. Whether (b) gives the planner's answer closely enough, given the bending it leaves out, is what X3 measures.
+
+## 6. Steps
+
+Each step is its own pull request with its tests, small cases only (seconds each), CPU and one GPU, no valve runs. Testing as `AGENTS.md` says for the areas a change reaches.
+
+### X0. This note
+
+The rechecks above; this note; its row in the index. Docs only, no test run. Stop and report before any push.
+
+### X1. The shell as a building block (stop for P2)
+
+Cases with closed-form answers, each a `.feb` in `references/small_problems` run once in FEBio and stored: uniform biaxial stretch, cantilever strip, plate under pressure with a clamped and with a simply supported edge (the simply supported edge written as the midsurface pin of section 4), Hencky's pressurised membrane. Grid: tri3 and quad4; thickness 0.1, 0.3, 1.0 mm; mesh edge 1.0 and 0.5 mm; `isotropic elastic`.
+
+One table: FEBio-Warp against FEBio (to solver tolerance), and both against the closed form. That separates "the port differs" from "the element is stiff on triangles". If tri3 is far from the closed form in FEBio too, say so and stop for P2. Tests in the quick tier, area `elements`.
+
+Gradient: nothing new. One adjoint check against central differences on the Hencky case (pressure and material) keeps the tri3 path covered at the thicknesses the patch uses.
+
+### X2. Two patch cases on the offset (Handoff S, S3: merged)
+
+The offset itself is thread S's (decision P5), merged as pull request 136: the parent's own increment from the start of a time step goes to the first right-hand side, as FEBio does, and the table's spread takes the offsets as a lift. FEBio's reading is in [constraints.md](constraints.md), section 10. X2 does not build it again.
+
+On top of it, two small cases, each run once in FEBio and stored, compared with FEBio:
+
+1. A rim pinned on the midsurface and moved: for each rim node and component, the back face follows the front face with coefficient -1 and the offset that puts the mean of the two faces on its target.
+2. A dart seam: two nodes that start apart, tied with the offset that closes the gap.
+
+What X2 needed from S3, and where it stands at `b79c39f`.
+
+| Need | Standing at `d330a68` |
+| --- | --- |
+| A nonzero offset on `x`, `y`, `z` and on `sx`, `sy`, `sz` | The boundary condition already reads all six (`DOFS` of `linear_constraints.py`); `inspect` accepts a nonzero offset (`z` following `z`). Not yet run on `sx` following `x` with a nonzero offset: X2's first case |
+| An offset that can follow a load curve, so the rim is drawn to the suture line over a step | Built: `offset` takes an `lc` (`read` in `linear_constraints.py`), and `inspect` accepts it. Checked against FEBio on the suture ring (`tests/test_suture_ring.py`) |
+| Its gradient standing stated: `adjoint_ready`, and what the adjoint needs | `adjoint_ready = False` for the elimination at any offset, and `sensitivity/adjoint.py` refuses a system with dependent entries. Still so at `b79c39f`. Lifting it (the spread of the adjoint solution to dependent entries, also wanted for rigid bodies) was not asked of S3; X5 on the sewing route would need it. The offset is held in a device array (`self.offset`), so the door stays open |
+
+Alternatives: the force forms of section 4, the linear constraint set with `rhs` (augmented, not adjoint-ready) and `node distance` (penalty form adjoint-ready, but front face only and not for a closed seam).
+
+Gradient: the offset is a prescribed value and not a parameter; for the planner the suture line is data. X3's prestrain route needs none of X2.
+
+### X3. The template as the reference (stop for P1)
+
+Geometries: a developable strip on a cylinder (membrane strain zero expected) and the sphere cap of the planner's tests. The `cap` fixture's normals point against the dome (Handoff R, item 5): fix the sign in the case, not in the planner.
+
+- **Prestrain route.** A helper that takes the 3D mesh and the template coordinates and returns F0 per element (in-plane gradient, unit stretch along the normal). Written as a Warp kernel in double precision from the start, so X5 can put it on the tape unchanged; a NumPy copy for the test. Solve with the rim pinned on the midsurface (section 4), at 0 and at 30 mmHg. Run the same input in FEBio first, to learn whether FEBio runs `prestrain elastic` on `elastic-shell`; read what `ramp` does to the first iterations. FEBio's prestrain constraint is not needed and is refused on shells here.
+- **Sewing route.** The same cases from the flat mesh, by a damped dynamic step as the lab's valve inputs do, and by pressure first then sewing. Needs X2, or the augmented set with `rhs`. If a start from a given shape is needed, propose it as a supported feature (it is not FEBio's); do not lean on `equilibrate` outside its docstring.
+- Compare the two routes with each other, with FEBio on the same inputs, and with the planner's `inflate`, in mm rms. Report iterations and time against the planner's L-BFGS.
+
+Gradient: on the prestrain route, one adjoint check with respect to material parameters and pressure at the converged state, which the code already supports, and a central-difference check of dJ/dT through F0 written into the input (two solves per direction), as the target for X5.
+
+### X4. Materials on shells
+
+1. Read what FEBio's `elastic-shell` does with an uncoupled material (the guess is that it evaluates the full stress, deviatoric plus pressure, without the three-field average; to confirm in `FEElasticShellDomain`). If FEBio runs them, build the same and remove the refusal; if not, leave it.
+2. A single tri3 element and a small patch against FEBio for the materials a patch would use: `isotropic Lee-Sacks`, `HGO unconstrained` with per-element axes, `Fung-ortho-compressible`, `Ogden unconstrained`.
+
+Gradient: material parameters through the existing adjoint; one check against central differences per material on the single element.
+
+### X5. Gradients with respect to the template (design only; Fable)
+
+Depends on P1. Write the design as an addition to [sensitivity.md](sensitivity.md) and stop for MJ before building.
+
+- Prestrain route: F0 from geometry to a parameter array; the kernel from T to F0 on the tape; the axes of a fiber material carried with it.
+- Sewing route: the reserved shape gradient, and the adjoint of the constraint used.
+- Shell thickness as a parameter: it sets the directors and so the back face, which is geometry today.
+- A membrane strain energy measure for the planner's criterion: following FEBio's `strain energy density` plot variable where FEBio defines it, and stated past FEBio for `prestrain elastic`, where FEBio reports zero.
+- Hessian-vector products: the planner uses finite differences; forward over adjoint is not built here.
+- Check against central differences and against the planner's `check_gradient` (0.5 percent there).
+
+## 7. Not in scope
+
+The planner's own changes (its solve function on FEBio-Warp, the dependency, retiring `warp_membrane.py`); batched solves for the dataset; suture uptake and discrete sutures; contact of the patch with anatomy; wrinkling materials; the neural surrogate; the level 1 flatten (P3).
+
+## 8. Depends on
+
+[elements.md](elements.md) (the tri3 and quad4 shell, decision E1), [materials.md](materials.md) and [prestrain_constraints.md](prestrain_constraints.md) (prestrain, the uncoupled refusal), [constraints.md](constraints.md) (the two linear constraints), [restart.md](restart.md) (`equilibrate`), [sensitivity.md](sensitivity.md) (sections 9 and 11).
