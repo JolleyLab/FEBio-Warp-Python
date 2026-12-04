@@ -1615,5 +1615,22 @@
    "rigid_displacement",
    "multiple steps"
   ]
+ },
+ {
+  "case": "mc_clip_d",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "sticky",
+   "rigid revolute joint",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
  }
 ]

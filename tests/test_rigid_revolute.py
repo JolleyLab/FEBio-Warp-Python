@@ -42,6 +42,19 @@ references/small_problems), with FEBio's value in every area:
                   each time step (61 with the arms turned, where FEBio cuts
                   one), and on `mc_clip_c` its 130 augmentation reports;
                   the third step within 1e-11 on CPU and on a P100
+    mini clip d   `mc_clip_d`: stage d, a fourth step in which every held
+                  component of the clip is let go by a TARGET force or
+                  moment ramped to zero and each arm is locked to the base
+                  (`rigid lock`, augmented Lagrangian, auto_penalty); the
+                  joints stay and the sticky grasps are of the model. The
+                  clip has density 0.01 in place of the published 1e-7, a
+                  setting of this test: at 1e-7 FEBio's fourth step
+                  differs from one thread count to another and fails, so
+                  its reference is single-threaded. Its own steps 1 to 3
+                  differ from the stored stages (the density changes the
+                  turning of the arms). FEBio's iterations in each of the
+                  81 time steps, its 222 augmentation reports (joints and
+                  locks) in order; the fourth step within 4e-12
     reading       the joint as read: FEBio's basis from rotation_axis and
                   transverse_axis (a transverse axis along the rotation
                   axis leaves e1 and e2 zero, as in the clip input), the
@@ -93,6 +106,7 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 
 from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints.rigid_lock import RigidLockTerm
 from febio_warp.constraints.rigid_parts import RigidRevoluteJoint, rigid_locks, rigid_unknowns
 from febio_warp.constraints.rigid_revolute import RigidRevoluteJointTerm
 from febio_warp.io import read_feb
@@ -127,6 +141,13 @@ FEBIO_ITERATIONS["mc_clip_c"] = FEBIO_ITERATIONS["mc_clip_b"] + [
 FEBIO_ITERATIONS["mc_clip_c_turned"] = FEBIO_ITERATIONS["mc_clip_b_turned"] + [
     8, 8, 9, 8, 11, 18, 7, 5, 7, 7, 7, 7, 6, 7, 8, 22, 4, 6, 12, 10, 6]  # fmt: skip
 MC_CLIP_C_REPORTS = 130
+#: Stage d, at clip density 0.01: its own steps 1 to 3 (the density changes
+#: the turning of the arms), then the release; FEBio cuts one step in step 1.
+FEBIO_ITERATIONS["mc_clip_d"] = [
+    16, 9, 2, 9, 8, 7, 7, 7, 7, 6, 4, 4, 3, 2, 3, 2, 2, 2, 2, 2, 2, 9, 8, 10, 12, 12, 13, 12, 11, 8, 8, 4, 4, 4, 4, 5, 5, 5,
+    6, 7, 7, 9, 8, 9, 8, 11, 16, 9, 7, 9, 8, 7, 6, 5, 7, 9, 7, 7, 10, 8,
+    7, 9, 3, 6, 4, 4, 4, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 7, 7, 7, 4]  # fmt: skip
+MC_CLIP_D_REPORTS = 222
 
 #: FEBio develop's augmentation reports on `mc_clip_a` (its log of
 #: December 4, 2026): 46, the first eight as (joint, angle, the moment
@@ -150,7 +171,7 @@ def run_case(case):
     ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
     model = read_feb(CASES / ref["input"])
     system = build_system(model, device=DEVICE, **FEBIO)
-    joints = [t for t in system.all_terms if isinstance(t, RigidRevoluteJointTerm)]
+    joints = [t for t in system.all_terms if isinstance(t, RigidLockTerm)]  # joints and locks
     reports = []
     for joint in joints:
         augment = joint.augment
@@ -182,7 +203,11 @@ class AgainstFEBioDevelop(unittest.TestCase):
         self.assertEqual(system.choices["contact"], "febio-dev")
         self.assertEqual([s.iterations for s in results.states[1:]], FEBIO_ITERATIONS[case])
         for names, times, mine, logged in records:
-            snap = (times >= SNAP[0]) & (times <= SNAP[1]) if case[:9] in ("mc_clip_b", "mc_clip_c") else times < 0
+            snap = (
+                (times >= SNAP[0]) & (times <= SNAP[1])
+                if case[:9] in ("mc_clip_b", "mc_clip_c", "mc_clip_d")
+                else times < 0
+            )
             loose = SNAP_STRESS if names[0] == "sx" else SNAP_STATES
             with self.subTest(record=";".join(names)):
                 scale = abs(logged).max()
@@ -235,6 +260,14 @@ class AgainstFEBioDevelop(unittest.TestCase):
     @comprehensive_tier("the mini clip through its third step, arms turned by the input; seconds on CPU")
     def test_mini_clip_stage_c_turned(self):
         self.check("mc_clip_c_turned")
+
+    @comprehensive_tier("the mini clip through its fourth step, the release; seconds on CPU")
+    def test_mini_clip_stage_d(self):
+        reports = self.check("mc_clip_d")
+        self.assertEqual(len(reports), MC_CLIP_D_REPORTS)
+        self.assertEqual(
+            {r[0] for r in reports}, {"Revolute Anterior", "Revolute Posterior", "Lock Anterior", "Lock Posterior"}
+        )
 
 
 class Reading(unittest.TestCase):
