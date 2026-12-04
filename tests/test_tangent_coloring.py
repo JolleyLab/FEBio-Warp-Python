@@ -32,7 +32,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_forward_sensitivity import states_of, system_of
 
 from febio_warp.assembly.coloring import check_tangent, disjoint_groups, tangent_by_differences, tangent_by_tape
@@ -132,7 +132,7 @@ class TangentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_tangent(system, state)
 
-    @full_tier("self-contact in both forms, and a leaflet with truss chords; about 5 s on CPU")
+    @comprehensive_tier("self-contact in both forms, and a leaflet with truss chords; about 5 s on CPU")
     def test_with_contact_the_smooth_form_is_a_derivative_and_febios_is_not(self):
         """Decision K7 of the contact note, seen by the check: with the
         smooth form the contact tangent is the derivative of the contact
@@ -201,7 +201,9 @@ class TapeTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # a dynamic state without the one before
             tangent_by_tape(system, state)
 
-    @full_tier("a leaflet with truss chords and contact, and two interfaces with tangents of their own; about 4 s")
+    @comprehensive_tier(
+        "a leaflet with truss chords and contact, and two interfaces with tangents of their own; about 4 s"
+    )
     def test_tape_with_chords_contact_and_shape_enforcement(self):
         self.tape_is_the_assembled_tangent(
             "vl_fold_truss_chords", contact="smooth", trusses="smooth", truss_smoothing_strain=0.02

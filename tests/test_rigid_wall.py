@@ -7,7 +7,7 @@ What is covered:
     suite       `co10` and `tu03` of FEBio's test suite (a block and a tube
                 pressed on a wall, static) in the quick tier, `co08` (a wall
                 that moves by its `offset`) and `dy03` (a ball falling on a
-                wall, dynamic, 40 time steps) in the full tier: FEBio's time
+                wall, dynamic, 40 time steps) in the comprehensive tier: FEBio's time
                 steps and iterations and the norm of its solution, with
                 FEBio's strategy. `dy03` is the one with a curved surface,
                 which holds the rule for the nodal area
@@ -46,7 +46,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -129,7 +129,7 @@ class SuiteTests(unittest.TestCase):
     def test_static_walls(self):
         self.compare(SUITE_QUICK)
 
-    @full_tier(
+    @comprehensive_tier(
         "a wall that moves and a ball that falls on a wall (dynamic); about 60 s on CPU, 12 s on a Tesla P100 with cuDSS"
     )
     def test_moving_wall_and_dynamic_impact(self):

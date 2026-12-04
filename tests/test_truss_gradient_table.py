@@ -59,7 +59,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import CoverageError
@@ -280,11 +280,11 @@ class TrussGradientTableTests(unittest.TestCase):
     def test_dynamic_a_few_scalars_of_each_parameter(self):
         self.table(dynamic=True, every=False)
 
-    @full_tier("every scalar of every parameter array for the six laws; 15 s on CPU")
+    @comprehensive_tier("every scalar of every parameter array for the six laws; 15 s on CPU")
     def test_static_every_scalar(self):
         self.table(dynamic=False, every=True)
 
-    @full_tier("every scalar of every parameter array for the six laws through ten steps; 15 s on CPU")
+    @comprehensive_tier("every scalar of every parameter array for the six laws through ten steps; 15 s on CPU")
     def test_dynamic_every_scalar(self):
         self.table(dynamic=True, every=True)
 
@@ -294,7 +294,7 @@ class TrussGradientTableTests(unittest.TestCase):
         self.table(dynamic=False, every=False, tension=True, laws=("tension-only Ogden truss",))
         self.table(dynamic=True, every=False, tension=True, laws=("smooth tension-only Ogden truss",))
 
-    @full_tier("the chord tension output for the six laws, static and dynamic, every scalar; 30 s on CPU")
+    @comprehensive_tier("the chord tension output for the six laws, static and dynamic, every scalar; 30 s on CPU")
     def test_chord_tension_every_scalar(self):
         self.table(dynamic=False, every=True, tension=True)
         self.table(dynamic=True, every=True, tension=True)

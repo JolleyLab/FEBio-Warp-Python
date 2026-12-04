@@ -19,7 +19,7 @@ import warnings
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.objectives import MEASURES, coaptation_measures
@@ -188,10 +188,10 @@ class GradientTests(unittest.TestCase):
         """The gradient of the soft contact area with respect to the material
         parameters of the shell, by the adjoint, against central differences
         of the whole run: what an optimization of coaptation would use. One
-        parameter here; all four, and the other measures, in the full tier."""
+        parameter here; all four, and the other measures, in the comprehensive tier."""
         self.assertLess(self.gradients_through_the_solve("soft contact area", quick=True), 1e-6)
 
-    @full_tier(
+    @comprehensive_tier(
         "every material parameter, for the soft area, the contact energy and the contact force; about 30 s on CPU"
     )
     def test_every_measure_through_a_solve_with_self_contact(self):

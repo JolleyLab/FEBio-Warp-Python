@@ -27,7 +27,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.dynamics import new_dynamic_state, update_kinematics
 from febio_warp.analysis.steps import build_system, run
@@ -118,7 +118,7 @@ class DynamicPatchTests(unittest.TestCase):
         ("four_chords_dynamic", "patch_4chords"),
     )
 
-    @full_tier("three dynamic 1863-shell patches against FEBio; about 20 s each on a GPU")
+    @comprehensive_tier("three dynamic 1863-shell patches against FEBio; about 20 s each on a GPU")
     @unittest.skipUnless(
         wp.get_device(DEVICE).is_cuda,
         "on a GPU only: with the solvers there are today these patches take far longer on CPU",
@@ -203,14 +203,14 @@ class DampingTangentTests(unittest.TestCase):
     def test_same_solution_on_a_small_block(self):
         """The quick case: the three choices on bk_mass_damping end at the
         same state. The iteration counts are compared on the shell patch, in
-        the full tier."""
+        the comprehensive tier."""
         _, febio, _ = self.run_with("bk_mass_damping", "febio-4.13")
         u = febio.states[-1].displacement
         for choice in ("consistent", "exact"):
             _, other, _ = self.run_with("bk_mass_damping", choice)
             self.assertLess(abs(other.states[-1].displacement - u).max() / abs(u).max(), 5e-7)
 
-    @full_tier("three whole runs of the Lee-Sacks shell patch, 100 steps each; about 10 s on CPU")
+    @comprehensive_tier("three whole runs of the Lee-Sacks shell patch, 100 steps each; about 10 s on CPU")
     def test_same_solution_fewer_iterations(self):
         _, febio, n_febio = self.run_with("sh_lee_sacks_pressure", "febio-4.13")
         _, consistent, n_consistent = self.run_with("sh_lee_sacks_pressure", "consistent")

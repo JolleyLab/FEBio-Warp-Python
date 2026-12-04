@@ -21,7 +21,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import State
@@ -232,7 +232,7 @@ class FebioAgreementTests(unittest.TestCase):
         results = self.compare("bk_penta6_block", 1e-9)
         self.assertEqual(sum(s.iterations for s in results.states), 30)
 
-    @full_tier("100 dynamic steps of the penta6 block against FEBio; a few seconds")
+    @comprehensive_tier("100 dynamic steps of the penta6 block against FEBio; a few seconds")
     def test_dynamic_block_with_mass_damping(self):
         """The same in a dynamic step with the loads stepped on at time
         zero and mass damping: displacement, velocity and stress over 100

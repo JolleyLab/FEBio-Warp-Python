@@ -33,7 +33,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -378,7 +378,7 @@ class Gradients(unittest.TestCase):
         gradients = run_gradient(system, states, self.seeds())
         self.against_differences(system, gradients, ("Thin.material", "pull.scale"))
 
-    @full_tier("rest lengths and anchor positions of every bar against differences of runs")
+    @comprehensive_tier("rest lengths and anchor positions of every bar against differences of runs")
     def test_lengths_and_anchors(self):
         system, states = self.solve()
         gradients = run_gradient(system, states, self.seeds())

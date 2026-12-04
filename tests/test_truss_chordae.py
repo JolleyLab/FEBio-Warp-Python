@@ -47,7 +47,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
@@ -189,7 +189,7 @@ class SpringRestLengthTests(unittest.TestCase):
         self.assertNotIn("mass", row.note)  # springs have none
 
 
-@full_tier("the valve-like case against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
+@comprehensive_tier("the valve-like case against FEBio: 60 dynamic steps with self-contact, 7 s on CPU")
 class ValveLikeTrussCaseTests(unittest.TestCase):
     """`vl_fold_truss_chords` against FEBio, with FEBio's value in every area
     of choice (FEBio's contact potential, damping tangent and strategy)."""
@@ -399,7 +399,7 @@ class TrussChoiceTests(unittest.TestCase):
         # With FEBio's law the same lengths are a model that runs.
         self.assertEqual(slack_junctions(build_system(model, device=DEVICE), State(0.0, None)), [])
 
-    @full_tier("the valve-like case once more, 7 s on CPU")
+    @comprehensive_tier("the valve-like case once more, 7 s on CPU")
     def test_a_chord_that_febio_compresses_carries_nothing(self):
         """`vl_fold_truss_chords`: in FEBio the flap chord is in compression
         from the first step. As a tension-only truss it carries exactly
@@ -422,7 +422,7 @@ class TrussChoiceTests(unittest.TestCase):
         notes = [e.where for e in system.report.entries if 'trusses="tension-only"' in e.note]
         self.assertEqual(notes, ["part Chords", "part FlapChord"])
 
-    @full_tier("three more runs of the valve-like case")
+    @comprehensive_tier("three more runs of the valve-like case")
     def test_smooth_is_within_its_bound_of_tension_only(self):
         _, model = load("vl_fold_truss_chords")
         w = 1e-4

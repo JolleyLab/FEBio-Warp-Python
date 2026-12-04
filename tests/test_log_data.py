@@ -35,7 +35,7 @@ import tempfile
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import IMPLEMENTED, NOT_WRITTEN
@@ -287,7 +287,7 @@ class StoredLogTests(unittest.TestCase):
         self.assertEqual(heads[-1], (20, 3.0))
         self.assertLess(max(s for s, _ in heads), len(heads) - 1)
 
-    @full_tier("a dynamic step with velocities and 201 states, and the spring cases; a few seconds")
+    @comprehensive_tier("a dynamic step with velocities and 201 states, and the spring cases; a few seconds")
     def test_dynamic_step_and_springs(self):
         # node_data vz.
         self.compare("bk_mass_damping")

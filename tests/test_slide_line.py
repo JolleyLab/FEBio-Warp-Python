@@ -44,7 +44,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.constraints.slide_line import SlideLine
@@ -258,18 +258,18 @@ class FebioAgreementTests(unittest.TestCase):
         iterations = self.compare("sl_smooth_step", "febio-4.13", 1e-10)
         self.assertEqual(iterations, self.ITERATIONS["sl_smooth_step"])
 
-    @full_tier("the second slide-line case, with a secondary line that moves")
+    @comprehensive_tier("the second slide-line case, with a secondary line that moves")
     def test_moving_curve_with_febio_stiffness(self):
         iterations = self.compare("sl_moving_curve", "febio-4.13", 1e-10)
         self.assertEqual(iterations, self.ITERATIONS["sl_moving_curve"])
 
-    @full_tier("the second slide-line case with the exact tangent")
+    @comprehensive_tier("the second slide-line case with the exact tangent")
     def test_moving_curve_with_exact_tangent(self):
         iterations = self.compare("sl_moving_curve", "exact", 1e-8)
         self.assertLess(sum(iterations), sum(self.ITERATIONS["sl_moving_curve"]) // 2)
         self.assertLessEqual(abs(sum(iterations) - sum(self.ITERATIONS_E71ED38["sl_moving_curve"])), 2)
 
-    @full_tier("a penalty at which FEBio's own iteration does not converge")
+    @comprehensive_tier("a penalty at which FEBio's own iteration does not converge")
     def test_twice_the_penalty_converges_with_the_exact_tangent(self):
         # With a penalty of 8 in place of 4, FEBio 4.13.0 stops with "failed
         # to converge" at time 1.0 on this input (25 reformations), and so

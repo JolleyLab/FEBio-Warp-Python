@@ -39,7 +39,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.anchored import AnchoredPoints
@@ -107,7 +107,7 @@ class HeldAnchors(unittest.TestCase):
         np.testing.assert_array_equal(facet, record["facet"])
         np.testing.assert_array_equal(where, record["where"])
 
-    @full_tier("the sticky grasp against differences of the whole run: 8 runs of 20 time steps, about 30 s")
+    @comprehensive_tier("the sticky grasp against differences of the whole run: 8 runs of 20 time steps, about 30 s")
     def test_sticky_grasp_is_not_the_derivative_of_the_run(self):
         """Said with a number: the run places the anchors where the nodes
         meet the surface, which moves with the parameter, and the gradient

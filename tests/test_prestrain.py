@@ -55,7 +55,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -418,7 +418,9 @@ class FebioAgreementTests(unittest.TestCase):
     def test_a_material_point_input_through_the_run_path(self):
         self.through_the_run_path("ps_neo_hookean_point")
 
-    @full_tier("two more prestrain inputs through the run path, one on the three-field solid; a few seconds each")
+    @comprehensive_tier(
+        "two more prestrain inputs through the run path, one on the three-field solid; a few seconds each"
+    )
     def test_the_other_material_point_inputs_through_the_run_path(self):
         self.through_the_run_path("ps_fung_point")
         self.through_the_run_path("ps_ogden_uncoupled_point")
@@ -436,7 +438,7 @@ class FebioAgreementTests(unittest.TestCase):
         stretch from a map and the fiber from two nodes of each element."""
         self.block("ps_in_situ_block", least=0.005)
 
-    @full_tier("the in-situ stretch around an uncoupled material, on the three-field solid; a few seconds")
+    @comprehensive_tier("the in-situ stretch around an uncoupled material, on the three-field solid; a few seconds")
     def test_in_situ_stretch_uncoupled(self):
         self.block("ps_in_situ_uncoupled_block", least=0.005)
 
@@ -468,7 +470,9 @@ class ConstraintTests(unittest.TestCase):
         The displacements end near zero, so the stresses carry the comparison."""
         self.compare("ps_gpa_block", least=None)
 
-    @full_tier("the in-situ stretch constraint, and the prestrain constraint on the three-field solid; a few seconds")
+    @comprehensive_tier(
+        "the in-situ stretch constraint, and the prestrain constraint on the three-field solid; a few seconds"
+    )
     def test_the_other_two_against_febio(self):
         self.compare("ps_in_situ_constraint_block", least=None)
         self.compare("ps_gpa_uncoupled_block", least=None)
@@ -529,7 +533,9 @@ class ConstraintTests(unittest.TestCase):
         free = run(build_system(model, device=DEVICE))
         self.assertLess(abs(u).max(), 1e-3 * abs(free.states[-1].displacement).max())
 
-    @full_tier("the in-situ stretch constraint on tet4, and the tet4 block without a constraint on both routes")
+    @comprehensive_tier(
+        "the in-situ stretch constraint on tet4, and the tet4 block without a constraint on both routes"
+    )
     def test_tet4_the_other_two_against_febio(self):
         ref, model = load("ps_in_situ_constraint_tet4_block")
         results = run(build_system(model, device=DEVICE, **FEBIO_4_13))

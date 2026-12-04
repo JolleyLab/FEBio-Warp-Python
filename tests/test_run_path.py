@@ -9,7 +9,7 @@ import os
 import unittest
 
 import numpy as np
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.io import read_feb
 
@@ -75,7 +75,7 @@ class RunPath(unittest.TestCase):
                 self.assertLess(abs(s - s_ref).max() / abs(s_ref).max(), 1e-10)
 
     def test_agrees_with_febio_using_cg(self):
-        """Quick tier: Warp's CG on the device for one case. The full tier runs
+        """Quick tier: Warp's CG on the device for one case. The comprehensive tier runs
         the other iterative solvers and the other cases."""
         from febio_warp.analysis.steps import run
 
@@ -122,7 +122,7 @@ class RunPath(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, SolveError)
         self.assertRegex(str(caught.exception), "nvmath-python|CUDA device")
 
-    @full_tier("Warp's iterative solvers through the run path against FEBio")
+    @comprehensive_tier("Warp's iterative solvers through the run path against FEBio")
     def test_agrees_with_febio_using_warp_linear_solvers(self):
         """CG, BiCGSTAB and GMRES on the two single elements, and CG, the
         method for a symmetric tangent, on the two small meshes as well. The

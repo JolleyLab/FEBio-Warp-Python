@@ -20,7 +20,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.contact.objectives import coaptation_measures
@@ -105,7 +105,7 @@ class RunGradientTests(unittest.TestCase):
         """Static, three steps: the strategy acts and the gradients hold."""
         self.quasi_newton_forward_solve(3, (False,))
 
-    @full_tier("six steps, static and dynamic, with FEBio's BFGS strategy; about 6 s on CPU, 16 s on a GPU")
+    @comprehensive_tier("six steps, static and dynamic, with FEBio's BFGS strategy; about 6 s on CPU, 16 s on a GPU")
     def test_forward_solve_with_febio_quasi_newton_strategy_over_six_steps(self):
         self.quasi_newton_forward_solve(6, (False, True))
 
@@ -139,7 +139,7 @@ class RunGradientTests(unittest.TestCase):
         again = run_gradient(system, states, lambda i: seed if i in (3, 6) else None)
         np.testing.assert_allclose(again["p.pressure"], gradients["p.pressure"], rtol=1e-12)
 
-    @full_tier("30 dynamic steps with self-contact, twice per parameter; about 10 s on a GPU")
+    @comprehensive_tier("30 dynamic steps with self-contact, twice per parameter; about 10 s on a GPU")
     def test_soft_contact_area_through_dynamic_steps_with_self_contact(self):
         """What an optimization of coaptation needs, on a small case: the
         gradient of the soft contact area at the end of a dynamic run in

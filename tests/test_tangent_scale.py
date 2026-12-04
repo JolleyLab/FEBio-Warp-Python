@@ -24,7 +24,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
@@ -274,11 +274,11 @@ class Run(unittest.TestCase):
     def test_febio_iterations_with_the_setting_applied(self):
         self.with_the_setting_applied(3)
 
-    @full_tier("ten steps with tangent_scale 2, three runs; about 3 s on CPU")
+    @comprehensive_tier("ten steps with tangent_scale 2, three runs; about 3 s on CPU")
     def test_febio_iterations_with_the_setting_applied_over_ten_steps(self):
         self.with_the_setting_applied(10)
 
-    @full_tier("all 100 steps of the patch with tangent_scale 2; about 40 s on CPU")
+    @comprehensive_tier("all 100 steps of the patch with tangent_scale 2; about 40 s on CPU")
     def test_febio_iterations_over_the_whole_run(self):
         applied, _ = self.iterations(build_system(patch(2), device=DEVICE, **FEBIO_4_13))
         self.assertEqual(len(applied), 100)
@@ -299,7 +299,7 @@ class Run(unittest.TestCase):
         applied, _ = self.iterations(self.bfgs_patch(steps=10))
         self.assertLessEqual(max(abs(a - b) for a, b in zip(applied, self.FEBIO_BFGS_FIRST_TEN)), 1)
 
-    @full_tier("all 100 steps with BFGS and tangent_scale 10, 3,000 iterations; about a minute on CPU")
+    @comprehensive_tier("all 100 steps with BFGS and tangent_scale 10, 3,000 iterations; about a minute on CPU")
     def test_febio_iterations_and_reformations_with_bfgs_over_the_whole_run(self):
         from febio_warp.solvers.nonlinear import newton
 

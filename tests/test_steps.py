@@ -38,7 +38,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, collect, enter_step, inspect_model, run
 from febio_warp.contact.objectives import coaptation_measures
@@ -201,14 +201,14 @@ class SuiteTwoStepProblems(unittest.TestCase):
         step 2. FEBio's 60 time steps and 130 iterations."""
         self.febio_path(["ms03"])
 
-    @full_tier("the other three two-step suite problems with FEBio's strategy; about 10 s on CPU")
+    @comprehensive_tier("the other three two-step suite problems with FEBio's strategy; about 10 s on CPU")
     def test_febio_steps_iterations_and_norm_on_every_problem(self):
         """ms02 (as ms03, 40 hex8), ms05 (a fixed set of step 1 released,
         time steppers in both steps), ms01 (a nodal force that ends with
         step 1): FEBio's time steps and its 244, 214 and 243 iterations."""
         self.febio_path(["ms02", "ms05", "ms01"])
 
-    @full_tier("the four two-step suite problems with full Newton; about 10 s on CPU")
+    @comprehensive_tier("the four two-step suite problems with full Newton; about 10 s on CPU")
     def test_steps_and_norm_with_full_newton(self):
         stored = stored_values()
         for name, tolerance in TWO_STEP.items():
@@ -732,7 +732,7 @@ class GradientsAcrossAStepBoundary(unittest.TestCase):
         contact = [r for r in rows if r.parameter.startswith("potential.")]
         self.assertGreater(max(abs(r.finite_difference) for r in contact), 0.0)
 
-    @full_tier("a shell patch, static then dynamic, twice per parameter; about 10 s on CPU")
+    @comprehensive_tier("a shell patch, static then dynamic, twice per parameter; about 10 s on CPU")
     def test_shell_patch_static_then_dynamic(self):
         """sh_two_step_pressure, shortened: an edge released and a load that
         acts in step 2 only. The parameters of that load are differentiated

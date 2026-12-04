@@ -77,7 +77,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -350,21 +350,21 @@ class SuiteProblems(unittest.TestCase):
                 self.assertLess(abs(mine[2] - norm) / norm, limit)
 
     def test_steps_iterations_and_norm(self):
-        """One problem of each kind (QUICK_EXACT); all of EXACT in the full tier."""
+        """One problem of each kind (QUICK_EXACT); all of EXACT in the comprehensive tier."""
         self.assertTrue(set(QUICK_EXACT) <= set(EXACT))
         self.exact("newton", QUICK_EXACT)
 
-    @full_tier("every problem of EXACT with full Newton; about 9 s on CPU")
+    @comprehensive_tier("every problem of EXACT with full Newton; about 9 s on CPU")
     def test_steps_iterations_and_norm_on_every_problem(self):
         self.exact("newton")
 
-    @full_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
+    @comprehensive_tier("the problems of EXACT again with FEBio's loop; about 9 s on CPU")
     def test_steps_iterations_and_norm_with_febio_strategy(self):
         """max_ups 0 in the input, or steps so short that no update is
         made: FEBio's loop takes the same path as full Newton."""
         self.exact("input")
 
-    @full_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")
+    @comprehensive_tier("twelve more suite problems compared on the solution norm; about 20 s on CPU")
     def test_norm_where_febio_takes_another_path(self):
         stored = stored_values()
         for name, (tolerance, _) in NORM.items():
@@ -398,7 +398,9 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @full_tier("the other 41 problems FEBio ran with BFGS or Broyden, with FEBio's strategy; about 190 s on CPU")
+    @comprehensive_tier(
+        "the other 41 problems FEBio ran with BFGS or Broyden, with FEBio's strategy; about 190 s on CPU"
+    )
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

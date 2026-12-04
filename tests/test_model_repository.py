@@ -45,7 +45,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -109,7 +109,9 @@ class Project153(unittest.TestCase):
         system = build_system(model, device=DEVICE, **FEBIO_4_13)
         self.assertTrue(system.report.runnable)
 
-    @full_tier("Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact")
+    @comprehensive_tier(
+        "Parametric_Mitral of project 153 against FEBio: 100 dynamic steps of 4,820 shells with contact"
+    )
     @unittest.skipUnless(
         wp.get_device(DEVICE).is_cuda and HAVE_CUDSS,
         "needs nvmath-python, CuPy and FEBIO_WARP_TEST_DEVICE=cuda:N: about 2.5 minutes with cuDSS on a GPU, "

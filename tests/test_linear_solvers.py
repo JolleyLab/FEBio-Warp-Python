@@ -18,7 +18,7 @@ from unittest import mock
 import numpy as np
 import warp as wp
 import warp.sparse
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.assembly.system import SolveError
 from febio_warp.solvers.linear import warp_linear
@@ -316,7 +316,9 @@ class FactorThenBackSolve(unittest.TestCase):
         """The host factors and one iterative method, on a symmetric matrix."""
         self.serves_several([(True, ("direct", "sparse", "cg"))])
 
-    @full_tier("every method on a symmetric and a non-symmetric matrix; about 6 s on CPU, most of it kernel loading")
+    @comprehensive_tier(
+        "every method on a symmetric and a non-symmetric matrix; about 6 s on CPU, most of it kernel loading"
+    )
     def test_one_factorization_serves_several_right_hand_sides_with_every_method(self):
         self.serves_several([(True, ("bicgstab", "gmres")), (False, ("direct", "sparse", "bicgstab", "gmres"))])
 
@@ -367,7 +369,7 @@ class FactorThenBackSolve(unittest.TestCase):
         method, which solves the rows one after the other."""
         self.many_right_hand_sides([(True, ("direct", "sparse", "cg"))])
 
-    @full_tier("every method on a symmetric and a non-symmetric matrix; about 5 s on CPU")
+    @comprehensive_tier("every method on a symmetric and a non-symmetric matrix; about 5 s on CPU")
     def test_many_right_hand_sides_with_every_method(self):
         self.many_right_hand_sides([(True, ("bicgstab", "gmres")), (False, ("direct", "sparse", "bicgstab", "gmres"))])
 

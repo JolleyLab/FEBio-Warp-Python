@@ -38,7 +38,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.dynamics import TimeIntegration
@@ -211,7 +211,7 @@ class Beams(unittest.TestCase):
         self.assertTrue(any("a beam with alpha_m 0.5" in e.note for e in report.entries))
         self.assertTrue(inspect_model(self.model(0.5)).runnable)
 
-    @full_tier("a beam spun about its base at rhoi 0.5, 100 time steps; about 10 s")
+    @comprehensive_tier("a beam spun about its base at rhoi 0.5, 100 time steps; about 10 s")
     def test_spun_arm_at_rhoi_one_half(self):
         """Against a FEBio 4.13.0 run (e4df3f8, MKL Pardiso, since the
         input asks for a non-symmetric matrix) of bm_spun_arm with rhoi
@@ -300,7 +300,7 @@ class FebioAgreement(unittest.TestCase):
             with self.subTest(case=case):
                 self.compare(case)
 
-    @full_tier("the other five small inputs with rhoi: about 45 s on CPU")
+    @comprehensive_tier("the other five small inputs with rhoi: about 45 s on CPU")
     def test_every_small_input(self):
         for case in SMALL:
             if case not in QUICK:
@@ -361,7 +361,7 @@ class Tangent(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertLess(self.at_last_state(case, exact=True).relative, 1e-6)
 
-    @full_tier("the same on the shell patch and on tet4; about 20 s on CPU")
+    @comprehensive_tier("the same on the shell patch and on tet4; about 20 s on CPU")
     def test_exact_tangent_is_the_derivative_on_shells_and_tet4(self):
         for case in ("sh_lee_sacks_pressure_rhoi05", "bk_tet4_mass_damping_rhoi05"):
             with self.subTest(case=case):
@@ -422,7 +422,7 @@ class Gradients(unittest.TestCase):
         rows = self.check("ve_block_creep_rhoi05", 5)
         self.assertEqual({r.parameter for r in rows}, {"Part1.material", "pull.scale"})
 
-    @full_tier("the three-field solid, the trusses and the shell patch; about 60 s on CPU")
+    @comprehensive_tier("the three-field solid, the trusses and the shell patch; about 60 s on CPU")
     def test_reverse_sweep_on_the_other_domains(self):
         with self.subTest(case="bk_three_field_rhoi05"):
             self.check("bk_three_field_rhoi05", 5)

@@ -23,7 +23,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -355,14 +355,16 @@ class GradientThroughContactTests(unittest.TestCase):
         return max(r.relative_error for r in rows)
 
     def test_smooth_tier_gradient_matches_central_differences(self):
-        """One material parameter and kc; every parameter in the full tier."""
+        """One material parameter and kc; every parameter in the comprehensive tier."""
         self.assertLess(self.gradients("smooth", quick=True), 1e-6)
 
-    @full_tier("the same check for every parameter of the system; about 9 s on CPU")
+    @comprehensive_tier("the same check for every parameter of the system; about 9 s on CPU")
     def test_smooth_tier_gradient_for_every_parameter(self):
         self.assertLess(self.gradients("smooth"), 1e-6)  # 7e-9 when this was written
 
-    @full_tier("the same gradient check with FEBio's form of the law, which fails it by design; about 20 s on CPU")
+    @comprehensive_tier(
+        "the same gradient check with FEBio's form of the law, which fails it by design; about 20 s on CPU"
+    )
     def test_febio_form_gradient_does_not(self):
         """Not a defect of FEBio, which has no adjoint: its contact tangent
         is a Newton tangent. The point is that this code's adjoint must not

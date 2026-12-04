@@ -40,7 +40,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, full_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -178,7 +178,7 @@ class SuiteProblems(unittest.TestCase):
             with self.subTest(problem=name):
                 self.check(name)
 
-    @full_tier("mi19: 807 equations between two hex8 parts; about 30 s")
+    @comprehensive_tier("mi19: 807 equations between two hex8 parts; about 30 s")
     def test_a_large_linear_constraint_set(self):
         self.check("mi19")
 
