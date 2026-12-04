@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred small FEBio 4.0 input files for features the FEBio test suite
+Four hundred and forty-eight small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -34,6 +34,16 @@ not change (`ch_truss_chords`). They are not remade for the build string alone. 
 build on December 4, 2026, when `generate.py` began to take its comments from the docstrings without
 their indentation (the same on every Python version); only the comment of each input changed, and
 every logged value of the remade references is the same.
+
+FEBio's four shell formulations on a pressurised cap (December 4, 2026, the pinned build), written by
+`generate_patch_shell_compare.py`, for decision P2 of docs/design/patch_planning.md: a spherical cap
+(base radius 10 mm, rise 2.5 mm; a quarter, with symmetry on the cut edges), rim pinned on the midsurface, a follower pressure to 30 mmHg, on tri3
+and quad4 `elastic-shell`, quad4 `elastic-shell-eas` and `elastic-shell-ans`, thickness 0.1, 0.3, 1.0 mm,
+mesh edge 1.0 and 0.5 mm, v = 0.3 and 0.45 (`sh_cap_*`, 48 inputs, logged at 1, 10 and 30 mmHg only).
+`patch_shell_compare.json` holds the table read from them and FEBio's iterations and times
+(`uv run references/small_problems/generate_patch_shell_compare.py` writes it from the references and
+FEBio's logs in `outputs/`; `--print` prints the tables). FEBio-Warp is not run on them;
+`tests/test_patch_shell_compare.py` holds the table to the references.
 
 Materials on shells (December 4, 2026, the pinned build), written by `generate_shell_materials.py`:
 the six uncoupled materials a patch could use on one tri3 and one quad4 `elastic-shell` element

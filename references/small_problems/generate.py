@@ -4256,6 +4256,11 @@ def main() -> None:
 
     cases.update(shell_energy_cases())
 
+    # FEBio's four shell formulations on a pressurised cap, for decision P2 (generate_patch_shell_compare.py).
+    from generate_patch_shell_compare import cases as patch_shell_compare_cases
+
+    cases.update(patch_shell_compare_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)
