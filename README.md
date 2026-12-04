@@ -98,8 +98,8 @@ python3 -m venv .venv
 ```
 
 Python 3.10 or later; 3.11 is the tested version. On Windows use `.venv\Scripts\python.exe`.
-Warp is pinned to 1.20.0; see the
-[Warp installation guide](https://nvidia.github.io/warp/v1.20/user_guide/installation.html).
+Warp is pinned to 1.19.0; see the
+[Warp installation guide](https://nvidia.github.io/warp/v1.19/user_guide/installation.html).
 
 ## Acknowledgments
 

@@ -18,7 +18,9 @@ structure, so these ratios should be measured again once those exist.
 - FEBio 4.13.0.45815f0c0 (CG solver calling `mkl_sparse_d_mv`), `OMP_NUM_THREADS` and
   `MKL_NUM_THREADS` set to 24.
 - FEBio-Warp: Warp 1.20.0, Numba 0.68.1 (CPU assembly), Intel MKL 2026.2 (CPU solvers),
-  cuDSS 0.8 through nvmath-python 1.0.1 (GPU direct solver), 24 CPU threads.
+  cuDSS 0.8 through nvmath-python 1.0.1 (GPU direct solver), 24 CPU threads. The
+  repository pins Warp 1.19.0; these runs used 1.20.0, which fixes Warp's slow CPU CG
+  (NVIDIA/warp#2242). Install it with `pip install warp-lang==1.20.0` to reproduce them.
 - Times are medians of 3 runs after a warm-up (kernel compilation excluded). Totals are
   assembly + linear solve + residual evaluation(s); FEBio's are its "reforming stiffness"
   + "time in linear solver" + "evaluating residual" (its own "solve time" is higher).
@@ -137,22 +139,38 @@ a third; about 1.2 s with 2 steps (estimate).
 - `nvmath-python` 1.0.1 needs cuDSS 0.8 (`nvidia-cudss-cu13<0.9`); CuPy needs
   `cupy-cuda13x[ctk]` for its CUDA headers.
 
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `febio_compare.py` | CG comparison: CPU mirror of FEBio, CPU optimized and mixed, GPU FP64 and mixed |
+| `febio_compare_direct.py` | Direct solvers: MKL DSS (CPU) and cuDSS (GPU), FP64 and mixed precision |
+| `febio_cube.py` | Writes and runs the equivalent FEBio models (`cg`, `mkl_dss`, `pardiso`, `boomeramg`) |
+| `febio_mirror_cg.py` | Standalone reproduction of FEBio's CG, swapping storage and driver one at a time |
+| `mkl_spmv_test.py` | MKL matrix-vector products in FEBio's and alternative storage forms |
+| `hex8_numba.py` | Multicore Numba assembly (FP32/FP64, full or reduced system), FP64 residual, block product |
+| `fem_solid_benchmark.py`, `fem_solid_mixed.py`, `fem_solid_profile.py` | Earlier CPU/GPU studies on the full system: assembly options, boundary conditions, mixed precision, profiling |
+
 ## Reproducing
 
 From `pilots/`, with the package and pilot extras installed plus `numba`, `scipy`,
 `mkl`, `sparse-dot-mkl`, `mkl-include`, and for the GPU direct runs `nvmath-python`,
-`nvidia-cudss-cu13<0.9` and `cupy-cuda13x[ctk]`:
+`nvidia-cudss-cu13<0.9` and `cupy-cuda13x[ctk]` (Warp 1.20.0, see Setup). Results are
+written to `pilots/outputs/` (ignored by git); the copies used above are in `results/`.
 
 ```bash
-# FEBio models (CG, then MKL DSS); febio4 path is set in examples/febio_cube.py
-python examples/febio_cube.py --sizes 16 32 48 64 80 --threads 24 --linear-solver cg --output outputs/fem_solid/febio_compare_febio.json
-python examples/febio_cube.py --sizes 16 32 48 64 --threads 24 --linear-solver mkl_dss --output outputs/fem_solid/febio_compare_direct_febio.json
+cd pilots
+B=benchmarks/cpu_gpu_febio_comparison
+
+# FEBio models (CG, then MKL DSS); the febio4 path is set at the top of febio_cube.py
+python $B/febio_cube.py --sizes 16 32 48 64 80 --threads 24 --linear-solver cg --output outputs/fem_solid/febio_compare_febio.json
+python $B/febio_cube.py --sizes 16 32 48 64 --threads 24 --linear-solver mkl_dss --output outputs/fem_solid/febio_compare_direct_febio.json
 
 # FEBio-Warp CG (PYTHONPATH=. so the scripts find warp_febio_pilot)
-PYTHONPATH=. python examples/febio_compare.py --sizes 16 32 48 64 80
+PYTHONPATH=. python $B/febio_compare.py --sizes 16 32 48 64 80
 
 # FEBio-Warp direct solvers
-PYTHONPATH=. python examples/febio_compare_direct.py --sizes 16 32 48 64 \
+PYTHONPATH=. python $B/febio_compare_direct.py --sizes 16 32 48 64 \
     --configs cpu_dss_mirror cpu_dss_mirror_mixed cpu_dss_indef cpu_dss_indef_mixed \
               gpu_cudss_sym gpu_cudss_sym_mixed --cudss-mtlayer
 ```
