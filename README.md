@@ -18,15 +18,6 @@ Early stage, nothing released. Interfaces will change.
 
 - First implementations of every area in the [table below](#design-and-status) are on `main`.
 - They agree with FEBio on single elements, small meshes and problems of the FEBio test suite, on CPU and on a GPU.
-- Open mitral valve inputs run: one with spring chordae through closure, one with truss chordae against FEBio.
-
-The first targets:
-
-| Target | Runs today | Next |
-|---|---|---|
-| Atrioventricular valve closure and repair | The open mitral inputs with spring chordae (through closure) and truss chordae (against FEBio); shape enforcement on the public FINESSE inputs; the pieces of a clip on small cases (rigid bodies, sticky contact, steps) | The open clip input as a kept test; annuloplasty |
-| Self-expanding nitinol devices (TPVR) | Device elements, `normal displacement`, contact and steps on small cases; a superelastic beam ring released into a vessel, with gradients | A run of an open TPVR input; superelastic nitinol on solids |
-| Patch planning | Shell patches under pressure; Ogden and Fung orthotropic materials; prestrain | Application inputs |
 
 ## Try it
 
@@ -46,9 +37,9 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 
 | Preset | What it is |
 |---|---|
-| `--preset febio` | FEBio's value in every area. The defaults |
-| `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line (FEBio corrected both on December 1, 2026) and the contact potentials (corrected on FEBio develop on December 2 and 3, 2026) as FEBio 4.13.0 has them, to follow the stored references of that version |
-| `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's: a smooth contact potential, which is another contact model, and the exact material tangent |
+| `--preset febio` | FEBio's value in every area. The defaults. |
+| `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line and the contact potentials as FEBio 4.13.0 has them. |
+| `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's. |
 
 `run` prints the settings in use before it starts, and says so in a line of its own when the contact
 model is not FEBio's; see
@@ -194,11 +185,7 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 | `pip install -e ".[gpu-cu13]"`, `uv sync --extra gpu-cu13` | As `gpu`, with the CUDA 13 libraries (NVIDIA driver 580 or later) | The same, where CUDA 13 is wanted; one of the two per environment |
 
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
-a GPU, SciPy's sparse LU on the CPU. On a GPU without a `gpu` extra a run still works, solves
-on one CPU core, and warns that it does: a valve model that takes 2.5 minutes with cuDSS took 18
-without. `run` prints the solver it chose. A solver asked for by name is never replaced, and a run
-never solves with a dense matrix: if the solver's package is not installed, the run stops at its
-start with an error that says what to install.
+a GPU, SciPy's sparse LU on the CPU.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.20.0; see the
