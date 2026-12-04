@@ -32,12 +32,30 @@ What is computed
     the surface. An isotropic child material sees only F0 F0^T (through
     b = F F0 F0^T F^T); a child with material axes takes them in the frame
     of F0's domain, the template's, which is where a sheet's fibers are
-    known.
+    known. That claim about the axes is read from FEBio's formula, not yet
+    tested with a fibered child.
 
     The template's triangle must have the orientation of the surface's
     (t1 x t2 along +e3 for nodes in the order of the surface's
     connectivity); otherwise det F0 < 0. `template_prestrain` refuses that
-    and a degenerate triangle on either side.
+    and a degenerate triangle on either side (`check_triangles`), but only
+    for NumPy inputs: with a Warp array for either point set (the path a
+    gradient takes, X5) the check is skipped and the caller keeps the
+    triangles sound.
+
+Use it with `ramp` = 1
+    FEBio's generator gives Fp = (1 - ramp) I + ramp F0. F0 here holds a
+    rotation, F0 = R U, so a ramp between 0 and 1 mixes I with a rotation
+    and adds a stretch of its own: for a pure rotation by theta, Fp at
+    ramp = 1/2 stretches by cos(theta / 2) in the plane of the rotation,
+    and is singular at 180 degrees. So give the helper's F0 with `ramp`
+    constant at 1 (no load curve). If a ramped path is wanted, the
+    alternative is the rotation-free V = F0 R^T: the same F0 F0^T (so the
+    same stress at ramp = 1 for an isotropic child), symmetric, with a
+    closed-form, differentiable 2 x 2 square root in the element's plane,
+    and with any fibers then given in the surface's frame. V is not built
+    here. tp_tri3_held (references/small_problems) ramps F0 and so checks
+    FEBio's formula, not a physical loading path.
 
 FEBio counterpart
     None for the computation: FEBio takes F0 as input data, a "mat3"
@@ -56,12 +74,17 @@ Normal
     reads n.
 
 Gradient
-    F0 is a closed form in the template coordinates t and the surface
-    coordinates x: smooth wherever neither triangle degenerates. The Warp
-    kernel takes both as input arrays and writes F0 as an output array of
-    `wp.launch`, in float64, so a `wp.Tape` carries dF0/dt (and dF0/dx) to
-    whatever reads F0. Per element dF0/dt = -F0 dT T^-1, with dT the change
-    of [t1 t2 e3]; it grows as 1 / (area of the template triangle).
+    The helper has an exact gradient with respect to both the template
+    coordinates t and the surface coordinates x: F0 is a closed form in
+    them, smooth while neither triangle degenerates. With respect to the
+    template, per element, dF0 = -F0 dT T^-1, with T = [t1 t2 e3] and dT
+    its change; it grows like 1 / (area of the template triangle). With
+    respect to the surface it goes through s1, s2 and the normalized n. The
+    Warp kernel takes both point sets as input arrays and writes F0 as the
+    output array of `wp.launch`, in float64, so a `wp.Tape` carries dF0/dt
+    and dF0/dx to whatever reads F0 (checked against central differences in
+    t, tests/test_template_prestrain.py). F0 is not yet a parameter of a
+    solve; that is X5 (docs/design/patch_planning.md).
 """
 
 import numpy as np
