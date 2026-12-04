@@ -1265,6 +1265,13 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     for term in system.terms:
         if term.internal:
             term.residual(state, None, internal)  # adds minus the internal force
+    # A linear constraint boundary condition carries what lands on a parent
+    # to its children, and its parent has no equation, as in FEBio
+    # (constraints/linear_constraints.py, `carry_reaction`).
+    for term in system.terms:
+        carry = getattr(term, "carry_reaction", None)
+        if carry is not None:
+            carry(internal)
     reaction = internal.numpy() * (fields.bc != FIXED)
     prescribed = fields.bc == PRESCRIBED
     if prescribed.any():

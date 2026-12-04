@@ -1,6 +1,6 @@
 # Patch planning: a flat template on a 3D suture line, posed in FEBio-Warp
 
-Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pull request 136). Nothing here is built and nothing is settled. Step X0 of Handoff X: bring the physics of the patch planner (`JolleyLab/slicerheart_patch_flattening`, `physics_ml/`) into FEBio-Warp so the planner can pose its problems here and drop its own membrane (`warp_membrane.py`). All mechanics go into FEBio-Warp; the planner only poses the problem (MJ, December 4, 2026).
+Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pull request 136; v0.3: X2's two patch cases run against FEBio, section 6, and the pin of section 4 written with a front-face parent). Nothing here is built and nothing is settled. Step X0 of Handoff X: bring the physics of the patch planner (`JolleyLab/slicerheart_patch_flattening`, `physics_ml/`) into FEBio-Warp so the planner can pose its problems here and drop its own membrane (`warp_membrane.py`). All mechanics go into FEBio-Warp; the planner only poses the problem (MJ, December 4, 2026).
 
 **Direction (MJ, December 4, 2026).** Follow FEBio's formulations, input names and outputs; build for Warp; make differentiation a first concern. So every gap and every step below says what gradient it has or would need: which arrays are parameters, whether the terms involved are `adjoint_ready`, and what is held as geometry. Decision P1 is weighed with the gradient with respect to the template first.
 
@@ -81,11 +81,11 @@ Inspected on `sh_tri3_pressure.feb` (I = `inspect`, CPU):
 | Way | Written as | FEBio name | `inspect` | Gradient |
 | --- | --- | --- | --- | --- |
 | Clamp both faces | `zero displacement` and `zero shell displacement` | Same | Runnable (the base input) | Nothing to differentiate; not a pin |
-| Pin at the mesh position, by elimination | For each rim node and component, `<bc type="linear constraint">` with parent `sx` (`sy`, `sz`), child `x` (`y`, `z`) of the same node with value -1, `offset` 0: w = -u | `FELinearConstraint` | Runnable, 12 records on 4 nodes ("by elimination: sx of node 1 follows 1 degree(s) of freedom") | `adjoint_ready = False` for any elimination (`constraints/linear_constraints.py`, "Differentiation") |
+| Pin at the mesh position, by elimination | For each rim node and component, `<bc type="linear constraint">` with parent `x` (`y`, `z`), child `sx` (`sy`, `sz`) of the same node with value -1, `offset` 0: u = -w. A parent `sx` (`sy`, `sz`) is the same constraint, but FEBio 4.13.0 does not find it when it assembles an `elastic-shell` element ([constraints.md](constraints.md)): parents on the front face only | `FELinearConstraint` | Inspected in X0 in the form with parent `sx` (runnable, 12 records on 4 nodes). The front-face form, with an offset, is X2's `sh_two_step_patch_rim_pin`, run against FEBio (section 6) | `adjoint_ready = False` for any elimination (`constraints/linear_constraints.py`, "Differentiation") |
 | Pin at the mesh position, in the constraint set | `<constraint type="linear constraint">` with `0.5 z + 0.5 sz` per equation | `FELinearConstraintSet` | Runnable: one equation and three equations, penalty and augmented | Penalty (`laugon` 0): adjoint-ready, `penalty` is a parameter, and the pin is approximate by the penalty. Augmented: "no gradients (the multipliers are history)" |
 | Move the midsurface to a target, in the constraint set | The same with `rhs` = the target, augmented (`laugon` 1) | `FELinearConstraintSet` | Runnable ("1 equation(s), augmented Lagrangian") | Not adjoint-ready. With `laugon` 0 the `rhs` is not read, as in FEBio: the residual enforces c = 0 (noted by `inspect`) |
-| Move a degree of freedom to a target, by elimination | `offset` nonzero, constant or on a load curve | `FELinearConstraint` | Runnable at `b79c39f` ("with an offset of 0.05 on load curve 1") | Forward built by thread S (S3, P5; pull request 136), with the offset held in a device array. The adjoint refuses any system with a table of dependent entries: "the adjoint solution is not spread to the dependent entries" (`sensitivity/adjoint.py`) |
-| A seam whose sides start apart | Augmented set, `16 z - 13 z` = `rhs` | `FELinearConstraintSet` | Runnable | Not adjoint-ready. `rhs` is one value per set, so a seam of n node pairs needs 3 n sets of one equation each |
+| Move a degree of freedom to a target, by elimination | `offset` nonzero, constant or on a load curve; on a shell, the parent on the front face as above (x = -sx + 2 m moves the midsurface by m) | `FELinearConstraint` | Runnable at `b79c39f` ("with an offset of 0.05 on load curve 1"); in X2 against FEBio on a rim and on a dart, to 4e-12 (section 6) | Forward built by thread S (S3, P5; pull request 136), with the offset held in a device array. The adjoint refuses any system with a table of dependent entries: "the adjoint solution is not spread to the dependent entries" (`sensitivity/adjoint.py`) |
+| A seam whose sides start apart | Augmented set, `16 z - 13 z` = `rhs` | `FELinearConstraintSet` | Runnable; X2's `sh_two_step_patch_dart_set` against FEBio (section 6) | Not adjoint-ready. `rhs` is one value per set: a seam needs a set per pair and component whose gap is not zero; the components whose gap is zero can share one set |
 | Two nodes drawn to a distance | `<constraint type="node distance">` with `target`, `relative`, penalty or augmented | `FEDistanceConstraint` | Not inspected here; built on `main` and read inside a step (`constraints/node_distance.py`) | Penalty form: adjoint-ready, with `penalty` and `target` as parameters, unless a later step declares it with `relative` 1 (the activation distance is then history). Augmented: not adjoint-ready. It acts on the front-face `displacement` only, so it cannot hold a midsurface; its force is along (x_a - x_b) / l, which has no direction when the two nodes meet, so a seam closed to zero gap is not its case (to confirm on a run). At `d330a68` only `penalty` was read on a load curve; since pull request 136 `target` follows its load curve too |
 
 Readings.
@@ -137,26 +137,72 @@ One table: FEBio-Warp against FEBio (to solver tolerance), and both against the 
 
 Gradient: nothing new. One adjoint check against central differences on the Hencky case (pressure and material) keeps the tri3 path covered at the thicknesses the patch uses.
 
-### X2. Two patch cases on the offset (Handoff S, S3: merged)
+### X2. Two patch cases on the offset (Handoff S, S3: merged; run December 4, 2026)
 
-The offset itself is thread S's (decision P5), merged as pull request 136: the parent's own increment from the start of a time step goes to the first right-hand side, as FEBio does, and the table's spread takes the offsets as a lift. FEBio's reading is in [constraints.md](constraints.md), section 10. X2 does not build it again.
+The offset itself is thread S's (decision P5), merged as pull request 136: the parent's own increment from the start of a time step goes to the first right-hand side, as FEBio does, and the table's spread takes the offsets as a lift. FEBio's reading is in [constraints.md](constraints.md), section 10. X2 did not build it again; it ran two patch cases on it, and they showed one small fix (the nodal reaction, below).
 
-On top of it, two small cases, each run once in FEBio and stored, compared with FEBio:
+**The rule on parent faces.** On a shell, every `linear constraint` boundary condition is written with a front-face parent (`x`, `y`, `z`) and shell degrees of freedom only as children. FEBio 4.13.0 does not find a constraint whose parent is `sx`, `sy` or `sz` when it assembles an `elastic-shell` element ([constraints.md](constraints.md)); FEBio-Warp runs that form, but FEBio cannot be the reference for it. Seen here too: the dart tied on both faces by elimination, with the back-face tie written with parent `sx` on side A, stops in FEBio's first time step at the most reformations (25; the residual falls from 2.8e-5 to 4.6e-8, linearly), where FEBio-Warp takes 3 iterations per time step. With front-face parents only, the back faces of a seam cannot be tied by elimination: the two front faces of a pair are already parent and child, and no front-face degree of freedom is left to be the parent of a back-face tie. A seam on both faces is then the set form.
 
-1. A rim pinned on the midsurface and moved: for each rim node and component, the back face follows the front face with coefficient -1 and the offset that puts the mean of the two faces on its target.
-2. A dart seam: two nodes that start apart, tied with the offset that closes the gap.
+**Staged, simplest first** (MJ, December 4, 2026: the basics before the patch cases, and stop at the first stage that fails). All four stages agree with FEBio; none needed cutbacks or a change of solver settings.
 
-What X2 needed from S3, and where it stands at `b79c39f`.
+**Stage 1, the offset with a shell degree of freedom as child, on two tri3 shells** (`sh_patch_offset_*`; the unit square, the edge x = 0 clamped on both faces, the midsurface of the two nodes of x = 1 raised by 0.05, half a thickness: parent `z`, child `sz`, value -1, offset 0.1; one static step of ten time steps, no load). `constant`: the offset constant, all of it from the first time step (its increment on the first right-hand side). `curve`: on a ramp. `set`: the cross-check in the Constraints section, 0.5 z + 0.5 sz = 0.05, augmented.
 
-| Need | Standing at `d330a68` |
+| Case | max \|u\| | Displacement | Stress | Iterations, FEBio | Iterations, FEBio-Warp | Midsurface off target |
+| --- | --- | --- | --- | --- | --- | --- |
+| `offset_constant` | 0.050 | 9.6e-13 | 4.8e-13 | 12 | 12 | 0 |
+| `offset_curve` | 0.050 | 9.4e-13 | 4.8e-13 | 30 | 30 | 0 |
+| `offset_set` | 0.050 | 8.6e-13 | 3.3e-13 | 13 | 13 | 4.2e-6 (augmentation tolerance) |
+
+The three end at the same shells (the set to its augmentation tolerance); the raised edge turns by 3.2 and 4.9 degrees at its two nodes. FEBio takes 0.003 to 0.01 s, FEBio-Warp 0.03 to 0.05 s on CPU with its kernels loaded.
+
+**Stage 2, an edge raised by one thickness, then a pressure** (`sh_two_step_patch_edge_*`; the unit square in 3 x 3 cells, 18 tri3, the edge x = 0 clamped, the edge x = 1 raised by 0.1 over step 1 and held, a follower pressure of 1e-3 in step 2). `pin`: per node and component parent `x` (`y`, `z`), child `sx` (`sy`, `sz`), offsets 0, 0, 0.2 on the ramp. `clamp`: both faces of the edge held, z and sz prescribed to 0.1.
+
+| Case | max \|u\| | Displacement | Stress | Iterations, FEBio | Iterations, FEBio-Warp |
+| --- | --- | --- | --- | --- | --- |
+| `edge_pin` | 0.099 | 5.0e-13 | 6.9e-13 | 30, 27 | 30, 27 |
+| `edge_clamp` | 0.100 | 5.0e-13 | 2.6e-12 | 30, 25 | 30, 25 |
+
+The pinned midsurface is on target exactly at every state; the pinned edge turns by 7.5 to 8.8 degrees in step 1 and 9.6 to 11.2 under the pressure, the clamped one by 0; the two squares differ by 25 % and 32 % of the largest displacement after steps 1 and 2. FEBio takes 0.03 s, FEBio-Warp 0.1 s.
+
+**Stages 3 and 4, the rim and the dart.** These were run before the staging was asked for, and are harder than it asks (the rim moves by up to 6.6 thicknesses with a 20 degree tilt, where stage 3 asks for a gentle lift of a few thicknesses; the dart opens by 2 thicknesses at its middle, where stage 4 asks for a narrow slit; it is closed without pressure in step 1 and pressed in step 2, as stage 4 asks). They converged in FEBio and FEBio-Warp alike in 1 to 10 iterations per time step, without cutbacks, so they were kept as they are rather than made gentler. Their set forms (`rim_set`, `dart_set`) were also run before the staging, which asks for the set only at stage 1 or 2. Cases (`references/small_problems/generate_patch_constraints.py`; tri3 `elastic-shell`, neo-Hookean E = 1, v = 0.3, thickness 0.1, static, two steps of ten time steps: step 1 sews, step 2 applies a follower pressure with the sewing held; FEBio 4.13.0 at `e4df3f8`, the pinned build, one run each, stored):
+
+- **Rim**, a disk of 37 nodes and 54 elements, its 18 rim nodes drawn so that the midsurface goes to the rim enlarged by 5 %, tilted by 20 degrees and lifted by 0.3 (up to 6.6 thicknesses), pressure 0.01. `rim_pin`: per rim node and component, parent `x`, child `sx` with value -1, offset 2 m on a load curve (x = -sx + 2 m). `rim_clamp`: both faces moved by m (prescribed displacement and shell displacement from maps). `rim_set`: 0.5 x + 0.5 sx = m as a linear constraint set per node and component, augmented, `rhs` constant.
+- **Dart**, a square of 52 nodes and 72 elements clamped at its outer edge, with a fisheye dart along its middle (three node pairs, 0.2 apart at the middle), pressure 0.005. `dart_tie`: per pair and component, x_A = x_B + g, parent on side A, offset g on a load curve that closes the gap over step 1; front faces only, so the seam is a hinge. `dart_set`: front and back faces tied as sets, augmented, `rhs` constant (a set per pair and face for y, whose gaps differ; the x and z ties, whose `rhs` is 0, as the twelve equations of one set).
+
+FEBio-Warp against FEBio, CPU (`tests/test_patch_constraints.py`, all 21 states of each case; the difference is the largest over nodes, components and states, over the largest |u| of the run; iterations per step as step 1, step 2; times are the wall clock of the run alone with Warp's kernels loaded, FEBio's from its log, taken while other test runs shared the machine):
+
+| Case | max \|u\| | Displacement | Stress | Iterations, FEBio | Iterations, FEBio-Warp | FEBio | FEBio-Warp, CPU | FEBio-Warp, GPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `rim_pin` | 0.649 | 7.7e-13 | 3.6e-12 | 30, 40 | 30, 40 | 0.11 s | 0.25 s | 0.35 s |
+| `rim_clamp` | 0.654 | 7.6e-13 | 3.9e-12 | 30, 30 | 30, 30 | 0.09 s | 0.19 s | 0.29 s |
+| `rim_set` | 0.649 | 7.7e-13 | 4.1e-12 | 19, 66 | 19, 66 | 0.14 s | 0.63 s | 1.14 s |
+| `dart_tie` | 0.160 | 2.3e-12 | 2.9e-12 | 30, 30 | 30, 30 | 0.10 s | 0.25 s | 0.34 s |
+| `dart_set` | 0.120 | 3.7e-12 | 2.6e-12 | 16, 46 | 16, 46 | 0.12 s | 0.30 s | 0.40 s |
+
+The iteration counts agree in every time step, augmentations included. On a Quadro RTX 8000 (`cuda:0`) the displacements and stresses agree with FEBio to the same digits (7.7e-13 to 3.7e-12) with the same counts. Patches this small are faster on CPU; the GPU column is a check, not a speed.
+
+What each form holds (FEBio-Warp; agreeing with FEBio as above):
+
+| Check | Result |
 | --- | --- |
-| A nonzero offset on `x`, `y`, `z` and on `sx`, `sy`, `sz` | The boundary condition already reads all six (`DOFS` of `linear_constraints.py`); `inspect` accepts a nonzero offset (`z` following `z`). Not yet run on `sx` following `x` with a nonzero offset: X2's first case |
-| An offset that can follow a load curve, so the rim is drawn to the suture line over a step | Built: `offset` takes an `lc` (`read` in `linear_constraints.py`), and `inspect` accepts it. Checked against FEBio on the suture ring (`tests/test_suture_ring.py`) |
-| Its gradient standing stated: `adjoint_ready`, and what the adjoint needs | `adjoint_ready = False` for the elimination at any offset, and `sensitivity/adjoint.py` refuses a system with dependent entries. Still so at `b79c39f`. Lifting it (the spread of the adjoint solution to dependent entries, also wanted for rigid bodies) was not asked of S3; X5 on the sewing route would need it. The offset is held in a device array (`self.offset`), so the door stays open |
+| Rim pin: the midsurface (u + w) / 2 on t m in step 1 and on m in step 2 | Within 1.7e-18 at every state (written, not solved for) |
+| Rim pin: the edge turns | The director at the rim turns by 20.0 degrees in step 1 (the step is the tilt and a uniform stretch) and by 4 to 43 degrees under the pressure; with the clamp it stays at 0 |
+| Pin against clamp | They differ by 6.8 % of the largest displacement after step 1 and 15 % after step 2 |
+| Rim set against rim pin, t = 1 to 2 | 1.2e-5 to 4.6e-5 of the largest displacement; the midsurface within 3.0e-5 of its target (augmentation tolerance 1e-4) |
+| Dart tie: the gap | (1 - t) of the opening over step 1, then 0, within 3e-17; the back faces, not tied, stay up to 0.09 apart |
+| Dart tie: the seam carries force | The elements' force on side A is 5.4e-3 (in y, middle pair) at the end of step 1, carried to side B by the elimination |
+| Dart set: the gap | Within 9.8e-6 on both faces from t = 1 |
+| Dart on both faces by elimination (parent `sx`; FEBio-Warp only) against FEBio's `dart_set` | 4.2e-5 of the largest displacement from t = 1, the set's augmentation tolerance; built in the test from the stored `dart_tie` input, not stored, since FEBio does not run it |
 
-Alternatives: the force forms of section 4, the linear constraint set with `rhs` (augmented, not adjoint-ready) and `node distance` (penalty form adjoint-ready, but front face only and not for a closed seam).
+**The set form.** The linear constraint set expresses both cases, with one difference: `rhs` is one constant, so the set asks for the target from the first time step where the offset ramps it (the states of step 1 differ by design; from t = 1 they agree with the elimination to the augmentation tolerance). FEBio and FEBio-Warp agree on the set form as on the elimination, to 4e-12 with the same augmentations. One thing to know when writing sets: a set whose multiplier is zero (here the z tie of the middle pair, zero by symmetry) has FEBio's test of an augmentation, |L1 - L0| / L1, as a ratio of round-off, and the count of augmentations is then decided by noise: with the dart's 18 one-equation sets FEBio took 41 and 95 iterations and FEBio-Warp 16 and 54, with the displacements still within 1.5e-9. Grouping the zero-`rhs` equations into one set removed it.
 
-Gradient: the offset is a prescribed value and not a parameter; for the planner the suture line is data. X3's prestrain route needs none of X2.
+**The fix X2 showed: the nodal reaction at a linear constraint.** FEBio assembles element forces through `FEResidualVector::Assemble`, which hands what lands on a parent to `FELinearConstraintManager::AssembleResidual`, so the parent's share is added to its children and the parent, which has no equation, reports a reaction of zero (`FESolidSolver2::Residual`, `m_Fr`). FEBio-Warp's `collect` took the element forces before that carry: on `dart_tie` it differed from FEBio's log by up to 5.8e-3 (FEBio logs 0 at the parents, and 0 at the children in step 1), and on the suture ring (`sh_two_step_suture_ring_linear`, whose `Rx` FEBio-Warp had not been compared on) 24 times FEBio's largest value. `LinearConstraints.carry_reaction` now does the same carry and clears the parents' constrained components; both agree with FEBio to 5e-16 and 4e-11 (`DartTieTests.test_seam_reaction_is_febio_s`, `LinearConstraintTests.test_reaction_at_the_suture_is_febio_s`, each failing without it). The nodes of a rigid body, which share the table, are left as they were.
+
+Not done here, seen in passing: on the suture ring's prescribed form, FEBio-Warp's reaction at the prescribed node leaves out the pressure (4.5 of 442 at the end of step 2, zero in step 1); FEBio's `FEResidualVector::Assemble` counts every assembled vector at a prescribed degree of freedom. `collect` notes that surface loads there were not yet checked against FEBio.
+
+Neither case needed a parent that another condition prescribes, or a constraint declared in a step.
+
+**Gradient.** The elimination has no adjoint: `adjoint_ready = False`, and `parameter_gradient` refuses with "the adjoint solution is not spread to the dependent entries", leaving no gradient written (`RimPinTests.test_adjoint_refuses_the_elimination`); the augmented set is refused by name ("its history is not kept per state"). What the adjoint would need, for a table T that is constant in u (and an offset that is prescribed data): the forward Newton solves the reduced system T^T K T du_m = T^T R for the unknowns (the master entries and the components the dependent entries keep) and spreads du = T du_m + lift. The adjoint is the transpose of that map. Solve (T^T K T)^T lambda_m = T^T dJ/du, with dJ/du first carried from the dependent entries to their masters (the same `carry_residual` as the residual); then spread lambda to the dependent entries, lambda = T lambda_m, without the lift (an offset is data, not a parameter); then lambda . dR/dp as now, with dR/dp taken at every entry, dependent entries included, before the carry. Two parts are new: the carry of dJ/du (a parent's displacement read by J is a child's by the chain rule) and the spread of lambda (the dependent rows are masked today, so their part of dR/dp would be lost). The reduced matrix A K T (A = T^T for a constant table) is already assembled for the forward solve (`Reduction.carry_blocks`, `transform`), and the adjoint takes its transpose as now. A coefficient on a load curve changes T between time steps but not within one, so a static state needs nothing more; the sweep over steps (`over_steps`) would take T per state. The rigid body with unknowns uses the same table and would get the same two parts. For the planner, the offset (the suture line) is data, so no gradient with respect to it is wanted; what is wanted is that the constraint lets the adjoint through. X3's prestrain route needs none of X2.
 
 ### X3. The template as the reference (stop for P1)
 

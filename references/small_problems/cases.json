@@ -3158,5 +3158,142 @@
    "pressure",
    "locking"
   ]
+ },
+ {
+  "case": "sh_patch_offset_constant",
+  "tier": 1,
+  "tags": [
+   "patch",
+   "elastic-shell",
+   "tri3",
+   "shell displacement",
+   "linear constraint",
+   "offset"
+  ]
+ },
+ {
+  "case": "sh_patch_offset_curve",
+  "tier": 1,
+  "tags": [
+   "patch",
+   "elastic-shell",
+   "tri3",
+   "shell displacement",
+   "linear constraint",
+   "offset",
+   "load curve"
+  ]
+ },
+ {
+  "case": "sh_patch_offset_set",
+  "tier": 1,
+  "tags": [
+   "patch",
+   "elastic-shell",
+   "tri3",
+   "shell displacement",
+   "linear constraint set",
+   "augmented Lagrangian",
+   "rhs"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_edge_pin",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve",
+   "shell displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_edge_clamp",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "prescribed displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_rim_pin",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve",
+   "shell displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_rim_clamp",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "prescribed displacement",
+   "map"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_rim_set",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "linear constraint set",
+   "augmented Lagrangian",
+   "rhs",
+   "shell displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_dart_tie",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve"
+  ]
+ },
+ {
+  "case": "sh_two_step_patch_dart_set",
+  "tier": 2,
+  "tags": [
+   "patch",
+   "several steps",
+   "elastic-shell",
+   "tri3",
+   "pressure",
+   "linear constraint set",
+   "augmented Lagrangian",
+   "rhs",
+   "shell displacement"
+  ]
  }
 ]
