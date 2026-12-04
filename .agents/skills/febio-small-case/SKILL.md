@@ -13,10 +13,10 @@ Read `references/small_problems/README.md` first: it names the pinned FEBio buil
 4. **Make the reference** with the pinned build (`tools/build_febio.sh` builds it and prints the path of `febio4`), for the new case only:
 
    ```bash
-   FEBIO_BIN=/path/to/febio4 uv run references/small_problems/make_references.py --only CASE --build "provisional: source build at commit e4df3f8, Linux, GCC 11.5, no MKL, skyline solver, one thread; not an official release"
+   FEBIO_BIN=/path/to/febio4 uv run references/small_problems/make_references.py --only CASE --build "BUILD"
    ```
 
-   The build string describes the build actually used; the one above is the pinned build's, as the existing references give it. A case that needs FEBio develop goes to `febio_dev/` (`--out febio_dev`) with that build's commit. FEBio runs with one thread by default.
+   BUILD describes the build actually used. For the pinned build, copy it from `febio.build` of an existing reference in `references/small_problems/febio/` made with that build, so that every reference gives it the same way; do not type it from memory. A case that needs FEBio develop goes to `febio_dev/` (`--out febio_dev`) with that build's commit. FEBio runs with one thread by default.
 5. **Do not edit the reference by hand.** It records FEBio's version and build and the hash of the input; a changed input needs a new reference.
 6. **Write the test** against the reference (`tests/test_body_force.py` is a short model: it reads `febio/<case>.json` and checks the input's hash against `input_sha256`): the quantity compared, the tolerance and where it came from (FEBio's log has 12 significant digits), and FEBio's iterations where they are expected to match. Quick tier unless it takes more than about 5 s (`AGENTS.md`, "Tests"). A new test file goes in an area of `tests/unittest_suites.py`.
 7. **Run the test** on CPU and on a GPU: `uv run tools/run_tests.py --domain AREA`, and with `--device cuda:0`.
