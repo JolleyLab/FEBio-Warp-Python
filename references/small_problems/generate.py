@@ -4246,6 +4246,11 @@ def main() -> None:
 
     cases.update(shell_material_cases())
 
+    # A flat patch sewn by its rim and by a dart (generate_patch_constraints.py).
+    from generate_patch_constraints import cases as patch_constraint_cases
+
+    cases.update(patch_constraint_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)

@@ -333,6 +333,21 @@ class LinearConstraints(Term):
 
     # -- beyond Term ---------------------------------------------------------
 
+    def carry_reaction(self, internal: wp.array) -> None:
+        """The internal force as FEBio's nodal reaction sees it (log data
+        Rx, Ry, Rz; analysis/steps.py, `collect`). FEBio assembles element
+        forces through FEResidualVector::Assemble, which hands them to
+        FELinearConstraintManager::AssembleResidual: what lands on a parent
+        is added to its children with the coefficients, and nothing stays on
+        the parent, which has no equation (FELinearConstraint::Activate fixes
+        it). FESolidSolver2::Residual then takes the reaction as minus that
+        vector (m_Fr), so a parent reports zero in the components it follows
+        and a child reports its share of the parent's force (read at
+        e4df3f8). `internal` holds minus the internal force by entry; the
+        same carry and the parents' constrained components set to zero."""
+        self.reduction.carry_residual(internal)
+        self.reduction.keep_own(internal)
+
     def violation(self, state: State) -> float:
         """The largest |u_parent - sum a_k u_child| at `state`: zero to round-off."""
         u = state.u.numpy()
