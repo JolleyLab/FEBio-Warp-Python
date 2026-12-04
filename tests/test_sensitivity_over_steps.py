@@ -32,14 +32,16 @@ from febio_warp.solvers.nonlinear import newton
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 
-def system_of(case, steps, contact="febio", dynamic=False, nonlinear="newton"):
+def system_of(case, steps, contact="febio", dynamic=None, nonlinear="newton"):
+    """dynamic: True or False to set the analysis, None for the input's own
+    (sh_lee_sacks_pressure and bk_mass_damping are dynamic)."""
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
     model = read_feb(CASES / ref["input"])
     control = model.steps[0].control
     control.set("time_steps", steps)
     control.child("solver").set("dtol", 1e-11)
-    if dynamic:
-        control.set("analysis", "DYNAMIC")
+    if dynamic is not None:
+        control.set("analysis", "DYNAMIC" if dynamic else "STATIC")
     if nonlinear == "input":
         # The stored inputs ask for full Newton (max_ups 0). FEBio's default,
         # ten updates between reformations, for the strategy to act.

@@ -21,9 +21,9 @@ flowchart TD
 | Tier | What it is for | Where it runs | Tests (lowest tier) |
 | --- | --- | --- | --- |
 | `ci` | Is something broken | GitHub Actions, CPU | 56 named quick tests |
-| `quick` | Working on a change | Lab machine, CPU or GPU | 1,298 |
-| `comprehensive` | Before a merge | Lab machine, CPU and GPU | 67 |
-| `all` | A specific workflow | Lab machine, mostly a GPU with cuDSS | 11 |
+| `quick` | Working on a change | Lab machine, CPU or GPU | 1,292 |
+| `comprehensive` | Before a merge | Lab machine, CPU and GPU | 66 |
+| `all` | A specific workflow | Lab machine, mostly a GPU with cuDSS | 9 |
 
 The tiers are nested. `ci` is opt in: a test is in it only if the manifest names it, so new tests do not grow it, and every `ci` test is a quick test, so a quick run covers what Actions covers.
 
@@ -103,5 +103,18 @@ Until this change Actions ran every quick and full test on CPU. It now runs 56: 
 | TT1 | Is the `ci` list the right one? | 56 tests, about two per area, 232 s cold on reslnjolleyweb01. If Actions is over budget: one material for the material-point test (about -100 s), one Krylov method for the linear solvers (about -20 s), drop the tet4 test (about -18 s) |
 | TT2 | Move the five tests with no faster case of the same check to `all`? | Left where they are; listed in section 4 |
 | TT3 | A scheduled run of quick or comprehensive, on a hosted or a lab runner | None. A merge that skips the local comprehensive run is caught by nothing |
-| TT4 | Remove redundant tests | A separate review; the every-scalar gradient tables of the truss laws are the first candidates |
+| TT4 | Remove redundant tests | Section 7: nine removed after a review of the whole suite; the merges of tests that share a run are the next lever for quick-tier time; the first candidates |
 | TT5 | `gpu.yml` still says "full tier" in a comment and runs `unittest discover` at quick | Not touched (it is the billed runner) |
+
+## 7. Redundant tests removed
+
+A review of every test file for checks that another test already makes (the same quantity, the same route, the same or a looser tolerance, nothing else exercised) removed nine tests:
+
+- Seven duplicates: `test_run_path_fem`'s tet4 block against FEBio (also in `test_tet4_dedicated`, in `ci`); `test_tri3_pressure`'s `bk_tet4_pressure` (also in `test_tet4_dedicated`); a refusal of the augmented three-field solid in `test_run_path` (also in `test_three_field`); two coverage checks in `test_tet4_mass` and `test_tied` that other tests make first; `test_contact_potential`'s tape gradient of the pair kernel (covered by two tests of the same set-up); and `test_history_adjoint.DynamicRunsInFull` (the same problem and check as `DynamicRuns`).
+- Two of the three every-scalar gradient tables of the truss laws (static and dynamic). The other entries of each array take the same kernels at another index; the quick rows now also difference the slack truss, the other branch of the tension-only and smooth laws, and check its exact zeros in a static step. The chord-tension table stays in `all`: it is the only check of the direct part for four laws.
+
+And from `FEBIO_STRATEGY` of `test_febio_suite`, six contact problems (co26, co07, co41, sh28, co34, co47) that `test_tied` and `test_sliding_pair` compare with the same build and the same stored steps, iterations and norm. They still count as compared. The loop held their norm to 1e-10 and the per-file tests hold 1e-9; whether to tighten those is open. The loop now takes 45 s on CPU and 44 s on a P100, warm (207 and 173 before).
+
+In the same change, `test_sensitivity_over_steps` was found to run its "static" quasi-Newton case as a dynamic one (the input is dynamic and the helper only ever set DYNAMIC). It now runs static, and passes on CPU and on a P100: the first test of a static quasi-Newton solve with its adjoint.
+
+The changed files at the all level, on reslnjolleyweb01, warm: 157 tests, passed on CPU (387 s) and on a P100 with cuDSS (339 s, one skip).

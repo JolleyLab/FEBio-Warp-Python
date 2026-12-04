@@ -224,15 +224,6 @@ class RunPath(unittest.TestCase):
                 self.assertGreater(abs(fd[1]), 1e-3)
                 self.assertLess(abs(adjoint[1] - fd[1]) / abs(fd[1]), 1e-6)
 
-    def test_unsupported_model_is_refused_with_the_report(self):
-        from febio_warp.analysis.steps import build_system
-        from febio_warp.coverage import CoverageError
-
-        # The three-field element is not supported.
-        path = os.path.join(ROOT, "references", "small_problems", "inputs", "bk_hgo_three_field.feb")
-        with self.assertRaises(CoverageError):
-            build_system(read_feb(path), device=DEVICE)
-
     def test_open_mitral_input_is_reported_runnable(self):
         """With springs, a pressure in the step, dynamics, mass damping and
         the contact potential templated, the coverage report accepts the open

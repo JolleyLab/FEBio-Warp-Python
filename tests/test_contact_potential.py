@@ -299,17 +299,6 @@ class PairKernelTests(unittest.TestCase):
         self.assertLess(lam_full.min(), -1e-6 * np.abs(lam_full).max())
         self.assertGreater(lam_proj.min(), -1e-10 * np.abs(lam_proj).max())
 
-    def test_tape_gradient_equals_force(self):
-        x = wp_nodes(self.nodes, requires_grad=True)
-        f = wp.zeros(self.n, dtype=vec3d, device=DEVICE)
-        tape = wp.Tape()
-        with tape:
-            E = self.cp.energy_force(x, f)
-        tape.backward(E)
-        g = x.grad.numpy()
-        f = f.numpy()
-        self.assertLess(np.linalg.norm(g + f) / np.linalg.norm(f), 1e-12)
-
     def test_term_residual_sign_and_tangent(self):
         term = ContactPotentialTerm(
             self.pts,

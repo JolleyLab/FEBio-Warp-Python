@@ -408,12 +408,6 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(NotImplementedError, "gradients through this term"):
             adjoint_solve(system, at_rest(system), np.zeros((system.n, 3)))
 
-    @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
-    def test_suite_input_is_runnable(self):
-        model = read_feb(pathlib.Path(SUITE) / "Verify" / "co26.feb")
-        report = inspect_model(model)
-        self.assertTrue(report.runnable, report.table())
-
 
 if __name__ == "__main__":
     wp.config.quiet = True

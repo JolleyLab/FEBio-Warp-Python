@@ -180,9 +180,6 @@ class FebioAgreementTests(unittest.TestCase):
                 np.testing.assert_allclose(mine, logged, rtol=0, atol=tolerance * abs(logged).max())
         return results
 
-    def test_tet4_block_under_pressure_on_its_tri3_faces(self):
-        self.compare("bk_tet4_pressure")
-
     def test_tri3_shells_under_pressure(self):
         self.compare("sh_tri3_pressure")
 
