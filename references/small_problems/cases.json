@@ -1465,5 +1465,16 @@
    "several steps",
    "parameter load curve"
   ]
+ },
+ {
+  "case": "cp_strip_moved_block",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid body",
+   "rigid_displacement",
+   "rigid_rotation",
+   "elastic-shell"
+  ]
  }
 ]

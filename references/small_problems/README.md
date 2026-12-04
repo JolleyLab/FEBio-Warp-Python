@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and sixty-four small FEBio 4.0 input files for features the FEBio test suite
+One hundred and sixty-six small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -128,6 +128,10 @@ they start with, with one pass (`te_blocks`), with two passes and the symmetric 
 with the non-symmetric stiffness under a symmetric solver (`te_blocks_stored`), and declared in a second step
 (`te_blocks_in_step`) (`tests/test_tied_elastic.py`; the build of the same commit with MKL Pardiso, as for the
 beam; docs/design/contact.md, "Tied-elastic contact");
+a contact potential against a rigid surface that the input moves, written by `generate_clip.py` for the
+edge-to-edge clip: a shell strip and a rigid block lifted and turned into it and back, `cp_strip_moved_block`,
+whose reference is FEBio develop's only (`febio_dev/`, at `a2a2bdac`; `tests/test_contact_moved_rigid.py`;
+docs/design/contact_in_run.md);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

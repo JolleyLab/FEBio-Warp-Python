@@ -87,6 +87,7 @@ DOMAINS = {
         "test_contact_element_pairs.py",
         "test_contact_febio_dev.py",
         "test_contact_from_model.py",
+        "test_contact_moved_rigid.py",
         "test_contact_in_run.py",
         "test_contact_intersections.py",
         "test_contact_objectives.py",
@@ -118,6 +119,7 @@ DOMAINS = {
         "test_prestrain.py",
     ),
     "rigid": (
+        "test_contact_moved_rigid.py",
         "test_rigid_contact.py",
         "test_rigid_dynamics.py",
         "test_rigid_moved.py",
