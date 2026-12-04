@@ -241,14 +241,14 @@ def as_unknowns(reading):
     fixed, on the path of a body with open ones."""
 
     def changed(model):
-        motions, problems, unknowns = reading(model)
+        motions, problems, unknowns, locks = reading(model)
         for name, motion in list(motions.items()):
             if not motion.moves:
                 continue
             center = motion.center if motion.center is not None else rigid_parts.volume_centroid(model, name)
             unknowns[name] = rigid_parts.RigidUnknown(name, center, motion.steps, motion.ends)
             del motions[name]
-        return motions, problems, unknowns
+        return motions, problems, unknowns, locks
 
     return changed
 

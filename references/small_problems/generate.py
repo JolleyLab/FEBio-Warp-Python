@@ -4222,6 +4222,10 @@ def main() -> None:
     from generate_tied_elastic import cases as tied_elastic_cases
 
     cases.update(tied_elastic_cases())
+    # The edge-to-edge clip on the forward path (generate_clip.py).
+    from generate_clip import cases as clip_cases
+
+    cases.update(clip_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

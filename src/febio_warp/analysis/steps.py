@@ -50,12 +50,14 @@ from ..constraints import (
     node_distance,
     rigid,
     rigid_cylinder,
+    rigid_lock,
+    rigid_revolute,
     rigid_system,
     rigid_wall,
     slide_line,
 )
 from ..constraints import prestrain as prestrain_constraint
-from ..constraints.rigid_parts import body_nodes, rigid_unknowns
+from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns
 from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -412,10 +414,11 @@ def contact_support(record, model):
             break
     if known is None:
         known = inspect_contact(record, model)
-    if known is not None and known[0] == IMPLEMENTED and record.type != sticky.TYPE:
+    if known is not None and known[0] == IMPLEMENTED and record.type not in (sticky.TYPE, "contact potential"):
         # Carried for every term (System.constrained_matrix), and compared
-        # with FEBio for the sticky interface (`st_grasp_free_arm`); the
-        # other interfaces are refused on such a body until each is compared.
+        # with FEBio for the sticky interface (`st_grasp_free_arm`) and the
+        # contact potential (`cp_strip_joined_block`); the other interfaces
+        # are refused on such a body until each is compared.
         on_body = _surface_on_a_body_with_unknowns(record, model)
         if on_body:
             return NOT_SUPPORTED, on_body
@@ -1093,7 +1096,27 @@ def build_system(
         # Rigid bodies with unknowns: one term for all of them, which also
         # owns the dependent entries (their nodes).
         rigid_bodies = rigid_system.RigidSystem(model, fields, device)
+        # The contact potentials put no force on the nodes of these bodies,
+        # as in FEBio (contact/in_run.py, add_force_off_rigid_nodes).
+        for term in terms:
+            if isinstance(term, (ContactPotentialInRun, edge_to_surface.EdgeToSurfacePotential)):
+                term.rigid_node_entries = rigid_bodies.node_entry
         terms.append(rigid_bodies)
+        # The `rigid lock` connectors between them (constraints/rigid_lock.py),
+        # after the rigid system, which takes the reaction of the bodies first.
+        # Its bodies have unknowns, which the coverage report refuses where
+        # alpha_f is below 1, and so the lock as well.
+        # The `rigid revolute joint` connectors are the same term with their
+        # own angle (constraints/rigid_revolute.py).
+        for lock in rigid_locks(model):
+            kind = (
+                rigid_revolute.RigidRevoluteJointTerm
+                if isinstance(lock, RigidRevoluteJoint)
+                else rigid_lock.RigidLockTerm
+            )
+            made = kind(lock, rigid_bodies, device)
+            made.steps = lock.steps
+            terms.append(made)
     # Linear constraints of the Boundary section (FELinearConstraint): the
     # owner of the system's table of dependent entries. The coverage report
     # refuses a model that has both (one table per system).

@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and sixty-five small FEBio 4.0 input files for features the FEBio test suite
+One hundred and eighty-three small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -134,6 +134,24 @@ they start with, with one pass (`te_blocks`), with two passes and the symmetric 
 with the non-symmetric stiffness under a symmetric solver (`te_blocks_stored`), and declared in a second step
 (`te_blocks_in_step`) (`tests/test_tied_elastic.py`; the build of the same commit with MKL Pardiso, as for the
 beam; docs/design/contact.md, "Tied-elastic contact");
+a contact potential against a rigid surface that the input moves, written by `generate_clip.py` for the
+edge-to-edge clip: a shell strip and a rigid block lifted and turned into it and back, `cp_strip_moved_block`,
+whose reference is FEBio develop's only (`febio_dev/`, at `a2a2bdac`; `tests/test_contact_moved_rigid.py`;
+docs/design/contact_in_run.md);
+the `rigid lock` between an arm on an elastic block and a base, written by `generate_clip.py`: in five forms,
+`rl_lock_penalty`, `rl_lock_auglag` (augmented Lagrangian with `auto_penalty`), `rl_lock_auglag_bfgs`,
+`rl_lock_free_pair` and `rl_lock_free_pair_swapped` (the pinned build; `tests/test_rigid_lock.py`;
+docs/design/rigid_bodies.md, section 14);
+the clip's arm in small, written by `generate_clip.py`: the strip and block of `cp_strip_moved_block` with the
+block free and turned by a `rigid revolute joint` to a post that the input lifts, `cp_strip_joined_block`
+(`febio_dev/`; `tests/test_rigid_revolute.py`; docs/design/rigid_bodies.md, section 15); and the mini clip, two
+shell strips and a clip of three rigid bodies through the steps of the published procedure, stage a with the
+arms turned by revolute joints, `mc_clip_a`, and by `rigid_rotation`, `mc_clip_a_turned`, and stage b, a second
+step with the pressure reversed and the clip moved toward the strips, `mc_clip_b` and `mc_clip_b_turned`,
+and stage c, a third step in which the arms close and two `sticky` interfaces grasp the strips, `mc_clip_c`
+and `mc_clip_c_turned`, and stage d, the release of the clip with `rigid lock` connectors and TARGET loads,
+`mc_clip_d`, with the clip at density 0.01, a test setting (its reference single-threaded) (`febio_dev/`;
+`tests/test_rigid_revolute.py`);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

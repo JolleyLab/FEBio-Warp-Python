@@ -132,6 +132,7 @@ from __future__ import annotations
 
 import numpy as np
 import warp as wp
+import warp.sparse
 
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
@@ -145,6 +146,7 @@ from .in_run import (
     _mask_rows_and_columns,
     _positions,
     _stiffness_table,
+    add_force_off_rigid_nodes,
 )
 from .points import (
     ContactPoints,
@@ -379,6 +381,7 @@ class EdgeToSurfacePotential(Term):
         self.x = wp.zeros(self.n, dtype=wp.vec3d, device=device, requires_grad=True)
         self.candidates = 0
         self._K = None
+        self._K_unmasked = None
 
     @property
     def pairs(self) -> int:
@@ -435,8 +438,10 @@ class EdgeToSurfacePotential(Term):
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
-        """out += f, the repulsive nodal forces: an external force."""
-        self.potential.energy_force(self.x, out)
+        """out += f, the repulsive nodal forces: an external force (none on
+        the nodes of a rigid body with unknowns, as in FEBio:
+        in_run.add_force_off_rigid_nodes)."""
+        add_force_off_rigid_nodes(self, lambda f: self.potential.energy_force(self.x, f), out)
 
     def linearize(self, state: State, history, exact: bool = False):
         return None  # see contact_matrix
@@ -461,6 +466,24 @@ class EdgeToSurfacePotential(Term):
             device=self.device,
         )
         return K
+
+    def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+        """y += alpha K x with the unconstrained tangent over the current
+        pairs (System.apply_tangent adds it to that of the block buffer).
+        What the first right-hand side of a step needs where a node of a
+        pair is prescribed, as those of a rigid body that the input moves:
+        FEBio moves K times the prescribed increment to the right-hand side
+        (FERigidSolver::RigidStiffnessSolid for the nodes of a body), and
+        `contact_matrix` returns K with those columns zeroed. Formed again
+        here, at the positions of the last `update`, so that the matrix
+        Newton factors is not kept twice."""
+        if self.candidates == 0:
+            return
+        self.potential.search.update_points(self.x)
+        self._K_unmasked = K = self.potential.hessian_bsr(dest=self._K_unmasked)
+        if K.nnz_sync() == 0:
+            return
+        warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 
     def results(self) -> dict:
         """Outputs at the last residual, kept per state under the name of

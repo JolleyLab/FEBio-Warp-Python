@@ -34,6 +34,7 @@ from .constraints import normal_displacement, prescribed_deformation
 from .constraints.prescribed import PrescribedValueError, nodal_scale
 from .constraints.rigid_parts import DISPLACEMENT as RIGID_DISPLACEMENT
 from .constraints.rigid_parts import FIXED as RIGID_FIXED
+from .constraints.rigid_parts import LOCK as RIGID_LOCK
 from .constraints.rigid_parts import REVOLUTE as RIGID_REVOLUTE
 from .constraints.rigid_parts import ROTATION as RIGID_ROTATION
 from .constraints.rigid_parts import TIED as RIGID_TIED
@@ -132,12 +133,24 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
         if name in moved:
             return IMPLEMENTED, "no effect: the body has no open component"
         return NOT_SUPPORTED, ""
-    if record.tag == "rigid_connector" and record.type == RIGID_REVOLUTE:
-        if body("body_a") in moved and body("body_b") in moved:
-            return (
-                IMPLEMENTED,
-                "prescribed rotation: body_a is placed at the angle; FEBio follows it by a penalty with augmentations",
+    if record.tag == "rigid_connector" and record.type == RIGID_LOCK:
+        if body("body_a") in unknowns and body("body_b") in unknowns:
+            laugon = str(record.get("laugon", 1)).strip().upper()
+            form = "penalty" if laugon in ("0", "PENALTY") else "augmented Lagrangian"
+            return IMPLEMENTED, (
+                f"{form}: holds body_b to body_a as they were at time zero, with FEBio's tangent "
+                "(constraints/rigid_lock.py)"
             )
+        return NOT_SUPPORTED, ""
+    if record.tag == "rigid_connector" and record.type == RIGID_REVOLUTE:
+        if body("body_a") in unknowns and body("body_b") in unknowns:
+            laugon = str(record.get("laugon", 1)).strip().upper()
+            form = "penalty" if laugon in ("0", "PENALTY") else "augmented Lagrangian"
+            what = (
+                "the axis and the prescribed angle" if int(float(record.get("prescribed_rotation", 0))) else "the axis"
+            )
+            return IMPLEMENTED, f"{form}: holds {what}, with FEBio's tangent (constraints/rigid_revolute.py)"
+        return NOT_SUPPORTED, ""
     return NOT_SUPPORTED, ""
 
 

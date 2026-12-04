@@ -27,10 +27,8 @@ What is read here
     in every analysis step each of the six components is fixed
     ("rigid_fixed"), prescribed ("rigid_displacement" for x, y, z,
     "rigid_rotation" for Ru, Rv, Rw: value times load curve, plus the
-    value at the start of the step with `relative`), or, for one rotation
-    component, set by a "rigid revolute joint" with `prescribed_rotation`
-    to a body whose rotation is known. The nodes are then prescribed, each
-    to
+    value at the start of the step with `relative`). The nodes are then
+    prescribed, each to
 
         u(X, t) = d(t) + Q(t) (X - c) - (X - c)
 
@@ -59,7 +57,7 @@ Same as FEBio
     increments add to that vector component by component. `relative` on
     some prescribed rotations and not on all three components is an error
     in FEBio ("All or none rigid rotations must have relative flag set"),
-    and is refused here. A fixed component is not moved by a joint. A
+    and is refused here. A
     component named by no condition in a step is an unknown in FEBio, and
     the body is refused here. `bk_rigid_lid_moved` runs each of these
     against FEBio.
@@ -71,24 +69,6 @@ Same as FEBio
     declared in a step ends, its component is open from then on, even if a
     `rigid_fixed` of the model names it (the body is then refused here).
 
-    The clip of the open mitral dilation input does not meet the rule
-    about fixed rotations: its arms are turned by joints, whose rotation
-    FEBio composes with the body's rotation so far.
-
-Different, and why
-    The revolute joint. FEBio enforces the prescribed angle by a penalty
-    with augmentations (FERigidRevoluteJoint), so its body follows the
-    angle to the joint's tolerance and carries inertia while it does. Here
-    the body is placed at the angle. Read only where that is all the joint
-    can do: the rotation axis is a coordinate axis, the joint origin is the
-    center of mass of the body that turns, every other component of both
-    bodies is fixed or prescribed. The sign follows FEBio: the joint's
-    `rotation` is the angle of `body_b` relative to `body_a`, so with
-    `body_b` known `body_a` turns by the angle of `body_b` minus `rotation`
-    (measured on FEBio's run of the dilation input, valve_workflow.md,
-    section 7: 4.4e-5 rad apart in the first time step, 4.2e-7 from the
-    third on).
-
 A body with unknowns (December 2026)
     A body with a component that no condition holds in some step is not
     geometry: it is listed by `rigid_unknowns`, with the same replay of
@@ -97,10 +77,28 @@ A body with unknowns (December 2026)
     bodies that are not geometry. `rigid_force` and `rigid_moment` with
     load_type LOAD are read for it.
 
+The `rigid lock` (December 2026)
+    Read as a RigidLock (`rigid_locks`), with the steps of its declaration,
+    and built by constraints/rigid_lock.py. The two bodies it joins are
+    bodies with unknowns even where the input holds all six components of
+    one: FEBio numbers a prescribed component and moves the lock's
+    stiffness on it to the right-hand side. `laugon` LAGMULT is refused,
+    and so are both bodies, as is the other body of a lock one of whose
+    bodies is refused.
+
+The `rigid revolute joint` (December 2026)
+    Read as a RigidRevoluteJoint, a connector like the lock (also listed by
+    `rigid_locks`), and built by constraints/rigid_revolute.py, with and
+    without `prescribed_rotation`. Its two bodies are bodies with unknowns,
+    as for the lock. Refused: a prescribed `moment`, damping, a torsion
+    stiffness, LAGMULT. Before December 2026 a joint with a prescribed
+    rotation was read as a prescribed rotation of one body (that body placed
+    at the angle); FEBio enforces it by a penalty, and so does this reading.
+
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
-    body (`merged_materials`; refused). Initial conditions, the other load types, connectors under load
-    (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
+    body (`merged_materials`; refused). Initial conditions, the other load types, connectors other
+    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
     a rigid body from the field table.
 """
 
@@ -115,6 +113,7 @@ FIXED = "rigid_fixed"
 DISPLACEMENT = "rigid_displacement"
 ROTATION = "rigid_rotation"
 REVOLUTE = "rigid revolute joint"
+LOCK = "rigid lock"
 FORCE = "rigid_force"
 MOMENT = "rigid_moment"
 # The `dof` of a rigid load -> index among the six components
@@ -235,17 +234,15 @@ def step_rigid_records(model, step: int) -> list:
 class _Component:
     """How one of the six components of a body is set in one step."""
 
-    kind: str  # "fixed", "prescribed" or "joint"
+    kind: str  # "fixed" or "prescribed"
     value: float = 0.0
     load_controller: int | None = None
     relative: bool = False
-    other: str | None = None  # joint: the body whose angle this one follows
     name: str = ""
     # prescribed with `relative`: the step at whose start the condition was
     # activated, where FEBio takes its reference (FERigidPrescribedBC::Activate).
     # 0 for a condition of the model as for one of the first step.
     reference_step: int = 0
-    origin: np.ndarray = field(default_factory=lambda: np.zeros(3))  # joint: its origin
 
 
 @dataclass
@@ -312,6 +309,169 @@ class RigidUnknown:
         return any(how is not None and how.kind == "prescribed" for how in self.steps[step][3:])
 
 
+@dataclass
+class RigidLock:
+    """A `rigid lock` connector (FERigidLock), in penalty or augmented
+    Lagrangian form: it holds body_b to body_a as they were at time zero
+    (constraints/rigid_lock.py; docs/design/rigid_bodies.md, section 14).
+
+    The parameters are those of FERigidLock, with its defaults: `laugon`
+    AUGLAG, the penalties 1, the tolerances 0 (not checked), minaug 0,
+    maxaug 10, auto_penalty off.
+    """
+
+    name: str
+    body_a: str
+    body_b: str
+    laugon: int  # 0 PENALTY, 1 AUGLAG
+    tolerance: float
+    gaptol: float
+    angtol: float
+    force_penalty: float
+    moment_penalty: float
+    origin: np.ndarray  # (3,) joint_origin
+    axes: np.ndarray  # (3, 3) the joint basis as FERigidLock::Init makes it, rows e0, e1, e2
+    minaug: int
+    maxaug: int
+    auto_penalty: bool
+    # Indices of the analysis steps in which the lock acts; None for every
+    # step (a lock of the model).
+    steps: tuple | None = None
+
+
+@dataclass
+class RigidRevoluteJoint(RigidLock):
+    """A `rigid revolute joint` connector (FERigidRevoluteJoint), in penalty
+    or augmented Lagrangian form (constraints/rigid_revolute.py;
+    docs/design/rigid_bodies.md, section 15). The fields of RigidLock, with
+    `axes` made from rotation_axis and transverse_axis, and:
+
+    With `prescribed_rotation`, the angle of body_b about the rotation axis
+    carried by body_a is held at `rotation` times its load curve (radians);
+    without it, the joint holds the axis only and the bodies turn freely
+    about it. FEBio's defaults: laugon AUGLAG, rotation_axis (0, 0, 1),
+    transverse_axis (1, 0, 0).
+    """
+
+    prescribed_rotation: bool = False
+    rotation: float = 0.0
+    rotation_lc: int | None = None
+
+
+#: `laugon` of a connector: FEBio's enum names, or their numbers.
+_LAUGON = {"PENALTY": 0, "AUGLAG": 1, "LAGMULT": 2}
+
+
+def _read_lock(model, r) -> tuple:
+    """(RigidLock, None) for a `rigid lock` that is read, or (None, reason)."""
+    a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
+    if a is None or b is None or a == b:
+        return None, f"rigid lock {r.name or ''}: body_a and body_b must be two rigid bodies"
+    laugon = r.get("laugon", 1)
+    laugon = _LAUGON.get(str(laugon).strip().upper(), None) if not isinstance(laugon, (int, float)) else int(laugon)
+    if laugon not in (0, 1):
+        return None, f"rigid lock {r.name or ''}: laugon LAGMULT (Lagrange multipliers) is not built"
+    # FEBio's vec3d parameters default to zero, and vec3d::unit leaves a zero
+    # vector as it is: without the axes the basis is zero and the lock holds
+    # no rotation, as in FEBio.
+    vector = lambda tag: np.zeros(3) if r.get(tag) is None else np.asarray(r.get(tag), dtype=np.float64).ravel()
+    unit = lambda v: v / np.linalg.norm(v) if np.linalg.norm(v) != 0.0 else v
+    origin, e0, e1 = vector("joint_origin"), vector("first_axis"), vector("second_axis")
+    # FERigidLock::Init: e0 made a unit vector, e2 = e0 x e1, e1 = e2 x e0.
+    e0 = unit(e0)
+    e2 = unit(np.cross(e0, e1))
+    e1 = unit(np.cross(e2, e0))
+    lock = RigidLock(
+        r.name or "",
+        a,
+        b,
+        laugon,
+        float(r.get("tolerance", 0.0)),
+        float(r.get("gaptol", 0.0)),
+        float(r.get("angtol", 0.0)),
+        float(r.get("force_penalty", 1.0)),
+        float(r.get("moment_penalty", 1.0)),
+        origin,
+        np.array([e0, e1, e2]),
+        int(r.get("minaug", 0)),
+        int(r.get("maxaug", 10)),
+        bool(r.get("auto_penalty", 0)),
+    )
+    return lock, None
+
+
+def _read_revolute(model, r) -> tuple:
+    """(RigidRevoluteJoint, None) for a `rigid revolute joint` that is read,
+    or (None, reason). The parameters FEBio has and that are not built here
+    are refused where they would act: a prescribed moment, damping, the
+    torsion stiffness, Lagrange multipliers."""
+    label = f"rigid revolute joint {r.name or ''}"
+    a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
+    if a is None or b is None or a == b:
+        return None, f"{label}: body_a and body_b must be two rigid bodies"
+    laugon = r.get("laugon", 1)
+    laugon = _LAUGON.get(str(laugon).strip().upper(), None) if not isinstance(laugon, (int, float)) else int(laugon)
+    if laugon not in (0, 1):
+        return None, f"{label}: laugon LAGMULT (Lagrange multipliers) is not built"
+
+    def number(tag):
+        c = r.child(tag)
+        if c is None or c.value is None:
+            return 0.0
+        try:
+            return float(c.value)
+        except (TypeError, ValueError):
+            return float("nan")  # not a number: not read, so refused below
+
+    for tag, what in (
+        ("moment", "a prescribed moment"),
+        ("force_damping", "force damping"),
+        ("moment_damping", "moment damping"),
+        ("torsion_stiffness", "a torsion stiffness"),
+    ):
+        if number(tag) != 0.0:
+            return None, f"{label}: {what} ({tag}) is not built"
+    prescribed = bool(int(float(r.get("prescribed_rotation", 0))))
+    rotation = r.child("rotation")
+    value = number("rotation")
+    if value != value:
+        return None, f"{label}: the rotation is not a number"
+    lc = rotation.attrs.get("lc") if rotation is not None else None
+    vector = lambda tag, default: (
+        np.asarray(default, dtype=np.float64)
+        if r.get(tag) is None
+        else np.asarray(r.get(tag), dtype=np.float64).ravel()
+    )
+    unit = lambda v: v / np.linalg.norm(v) if np.linalg.norm(v) != 0.0 else v
+    origin = vector("joint_origin", (0.0, 0.0, 0.0))
+    # FERigidRevoluteJoint::Init: e0 made a unit vector, e2 = unit(e0 x e1),
+    # e1 = e2 x e0.
+    e0 = unit(vector("rotation_axis", (0.0, 0.0, 1.0)))
+    e1 = vector("transverse_axis", (1.0, 0.0, 0.0))
+    e2 = unit(np.cross(e0, e1))
+    e1 = np.cross(e2, e0)
+    joint = RigidRevoluteJoint(
+        r.name or "",
+        a,
+        b,
+        laugon,
+        float(r.get("tolerance", 0.0)),
+        float(r.get("gaptol", 0.0)),
+        float(r.get("angtol", 0.0)),
+        float(r.get("force_penalty", 1.0)),
+        float(r.get("moment_penalty", 1.0)),
+        origin,
+        np.array([e0, e1, e2]),
+        int(r.get("minaug", 0)),
+        int(r.get("maxaug", 10)),
+        bool(r.get("auto_penalty", 0)),
+        prescribed_rotation=prescribed,
+        rotation=value,
+        rotation_lc=int(lc) if lc else None,
+    )
+    return joint, None
+
+
 def _read_load(model, r) -> tuple:
     """(RigidLoad, None) for a rigid load that is read, (None, body, reason)
     for one of a kind that is not built, (None, None, None) for one whose
@@ -365,8 +525,6 @@ class RigidMotion:
                     k = how.reference_step - 1
                     reference = start[c] if k == step - 1 else self.components(model, motions, k, self.ends[k])[c]
                 out[c] = how.value * f + reference
-            else:  # joint: the angle of body_b less the joint's rotation
-                out[c] = motions[how.other].components(model, motions, step, time)[c] - how.value * f
         return out
 
     def displacement(self, model, motions: dict, step: int, time: float, X: np.ndarray) -> np.ndarray:
@@ -579,17 +737,23 @@ def rigid_unknowns(model) -> dict:
     return _reading(model)[2]
 
 
+def rigid_locks(model) -> list:
+    """The `rigid lock` connectors of the model (RigidLock), each between
+    two bodies of `rigid_unknowns`, with the steps in which it acts."""
+    return _reading(model)[3]
+
+
 def _reading(model) -> tuple:
-    """(motions, problems, unknowns): see `rigid_motions` and `rigid_unknowns`."""
+    """(motions, problems, unknowns, locks): see `rigid_motions`,
+    `rigid_unknowns` and `rigid_locks`."""
     from ..model.activity import step_spans
 
     names = rigid_materials(model)
     if not names:
-        return {}, {}, {}
+        return {}, {}, {}, []
     loads = {name: [] for name in names}
     ends = [span.end for span in step_spans(model)]
     plans = {name: [[None] * 6 for _ in ends] for name in names}
-    joints = [[] for _ in ends]
     problems: dict = {}
 
     def problem(name, text):
@@ -631,30 +795,23 @@ def _reading(model) -> tuple:
                         float(value.value),
                         int(lc) if lc else None,
                         bool(r.get("relative", 0)),
-                        None,
                         r.name or "",
                     )
                     items.append(("prescribed", name, c, how))
                 else:
                     problem(name, f"rigid condition {r.type!r} is not read")
+            elif r.tag == "rigid_connector" and r.type in (LOCK, REVOLUTE):
+                lock, reason = (_read_lock if r.type == LOCK else _read_revolute)(model, r)
+                if lock is None:
+                    for name in (_body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))):
+                        if name is not None:
+                            problem(name, reason)
+                    continue
+                items.append(("lock", lock.body_a, lock))
             elif r.tag == "rigid_connector":
-                a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
-                for name in (a, b):
-                    if name is not None and (r.type != REVOLUTE or not r.get("prescribed_rotation", 0)):
-                        problem(
-                            name, f"connector {r.type!r} without a prescribed rotation leaves the body to the loads"
-                        )
-                if r.type != REVOLUTE or not r.get("prescribed_rotation", 0) or a is None or b is None:
-                    continue
-                axis = _axis_index(r.get("rotation_axis"))
-                rotation = r.child("rotation")
-                if axis is None or rotation is None:
-                    problem(a, f"joint {r.name or ''}: the rotation axis is not a coordinate axis")
-                    continue
-                lc = rotation.attrs.get("lc")
-                how = _Component("joint", float(rotation.value), int(lc) if lc else None, False, b, r.name or "")
-                how.origin = np.asarray(r.get("joint_origin"), dtype=np.float64).ravel()
-                items.append(("joint", a, 3 + axis, how))
+                for name in (_body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))):
+                    if name is not None:
+                        problem(name, f"connector {r.type!r} is not built")
             elif r.tag == "rigid_load" and r.type in _LOAD_DOF:
                 # A load on a component with no equation does nothing in
                 # FEBio, so a load that is read is no problem for a body
@@ -712,11 +869,14 @@ def _reading(model) -> tuple:
                 state[name][c] = None
                 opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
 
+    locks = []
     top = read(rigid_records(model))
     activate(top, 0)
     for kind, name, *rest in top:
         if kind == "load":
             loads[name].append(rest[0])
+        elif kind == "lock":
+            locks.append(rest[0])
     for s in range(len(ends)):
         own = read([c for r in model.steps[s].other if r.tag == "Rigid" for c in r.children])
         activate(own, s)
@@ -724,9 +884,14 @@ def _reading(model) -> tuple:
             if kind == "load":
                 rest[0].steps = (s,)
                 loads[name].append(rest[0])
+            elif kind == "lock":
+                # A connector declared in a step acts in that step only
+                # (FEStepComponent: activated when the step starts,
+                # deactivated when it ends).
+                rest[0].steps = (s,)
+                locks.append(rest[0])
         for name in names:
             plans[name][s] = list(state[name])
-        joints[s] = [(item[1], item[2], item[3]) for item in top + own if item[0] == "joint"]
         deactivate(own, model.steps[s].id)
         for name in names:
             for c in range(6):
@@ -736,13 +901,6 @@ def _reading(model) -> tuple:
                     opened_before[name][s][c] = opened_at_start[name][c]
             opened_at_start[name] = list(opened[name])
 
-    # A joint places a component only where no condition of the step holds
-    # it: a fixed component has no equation in FEBio, so the joint's penalty
-    # cannot turn it.
-    for s, found in enumerate(joints):
-        for name, c, how in found:
-            if plans[name][s][c] is None:
-                plans[name][s][c] = how
     # FEBio's check on the rotations of a step (FERigidSolver::InitTimeStep
     # of the rigid bodies): with any rotation prescribed, `relative` is set
     # on all three components or on none, a fixed one counting as not set.
@@ -756,6 +914,10 @@ def _reading(model) -> tuple:
                     "FEBio stops with an error on this",
                 )
 
+    # A body that a lock joins has unknowns, even where the input holds all
+    # six of its components: FEBio gives a prescribed component an equation
+    # number and moves the lock's stiffness on it to the right-hand side.
+    locked = {name for lock in locks for name in (lock.body_a, lock.body_b)}
     motions: dict = {}
     unknowns: dict = {}
     for name in names:
@@ -763,12 +925,15 @@ def _reading(model) -> tuple:
             continue
         plan = plans[name]
         open_ = [(s, c) for s in range(len(ends)) for c in range(6) if plan[s][c] is None]
-        if open_:
+        if open_ or name in locked:
             unknown, reason = _unknown(model, name, plan, ends, loads[name])
             if unknown is not None:
                 unknowns[name] = unknown
             elif reason:
                 problems[name] = reason
+                continue
+            if not open_:
+                problems[name] = "a rigid connector joins it: a body with unknowns, not geometry"
                 continue
             s, c = open_[0]
             why = opened_before[name][s][c]
@@ -801,32 +966,22 @@ def _reading(model) -> tuple:
                 problems[name] = str(err)
                 continue
         motions[name] = RigidMotion(name, center, plan, ends, moves)
-    # A joint needs the other body's angle, and can only place its own body.
+    # A lock acts only between two bodies with unknowns: where one of them
+    # is refused, so is the other, which the lock would leave to the loads.
     changed = True
     while changed:
         changed = False
-        for name, motion in list(motions.items()):
-            for step in motion.steps:
-                for c, how in enumerate(step):
-                    if how.kind != "joint":
-                        continue
-                    other = motions.get(how.other)
-                    reason = None
-                    if other is None:
-                        reason = f"joint {how.name}: the motion of {how.other!r} is not set by the input"
-                    elif any(h.kind == "joint" for st in other.steps for h in st):
-                        reason = f"joint {how.name}: {how.other!r} is itself placed by a joint"
-                    elif np.linalg.norm(how.origin - motion.center) > 1e-9 * max(1.0, np.linalg.norm(motion.center)):
-                        reason = f"joint {how.name}: its origin is not the center of mass of {name!r}"
-                    elif any(
-                        h.kind != "fixed" for st in motion.steps for k, h in enumerate(st[3:]) if 3 + k != c
-                    ) or any(h.kind != "fixed" for st in other.steps for k, h in enumerate(st[3:]) if 3 + k != c):
-                        reason = f"joint {how.name}: a rotation about another axis is prescribed"
-                    if reason is not None and name in motions:
-                        problems[name] = reason
-                        del motions[name]
-                        changed = True
-    return motions, problems, unknowns
+        for lock in locks:
+            pair = (lock.body_a, lock.body_b)
+            if all(name in unknowns for name in pair) or not any(name in unknowns for name in pair):
+                continue
+            for name in pair:
+                if name in unknowns:
+                    del unknowns[name]
+                    problems[name] = f"rigid lock {lock.name!r}: the body it joins this one to is refused"
+            changed = True
+    locks = [lock for lock in locks if lock.body_a in unknowns and lock.body_b in unknowns]
+    return motions, problems, unknowns, locks
 
 
 def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
@@ -834,8 +989,6 @@ def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
     system can solve for, or (None, reason). An empty reason leaves the
     message of `rigid_motions` (the body is not geometry) as it is."""
     for s, step in enumerate(plan):
-        if any(how is not None and how.kind == "joint" for how in step):
-            return None, "a joint with a prescribed rotation on a body with open components is not built"
         rotations = step[3:]
         if any(how is not None and how.kind == "prescribed" for how in rotations) and any(
             how is None for how in rotations
