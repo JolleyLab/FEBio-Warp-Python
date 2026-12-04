@@ -8,7 +8,7 @@ and the Output section of P2Prolapse_Mitral.feb (FEBio model repository,
 project 134). The reference is FEBio 4.13.0 (source build at e4df3f8, no
 MKL): its plot file, its log records and the data files its log records
 name. The run here uses FEBio's form of the contact potential
-(`contact="febio"`), since the comparison is with FEBio facet by facet.
+(`contact="febio-4.13"`), since the comparison is with FEBio facet by facet.
 
 What is covered, each on the device of the run (CPU and CUDA)
 
@@ -75,7 +75,7 @@ class ValveOutputTests(unittest.TestCase):
         deck = CASES / cls.ref["input"]
         assert hashlib.sha256(deck.read_bytes()).hexdigest() == cls.ref["input_sha256"]
         cls.model = read_feb(deck)
-        cls.system = build_system(cls.model, device=DEVICE, contact="febio")
+        cls.system = build_system(cls.model, device=DEVICE, contact="febio-4.13")
         cls.results = run(cls.system)
         cls.febio = read_xplt(CASES / "febio" / f"{CASE}.xplt")
         cls.tmp = tempfile.TemporaryDirectory()
@@ -317,7 +317,7 @@ class SolidFacetCellTests(unittest.TestCase):
 
         model = read_feb(CASES / "inputs" / "bk_contact_potential_patch.feb")
         model.output.child("plotfile").children.append(Record("var", {"type": "contact pressure"}))
-        results = run(build_system(model, device=DEVICE, contact="febio"))
+        results = run(build_system(model, device=DEVICE, contact="febio-4.13"))
         state = results.states[-1]
         with tempfile.TemporaryDirectory() as tmp:
             write_vtkhdf(model, results, pathlib.Path(tmp) / "out.vtkhdf")
@@ -371,7 +371,7 @@ class SuiteContactOutputTests(unittest.TestCase):
 
     def test_co62_against_febio_plot_file(self):
         model = read_feb(pathlib.Path(SUITE) / "Verify" / "co62.feb")
-        results = run(build_system(model, device=DEVICE, contact="febio"))
+        results = run(build_system(model, device=DEVICE, contact="febio-4.13"))
         with tempfile.TemporaryDirectory() as tmp:
             write_xplt(model, results, pathlib.Path(tmp) / "out.xplt")
             written = read_xplt(pathlib.Path(tmp) / "out.xplt")

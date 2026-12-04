@@ -57,19 +57,19 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(DEFAULTS, FEBIO)
 
     def test_febio_4_13_where_febio_has_changed_since(self):
-        """FEBIO_4_13, `--preset febio_4_13`: the stiffness of mass damping
-        and of the slide-line as FEBio 4.13.0 has them, which the stored
-        references and their iteration counts were made with. FEBio's value
-        in every other area."""
+        """FEBIO_4_13, `--preset febio_4_13`: the contact potential and the
+        stiffness of mass damping and of the slide-line as FEBio 4.13.0 has
+        them, which the stored references and their iteration counts were
+        made with. FEBio's value in every other area."""
         differing = {a for a in FEBIO if FEBIO_4_13[a] != FEBIO[a]}
-        self.assertEqual(differing, {"damping_tangent", "slide_line_tangent"})
+        self.assertEqual(differing, {"contact", "damping_tangent", "slide_line_tangent"})
         self.assertEqual({FEBIO_4_13[a] for a in differing}, {"febio-4.13"})
         for c in CHOICES:
             if c.febio_4_13 is not None:
                 self.assertIn(c.febio_4_13, c.values)
         text = summary(FEBIO_4_13)
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_4_13.")
-        self.assertIn("FEBio's value through 4.13.0, changed in FEBio since, in 2 of", text)
+        self.assertIn("FEBio's value through 4.13.0, changed in FEBio since, in 3 of", text)
         self.assertNotIn("Not FEBio's value", text)
         self.assertIn('for FEBio\'s: damping_tangent="exact"', text)
 
@@ -104,7 +104,7 @@ class ChoiceTests(unittest.TestCase):
         # only, now that the exact tangents are FEBio's.
         self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
-        self.assertIn('For FEBio\'s: contact="febio"', text)
+        self.assertIn('For FEBio\'s: contact="febio-dev"', text)
         # A single setting over a named set is said with it.
         first = summary({**FEBIO_WARP, "nonlinear": "newton"}, "febio_warp").splitlines()[0]
         self.assertEqual(first, 'Settings of this run: preset febio_warp, with nonlinear="newton".')
@@ -123,7 +123,7 @@ class ChoiceTests(unittest.TestCase):
             build_system(model_of("bk_mass_damping"), device=DEVICE, **FEBIO_4_13).damping_tangent, "febio-4.13"
         )
         (contact,) = [t for t in system.terms if getattr(t, "element_type", "") == "contact"]
-        self.assertEqual(contact.tier, "febio")
+        self.assertEqual(contact.tier, "febio-dev")
         self.assertFalse(any("the default" in e.note for e in system.report.entries))
 
     def test_defaults_and_what_the_report_says(self):
@@ -160,7 +160,7 @@ class ChoiceTests(unittest.TestCase):
         in_step.steps[0].contact, in_step.contact = in_step.contact, []
         notes = [e.note for e in build_system(in_step, device=DEVICE, contact="smooth").report.entries if smooth_row(e)]
         self.assertEqual(len(notes), 1)
-        self.assertIn('build_system(model, contact="febio")', notes[0])
+        self.assertIn('build_system(model, contact="febio-dev")', notes[0])
         self.assertFalse(any(default_row(e) for e in build_system(in_step, device=DEVICE).report.entries))
         # A model with neither has nothing to say.
         plain = build_system(model_of("ch_spring_chords"), device=DEVICE)
@@ -259,13 +259,13 @@ class ChoiceTests(unittest.TestCase):
     def test_a_value_that_does_not_exist_is_refused_with_the_list(self):
         with self.assertRaises(ValueError) as caught:
             build_system(model_of("sh_self_contact_fold"), device=DEVICE, contact="kamensky")
-        self.assertIn('"febio", "smooth"', str(caught.exception))
+        self.assertIn('"febio-dev", "febio-4.13", "smooth"', str(caught.exception))
 
     def test_describe(self):
         text = describe()
-        self.assertIn('contact potential: contact="febio" (FEBio\'s)', text)
+        self.assertIn('contact potential: contact="febio-dev" (FEBio\'s)', text)
         self.assertIn(
-            'contact potential: contact="smooth" (CHANGES THE MODEL, not FEBio\'s; for FEBio\'s: contact="febio")',
+            'contact potential: contact="smooth" (CHANGES THE MODEL, not FEBio\'s; for FEBio\'s: contact="febio-dev")',
             describe(FEBIO_WARP),
         )
         self.assertIn('tension-only springs: springs="febio" (FEBio\'s)', text)

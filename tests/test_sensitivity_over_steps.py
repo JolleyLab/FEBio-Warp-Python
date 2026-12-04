@@ -32,7 +32,7 @@ from febio_warp.solvers.nonlinear import newton
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 
-def system_of(case, steps, contact="febio", dynamic=None, nonlinear="newton"):
+def system_of(case, steps, contact="febio-4.13", dynamic=None, nonlinear="newton"):
     """dynamic: True or False to set the analysis, None for the input's own
     (sh_lee_sacks_pressure and bk_mass_damping are dynamic)."""
     ref = json.loads((CASES / "febio" / f"{case}.json").read_text())

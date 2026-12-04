@@ -170,7 +170,7 @@ class SuiteTwoStepProblems(unittest.TestCase):
     def solve(self, name, nonlinear):
         model = read_feb(pathlib.Path(SUITE) / "Verify" / f"{name}.feb")
         self.assertTrue(inspect_model(model).runnable)
-        system = build_system(model, device=DEVICE, contact="febio", nonlinear=nonlinear)
+        system = build_system(model, device=DEVICE, contact="febio-4.13", nonlinear=nonlinear)
         results, states = run(system, keep_states=True)
         self.assertEqual([s.step for s in states][0], 0)
         self.assertEqual(states[-1].step, 1)
@@ -333,7 +333,7 @@ class AgainstFebio(unittest.TestCase):
         though they come within R_out; the interface acts from the first
         time step of step 2. FEBio's 80 iterations."""
         ref, model = load("bk_two_step_contact")
-        system = build_system(model, device=DEVICE, contact="febio")
+        system = build_system(model, device=DEVICE, contact="febio-4.13")
         self.assertEqual([t.steps for t in system.all_terms if t.steps is not None], [(1,)])
         results = run(system)
         items, logged, names = record(ref, "Rz")

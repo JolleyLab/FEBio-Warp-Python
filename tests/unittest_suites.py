@@ -83,6 +83,7 @@ DOMAINS = {
     ),
     "contact": (
         "test_contact_element_pairs.py",
+        "test_contact_febio_dev.py",
         "test_contact_from_model.py",
         "test_contact_in_run.py",
         "test_contact_intersections.py",

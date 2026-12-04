@@ -25,8 +25,10 @@ measures of Wu et al. 2022 and 2023), and the contact area.
     uv run examples/valve/mitral_closure.py [device] [linear solver] [contact tier] [nonlinear] [material tangent] [folder]
 
 On a GPU with the "cudss" solver (optional, see solvers/linear/cudss.py) the
-run takes about 5 minutes; with "cg" much longer. The contact tier is "febio"
-(the default: FEBio's form of the law) or "smooth" (the form for gradients:
+run takes about 5 minutes; with "cg" much longer. The contact tier is "febio-dev"
+(the default: FEBio's form of the law, as on FEBio develop since commit
+95d1998a), "febio-4.13" (the law of FEBio 4.13.0, with current weights) or
+"smooth" (the form for gradients:
 no normal test, exclusion by reference distance, reference weights; see
 contact/in_run.py), which takes a little over a minute. What was measured is in
 docs/design/contact_in_run.md. The Newton strategy is "input" (the default
@@ -64,7 +66,7 @@ def in_time(tables):
 def closure(
     device=None,
     linear_solver="cudss",
-    contact="febio",
+    contact="febio-dev",
     log=print,
     nonlinear="newton",
     material_tangent="exact",
@@ -182,7 +184,7 @@ if __name__ == "__main__":
     closure(
         device=args[0] if args else None,
         linear_solver=args[1] if len(args) > 1 else "cudss",
-        contact=args[2] if len(args) > 2 else "febio",
+        contact=args[2] if len(args) > 2 else "febio-dev",
         nonlinear=args[3] if len(args) > 3 else "newton",
         material_tangent=args[4] if len(args) > 4 else "exact",
         folder=args[5] if len(args) > 5 else None,

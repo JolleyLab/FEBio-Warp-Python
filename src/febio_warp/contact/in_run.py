@@ -28,7 +28,8 @@ What is connected here, of the four connections the design note lists
     R_out in one iterate (the step is then cut).
 
 `w_tol` and `R0_min`
-    With FEBio's form of the law (tier "febio") the two tests are FEBio's:
+    With FEBio's form of the law (tiers "febio-dev" and "febio-4.13") the
+    two tests are FEBio's:
     they decide which element pairs are active. Element e2 is an active
     element of the primary element e1 when one integration point of e1 and
     one of e2 are within R_out, at least R0_min apart in the reference
@@ -50,7 +51,9 @@ Not yet
 Gradients
     The adjoint solves with the system matrix, contact tangent included,
     with the pairs of the converged state (sensitivity/adjoint.py). That is
-    exact with the "smooth" tier below and not with FEBio's form. The pair
+    exact with the "smooth" tier below, and with FEBio's form for a fixed
+    set of pairs only under "febio-dev" (reference weights); not with
+    "febio-4.13", whose current weights are not differentiated. The pair
     search is not differentiated. Smooth measures of contact for objectives
     are in contact/objectives.py. `kc` is a parameter of the system (a device
     array of one number, "interface name.kc"). Its gradient is that of an
@@ -97,30 +100,42 @@ TYPES = (TYPE, SMOOTH_TYPE)
 #: What the coverage report says of an interface of SMOOTH_TYPE.
 FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will not read this input"
 
-#: The two forms of the law a run can use (decisions K6 and K7 of
+#: The forms of the law a run can use (decisions K6 and K7 of
 #: docs/design/contact_in_run.md).
 #:
-#: The input decides (`tier_of`): a `contact potential` runs "febio" and a
+#: The input decides (`tier_of`): a `contact potential` runs FEBio's law, as
+#: the run asks for it ("febio-dev" unless contact="febio-4.13"), and a
 #: `smooth contact potential` runs "smooth". A run built with
 #: contact="smooth", which the preset of this code includes
 #: (`--preset febio_warp`; analysis/choices.py), runs every contact
 #: potential as "smooth". FEBio's law is the default, since an input is run
-#: as FEBio runs it (issue 70). From November 28 to December 1, 2026 a `contact potential`
-#: ran "smooth" unless told otherwise.
+#: as FEBio runs it (issue 70). From November 28 to December 1, 2026 a
+#: `contact potential` ran "smooth" unless told otherwise; until December 3,
+#: 2026 FEBio's law was that of 4.13.0.
 #:
-#:   "febio"   FEBio's: the normal test w_tol, and weights from the current
-#:             configuration that are not differentiated. What a `contact
-#:             potential` of an input runs.
-#:   "smooth"  For a GPU and for gradients. No normal test: a pair is excluded by topology
-#:             (elements that share a node) and by the distance of its points
-#:             in the reference configuration, at least SMOOTH_EXCLUSION
-#:             times R_out, as the original formulation does for self-contact
-#:             (Kamensky et al. 2018, R_self; FEBio's R0_min). Weights from
-#:             the reference configuration. Neither depends on the solution,
-#:             so the contact energy is smooth in the positions, its tangent
-#:             is its exact second derivative, and pairs enter and leave at
-#:             zero force and zero stiffness.
-TIERS = ("febio", "smooth")
+#:   "febio-dev"   FEBio's as on FEBio develop since commit 95d1998a
+#:                 (December 2, 2026): the normal test w_tol, and weights of
+#:                 the reference surface (FEContactPotential: m_J0 w in place
+#:                 of m_Jt w). For a fixed set of pairs the force is the
+#:                 gradient of an energy and the stiffness is its derivative.
+#:                 What a `contact potential` of an input runs.
+#:   "febio-4.13"  FEBio's through 4.13.0: the same with weights of the
+#:                 current surface that are not differentiated, so the
+#:                 stiffness is not the derivative of the force. Kept by
+#:                 name for the stored references.
+#:   "smooth"      For a GPU and for gradients. No normal test: a pair is excluded by topology
+#:                 (elements that share a node) and by the distance of its points
+#:                 in the reference configuration, at least SMOOTH_EXCLUSION
+#:                 times R_out, as the original formulation does for self-contact
+#:                 (Kamensky et al. 2018, R_self; FEBio's R0_min). Weights from
+#:                 the reference configuration. Neither depends on the solution,
+#:                 so the contact energy is smooth in the positions, its tangent
+#:                 is its exact second derivative, and pairs enter and leave at
+#:                 zero force and zero stiffness.
+TIERS = ("febio-dev", "febio-4.13", "smooth")
+#: The tiers of FEBio's form of the law, and the weights of each
+#: (contact/potential.py, `weight_mode`).
+FEBIO_TIERS = {"febio-dev": "reference", "febio-4.13": "current"}
 #: Reference-distance exclusion of the smooth tier, in units of R_out. On
 #: the open mitral input (mesh spacing about R_out) 1.0 leaves in-plane
 #: pairs of one leaflet active and 1.5 to 3 give one and the same result.
@@ -163,11 +178,15 @@ def _surface_pair(record, model):
     return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
 
-def tier_of(record, contact: str = "febio") -> str:
+def tier_of(record, contact: str = "febio-dev") -> str:
     """The form of the law one interface runs: "smooth" where the input names
-    the smooth type or the run is built with contact="smooth", else
-    FEBio's."""
-    return "smooth" if record.type == SMOOTH_TYPE or contact == "smooth" else "febio"
+    the smooth type or the run is built with contact="smooth", else FEBio's
+    as the run asks for it ("febio-dev" or "febio-4.13")."""
+    if record.type == SMOOTH_TYPE or contact == "smooth":
+        return "smooth"
+    if contact not in FEBIO_TIERS:
+        raise ValueError(f"contact must be one of {TIERS}, got {contact!r}")
+    return contact
 
 
 def inspect_contact(record, model):
@@ -262,7 +281,7 @@ class ContactPotentialInRun(Term):
         model: The model it belongs to.
         fields: The field table of the system.
         device: The Warp device.
-        tier: The form of the law, "febio" or "smooth" (TIERS). When it is
+        tier: The form of the law, one of TIERS. When it is
             not given, the type of the record decides (`tier_of`).
     """
 
@@ -302,8 +321,12 @@ class ContactPotentialInRun(Term):
         # once for each of its two ordered element pairs that is active,
         # which the search counts per pair; without the tests both are
         # always active and the factor 2 is a constant of the pair class.
-        self.element_pairs = tier == "febio" and (float(block.get("w_tol", 0.0)) > 0.0 or r0_min_of_input > 0.0)
-        params, kwargs, rule = from_febio_block(block, scale=2.0 if same and not self.element_pairs else 1.0)
+        self.element_pairs = tier in FEBIO_TIERS and (float(block.get("w_tol", 0.0)) > 0.0 or r0_min_of_input > 0.0)
+        params, kwargs, rule = from_febio_block(
+            block,
+            scale=2.0 if same and not self.element_pairs else 1.0,
+            weight_mode=FEBIO_TIERS.get(tier, "reference"),
+        )
         if tier == "smooth":
             kwargs["weight_mode"] = "reference"
             kwargs["skin"] = SMOOTH_SKIN * float(np.max(params.r_out))
@@ -540,10 +563,17 @@ class ContactPotentialInRun(Term):
             outputs=[gap],
             device=self.device,
         )  # fmt: skip
+        # FEBio's traction m_tc is per unit current area under either of its
+        # laws: through 4.13.0 the force of a point is its current weight
+        # times the traction, and since 95d1998a FEBio scales the traction
+        # by m_J0 / m_Jt so that it stays so (ElementForce). Both are the
+        # force over the current weight. The smooth form keeps its own rule,
+        # the force over the weight of the law (reference).
+        per_area = s.cur_weight if self.tier in FEBIO_TIERS else self.potential.point_weights()
         wp.launch(
             point_pressure,
             dim=n,
-            inputs=[self.potential.f_pts, self.potential.point_weights(), self._scale],
+            inputs=[self.potential.f_pts, per_area, self._scale],
             outputs=[pressure],
             device=self.device,
         )

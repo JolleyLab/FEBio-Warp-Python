@@ -87,9 +87,13 @@ element and material checks as those components arrive.
   for a FEBio-equivalent run set the radius to zero and put `r_w` into `R_in`,
   which is what FEBio's edge-to-surface contact potential requires.
 * `weight` is the reference-facet Jacobian times the rule weight (area) for
-  surfaces and segment length times rule weight for lines. `weight_mode="current"`
-  switches to current Jacobians as FEBio does (`UpdateSurface`); FEBio does not
-  differentiate the weights and neither does this module in that mode, so the
+  surfaces and segment length times rule weight for lines; FEBio's contact
+  potential has these weights since its commit `95d1998a` (develop, December
+  2, 2026; `contact="febio-dev"` in a run). `weight_mode="current"`
+  switches to current Jacobians as FEBio 4.13.0 does (`UpdateSurface`), for
+  both of its interfaces (`contact="febio-4.13"`; FEBio's edge-to-surface
+  contact potential has reference weights since its commit `a2a2bdac`); FEBio does not
+  differentiate those weights and neither does this module in that mode, so the
   force is then not the exact energy gradient. The tape and finite-difference
   tests apply to the reference mode. `kc` is unscaled, as in FEBio, so it
   carries the units that make `weight_i * weight_j * kc / r^p` a force.

@@ -10,7 +10,8 @@ FEBio counterpart
     section (FENLConstraint): an edge list against a surface, with the law
     of the contact potential.
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEEdgeToSurfaceContactPotential.cpp
-    Read at commit e4df3f8.
+    Read at commit e4df3f8 (4.13.0), and at a2a2bdac (develop, December 3,
+    2026), which changed it as below.
 
         <constraint type="edge-to-surface contact potential" surface="S">
             <kc>, <p>, <R_in>, <R_out>, <R0_min>, <w_tol>
@@ -18,14 +19,16 @@ FEBio counterpart
         </constraint>
 
     The edge elements are two-node line elements with their two integration
-    points at their nodes, weight 1 each, and the Jacobian half the current
-    length (FE_LINE2NI; FEE2SCPEdge::Update). The facets have nodal
+    points at their nodes, weight 1 each, and the Jacobian half the length
+    of the segment (FE_LINE2NI; FEE2SCPEdge::Update for the current one,
+    Init for the reference one since a2a2bdac). The facets have nodal
     integration too: the surface of a surface constraint is built so unless
     its class says otherwise (FESurfaceConstraint::UseNodalIntegration,
     FEModelBuilder::BuildSurface), and this class does not. So a quad4 facet
     has its four points at its nodes with weight 1 (FE_QUAD4NI) and a tri3
     facet its three at its nodes with weight 1/6 (FE_TRI3NI), each with the
-    current Jacobian at the point (FEE2SCPSurface::Update). The contact
+    Jacobian at the point (FEE2SCPSurface::Update; FESurface::Init for the
+    reference one). The contact
     potential between two surfaces has Gauss points on its facets; this
     interface does not.
 
@@ -33,37 +36,60 @@ FEBio counterpart
     their integration points is within R_out and passes the reference
     distance test. Unlike the contact potential between two surfaces there
     is no exclusion of neighbors, and no normal test: `w_tol` is declared
-    and not used.
+    and not used (since a2a2bdac FEBio warns that it is ignored).
 
     LoadVector, StiffnessMatrix: for every edge element and every one of its
     active facets, every pair of their points adds the force
     phi'(r) e J1 w1 J2 w2 along the unit vector e between them, shared to
     the nodes by the shape functions, with the phi' of the contact
     potential (PotentialDerive: kc / r^p - c2 below R_in, c1 (r - R_out)^2
-    up to R_out, zero beyond).
+    up to R_out, zero beyond). J1 w1 J2 w2 are the weights: through FEBio
+    4.13.0 those of the current configuration (m_Jt), not differentiated;
+    since a2a2bdac those of the reference configuration (m_J0), so that the
+    stiffness is the derivative of the force, as FEBio's commit 95d1998a
+    did for the contact potential between surfaces.
+
+What FEBio's commit a2a2bdac changed, and how it is followed here
+    1. The weights, as above: contact="febio-dev" (the default) has the
+       reference ones, contact="febio-4.13" the current ones of 4.13.0;
+       one value of `contact` governs both interfaces.
+    2. R0_min: the squared reference distance of a point pair is compared
+       with R0_min squared, so R0_min is a distance, as between surfaces
+       (4.13.0 compared it with R0_min). Built for "febio-dev" as there:
+       per element pair (contact/search.py, `element_gate`), with the edge
+       segment as the primary element. Refused with "febio-4.13".
+    3. A warning when w_tol is not zero. Nothing to do: it is ignored here
+       and the coverage report says so.
+    4. After the search, a point pair of an active element pair at a
+       distance of exactly zero throws NegativeJacobianDetected, and the
+       step is cut. Here `update` returns NEGATIVE_JACOBIAN in that case,
+       which rejects the iterate and cuts the step the same way. With
+       "febio-4.13" such a pair adds nothing, as before.
+    The traction of an edge point (m_tc, an output) is scaled by m_J0 / m_Jt
+    since then. This interface has no point output here (`results` has the
+    pair count and the energy), so nothing follows from that.
 
 Same as FEBio
-    The points, the weights and the law, with R0_min = 0: every pair of an
-    edge point and a facet point within R_out is summed once. (With R0_min
-    0 an element pair with a point pair in range is always active, and
-    points beyond R_out add nothing, so the activation changes nothing.)
+    The points, the weights and the law. With R0_min = 0 every pair of an
+    edge point and a facet point within R_out is summed once (an element
+    pair with a point pair in range is always active, and points beyond
+    R_out add nothing, so the activation changes nothing). With R0_min above
+    zero ("febio-dev" only) every point pair of an active element pair.
 
 How it is built
     From the pieces of the contact potential between surfaces
     (contact/potential.py): the points of the edge by the nodal rule
     (contact/points.py, `segment_points(rule="nodal")`), the points of the
     surface by FEBio's nodal facet rules, one class of pairs between the two, the
-    pair search on the device at every update, FEBio's current weights, and
-    the tangent in a matrix of its own (as ContactPotentialInRun).
+    pair search on the device at every update, FEBio's weights of the law
+    asked for, and the tangent in a matrix of its own (as
+    ContactPotentialInRun).
 
 Not implemented, and refused
-    R0_min above zero. FEBio compares the *square* of the reference distance
-    of a point pair with R0_min there (`L12 = (R2 - R1).norm2()`), where the
-    contact potential between surfaces compares the distance, and the
-    reference positions of the facet points it reads are not set by this
-    class. Whether either is meant is a question for the FEBio developers
-    (docs/design/open_questions.md); until then the setting is refused, not
-    guessed. A `kc` on a load curve. Facets other than quad4 and tri3.
+    R0_min above zero with the law of 4.13.0, which compared the squared
+    reference distance with R0_min (question 21 of
+    docs/design/open_questions.md, answered by a2a2bdac), and with the
+    smooth form. A `kc` on a load curve. Facets other than quad4 and tri3.
 
 The smooth form: a wire against a surface, for gradients
     `smooth edge-to-surface contact potential` is not a FEBio type. It is
@@ -96,9 +122,9 @@ The smooth form: a wire against a surface, for gradients
 Gradients
     As for the contact potential in a run with FEBio's form of the law: the
     adjoint solves with the contact tangent at the pairs of the converged
-    state, the pair search is not differentiated, and FEBio's current
-    weights are not differentiated either, so the gradient is that of the
-    pairs and weights held. `kc` is a parameter of the system
+    state, and the pair search is not differentiated. With "febio-4.13" the
+    current weights are not differentiated either, so the gradient is that
+    of the pairs and weights held. `kc` is a parameter of the system
     ("<name of the constraint>.kc").
 """
 
@@ -109,11 +135,13 @@ import warp as wp
 
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
-from ..materials.status import OK
+from ..materials.status import NEGATIVE_JACOBIAN, OK
 from .in_run import (
+    FEBIO_TIERS,
     FEBIO_WARP_ONLY,
     SMOOTH_POINT_SPACING,
     SMOOTH_SKIN,
+    TIERS,
     _mask_rows_and_columns,
     _positions,
     _stiffness_table,
@@ -126,6 +154,7 @@ from .points import (
     tri_facet_points,
 )
 from .potential import ContactPotential, from_febio_block
+from .search import element_reaches
 
 TYPE = "edge-to-surface contact potential"
 #: The smooth form as a type of its own in an input. FEBio-Warp only.
@@ -136,10 +165,66 @@ _SETTINGS = ("kc", "p", "R_in", "R_out", "R0_min", "w_tol", "edgelist")
 _SMOOTH_SETTINGS = ("radius", "points_per_segment")
 
 
-def tier_of(record, contact: str = "febio") -> str:
+def tier_of(record, contact: str = "febio-dev") -> str:
     """The form one constraint runs: "smooth" where the input names the
-    smooth type or the run is built with contact="smooth", else FEBio's."""
-    return "smooth" if record.type == SMOOTH_TYPE or contact == "smooth" else "febio"
+    smooth type or the run is built with contact="smooth", else FEBio's as
+    the run asks for it ("febio-dev" or "febio-4.13"): one value of
+    `contact` governs this interface and the contact potential between
+    surfaces."""
+    if record.type == SMOOTH_TYPE or contact == "smooth":
+        return "smooth"
+    if contact not in FEBIO_TIERS:
+        raise ValueError(f"contact must be one of {TIERS}, got {contact!r}")
+    return contact
+
+
+@wp.kernel
+def _zero_distance_pairs(
+    grid: wp.uint64,
+    pts: wp.array(dtype=wp.vec3d),
+    normals: wp.array(dtype=wp.vec3d),
+    ref_pts: wp.array(dtype=wp.vec3d),
+    body: wp.array(dtype=int),
+    search_radius: wp.float64,
+    gate: int,
+    point_element: wp.array(dtype=int),
+    element_points: wp.array2d(dtype=int),
+    r_out: wp.float64,
+    r0_min: wp.float64,
+    count: wp.array(dtype=int),
+):
+    """count += 1 for each point of the surface at a distance of exactly
+    zero from edge point i (one thread per edge point, the edge being body
+    0), where FEBio sums that pair: its segment and facet are an active
+    element pair. With R0_min 0 they always are (the pair itself is within
+    R_out); with R0_min above zero, when the pair itself is at least R0_min
+    apart in the reference configuration or another point pair of the two
+    elements activates them (`element_reaches`). FEBio since a2a2bdac
+    throws NegativeJacobianDetected there (FEEdgeToSurfaceContactPotential::
+    Update). The pair list cannot hold such a pair: the search never pairs
+    coincident points (contact/search.py, `pair_active`), so the grid of
+    the search is queried here."""
+    i = wp.tid()
+    if body[i] != 0:
+        return
+    q = wp.hash_grid_query(grid, pts[i], search_radius)
+    j = int(0)
+    while wp.hash_grid_query_next(q, j):
+        if body[j] == 1 and wp.length(pts[i] - pts[j]) == wp.float64(0.0):
+            on = int(1)
+            if gate != 0:
+                on = int(0)
+                if wp.length(ref_pts[i] - ref_pts[j]) >= r0_min:
+                    on = 1
+                elif (
+                    element_reaches(
+                        i, j, pts, normals, ref_pts, point_element, element_points, r_out, wp.float64(0.0), r0_min
+                    )
+                    != 0
+                ):
+                    on = 1
+            if on != 0:
+                wp.atomic_add(count, 0, 1)
 
 
 _FACETS = ("quad4", "tri3")
@@ -170,12 +255,11 @@ def inspect_constraint(record, model):
         return NOT_SUPPORTED, "no kc"
     if kc.attrs.get("lc"):
         return NOT_SUPPORTED, "kc on a load curve"
-    if float(record.get("R0_min", 0.0)) != 0.0:
-        return (
-            NOT_SUPPORTED,
-            "R0_min above zero: FEBio compares the squared reference distance with it here; not followed until "
-            "the FEBio developers say it is meant",
-        )
+    r0_min = float(record.get("R0_min", 0.0))
+    if r0_min < 0.0:
+        return NOT_SUPPORTED, "R0_min must not be negative"
+    if smooth and r0_min != 0.0:
+        return NOT_SUPPORTED, "R0_min above zero: not built for the smooth form"
     if smooth:
         if float(record.get("radius", 0.0)) < 0.0:
             return NOT_SUPPORTED, "radius must not be negative"
@@ -185,9 +269,17 @@ def inspect_constraint(record, model):
             f"{FEBIO_WARP_ONLY}. The smooth form of the edge-to-surface contact potential: reference weights, "
             "an exact tangent, a wire radius; for gradients"
         )
-    note = "pairs found at every iterate; tangent in a matrix of its own"
+    note = (
+        "pairs found at every iterate; tangent in a matrix of its own; weights of the reference configuration, as "
+        'FEBio develop since its commit a2a2bdac (contact="febio-4.13": the current ones of FEBio 4.13.0)'
+    )
+    if r0_min > 0.0:
+        note += (
+            "; R0_min a reference distance per element pair, as FEBio develop since a2a2bdac (refused with "
+            'contact="febio-4.13", where FEBio compared the squared distance with it)'
+        )
     if float(record.get("w_tol", 0.0)) != 0.0:
-        note += "; w_tol has no effect, as in FEBio, which declares it for this interface and does not use it"
+        note += "; w_tol has no effect, as in FEBio, which declares it for this interface, does not use it, and warns"
     return IMPLEMENTED, note
 
 
@@ -206,10 +298,22 @@ class EdgeToSurfacePotential(Term):
         own = ("edgelist", *_SMOOTH_SETTINGS)
         block = {c.tag: c.value for c in record.children if c.value is not None and c.tag not in own}
         block["w_tol"] = 0.0  # declared and not used by FEBio for this interface
-        params, kwargs, rule = from_febio_block(block, scale=1.0)
+        smooth = tier == "smooth"
+        r0_min = float(block.get("R0_min", 0.0))
+        if r0_min > 0.0 and tier != "febio-dev":
+            raise ValueError(
+                f"{self.name}: R0_min above zero is built for FEBio's law since its commit a2a2bdac only "
+                f'(contact="febio-dev"); with contact="{tier}" it is refused'
+            )
+        #: FEBio's rule of activation by element pair, with R0_min above zero
+        #: (module notes, change 2).
+        self.element_pairs = r0_min > 0.0
+        #: FEBio's check of a pair at zero distance (module notes, change 4).
+        self.zero_distance_check = tier == "febio-dev"
+        self.r0_min = r0_min
+        params, kwargs, rule = from_febio_block(block, scale=1.0, weight_mode=FEBIO_TIERS.get(tier, "reference"))
         kwargs["exclusion"] = "none"  # FEBio excludes nothing here, neighbors included
         self.r_out = float(np.max(params.r_out))
-        smooth = tier == "smooth"
         #: The radius of the wire (the smooth form only; zero in FEBio's).
         self.radius = float(record.get("radius", 0.0)) if smooth else 0.0
         if smooth:
@@ -242,11 +346,27 @@ class EdgeToSurfacePotential(Term):
                 ("quad4", quad_facet_points, dict(n_per_edge=2, rule="nodal")),
                 ("tri3", tri_facet_points, dict(order="nodal")),
             )
+        # The element of each point, numbered over the segments and then the
+        # facets, for the rule by element pair.
+        point_element = [np.asarray(sets[0].element)]
+        first = len(segments)
         for kind, build, option in rules:
             facets = [entry[f] for f, t in zip(surface.facets, surface.facet_types) if t == kind]
             if facets:
                 sets.append(build(np.array(facets, dtype=np.int32), X, 1, **option))
+                point_element.append(first + np.asarray(sets[-1].element))
+                first += len(facets)
         points = ContactPoints.concatenate(sets)
+        if self.element_pairs:
+            point_element = np.concatenate(point_element).astype(np.int32)
+            counts = np.bincount(point_element, minlength=first)
+            element_points = np.full((first, int(counts.max())), -1, dtype=np.int32)
+            order = np.argsort(point_element, kind="stable")
+            rank = np.arange(len(order)) - np.repeat(np.cumsum(counts) - counts, counts)
+            element_points[point_element[order], rank] = order
+            # The segment of the edge is the primary element (body 0); there
+            # is no normal test (w_tol 0 above).
+            kwargs["element_gate"] = (point_element, element_points, r0_min, 0)
         #: Number of points of the edge (the first of the point set).
         self.edge_points = sets[0].count
         pair_class = np.array([[-1, 0], [0, -1]])  # the edge against the surface only
@@ -265,7 +385,7 @@ class EdgeToSurfacePotential(Term):
         """Point pairs within R_out at the last `update`. With a margin on
         the list (the smooth form) the list holds pairs beyond R_out too,
         and those that act are counted."""
-        if self.candidates and self.potential.search.skin > 0.0:
+        if self.candidates and (self.potential.search.skin > 0.0 or self.element_pairs):
             return self.potential.active_pairs()
         return self.candidates
 
@@ -292,6 +412,26 @@ class EdgeToSurfacePotential(Term):
         )
         wp.launch(_positions, dim=self.n, inputs=[self.X, state.u], outputs=[self.x], device=self.device)
         self.candidates = self.potential.build_pairs(self.x)
+        if self.zero_distance_check:
+            s = self.potential.search
+            count = wp.zeros(1, dtype=int, device=self.device)
+            if self.element_pairs:
+                tables = (s.point_facet, s.facet_points)
+            else:
+                tables = (s.body, wp.zeros((1, 1), dtype=int, device=self.device))  # not read without the gate
+            wp.launch(
+                _zero_distance_pairs,
+                dim=s.n_pts,
+                inputs=[
+                    s.grid.id, s.pts, s.normals, s.ref_pts, s.body, s.search_radius, int(self.element_pairs),
+                    *tables, self.r_out, self.r0_min,
+                ],
+                outputs=[count],
+                device=self.device,
+            )  # fmt: skip
+            if int(count.numpy()[0]):
+                # FEBio: NegativeJacobianDetected, and the step is cut.
+                return NEGATIVE_JACOBIAN
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:

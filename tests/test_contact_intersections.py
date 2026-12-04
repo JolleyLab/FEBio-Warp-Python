@@ -137,7 +137,7 @@ class InRunTests(unittest.TestCase):
         return read_feb(CASES / ref["input"])
 
     def test_results_carry_the_count_and_it_is_zero_on_the_fold(self):
-        for tier in ("febio", "smooth"):
+        for tier in ("febio-dev", "smooth"):
             with self.subTest(tier=tier):
                 results = run(build_system(self.model(), device=DEVICE, contact=tier))
                 counts = [next(iter(s.contact.values()))["intersecting facet pairs"] for s in results.states]
@@ -150,7 +150,7 @@ class InRunTests(unittest.TestCase):
         in_run.SMOOTH_POINT_SPACING = 0.1
         try:
             fine = build_system(self.model(), device=DEVICE, contact="smooth")
-            febio = build_system(self.model(), device=DEVICE, contact="febio")
+            febio = build_system(self.model(), device=DEVICE, contact="febio-4.13")
         finally:
             in_run.SMOOTH_POINT_SPACING = kept
         default = build_system(self.model(), device=DEVICE, contact="smooth")  # the smooth form at its own spacing

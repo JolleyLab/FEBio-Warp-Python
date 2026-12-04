@@ -29,6 +29,7 @@ REGISTER = ROOT / "docs" / "design" / "beyond_febio.md"
 #: mass damping and the slide-line), listed in docs/design/deviations.md,
 #: section 0. A new entry here needs a row there.
 OTHER_FORMS = {
+    ("contact", "febio-4.13"),
     ("damping_tangent", "febio-4.13"),
     ("damping_tangent", "consistent"),
     ("slide_line_tangent", "febio-4.13"),

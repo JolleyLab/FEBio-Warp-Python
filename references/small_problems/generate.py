@@ -1251,7 +1251,7 @@ def three_field_wedges():
     return text[:start] + inspect.cleandoc(three_field_wedges.__doc__) + text[end:]
 
 
-def edge_on_plate():
+def edge_on_plate(r0_min=None):
     """An edge pressed onto a plate under the edge-to-surface contact potential.
 
     A neo-Hookean plate of 3 x 3 x 1 hex8 (1.5 x 1.5 x 0.5, E = 1,
@@ -1294,8 +1294,16 @@ def edge_on_plate():
     edge_rows = "\n".join(
         f'\t\t\t<line2 id="{k + 1}">{edge_nodes[k]},{edge_nodes[k + 1]}</line2>' for k in range(3)
     )
+    doc = inspect.cleandoc(edge_on_plate.__doc__)
+    if r0_min is not None:
+        doc += (
+            f"\n\nThis copy sets R0_min to {r0_min}, a little more than the 0.6 the edge starts above the"
+            " plate: the closest point pairs fail the reference-distance test on their own, and their element"
+            " pairs are active through other point pairs. FEBio develop since commit a2a2bdac compares the"
+            " distance with R0_min (4.13.0 compared its square), per element pair as between surfaces."
+        )
     return deck(
-        inspect.cleandoc(edge_on_plate.__doc__),
+        doc,
         [
             control(steps=10, dt=0.1),
             section("Material", material_xml(1, "m", "neo_hookean")),
@@ -1329,7 +1337,7 @@ def edge_on_plate():
                 "Constraints",
                 '\t\t<constraint name="wire_on_plate" type="edge-to-surface contact potential" surface="plate_top">\n'
                 "\t\t\t<kc>1e-2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.3</R_in>\n\t\t\t<R_out>0.5</R_out>\n"
-                "\t\t\t<R0_min>0</R0_min>\n\t\t\t<w_tol>0</w_tol>\n"
+                f"\t\t\t<R0_min>{r0_min if r0_min is not None else 0}</R0_min>\n\t\t\t<w_tol>0</w_tol>\n"
                 "\t\t\t<edgelist>wire</edgelist>\n\t\t</constraint>",
             ),
             section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
@@ -4052,6 +4060,8 @@ def main() -> None:
         beam_spun_arm(), 2, ["linear-beam", "dynamic", "prescribed rotation", "load controller math"])  # fmt: skip
     cases["bk_edge_on_plate"] = (
         edge_on_plate(), 2, ["edge-to-surface contact potential", "Edge"])  # fmt: skip
+    cases["bk_edge_on_plate_r0_min"] = (
+        edge_on_plate(r0_min=0.65), 2, ["edge-to-surface contact potential", "Edge", "R0_min"])  # fmt: skip
     cases["bk_penta6_block"] = (penta6_block(), 2, ["penta6", "const", "nodal_load"])
     cases["bk_penta6_dynamic"] = (
         penta6_block(dynamic=True), 2, ["penta6", "mass damping", "const", "nodal_load", "dynamic"])  # fmt: skip

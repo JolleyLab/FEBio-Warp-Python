@@ -754,9 +754,12 @@ def build_system(
     elements/brick_domain.py, tet4 with FEBio's one-point rule) or
     "warp.fem" (hex8 and tet4 through warp.fem, the second implementation
     that cross-checks the first). penta6 and the shells are dedicated only.
-    contact: "febio" (the default: the interfaces as the input has them. A
-    `contact potential` runs FEBio's law, and a `smooth contact potential`,
-    a type of this code, the smooth form) or "smooth" (every contact
+    contact: "febio-dev" (the default: the interfaces as the input has them.
+    A `contact potential` runs FEBio's law as on FEBio develop since commit
+    95d1998a, with weights of the reference surface, and a `smooth contact
+    potential`, a type of this code, the smooth form), "febio-4.13" (the
+    same with FEBio 4.13.0's weights of the current surface, for the stored
+    references) or "smooth" (every contact
     potential of the input as the smooth form, the one of the preset of
     this code and the one for gradients; contact/in_run.py, TIERS). The
     smooth form is not FEBio's model: the coverage report has a row for
@@ -861,6 +864,17 @@ def build_system(
         for record in contact_records(model):
             if record.type != POTENTIAL_TYPE:
                 continue
+            if contact == FEBIO_4_13["contact"]:
+                what = (
+                    ": FEBio's law through 4.13.0, with weights of the current surface that are not differentiated, "
+                    "for the stored references and the iteration counts of that version. FEBio uses weights of the "
+                    "reference surface since its commit 95d1998a; for that law: "
+                )
+            else:
+                what = (
+                    f': run as "{SMOOTH_POTENTIAL_TYPE}", the smooth form of the law, not FEBio\'s model (no normal '
+                    "test w_tol, reference weights, contact points by facet size). For FEBio's contact potential: "
+                )
             report.add(
                 "contact",
                 record.type,
@@ -868,9 +882,8 @@ def build_system(
                 record.name or record.attrs.get("surface_pair", ""),
                 f'contact="{contact}"'
                 + (" (the default)" if contact == DEFAULTS["contact"] else "")
-                + f': run as "{SMOOTH_POTENTIAL_TYPE}", the smooth form of the law, not FEBio\'s model (no normal '
-                "test w_tol, reference weights, contact points by facet size). For FEBio's contact potential: "
-                'build_system(model, contact="febio")',
+                + what
+                + f'build_system(model, contact="{FEBIO["contact"]}")',
             )
     if damping_tangent != FEBIO["damping_tangent"] and is_dynamic(model) and mass_damping.damping_by_part(model):
         report.add(

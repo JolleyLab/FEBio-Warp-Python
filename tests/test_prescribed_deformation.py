@@ -241,7 +241,7 @@ class RingInTubeTests(unittest.TestCase):
         moved, and the step is rejected. docs/design/constraints.md."""
         ref, model = load("bk_ring_in_tube")
         model.steps[0].control.set("time_steps", 15)
-        results = run(build_system(model, device=DEVICE, contact="febio"))
+        results = run(build_system(model, device=DEVICE, contact="febio-4.13"))
         self.assertEqual(len(results.states), 16)
         compared = 0
         for rec in ref["records"]:

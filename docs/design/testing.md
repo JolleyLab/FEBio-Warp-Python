@@ -21,11 +21,11 @@ flowchart TD
 | Tier | What it is for | Where it runs | Tests (lowest tier) |
 | --- | --- | --- | --- |
 | `ci` | Is something broken | GitHub Actions, CPU | 56 named quick tests |
-| `quick` | Working on a change | Lab machine, CPU or GPU | 1,292 |
-| `comprehensive` | Before a merge | Lab machine, CPU and GPU | 66 |
+| `quick` | Working on a change | Lab machine, CPU or GPU | 1,303 |
+| `comprehensive` | Before a merge | Lab machine, CPU and GPU | 67 |
 | `all` | A specific workflow | Lab machine, mostly a GPU with cuDSS | 9 |
 
-The tiers are nested. `ci` is opt in: a test is in it only if the manifest names it, so new tests do not grow it, and every `ci` test is a quick test, so a quick run covers what Actions covers.
+The counts are at the merge of `main` at `2e2fb06` (1,379 tests); the measurements of section 3 were made at `66447ca`, before FEBio develop's contact potential became the default, and were not repeated. The tiers are nested. `ci` is opt in: a test is in it only if the manifest names it, so new tests do not grow it, and every `ci` test is a quick test, so a quick run covers what Actions covers.
 
 ## 2. Design
 

@@ -56,7 +56,7 @@ def output_of(measures, name):
 
 class ValueTests(unittest.TestCase):
     def test_energy_is_the_energy_of_the_run(self):
-        for tier in ("smooth", "febio"):
+        for tier in ("smooth", "febio-dev"):
             with self.subTest(tier=tier):
                 system, results, u = solved("sh_self_contact_fold", tier)
                 measures = coaptation_measures(system, 1.0)
@@ -73,7 +73,7 @@ class ValueTests(unittest.TestCase):
         reaches it in the limit. With FEBio's form of the law."""
         for case in ("sh_self_contact_fold", "bk_contact_potential_patch"):
             with self.subTest(case=case):
-                system, _, u = solved(case, "febio")
+                system, _, u = solved(case, "febio-dev")
                 measures = coaptation_measures(system, 1.0)
                 area = measures.values(u)["reference contact area"]
                 self.assertGreater(area, 0.0)
@@ -97,7 +97,7 @@ class ValueTests(unittest.TestCase):
         with FEBio, test_contact_in_run). The contact force measure counts
         pair by pair, without directions, so it is above the resultant; by a
         tenth here."""
-        system, results, u = solved("bk_contact_potential_patch", "febio")
+        system, results, u = solved("bk_contact_potential_patch", "febio-dev")
         measures = coaptation_measures(system, 1.0)
         force = measures.values(u)["contact force"]
         potential = measures.term.potential
@@ -119,7 +119,7 @@ class ValueTests(unittest.TestCase):
             self.assertEqual(abs(gradient).max(), 0.0)
 
     def test_settings_are_checked(self):
-        system, _, u = solved("sh_self_contact_fold", "febio")
+        system, _, u = solved("sh_self_contact_fold", "febio-dev")
         with self.assertRaises(ValueError):
             coaptation_measures(system, 0.0)
         with self.assertRaises(ValueError):
