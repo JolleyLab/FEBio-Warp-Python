@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and eighty-three small FEBio 4.0 input files for features the FEBio test suite
+Two hundred and sixty-eight small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -11,6 +11,7 @@ generated; nothing here is patient data. See
 | `inputs/*.feb` | The FEBio input files |
 | `febio/*.json` | What FEBio produced for each input: logged data, FEBio version and build, and the hash of the input it came from |
 | `generate.py` | Writes the input files and the index `cases.json` |
+| `shell_closed_forms.json` | The closed form of each `sh_cf_*` input, with its quantity and regime, written by `generate.py` from `generate_shell_closed_forms.py` |
 | `make_references.py` | Runs FEBio on each input and writes the reference. It records FEBio's output and checks nothing |
 
 ```bash
@@ -93,6 +94,16 @@ docs/design/elements.md, section 6);
 tri3 shells, `sh_tri3_patch` (static) and `sh_tri3_dynamic` (with mass damping), a curved patch of 18
 elements under a nodal force and a body force (`tests/test_tri3_shell.py`, same build;
 docs/design/elements.md, section 6);
+eighty-five shell inputs with closed-form answers added December 4, 2026 (Handoff X1), written by
+`generate_shell_closed_forms.py` (`sh_cf_*`): uniform biaxial stretch, a cantilever strip, a square plate
+clamped and simply supported on the midsurface under pressure, and Hencky's pressurised membrane with the
+rim pinned on the midsurface, pinned on the front face, or clamped, each on tri3 and quad4 `elastic-shell`,
+`isotropic elastic`, at thickness 0.1, 0.3 and 1.0 mm and mesh edge 1.0 and 0.5 mm. Each closed form, its
+source, its regime and how the edge is held are in the generator, and `shell_closed_forms.json` holds the
+values. The midsurface pin is a `linear constraint` with the parent on the displacement (x = -sx); the
+eighty-fifth input, `sh_cf_hencky_mid_sx_parent_tri3_t01_h10`, writes it the other way round (sx = -x),
+which FEBio 4.13.0 appears to assemble without the parent's residual (docs/design/deviations.md, row 8k)
+(`tests/test_shell_closed_forms.py`, the pinned build; docs/design/elements.md, section 6);
 FEBio's three-field solid in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
 Holzapfel-Gasser-Ogden stretched with the sides free; `bk_hgo_three_field` without `laugon`) and
 `bk_three_field_wedges` (16 penta6 of the same material under a nodal force and a body force)
