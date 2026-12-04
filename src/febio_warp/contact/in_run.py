@@ -243,6 +243,43 @@ def inspect_contact(record, model):
 
 
 @wp.kernel
+def _zero_at(entries: wp.array(dtype=wp.int32), f: wp.array(dtype=wp.vec3d)):
+    f[entries[wp.tid()]] = wp.vec3d()
+
+
+@wp.kernel
+def _add_into(f: wp.array(dtype=wp.vec3d), out: wp.array(dtype=wp.vec3d)):
+    i = wp.tid()
+    out[i] = out[i] + f[i]
+
+
+def add_force_off_rigid_nodes(term, force, out: wp.array) -> None:
+    """out += f of a contact potential, with f computed by force(buffer).
+    Where `term.rigid_node_entries` is set (the nodes of the rigid bodies
+    with unknowns, analysis/steps.py), f is dropped on those entries before
+    it is added: FEContactPotential::LoadVector and
+    FEEdgeToSurfaceContactPotential::LoadVector assemble with
+    FEGlobalVector::Assemble(lm, fe), which skips an entry whose equation
+    number is negative, as that of a rigid node is, and so carries none of
+    the force on a rigid node to its body, while their StiffnessMatrix
+    assembles through FELinearSystem::Assemble with the nodes set, which
+    carries the stiffness to it. Followed (FEBio develop a2a2bdac and
+    4.13.0; `cp_strip_joined_block`)."""
+    entries = getattr(term, "rigid_node_entries", None)
+    if entries is None or len(entries) == 0:
+        force(out)
+        return
+    own = getattr(term, "_force_buffer", None)
+    if own is None or own.shape != out.shape:
+        own = term._force_buffer = wp.zeros_like(out)
+    else:
+        own.zero_()
+    force(own)
+    wp.launch(_zero_at, dim=len(entries), inputs=[entries], outputs=[own], device=out.device)
+    wp.launch(_add_into, dim=out.shape[0], inputs=[own], outputs=[out], device=out.device)
+
+
+@wp.kernel
 def _positions(X: wp.array(dtype=wp.vec3d), u: wp.array(dtype=wp.vec3d), x: wp.array(dtype=wp.vec3d)):
     i = wp.tid()
     x[i] = X[i] + u[i]
@@ -481,8 +518,10 @@ class ContactPotentialInRun(Term):
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
-        """out += f, the repulsive nodal forces -dE_c/dx: an external force."""
-        self.potential.energy_force(self.x, out)
+        """out += f, the repulsive nodal forces -dE_c/dx: an external force
+        (none on the nodes of a rigid body with unknowns, as in FEBio:
+        `add_force_off_rigid_nodes`)."""
+        add_force_off_rigid_nodes(self, lambda f: self.potential.energy_force(self.x, f), out)
 
     def linearize(self, state: State, history, exact: bool = False):
         return None  # see contact_matrix

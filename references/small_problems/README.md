@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-One hundred and seventy-one small FEBio 4.0 input files for features the FEBio test suite
+One hundred and seventy-six small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -136,6 +136,13 @@ the `rigid lock` between an arm on an elastic block and a base, written by `gene
 `rl_lock_penalty`, `rl_lock_auglag` (augmented Lagrangian with `auto_penalty`), `rl_lock_auglag_bfgs`,
 `rl_lock_free_pair` and `rl_lock_free_pair_swapped` (the pinned build; `tests/test_rigid_lock.py`;
 docs/design/rigid_bodies.md, section 14);
+the clip's arm in small, written by `generate_clip.py`: the strip and block of `cp_strip_moved_block` with the
+block free and turned by a `rigid revolute joint` to a post that the input lifts, `cp_strip_joined_block`
+(`febio_dev/`; `tests/test_rigid_revolute.py`; docs/design/rigid_bodies.md, section 15); and the mini clip, two
+shell strips and a clip of three rigid bodies through the steps of the published procedure, stage a with the
+arms turned by revolute joints, `mc_clip_a`, and by `rigid_rotation`, `mc_clip_a_turned`, and stage b, a second
+step with the pressure reversed and the clip moved toward the strips, `mc_clip_b` and `mc_clip_b_turned`
+(`febio_dev/`; `tests/test_rigid_revolute.py`);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

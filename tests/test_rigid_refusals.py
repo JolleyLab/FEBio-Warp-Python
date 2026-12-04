@@ -21,7 +21,8 @@ what that comparison does not reach:
     gradients   the adjoint gradient of a displacement of the elastic block
                 with respect to its material parameters, against central
                 differences of the whole run, with a moved rigid body in
-                the model (static steps, a dynamic step, a joint). The
+                the model (static steps, a dynamic step), and the refusal
+                with a revolute joint, whose bodies have unknowns. The
                 values of the rigid motion are not parameters
 
 Tolerances. Centroid: sums of a few products of numbers of order 1, compared
@@ -96,11 +97,16 @@ class RefusalTests(unittest.TestCase):
         return motions, problems
 
     def test_the_stored_inputs_are_not_refused(self):
-        """The inputs the refusals below are made from: read without a problem."""
-        for case in ("bk_rigid_lid_moved", "bk_rigid_lid_joint", "se_patch_to_target"):
+        """The inputs the refusals below are made from: read without a problem.
+        The two bodies of the joint input are bodies with unknowns, which the
+        joint joins (constraints/rigid_revolute.py), and not geometry."""
+        for case in ("bk_rigid_lid_moved", "se_patch_to_target"):
             motions, problems = rigid_parts.rigid_motions(load(case))
             self.assertEqual(problems, {}, case)
             self.assertTrue(motions, case)
+        model = load("bk_rigid_lid_joint")
+        self.assertEqual(set(rigid_parts.rigid_unknowns(model)), {"lid", "base"})
+        self.assertEqual([j.name for j in rigid_parts.rigid_locks(model)], ["hinge"])
 
     def test_a_prescribed_condition_whose_dof_or_value_is_not_read(self):
         base = load("bk_rigid_lid_moved")
@@ -140,55 +146,52 @@ class RefusalTests(unittest.TestCase):
             self.refused(model, "lid", f"rigid condition {kind!r} is not read")
             self.assertFalse(inspect_model(model).runnable)
 
-    def test_a_connector_without_a_prescribed_rotation(self):
-        """Such a connector leaves its bodies to the loads, whatever the
-        fixed conditions say: both bodies are refused."""
+    def test_a_connector_of_another_type(self):
+        """A connector other than the lock and the revolute joint is not
+        built: both of its bodies are refused, whatever the fixed conditions
+        say, since it would act on them."""
         base = load("bk_rigid_lid_joint")
-        # The revolute joint with its rotation free.
-        model = copy.deepcopy(base)
-        entry(model, "hinge").set("prescribed_rotation", 0)
-        _, problems = self.refused(model, "lid", "without a prescribed rotation leaves the body to the loads")
-        self.assertIn("'rigid revolute joint'", problems["lid"])
-        self.assertIn("without a prescribed rotation", problems["base"])
-        # Another connector type, with the prescribed rotation still asked for
-        # (a `rigid lock` is read: tests/test_rigid_lock.py).
-        for kind in ("rigid spherical joint", "rigid spring"):
+        for kind in ("rigid spherical joint", "rigid spring", "rigid prismatic joint"):
             model = copy.deepcopy(base)
             entry(model, "hinge").attrs["type"] = kind
-            _, problems = self.refused(model, "lid", f"connector {kind!r} without a prescribed rotation")
-            self.assertIn("base", problems)
-        self.assertFalse(inspect_model(model).runnable)
+            _, problems = rigid_parts.rigid_motions(model)
+            self.assertIn(f"connector {kind!r} is not built", problems["lid"])
+            self.assertIn(f"connector {kind!r} is not built", problems["base"])
+            self.assertEqual(rigid_parts.rigid_unknowns(model), {})
+            self.assertFalse(inspect_model(model).runnable)
 
-    def test_a_joint_axis_that_is_not_a_positive_coordinate_axis(self):
-        """The joint places one rotation component of its body, so its axis
-        has to be x, y or z. An axis in the negative sense is refused as
-        well: FEBio runs it (the same joint turned the other way); here the
-        sign is not read, so the input is not run on a guess."""
+    def test_what_the_revolute_joint_reading_refuses(self):
+        """The parameters of FERigidRevoluteJoint that are not built, each
+        where it would act; and a joint without a prescribed rotation, which
+        is read."""
         base = load("bk_rigid_lid_joint")
-        for axis in ([1.0, 1.0, 0.0], [0.0, 0.6, 0.8], [-1.0, 0.0, 0.0], [0.0, 0.0, 0.0]):
+        for tag, value, text in (
+            ("moment", 0.5, "a prescribed moment (moment) is not built"),
+            ("force_damping", 1.0, "force damping (force_damping) is not built"),
+            ("moment_damping", 1.0, "moment damping (moment_damping) is not built"),
+            ("torsion_stiffness", 2.0, "a torsion stiffness (torsion_stiffness) is not built"),
+            ("laugon", "LAGMULT", "laugon LAGMULT (Lagrange multipliers) is not built"),
+            ("laugon", 2, "laugon LAGMULT (Lagrange multipliers) is not built"),
+            ("rotation", "0.2*t", "the rotation is not a number"),
+            ("body_b", "nothing", "body_a and body_b must be two rigid bodies"),
+        ):
             model = copy.deepcopy(base)
-            entry(model, "hinge").set("rotation_axis", np.array(axis))
-            _, problems = self.refused(model, "lid", "joint hinge: the rotation axis is not a coordinate axis")
-            # The other body is fixed in all six components and stays.
-            self.assertNotIn("base", problems)
-        # A positive coordinate axis of any length is read.
+            entry(model, "hinge").set(tag, value)
+            _, problems = rigid_parts.rigid_motions(model)
+            self.assertIn(f"rigid revolute joint hinge: {text}", problems["lid"], tag)
+            self.assertEqual(rigid_parts.rigid_locks(model), [], tag)
+            self.assertFalse(inspect_model(model).runnable, tag)
+        # Zero damping, moment and torsion stiffness, as FEBio's defaults: read.
         model = copy.deepcopy(base)
-        entry(model, "hinge").set("rotation_axis", np.array([2.5, 0.0, 0.0]))
-        motions, problems = rigid_parts.rigid_motions(model)
-        self.assertEqual(problems, {})
-        self.assertTrue(motions["lid"].moves)
-        # No rotation value: the same refusal.
+        for tag in ("moment", "force_damping", "moment_damping", "torsion_stiffness"):
+            entry(model, "hinge").set(tag, 0.0)
+        self.assertEqual(len(rigid_parts.rigid_locks(model)), 1)
+        # Without a prescribed rotation the joint holds the axis only: read.
         model = copy.deepcopy(base)
-        hinge = entry(model, "hinge")
-        hinge.children = [c for c in hinge.children if c.tag != "rotation"]
-        self.refused(model, "lid", "joint hinge")
-
-    def test_a_joint_to_something_that_is_not_a_rigid_body(self):
-        """The joint is not read then, and the component it would have
-        placed is left open."""
-        model = load("bk_rigid_lid_joint")
-        entry(model, "hinge").set("body_b", "nothing")
-        self.refused(model, "lid", "component Ru is neither fixed nor prescribed in step")
+        entry(model, "hinge").set("prescribed_rotation", 0)
+        (joint,) = rigid_parts.rigid_locks(model)
+        self.assertFalse(joint.prescribed_rotation)
+        self.assertTrue(inspect_model(model).runnable)
 
     def test_other_entries_of_the_rigid_section(self):
         """A rigid load or an initial condition acts on a body in ways that
@@ -221,45 +224,6 @@ class RefusalTests(unittest.TestCase):
             report = inspect_model(model)
             self.assertFalse(report.runnable)
             self.assertIn("a rigid shell part that moves", report.table())
-
-    def test_joints_that_are_not_one_body_on_a_body_the_input_sets(self):
-        base = load("bk_rigid_lid_joint")
-        # The other body has an open component: its angle is not known.
-        model = copy.deepcopy(base)
-        entry(model, "base fixed").set("Rz_dof", 0)
-        _, problems = self.refused(model, "lid", "joint hinge: the motion of 'base' is not set by the input")
-        self.assertIn("Rz is neither fixed nor prescribed", problems["base"])
-        # Two joints, each body placed by the other.
-        model = copy.deepcopy(base)
-        entry(model, "base fixed").set("Ru_dof", 0)
-        back = copy.deepcopy(entry(model, "hinge"))
-        back.attrs["name"] = "back"
-        back.set("body_a", "base")
-        back.set("body_b", "lid")
-        back.set("joint_origin", rigid_parts.volume_centroid(model, "base"))
-        rigid_section(model).children.append(back)
-        _, problems = rigid_parts.rigid_motions(model)
-        self.assertEqual(set(problems), {"lid", "base"})
-        # Whichever is refused first, the other loses the body its joint needs.
-        reasons = sorted(problems.values())
-        self.assertTrue(any("is itself placed by a joint" in r for r in reasons), reasons)
-        self.assertTrue(all("joint" in r for r in reasons), reasons)
-        # A rotation about another axis prescribed on the body the joint
-        # turns: a rotation vector does not add up by components.
-        model = copy.deepcopy(base)
-        rigid_section(model).children.append(prescribed("tilt", rigid_parts.ROTATION, "lid", "Rv"))
-        self.refused(model, "lid", "joint hinge: a rotation about another axis is prescribed")
-        # And on the other body.
-        model = copy.deepcopy(base)
-        rigid_section(model).children.append(prescribed("tilt", rigid_parts.ROTATION, "base", "Rw"))
-        motions, _ = self.refused(model, "lid", "joint hinge: a rotation about another axis is prescribed")
-        self.assertTrue(motions["base"].moves)
-        # The other body turned about the joint's own axis is read.
-        model = copy.deepcopy(base)
-        rigid_section(model).children.append(prescribed("turn", rigid_parts.ROTATION, "base", "Ru"))
-        motions, problems = rigid_parts.rigid_motions(model)
-        self.assertEqual(problems, {})
-        self.assertEqual(motions["lid"].steps[0][3].kind, "joint")
 
 
 # A unit cube cut into five tetrahedra (four at corners, of volume 1/6, and
@@ -436,7 +400,17 @@ class GradientTests(unittest.TestCase):
         self.displacement_driven("bk_rigid_lid_top_level")
 
     def test_a_joint(self):
-        self.displacement_driven("bk_rigid_lid_joint")
+        """Since December 2026 the joint is a term between two bodies with
+        unknowns (constraints/rigid_revolute.py), and the rigid system is
+        not followed by the adjoint: the gradient is refused, as for every
+        body with unknowns. Before, the body was placed at the joint's angle
+        and the gradient was taken."""
+        model = load("bk_rigid_lid_joint")
+        system = build_system(model, device=DEVICE)
+        _, states = run(system, keep_states=True)
+        output = largest_free_displacement(system, states[-1].u.numpy())
+        with self.assertRaisesRegex(NotImplementedError, "a rigid body with unknowns"):
+            check_parameter_gradients(system, output, rel_step=1e-4)
 
     def test_a_dynamic_step(self):
         """With mass, the displacement depends on E as well; the gradient

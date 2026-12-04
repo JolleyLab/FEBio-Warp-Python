@@ -146,6 +146,7 @@ from .in_run import (
     _mask_rows_and_columns,
     _positions,
     _stiffness_table,
+    add_force_off_rigid_nodes,
 )
 from .points import (
     ContactPoints,
@@ -437,8 +438,10 @@ class EdgeToSurfacePotential(Term):
         return OK
 
     def residual(self, state: State, history, out: wp.array) -> None:
-        """out += f, the repulsive nodal forces: an external force."""
-        self.potential.energy_force(self.x, out)
+        """out += f, the repulsive nodal forces: an external force (none on
+        the nodes of a rigid body with unknowns, as in FEBio:
+        in_run.add_force_off_rigid_nodes)."""
+        add_force_off_rigid_nodes(self, lambda f: self.potential.energy_force(self.x, f), out)
 
     def linearize(self, state: State, history, exact: bool = False):
         return None  # see contact_matrix

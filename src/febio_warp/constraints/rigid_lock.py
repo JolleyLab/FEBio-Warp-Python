@@ -154,18 +154,30 @@ class RigidLockTerm(Term):
         ea, eb = self.e0 @ Qa.T, self.e0 @ Qb.T
         return ra, za, ea, rb, zb, eb
 
-    @staticmethod
-    def _gap(ra, za, ea, rb, zb, eb) -> tuple:
+    def _gap(self, kin, state: State) -> tuple:
+        """(c, ksi): the gap of the joint origins and the angle vector. The
+        lock: ksi = 1/2 sum_i ea_i x eb_i."""
+        ra, za, ea, rb, zb, eb = kin
         c = rb + zb - ra - za
         ksi = 0.5 * np.cross(ea, eb).sum(axis=0)
         return c, ksi
+
+    def _rotation_blocks(self, kin, state: State) -> tuple:
+        """(Wba, Wab) of the rotation rows of the stiffness. The lock:
+        1/2 sum_i skew(eb_i) skew(ea_i^t) and 1/2 sum_i skew(ea_i)
+        skew(eb_i^t), with the axes at time t those of the iterate at
+        alpha_f 1."""
+        ra, za, ea, rb, zb, eb = kin
+        Wba = 0.5 * sum(_skew(eb[j]) @ _skew(ea[j]) for j in range(3))
+        Wab = 0.5 * sum(_skew(ea[j]) @ _skew(eb[j]) for j in range(3))
+        return Wba, Wab
 
     def _forces(self, state: State) -> tuple:
         """(fa, fb, F, kinematics): the load vector of each body, as six
         numbers (FERigidLock::LoadVector)."""
         kin = self._kinematics(state)
         ra, za, ea, rb, zb, eb = kin
-        c, ksi = self._gap(*kin)
+        c, ksi = self._gap(kin, state)
         F = self.L + c * self.eps
         M = self.U + ksi * self.ups
         fa = np.concatenate([F, np.cross(za, F) + M])
@@ -194,8 +206,9 @@ class RigidLockTerm(Term):
     def stiffness(self, state: State) -> np.ndarray:
         """(12, 12) the matrix FEBio assembles: -alpha times the ke of
         FERigidLock::StiffnessMatrix, at alpha = 1."""
-        ra, za, ea, rb, zb, eb = self._kinematics(state)
-        c, ksi = self._gap(ra, za, ea, rb, zb, eb)
+        kin = self._kinematics(state)
+        ra, za, ea, rb, zb, eb = kin
+        c, ksi = self._gap(kin, state)
         eps, ups = self.eps, self.ups
         F = self.L + c * eps
         I = np.eye(3)
@@ -203,8 +216,7 @@ class RigidLockTerm(Term):
         # At alpha = 1 the arms and axes at time t are those of the iterate.
         Zat, Zbt = Za, Zb
         Fh = _skew(F)
-        Wba = 0.5 * sum(_skew(eb[j]) @ _skew(ea[j]) for j in range(3))
-        Wab = 0.5 * sum(_skew(ea[j]) @ _skew(eb[j]) for j in range(3))
+        Wba, Wab = self._rotation_blocks(kin, state)
         ke = np.block(
             [
                 [-eps * I, eps * Zat, eps * I, -eps * Zbt],
@@ -238,7 +250,7 @@ class RigidLockTerm(Term):
         lock = self.lock
         if lock.laugon != 1:
             return True
-        c, ksi = self._gap(*self._kinematics(state))
+        c, ksi = self._gap(self._kinematics(state), state)
         normF0 = float(np.linalg.norm(self.L))
         Lm = self.L + c * self.eps
         normF1 = float(np.linalg.norm(Lm))

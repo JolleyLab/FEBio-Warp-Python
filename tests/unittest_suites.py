@@ -88,6 +88,7 @@ DOMAINS = {
         "test_contact_febio_dev.py",
         "test_contact_from_model.py",
         "test_contact_moved_rigid.py",
+        "test_rigid_revolute.py",
         "test_contact_in_run.py",
         "test_contact_intersections.py",
         "test_contact_objectives.py",
@@ -107,6 +108,7 @@ DOMAINS = {
     "constraints": (
         "test_constraint_terms.py",
         "test_rigid_lock.py",
+        "test_rigid_revolute.py",
         "test_augmentation_hook.py",
         "test_linear_constraints_bc.py",
         "test_normal_displacement.py",
@@ -126,6 +128,7 @@ DOMAINS = {
         "test_rigid_lock.py",
         "test_rigid_moved.py",
         "test_rigid_refusals.py",
+        "test_rigid_revolute.py",
         "test_rigid_unknowns.py",
         "test_rigid_wall.py",
         "test_sliding_elastic.py",

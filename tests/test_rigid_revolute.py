@@ -1,0 +1,259 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The `rigid revolute joint` connector and a contact potential on a free rigid body (Handoff T, T3 and T4).
+
+constraints/rigid_revolute.py builds the joint as a term between two bodies
+with unknowns, as FEBio has it (FERigidRevoluteJoint); contact/in_run.py
+leaves the force of a contact potential off the nodes of such a body, as
+FEBio does. Against FEBio develop at a2a2bdac (`febio_dev/` of
+references/small_problems), with FEBio's value in every area:
+
+    joined block  `cp_strip_joined_block`: the strip and block of
+                  `cp_strip_moved_block` (tests/test_contact_moved_rigid.py)
+                  with the block free in all six components, turned and
+                  lifted into the strip by a revolute joint (penalty form,
+                  prescribed rotation) to a post that the input lifts. The
+                  arm of the clip in small, with a contact potential on a
+                  body with unknowns. FEBio's iterations in each of the 20
+                  time steps, its logged displacement and stress
+    mini clip a   `mc_clip_a`: stage a of the mini clip (generate_clip.py,
+                  `mini_clip`): two shell strips and a clip of three rigid
+                  bodies, a dynamic step with mass damping, the arms turned
+                  by two revolute joints (augmented Lagrangian, prescribed
+                  rotation, auto_penalty) and three contact potentials, one
+                  of them on an arm. FEBio's iterations in each of the 20
+                  time steps, its 46 augmentation reports (6 of which raise
+                  a penalty), its logged displacements and stress
+    turned        `mc_clip_a_turned`: the same with the arms turned by
+                  `rigid_rotation`, the reading this code had of the joints
+                  before; FEBio's iterations, displacements and stress
+    mini clip b   `mc_clip_b` and `mc_clip_b_turned`: stage b, a second
+                  dynamic step in which a second pressure reverses the load
+                  on the strips and the clip moves toward them, so that the
+                  second contact potential acts on the posterior arm.
+                  FEBio's iterations in each of the 40 time steps; on
+                  `mc_clip_b` its 86 augmentation reports in order, with
+                  the same six raised penalties
+    reading       the joint as read: FEBio's basis from rotation_axis and
+                  transverse_axis (a transverse axis along the rotation
+                  axis leaves e1 and e2 zero, as in the clip input), the
+                  load curve of the rotation, the steps
+
+What the cases found. FEContactPotential::LoadVector assembles with
+FEGlobalVector::Assemble(lm, fe), which skips the negative equation number
+of a rigid node, so the contact force on a body with unknowns never reaches
+the body, while StiffnessMatrix carries the stiffness to it. Without that,
+`cp_strip_joined_block` leaves FEBio in the second time step, the first with
+contact (5.2e-4 of the largest displacement; one iteration apart in four
+time steps). And FEBio's symmetric matrix formats keep one triangle of the
+joint's matrix, which is not symmetric: the upper with the skyline solver
+(the pinned build of `bk_rigid_lid_joint`, tests/test_rigid_moved.py, and of
+tests/test_rigid_lock.py), the lower with MKL Pardiso
+(CompactSymmMatrix::Assemble), the solver of FEBio develop's references.
+This code follows the skyline's (constraints/rigid_lock.py); the joined
+block is therefore stored with a non-symmetric matrix, as the clip input
+has.
+
+Stage b. While the reversed pressure carries the strips through their
+flat state (times 0.0115 to 0.0175) the logged values move apart from
+FEBio's, up to 6.7e-8 (displacement) and 9.3e-7 (stress) at 0.014 to
+0.0145, and come back to 7e-13 by the end of the step. Round-off, made
+larger where the nearly flat strips are soft: this code's own runs on CPU
+and on a P100 differ by as much there (2e-8 and 3e-7) with the same
+iterations. Compared there at SNAP_STATES and SNAP_STRESS.
+
+Tolerances. Measured December 4, 2026, relative to the largest logged
+value: joined block 1.5e-12 (displacement) and 7.2e-12 (stress) on CPU, 1.5e-12
+and 8.5e-12 on a P100; mini clip a 3.2e-12, 2.3e-12 (the arms) and 2.7e-11 on
+CPU, 6.0e-12, 2.3e-12 and 5.7e-11 on a P100. Compared at 1e-10, and the
+stress of the strips at 1e-9: in the first time steps, where Broyden takes
+11 and 17 iterations and the stress is still small, it moves from run to
+run and between devices, up to 1.3e-10 (stage a on a P100, stage b with
+the arms turned on CPU, December 4). The
+augmentation reports: FEBio prints seven digits; gaps and angles within
+5e-7 relative, compared at 1e-6. The relative change of the moment norm is
+left out: where the multiplier and the penalty term nearly cancel it is a
+ratio of order 1e4 and carries round-off (2.5e-6 apart).
+"""
+
+import json
+import pathlib
+import unittest
+
+import numpy as np
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from febio_warp.analysis.choices import FEBIO
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.constraints.rigid_parts import RigidRevoluteJoint, rigid_locks, rigid_unknowns
+from febio_warp.constraints.rigid_revolute import RigidRevoluteJointTerm
+from febio_warp.io import read_feb
+from febio_warp.output.logdata import log_records, record_values
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+STATES = 1e-10
+#: The stress of the strips of the mini clip (see the module text).
+STRESS = 1e-9
+REPORTS = 1e-6
+#: Stage b: the times at which the strips pass through flat, and the
+#: tolerances there (see above).
+SNAP = (0.0115 - 1e-9, 0.0175 + 1e-9)
+SNAP_STATES = 2e-7
+SNAP_STRESS = 3e-6
+
+#: FEBio develop's iterations in each time step.
+FEBIO_ITERATIONS = {
+    "cp_strip_joined_block": [4, 21, 7, 7, 6, 7, 7, 7, 9, 9, 9, 9, 8, 8, 8, 8, 8, 10, 9, 10],
+    "mc_clip_a": [11, 17, 9, 6, 7, 7, 7, 7, 6, 4, 4, 4, 2, 3, 2, 2, 2, 2, 2, 2],
+    "mc_clip_a_turned": [8, 10, 9, 6, 7, 7, 7, 7, 6, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+}
+#: Stage b: stage a, then the 20 time steps of the second step.
+_STEP_2 = [7, 8, 10, 12, 12, 13, 12, 11, 8, 8, 4, 4, 4, 4, 5, 5, 5, 6, 7, 7]
+FEBIO_ITERATIONS["mc_clip_b"] = FEBIO_ITERATIONS["mc_clip_a"] + _STEP_2
+FEBIO_ITERATIONS["mc_clip_b_turned"] = FEBIO_ITERATIONS["mc_clip_a_turned"] + _STEP_2
+MC_CLIP_B_REPORTS = 86
+
+#: FEBio develop's augmentation reports on `mc_clip_a` (its log of
+#: December 4, 2026): 46, the first eight as (joint, angle, the moment
+#: penalty after it). Each joint's moment penalty is raised three times
+#: (auto_penalty: reports 0 to 7), to 7.933467e6; the gap stays zero and the
+#: force penalty 5.
+MC_CLIP_A_REPORTS = 46
+MC_CLIP_A_FIRST = [
+    ("Revolute Anterior", 1.586693e-02, 7.933467e02),
+    ("Revolute Posterior", 1.586693e-02, 7.933467e02),
+    ("Revolute Anterior", 3.869883e-05, 7.933467e02),
+    ("Revolute Posterior", 3.869883e-05, 7.933467e02),
+    ("Revolute Anterior", 1.669699e-04, 7.933467e04),
+    ("Revolute Posterior", 1.669699e-04, 7.933467e04),
+    ("Revolute Anterior", 1.238845e-04, 7.933467e06),
+    ("Revolute Posterior", 1.238845e-04, 7.933467e06),
+]
+
+
+def run_case(case):
+    ref = json.loads((CASES / "febio_dev" / f"{case}.json").read_text())
+    model = read_feb(CASES / ref["input"])
+    system = build_system(model, device=DEVICE, **FEBIO)
+    joints = [t for t in system.all_terms if isinstance(t, RigidRevoluteJointTerm)]
+    reports = []
+    for joint in joints:
+        augment = joint.augment
+
+        def logged(state, naug, joint=joint, augment=augment):
+            before = len(joint.augment_log)
+            converged = augment(state, naug)
+            if len(joint.augment_log) > before:  # AUGLAG only, as FEBio's reports
+                _, _, gap, _, angle, _ = joint.augment_log[-1]
+                reports.append((joint.lock.name, gap, angle, joint.eps, joint.ups))
+            return converged
+
+        joint.augment = logged
+    results = run(system)
+    times = np.array([s.time for s in results.states])
+    records = [r for r in log_records(model) if r.file is None and not r.problem]
+    out = []
+    for r, theirs in zip(records, ref["records"], strict=True):
+        at = [int(np.argmin(abs(times - t))) for t in theirs["times"]]
+        np.testing.assert_allclose(times[at], theirs["times"], rtol=0, atol=1e-9)
+        mine = np.array([record_values(model, r, results.states[k]) for k in at])
+        out.append((r.names, np.array(theirs["times"]), mine, np.array(theirs["values"])))
+    return system, results, out, reports
+
+
+class AgainstFEBioDevelop(unittest.TestCase):
+    def check(self, case):
+        system, results, records, reports = run_case(case)
+        self.assertEqual(system.choices["contact"], "febio-dev")
+        self.assertEqual([s.iterations for s in results.states[1:]], FEBIO_ITERATIONS[case])
+        for names, times, mine, logged in records:
+            snap = (times >= SNAP[0]) & (times <= SNAP[1]) if case.startswith("mc_clip_b") else times < 0
+            loose = SNAP_STRESS if names[0] == "sx" else SNAP_STATES
+            with self.subTest(record=";".join(names)):
+                scale = abs(logged).max()
+                tight = STRESS if names[0] == "sx" and case.startswith("mc_clip") else STATES
+                self.assertLessEqual(abs(mine - logged)[~snap].max(), tight * scale)
+                if snap.any():
+                    self.assertLessEqual(abs(mine - logged)[snap].max(), loose * scale)
+        return reports
+
+    @comprehensive_tier("a static run of 20 time steps with contact on a free body; seconds on CPU")
+    def test_joined_block(self):
+        reports = self.check("cp_strip_joined_block")
+        self.assertEqual(reports, [])  # penalty form: no augmentations, as in FEBio's log
+
+    @comprehensive_tier("a dynamic run of 20 time steps, two joints, three contact potentials; seconds on CPU")
+    def test_mini_clip_stage_a(self):
+        reports = self.check("mc_clip_a")
+        self.assertEqual(len(reports), MC_CLIP_A_REPORTS)
+        for (name, gap, angle, _eps, ups), (their_name, their_angle, their_ups) in zip(reports, MC_CLIP_A_FIRST):
+            with self.subTest(joint=name, angle=their_angle):
+                self.assertEqual(name, their_name)
+                self.assertEqual(gap, 0.0)
+                self.assertLessEqual(abs(angle - their_angle), REPORTS * their_angle)
+                self.assertLessEqual(abs(ups - their_ups), REPORTS * their_ups)
+        self.assertTrue(all(r[1] < 1e-12 and r[3] == 5.0 for r in reports))
+        self.assertTrue(all(abs(r[4] - 7.933467e06) <= REPORTS * 7.933467e06 for r in reports[6:]))
+
+    @comprehensive_tier("the mini clip with the arms turned by the input; seconds on CPU")
+    def test_mini_clip_stage_a_turned(self):
+        self.check("mc_clip_a_turned")
+
+    @comprehensive_tier("the mini clip through its second step; seconds on CPU")
+    def test_mini_clip_stage_b(self):
+        reports = self.check("mc_clip_b")
+        self.assertEqual(len(reports), MC_CLIP_B_REPORTS)
+        self.assertEqual([r[0] for r in reports[:2]], ["Revolute Anterior", "Revolute Posterior"])
+        self.assertTrue(all(r[1] < 1e-12 and r[3] == 5.0 for r in reports))
+        self.assertTrue(all(abs(r[4] - 7.933467e06) <= REPORTS * 7.933467e06 for r in reports[6:]))
+
+    @comprehensive_tier("the mini clip through its second step, arms turned by the input; seconds on CPU")
+    def test_mini_clip_stage_b_turned(self):
+        self.check("mc_clip_b_turned")
+
+
+class Reading(unittest.TestCase):
+    def test_the_joints_of_the_mini_clip(self):
+        model = read_feb(CASES / "inputs" / "mc_clip_a.feb")
+        joints = rigid_locks(model)
+        self.assertEqual([j.name for j in joints], ["Revolute Anterior", "Revolute Posterior"])
+        self.assertTrue(all(isinstance(j, RigidRevoluteJoint) for j in joints))
+        anterior, posterior = joints
+        self.assertEqual((anterior.body_a, anterior.body_b), ("Clip-Anterior", "Clip-Base"))
+        self.assertTrue(anterior.prescribed_rotation)
+        self.assertEqual((anterior.rotation, posterior.rotation), (1.22173, -1.22173))
+        self.assertEqual(anterior.rotation_lc, 1)
+        self.assertEqual((anterior.laugon, anterior.force_penalty, anterior.auto_penalty), (1, 5.0, True))
+        self.assertIsNone(anterior.steps)
+        # rotation_axis and transverse_axis are both x in the input: FEBio's
+        # e2 = unit(e0 x e1) is zero (vec3d::unit leaves it), and so is e1.
+        np.testing.assert_array_equal(anterior.axes, [[1, 0, 0], [0, 0, 0], [0, 0, 0]])
+        np.testing.assert_array_equal(anterior.origin, [-1.0, 0.4, -3.0])
+        self.assertEqual(set(rigid_unknowns(model)), {"Clip-Anterior", "Clip-Posterior", "Clip-Base"})
+
+    def test_defaults_and_basis(self):
+        """FERigidRevoluteJoint's defaults: AUGLAG, rotation_axis (0, 0, 1),
+        transverse_axis (1, 0, 0), penalties 1, no prescribed rotation."""
+        model = read_feb(CASES / "inputs" / "bk_rigid_lid_joint.feb")
+        hinge = next(
+            c for r in model.other_sections if r.tag == "Rigid" for c in r.children if c.tag == "rigid_connector"
+        )
+        hinge.children = [c for c in hinge.children if c.tag in ("body_a", "body_b")]
+        (joint,) = rigid_locks(model)
+        self.assertEqual((joint.laugon, joint.force_penalty, joint.moment_penalty), (1, 1.0, 1.0))
+        self.assertFalse(joint.prescribed_rotation)
+        np.testing.assert_allclose(joint.axes, [[0, 0, 1], [1, 0, 0], [0, 1, 0]], atol=0)
+        report = inspect_model(model)
+        self.assertIn("augmented Lagrangian: holds the axis,", report.table())
+
+    def test_the_rotation_on_its_load_curve(self):
+        """theta(t) = rotation times its curve: 0 to 1 by 0.01, held."""
+        model = read_feb(CASES / "inputs" / "mc_clip_a.feb")
+        system = build_system(model, device="cpu", **FEBIO)
+        anterior = next(t for t in system.all_terms if isinstance(t, RigidRevoluteJointTerm))
+        self.assertAlmostEqual(anterior.angle(0.005), 0.5 * 1.22173, places=12)
+        self.assertAlmostEqual(anterior.angle(0.02), 1.22173, places=12)
+
+
+if __name__ == "__main__":
+    unittest.main()

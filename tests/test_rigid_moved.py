@@ -26,18 +26,18 @@ them (decision W1 (a) of docs/design/valve_workflow.md). What is covered:
     dynamic     `bk_rigid_lid_dynamic`: the lid moved through an implicit
                 dynamic step; the elastic block has mass, the lid none
     joint       `bk_rigid_lid_joint`: the lid turned by a rigid revolute
-                joint with a prescribed rotation. FEBio enforces the angle
-                by a penalty with augmentations; here the body is placed at
-                the angle
+                joint with a prescribed rotation. Since December 2026 the
+                joint is a term, as in FEBio (constraints/rigid_revolute.py),
+                and its two bodies are bodies with unknowns, not geometry:
+                FEBio's iterations and augmentations, and its log
     reading     the motion read from an input, the rotation and the centroid
-                written out, a fixed component that a joint does not turn,
+                written out, a fixed component of a body that a joint joins,
                 and what is refused: a body with a component the input
                 leaves open, among them one that FEBio opens when a
                 condition declared in a step ends although a fixed
-                condition of the model names it; a joint away from the
-                center of mass; `relative` on some rotations only (an error
-                in FEBio); a prescribed nodal condition on a rigid node (an
-                error in FEBio)
+                condition of the model names it; `relative` on some
+                rotations only (an error in FEBio); a prescribed nodal
+                condition on a rigid node (an error in FEBio)
     coverage    the report gives the inputs as runnable, names a body that
                 can move as not supported, and says where a fixed nodal
                 condition has no effect on rigid nodes
@@ -56,11 +56,12 @@ iterate: observed on CPU and on a Quadro RTX 8000, relative to the largest
 value, 1.0e-10 and 1.7e-10 (`moved`), 2.3e-12 and 5.7e-13 (`top level`),
 2.6e-12 and 6.3e-13 (`dynamic`); compared at 1e-9. Iterations per analysis
 step are compared with FEBio's within 2: FEBio's are 15, 15, 16, 15
-(`moved`), 15, 10 (`top level`) and 30 (`dynamic`). `joint`: FEBio's angle
-is within the joint's `angtol`, 1e-8 rad, of the prescribed one, on a lever
-of about 1 and a largest displacement of 0.2: observed 4.7e-8 relative,
-compared at 1e-6. Its iterations are not compared: FEBio's 21 include those
-of its augmentations, which have no counterpart here.
+(`moved`), 15, 10 (`top level`) and 30 (`dynamic`). `joint`: FEBio's
+iterations in each of its five time steps (5, 3, 5, 4, 4, with the seven
+augmentations, two of which raise a penalty), rerun December 4, 2026 on the
+pinned build for its log; observed 4.0e-12 (displacement) and 1.9e-12
+(stress) relative on CPU, compared at 1e-10. Until then the lid was placed
+at the angle (within the joint's angtol of FEBio, compared at 1e-6).
 """
 
 import copy
@@ -73,7 +74,8 @@ import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.constraints import rigid_parts
+from febio_warp.constraints import rigid_parts, rigid_system
+from febio_warp.constraints.rigid_revolute import RigidRevoluteJointTerm
 from febio_warp.discretization.fields import PRESCRIBED, build_field_table
 from febio_warp.io import read_feb
 from febio_warp.model import Record
@@ -81,7 +83,11 @@ from febio_warp.model import Record
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
 MOVED = 1e-9
-JOINT = 1e-6
+JOINT = 1e-10
+#: FEBio 4.13.0 on `bk_rigid_lid_joint`, the pinned build: iterations per
+#: time step, augmentations of the joint, and the penalties it raised.
+JOINT_ITERATIONS = [5, 3, 5, 4, 4]
+JOINT_AUGMENTATIONS = 7
 # Iterations of an analysis step against FEBio's: a count is a sum of
 # decisions at thresholds; one time step of `moved` differs by one.
 COUNT = 2
@@ -201,14 +207,17 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_revolute_joint_with_a_prescribed_rotation(self):
         ref, model = load("bk_rigid_lid_joint")
-        results = run(build_system(model, device=DEVICE))
+        system = build_system(model, device=DEVICE)
+        results = run(system)
+        self.assertEqual([s.iterations for s in results.states[1:]], JOINT_ITERATIONS)
         du, ds = against_febio(self, ref, model, results)
         self.assertLess(du, JOINT)
         self.assertLess(ds, JOINT)
-        # body_a turns by minus the joint's rotation.
-        table = build_field_table(model)
-        q = table.rigid_motions["lid"].components(model, table.rigid_motions, 0, 1.0)
-        np.testing.assert_allclose(q, [0, 0, 0, -0.2, 0, 0], atol=1e-15)
+        (joint,) = [t for t in system.all_terms if isinstance(t, RigidRevoluteJointTerm)]
+        self.assertEqual(len(joint.augment_log), JOINT_AUGMENTATIONS)
+        # body_a turns by minus the joint's rotation, to the joint's angtol.
+        rotation = system.rigid.Q[[b.material for b in system.rigid.bodies].index("lid")]
+        np.testing.assert_allclose(rigid_system.rotation_vector(rotation), [-0.2, 0, 0], atol=1e-7)
 
 
 class ReadingTests(unittest.TestCase):
@@ -335,14 +344,6 @@ class ReadingTests(unittest.TestCase):
         report = inspect_model(loose)
         self.assertTrue(report.runnable, report.table())
         self.assertIn("rigid body with unknowns", report.table())
-        # A joint whose origin is not the center of mass of the body it turns.
-        _, hinged = load("bk_rigid_lid_joint")
-        hinged = copy.deepcopy(hinged)
-        hinged.material("lid").params.set("center_of_mass", np.array([0.6, 0.5, 1.0]))
-        motions, problems = rigid_parts.rigid_motions(hinged)
-        self.assertNotIn("lid", motions)
-        self.assertIn("not the center of mass", problems["lid"])
-        self.assertIn("base", motions)
         # `relative` on one prescribed rotation and not on all three
         # components: FEBio stops with "All or none rigid rotations must
         # have relative flag set" (seen in FEBio 4.13.0 on this change).
@@ -433,14 +434,15 @@ class ReadingTests(unittest.TestCase):
     def test_a_joint_does_not_turn_a_fixed_component(self):
         """The joint input with Ru of the lid fixed as well. In FEBio the
         component has no equation and the joint stays 0.2 rad from its
-        angle to the end (seen in FEBio 4.13.0); here the lid is fixed."""
+        angle to the end (seen in FEBio 4.13.0). Here too: both bodies have
+        unknowns, which the joint joins, and Ru of the lid is fixed."""
         _, hinged = load("bk_rigid_lid_joint")
         hinged = copy.deepcopy(hinged)
         fixed = next(c for r in hinged.other_sections if r.tag == "Rigid" for c in r.children if c.name == "lid fixed")
         fixed.set("Ru_dof", 1)
-        motions, problems = rigid_parts.rigid_motions(hinged)
-        self.assertEqual(problems, {})
-        self.assertFalse(motions["lid"].moves)
+        unknowns = rigid_parts.rigid_unknowns(hinged)
+        self.assertEqual(set(unknowns), {"lid", "base"})
+        self.assertEqual([how.kind for how in unknowns["lid"].steps[0]], ["fixed"] * 6)
 
 
 class CoverageTests(unittest.TestCase):
@@ -449,7 +451,6 @@ class CoverageTests(unittest.TestCase):
             ("bk_rigid_lid_moved", 3),
             ("bk_rigid_lid_top_level", 3),
             ("bk_rigid_lid_dynamic", 3),
-            ("bk_rigid_lid_joint", 1),
         ):
             _, model = load(case)
             report = inspect_model(model)
@@ -460,8 +461,9 @@ class CoverageTests(unittest.TestCase):
             # The report says where FEBio's rule moves the body: step 3 of
             # the first input, and nowhere in the second.
             self.assertEqual(table.count("return to zero"), 1 if case == "bk_rigid_lid_moved" else 0)
-        self.assertIn("body_a is placed at the angle", table)
-        self.assertIn("the body is fixed in all six components", table)
+        report = inspect_model(load("bk_rigid_lid_joint")[1])
+        self.assertTrue(report.runnable, report.table())
+        self.assertIn("holds the axis and the prescribed angle", report.table())
 
 
 if __name__ == "__main__":

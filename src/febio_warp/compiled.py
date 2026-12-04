@@ -143,11 +143,14 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
             )
         return NOT_SUPPORTED, ""
     if record.tag == "rigid_connector" and record.type == RIGID_REVOLUTE:
-        if body("body_a") in moved and body("body_b") in moved:
-            return (
-                IMPLEMENTED,
-                "prescribed rotation: body_a is placed at the angle; FEBio follows it by a penalty with augmentations",
+        if body("body_a") in unknowns and body("body_b") in unknowns:
+            laugon = str(record.get("laugon", 1)).strip().upper()
+            form = "penalty" if laugon in ("0", "PENALTY") else "augmented Lagrangian"
+            what = (
+                "the axis and the prescribed angle" if int(float(record.get("prescribed_rotation", 0))) else "the axis"
             )
+            return IMPLEMENTED, f"{form}: holds {what}, with FEBio's tangent (constraints/rigid_revolute.py)"
+        return NOT_SUPPORTED, ""
     return NOT_SUPPORTED, ""
 
 

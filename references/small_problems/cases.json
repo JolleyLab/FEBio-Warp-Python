@@ -1478,6 +1478,17 @@
   ]
  },
  {
+  "case": "cp_strip_joined_block",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid body",
+   "rigid_displacement",
+   "rigid revolute joint",
+   "elastic-shell"
+  ]
+ },
+ {
   "case": "rl_lock_penalty",
   "tier": 2,
   "tags": [
@@ -1525,6 +1536,56 @@
    "rigid_connector",
    "rigid_rotation",
    "rigid_moment TARGET"
+  ]
+ },
+ {
+  "case": "mc_clip_a_turned",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid_rotation",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement"
+  ]
+ },
+ {
+  "case": "mc_clip_a",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement"
+  ]
+ },
+ {
+  "case": "mc_clip_b_turned",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid_rotation",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
+  "case": "mc_clip_b",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
   ]
  }
 ]
