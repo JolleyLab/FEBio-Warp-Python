@@ -13,6 +13,8 @@ generated; nothing here is patient data. See
 | `generate.py` | Writes the input files and the index `cases.json` |
 | `shell_closed_forms.json` | The closed form of each `sh_cf_*` input, with its quantity and regime, written by `generate.py` from `generate_shell_closed_forms.py` |
 | `make_references.py` | Runs FEBio on each input and writes the reference. It records FEBio's output and checks nothing |
+| `febio_warp/*.json` | Runs of FEBio-Warp itself on an input, for settings that have no FEBio reference (the preset `febio_warp`): iterations, augmentation reports, attached nodes of each sticky interface, and the logged records in the layout of `febio/`, with the hash of the input, the commit, the device and the linear solver. Not a reference for the mechanics; it holds what this code does. Remade only from a new run, with the reason given here. `mc_clip_d.json`: a Tesla P100 with cuDSS, open `main` at `c2b43ee`, December 4, 2026 (tests/test_rigid_revolute.py, `OnThePreset`) |
+| `make_own_runs.py` | Writes `febio_warp/<case>.json` from a run of this code (`--only CASE --device DEVICE`) |
 
 ```bash
 python references/small_problems/generate.py
