@@ -59,6 +59,9 @@ references/small_problems), with FEBio's value in every area:
                   form), against a run of this code stored in
                   `febio_warp/` (make_own_runs.py): counts equal, values
                   to round-off grown in the release (`OnThePreset`)
+    chords        `mc_clip_chords`, stage d with leaflet self-contact and
+                  chords, on the preset, against its own stored run
+                  (`MiniClipWithChords`)
     valve size    `mc_clip_valve_b`, the clip at the size of the G4 NT,
                   through step 2 on the preset, against its own stored run
                   (`ValveSizedClip`, all tier)
@@ -344,6 +347,53 @@ class OnThePreset(unittest.TestCase):
             with self.subTest(record=";".join(r.names)):
                 self.assertLessEqual(abs(mine - logged)[~release].max(), OWN_BEFORE * scale)
                 self.assertLessEqual(abs(mine - logged)[release].max(), OWN_RELEASE * scale)
+
+
+#: The stored run of `mc_clip_chords`, every logged state.
+CHORDS_STATES = 1e-8
+
+
+class MiniClipWithChords(unittest.TestCase):
+    """`mc_clip_chords` (generate_clip.py, `chords_clip`): stage d of the mini
+    clip (`mc_clip_d`'s procedure, density 0.01) with each strip in contact
+    with itself and two chords (linear trusses) from each strip's free edge
+    to a fixed papillary tip below the clip, with the preset of this code,
+    against a run of this code stored in `febio_warp/mc_clip_chords.json`
+    (make_own_runs.py; a Tesla P100, cuDSS, December 4, 2026): counts equal
+    (time steps, iterations, augmentation reports, attached nodes per arm in
+    every state, each arm holding at the end), every logged value within
+    1e-8 of the largest of its record. No FEBio reference (Handoff AA, rung
+    2b): leaflet self-contact and chords beside the grasp and the release.
+
+    Two P100s took the same counts and agreed to 3e-11, a CPU run to 5e-10,
+    the release included. The chords hang beside the clamped end, where the
+    strips move little, and carry little (|sx| below 0.21 kPa over the run,
+    in compression as well, which FEBio's linear truss carries)."""
+
+    @comprehensive_tier("the mini clip with chords through its release on the preset; about 15 s on a P100")
+    def test_stage_d(self):
+        stored = json.loads((CASES / "febio_warp" / "mc_clip_chords.json").read_text())
+        path = CASES / stored["input"]
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), stored["input_sha256"])
+        model = read_feb(path)
+        system = build_system(model, device=DEVICE, **FEBIO_WARP)
+        joints = [t for t in system.all_terms if isinstance(t, RigidLockTerm)]
+        results = run(system)
+        states = results.states
+        self.assertEqual([s.iterations for s in states[1:]], stored["iterations"])
+        self.assertEqual(sum(len(j.augment_log) for j in joints), stored["augmentation_reports"])
+        for name, counts in stored["attached"].items():
+            with self.subTest(interface=name):
+                self.assertEqual([s.contact.get(name, {}).get("attached nodes", 0) for s in states], counts)
+                self.assertGreater(counts[-1], 0)
+        np.testing.assert_allclose([s.time for s in states], stored["times"], rtol=0, atol=1e-12)
+        records = [r for r in log_records(model) if r.file is None and not r.problem]
+        self.assertIn(["sx", "sy", "sz", "sxy", "syz", "sxz"], [r.names for r in records[3:]])  # the chords
+        for r, theirs in zip(records, stored["records"], strict=True):
+            mine = np.array([record_values(model, r, s) for s in states])
+            logged = np.array(theirs["values"])
+            with self.subTest(record=";".join(r.names)):
+                self.assertLessEqual(abs(mine - logged).max(), CHORDS_STATES * abs(logged).max())
 
 
 #: The stored run of `mc_clip_valve_b`: its end state, at round-off.

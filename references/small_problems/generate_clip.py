@@ -599,7 +599,7 @@ zero, so this case is not a continuation of the stages stored at 1e-7.
 
 def mini_clip(
     stage="a", joints=True, lift=None, grasp="step", density=CLIP_DENSITY, geometry=MINI, pressure=CLIP_PRESSURE,
-    clip_contact="published", note="",
+    clip_contact="published", note="", self_contact=False, chords=False,
 ):
     """The mini clip: the edge-to-edge clip procedure on two shell strips.
 
@@ -928,6 +928,57 @@ def mini_clip(
         if stage >= "c"
         else []
     )
+    # self_contact: each strip's surface in contact with itself, with the
+    # values of the folded leaflet of vl_fold_truss_chords (generate_trusses.py),
+    # beside the strip-to-strip potential: the leaflet self-contact of the
+    # valve models.
+    selves = (
+        [
+            '\t\t<SurfacePair name="Self Anterior">\n\t\t\t<primary>anterior</primary>\n'
+            "\t\t\t<secondary>anterior</secondary>\n\t\t</SurfacePair>",
+            '\t\t<SurfacePair name="Self Posterior">\n\t\t\t<primary>posterior</primary>\n'
+            "\t\t\t<secondary>posterior</secondary>\n\t\t</SurfacePair>",
+        ]
+        if self_contact
+        else []
+    )
+    self_contacts = [
+        f'\t\t<contact name="{name}" surface_pair="{name}" type="contact potential">\n'
+        "\t\t\t<kc>2</kc>\n\t\t\t<p>4</p>\n\t\t\t<R_in>0.2</R_in>\n"
+        "\t\t\t<R_out>0.5</R_out>\n\t\t\t<R0_min>0</R0_min>\n\t\t\t<w_tol>0.6</w_tol>\n\t\t</contact>"
+        for name in (("Self Anterior", "Self Posterior") if self_contact else ())
+    ]
+    # chords: linear trusses (the material and area of the network of
+    # vl_fold_truss_chords: 150 MPa, 0.4 mm^2) from two nodes of each strip's
+    # free edge, beside the clip, to one fixed papillary tip per strip below
+    # the clip. FEBio has no contact of trusses, so the chords are placed
+    # where they do not cross the clip at any time: from the two free-edge
+    # nodes next to the clamped end at +x (the clip stays on the -x side of
+    # them), to a tip below them, outside the strip's edge in y.
+    tip_nodes, chord_elems = [], []
+    if chords:
+        held = (nx - 2, nx - 1)
+        tip_x = g.strip_width * (sum(held) / 2 / nx - 0.5)
+        tip_y = 2 * g.edge + g.strip_length / 4
+        tip_z = min(c[2][2] for c in (g.base, g.arm_a, g.arm_p)) - g.strip_length / 2
+        for k, (grid, side) in enumerate(((ga, 1.0), (gp, -1.0))):
+            tip = node + k
+            tip_nodes.append((tip, (tip_x, side * tip_y, tip_z)))
+            for i in held:
+                chord_elems.append((elem + len(chord_elems), grid[i, 0], tip))
+    chord_mesh = (
+        [
+            '\t\t<Nodes name="Papillary">\n'
+            + "\n".join(f'\t\t\t<node id="{i}">{x:g},{y:g},{z:g}</node>' for i, (x, y, z) in tip_nodes)
+            + "\n\t\t</Nodes>",
+            '\t\t<Elements type="line2" name="Chords">\n'
+            + "\n".join(f'\t\t\t<elem id="{e}">{a},{b}</elem>' for e, a, b in chord_elems)
+            + "\n\t\t</Elements>",
+            nodeset("papillary", [i for i, _ in tip_nodes]),
+        ]
+        if chords
+        else []
+    )
     return deck(
         inspect.cleandoc(mini_clip.__doc__)
         + "".join(
@@ -944,6 +995,7 @@ def mini_clip(
                 rigid.format(2, "Clip-Posterior", com(hinge_p)),
                 rigid.format(3, "Clip-Anterior", com(hinge_a)),
                 rigid.format(4, "Clip-Base", ""),
+                *([material_xml(5, "Chord", "chord_truss", {"E": 150000})] if chords else []),
             ),
             section(
                 "Mesh",
@@ -955,6 +1007,7 @@ def mini_clip(
                 base.elems_xml("Base"),
                 arm_a.elems_xml("ArmA"),
                 arm_p.elems_xml("ArmP"),
+                *chord_mesh,
                 nodeset("clamped", clamped),
                 nodeset("strip_nodes", list(strip_nodes)),
                 nodeset("arm_nodes", list(arm_a.nodes) + list(arm_p.nodes)),
@@ -984,6 +1037,7 @@ def mini_clip(
                     if clip_contact == "arms" and stage >= "c"
                     else []
                 ),
+                *selves,
             ),
             section(
                 "MeshDomains",
@@ -993,6 +1047,14 @@ def mini_clip(
                 '\t\t<SolidDomain name="Base" mat="Clip-Base"/>',
                 '\t\t<SolidDomain name="ArmP" mat="Clip-Posterior"/>',
                 '\t\t<SolidDomain name="ArmA" mat="Clip-Anterior"/>',
+                *(
+                    [
+                        '\t\t<BeamDomain name="Chords" mat="Chord" type="linear-truss">\n'
+                        "\t\t\t<cross_sectional_area>0.4</cross_sectional_area>\n\t\t</BeamDomain>"
+                    ]
+                    if chords
+                    else []
+                ),
             ),
             section("MeshData", thickness),
             section(
@@ -1001,6 +1063,14 @@ def mini_clip(
                 "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>",
                 '\t\t<bc name="clamp_rotation" node_set="clamped" type="zero shell displacement">\n'
                 "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+                *(
+                    [
+                        '\t\t<bc name="papillary" node_set="papillary" type="zero displacement">\n'
+                        "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>\n\t\t</bc>"
+                    ]
+                    if chords
+                    else []
+                ),
             ),
             section(
                 "Rigid",
@@ -1017,6 +1087,14 @@ def mini_clip(
                 "\t\t\t<linear>0</linear>\n\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</surface_load>",
                 f'\t\t<body_load elem_set="Strips" type="mass damping">\n\t\t\t<C lc="3">{CLIP_DAMPING:g}</C>\n'
                 "\t\t</body_load>",
+                *(
+                    [
+                        f'\t\t<body_load elem_set="Chords" type="mass damping">\n\t\t\t<C lc="3">{CLIP_DAMPING:g}</C>\n'
+                        "\t\t</body_load>"
+                    ]
+                    if chords
+                    else []
+                ),
             ),
             section(
                 "Contact",
@@ -1026,6 +1104,7 @@ def mini_clip(
                 "\t\t\t<check_intersections>0</check_intersections>\n"
                 "\t\t\t<integration_rule>default</integration_rule>\n\t\t</contact>",
                 *([sticky("Sticky Anterior", 2), sticky("Sticky Posterior", 2)] if stage >= "c" and not stepped else []),
+                *self_contacts,
             ),
             section("Step", step1, *later),
             section(
@@ -1042,6 +1121,7 @@ def mini_clip(
                 '<node_data data="ux;uy;uz" delim="," node_set="strip_nodes"/>',
                 '<node_data data="ux;uy;uz" delim="," node_set="arm_nodes"/>',
                 f'<element_data data="{S_VARS}" delim="," elem_set="Strips"/>',
+                *([f'<element_data data="{S_VARS}" delim="," elem_set="Chords"/>'] if chords else []),
             ),
         ],
     )
@@ -1070,6 +1150,29 @@ def valve_clip(stage="d", clip_contact="published"):
     return mini_clip(
         stage, grasp="model" if stage >= "c" else "step", density=0.01, geometry=G4NT, clip_contact=clip_contact,
         note=VALVE_CLIP_NOTE,
+    )  # fmt: skip
+
+
+#: What the clip with chords and self-contact adds to the input's comment.
+CHORDS_CLIP_NOTE = """
+With chords and self-contact (Handoff AA, rung 2b): each strip's surface is
+in contact with itself (kc 2, p 4, R_in 0.2, R_out 0.5, w_tol 0.6, the
+folded leaflet of vl_fold_truss_chords), beside the strip-to-strip
+potential, and two chords hold each strip's free edge: linear trusses of
+150 MPa and 0.4 mm^2 (the network of vl_fold_truss_chords) from its two
+free-edge nodes next to the clamped end at +x to a fixed papillary tip below
+the clip, damped as the strips. The chords stay on the +x side of the clip
+at all times, since FEBio has no contact of trusses. The clip has density
+0.01, as `mc_clip_d`. No FEBio reference: this input is for this code's own
+runs with the smooth contact form.
+"""
+
+
+def chords_clip(stage="d", geometry=MINI, clip_contact="published"):
+    """The mini clip (or another geometry) with chords and self-contact."""
+    return mini_clip(
+        stage, grasp="model" if stage >= "c" else "step", density=0.01, geometry=geometry,
+        clip_contact=clip_contact, self_contact=True, chords=True, note=CHORDS_CLIP_NOTE,
     )  # fmt: skip
 
 
@@ -1105,6 +1208,11 @@ def cases() -> dict:
         "mc_clip_c": (
             mini_clip("c"), 2, ["contact potential", "sticky", "rigid revolute joint", "mass damping",
                                 "elastic-shell", "dynamic", "rigid_displacement", "multiple steps"]),  # fmt: skip
+        "mc_clip_chords": (
+            chords_clip("d"), 2, ["contact potential", "self-contact", "linear truss", "sticky",
+                                  "rigid revolute joint", "rigid lock", "rigid_force TARGET", "rigid_moment TARGET",
+                                  "mass damping", "elastic-shell", "dynamic", "rigid_displacement",
+                                  "multiple steps"]),  # fmt: skip
         "mc_clip_valve_b": (
             valve_clip("b"), 2, ["contact potential", "rigid revolute joint", "mass damping", "elastic-shell",
                                  "dynamic", "rigid_displacement", "multiple steps"]),  # fmt: skip
