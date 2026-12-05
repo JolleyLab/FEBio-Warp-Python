@@ -123,6 +123,7 @@ DOMAINS = {
         "test_prescribed_nodal_map.py",
         "test_two_step_held_map.py",
         "test_suture_ring.py",
+        "test_relative_hold.py",
         "test_patch_constraints.py",
         "test_slide_line.py",
         "test_rigid_wall.py",

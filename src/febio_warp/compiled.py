@@ -945,7 +945,9 @@ def _inspect_bc(
         if c.tag not in known:
             status, note = NOT_SUPPORTED, f"setting {c.tag!r}"
     if r.type in _BC_PRESCRIBED:
-        if r.get("relative", 0) != 0:
+        if r.get("relative", 0) != 0 and r.type == "prescribed rotation":
+            # Built for displacement and shell displacement only: FEBio's
+            # rotation of a beam node across steps has not been compared.
             status, note = NOT_SUPPORTED, "relative = 1"
         if r.get("dof") not in _BC_PRESCRIBED[r.type]:
             status, note = NOT_SUPPORTED, f"dof {r.get('dof')!r}"
