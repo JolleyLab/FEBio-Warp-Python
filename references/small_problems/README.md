@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred and fifty-seven small FEBio 4.0 input files for features the FEBio test suite
+Four hundred and fifty-eight small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -13,7 +13,7 @@ generated; nothing here is patient data. See
 | `generate.py` | Writes the input files and the index `cases.json` |
 | `shell_closed_forms.json` | The closed form of each `sh_cf_*` input, with its quantity and regime, written by `generate.py` from `generate_shell_closed_forms.py` |
 | `make_references.py` | Runs FEBio on each input and writes the reference. It records FEBio's output and checks nothing |
-| `febio_warp/*.json` | Runs of FEBio-Warp itself on an input, for settings that have no FEBio reference (the preset `febio_warp`): iterations, augmentation reports, attached nodes of each sticky interface, and the logged records in the layout of `febio/`, with the hash of the input, the commit, the device and the linear solver. Not a reference for the mechanics; it holds what this code does. Remade only from a new run, with the reason given here. `mc_clip_d.json`: a Tesla P100 with cuDSS, open `main` at `c2b43ee`, December 4, 2026 (tests/test_rigid_revolute.py, `OnThePreset`) |
+| `febio_warp/*.json` | Runs of FEBio-Warp itself on an input, for settings that have no FEBio reference (the preset `febio_warp`): iterations, augmentation reports, attached nodes of each sticky interface, and the logged records in the layout of `febio/`, with the hash of the input, the commit, the device and the linear solver. Not a reference for the mechanics; it holds what this code does. Remade only from a new run, with the reason given here. `mc_clip_d.json`: a Tesla P100 with cuDSS, open `main` at `c2b43ee`, December 4, 2026 (tests/test_rigid_revolute.py, `OnThePreset`). `mc_clip_valve_b.json`: the same card and day, the records at the last state only (`--end-only`), the counts of every state (`ValveSizedClip`) |
 | `make_own_runs.py` | Writes `febio_warp/<case>.json` from a run of this code (`--only CASE --device DEVICE`) |
 
 ```bash
@@ -199,7 +199,11 @@ step with the pressure reversed and the clip moved toward the strips, `mc_clip_b
 and stage c, a third step in which the arms close and two `sticky` interfaces grasp the strips, `mc_clip_c`
 and `mc_clip_c_turned`, and stage d, the release of the clip with `rigid lock` connectors and TARGET loads,
 `mc_clip_d`, with the clip at density 0.01, a test setting (its reference single-threaded) (`febio_dev/`;
-`tests/test_rigid_revolute.py`);
+`tests/test_rigid_revolute.py`); and the same procedure with the clip at the size of the MitraClip G4 NT and strips
+of 12 x 12 mm in cells of 0.5 mm, through step 2, `mc_clip_valve_b` (`generate_clip.py`, `valve_clip`), with no
+FEBio reference: a run of this code with the preset `febio_warp` is stored in `febio_warp/` and held by
+`tests/test_rigid_revolute.py` (`ValveSizedClip`, all tier). Its stages c and d (the grasp and the release) are
+not stored: they do not reproduce from run to run (December 4, 2026), and regenerate from `valve_clip`;
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

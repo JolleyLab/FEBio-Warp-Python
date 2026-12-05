@@ -10,7 +10,7 @@ For each case named this runs the input with the preset `febio_warp`
 ``febio_warp/<case>.json``: the iterations of each time step, the number of
 augmentation reports of the rigid connectors, the attached nodes of each
 sticky interface in each state, and the log data records of the input at
-every logged time, in the layout of a FEBio reference (``febio/``), with the
+every logged time (or, with ``--end-only``, at the last), in the layout of a FEBio reference (``febio/``), with the
 hash of the input, the commit of the code, the device and the linear solver.
 
 It is not a reference for the mechanics: it holds a result of this code so
@@ -40,8 +40,12 @@ from febio_warp.output.logdata import log_records, record_values
 HERE = Path(__file__).parent
 
 
-def own_run(case: str, device: str, preset: str = "febio_warp", linear_solver: str = "auto") -> dict:
-    """Run the input of `case` and return what the stored run holds."""
+def own_run(
+    case: str, device: str, preset: str = "febio_warp", linear_solver: str = "auto", end_only: bool = False
+) -> dict:
+    """Run the input of `case` and return what the stored run holds; with
+    `end_only`, the log records at the last state only (the counts are of
+    every state either way)."""
     path = HERE / "inputs" / f"{case}.feb"
     model = read_feb(path)
     system = build_system(model, device=device, **PRESETS[preset])
@@ -61,15 +65,16 @@ def own_run(case: str, device: str, preset: str = "febio_warp", linear_solver: s
     states = results.states
     sticky = [t.name for t in system.all_terms if isinstance(t, AnchoredPoints)]
     records = []
+    kept = states[-1:] if end_only else states
     for r in log_records(model):
         if r.file is not None or r.problem:
             continue
-        values = np.array([record_values(model, r, s) for s in states])
+        values = np.array([record_values(model, r, s) for s in kept])
         records.append(
             {
                 "data": list(r.names),
                 "items": [int(i) for i in r.items],
-                "times": [float(s.time) for s in states],
+                "times": [float(s.time) for s in kept],
                 "values": values.tolist(),
             }
         )
@@ -88,6 +93,7 @@ def own_run(case: str, device: str, preset: str = "febio_warp", linear_solver: s
             "linear_solver": linear_solver,
             "warp": wp.config.version,
         },
+        "times": [float(s.time) for s in states],
         "iterations": [int(s.iterations) for s in states[1:]],
         "augmentation_reports": reports[0],
         "attached": {name: [int(s.contact.get(name, {}).get("attached nodes", 0)) for s in states] for name in sticky},
@@ -101,11 +107,12 @@ def main() -> None:
     p.add_argument("--device", default="cpu")
     p.add_argument("--preset", default="febio_warp", choices=sorted(PRESETS))
     p.add_argument("--out", default="febio_warp", help="folder beside this script")
+    p.add_argument("--end-only", action="store_true", help="the log records at the last state only")
     a = p.parse_args()
     out = HERE / a.out
     out.mkdir(exist_ok=True)
     for case in a.only:
-        stored = own_run(case, a.device, a.preset)
+        stored = own_run(case, a.device, a.preset, end_only=a.end_only)
         (out / f"{case}.json").write_text(json.dumps(stored, separators=(",", ":")) + "\n")
         print(f"{case}: {len(stored['iterations'])} time steps, {sum(stored['iterations'])} iterations")
 

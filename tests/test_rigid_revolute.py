@@ -59,6 +59,9 @@ references/small_problems), with FEBio's value in every area:
                   form), against a run of this code stored in
                   `febio_warp/` (make_own_runs.py): counts equal, values
                   to round-off grown in the release (`OnThePreset`)
+    valve size    `mc_clip_valve_b`, the clip at the size of the G4 NT,
+                  through step 2 on the preset, against its own stored run
+                  (`ValveSizedClip`, all tier)
     reading       the joint as read: FEBio's basis from rotation_axis and
                   transverse_axis (a transverse axis along the rotation
                   axis leaves e1 and e2 zero, as in the clip input), the
@@ -107,7 +110,13 @@ import pathlib
 import unittest
 
 import numpy as np
-from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -335,6 +344,56 @@ class OnThePreset(unittest.TestCase):
             with self.subTest(record=";".join(r.names)):
                 self.assertLessEqual(abs(mine - logged)[~release].max(), OWN_BEFORE * scale)
                 self.assertLessEqual(abs(mine - logged)[release].max(), OWN_RELEASE * scale)
+
+
+#: The stored run of `mc_clip_valve_b`: its end state, at round-off.
+VALVE_END = 1e-10
+
+
+class ValveSizedClip(unittest.TestCase):
+    """`mc_clip_valve_b` (generate_clip.py, `valve_clip`): the mini clip's
+    procedure with the clip at the size of the MitraClip G4 NT and strips of
+    12 x 12 mm in cells of 0.5 mm, through step 2 (the strips pass the open
+    arms), with the preset of this code, against a run of this code stored
+    in `febio_warp/mc_clip_valve_b.json` (make_own_runs.py --end-only; a
+    Tesla P100, cuDSS, December 4, 2026): the iterations of every time step
+    and the augmentation reports equal, the logged records at the end
+    within 1e-10 of the largest value. No FEBio reference (Handoff AA, rung 2).
+
+    Two P100s and a CPU run took the same 60 time steps and 474 iterations
+    and agreed to 1.3e-15 (displacement) and 1.8e-13 (stress). The anterior
+    strip passes into the anterior arm in this step: the published contact
+    acts on the inner face of the posterior arm only.
+
+    Why not the later stages. With the grasp (step 3) and the release (step
+    4) the run does not reproduce: from one run to the next on one card,
+    between cards and on CPU, stage d took 127 to 136 time steps, and once in
+    five failed (a node moved more than R_out in one iterate); stage c took
+    113 to 115. The strips are inside the arms when the sticky grasps attach,
+    and the arms then sweep on through them (gaps of the grasp up to 8 mm),
+    a path that round-off decides. With contact on both arms' inner faces
+    (clip_contact="arms") stage d failed twice in three runs. Those stages
+    are regenerated from generate_clip.py, not stored."""
+
+    @all_tier("a valve-sized clip input of 2,300 shells and rigid parts through two steps; about 20 s on a P100")
+    def test_stage_b(self):
+        stored = json.loads((CASES / "febio_warp" / "mc_clip_valve_b.json").read_text())
+        path = CASES / stored["input"]
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), stored["input_sha256"])
+        model = read_feb(path)
+        system = build_system(model, device=DEVICE, **FEBIO_WARP)
+        joints = [t for t in system.all_terms if isinstance(t, RigidLockTerm)]
+        results = run(system)
+        states = results.states
+        self.assertEqual([s.iterations for s in states[1:]], stored["iterations"])
+        self.assertEqual(sum(len(j.augment_log) for j in joints), stored["augmentation_reports"])
+        np.testing.assert_allclose([s.time for s in states], stored["times"], rtol=0, atol=1e-12)
+        records = [r for r in log_records(model) if r.file is None and not r.problem]
+        for r, theirs in zip(records, stored["records"], strict=True):
+            mine = np.array(record_values(model, r, states[-1]))
+            logged = np.array(theirs["values"][-1])
+            with self.subTest(record=";".join(r.names)):
+                self.assertLessEqual(abs(mine - logged).max(), VALVE_END * abs(logged).max())
 
 
 class Reading(unittest.TestCase):

@@ -1617,6 +1617,19 @@
   ]
  },
  {
+  "case": "mc_clip_valve_b",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "mc_clip_d",
   "tier": 2,
   "tags": [
