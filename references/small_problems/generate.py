@@ -4234,6 +4234,10 @@ def main() -> None:
     from generate_suture_ring import cases as suture_ring_cases
 
     cases.update(suture_ring_cases())
+    # An edge moved in one step and held with `relative` in the next (generate_relative_hold.py).
+    from generate_relative_hold import cases as relative_hold_cases
+
+    cases.update(relative_hold_cases())
     # Shells against closed forms, Handoff X1 (generate_shell_closed_forms.py), with their closed forms.
     from generate_shell_closed_forms import cases as shell_closed_form_cases
     from generate_shell_closed_forms import write_closed_forms

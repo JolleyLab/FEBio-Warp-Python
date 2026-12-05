@@ -507,7 +507,21 @@ def build_field_table(model) -> FieldTable:
             e = e[held]
             lc = r.child("value").attrs.get("lc")
             table.steps[s].bc[e, comp] = PRESCRIBED
-            table.steps[s].prescribed.append(Prescribed(e, comp, scale, int(lc) if lc else None))
+            # FEBio's `relative` (FEPrescribedNodeSet::Activate): the value
+            # each component has when the step that declares the condition
+            # starts is added to its target (`FieldTable.activate`).
+            relative = bool(int(r.get("relative", 0)))
+            table.steps[s].prescribed.append(
+                Prescribed(
+                    e,
+                    comp,
+                    scale,
+                    int(lc) if lc else None,
+                    relative=relative,
+                    declared=a.declared,
+                    offset=np.zeros(len(e)) if relative else None,
+                )
+            )
         # The nodes of a rigid body the input moves follow the body, whatever
         # a nodal condition says of them (in FEBio a rigid node has no
         # unknowns of its own).
