@@ -1725,6 +1725,57 @@
   ]
  },
  {
+  "case": "sh_relative_hold_ring_static",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_dynamic",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_value",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative",
+   "load curve"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_top_level",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative"
+  ]
+ },
+ {
   "case": "sh_cf_biaxial_tri3_t01_h10",
   "tier": 2,
   "tags": [
