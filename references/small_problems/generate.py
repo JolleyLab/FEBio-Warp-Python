@@ -4238,6 +4238,10 @@ def main() -> None:
     from generate_relative_hold import cases as relative_hold_cases
 
     cases.update(relative_hold_cases())
+    # FEBio's edge-to-surface sliding contact, small (generate_edge_sliding.py).
+    from generate_edge_sliding import cases as edge_sliding_cases
+
+    cases.update(edge_sliding_cases())
     # Shells against closed forms, Handoff X1 (generate_shell_closed_forms.py), with their closed forms.
     from generate_shell_closed_forms import cases as shell_closed_form_cases
     from generate_shell_closed_forms import write_closed_forms

@@ -1,0 +1,611 @@
+"""FEBio's `edge-to-surface sliding contact`, small; written by generate.py.
+
+FEBio's FEEdgeToSurfaceSlidingContact (FEBioMech/FEEdgeToSurfaceSlidingContact.cpp)
+presses the nodes of an edge onto the facets of a surface by a penalty on
+the gap to the facet each node projects onto. The TPVR inputs of project 152
+of the FEBio model repository hold a frame of `linear-beam` elements in two
+tri3 tubes with it, and let it out against a vessel with an interface of the
+type declared in each later step. No suite input uses the type. These are the
+cases E3, E4, E5, E8 and E9 of handoff AE (section 4), shared by FEBio-Warp's
+penalty form of the type (handoff AD4, form A) and FEBio's form (AE):
+
+    es_e3_beam_on_tri3_plate[_dynamic]
+        E3: a beam pressed onto a plate of tri3 shells that deforms: the
+        gap, the force, the weights at end and interior nodes, the side
+    es_e4_beam_on_quad4_plate[_dynamic]
+        E4: the same on quad4 shells that lie on a hyperbolic paraboloid,
+        so every facet is warped
+    es_e5_beam_slid_tol_0p3, es_e5_beam_slid_tol_0p01
+        E5: a beam pressed onto a plate with a ridge and slid along it,
+        over facet boundaries (search_tol 0.3 and 0.01), over the ridge
+        between facets that face apart, and off the plate's edge
+    es_e8_ring_released_in_tube[_dynamic]
+        E8: a ring of beams brought to a crimped radius by prescribed
+        displacement, with no contact, then let out against a fixed tube of
+        tri3 shells
+    es_e9_ring_three_steps[_dynamic]
+        E9: the ring in three steps: a tube's interface in the model, an
+        interface with the quad4 inner surface of a vessel declared in step
+        2 and another on the same surface declared in step 3
+
+The ring is not crimped by a tube on `normal displacement`, as the TPVR
+inputs crimp the frame: a device starts from its crimped shape reached by
+prescribed displacement, with no contact.
+
+FEBio's `linear-beam` has a stiffness that is not symmetric, so every case
+asks for non-symmetric storage (FEBio's build with MKL Pardiso). The
+interfaces have the settings of the TPVR inputs apart from the penalty and,
+in E5, `search_tol` (`tolerance` 0.1, `seg_up` 0, `search_radius` 0,
+`maxaug` 0). Each case takes `refine`, which divides every element of the
+beam and of the surface: the stored cases have 1.
+
+Logged: the displacement of every node, and the reaction at the held nodes
+of the plate, the tube or the vessel, whose sum is the contact force there,
+and at the driven ends of the beam, whose sum is the contact force on the
+beam. The held nodes are held by `prescribed displacement` 0: FEBio reports
+no reaction at a `zero displacement` component.
+"""
+
+import inspect
+import math
+
+from generate import _facet_surface, deck, load_curve, nodeset, section, step_xml
+
+
+def _beam(mid, density):
+    """FEBio's `linear-beam`, a round wire of radius about 0.056."""
+    return (
+        f'\t\t<material id="{mid}" name="wire" type="linear-beam">\n'
+        f"\t\t\t<density>{density:g}</density>\n\t\t\t<E>1000</E>\n\t\t\t<G>400</G>\n"
+        "\t\t\t<A>0.01</A>\n\t\t\t<A1>0.01</A1>\n\t\t\t<A2>0.01</A2>\n"
+        "\t\t\t<I1>1e-05</I1>\n\t\t\t<I2>1e-05</I2>\n\t\t</material>"
+    )
+
+
+def _neo_hookean(mid, name, E):
+    return (
+        f'\t\t<material id="{mid}" name="{name}" type="neo-Hookean">\n'
+        f"\t\t\t<density>1</density>\n\t\t\t<E>{E:g}</E>\n\t\t\t<v>0.3</v>\n\t\t</material>"
+    )
+
+
+def _control(steps, dt, analysis="STATIC"):
+    """FEBio's defaults with full Newton, and non-symmetric storage for the
+    beam. A dynamic step takes FEBio's generalized-alpha rule with spectral
+    radius 0.5 (`rhoi`), which damps the chatter of the penalty contact of a
+    light beam; with the default Newmark rule neither code converges through
+    it."""
+    rhoi = "\t\t\t\t\t<rhoi>0.5</rhoi>\n" if analysis == "DYNAMIC" else ""
+    return (
+        "\t\t\t<Control>\n"
+        f"\t\t\t\t<analysis>{analysis}</analysis>\n"
+        f"\t\t\t\t<time_steps>{steps}</time_steps>\n"
+        f"\t\t\t\t<step_size>{dt:g}</step_size>\n"
+        '\t\t\t\t<solver type="solid">\n'
+        f"{rhoi}"
+        "\t\t\t\t\t<symmetric_stiffness>non-symmetric</symmetric_stiffness>\n"
+        "\t\t\t\t\t<max_refs>25</max_refs>\n"
+        "\t\t\t\t\t<dtol>1e-7</dtol>\n"
+        "\t\t\t\t\t<etol>1e-12</etol>\n"
+        "\t\t\t\t\t<rtol>0</rtol>\n"
+        "\t\t\t\t\t<lstol>0.9</lstol>\n"
+        '\t\t\t\t\t<qn_method type="BFGS">\n'
+        "\t\t\t\t\t\t<max_ups>0</max_ups>\n"
+        "\t\t\t\t\t</qn_method>\n"
+        "\t\t\t\t</solver>\n"
+        "\t\t\t</Control>"
+    )
+
+
+def _sliding(name, surface, penalty, search_tol=0.01, indent="\t\t"):
+    """One `edge-to-surface sliding contact` with the settings of the TPVR
+    inputs but the penalty and `search_tol`."""
+    rows = [
+        ("tolerance", 0.1), ("penalty", penalty), ("minaug", 0), ("maxaug", 0),
+        ("search_tol", search_tol), ("seg_up", 0), ("search_radius", 0), ("edgelist", "wire"),
+    ]  # fmt: skip
+    body = "".join(f"{indent}\t<{k}>{v}</{k}>\n" for k, v in rows)
+    return (
+        f'{indent}<constraint name="{name}" surface="{surface}" type="edge-to-surface sliding contact">\n'
+        f"{body}{indent}</constraint>"
+    )
+
+
+def _nodes(name, points, first=1):
+    rows = "\n".join(
+        f'\t\t\t<node id="{first + i}">{x:.15g},{y:.15g},{z:.15g}</node>' for i, (x, y, z) in enumerate(points)
+    )
+    return f'\t\t<Nodes name="{name}">\n{rows}\n\t\t</Nodes>'
+
+
+def _elements(kind, name, connectivity, first=1):
+    rows = "\n".join(f'\t\t\t<elem id="{first + i}">{",".join(map(str, c))}</elem>' for i, c in enumerate(connectivity))
+    return f'\t\t<Elements type="{kind}" name="{name}">\n{rows}\n\t\t</Elements>'
+
+
+def _edge(nodes, closed=False):
+    pairs = list(zip(nodes[:-1], nodes[1:])) + ([(nodes[-1], nodes[0])] if closed else [])
+    rows = "\n".join(f'\t\t\t<line2 id="{k + 1}">{a},{b}</line2>' for k, (a, b) in enumerate(pairs))
+    return f'\t\t<Edge name="wire">\n{rows}\n\t\t</Edge>', pairs
+
+
+def _bc(name, node_set, kind, dofs):
+    flags = "".join(f"<{d}_dof>1</{d}_dof>" for d in dofs)
+    return f'\t\t<bc name="{name}" node_set="{node_set}" type="{kind}">\n\t\t\t{flags}\n\t\t</bc>'
+
+
+def _held(name, node_set):
+    """x, y and z held at zero by `prescribed displacement`, not `zero
+    displacement`: FEBio reports a reaction only at a prescribed component
+    (a fixed one has no equation)."""
+    return "\n".join(_prescribed(f"{name}_{d}", node_set, d, 0, 1) for d in "xyz")
+
+
+def _prescribed(name, node_set, dof, value, lc, indent="\t\t"):
+    return (
+        f'{indent}<bc name="{name}" node_set="{node_set}" type="prescribed displacement">\n'
+        f"{indent}\t<dof>{dof}</dof>\n{indent}\t<value lc=\"{lc}\">{value:g}</value>\n"
+        f"{indent}\t<relative>0</relative>\n{indent}</bc>"
+    )
+
+
+def _mapped(name, node_set, dof, data, lc, indent="\t\t\t\t"):
+    return (
+        f'{indent}<bc name="{name}" node_set="{node_set}" type="prescribed displacement">\n'
+        f'{indent}\t<dof>{dof}</dof>\n{indent}\t<value lc="{lc}" type="map">{data}</value>\n'
+        f"{indent}\t<relative>0</relative>\n{indent}</bc>"
+    )
+
+
+def _node_data(name, node_set, values):
+    rows = "\n".join(f'\t\t\t<node lid="{i}">{v:.17g}</node>' for i, v in enumerate(values, start=1))
+    return f'\t\t<NodeData name="{name}" data_type="scalar" node_set="{node_set}">\n{rows}\n\t\t</NodeData>'
+
+
+def _output(*records):
+    plot = (
+        '\t\t<plotfile type="febio">\n\t\t\t<var type="displacement"/>\n'
+        '\t\t\t<var type="reaction forces"/>\n\t\t</plotfile>'
+    )
+    log = "\t\t<logfile>\n" + "\n".join(f"\t\t\t{r}" for r in records) + "\n\t\t</logfile>"
+    return section("Output", plot, log)
+
+
+def _plate(cells, quads, height):
+    """A square plate of shells, 2 x 2 in x and y, `cells` per side: tri3
+    (each cell cut along a diagonal that alternates, so the facets have no
+    common direction) or quad4, its nodes on z = height(x, y). Facet normals
+    point up (+z). Returns nodes, facets and the boundary nodes, 1-based."""
+    h = 2.0 / cells
+    nid = {}
+    points = []
+    for j in range(cells + 1):
+        for i in range(cells + 1):
+            x, y = i * h, j * h
+            nid[i, j] = len(points) + 1
+            points.append((x, y, height(x, y)))
+    facets = []
+    for j in range(cells):
+        for i in range(cells):
+            a, b, c, d = nid[i, j], nid[i + 1, j], nid[i + 1, j + 1], nid[i, j + 1]
+            if quads:
+                facets.append((a, b, c, d))
+            elif (i + j) % 2 == 0:
+                facets += [(a, b, c), (a, c, d)]
+            else:
+                facets += [(a, b, d), (b, c, d)]
+    boundary = [nid[i, j] for (i, j) in nid if i in (0, cells) or j in (0, cells)]
+    return points, facets, sorted(boundary)
+
+
+def _nodal_load(name, node_set, dof, value, lc):
+    return (
+        f'\t\t<nodal_load name="{name}" node_set="{node_set}" type="nodal_load">\n'
+        f"\t\t\t<relative>0</relative>\n\t\t\t<dof>{dof}</dof>\n"
+        f'\t\t\t<scale lc="{lc}">{value:.15g}</scale>\n\t\t</nodal_load>'
+    )
+
+
+def beam_on_plate(refine=1, quads=False, dynamic=False, slide=None):
+    """{title}
+
+    A plate of {kind} shells, 2 x 2 (neo-Hookean, E = 100, v = 0.3, density
+    1, thickness 0.1), {cells} cells a side{shape}, its boundary nodes held
+    (x, y, z by `prescribed displacement` 0, for their reaction). Facet
+    normals point up, toward the beam: FEBio's side of the surface is that
+    of the facet normal.
+
+    A straight cantilever of FEBio's `linear-beam` (E = 1000, G = 400,
+    A = 0.01, I = 1e-5, density 1), {segments} line2 elements along x from
+    x = 0.35 to 1.55 at y = {y}, {above}; its nodes do not line up with the
+    plate's. The root (x = 0.35) is clamped: rotation fixed, x, y and z
+    prescribed{drive}. Every other node carries a nodal force of -{force:.6g}
+    in z (0.42 in all){when}, which bends the beam down onto the plate{lies}.
+    The other nodes are guided in y (zero displacement): without that the
+    beam slides sideways off the plate where it sags (frictionless), and
+    neither FEBio nor FEBio-Warp converges.
+
+    The constraint is FEBio's `edge-to-surface sliding contact` of the edge of
+    the beam on the plate's top surface, penalty {penalty}, `search_tol` {tol},
+    with the other settings of the TPVR inputs. FEBio puts a contact point at
+    each node of the edge with half the current length of each of its
+    segments as weight (FE_LINE2NI), so the free tip carries half the weight
+    of an interior node.
+
+    {analysis}, {steps} time steps of {dt:g}, full Newton. The beam's
+    stiffness is not symmetric: non-symmetric storage, FEBio's build with
+    Pardiso.
+    """
+    cells, segments = 4 * refine, 6 * refine
+    tol = 0.01 if slide is None else slide
+    penalty = 1000 if slide is None else SLIDE_PENALTY
+    if slide is not None:
+
+        def height(x, y):
+            return -RIDGE * abs(x - 1.0)
+
+        shape = (
+            f", its nodes on z = -{RIDGE:g} |x - 1|: a ridge along y at x = 1, on a column of nodes, between "
+            "facets that face apart"
+        )
+        y, above = 0.8, (
+            "its nodes on the plate (bent at the ridge, gap zero: from 0.05 above, FEBio's first time step "
+            "throws the beam through the plate and fails)"
+        )
+        title = (
+            f"A cantilever pressed onto a tri3 plate with a ridge and slid along it, search_tol {slide:g}: "
+            "facet boundaries, the ridge, the plate's edge."
+        )
+        drive = (
+            f": held, and moved by 0.6 along x and {0.6 * RIDGE:g} up, along the plate's slope, from t = 0.5 to 1, so "
+            "that the beam slides across facets and the ridge and its "
+            "tip leaves the plate over its edge at x = 2 (the edge of the surface: a node beyond it has no "
+            "facet and is let go)"
+        )
+        when = ", on from t = 0 to 0.5 and then held"
+        lies = ""
+        steps, dt = 20, 0.05
+        root = [
+            _prescribed("slide", "root", "x", 0.6, 2),
+            _prescribed("root_y", "root", "y", 0, 1),
+            _prescribed("root_z", "root", "z", 0.6 * RIDGE, 2),
+        ]
+        curves = [load_curve(1, [(0, 0), (0.5, 1), (1, 1)]), load_curve(2, [(0, 0), (0.5, 0), (1, 1)])]
+    else:
+        warp = 0.15 if quads else 0.0
+
+        def height(x, y):
+            return warp * (x - 1.0) * (y - 1.0)
+
+        shape = ", its nodes on z = 0.15 (x - 1)(y - 1), so every facet is warped" if quads else ""
+        y = 0.6 if quads else 0.8
+        above = "0.05 above the plate"
+        title = (
+            "A cantilever pressed onto a plate of warped quad4 shells"
+            if quads
+            else "A cantilever pressed onto a plate of tri3 shells"
+        ) + (", dynamic." if dynamic else ".")
+        drive = " at zero (for its reaction)"
+        when = ", on a ramp over the step"
+        lies = ": it lies on it from near the root to its free tip, and the plate gives way under it"
+        steps, dt = (20, 0.05) if dynamic else (10, 0.1)
+        root = [_held("root", "root")]
+        curves = [load_curve(1, [(0, 0), (1, 1)])]
+    points, facets, boundary = _plate(cells, quads, height)
+    plate_n = len(points)
+    xs = [0.35 + 1.2 * k / segments for k in range(segments + 1)]
+    beam = [(x, y, height(x, y) + (0.0 if slide is not None else 0.05)) for x in xs]
+    beam_ids = list(range(plate_n + 1, plate_n + len(beam) + 1))
+    edge_xml, pairs = _edge(beam_ids)
+    force = 0.42 / segments
+    doc = inspect.cleandoc(beam_on_plate.__doc__).format(
+        title=title,
+        kind="quad4" if quads else "tri3",
+        cells=cells,
+        shape=shape,
+        segments=segments,
+        y=y,
+        above=above,
+        drive=drive,
+        force=force,
+        when=when,
+        lies=lies,
+        tol=tol,
+        penalty=penalty,
+        analysis="Dynamic (generalized alpha, `rhoi` 0.5), from rest" if dynamic else "Static",
+        steps=steps,
+        dt=dt,
+    )
+    if refine != 1:
+        doc += f"\n\nRefined by {refine} (not a stored case)."
+    shell = "quad4" if quads else "tri3"
+    return deck(
+        doc,
+        [
+            section("Material", _neo_hookean(1, "plate", 100), _beam(2, 1)),
+            section(
+                "Mesh",
+                _nodes("Plate", points),
+                _nodes("Beam", beam, first=plate_n + 1),
+                _elements(shell, "Plate", facets),
+                _elements("line2", "Beam", pairs, first=len(facets) + 1),
+                nodeset("rim", boundary),
+                nodeset("root", beam_ids[:1]),
+                nodeset("loaded", beam_ids[1:]),
+                edge_xml,
+                _facet_surface("plate_top", facets),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Plate" mat="plate">\n\t\t\t<shell_thickness>0.1</shell_thickness>\n'
+                "\t\t</ShellDomain>",
+                '\t\t<BeamDomain name="Beam" mat="wire" type="linear-beam"/>',
+            ),
+            section(
+                "Boundary",
+                _held("fix", "rim"),
+                _bc("clamp", "root", "zero rotation", "uvw"),
+                *root,
+                _bc("guide", "loaded", "zero displacement", "y"),
+            ),
+            section("Loads", _nodal_load("press", "loaded", "z", -force, 1)),
+            section("Constraints", _sliding("beam_on_plate", "plate_top", penalty, search_tol=tol)),
+            section("Step", step_xml(1, "press", _control(steps, dt, "DYNAMIC" if dynamic else "STATIC"))),
+            section("LoadData", *curves),
+            _output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="rim"/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="root"/>',
+            ),
+        ],
+    )
+
+
+def _ring(count, radius, first):
+    """A ring of `count` nodes in the plane z = 0, the first on the x axis."""
+    return [
+        (radius * math.cos(2 * math.pi * k / count), radius * math.sin(2 * math.pi * k / count), 0.0)
+        for k in range(count)
+    ], list(range(first, first + count))
+
+
+def _tube_tri3(around, along, radius, half, first, inward=True, shift=0.0):
+    """A tube of tri3 facets about z, from z = shift - half to shift + half,
+    offset by half a cell in angle from the ring. Normals point toward the
+    axis if `inward`."""
+    nid, points = {}, []
+    for j in range(along + 1):
+        for i in range(around):
+            angle = 2 * math.pi * (i + 0.5) / around
+            nid[i, j] = first + len(points)
+            points.append((radius * math.cos(angle), radius * math.sin(angle), shift - half + 2 * half * j / along))
+    facets = []
+    for j in range(along):
+        for i in range(around):
+            a, b, c, d = nid[i, j], nid[(i + 1) % around, j], nid[(i + 1) % around, j + 1], nid[i, j + 1]
+            # (a, b, c) turns counterclockwise seen from outside: its normal
+            # points outward. Reversed for inward.
+            tris = [(a, b, c), (a, c, d)] if (i + j) % 2 == 0 else [(a, b, d), (b, c, d)]
+            facets += [t[::-1] if inward else t for t in tris]
+    return points, facets
+
+
+def _vessel(around, layers, r_in, r_out, half, first_node, shift=0.0):
+    """A tube of hex8 about z, one element through the wall, offset by half a
+    cell in angle. Returns nodes, elements, the inner surface (quad4, normals
+    into the lumen) and the outer nodes."""
+    nid, points = {}, []
+    for k in range(layers + 1):
+        for j in range(around):
+            angle = 2 * math.pi * (j + 0.5) / around
+            for i, r in enumerate((r_in, r_out)):
+                nid[i, j, k] = first_node + len(points)
+                points.append((r * math.cos(angle), r * math.sin(angle), shift - half + 2 * half * k / layers))
+    elems, inner = [], []
+    for k in range(layers):
+        for j in range(around):
+            jn = (j + 1) % around
+            elems.append(
+                [nid[0, j, k], nid[1, j, k], nid[1, jn, k], nid[0, jn, k],
+                 nid[0, j, k + 1], nid[1, j, k + 1], nid[1, jn, k + 1], nid[0, jn, k + 1]]
+            )  # fmt: skip
+            # z x theta = -r: the normal points toward the axis, into the lumen.
+            inner.append((nid[0, j, k], nid[0, j, k + 1], nid[0, jn, k + 1], nid[0, jn, k]))
+    outer = [nid[1, j, k] for j in range(around) for k in range(layers + 1)]
+    return points, elems, inner, outer
+
+
+#: The slope of the plate on either side of the ridge of E5.
+RIDGE = 0.1
+
+#: The penalty of E5's interface. With 1000, as in E3 and E4, FEBio fails
+#: on E5 or not by the number of time steps (20, 40, 60 or 80) and of
+#: threads, with a residual that jumps by about 1e6 in one iteration as
+#: nodes change facet; with 300 it converges with 20 at 1, 2 and 4 threads.
+SLIDE_PENALTY = 300
+
+#: The crimped radius of the ring, reached by prescribed displacement.
+CRIMPED = 0.9
+
+
+def ring_released(refine=1, three_steps=False, dynamic=False):
+    """{title}
+
+    A ring of {count} line2 `linear-beam` elements (E = 1000, G = 400,
+    A = 0.01, I = 1e-5, density {density:g}), radius 1, in the plane z = 0.
+    It is held in that plane (z and the rotations about x and y fixed at
+    every node), and against rigid motion in it by x fixed at the nodes on
+    the y axis and y at those on the x axis, which leave its radius free.
+
+    Step 1 (static, ten time steps of 0.1) brings the ring to a radius of
+    {crimped:g} by `prescribed displacement` of every node toward the axis
+    (NodeData maps, x and y), with no contact: a device starts from its
+    crimped shape. The condition is declared in the step, so the ring is let
+    go when the step ends, and springs back toward its own radius.
+
+    {surfaces}
+    The beam's stiffness is not symmetric: non-symmetric storage, FEBio's
+    build with Pardiso.
+    """
+    count, around = 24 * refine, 24 * refine
+    density = 100 if dynamic else 1
+    later = "DYNAMIC" if dynamic else "STATIC"
+    ring, ring_ids = _ring(count, 1.0, 1)
+    on_y = [ring_ids[k] for k in (count // 4, 3 * count // 4)]
+    on_x = [ring_ids[k] for k in (0, count // 2)]
+    moved_x = [n for n in ring_ids if n not in on_y]
+    moved_y = [n for n in ring_ids if n not in on_x]
+    shrink = CRIMPED - 1.0
+    maps = [
+        _node_data("crimp_dx", "moved_x", [shrink * ring[n - 1][0] for n in moved_x]),
+        _node_data("crimp_dy", "moved_y", [shrink * ring[n - 1][1] for n in moved_y]),
+    ]
+    crimp = section(
+        "Boundary",
+        _mapped("crimp_x", "moved_x", "x", "crimp_dx", 1),
+        _mapped("crimp_y", "moved_y", "y", "crimp_dy", 1),
+    )
+    edge_xml, pairs = _edge(ring_ids, closed=True)
+    tube_radius = 1.1 if three_steps else 0.95
+    tube, tube_facets = _tube_tri3(around, 2 * refine, tube_radius, 0.3, len(ring) + 1, shift=0.05)
+    tube_ids = list(range(len(ring) + 1, len(ring) + len(tube) + 1))
+    points = ring + tube
+    elements = [_elements("line2", "Ring", pairs), _elements("tri3", "Tube", tube_facets, first=len(pairs) + 1)]
+    sets = [
+        nodeset("ring", ring_ids), nodeset("on_y", on_y), nodeset("on_x", on_x),
+        nodeset("moved_x", moved_x), nodeset("moved_y", moved_y), nodeset("tube", tube_ids),
+    ]  # fmt: skip
+    surfaces = [edge_xml, _facet_surface("tube", tube_facets)]
+    materials = [_beam(1, density), _neo_hookean(2, "tube", 100)]
+    domains = [
+        '\t\t<BeamDomain name="Ring" mat="wire" type="linear-beam"/>',
+        '\t\t<ShellDomain name="Tube" mat="tube">\n\t\t\t<shell_thickness>0.05</shell_thickness>\n\t\t</ShellDomain>',
+    ]
+    log = ['<node_data data="ux;uy;uz" delim=","/>', '<node_data data="Rx;Ry;Rz" delim="," node_set="tube"/>']
+    fixed = [_held("fix_tube", "tube")]
+    later_text = (
+        "dynamic (generalized alpha, `rhoi` 0.5, from rest), the ring's density 100 so that it springs back "
+        "over several time steps"
+        if dynamic
+        else "static"
+    )
+    if three_steps:
+        title = "A ring crimped by prescribed displacement and let out against a vessel, in three steps" + (
+            ", dynamic." if dynamic else "."
+        )
+        layers = 3 * refine
+        vessel, vessel_elems, inner, outer = _vessel(around, layers, 0.95, 1.05, 0.5, len(points) + 1, shift=0.05)
+        points += vessel
+        elements.append(_elements("hex8", "Vessel", vessel_elems, first=len(pairs) + len(tube_facets) + 1))
+        sets.append(nodeset("vessel_outer", outer))
+        surfaces.append(_facet_surface("lumen", inner))
+        materials.append(_neo_hookean(3, "vessel", 50))
+        domains.append('\t\t<SolidDomain name="Vessel" mat="vessel"/>')
+        log.append('<node_data data="Rx;Ry;Rz" delim="," node_set="vessel_outer"/>')
+        fixed.append(_held("fix_vessel", "vessel_outer"))
+        text = (
+            "A tube of {facets} tri3 shells (neo-Hookean, E = 100, v = 0.3, thickness 0.05), radius 1.1,\n"
+            "from z = -0.25 to 0.35, all its nodes held, and a vessel of {vessel} hex8 (neo-Hookean, E = 50,\n"
+            "v = 0.3) about the z axis, inner radius 0.95, outer 1.05, from z = -0.45 to 0.55, one element\n"
+            "through the wall, its outer nodes held. Both are offset by half a cell in angle from the ring's\n"
+            "nodes, their rows of nodes off its plane. The ring starts inside the vessel's wall, as the frame\n"
+            "of the TPVR inputs starts across the vessel. Facet normals of both point toward the axis.\n\n"
+            "The tube's interface (penalty 1000) is declared in the model and acts in all three steps; the\n"
+            "tube is outside the vessel, so the ring never reaches it: an interface that is active and\n"
+            "carries nothing.\n"
+            "Step 2 ({later}, ten time steps of 0.1): the ring is let go, and an interface with the vessel's\n"
+            "inner surface (quad4), penalty 200, declared in the step, acts from its start, at the positions\n"
+            "of the crimped ring. The ring, larger than the lumen, comes to rest against it.\n"
+            "Step 3 ({later}, five time steps of 0.2): the interface of step 2 has ended, and another on the\n"
+            "same surface, penalty 400, declared in this step, takes its place: the penetration halves.\n"
+        ).format(facets=len(tube_facets), vessel=len(vessel_elems), later=later_text)
+        step_sections = [
+            step_xml(1, "crimp", _control(10, 0.1), crimp),
+            step_xml(
+                2, "release", _control(10, 0.1, later),
+                section("Constraints", _sliding("ring_on_vessel", "lumen", 200)),
+            ),
+            step_xml(
+                3, "stiffer", _control(5, 0.2, later),
+                section("Constraints", _sliding("ring_on_vessel_2", "lumen", 400)),
+            ),
+        ]  # fmt: skip
+        model_constraints = [section("Constraints", _sliding("ring_on_tube", "tube", 1000))]
+    else:
+        title = "A ring crimped by prescribed displacement, then let out against a fixed tube of tri3 shells" + (
+            ", dynamic." if dynamic else "."
+        )
+        steps, dt = (20, 0.05) if dynamic else (5, 0.2)
+        text = (
+            "A tube of {facets} tri3 shells (neo-Hookean, E = 100, v = 0.3, thickness 0.05) about the z axis,\n"
+            "radius 0.95, from z = -0.25 to 0.35, all its nodes held (`prescribed displacement` 0, for the\n"
+            "reaction, whose sum is the contact force). Its cells are offset by half a cell in angle from the\n"
+            "ring's nodes and its rows of nodes off the plane of the ring (on it, every node of the ring would\n"
+            "be on an edge between two facets). Its facet normals point toward the axis, as on the tubes of\n"
+            "the TPVR inputs, so the crimped ring is on the side of the normal.\n\n"
+            "Step 2 ({later}, {steps} time steps of {dt:g}): the ring is let go, and the tube's interface,\n"
+            "FEBio's `edge-to-surface sliding contact` of the ring on the tube, penalty 1000, declared in the\n"
+            "step, acts from its start, at the positions of the crimped ring: the ring, larger than the tube,\n"
+            "comes to rest against it.\n"
+        ).format(facets=len(tube_facets), later=later_text, steps=steps, dt=dt)
+        step_sections = [
+            step_xml(1, "crimp", _control(10, 0.1), crimp),
+            step_xml(
+                2, "release", _control(steps, dt, later),
+                section("Constraints", _sliding("ring_on_tube", "tube", 1000)),
+            ),
+        ]  # fmt: skip
+        model_constraints = []
+    doc = inspect.cleandoc(ring_released.__doc__).format(
+        title=title, count=count, density=density, crimped=CRIMPED, surfaces=text
+    )
+    if refine != 1:
+        doc += f"\n\nRefined by {refine} (not a stored case)."
+    return deck(
+        doc,
+        [
+            section("Material", *materials),
+            section("Mesh", _nodes("Ring", points), *elements, *sets, *surfaces),
+            section("MeshDomains", *domains),
+            section("MeshData", *maps),
+            section(
+                "Boundary",
+                _bc("plane", "ring", "zero displacement", "z"),
+                _bc("flat", "ring", "zero rotation", "uv"),
+                _bc("hold_x", "on_y", "zero displacement", "x"),
+                _bc("hold_y", "on_x", "zero displacement", "y"),
+                *fixed,
+            ),
+            *model_constraints,
+            section("Step", *step_sections),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            _output(*log),
+        ],
+    )
+
+
+#: The stored cases: {name: (function, keyword arguments, extra tags)}.
+CASES = {
+    "es_e3_beam_on_tri3_plate": (beam_on_plate, {}, ["tri3"]),
+    "es_e3_beam_on_tri3_plate_dynamic": (beam_on_plate, {"dynamic": True}, ["tri3", "dynamic"]),
+    "es_e4_beam_on_quad4_plate": (beam_on_plate, {"quads": True}, ["quad4"]),
+    "es_e4_beam_on_quad4_plate_dynamic": (beam_on_plate, {"quads": True, "dynamic": True}, ["quad4", "dynamic"]),
+    "es_e5_beam_slid_tol_0p3": (beam_on_plate, {"slide": 0.3}, ["tri3", "load curve"]),
+    "es_e5_beam_slid_tol_0p01": (beam_on_plate, {"slide": 0.01}, ["tri3", "load curve"]),
+    "es_e8_ring_released_in_tube": (ring_released, {}, ["tri3"]),
+    "es_e8_ring_released_in_tube_dynamic": (ring_released, {"dynamic": True}, ["tri3", "dynamic"]),
+    "es_e9_ring_three_steps": (ring_released, {"three_steps": True}, ["tri3", "quad4", "hex8"]),
+    "es_e9_ring_three_steps_dynamic": (
+        ring_released, {"three_steps": True, "dynamic": True}, ["tri3", "quad4", "hex8", "dynamic"],
+    ),
+}  # fmt: skip
+
+
+def cases() -> dict:
+    """{case name: (input text, tier, tags)}, as generate.py holds its own."""
+    tags = ["edge-to-surface sliding contact", "linear-beam", "line2", "elastic-shell", "non-symmetric"]
+    ring = ["prescribed displacement", "NodeData", "several steps", "constraint in a step"]
+    return {
+        name: (function(**kwargs), 2, [*tags, *(ring if function is ring_released else []), *extra])
+        for name, (function, kwargs, extra) in CASES.items()
+    }
