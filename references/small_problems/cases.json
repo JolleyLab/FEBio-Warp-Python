@@ -4821,5 +4821,102 @@
    "tri3",
    "template prestrain"
   ]
+ },
+ {
+  "case": "bk_hgo_vessel_pressure_default",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "pressure_model"
+  ]
+ },
+ {
+  "case": "bk_hgo_vessel_pressure_omitted",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "pressure_model"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes_triple",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local"
+  ]
+ },
+ {
+  "case": "bk_penta6_hgo_local_axes",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local",
+   "penta6"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes_record",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local",
+   "ElementData mat_axis"
+  ]
+ },
+ {
+  "case": "bk_levels_step_final_zero0",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
+ },
+ {
+  "case": "bk_levels_step_final_zero1",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
+ },
+ {
+  "case": "bk_levels_mixed",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data",
+   "time stepper"
+  ]
+ },
+ {
+  "case": "bk_levels_final",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
  }
 ]

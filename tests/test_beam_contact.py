@@ -29,12 +29,16 @@ edge for the primary surface. Not a FEBio interface. The closest point of a
 triangle against a search; the wire resting on a plate of large facets; a
 symmetric tangent that is the derivative of the residual; gradients for the
 penalty, the radius of the wire, the section and the load; a plate that
-gives way under the wire; and the reverse sweep with a superelastic section.
+gives way under the wire; a plate moved into it, whose prescribed increment
+loads the wire in the first iteration and whose reaction counts the contact
+force, as FEBio's does; and the reverse sweep with a
+superelastic section.
 """
 
 import unittest
 
 import numpy as np
+import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
@@ -65,9 +69,11 @@ def wire_over_plate(
     kc=1e-3,
     penalty=50.0,
     plate_free=False,
+    lift=0.0,
 ):
     """A wire along x at `height` above a fixed plate whose top is z = 0,
-    clamped at x = 0 and pushed down at its tip."""
+    clamped at x = 0 and pushed down at its tip. With `lift`, the plate is
+    moved up by that much instead (prescribed displacement on its nodes)."""
     nodes, n = [], ELEMENTS + 1
     for i in range(n):
         nodes.append((LENGTH * i / ELEMENTS, 0.0, height))
@@ -106,6 +112,12 @@ def wire_over_plate(
         settings = f"<penalty>{penalty!r}</penalty><radius>{radius!r}</radius><search_radius>1.0</search_radius>"
     # The plate fixed everywhere, or only at its bottom (its first 14 nodes).
     held = join(range(first + 1, first + 15)) if plate_free else plate_nodes
+    lift_xml = (
+        f'<bc name="lift" node_set="plate" type="prescribed displacement"><dof>z</dof><value lc="1">{lift!r}</value>'
+        "<relative>0</relative></bc>"
+        if lift
+        else ""
+    )
     return f"""<?xml version="1.0"?>
 <febio_spec version="4.0"><Module type="solid"/>
 <Control><analysis>STATIC</analysis><time_steps>{steps}</time_steps><step_size>{1.0 / steps!r}</step_size>
@@ -124,8 +136,8 @@ def wire_over_plate(
 <Boundary>
 <bc name="hold" node_set="clamped" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>
 <bc name="clamp" node_set="clamped" type="zero rotation"><u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof></bc>
-<bc name="fix" node_set="plate" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>
-</Boundary>
+<bc name="fix" node_set="plate" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>{0 if lift else 1}</z_dof></bc>
+{lift_xml}</Boundary>
 <Loads><nodal_load name="push" node_set="tip" type="nodal_load"><relative>0</relative><dof>z</dof>
 <scale lc="1">{-force!r}</scale></nodal_load></Loads>
 <Constraints><constraint name="wire_on_plate" type="{contact}" surface="plate_top">
@@ -369,6 +381,39 @@ class Sliding(unittest.TestCase):
         self.assertGreater(results.states[-1].contact["wire_on_plate"]["pairs"], 0)
         found = check_tangent(system, states[-1], states[-2])
         self.assertLess(found.difference, 1e-6 * found.scale)
+
+    def test_a_plate_moved_into_the_wire(self):
+        """The plate's nodes prescribed to rise by 1 under the wire, which
+        has no load of its own: from t = 0.8 the plate lifts it. In the
+        first iteration of a time step the prescribed increment times the
+        tangent of the pairs is the wire's load (apply_own_tangent), so the
+        last time step, in contact from the one before, converges as Newton
+        does: measured, 4 iterations, and 8 without that load; the test
+        allows 5."""
+        system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0))
+        pairs = [s.contact["wire_on_plate"]["pairs"] for s in results.states]
+        self.assertEqual(pairs[1], 0)
+        self.assertGreater(pairs[-2], 0)
+        self.assertLessEqual(results.states[-1].iterations, 5)
+        self.assertGreater(wire_displacements(system, states)[:, 2].max(), 0.4)
+
+    def test_the_reaction_of_the_lifted_plate_counts_the_contact_force(self):
+        """The plate is prescribed and moves rigidly, so its elements carry no
+        force: its reaction is the contact force on its nodes, as FEBio
+        reports it (FEResidualVector::Assemble), the opposite of that on
+        the wire."""
+        system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0))
+        term = next(t for t in system.terms if isinstance(t, EdgeSliding))
+        force = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
+        term.update(states[-1])
+        term.residual(states[-1], None, force)
+        force = force.numpy()
+        wire = system.fields.entries_of("displacement", np.arange(ELEMENTS + 1))
+        plate = system.fields.entries_of("displacement", np.arange(ELEMENTS + 1, ELEMENTS + 29))
+        reaction = results.states[-1].reaction_force[ELEMENTS + 1 :, 2].sum()
+        self.assertLess(reaction, -1.0)
+        self.assertAlmostEqual(reaction, force[plate, 2].sum(), delta=1e-9 * abs(reaction))
+        self.assertAlmostEqual(reaction, -force[wire, 2].sum(), delta=1e-9 * abs(reaction))
 
     def test_the_reverse_sweep_with_a_superelastic_section(self):
         text = wire_over_plate(height=2.0, force=1.0, superelastic=True, steps=20, contact=SLIDING)

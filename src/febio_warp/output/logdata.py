@@ -54,12 +54,19 @@ Same as FEBio
     same name is the force vector). An element without the quantity (a
     spring asked for a stress) gets 0, as in FEBio.
 
+When
+    FEBioModel::WriteData, with the output level of the step that runs:
+    OUTPUT_MAJOR_ITRS, a record at time zero (if it is the first step's
+    level) and one per converged time step; OUTPUT_MUST_POINTS, one at each
+    must point of the time stepper; OUTPUT_FINAL, one when the whole run
+    ends (if it is the last step's level); OUTPUT_NEVER, none. The run
+    selects the states (`Results.log_states`, analysis/steps.py).
+
 Different, and why
     FEBio writes a record when a step converges; here the records are
-    written after the run, from the results, one per state kept (so for the
-    states of the plot file). `output_level` other than OUTPUT_MAJOR_ITRS
-    and `output_stride` other than 1 are not followed; the coverage report
-    says so.
+    written after the run, from the states the run selected for the log.
+    `output_level` OUTPUT_MINOR_ITRS and `output_stride` other than 1 are
+    not followed; the coverage report says so.
 
     The log file holds the data records only, not FEBio's log of the
     solution.
@@ -633,7 +640,7 @@ def write_logfile(model, results, path, overwrite: bool = False) -> list:
     records = [r for r in log_records(model) if not r.problem]
     log = [f"{results.software}{LOG_HEAD}\n"]
     files = {r.number: [] for r in records if r.file}
-    for state in results.states:
+    for state in getattr(results, "logged", results.states):
         step, time = int(getattr(state, "time_step", 0)), _number(float(state.time), 9)
         for record in records:
             text = record_text(record, record_values(model, record, state))

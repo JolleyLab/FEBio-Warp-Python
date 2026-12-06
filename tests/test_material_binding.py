@@ -379,12 +379,16 @@ class MaterialBinding(unittest.TestCase):
         # The sum is deviatoric: the pressure is the element's to add.
         self.assertLess(abs(np.trace(total, axis1=1, axis2=2)).max(), 1e-13)
 
-        # The mixture needs its own k, built with FEBio's default pressure
-        # model, and takes uncoupled solids only.
+        # The mixture needs its own k, takes the pressure model the input
+        # names (FEUncoupledMaterial's parameter, Handoff AD1), and takes
+        # uncoupled solids only.
         bound, issues = bind_material(mixture(mr, vw), uncoupled=True)
         self.assertIsNone(bound)
         self.assertIn("uncoupled solid mixture.k", {i.febio_name for i in issues if i.status == NOT_SUPPORTED})
         bound, issues = bind_material(mixture(mr, vw, k=70.0, pressure_model="NIKE3D"), uncoupled=True)
+        self.assertEqual(dict(bound.model.options)["pressure_model"], "NIKE3D")
+        self.assertTrue(bound.model.name.endswith("__pressure_model_1"))
+        bound, issues = bind_material(mixture(mr, vw, k=70.0, pressure_model="Abaqus (exact)"), uncoupled=True)
         self.assertIsNone(bound)
         coupled = Record(
             "solid", attrs={"type": "neo-Hookean"}, children=[Record("E", value=1.0), Record("v", value=0.3)]
