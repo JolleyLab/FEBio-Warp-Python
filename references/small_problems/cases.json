@@ -1247,6 +1247,17 @@
   ]
  },
  {
+  "case": "ch_truss_chords_damped_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "mass damping"
+  ]
+ },
+ {
   "case": "ve_block_creep_rhoi05",
   "tier": 2,
   "tags": [

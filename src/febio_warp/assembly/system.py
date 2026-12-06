@@ -53,8 +53,8 @@ mat33d = wp.mat33d
 
 #: Default of System.damping_tangent. See there, and decision D4 of
 #: docs/design/dynamics.md for what was measured.
-DAMPING_TANGENT = "exact"
-DAMPING_TANGENTS = ("febio-4.13", "consistent", "exact")
+DAMPING_TANGENT = "febio"
+DAMPING_TANGENTS = ("febio", "febio-4.13", "consistent", "exact")
 
 
 class SolveError(RuntimeError):
@@ -670,9 +670,12 @@ class System:
         #:                 FEBio through 4.13.0 (added for solids and trusses,
         #:                 subtracted for shells)
         #:   "consistent"  C / dt per unit mass, added for every domain
-        #:   "exact"       the derivative of the damping force, C gamma / (beta dt);
-        #:                 FEBio's stiffness since its commit 95263fa (develop,
-        #:                 December 1, 2026)
+        #:   "febio"       FEBio's stiffness since its commit 95263fa (develop,
+        #:                 December 1, 2026): C gamma / (beta dt), times alpha_f
+        #:                 on solid and shell domains and not on trusses
+        #:                 (FELinearTrussDomain::BodyForceStiffness has none)
+        #:   "exact"       the derivative of the damping force, C gamma / (beta dt)
+        #:                 times alpha_f on every domain
         #: The adjoint always uses the derivative (exact=True).
         self.damping_tangent = DAMPING_TANGENT
         self.mass = None  # (total,) consistent mass per block
@@ -958,7 +961,7 @@ class System:
             ti = self.time_integration
             mass_scale = ti.alpha_m / (ti.beta * state.dt**2)
             choice = "exact" if exact else self.damping_tangent
-            damping_scale = ti.gamma / (ti.beta * state.dt) if choice == "exact" else 1.0 / state.dt
+            damping_scale = ti.gamma / (ti.beta * state.dt) if choice in ("exact", "febio") else 1.0 / state.dt
             wp.launch(
                 _add_scalar_blocks,
                 dim=self.block_count,
@@ -982,13 +985,21 @@ class System:
                         outputs=[self.vals],
                         device=self.device,
                     )
-                elif choice == "febio-4.13":
+                elif choice in ("febio-4.13", "febio"):
                     # FEBio's solid and shell domains scale the stiffness of
-                    # a body force with alpha_f; its truss domain does not.
+                    # a body force with alpha_f; its truss domain does not
+                    # (FELinearTrussDomain::BodyForceStiffness), in 4.13.0
+                    # and in develop.
                     wp.launch(
                         _add_damping_blocks_scaled,
                         dim=self.block_count,
-                        inputs=[load.newton, self._damping_alpha_f, load.C, load.factor * damping_scale, alpha_f],
+                        inputs=[
+                            load.newton if choice == "febio-4.13" else load.coefficient,
+                            self._damping_alpha_f,
+                            load.C,
+                            load.factor * damping_scale,
+                            alpha_f,
+                        ],
                         outputs=[self.vals],
                         device=self.device,
                     )
@@ -1004,7 +1015,7 @@ class System:
                     )
         elif (
             not exact
-            and self.damping_tangent == "febio-4.13"
+            and self.damping_tangent in ("febio-4.13", "febio")
             and self.mass is not None
             and self.damping_loads
             and state.dt > 0.0
@@ -1024,11 +1035,21 @@ class System:
             # adds a stiffness there, now C gamma / (beta dt), and takes 54
             # iterations in that static step; that is not followed
             # (docs/design/deviations.md, question 8).
+            # "febio" follows develop: C gamma / (beta dt) with one sign, the
+            # gamma and beta of the static step's own solver (FETimeInfo is
+            # set from them in every analysis type), and alpha_f 1.
+            if self.damping_tangent == "febio":
+                solver = self.model.steps[self.step].control.child("solver")
+                beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
+                gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
+                coefficient, scale = "coefficient", gamma / (beta * state.dt)
+            else:
+                coefficient, scale = "newton", 1.0 / state.dt
             for load in self.damping_loads:
                 wp.launch(
                     _add_damping_blocks,
                     dim=self.block_count,
-                    inputs=[load.newton, load.C, load.factor / state.dt],
+                    inputs=[getattr(load, coefficient), load.C, load.factor * scale],
                     outputs=[self.vals],
                     device=self.device,
                 )

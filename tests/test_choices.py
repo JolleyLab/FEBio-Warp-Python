@@ -71,7 +71,7 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_4_13.")
         self.assertIn("FEBio's value through 4.13.0, changed in FEBio since, in 3 of", text)
         self.assertNotIn("Not FEBio's value", text)
-        self.assertIn('for FEBio\'s: damping_tangent="exact"', text)
+        self.assertIn('for FEBio\'s: damping_tangent="febio"', text)
 
     def test_the_preset_of_this_code(self):
         """FEBIO_WARP, `--preset febio_warp` of the runner: the settings
@@ -80,7 +80,10 @@ class ChoiceTests(unittest.TestCase):
         in place of a `tangent_scale`. A run asks for it; an input does
         not carry it (issue 70)."""
         self.assertEqual(set(PRESETS), {"febio", "febio_4_13", "febio_warp"})
-        self.assertEqual({a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
+        self.assertEqual(
+            {a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "damping_tangent", "material_tangent"}
+        )
+        self.assertEqual(FEBIO_WARP["damping_tangent"], "exact")
         self.assertEqual((FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"]), ("smooth", "exact"))
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
         self.assertEqual(system.choices, FEBIO_WARP)
@@ -102,14 +105,18 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
         # The preset of this code differs from FEBio in its two own values
         # only, now that the exact tangents are FEBio's.
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn(
+            "Not FEBio's value in 3 of 9 areas: contact potential, mass damping tangent, material tangent.", text
+        )
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio-dev"', text)
         # A model with no contact potential is not changed by it: no such
         # line, though the value is still listed as not FEBio's.
         text = summary(FEBIO_WARP, unused=("contact",))
         self.assertNotIn("NOT FEBIO'S MODEL", text)
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn(
+            "Not FEBio's value in 3 of 9 areas: contact potential, mass damping tangent, material tangent.", text
+        )
         # A single setting over a named set is said with it.
         first = summary({**FEBIO_WARP, "nonlinear": "newton"}, "febio_warp").splitlines()[0]
         self.assertEqual(first, 'Settings of this run: preset febio_warp, with nonlinear="newton".')
@@ -123,7 +130,7 @@ class ChoiceTests(unittest.TestCase):
     def test_febio_in_every_area(self):
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO)
         self.assertEqual(system.choices, FEBIO)
-        self.assertEqual(system.damping_tangent, "exact")
+        self.assertEqual(system.damping_tangent, "febio")
         self.assertEqual(
             build_system(model_of("bk_mass_damping"), device=DEVICE, **FEBIO_4_13).damping_tangent, "febio-4.13"
         )
@@ -143,10 +150,16 @@ class ChoiceTests(unittest.TestCase):
         earlier = build_system(model_of("bk_mass_damping"), device=DEVICE, **FEBIO_4_13)
         (note,) = [e.note for e in earlier.report.entries if "damping_tangent" in e.note]
         self.assertIn("FEBio through 4.13.0", note)
-        self.assertIn('damping_tangent="exact"', note)
-        # With a static step FEBio adds the stiffness of the load there too
-        # and this code does not: said for the default.
-        two_step = build_system(model_of("sh_two_step_pressure"), device=DEVICE)
+        self.assertIn('damping_tangent="febio"', note)
+        # With a static step FEBio adds the stiffness of the load there too;
+        # the default does, the derivative does not: said for "exact".
+        self.assertFalse(
+            any(
+                e.where == "Newton tangent, static step"
+                for e in build_system(model_of("sh_two_step_pressure"), device=DEVICE).report.entries
+            )
+        )
+        two_step = build_system(model_of("sh_two_step_pressure"), device=DEVICE, damping_tangent="exact")
         (row,) = [e for e in two_step.report.entries if e.where == "Newton tangent, static step"]
         self.assertIn("iteration counts of a static step can differ", row.note)
         # The contact argument is about the contact potential only: with a

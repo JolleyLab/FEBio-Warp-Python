@@ -193,9 +193,13 @@ class DampingTangentTests(unittest.TestCase):
         results = run(system)
         return system, results, sum(s.iterations for s in results.states[1:])
 
-    def test_default_is_the_exact_derivative(self):
+    def test_default_is_febios_stiffness(self):
+        """The default is FEBio's stiffness since 95263fa ("febio"). On a
+        solid at alpha_f 1 it is the derivative ("exact"), so the count is
+        the same with either."""
         system, _, iterations = self.run_with("bk_mass_damping", None)
-        self.assertEqual(system.damping_tangent, "exact")
+        self.assertEqual(system.damping_tangent, "febio")
+        self.assertEqual(self.run_with("bk_mass_damping", "exact")[2], iterations)
         # FEBio at e71ed38, which has this stiffness, takes 416 (see the
         # class docstring; within 2 is asked, as for any count of a long run).
         self.assertLessEqual(abs(iterations - 416), 2)
