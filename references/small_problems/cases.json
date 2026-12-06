@@ -2093,6 +2093,274 @@
   ]
  },
  {
+  "case": "es_e3_beam_on_tri3_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e3_beam_on_tri3_plate_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e4_beam_on_quad4_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "quad4"
+  ]
+ },
+ {
+  "case": "es_e4_beam_on_quad4_plate_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "quad4",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e5_beam_slid_tol_0p3",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_e5_beam_slid_tol_0p01",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_e8_ring_released_in_tube",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e8_ring_released_in_tube_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e9_ring_three_steps",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "quad4",
+   "hex8"
+  ]
+ },
+ {
+  "case": "es_e9_ring_three_steps_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "quad4",
+   "hex8",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_af2_beam_past_tube_end",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
+  "case": "es_af2_beam_out_and_back",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_af2_wire_behind_distant_facet",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
+  "case": "es_e1_segment_through_tri3",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e2_segment_through_warped_quad4",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "hex8",
+   "quad4"
+  ]
+ },
+ {
+  "case": "es_e6_segment_search_radius",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_af2_tip_off_flat_plate",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e7_slide_with_retries",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "tri3",
+   "time_stepper",
+   "max_retries"
+  ]
+ },
+ {
+  "case": "tv_small_deploy",
+  "tier": 3,
+  "tags": [
+   "several steps",
+   "dynamic",
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "tri3",
+   "elastic-shell",
+   "normal displacement",
+   "relative",
+   "prescribed displacement",
+   "zero rotation",
+   "Holzapfel-Gasser-Ogden",
+   "pressure_model",
+   "mat_axis local",
+   "ElementData mat_axis",
+   "penta6",
+   "Broyden",
+   "PLOT_STEP_FINAL",
+   "OUTPUT_FINAL",
+   "load controller math"
+  ]
+ },
+ {
   "case": "sh_cf_biaxial_tri3_t01_h10",
   "tier": 2,
   "tags": [

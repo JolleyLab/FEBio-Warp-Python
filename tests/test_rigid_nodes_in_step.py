@@ -173,6 +173,25 @@ class Reading(unittest.TestCase):
                 self.assertIn("ties to rigid body 'lid'", note)
             self.assertEqual(_surface_on_a_body_with_unknowns(record, model), "")
 
+    def test_refused_edge_contact_on_the_tied_nodes(self):
+        """The same for the edge of an edge contact (edge-to-surface sliding
+        contact, edge-to-surface contact potential): refused through
+        constraint_support when a step ties its nodes to a body with
+        unknowns."""
+        from febio_warp.analysis.steps import _surface_on_a_body_with_unknowns
+        from febio_warp.model.model import Record
+
+        edge = Record("Edge", {"name": "rim"}, None, [Record("line2", {"id": "1"}, np.array([19, 20]), [])])
+        record = Record("contact", {"name": "c", "type": "edge-to-surface sliding contact"}, None, [])
+        record.children.append(Record("edgelist", {}, "rim", []))
+        for case, refused in (("rn_grab_free", True), ("rn_grab_moved", False)):
+            model, _ = model_of(case)
+            model.mesh.other.append(edge)
+            note = _surface_on_a_body_with_unknowns(record, model, tied_in_a_step=True)
+            self.assertEqual(bool(note), refused)
+            if refused:
+                self.assertIn("edge 'rim' has nodes that a \"rigid\" condition of a step ties", note)
+
 
 @unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class Reduction(unittest.TestCase):

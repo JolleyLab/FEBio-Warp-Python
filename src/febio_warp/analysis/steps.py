@@ -58,7 +58,15 @@ from ..constraints import (
 )
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns, step_ties
-from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
+from ..contact import (
+    edge_sliding,
+    edge_to_surface,
+    edge_to_surface_sliding,
+    sliding_elastic,
+    sticky,
+    tied,
+    tied_elastic,
+)
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
@@ -492,6 +500,18 @@ def _surface_on_a_body_with_unknowns(record, model, tied_in_a_step: bool = False
                     f"surface {name!r} is on rigid body {body!r}, which has unknowns: this interface is not yet "
                     "compared with FEBio on such a body"
                 )
+    edge = record.get("edgelist") if tied_in_a_step else None
+    if edge is not None:
+        try:
+            nodes = np.unique(np.ravel(model.mesh.edge(str(edge))))
+        except (KeyError, ValueError):
+            nodes = np.zeros(0, np.int32)
+        for body, of_body in bodies.items():
+            if np.isin(nodes, of_body).any():
+                return (
+                    f'edge {str(edge)!r} has nodes that a "rigid" condition of a step ties to rigid body '
+                    f"{body!r}, which has unknowns: contact on such nodes is not built"
+                )
     return ""
 
 
@@ -502,6 +522,7 @@ def constraint_support(record, model):
         slide_line,
         edge_to_surface,
         edge_sliding,
+        edge_to_surface_sliding,
         prestrain_constraint,
         node_distance,
         linear_constraint_set,
@@ -511,13 +532,19 @@ def constraint_support(record, model):
     for module in modules:
         known = module.inspect_constraint(record, model)
         if known is not None:
+            if known[0] == IMPLEMENTED and record.get("edgelist") is not None:
+                # Edge contact: the nodes a "rigid" condition of a step ties to
+                # a body with unknowns are refused, as for contact_support.
+                on_body = _surface_on_a_body_with_unknowns(record, model, tied_in_a_step=True)
+                if on_body:
+                    return NOT_SUPPORTED, on_body
             return known
     return None
 
 
 #: The constraint types that may be declared in a step: activated when the
 #: step starts, at the state it starts from, and not acting after it.
-STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE)
+STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE, edge_to_surface_sliding.TYPE)
 
 
 def contact_records(model) -> list:
@@ -1126,12 +1153,15 @@ def build_system(
                             "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
                             f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
                         )
-    # The node distance and the linear constraint set (FEDistanceConstraint,
-    # FELinearConstraintSet), at the top level or declared in a step: with
-    # the steps in which each acts (model/activity.py).
+    # The node distance, the linear constraint set and FEBio's edge-to-surface
+    # sliding contact (FEDistanceConstraint, FELinearConstraintSet,
+    # FEEdgeToSurfaceSlidingContact), at the top level or declared in a step:
+    # with the steps in which each acts (model/activity.py).
     for r, steps in records_and_steps(model, "constraint"):
         made = None
-        if r.type == node_distance.TYPE:
+        if r.type == edge_to_surface_sliding.TYPE:
+            made = edge_to_surface_sliding.EdgeToSurfaceSliding(r, model, fields, device)
+        elif r.type == node_distance.TYPE:
             made = node_distance.NodeDistance(r, model, fields, device)
         elif r.type == linear_constraint_set.TYPE:
             made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)
@@ -1280,9 +1310,13 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     reaction = internal.numpy() * (fields.bc != FIXED)
     prescribed = fields.bc == PRESCRIBED
     if prescribed.any():
-        # A body force is assembled element by element in FEBio, so at a
-        # prescribed component it counts too (loads/body_force.py), in a
-        # static step as in a dynamic one.
+        # FEBio counts what it assembles through FEResidualVector::Assemble
+        # at a prescribed component (m_Fr[-I - 2] -= fe[i]): a body force
+        # (loads/body_force.py), in a static step as in a dynamic one, and
+        # the force of the terms that say so (`counts_in_reaction`: the
+        # edge-to-surface sliding of either form). FEBio's other contact
+        # interfaces go through it too and are not counted here yet
+        # (deviations.md, section 4).
         body = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         for term in system.terms:
             if getattr(term, "counts_in_reaction", False):
@@ -1292,8 +1326,9 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         # At a prescribed component FEBio also counts what its domains
         # assemble element by element after the internal forces: the inertial
         # force and body forces such as mass damping (FEResidualVector::
-        # Assemble, m_Fr[-I - 2] -= fe[i]). Contact forces are not counted
-        # there (sh_self_contact_fold agrees with FEBio without them).
+        # Assemble, m_Fr[-I - 2] -= fe[i]). The edge-to-surface sliding
+        # force is counted above; other contact forces are not
+        # (sh_self_contact_fold agrees with FEBio without them).
         # Whether surface loads are is not yet checked against a FEBio run.
         dynamic = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         system._dynamic_residual(state, dynamic)
