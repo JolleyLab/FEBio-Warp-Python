@@ -1954,6 +1954,46 @@
   ]
  },
  {
+  "case": "es_af2_beam_past_tube_end",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
+  "case": "es_af2_beam_out_and_back",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_af2_wire_behind_distant_facet",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
   "case": "es_e1_segment_through_tri3",
   "tier": 1,
   "tags": [
@@ -2010,43 +2050,29 @@
   ]
  },
  {
-  "case": "es_af2_beam_past_tube_end",
-  "tier": 2,
+  "case": "tv_small_deploy",
+  "tier": 3,
   "tags": [
+   "several steps",
+   "dynamic",
    "edge-to-surface sliding contact",
    "linear-beam",
    "line2",
-   "elastic-shell",
-   "non-symmetric",
    "tri3",
-   "open end"
-  ]
- },
- {
-  "case": "es_af2_beam_out_and_back",
-  "tier": 2,
-  "tags": [
-   "edge-to-surface sliding contact",
-   "linear-beam",
-   "line2",
    "elastic-shell",
-   "non-symmetric",
-   "tri3",
-   "open end",
-   "load curve"
-  ]
- },
- {
-  "case": "es_af2_wire_behind_distant_facet",
-  "tier": 2,
-  "tags": [
-   "edge-to-surface sliding contact",
-   "linear-beam",
-   "line2",
-   "elastic-shell",
-   "non-symmetric",
-   "tri3",
-   "open end"
+   "normal displacement",
+   "relative",
+   "prescribed displacement",
+   "zero rotation",
+   "Holzapfel-Gasser-Ogden",
+   "pressure_model",
+   "mat_axis local",
+   "ElementData mat_axis",
+   "penta6",
+   "Broyden",
+   "PLOT_STEP_FINAL",
+   "OUTPUT_FINAL",
+   "load controller math"
   ]
  },
  {

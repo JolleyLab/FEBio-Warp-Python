@@ -4246,6 +4246,10 @@ def main() -> None:
     from generate_edge_contact_febio import cases as edge_contact_cases
 
     cases.update(edge_contact_cases())
+    # A small three-step TPVR deployment with the settings of project 152 (generate_tpvr_deploy.py).
+    from generate_tpvr_deploy import cases as tpvr_deploy_cases
+
+    cases.update(tpvr_deploy_cases())
     # Shells against closed forms, Handoff X1 (generate_shell_closed_forms.py), with their closed forms.
     from generate_shell_closed_forms import cases as shell_closed_form_cases
     from generate_shell_closed_forms import write_closed_forms
