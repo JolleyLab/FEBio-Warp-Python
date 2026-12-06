@@ -4183,6 +4183,10 @@ def main() -> None:
         ["rigid body", "unknowns", "TARGET", "relative", "DYNAMIC"])  # fmt: skip
     cases["bk_rigid_tied_free"] = (
         _without_rigid_bc(rigid_tied_nodes(), "twist"), 2, ["rigid body", "unknowns", "rigid node set"])  # fmt: skip
+    # A beam whose time steps fail and are tried again (generate_retries.py).
+    from generate_retries import cases as retry_cases
+
+    cases.update(retry_cases())
     # Trusses as chordae, kept in a file of their own (generate_trusses.py).
     from generate_trusses import cases as truss_cases
 

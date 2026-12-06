@@ -76,14 +76,16 @@ Not tested either: a failure inside a line search or by a negative Jacobian (FEB
 are then of the last trial, `m_Ri` and `m_kn` of the last iterate taken), and dynamics (the points'
 velocities and accelerations are kept the same way).
 
-## The change this suggests
+## What was decided and built
 
-To follow FEBio: `BeamDomain.begin_time_step` takes R_p from the current R and leaves k and kn, and
-`rollback` does nothing (about 10 lines; a converged step leaves current and committed equal, so runs
-without retries do not change). With it: E7's test over all 31 states, `retry_beam_1` as a stored
-case, `deviations.md` row 8l and the E-D paragraph of `contact.md`. One small pull request.
+MJ, December 6, 2026: FEBio's behavior is the default and ours stays as a choice. Built on this branch:
+the choice `beam_retry` of `build_system` (`"febio"`, the default; `"restored"`), `--beam-retry` of the
+runner, `BeamDomain.retry_history`; the stored case `bm_retry_one_element` (`retry_beam_1.feb` with the
+plot variables, so FEBio's nodal rotation is read from its plot file: -0.0297 at t = 0.2, as here) and
+`tests/test_beam_retries.py`; `docs/design/beams.md` (section 9), `docs/design/deviations.md` (section 0
+and row 8m). `run_ours.py` and `compare_e7.py` patch a package that restores, so `keep` is what the
+default now does; run them with main at `f374adb` to see the difference.
 
-It copies what looks like a defect of FEBio (a missing `Serialize`): after a retry the nodal rotations
-of a beam are off, and a beam that fails once may not recover (`retry_beam.feb`). So the choice is
-MJ's: FEBio's form as the default with ours kept as a choice (`analysis/choices.py`), or ours kept and
-the difference recorded as a deviation; and whether to report it to the FEBio team.
+Left for the branch `mattjolley/edge-contact-febio-form`, which has E7: its test over all 31 states,
+and the text of its row 8l and of the E-D paragraph of `contact.md`. Open: whether to report the
+missing `Serialize` to the FEBio team.

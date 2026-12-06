@@ -102,7 +102,7 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
         # The preset of this code differs from FEBio in its two own values
         # only, now that the exact tangents are FEBio's.
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn("Not FEBio's value in 2 of 10 areas: contact potential, material tangent.", text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio-dev"', text)
         # A model with no contact potential is not changed by it: no such

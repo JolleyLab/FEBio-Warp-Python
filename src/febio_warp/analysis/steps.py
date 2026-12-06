@@ -797,6 +797,7 @@ def build_system(
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
     nonlinear: str = DEFAULTS["nonlinear"],
     material_tangent: str = DEFAULTS["material_tangent"],
+    beam_retry: str = DEFAULTS["beam_retry"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -868,6 +869,12 @@ def build_system(
     adjoint always has the exact tangent. Solids through warp.fem (hex8
     and tet4 with solids="warp.fem") have the exact tangent only; the
     coverage report says so where a material sets `tangent_scale`.
+    beam_retry: "febio" (the default: after a failed time step the points
+    of a linear-beam part keep the rotation and the curvature the failed
+    attempt left, as in FEBio, which does not write them to its dump) or
+    "restored" (they return to the last converged state). The displacements
+    of the converged states agree; iterates, time steps and the nodal
+    rotations after a retry do not. BeamDomain.retry_history.
 
     rest_length: rest lengths of trusses and springs other than their node
     distances, as {truss part name or discrete set name: one length per
@@ -890,6 +897,7 @@ def build_system(
         slide_line_tangent=slide_line_tangent,
         nonlinear=nonlinear,
         material_tangent=material_tangent,
+        beam_retry=beam_retry,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -1204,6 +1212,24 @@ def build_system(
         for term in terms:
             if hasattr(term, "step_rule"):
                 term.step_rule = True
+    # What a linear-beam part starts a retried time step from (BeamDomain.
+    # retry_history; docs/design/deviations.md, section 0). FEBio's: what
+    # the failed attempt left. The strain-invariant beam is not FEBio's
+    # element and has its own history (PointHistory).
+    for term in terms:
+        if isinstance(term, beam_domain.BeamDomain):
+            term.retry_history = beam_retry
+            if beam_retry != FEBIO["beam_retry"]:
+                report.add(
+                    "element",
+                    beam_domain.TYPE,
+                    IMPLEMENTED,
+                    term.name,
+                    f'beam_retry="{beam_retry}": after a failed time step the points of this part return to the '
+                    "last converged state. FEBio keeps what the failed attempt left: after a retry its iterates "
+                    "and time steps differ, and so do the nodal rotations of the part; the displacements agree. "
+                    f'For FEBio\'s: build_system(model, beam_retry="{FEBIO["beam_retry"]}")',
+                )
     # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
     # gets and not what Newton converges to. It is applied with
     # material_tangent="febio", the default, and not with "exact"

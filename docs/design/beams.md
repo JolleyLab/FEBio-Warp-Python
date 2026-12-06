@@ -127,6 +127,15 @@ November 30, 2026. Static steps.
 
 **Not built.** Parameters and gradients (section 6). Dynamic steps: section 10.
 
+**A failed time step** (December 6, 2026; `tests/test_beam_retries.py`, `docs/notes/retry_state/`). FEBio reads the model back from a dump after a failed time step, and the beam's integration points are not in it: `FEElasticBeamMaterialPoint` has no `Serialize` (at `e4df3f8`, and on develop at `a2a2bdac`). The nodes return to the last converged state; `m_Rt`, `m_Ri`, `m_k` and `m_kn` stay as the failed attempt left them, and the retried time step takes R_p from them. This code does the same by default (`beam_retry="febio"`, `BeamDomain.retry_history`); with `beam_retry="restored"` the points return to the last converged state, which was the only behavior before ([deviations.md](deviations.md), section 0 and row 8m).
+
+| Case | FEBio, and here with the default | Here with `beam_retry="restored"` |
+| --- | --- | --- |
+| `bm_retry_one_element` (one line2 element, a tip load, `max_refs` 3 with FEBio's time stepper; FEBio 4.13.0 at `e4df3f8` with MKL) | 6 time steps, 6 retries. First retry (t = 0.0454545): first residual 2.783e-1, iterate 1 at 1.299735e-5. Here every state at FEBio's time in FEBio's iterations, displacements to 3e-12 of the largest, the plot variables to single precision. Tip at t = 0.2: uz -0.0969364445699, nodal rotation about y -0.0297 | 8 time steps, 9 retries. First retry: iterate 1 at 2.444968e-3. Tip at t = 0.2: uz -0.0969364445726, nodal rotation 0.6151, as a run in which no time step fails |
+| E7's beam alone (six elements, `max_refs` 5; `docs/notes/retry_state/retry_beam.feb`, not a stored case since FEBio does not finish it) | The first attempt ends at a residual of 1.78e-4, the retry starts at 5.53, and all ten retries fail. The same iterates here (4.983834, 5.829864e-1, 2.727328e+1, ...) | The tenth attempt, t = 0.00909, converges and the run goes on |
+
+The displacements agree under both values because the forces depend on the rotation and the curvature of the points, and the iteration finds the nodal increments that give the right ones; the nodal rotation then carries the difference. Not measured: a failure by a negative Jacobian or inside a line search, and dynamic steps (FEBio's points keep their velocities and accelerations the same way; here those are the State's).
+
 ## 10. Dynamic steps: what is built and measured
 
 November 30, 2026.
