@@ -44,8 +44,13 @@ FEBio counterpart
                    that element's material along the facet normal at no
                    strain as FEBio computes it (`_isotropic_modulus`: the
                    Young's modulus for a normal along an axis, less for an
-                   oblique one); for a rigid body E / (1 - v^2). Computed
-                   at activation.
+                   oblique one); for a rigid body E / (1 - v^2). For any
+                   other material this code reads, from its tangent at
+                   F = I (`_modulus_from_tangent`, Handoff AG piece 4d):
+                   isotropic Lee-Sacks with c0 scaled by tangent_scale, as
+                   FEBio's Tangent has it, and an uncoupled material with
+                   k I x I added to its deviatoric tangent. Computed at
+                   activation.
       release      the point has no secondary facet after an update in which
                    g > `search_radius`, or, unless `tension` is 1, the
                    normal traction eps g is negative (ReleaseContactPoint).
@@ -118,8 +123,8 @@ Friction
 Not built (refused by the coverage report)
     Augmented Lagrangian; friction with `tension` 1 (FEBio stops);
     `seg_up`; `node_reloc`; shell bottoms; facets other than quad4;
-    `auto_penalty` on a material other than neo-Hookean, isotropic elastic
-    and rigid body, and on a shell.
+    `auto_penalty` on a material that is not read, has history or has axes
+    given per element, and on a shell or an element other than hex8.
 
 Gradients
     Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative
@@ -205,6 +210,83 @@ _NORMAL_MODULUS = {
 }
 
 
+_IDENTITY_KERNELS: dict = {}
+
+
+def _tangent_at_identity(bound) -> np.ndarray:
+    """(6, 6) the spatial tangent FEBio's Tangent gives the material at
+    F = I, in FEBio's order (xx, yy, zz, xy, yz, xz): the model's tangent
+    plus its `tangent_scale` term where it has one (isotropic Lee-Sacks
+    scales c0 in Tangent, so FEBio's auto penalty sees the scale)."""
+    from ..materials.febio import one_pass
+
+    model = bound.model
+    key = model.name
+    if key not in _IDENTITY_KERNELS:
+        combined = one_pass(model)
+        correction = getattr(model, "newton_tangent_correction", None)
+        pvec, gvec = model.param_vector(wp.float64), model.geometry_vector(wp.float64)
+        mat66 = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
+
+        def at_identity(params, geom, scale, out):
+            F = wp.identity(n=3, dtype=wp.float64)
+            _, c = combined(F, geom[0], params[0])
+            if wp.static(correction is not None):
+                c = c + correction(F, geom[0], params[0], scale)
+            out[0] = c
+
+        # The module postpones its annotations, so the kernel's are set here.
+        at_identity.__annotations__ = {
+            "params": wp.array(dtype=pvec),
+            "geom": wp.array(dtype=gvec),
+            "scale": wp.float64,
+            "out": wp.array(dtype=mat66),
+        }
+        _IDENTITY_KERNELS[key] = (wp.kernel(at_identity, module="unique"), pvec, gvec, mat66)
+    kernel, pvec, gvec, mat66 = _IDENTITY_KERNELS[key]
+    out = wp.zeros(1, dtype=mat66, device="cpu")
+    geometry = model.pack_geometry(1, **{k: np.asarray(v).ravel() for k, v in bound.geometry.items()})
+    wp.launch(
+        kernel,
+        dim=1,
+        inputs=[
+            wp.array([model.pack(**bound.material.params_at(0.0))], dtype=pvec, device="cpu"),
+            wp.array(geometry, dtype=gvec, device="cpu"),
+            float(bound.tangent_scale),
+        ],
+        outputs=[out],
+        device="cpu",
+    )
+    return out.numpy()[0]
+
+
+def _modulus_from_tangent(model, material, n: np.ndarray) -> tuple:
+    """(value, None) or (None, reason): FEContactInterface::AutoPenalty's
+    1 / (n . (C^-1 : n x n) . n) for any material whose tangent this code
+    evaluates, C the tangent at F = I (an uncoupled material: its
+    deviatoric tangent plus k I x I, FEUncoupledMaterial::Tangent at J = 1,
+    where the pressure is zero and U''(1) = k for both of FEBio's
+    volumetric forms). The inverse is tens4ds::inverse, the 6 x 6 one with
+    no factors on the shear rows (see `_isotropic_modulus`)."""
+    from ..materials.febio import bind_material
+
+    bound, issues = bind_material(material, model)
+    uncoupled = any(i.status == NOT_SUPPORTED and "uncoupled" in (i.note or "") for i in issues)
+    if uncoupled:
+        bound, issues = bind_material(material, model, uncoupled=True)
+    if bound is None or any(i.status == NOT_SUPPORTED for i in issues):
+        return None, f"auto_penalty on material {material.type!r}: the material is not read"
+    if bound.has_history:
+        return None, f"auto_penalty on material {material.type!r}, which has history"
+    if bound.maps:
+        return None, f"auto_penalty on material {material.type!r} with axes given per element"
+    c = _tangent_at_identity(bound)
+    if uncoupled:
+        c[:3, :3] += float(bound.material.params_at(0.0).get("k", 0.0))
+    m = np.array([n[0] ** 2, n[1] ** 2, n[2] ** 2, 2.0 * n[0] * n[1], 2.0 * n[1] * n[2], 2.0 * n[0] * n[2]])
+    return 1.0 / float(m @ np.linalg.solve(c, m)), None
+
+
 def _surface_pair(record, model):
     return model.mesh.surface_pair(record.attrs.get("surface_pair"))
 
@@ -281,8 +363,6 @@ def auto_penalty(model, surface) -> tuple:
             continue  # FEBio: no element, a penalty of zero
         block, row = parent
         material = model.material(model.domain_of(block.name).material)
-        if material.type not in _NORMAL_MODULUS:
-            return None, f"auto_penalty on material {material.type!r}"
         if block.febio_type != "hex8":
             return None, f"auto_penalty on {block.febio_type} elements"
         volume = _hex8_volume(model.mesh.nodes[block.connectivity[row]])
@@ -290,7 +370,13 @@ def auto_penalty(model, surface) -> tuple:
         # The normal at the parametric center (FESurface::CoBaseVectors0 at (0, 0)).
         normal = np.cross(0.25 * (-x[0] + x[1] + x[2] - x[3]), 0.25 * (-x[0] - x[1] + x[2] + x[3]))
         normal /= np.linalg.norm(normal)
-        values[k] = _NORMAL_MODULUS[material.type](material.params, normal) * _quad_area(x) / volume
+        if material.type in _NORMAL_MODULUS:
+            modulus = _NORMAL_MODULUS[material.type](material.params, normal)
+        else:
+            modulus, problem = _modulus_from_tangent(model, material, normal)
+            if problem:
+                return None, problem
+        values[k] = modulus * _quad_area(x) / volume
     return values, None
 
 

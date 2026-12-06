@@ -95,7 +95,34 @@ def cases() -> dict:
         text = rigid_spin(from_zero=from_zero)
         assert text.count("\t<Rigid>\n") == 1
         spin[case] = text.replace("\t<Rigid>\n", ics)
+    # 4d: sliding-elastic auto_penalty on materials other than neo-Hookean
+    # and isotropic elastic: the two blocks of sd_blocks_two_pass (two
+    # passes, auto_penalty) of isotropic Lee-Sacks (coupled), with and
+    # without tangent_scale, and of Mooney-Rivlin (uncoupled).
+    from generate_sliding import sliding_blocks
+
+    blocks = sliding_blocks(two_pass=True)
+    neo = '<material id="1" name="m" type="neo-Hookean">\n\t\t\t<density>1</density>\n\t\t\t<E>1</E>\n\t\t\t<v>0.3</v>'
+    assert blocks.count(neo) == 1
+    lee_sacks = (
+        '<material id="1" name="m" type="isotropic Lee-Sacks">\n\t\t\t<density>1</density>\n\t\t\t<c0>0.2</c0>'
+        "\n\t\t\t<c1>0.05</c1>\n\t\t\t<c2>2</c2>\n\t\t\t<k>2</k>\n\t\t\t<tangent_scale>{}</tangent_scale>"
+    )
+    mooney = (
+        '<material id="1" name="m" type="Mooney-Rivlin">\n\t\t\t<density>1</density>\n\t\t\t<c1>0.2</c1>'
+        "\n\t\t\t<c2>0.05</c2>\n\t\t\t<k>2</k>"
+    )
+    auto = {
+        "ap_blocks_lee_sacks": blocks.replace(neo, lee_sacks.format(1)),
+        "ap_blocks_lee_sacks_scaled": blocks.replace(neo, lee_sacks.format(2)),
+        "ap_blocks_mooney": blocks.replace(neo, mooney),
+    }
+    tags = ["sliding-elastic", "auto_penalty", "two_pass"]
     return {
+        "ap_blocks_lee_sacks": (auto["ap_blocks_lee_sacks"], 2, tags + ["isotropic Lee-Sacks"]),
+        "ap_blocks_lee_sacks_scaled": (auto["ap_blocks_lee_sacks_scaled"], 2, tags + ["isotropic Lee-Sacks",
+                                                                                    "tangent_scale"]),
+        "ap_blocks_mooney": (auto["ap_blocks_mooney"], 2, tags + ["Mooney-Rivlin", "uncoupled"]),
         "rb_spin_initial": (spin["rb_spin_initial"], 1, ["rigid body", "dynamic", "initial_rigid_velocity",
                                                           "initial_rigid_angular_velocity"]),
         "rb_spin_initial_from_zero": (spin["rb_spin_initial_from_zero"], 1, [

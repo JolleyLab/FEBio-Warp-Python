@@ -1666,6 +1666,38 @@
   ]
  },
  {
+  "case": "ap_blocks_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks"
+  ]
+ },
+ {
+  "case": "ap_blocks_lee_sacks_scaled",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks",
+   "tangent_scale"
+  ]
+ },
+ {
+  "case": "ap_blocks_mooney",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "Mooney-Rivlin",
+   "uncoupled"
+  ]
+ },
+ {
   "case": "rb_spin_initial",
   "tier": 1,
   "tags": [

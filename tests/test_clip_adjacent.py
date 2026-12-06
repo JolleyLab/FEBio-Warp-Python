@@ -33,6 +33,17 @@ with FEBio's value in every area and compared with FEBio develop a2a2bdac
                             step), so a body spun about an axis that is not
                             principal starts with an angular acceleration
 
+    ap_blocks_lee_sacks     sd_blocks_two_pass (two blocks, sliding-elastic
+    ap_blocks_lee_sacks_scaled
+    ap_blocks_mooney        with two passes and `auto_penalty`) of
+                            isotropic Lee-Sacks, the same with
+                            tangent_scale 2, and of Mooney-Rivlin (4d). The
+                            auto penalty comes from the material's tangent
+                            at F = I, as FEBio's AutoPenalty takes it: the
+                            Lee-Sacks tangent with c0 scaled by
+                            tangent_scale, and for an uncoupled material the
+                            deviatoric tangent plus k I x I
+
 A follower moment stops FEBio ("Follower moments are not supported.") and is
 refused with that message.
 
@@ -69,6 +80,9 @@ FEBIO = {
     "rb_lid_follow": (22, 1e-10),
     "rb_spin_initial": (59, 1e-10),
     "rb_spin_initial_from_zero": (86, 1e-10),
+    "ap_blocks_lee_sacks": (139, 1e-10),
+    "ap_blocks_lee_sacks_scaled": (403, 1e-10),
+    "ap_blocks_mooney": (143, 1e-10),
 }
 
 #: The folder of the reference: FEBio develop's, but where noted.
@@ -175,6 +189,15 @@ class AgainstFEBio(unittest.TestCase):
 
     def test_initial_velocities_from_zero(self):
         self.compare("rb_spin_initial_from_zero")
+
+    def test_auto_penalty_lee_sacks(self):
+        self.compare("ap_blocks_lee_sacks")
+
+    def test_auto_penalty_tangent_scale(self):
+        self.compare("ap_blocks_lee_sacks_scaled")
+
+    def test_auto_penalty_uncoupled(self):
+        self.compare("ap_blocks_mooney")
 
 
 if __name__ == "__main__":
