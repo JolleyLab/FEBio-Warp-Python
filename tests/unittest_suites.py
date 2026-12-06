@@ -91,6 +91,7 @@ DOMAINS = {
         "test_fit_with_jacobian.py",
     ),
     "contact": (
+        "test_closest_point.py",
         "test_contact_element_pairs.py",
         "test_contact_febio_dev.py",
         "test_contact_from_model.py",

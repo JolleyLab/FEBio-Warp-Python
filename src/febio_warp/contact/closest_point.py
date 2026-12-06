@@ -26,7 +26,9 @@ The search
     `exclude` -1 and `radius` 0; and the form for a node of the model
     (`Project(nodeIndex, q, r)`, used by `edge-to-surface sliding contact`),
     which skips a surface node that is that node or whose facets contain it,
-    and only takes nodes within `radius` when it is above zero. The nearest
+    and only takes nodes within `radius` when it is above zero. The point
+    form is called with `radius` 0 only: FEBio's `Project(x)` compares the
+    squared distance with the radius unsquared, which is not followed. The nearest
     node is found by a loop over all surface nodes; the first of two equally
     near wins. Selection only: never differentiated.
 """
