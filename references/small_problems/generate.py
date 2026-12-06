@@ -4238,6 +4238,10 @@ def main() -> None:
     from generate_rigid_nodes_in_step import cases as rigid_nodes_in_step_cases
 
     cases.update(rigid_nodes_in_step_cases())
+    # Sticky contact by augmented Lagrangian, Handoff AG4e (generate_sticky_auglag.py).
+    from generate_sticky_auglag import cases as sticky_auglag_cases
+
+    cases.update(sticky_auglag_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 
