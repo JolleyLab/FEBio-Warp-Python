@@ -43,7 +43,7 @@ covered:
                 and kept for a restart; a point released in tension
     coverage    the inputs are runnable, and which class reads a record;
                 refused with the reason: friction with `tension`, augmented
-                Lagrangian, shell bottoms, facets other than quad4,
+                Lagrangian, shell bottoms, facets other than quad4 and tri3,
                 `auto_penalty` on a material that is not built; the adjoint
                 refuses the term
 
@@ -570,10 +570,10 @@ class CoverageTests(unittest.TestCase):
         refused(setting("node_reloc", 1), "node_reloc = 1")
         refused(setting("shell_bottom_secondary", 1), "shell_bottom_secondary = 1")
 
-        def tri3(m):
-            m.mesh.surfaces["lower_top"].facet_types[0] = "tri3"
+        def tri6(m):
+            m.mesh.surfaces["lower_top"].facet_types[0] = "tri6"
 
-        refused(tri3, "secondary facets other than quad4")
+        refused(tri6, "secondary facets other than quad4 and tri3")
         refused(lambda m: m.contact[0].child("offset").attrs.update(lc="1"), "a load curve on 'offset'")
 
         # auto_penalty asks for the tangent of the material under each facet
