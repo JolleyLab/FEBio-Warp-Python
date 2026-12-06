@@ -4274,6 +4274,10 @@ def main() -> None:
     from generate_chord_switches import cases as chord_switch_cases
 
     cases.update(chord_switch_cases())
+    # The readings of the TPVR inputs of project 152, Handoff AD (generate_tpvr_readers.py).
+    from generate_tpvr_readers import cases as tpvr_reader_cases
+
+    cases.update(tpvr_reader_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():
