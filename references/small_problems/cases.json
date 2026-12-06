@@ -1990,6 +1990,15 @@
   ]
  },
  {
+  "case": "es_af2_tip_off_flat_plate",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "tri3"
+  ]
+ },
+ {
   "case": "es_e7_slide_with_retries",
   "tier": 1,
   "tags": [

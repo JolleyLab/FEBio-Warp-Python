@@ -133,6 +133,27 @@ def slide_with_retries():
     return text.replace("<!--\n", f"<!--\n{head}\n\n", 1)
 
 
+def tip_off_flat_plate():
+    """AF2, case 3: E5's beam slid off a flat plate's edge (row 14m).
+
+    E5 (generate_edge_sliding.py, `beam_on_plate(slide=0.3)`) with the plate
+    flat: no ridge, so that no node is over an edge between facets that
+    face apart, where the facet is chosen by rounding. The root moves 0.6
+    along x from t = 0.5 to 1 and the beam's tip leaves the plate over its
+    edge at x = 2: a node beyond the edge of the surface has no facet and is
+    let go.
+
+    E5's description, with the ridge's height 0 here:
+    """
+    saved = _ridge.RIDGE
+    _ridge.RIDGE = 0.0
+    try:
+        text = _ridge.beam_on_plate(slide=0.3)
+    finally:
+        _ridge.RIDGE = saved
+    return text.replace("<!--\n", f"<!--\n{inspect.cleandoc(tip_off_flat_plate.__doc__)}\n\n", 1)
+
+
 def segment_through_facet(quads=False, a=None, b=None):
     """A truss segment driven through one {kind} facet and back{where}.
 
@@ -252,6 +273,8 @@ def cases() -> dict:
         "es_e1_segment_through_tri3": (segment_through_facet(), 1, [*tags, "tet4", "tri3"]),
         "es_e2_segment_through_warped_quad4": (segment_through_facet(quads=True), 1, [*tags, "hex8", "quad4"]),
         "es_e6_segment_search_radius": (segment_search_radius(), 1, [*tags, "tet4", "tri3"]),
+        "es_af2_tip_off_flat_plate": (
+            tip_off_flat_plate(), 1, ["edge-to-surface sliding contact", "linear-beam", "tri3"]),  # fmt: skip
         "es_e7_slide_with_retries": (
             slide_with_retries(), 1,
             ["edge-to-surface sliding contact", "linear-beam", "tri3", "time_stepper", "max_retries"]),  # fmt: skip

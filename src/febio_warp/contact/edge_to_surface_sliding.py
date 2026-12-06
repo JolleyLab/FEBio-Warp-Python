@@ -390,10 +390,16 @@ class EdgeToSurfaceSliding(Term):
 
     internal = False
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
-    #: FEBio assembles the force into its reaction at a prescribed component
-    #: (FEResidualVector::Assemble, m_Fr[-I - 2] -= fe[i]); seen in E9, where
-    #: the prescribed tube's reaction is the ring's contact force.
-    counts_in_reaction = True
+
+    @property
+    def counts_in_reaction(self) -> bool:
+        """FEBio assembles the force into its reaction at a prescribed
+        component (FEResidualVector::Assemble, m_Fr[-I - 2] -= fe[i]); seen
+        in E9, where the prescribed tube's reaction is the ring's contact
+        force. Not in the state at time zero, which FEBio writes before any
+        residual (AF2's wire behind a distant wall is paired there)."""
+        return self._stepped
+
     element_type = "contact"
     #: The adjoint refuses a system with this term (stage E-G of Handoff AE).
     adjoint_ready = False
@@ -459,6 +465,7 @@ class EdgeToSurfaceSliding(Term):
         self.found = 0
         self._triplets = None
         self._u = None  # the displacements of the last update
+        self._stepped = False  # a time step has begun (counts_in_reaction)
 
     # -- history -------------------------------------------------------------
 
@@ -478,6 +485,7 @@ class EdgeToSurfaceSliding(Term):
     def begin_time_step(self) -> None:
         """A time step, or a new try of one, starts from the facets and (r, s)
         of the last converged state (decision E2 of Handoff AE)."""
+        self._stepped = True
         self._restore()
 
     def commit(self, trial_history: Any) -> None:

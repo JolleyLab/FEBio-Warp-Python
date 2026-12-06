@@ -48,6 +48,7 @@ FEBIO_ITERATIONS = {
     "es_e5_beam_slid_tol_0p3": [6, 3] + [4] * 9 + [5, 4, 7, 5, 5, 5, 5, 5, 20],
     "es_e5_beam_slid_tol_0p01": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 19, 7, 10],
     "es_e6_segment_search_radius": [1] * 5 + [3] * 10 + [4] + [1] * 4,
+    "es_af2_tip_off_flat_plate": [6, 3] + [4] * 9 + [5, 4, 5, 5, 5, 4, 4, 4, 4],
     "es_e8_ring_released_in_tube": [1] * 10 + [4] * 10,
     "es_e8_ring_released_in_tube_dynamic": [1] * 10 + [4] * 20,
     "es_e9_ring_three_steps": [1] * 10 + [4, 4, 4, 4, 6] + [1] * 5 + [4, 1, 1, 1, 1],
@@ -181,6 +182,18 @@ class TestPlate(unittest.TestCase):
         nodes = model.mesh.node_index(ref["records"][1]["items"])
         force = lambda res: max(abs(s.reaction_force[nodes].sum(axis=0)[2]) for s in res.states)
         self.assertGreater(force(unlimited), 1.05 * force(results))  # 1.106 and 1.009
+
+
+class TestOpenEnd(unittest.TestCase):
+    """Handoff AF, AF2: a surface's open end, against FEBio 4.13.0 (e4df3f8
+    with MKL Pardiso). FEBio's iterations in every time step, every record
+    at 1e-9.
+
+    E5's beam slid off a flat plate's edge (generate_edge_contact_febio.py):
+    the tip leaves the surface with no ridge tie on the way."""
+
+    def test_tip_off_flat_plate(self):
+        compare(self, "es_af2_tip_off_flat_plate")
 
 
 class TestRetries(unittest.TestCase):
