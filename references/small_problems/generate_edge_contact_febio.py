@@ -1,6 +1,6 @@
 """FEBio's `edge-to-surface sliding contact`, the kernel cases; written by generate.py.
 
-Cases E1, E2 and E6 of handoff AE (section 4), for FEBio's form of the
+Cases E1, E2, E6 and E7 of handoff AE (section 4), for FEBio's form of the
 interface (contact/edge_to_surface_sliding.py): one segment of wire on one
 facet, so that the gap, its sign, the force and the two half weights are
 seen with nothing else in the way. The other cases of the handoff (E3, E4,
@@ -14,6 +14,10 @@ E5, E8, E9) are in generate_edge_sliding.py.
     es_e6_segment_search_radius
         E6: E1 with `search_radius` 0.3, one end within it of a facet node
         and the other beyond: that end passes through the facet freely
+    es_e7_slide_with_retries
+        E7: E5's beam slid fast over a flat plate with `max_refs` 5 and
+        FEBio's time stepper: time steps that fail and are tried again while
+        nodes change facet
 
 The wire is driven: both of its nodes have every component prescribed, so
 the time step's solve is that of the support under the contact force. The
@@ -28,6 +32,7 @@ logged here.)
 import inspect
 
 from generate import _facet_surface, deck, load_curve, nodeset, section
+import generate_edge_sliding as _ridge
 from generate_edge_sliding import _edge, _elements, _held, _neo_hookean, _nodes, _output, _prescribed, _sliding
 
 #: The interface's penalty: the facet moves by a few hundredths under it.
@@ -82,6 +87,49 @@ def segment_search_radius():
     head = inspect.cleandoc(segment_search_radius.__doc__).format(
         radius=radius, a=f"({a[0]:g}, {a[1]:g})", b=f"({b[0]:g}, {b[1]:g})"
     )
+    return text.replace("<!--\n", f"<!--\n{head}\n\n", 1)
+
+
+def slide_with_retries():
+    """E7 of handoff AE: time steps that fail and are tried again while the
+    nodes of the edge change facet.
+
+    E5's beam slid over a plate of tri3 shells (generate_edge_sliding.py,
+    `beam_on_plate(slide=0.3)`), with three changes: the plate is flat (no
+    ridge, so that no node is over an edge between facets that face apart,
+    where the facet is chosen by rounding: see E5); the root moves its 0.6
+    along x from t = 0.5 to 0.6 instead of to 1, so that the beam crosses
+    several facets in one time step and its tip leaves the plate; and
+    `max_refs` is 5 with FEBio's time stepper (`max_retries` 10, `opt_iter`
+    10, `dtmin` 1e-5, `dtmax` 0.05). The first time step and the first
+    time steps of the slide take more than 5 iterations: they fail and are
+    tried again with a smaller step (27 retries in all), the slide's while
+    the beam's nodes change facet. FEBio keeps (r, s) of the last converged
+    state and the facet of the failed attempt (the facet is a pointer and
+    is not written to its dump).
+
+    E5's description, with the ridge's height 0 here:
+    """
+    saved = _ridge.RIDGE
+    _ridge.RIDGE = 0.0
+    try:
+        text = _ridge.beam_on_plate(slide=0.3)
+    finally:
+        _ridge.RIDGE = saved
+    edits = [
+        ("<pt>0.5,0</pt>\n\t\t\t\t<pt>1,1</pt>", "<pt>0.5,0</pt>\n\t\t\t\t<pt>0.6,1</pt>\n\t\t\t\t<pt>1,1</pt>"),
+        ("<max_refs>25</max_refs>", "<max_refs>5</max_refs>"),
+        (
+            '\t\t\t\t<solver type="solid">',
+            '\t\t\t\t<time_stepper type="default">\n\t\t\t\t\t<max_retries>10</max_retries>\n'
+            "\t\t\t\t\t<opt_iter>10</opt_iter>\n\t\t\t\t\t<dtmin>1e-05</dtmin>\n\t\t\t\t\t<dtmax>0.05</dtmax>\n"
+            '\t\t\t\t</time_stepper>\n\t\t\t\t<solver type="solid">',
+        ),
+    ]
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    head = inspect.cleandoc(slide_with_retries.__doc__)
     return text.replace("<!--\n", f"<!--\n{head}\n\n", 1)
 
 
@@ -204,4 +252,7 @@ def cases() -> dict:
         "es_e1_segment_through_tri3": (segment_through_facet(), 1, [*tags, "tet4", "tri3"]),
         "es_e2_segment_through_warped_quad4": (segment_through_facet(quads=True), 1, [*tags, "hex8", "quad4"]),
         "es_e6_segment_search_radius": (segment_search_radius(), 1, [*tags, "tet4", "tri3"]),
+        "es_e7_slide_with_retries": (
+            slide_with_retries(), 1,
+            ["edge-to-surface sliding contact", "linear-beam", "tri3", "time_stepper", "max_retries"]),  # fmt: skip
     }

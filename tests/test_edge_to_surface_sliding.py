@@ -183,6 +183,46 @@ class TestPlate(unittest.TestCase):
         self.assertGreater(force(unlimited), 1.05 * force(results))  # 1.106 and 1.009
 
 
+class TestRetries(unittest.TestCase):
+    """Stage E-D of Handoff AE: E7 (generate_edge_contact_febio.py), E5's
+    beam slid fast over a flat tri3 plate with `max_refs` 5 and FEBio's time
+    stepper, so that time steps fail and are tried again (27 retries), those
+    of the slide while the beam's nodes change facet.
+
+    FEBio keeps (r, s) of the last converged state and the facet of the
+    failed attempt; the term restores both (decision E2, the interim rule).
+    Compared with FEBio up to the first retry of the slide, where the two
+    part: the first 14 time steps (9 retries in the first) at FEBio's times,
+    with its iterations, every record at 1e-9 (measured: 2.7e-12). After it
+    FEBio's next time step converges at t = 0.521978 and ours at 0.517596.
+
+    With the failed attempt's facet kept, as FEBio does, the run follows
+    FEBio's times and iterations two time steps further (to t = 0.546,
+    7.5e-13), and its first retried iterate of the slide is within 1.6e-3
+    of FEBio's residual where the restored facet's is 0.95 against 1.61.
+    What parts it then is not this term: the retried iterates of the first
+    time step, before any facet is kept, already differ from FEBio's by
+    1.6e-3 (residual 1.564159e-4 against 1.566715e-4 at t = 0.045), with
+    the facet restored or kept."""
+
+    def test_retries_up_to_the_slide(self):
+        case = "es_e7_slide_with_retries"
+        ref, model = load(case)
+        self.assertTrue(inspect_model(model).runnable)
+        results = run(build_system(model, device=DEVICE))
+        n = 15  # the states up to t = 0.504451, before the first retry of the slide
+        times = ref["records"][0]["times"]
+        np.testing.assert_allclose([s.time for s in results.states[:n]], times[:n], rtol=0, atol=1e-9)
+        self.assertEqual([s.iterations for s in results.states[1:n]], [5] + [3] * 9 + [4] * 4)
+        self.assertNotAlmostEqual(results.states[n].time, times[n], places=3)  # 0.517596 here, 0.521978 in FEBio
+        for record in ref["records"]:
+            field = "displacement" if record["data"][0] == "ux" else "reaction_force"
+            nodes = model.mesh.node_index(record["items"])
+            logged = np.array(record["values"])
+            found = np.stack([getattr(s, field)[nodes] for s in results.states[:n]])
+            self.assertLess(abs(found - logged[:n]).max() / abs(logged).max(), AGREE, field)
+
+
 class TestInSteps(unittest.TestCase):
     """Interfaces declared in a step (STEP_CONSTRAINTS): the first projection
     is the first update of the step. Cases E8 and E9 of Handoff AE, shared
