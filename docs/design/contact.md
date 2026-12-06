@@ -383,6 +383,23 @@ The third case shows what the stored triangle costs: the same input converges in
 
 **Gradients.** Refused (`adjoint_ready` False), as for sticky contact: the anchors are kept for the state being solved and the reverse sweep does not yet put them back per state. After activation nothing here is an event, and with `symmetric_stiffness` 0 the stiffness is the exact derivative of the force, so this interface is ready for the reverse sweep once the anchors are.
 
+## FEBio's closest point projection
+
+Handoff AE, December 5, 2026: `contact/closest_point.py`. FEBio's projection of a point on a surface of tri3 and quad4 facets and its search for the facet (`FEClosestPointProjection`), shared by the anchored interfaces (`sticky`, `tied`; `contact/anchored.py`, above) and, in a later change, FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`), whose section comes with it.
+
+Read at the pinned build `e4df3f8`: `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` (`project2tri`, `project2quad`, `ProjectToSurface`, `IsInsideElement`). FEBio develop at `efd9b7f` has the same projection; `FESurface.cpp` there adds one line in `Init` (a reference Jacobian), not in the projection.
+
+- **On one facet** (`FESurface::ProjectToSurface`). tri3: x is dropped onto the facet's plane and (r, s) are its coordinates there, with H = (1 - r - s, r, s) (`project2tri`; a starting (r, s) does not enter). quad4: Newton iterations for the nearest point of the bilinear patch, from a given (r, s), at most 51 increments, converged when the squared increment is below 1e-10; if they do not converge, FEBio's walk from the centroid toward x (`project2quad`).
+- **The search** (`FEClosestPointProjection::Project`, with `HandleSpecialCases(true)`, boundary projection off):
+  1. The nearest surface node, by a loop over all of them, strict `<` so the first of two equally near wins. In the form for a node of the model (`Project(int nodeIndex, ...)`), with a search radius above 0 only nodes within it (squared distance against the squared radius), and a surface node that is the node itself, or whose facets contain it, is skipped.
+  2. x is projected on each facet at that node, each from (0, 0) (`projectToPatch`, inactive facets skipped). Of those whose projection is inside within the tolerance (in facet coordinates: r, s >= -tol and r + s <= 1 + tol on a tri3, |r|, |s| <= 1 + tol on a quad4), the nearest projection wins.
+  3. If none (`ProjectSpecial`): the facets at the nodes of those facets, a projection counting only if it is nearer than the nearest node.
+  4. If none: the projection of x on an edge of a facet at the nearest node that has that node, is shared with another facet, and is met between its ends, then projected on that facet.
+  5. If none: unless the nearest node lies on a boundary edge of the surface, the first facet at that node, with q the node's position and (r, s) left at (0, 0): the centroid of a quad4, node 0 of a tri3.
+- **Checked against the source** (December 5): the search's projections on a quad4 start from (0, 0); `projectToPatch` skips facets that are not active (element deactivation), and nothing here deactivates facets.
+
+**What is built.** Handoff AE, section 3. `contact/closest_point.py` holds the projection for tri3 and quad4 facets (a facet as four node indices, -1 in the fourth for a tri3) and the search with its special cases, with the self-exclusion and search radius of the form for a node of the model. `contact/anchored.py` calls the search with neither; `sticky` and `tied` still refuse tri3 secondaries (decision E1). The nearest node is found by the loop over all surface nodes (decision E4). The 14 sticky and tied small cases give the same displacements bit for bit on CPU before and after the move.
+
 ## Friction
 
 Added December 2, 2026 (Handoff K, K2-4): `contact/sliding_friction.py`, used by `SlidingElasticPair`; `tests/test_sliding_pair.py`. The friction of FEBio's `sliding-elastic` in its penalty form: `fric_coeff`, `slip_tol`, and `knmult`, which FEBio sets to 1 whenever there is friction. The local branch of this piece is cut from the one of the section above, which it needs.

@@ -79,7 +79,8 @@ class CoverageError(RuntimeError):
 #  https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESolidSolver2.cpp).
 CONTROL_IMPLEMENTED = {"analysis", "time_steps", "step_size"}
 CONTROL_NO_EFFECT = {
-    "plot_zero_state": "the initial state is always written, as FEBio does with plot_range 0,-1 or a time stepper",
+    "plot_zero_state": "the initial state is always written, as FEBio does with plot_range 0,-1, a time stepper, "
+    "or several steps (FEBioModel::WritePlot; tests/test_output_levels.py)",
     "plot_stride": "all converged steps are kept",
     "adaptor_re_solve": "no mesh adaptor",
 }

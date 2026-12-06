@@ -162,9 +162,10 @@ def main(argv=None):
         back_solves=warp_linear.STATS["back_solves"],
     )
     if results is not None:
-        out["steps"] = len(results.states) - 1
+        # Every converged time step, whatever the plot level keeps.
+        out["steps"] = len(results.iterations)
         out["end_time"] = float(results.states[-1].time)
-        out["converged_iterations"] = int(sum(s.iterations for s in results.states[1:]))
+        out["converged_iterations"] = int(sum(results.iterations))
         u = results.states[-1].displacement
         out["displacement_norm"] = float(np.linalg.norm(u))
         if args.save:
@@ -173,6 +174,7 @@ def main(argv=None):
                 displacement=u,
                 times=np.array([s.time for s in results.states]),
                 iterations=np.array([s.iterations for s in results.states]),
+                time_step_iterations=np.array(results.iterations),
                 **{f"stress_{k}": v for k, v in results.states[-1].stress.items()},
                 **{f"principal_{k}": v for k, v in results.states[-1].principal_strain.items()},
             )
