@@ -23,6 +23,19 @@ import sys
 from pathlib import Path
 
 
+def unused_areas(model) -> tuple:
+    """The arguments of the choices that change the model only through
+    records the input does not have: `contact` acts on a `contact potential`
+    and an `edge-to-surface contact potential`, and on nothing else. The run
+    banner says such a value changes nothing here."""
+    from .contact import edge_to_surface, in_run
+    from .model.activity import records_and_steps
+
+    types = {r.type for family in ("contact", "constraint") for r, _ in records_and_steps(model, family)}
+    acts_on = {"contact": {*in_run.TYPES, *edge_to_surface.TYPES}}
+    return tuple(argument for argument, kinds in acts_on.items() if not types & kinds)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="febio_warp")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -115,7 +128,7 @@ def main(argv=None):
         system = build_system(model, device=args.device, **chosen)
         # Which settings were selected, said before the run, with what
         # changes the model first (Steve Maas, issue 70).
-        print(summary(system.choices, preset))
+        print(summary(system.choices, preset, unused_areas(model)))
         for entry in system.report.entries:
             if entry.category == "contact" and "smooth contact potential" in f"{entry.febio_name} {entry.note}":
                 print(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")

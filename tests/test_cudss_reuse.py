@@ -114,6 +114,59 @@ class SolverTests(unittest.TestCase):
         self.assertEqual(self.module.STATS["factorizations"], 2)
         self.assertEqual(self.module.STATS["reused"], 0)
 
+    def test_a_new_pattern_frees_the_old_analysis(self):
+        """When the pattern changes, the solver of the old one lets go of its
+        arrays and CuPy's pool is emptied, once; while the pattern stays,
+        neither. Without it the pool keeps the freed blocks of each pattern,
+        which one of another size cannot reuse, and on the TPVR baseline of model
+        repository project 152 it took a 16 GB card (docs/design/linear_solve.md,
+        "CuPy's pool and a pattern that changes size")."""
+        from unittest import mock
+
+        import cupy
+        import warp as wp
+        import warp.sparse
+
+        from febio_warp.solvers.linear import cudss
+
+        def matrix(coupled):
+            # Two 3 x 3 blocks, diagonally dominant; `coupled` adds the two
+            # off-diagonal blocks, which changes the pattern, not the size.
+            blocks = [(0, 0, 4.0), (1, 1, 5.0)] + ([(0, 1, 1.0), (1, 0, 1.0)] if coupled else [])
+            rows = wp.array([r for r, _, _ in blocks], dtype=wp.int32, device=DEVICE)
+            cols = wp.array([c for _, c, _ in blocks], dtype=wp.int32, device=DEVICE)
+            vals = wp.array([v * np.eye(3) for _, _, v in blocks], dtype=wp.mat33d, device=DEVICE)
+            A = warp.sparse.bsr_from_triplets(2, 2, rows, cols, vals)
+            dense = np.zeros((6, 6))
+            for r, c, v in blocks:
+                dense[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] = v * np.eye(3)
+            return A, dense
+
+        b = np.arange(1.0, 7.0)
+        cudss.reset()
+        self.addCleanup(cudss.reset)
+        pool = cupy.get_default_memory_pool()
+        first = None
+        dropped = []  # whether the old arrays were let go when the pool was emptied
+
+        def free_all_blocks():
+            dropped.append(first is not None and first.matrix is None)
+            pool.free_all_blocks()
+
+        with mock.patch.object(cupy, "get_default_memory_pool", return_value=mock.Mock(wraps=pool)) as get:
+            get.return_value.free_all_blocks.side_effect = free_all_blocks
+            for coupled, count in ((False, 0), (False, 0), (True, 1)):
+                A, dense = matrix(coupled)
+                x = cudss.solve(A, wp.array(b.reshape(2, 3), dtype=wp.vec3d, device=DEVICE))
+                np.testing.assert_allclose(x.numpy().reshape(-1), np.linalg.solve(dense, b), rtol=1e-12)
+                if not coupled:
+                    first = cudss.solver_for(A)
+                self.assertEqual(get.return_value.free_all_blocks.call_count, count)
+        self.assertEqual(cudss.STATS["analyses"], 2)
+        # Emptied after the old arrays were dropped, or it would free nothing.
+        self.assertEqual(dropped, [True])
+        self.assertEqual(first.generation, -1)
+
     def test_factor_then_back_solve(self):
         """One factorization, several right-hand sides, against the host
         sparse LU (FEBio: LinearSolver::Factor and BackSolve)."""

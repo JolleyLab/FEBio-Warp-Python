@@ -105,6 +105,11 @@ class ChoiceTests(unittest.TestCase):
         self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio-dev"', text)
+        # A model with no contact potential is not changed by it: no such
+        # line, though the value is still listed as not FEBio's.
+        text = summary(FEBIO_WARP, unused=("contact",))
+        self.assertNotIn("NOT FEBIO'S MODEL", text)
+        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
         # A single setting over a named set is said with it.
         first = summary({**FEBIO_WARP, "nonlinear": "newton"}, "febio_warp").splitlines()[0]
         self.assertEqual(first, 'Settings of this run: preset febio_warp, with nonlinear="newton".')
