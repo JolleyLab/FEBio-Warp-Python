@@ -121,14 +121,17 @@ class AgainstFebioTests(unittest.TestCase):
         for a, b in ((0, 10), (10, 110), (110, 210)):
             self.assertEqual(sum(mine[a:b]), sum(FEBIO_ITERATIONS[a:b]))
         off = [abs(m - f) for m, f in zip(mine, FEBIO_ITERATIONS, strict=True) if m != f]
+        # 2 time steps differed in the runs measured, on one P100; 4 is margin.
         self.assertLessEqual(len(off), 4, off)
         self.assertLessEqual(max(off, default=0), 1)
 
     @all_tier("the whole deployment: 721 s on the CPU, 17-40 s on a P100")
     def test_the_deployment(self):
-        """The three steps: FEBio's time steps and iterations, the states of
-        the plot file, the frame's vertices at the end (the log record) and
-        the two vessel node sets (the data files)."""
+        """The three steps: FEBio's time steps and iterations, the times of
+        the plot file's states, the frame's vertices at the end (the log
+        record) and the two vessel node sets (the data files). The states
+        between are not compared: the frame at t = 2 differs on a P100 by
+        5.5e-4 (module docstring)."""
         ref, model = load()
         results = run(build_system(model, device=DEVICE))
         self.check_iterations(list(results.iterations))

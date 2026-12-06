@@ -369,7 +369,8 @@ def summary(chosen: dict | None = None, preset: str | None = None, unused: tuple
         unused: The arguments of the areas the model has nothing of (a
             `contact` with no contact potential in the input): a value there
             that would change the model changes nothing, and gets no NOT
-            FEBIO'S MODEL line.
+            FEBIO'S MODEL line. It is still listed among the values that are
+            not FEBio's, since it is the value in use.
     """
     chosen = {**DEFAULTS, **(chosen or {})}
     named = {"the defaults": DEFAULTS, **{f"preset {name}": values for name, values in PRESETS.items()}}
