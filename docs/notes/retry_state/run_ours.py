@@ -7,6 +7,7 @@ by what FEBio does at the pin after a failed attempt: nothing of the beam's
 points is put back, so R_p of the retried time step is the rotation the
 failed attempt ended with, and the curvature is that attempt's too.
 """
+
 import sys
 
 import numpy as np

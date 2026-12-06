@@ -27,6 +27,7 @@ import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb, read_xplt
 from febio_warp.io.xplt import plot_file_from_results
 
@@ -82,7 +83,7 @@ class AsFEBio(unittest.TestCase):
                 with self.subTest(variable=name):
                     largest = max(abs(np.asarray(v)).max() for s in febio.states for v in s.data[category][k].values())
                     self.assertGreater(largest, 1e-3)
-                    for theirs, ours in zip(febio.states, mine.states):
+                    for theirs, ours in zip(febio.states, mine.states, strict=True):
                         for item, values in theirs.data[category][k].items():
                             np.testing.assert_allclose(
                                 ours.data[category][k][item], values, rtol=0, atol=2e-7 * largest
@@ -124,6 +125,25 @@ class Restored(unittest.TestCase):
         clean = run(build_system(model, device=DEVICE))
         self.assertEqual(len(clean.states), 5)  # four time steps of 0.05, none failed
         np.testing.assert_allclose(clean.states[-1].rotation[1], tip, rtol=0, atol=1e-9)
+
+
+class EveryRetryFails(unittest.TestCase):
+    """E7's beam alone (six elements; docs/notes/retry_state/retry_beam.feb,
+    no stored reference since FEBio does not finish it either): the first
+    attempt nearly converges, the retries start from what it left, and all
+    ten fail, here as in FEBio. The error then names the other value, with
+    which the run goes on."""
+
+    DECK = pathlib.Path(__file__).resolve().parents[1] / "docs" / "notes" / "retry_state" / "retry_beam.feb"
+
+    def test_the_error_names_the_choice(self):
+        with self.assertRaises(SolveError) as caught:
+            run(build_system(read_feb(self.DECK), device=DEVICE))
+        self.assertIn('beam_retry="restored"', str(caught.exception))
+
+    def test_restored_goes_on(self):
+        results = run(build_system(read_feb(self.DECK), device=DEVICE, beam_retry="restored"))
+        self.assertAlmostEqual(results.states[-1].time, 0.2, places=9)
 
 
 if __name__ == "__main__":

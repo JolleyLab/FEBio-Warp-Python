@@ -70,6 +70,7 @@ DOMAINS = {
         "test_beam.py",
         "test_beam_contact.py",
         "test_beam_febio.py",
+        "test_beam_retries.py",
         "test_fiber_beam.py",
         "test_invariant_beam.py",
         "test_invariant_beam_fibers.py",

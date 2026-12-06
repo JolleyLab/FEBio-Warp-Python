@@ -285,7 +285,7 @@ CHOICES = (
                 "a2a2bdac)"
             ),
             "restored": (
-                "they return to the last converged state, as the nodes do. The same displacements; the nodal "
+                "they return to the last converged state, as the nodes do. The same displacements in the cases measured (bending in one plane); the nodal "
                 "rotations of a beam after a retry differ from FEBio's, which are off by what the failed attempt "
                 "left, and a time step FEBio cannot recover after a failure can converge"
             ),

@@ -4,6 +4,7 @@ attempt (`keep`, as in run_ours.py). Run with that branch's src on PYTHONPATH:
 
     python compare_e7.py <AE worktree> [cpu|cuda:5] [keep]
 """
+
 import json
 import pathlib
 import sys
@@ -43,5 +44,7 @@ for record in ref["records"]:
     nodes = model.mesh.node_index(record["items"])
     logged = np.array(record["values"])
     found = np.stack([getattr(s, field)[nodes] for s in results.states[:upto]])
-    print(f"{field} ({len(nodes)} nodes): largest difference / largest value = "
-          f"{abs(found - logged[:upto]).max() / abs(logged).max():.2e}")
+    print(
+        f"{field} ({len(nodes)} nodes): largest difference / largest value = "
+        f"{abs(found - logged[:upto]).max() / abs(logged).max():.2e}"
+    )

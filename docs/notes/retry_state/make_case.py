@@ -7,6 +7,7 @@ A cantilever along x (root clamped), a nodal load in z on the other nodes,
 static, full Newton with the line search, max_refs small and FEBio's time
 stepper, so that the first time step fails and is tried again.
 """
+
 import sys
 
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 6  # elements
@@ -20,17 +21,25 @@ def text(kind):
     elems = "\n".join(f'\t\t\t<elem id="{i + 1}">{i + 1},{i + 2}</elem>' for i in range(N))
     free = ",".join(str(i) for i in range(2, N + 2))
     if kind == "beam":
-        mat = ('<material id="1" name="wire" type="linear-beam">\n\t\t\t<density>1</density>\n\t\t\t<E>1000</E>\n'
-               "\t\t\t<G>400</G>\n\t\t\t<A>0.01</A>\n\t\t\t<A1>0.01</A1>\n\t\t\t<A2>0.01</A2>\n"
-               "\t\t\t<I1>1e-05</I1>\n\t\t\t<I2>1e-05</I2>\n\t\t</material>")
+        mat = (
+            '<material id="1" name="wire" type="linear-beam">\n\t\t\t<density>1</density>\n\t\t\t<E>1000</E>\n'
+            "\t\t\t<G>400</G>\n\t\t\t<A>0.01</A>\n\t\t\t<A1>0.01</A1>\n\t\t\t<A2>0.01</A2>\n"
+            "\t\t\t<I1>1e-05</I1>\n\t\t\t<I2>1e-05</I2>\n\t\t</material>"
+        )
         dom = '<BeamDomain name="Beam" mat="wire" type="linear-beam"/>'
-        clamp = ('\t\t<bc name="clamp" node_set="root" type="zero rotation">\n'
-                 "\t\t\t<u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof>\n\t\t</bc>\n")
+        clamp = (
+            '\t\t<bc name="clamp" node_set="root" type="zero rotation">\n'
+            "\t\t\t<u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof>\n\t\t</bc>\n"
+        )
     else:
-        mat = ('<material id="1" name="wire" type="linear truss">\n\t\t\t<density>1</density>\n'
-               "\t\t\t<E>1000</E>\n\t\t</material>")
-        dom = ('<BeamDomain name="Beam" mat="wire" type="linear-truss">\n'
-               "\t\t\t<cross_sectional_area>0.01</cross_sectional_area>\n\t\t</BeamDomain>")
+        mat = (
+            '<material id="1" name="wire" type="linear truss">\n\t\t\t<density>1</density>\n'
+            "\t\t\t<E>1000</E>\n\t\t</material>"
+        )
+        dom = (
+            '<BeamDomain name="Beam" mat="wire" type="linear-truss">\n'
+            "\t\t\t<cross_sectional_area>0.01</cross_sectional_area>\n\t\t</BeamDomain>"
+        )
         clamp = ""
     return f"""<?xml version="1.0" encoding="ISO-8859-1"?>
 <febio_spec version="4.0">

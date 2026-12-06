@@ -783,6 +783,20 @@ def select_load(record, model, fields, directors, device, domains=None):
     return pressure.PressureLoad(record, model, fields, directors, device)
 
 
+def beam_retry_note(system) -> str:
+    """What to add to the message of a time step that failed in every retry
+    when a linear-beam part keeps what failed attempts left (FEBio's rule,
+    `beam_retry="febio"`), or "". Not FEBio's message."""
+    names = [t.name for t in system.terms if isinstance(t, beam_domain.BeamDomain) and t.retry_history == "febio"]
+    if not names:
+        return ""
+    return (
+        f"The points of the linear-beam part(s) {', '.join(names)} keep the rotation and the curvature a failed "
+        "attempt left, as in FEBio, and a retry that starts from them may not converge where the first attempt "
+        'nearly did. build_system(model, beam_retry="restored") returns them to the last converged state'
+    )
+
+
 def build_system(
     model,
     device=None,
@@ -872,9 +886,10 @@ def build_system(
     beam_retry: "febio" (the default: after a failed time step the points
     of a linear-beam part keep the rotation and the curvature the failed
     attempt left, as in FEBio, which does not write them to its dump) or
-    "restored" (they return to the last converged state). The displacements
-    of the converged states agree; iterates, time steps and the nodal
-    rotations after a retry do not. BeamDomain.retry_history.
+    "restored" (they return to the last converged state). Iterates, time
+    steps and the nodal rotations after a retry differ; the displacements
+    of the converged states agree in the cases measured, which bend in one
+    plane. BeamDomain.retry_history.
 
     rest_length: rest lengths of trusses and springs other than their node
     distances, as {truss part name or discrete set name: one length per
@@ -1227,7 +1242,8 @@ def build_system(
                     term.name,
                     f'beam_retry="{beam_retry}": after a failed time step the points of this part return to the '
                     "last converged state. FEBio keeps what the failed attempt left: after a retry its iterates "
-                    "and time steps differ, and so do the nodal rotations of the part; the displacements agree. "
+                    "and time steps differ, and so do the nodal rotations of the part; the displacements agreed in the "
+                    "cases measured (bending in one plane). "
                     f'For FEBio\'s: build_system(model, beam_retry="{FEBIO["beam_retry"]}")',
                 )
     # FEBio's `tangent_scale` (isotropic Lee-Sacks) changes the tangent Newton
@@ -1758,6 +1774,8 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                     continue
                 # Not FEBio's message: a likely cause this package can name.
                 note = slack_junction_note(system, state)
+                if not note and controller is not None and controller.retries > 0:
+                    note = beam_retry_note(system)
                 if note:
                     raise SolveError(f"{err}. {note}") from err
                 raise
