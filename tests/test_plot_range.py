@@ -56,7 +56,9 @@ class PlotRange(unittest.TestCase):
         for stepper in (False, True):
             report, row = entry("0,-1", stepper)
             self.assertTrue(report.runnable)
-            self.assertEqual((row.status, row.note), ("no effect here", "0,-1: every state is written"))
+            self.assertEqual(
+                (row.status, row.note), ("no effect here", "0,-1: no limit; the plot level selects the states")
+            )
         self.assertIsNone(entry()[1])
 
     def test_a_range_with_a_time_stepper_is_not_applied_by_febio(self):
