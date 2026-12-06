@@ -1729,6 +1729,51 @@
   ]
  },
  {
+  "case": "sa_block_on_slab",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "deformable primary",
+   "solid secondary"
+  ]
+ },
+ {
+  "case": "sa_block_released",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "max_traction",
+   "snap_tol"
+  ]
+ },
+ {
+  "case": "sa_grasp_quad4",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "rigid body",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "sa_mc_clip_c",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

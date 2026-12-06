@@ -1043,7 +1043,7 @@ def build_system(
             terms[-1].steps = steps
             continue
         if record.type == sticky.TYPE:
-            terms.append(sticky.Sticky(record, model, fields, device))
+            terms.append(sticky.term(record, model, fields, device))
             terms[-1].steps = steps
             continue
         if record.type == tied.TYPE:

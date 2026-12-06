@@ -45,6 +45,10 @@ The anchors and the State
         state.restart.terms[term.name] == {"facet": (P,) int32, "where": (P, 2) float64}
 
     in the order of `primary_nodes` (Term.restart_data, set_restart_data).
+    With `augmented` (sticky by augmented Lagrangian) the term also keeps a
+    Lagrange multiplier per point, added to the traction (t = Lm + penalty
+    g) and kept and restored with the anchors, under the key "multiplier",
+    (P, 3) float64; the setting's `augment` changes it.
     That layout is the same for every setting and is what a reverse sweep
     would read to hold each state's anchors as the forward run found them
     (decision S3 of docs/design/sensitivity.md).
@@ -216,8 +220,10 @@ def _attach(
     special: int,  # 1: the special cases of the projection (ProjectSpecial)
     chosen: int,  # ON_CROSSING or AT_ACTIVATION
     max_distance: wp.float64,  # AT_ACTIVATION: the largest distance to the projection, 0 for none
+    augmented: int,  # 1: the traction of the release test has the multiplier
     facet: wp.array(dtype=wp.int32),  # (P,) the kept facet, -1 while not attached
     where: wp.array(dtype=wp.vec2d),  # (P,) the kept facet coordinates
+    multiplier: wp.array(dtype=vec3d),  # (P,) Lagrange multiplier (augmented Lagrangian), zero for none
 ):
     """The choice and the release of the anchor of every primary point.
 
@@ -242,7 +248,12 @@ def _attach(
             gap = x - (H[0] * y0 + H[1] * y1 + H[2] * y2 + H[3] * y3)
             yr, ys = _tangents(y0, y1, y2, y3, where[i][0], where[i][1])
             nu = normal_sign * wp.normalize(wp.cross(yr, ys))
-            if penalty * wp.dot(nu, gap) > max_traction:
+            if augmented == 1:
+                # tc = Lm + gap eps; a released node loses its multiplier.
+                if wp.dot(nu, multiplier[i] + penalty * gap) > max_traction:
+                    facet[i] = -1
+                    multiplier[i] = vec3d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0))
+            elif penalty * wp.dot(nu, gap) > max_traction:
                 facet[i] = -1
         return
     # The nearest secondary node (FENNQuery::Find); the lowest index wins a tie.
@@ -406,6 +417,8 @@ def _add_forces(
     factor: wp.array(dtype=wp.float64),
     normal_sign: wp.float64,
     max_traction: wp.float64,
+    augmented: int,  # 1: t = Lm + penalty g (augmented Lagrangian)
+    multiplier: wp.array(dtype=vec3d),
     residual: wp.array(dtype=vec3d),
     traction: wp.array(dtype=vec3d),
 ):
@@ -436,6 +449,8 @@ def _add_forces(
         )
         gap = gap - shell_offset[i] * wp.normalize(wp.cross(sr, ss))
     t = (penalty[0] * factor[0]) * gap
+    if augmented == 1:
+        t = multiplier[i] + t
     if max_traction > wp.float64(0.0):
         yr, ys = _tangents(
             _position(X, u, nodes[c[0]]),
@@ -452,6 +467,27 @@ def _add_forces(
     wp.atomic_sub(residual, primary[i], area[i] * t)
     for k in range(4):
         wp.atomic_add(residual, nodes[c[k]], (area[i] * H[k]) * t)
+
+
+@wp.kernel
+def _gaps(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    active: wp.array(dtype=wp.int32),
+    primary: wp.array(dtype=wp.int32),
+    offset: wp.array(dtype=vec3d),
+    nodes: wp.array(dtype=wp.int32),
+    facets: wp.array(dtype=wp.vec4i),
+    facet: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    gap: wp.array(dtype=vec3d),
+):
+    """The gap vector x - q(r, s) of every attached node, at its row of
+    the primary nodes (the rows of free nodes are left as they are)."""
+    i = active[wp.tid()]
+    c = facets[facet[i]]
+    H = _shape(where[i][0], where[i][1])
+    gap[i] = _gap(X, u, _position(X, u, primary[i]) + offset[i], nodes, c, H)
 
 
 @wp.kernel
@@ -616,6 +652,9 @@ class AnchoredPoints(Term):
         shell_offset: Per primary node (in the order of `primary_nodes`), a
             distance from the anchor at which the node is held, along the
             current normal of its facet, or None.
+        augmented: Whether the traction carries a Lagrange multiplier per
+            node, t = Lm + penalty g (`laugon` AUGLAG of a sticky
+            interface; the multipliers are set by the setting's `augment`).
     """
 
     internal = False
@@ -643,6 +682,7 @@ class AnchoredPoints(Term):
         max_traction=0.0,
         max_distance=0.0,
         shell_offset=None,
+        augmented=False,
     ):
         self.name = name
         self.model = model
@@ -702,6 +742,11 @@ class AnchoredPoints(Term):
         self.facet = wp.full(self.count, -1, dtype=wp.int32, **on)
         self.where = wp.zeros(self.count, dtype=wp.vec2d, **on)
         self._kept = (wp.clone(self.facet), wp.clone(self.where))
+        # The Lagrange multipliers per primary node (zero, and not read,
+        # without `augmented`), and those of the last converged state.
+        self.augmented = 1 if augmented else 0
+        self.multiplier = wp.zeros(self.count, dtype=vec3d, **on)
+        self._kept_multiplier = wp.clone(self.multiplier)
         self._time = None  # the time of the step being solved
         self.attached = 0
         self._active_host = np.zeros(0, dtype=np.int32)
@@ -715,6 +760,7 @@ class AnchoredPoints(Term):
     def _restore(self) -> None:
         wp.copy(self.facet, self._kept[0])
         wp.copy(self.where, self._kept[1])
+        wp.copy(self.multiplier, self._kept_multiplier)
         self._set_active()
 
     def _set_active(self) -> None:
@@ -763,8 +809,9 @@ class AnchoredPoints(Term):
                 self.special,
                 self.chosen,
                 self.max_distance,
+                self.augmented,
             ],
-            outputs=[self.facet, self.where],
+            outputs=[self.facet, self.where, self.multiplier],
             device=self.device,
         )
         self._set_active()
@@ -814,6 +861,7 @@ class AnchoredPoints(Term):
         """Keep the attachments of a converged step."""
         wp.copy(self._kept[0], self.facet)
         wp.copy(self._kept[1], self.where)
+        wp.copy(self._kept_multiplier, self.multiplier)
 
     def rollback(self) -> None:
         self._restore()
@@ -823,8 +871,12 @@ class AnchoredPoints(Term):
         that attached stays attached (FEBio: FEStickySurface::Serialize,
         FETiedInterface::Serialize). The keys and the order of the rows are
         the same for every setting (module docstring, "The anchors and the
-        State")."""
-        return {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+        State"); with `augmented` the multipliers are added as
+        "multiplier", (P, 3)."""
+        data = {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+        if self.augmented:
+            data["multiplier"] = self._kept_multiplier.numpy().copy()
+        return data
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
         """The attachments of the converged `state`, as kept and as current.
@@ -835,11 +887,16 @@ class AnchoredPoints(Term):
             # The interface does not act at `state` (it is declared in a
             # later step): nothing attached and not yet activated.
             self._kept[0].fill_(-1)
+            self._kept_multiplier.zero_()
             self._restore()
             self._time = None
             return
         self._kept[0].assign(data["facet"])
         self._kept[1].assign(data["where"])
+        if "multiplier" in data:
+            self._kept_multiplier.assign(data["multiplier"])
+        else:
+            self._kept_multiplier.zero_()
         self._restore()
         self._time = state.time
 
@@ -863,10 +920,37 @@ class AnchoredPoints(Term):
                 *self._law(),
                 self.normal_sign,
                 self.max_traction,
+                self.augmented,
+                self.multiplier,
             ],
             outputs=[out, self.traction],
             device=self.device,
         )
+
+    def gaps(self, state: State) -> np.ndarray:
+        """(P, 3) on the host: per primary node the gap vector x - q(r, s)
+        at `state`, zero for a node that is not attached (FEBio keeps the
+        gap of a free node at zero: FEStickySurface::Data)."""
+        gap = wp.zeros(self.count, dtype=vec3d, device=self.device)
+        if self.attached:
+            wp.launch(
+                _gaps,
+                dim=self.attached,
+                inputs=[
+                    self.X,
+                    state.u,
+                    self._active,
+                    self.primary,
+                    self.offset,
+                    self.nodes,
+                    self.facets,
+                    self.facet,
+                    self.where,
+                ],
+                outputs=[gap],
+                device=self.device,
+            )
+        return gap.numpy()
 
     def linearize(self, state: State, history: Any, exact: bool = False):
         return None  # see contact_matrix; FEBio's stiffness is the exact one
