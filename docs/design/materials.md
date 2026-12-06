@@ -132,8 +132,8 @@ flowchart TB
 |---|---|---|---|
 | Solid | F to energy, Cauchy stress, tangent | Solid and shell elements | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks, HGO unconstrained, HGO uncoupled (deviatoric part) |
 | Solid with history | F, committed history and step size to Cauchy stress, tangent, trial history | hex8, penta6 and shell elements (the brick domain) | Viscoelastic (FEBio's `viscoelastic`) around any coupled solid |
-| Uniaxial | Axial strain and committed history to stress, tangent, trial history | Chordae springs, trusses, beam fibers | Nonlinear spring, linear and tension-only linear springs, linear truss, tension-only linear truss, superelastic nitinol (interface only) |
-| Schedule on a parameter | Time to parameter value | Any model | Effective-modulus nitinol (step curve on E) |
+| Uniaxial | Axial strain and committed history to stress, tangent, trial history | Chordae springs, trusses, beam fibers | Nonlinear spring (point or `math` force function), linear and tension-only linear springs, linear truss, tension-only linear truss, superelastic nitinol (interface only) |
+| Schedule on a parameter | Time to parameter value | Any model | Effective-modulus nitinol (step curve on E); a chord cut or switched on by a curve on a truss's or spring's `E` or `scale`, as a factor array beside the parameter rows ([trusses_and_springs.md](trusses_and_springs.md), section 5) |
 
 ## Recommendation
 

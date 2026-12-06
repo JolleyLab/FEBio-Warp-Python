@@ -4786,5 +4786,49 @@
    "tri3",
    "template prestrain"
   ]
+ },
+ {
+  "case": "cs_truss_cut",
+  "tier": 1,
+  "tags": [
+   "linear truss",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_truss_cut_step",
+  "tier": 1,
+  "tags": [
+   "linear truss",
+   "load curve on a parameter",
+   "STEP"
+  ]
+ },
+ {
+  "case": "cs_spring_cut",
+  "tier": 1,
+  "tags": [
+   "nonlinear spring",
+   "linear spring",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_linear_springs",
+  "tier": 1,
+  "tags": [
+   "tension-only linear spring",
+   "linear spring",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_spring_math",
+  "tier": 1,
+  "tags": [
+   "nonlinear spring",
+   "math",
+   "linear spring"
+  ]
  }
 ]

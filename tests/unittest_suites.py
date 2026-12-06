@@ -47,6 +47,7 @@ DOMAINS = {
         "test_superelastic_against_paper.py",
         "test_ogden_truss.py",
         "test_shell_materials.py",
+        "test_chord_switches.py",
     ),
     "elements": (
         "test_penta6.py",
@@ -89,6 +90,7 @@ DOMAINS = {
         "test_material_springs.py",
         "test_ogden_truss.py",
         "test_fit_with_jacobian.py",
+        "test_chord_switches.py",
     ),
     "contact": (
         "test_closest_point.py",

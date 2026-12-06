@@ -19,7 +19,13 @@ from __future__ import annotations
 import numpy as np
 
 from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED
-from ..materials.discrete import chord_curve_closed_form, resolve_discrete_material, resolve_truss_material
+from ..materials.discrete import (
+    CHECKED_EVERY_STEP,
+    chord_curve_closed_form,
+    parameter_curves,
+    resolve_discrete_material,
+    resolve_truss_material,
+)
 from ..materials.models.linear_spring import SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from ..materials.models.linear_truss import (
     LINEAR_TRUSS,
@@ -39,6 +45,49 @@ from .truss_domain import TrussDomain
 
 TRUSS_ELEMENTS = ("line2", "truss2")
 _TRUSS_SETTINGS = ("cross_sectional_area",)
+
+
+def _curves(model, record, law):
+    """The load curves on the parameters of a two-node material record, for
+    the law it is run with: ({parameter index: function of time}, [(FEBio
+    name, problem)]). A curve on a nonlinear spring's scale is a curve on E
+    of its smooth form (springs="smooth"), which is scale times the slope."""
+    out, problems = {}, []
+    febio_type = record.attrs.get("type")
+    for tag, lc_id in parameter_curves(record).items():
+        try:
+            controller = model.load_controller(lc_id)
+        except KeyError:
+            controller = None
+        if controller is None or controller.type != "loadcurve":
+            problems.append((f"{febio_type}.{tag}", f"load controller {lc_id} not found or not a load curve"))
+            continue
+        name = tag if tag in law.param_names else "E"
+        out[law.param_names.index(name)] = controller.value
+    return out, problems
+
+
+def _curve_rows(model, record, where) -> list:
+    """Coverage rows for the load curves on the parameters of a two-node
+    material."""
+    febio_type = record.attrs.get("type")
+    rows = []
+    for tag, lc_id in parameter_curves(record).items():
+        try:
+            controller = model.load_controller(lc_id)
+        except KeyError:
+            controller = None
+        if controller is None or controller.type != "loadcurve":
+            note = f"load controller {lc_id} not found or not a load curve"
+            rows.append(("material parameter", f"{febio_type}.{tag}", NOT_SUPPORTED, where, note))
+            continue
+        note = f"load curve {lc_id}: the input's value times the curve's, set at the time of each time step"
+        if tag in CHECKED_EVERY_STEP.get(febio_type, ()):
+            note += "; FEBio stops the run at a time step where the curve brings it to zero or below, and so does this"
+        elif tag == "E":
+            note += "; FEBio checks E > 0 on the input's value only, so the curve may bring it to zero (a cut chord)"
+        rows.append(("material parameter", f"{febio_type}.{tag}", IMPLEMENTED, where, note))
+    return rows
 
 
 def is_truss(block, dom) -> bool:
@@ -65,9 +114,11 @@ def truss_coverage(model, block, dom) -> list:
     except KeyError:
         rows.append(("material", dom.material, NOT_SUPPORTED, where, "material not found"))
         return rows
-    _, _, _, issues = resolve_truss_material(material)
+    law, _, _, issues = resolve_truss_material(material)
     for i in issues:
         rows.append((i.category, i.febio_name, i.status, f"material {material.name}", i.note))
+    if law is not None:
+        rows += _curve_rows(model, material.params, f"material {material.name}")
     if material.params.child("density") is not None:
         dynamic = any(str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps)
         rows.append(
@@ -166,8 +217,12 @@ def truss_mode_report(model, trusses: str, smoothing_strain: float = 0.0) -> lis
 def build_truss_domain(model, block, fields, device, trusses: str = "febio", smoothing_strain: float = 0.0):
     """The TrussDomain of one part. `trusses` is one of TRUSS_MODES."""
     dom = model.domain_of(block.name)
-    law, values, density, _ = resolve_truss_material(model.material(dom.material))
+    material = model.material(dom.material)
+    law, values, density, _ = resolve_truss_material(material)
     law, values = truss_form(law, values, trusses, smoothing_strain)
+    curves, problems = _curves(model, getattr(material, "params", material), law)
+    if problems:
+        raise ValueError(f"part {block.name}: " + "; ".join(f"{name}: {why}" for name, why in problems))
     conn = block.connectivity
     return TrussDomain(
         block.name,
@@ -182,6 +237,7 @@ def build_truss_domain(model, block, fields, device, trusses: str = "febio", smo
         # is 1 and the reported Cauchy stress is the Kirchhoff stress.
         poisson_ratio=values[1] if "v" in law.param_names else 0.5,
         density=density,
+        curves=[curves],
     )
 
 
@@ -239,9 +295,11 @@ def discrete_coverage(model) -> list:
             rows.append(("domain", "discrete", NOT_SUPPORTED, f"discrete set {name}", note))
             continue
         rows.append(("domain", "discrete", IMPLEMENTED, f"discrete set {name}", f"{len(pairs)} spring(s)"))
-        _, _, issues = resolve_discrete_material(material)
+        law, _, issues = resolve_discrete_material(material)
         for i in issues:
             rows.append((i.category, i.febio_name, i.status, f"discrete material {material.name}", i.note))
+        if law is not None:
+            rows += _curve_rows(model, material, f"discrete material {material.name}")
     return rows
 
 
@@ -309,7 +367,11 @@ def build_discrete_domains(model, fields, device, springs: str = "febio", smooth
         law, values, _ = resolve_discrete_material(material)
         if springs == "smooth":
             law, values = smooth_spring_form(law, values, smoothing_length) or (law, values)
-        batch = batches.setdefault(law, dict(pairs=[], region=[], params=[], names=[]))
+        curves, problems = _curves(model, material, law)
+        if problems:
+            raise ValueError(f"discrete set {name}: " + "; ".join(f"{n}: {why}" for n, why in problems))
+        batch = batches.setdefault(law, dict(pairs=[], region=[], params=[], names=[], curves=[]))
+        batch["curves"].append(curves)
         batch["region"].append(np.full(len(pairs), len(batch["names"]), np.int32))
         batch["pairs"].append(pairs)
         batch["params"].append(values)
@@ -328,6 +390,9 @@ def build_discrete_domains(model, fields, device, springs: str = "febio", smooth
                 device,
                 region=np.concatenate(b["region"]),
                 set_names=b["names"],
+                curves=b["curves"],
+                # FEBio's range checks on the scaled values, at each time step.
+                positive=[law.param_names.index(n) for n in CHECKED_EVERY_STEP.get(law.febio_type, ())],
             )
         )
     return terms

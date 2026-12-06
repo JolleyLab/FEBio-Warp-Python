@@ -4270,6 +4270,11 @@ def main() -> None:
 
     cases.update(template_prestrain_cases())
 
+    # A load curve on a chord's stiffness, and a math force function, Handoff AG2 (generate_chord_switches.py).
+    from generate_chord_switches import cases as chord_switch_cases
+
+    cases.update(chord_switch_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)
