@@ -1761,6 +1761,86 @@
   ]
  },
  {
+  "case": "rn_grab_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_grab_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_release_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_release_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_grab_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_grab_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

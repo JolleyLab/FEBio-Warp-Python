@@ -40,6 +40,15 @@ Same as FEBio (source at e4df3f8)
                 center of mass in the reference configuration and r its
                 current position (FERigidSystem::UpdateMesh); the nodal
                 displacement is x - X
+    nodes tied  a "rigid" boundary condition declared in a step
+    in a step   (FERigidNodeSet::Activate, Deactivate; `tie_nodes`): its
+                nodes follow the body while the step runs, with X - r0
+                replaced by m_ra - r0 = R^T (x - r) taken where the step
+                starts, and are free before and after. They are dependent
+                entries of the table throughout, with own = 1 and zero
+                matrices in the steps in which they are free
+                (Reduction.set_own), and DEPENDENT in the field table only
+                in the step of the condition
     elimination the stiffness and the residual of the nodes go to the body
                 through the arm z = x - r: column matrices [I, -Z], row
                 matrices [I; Z] with Z f = z x f
@@ -209,14 +218,19 @@ def rotation_matrix(q: np.ndarray) -> np.ndarray:
 def _place_nodes(
     node_entry: wp.array(dtype=wp.int32),
     node_body: wp.array(dtype=wp.int32),
+    active: wp.array(dtype=wp.int32),
     X: wp.array(dtype=vec3d),
     arm0: wp.array(dtype=vec3d),
     position: wp.array(dtype=vec3d),
     rotation: wp.array(dtype=mat33d),
     u: wp.array(dtype=vec3d),
 ):
-    """u = r + Q (X - r0) - X at every node of a body (FERigidSystem::UpdateMesh)."""
+    """u = r + Q (X - r0) - X at every node of a body (FERigidSystem::UpdateMesh;
+    for a node tied in a step, X - r0 is m_ra - r0, its place in the body).
+    A node that does not follow its body in this step is left alone."""
     k = wp.tid()
+    if active[k] == 0:
+        return
     b = node_body[k]
     u[node_entry[k]] = position[b] + rotation[b] * arm0[k] - X[k]
 
@@ -225,6 +239,7 @@ def _place_nodes(
 def _arms(
     node_entry: wp.array(dtype=wp.int32),
     node_body: wp.array(dtype=wp.int32),
+    active: wp.array(dtype=wp.int32),
     X: wp.array(dtype=vec3d),
     center: wp.array(dtype=vec3d),
     body_entry: wp.array(dtype=wp.int32),
@@ -235,8 +250,16 @@ def _arms(
     """The matrices of the two links of every node, to the translation and
     to the rotation of its body, from the current arm z = x - r
     (FERigidSolver::RigidStiffnessSolid): a node moves by dr + dtheta x z,
-    and a force f on it is the force f and the moment z x f on the body."""
+    and a force f on it is the force f and the moment z x f on the body.
+    Zero for a node that does not follow its body in this step."""
     k = wp.tid()
+    if active[k] == 0:
+        zero = wp.mat33d(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        T[2 * k] = zero
+        A[2 * k] = zero
+        T[2 * k + 1] = zero
+        A[2 * k + 1] = zero
+        return
     b = node_body[k]
     z = X[k] + u[node_entry[k]] - (center[b] + u[body_entry[b]])
     Z = wp.skew(z)
@@ -317,12 +340,34 @@ class RigidSystem(Term):
         self.center = as_device(centers, vec3d)
         self.body_entry = as_device(np.array([b.displacement for b in bodies], dtype=np.int32), wp.int32)
         self._centers = centers
+        # Nodes that a "rigid" boundary condition declared in a step ties to
+        # a body (FERigidNodeSet as a step component) follow it in that step
+        # only: (steps, nodes) bool, or None where every node follows its
+        # body in every step (`tie_nodes`).
+        self._acting = None
+        if any(b.acting is not None for b in bodies):
+            steps = len(model.steps)
+            self._acting = np.concatenate(
+                [np.ones((steps, len(b.nodes)), dtype=bool) if b.acting is None else b.acting for b in bodies], axis=1
+            )
+        self._X = mesh.nodes[nodes].astype(np.float64)
+        self._node_entry, self._node_body = node_entry, node_body
+        self.active = as_device(np.ones(len(nodes), dtype=np.int32), wp.int32)
         # Dependent entries: every node of a body follows the two entries of
-        # the body in all three components.
+        # the body in all three components, while it follows the body.
         k = np.arange(len(nodes))
         masters = np.stack([node_body * 2 + self.first, node_body * 2 + self.first + 1], axis=1).ravel()
+        free_in_some_step = None
+        if self._acting is not None:
+            free_in_some_step = np.repeat((~self._acting.all(axis=0))[:, None], 3, axis=1).astype(np.float64)
         self.reduction = Reduction(
-            fields.count, node_entry, np.zeros((len(nodes), 3)), np.repeat(k, 2), masters, device
+            fields.count,
+            node_entry,
+            np.zeros((len(nodes), 3)),
+            np.repeat(k, 2),
+            masters,
+            device,
+            own_in_some_step=free_in_some_step,
         )
         # The orientation at the last converged state (m_qp), the one of the
         # iterate (m_qt), and the rotation increment of the time step, as
@@ -366,6 +411,58 @@ class RigidSystem(Term):
         self._reaction_trial = np.zeros((2 * count, 3))
         self._load_step = None  # the analysis step whose loads were last activated
         self.system = None  # set by build_system: for the time integration of the step
+        if self._acting is not None:
+            self._set_acting()
+
+    # -- nodes tied in a step --------------------------------------------------
+
+    def _set_acting(self) -> np.ndarray:
+        """Make the nodes that follow a body those of the current analysis
+        step: the flags of the kernels, and the components of the dependent
+        entries that are unknowns of their own (all three of a node that is
+        free in this step). Returns the (nodes,) bool array of the step."""
+        on = self._acting[self.fields.step]
+        self.active.assign(on.astype(np.int32))
+        self.reduction.set_own(np.repeat((~on)[:, None], 3, axis=1).astype(np.float64))
+        return on
+
+    def tie_nodes(self, state: State) -> None:
+        """FERigidNodeSet::Activate and Deactivate at `state`, for the
+        analysis step the field table is in: the nodes a "rigid" boundary
+        condition of the step ties follow their body from here, each from
+        the place it has now in the frame of the body,
+        m_ra - r0 = R^T (x - r), and those of a condition that has ended are
+        free, with the displacement they have.
+
+        Called where an analysis step starts, with the bodies as the step
+        before left them (the orientation of the last converged state). A
+        run that starts or continues calls it through `set_restart_data`,
+        with the state it starts from: a tied node follows its body there,
+        so the same place comes out. Nothing to do for a system without such
+        a condition."""
+        if self._acting is None:
+            return
+        on = self._set_acting()
+        taken = on & ~self._acting.all(axis=0)
+        if taken.any():
+            u = state.u.numpy()
+            b = self._node_body[taken]
+            x = self._X[taken] + u[self._node_entry[taken]]
+            r = self._centers[b] + u[self.first + 2 * b]
+            R = np.array([rotation_matrix(q) for q in self.Qp])[b]
+            arm0 = self.arm0.numpy().copy()
+            arm0[taken] = np.einsum("kji,kj->ki", R, x - r)
+            self.arm0.assign(arm0)
+        self._launch_arms(state.u)
+
+    def _launch_arms(self, u: wp.array) -> None:
+        wp.launch(
+            _arms,
+            dim=len(self.node_entry),
+            inputs=[self.node_entry, self.node_body, self.active, self.X, self.center, self.body_entry, u],
+            outputs=[self.reduction.T, self.reduction.A],
+            device=self.device,
+        )
 
     # -- the state of the bodies ---------------------------------------------
 
@@ -518,6 +615,8 @@ class RigidSystem(Term):
             # (FESolidSolver2::InitAccelerations, m_alt = m_alp = a0), zero
             # where no load acts at time zero.
             self.alp = self._entries(state.a)[1::2].copy()
+        # The nodes a condition of the step ties, from the state of the start.
+        self.tie_nodes(state)
 
     def _symmetric_storage(self) -> bool:
         """True if the solver of the current step keeps a symmetric matrix:
@@ -628,7 +727,8 @@ class RigidSystem(Term):
         `state.a` there and is taken when the run starts
         (`set_restart_data`)."""
         a = state.a.numpy()
-        a[self.node_entry.numpy()] = a[self.body_entry.numpy()[self.node_body.numpy()]]
+        on = self.active.numpy() != 0  # all, but the nodes a later step ties
+        a[self._node_entry[on]] = a[self.body_entry.numpy()[self._node_body[on]]]
         state.a.assign(a)
         state.a_mass.assign(a)
 
@@ -664,7 +764,7 @@ class RigidSystem(Term):
         wp.launch(
             _place_nodes,
             dim=len(self.node_entry),
-            inputs=[self.node_entry, self.node_body, self.X, self.arm0, self._position, self._rotation],
+            inputs=[self.node_entry, self.node_body, self.active, self.X, self.arm0, self._position, self._rotation],
             outputs=[u],
             device=self.device,
         )
@@ -682,13 +782,7 @@ class RigidSystem(Term):
 
     def update(self, state: State) -> int:
         """The arms of the nodes at this state, for the elimination."""
-        wp.launch(
-            _arms,
-            dim=len(self.node_entry),
-            inputs=[self.node_entry, self.node_body, self.X, self.center, self.body_entry, state.u],
-            outputs=[self.reduction.T, self.reduction.A],
-            device=self.device,
-        )
+        self._launch_arms(state.u)
         ti = self._dynamic(state)
         if ti is not None:
             self._rotational_kinematics(state, ti)

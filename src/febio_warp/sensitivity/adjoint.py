@@ -170,6 +170,13 @@ def adjoint_solve(
             "gradients through a prescribed condition with relative = 1 that is declared in a later step are "
             "not built (its offset is the state the step starts from)"
         )
+    if system.fields.tied_in_a_later_step():
+        # The place of such a node in its body is the state its step starts
+        # from: the same dependence on an earlier state.
+        raise NotImplementedError(
+            'gradients through a "rigid" boundary condition that is declared in a later step are not built '
+            "(its nodes follow the body from where they are when the step starts)"
+        )
     if state.v_material is not None:
         # A static step after a dynamic one (analysis/dynamics.py,
         # `static_predictor`): the residual may read a velocity that

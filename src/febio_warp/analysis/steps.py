@@ -57,7 +57,7 @@ from ..constraints import (
     slide_line,
 )
 from ..constraints import prestrain as prestrain_constraint
-from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns
+from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns, step_ties
 from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
@@ -445,10 +445,18 @@ def contact_support(record, model):
         on_body = _surface_on_a_body_with_unknowns(record, model)
         if on_body:
             return NOT_SUPPORTED, on_body
+    if known is not None and known[0] == IMPLEMENTED:
+        # Nodes that a "rigid" condition of a step ties to such a body are
+        # dependent entries in that step only, which no interface was
+        # compared with FEBio on (the contact potential drops its force on
+        # the nodes of a body, and would have to by step).
+        on_body = _surface_on_a_body_with_unknowns(record, model, tied_in_a_step=True)
+        if on_body:
+            return NOT_SUPPORTED, on_body
     return known
 
 
-def _surface_on_a_body_with_unknowns(record, model) -> str:
+def _surface_on_a_body_with_unknowns(record, model, tied_in_a_step: bool = False) -> str:
     """The reason a contact interface is refused for a rigid body with
     unknowns, or "". The nodes of such a body are dependent entries
     (assembly/reduction.py), and the stiffness a contact term keeps in a
@@ -462,6 +470,12 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
     names = model.mesh.surface_pair(record.attrs.get("surface_pair")) or ()
     names = [*names, record.attrs.get("surface")]
     bodies = body_nodes(model, list(unknowns))
+    if tied_in_a_step:
+        # Instead: the nodes a "rigid" condition of a step ties to the body.
+        bodies = {}
+        for tie in step_ties(model):
+            if tie.material in unknowns:
+                bodies[tie.material] = np.union1d(bodies.get(tie.material, np.zeros(0, np.int32)), tie.nodes)
     for name in names:
         surface = model.mesh.surfaces.get(name) if name else None
         if surface is None or not surface.facets:
@@ -469,6 +483,11 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
         nodes = np.unique(np.concatenate(surface.facets))
         for body, of_body in bodies.items():
             if np.isin(nodes, of_body).any():
+                if tied_in_a_step:
+                    return (
+                        f'surface {name!r} has nodes that a "rigid" condition of a step ties to rigid body '
+                        f"{body!r}, which has unknowns: contact on such nodes is not built"
+                    )
                 return (
                     f"surface {name!r} is on rigid body {body!r}, which has unknowns: this interface is not yet "
                     "compared with FEBio on such a body"
@@ -1604,6 +1623,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # And the offsets of the step's `relative` conditions, which
             # were taken where the step started.
             system.fields.set_offsets(index, resumed.offsets)
+            # And the places of the nodes a "rigid" condition of the step
+            # ties, which follow their body at the start state.
+            system.fields.tie(model, index, state.u.numpy(), index, time)
             if system.time_integration is not None and not system._blocks_placed:
                 # A system that has not run yet (the State came from a
                 # file): the mass goes through the block positions, which
@@ -1622,6 +1644,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # the attachments the last run ended with).
             for term in system.all_terms:
                 term.set_restart_data(None, state)
+            # A "rigid" boundary condition of the first step takes its nodes
+            # in the reference state (FERigidNodeSet::Activate).
+            system.fields.tie(model, 0, state.u.numpy(), None)
             system.update(state)  # stresses of the reference state (zero)
             # After the update, which activates an interface with history.
             state.restart = restart_record(system, 0, 0, tend, None)
@@ -1658,6 +1683,16 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # displacement its components have now (FieldTable.activate).
             if any(p.relative for p in system.fields.steps[index].prescribed):
                 system.fields.activate(index, state.u.numpy())
+            # A "rigid" boundary condition of the step takes its nodes where
+            # they are, in the frame of the body as the step before left it,
+            # and those of a condition that ended with that step are free
+            # (FERigidNodeSet::Activate, Deactivate): for a body kept as
+            # geometry in the field table, for one with unknowns in the
+            # rigid system.
+            system.fields.tie(model, index, state.u.numpy(), index - 1, time)
+            for term in system.terms:
+                if hasattr(term, "tie_nodes"):
+                    term.tie_nodes(state)
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step). A
         # step that is continued has had its first time step.
