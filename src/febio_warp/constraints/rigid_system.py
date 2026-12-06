@@ -52,7 +52,11 @@ Same as FEBio (source at e4df3f8)
                 plus, with `relative`, the reaction of the body on that
                 component when the load was activated. load_type TARGET: a
                 line over the analysis step from that reaction to the value,
-                which is how the published clip procedure releases its clip
+                which is how the published clip procedure releases its clip.
+                load_type FOLLOW (a force only; FEBio stops on a follower
+                moment): the force along its axis turned by the current
+                rotation of the body, on its three translations, with no
+                stiffness, as in FEBio
     reaction    FERigidBody::m_Fr and m_Mr: minus what the terms assemble on
                 the nodes of a body, as a force and as a moment about its
                 center, at the last residual. A nodal load is not counted
@@ -90,10 +94,14 @@ Same as FEBio (source at e4df3f8)
                 mirrored: followed in Newton's tangent, for the same reason
     initial     FESolidSolver2::InitAccelerations: the bodies are in the
     accelerations mass matrix, with m on the translations and, on the
-                rotations, the block above at rest, J / (beta dt^2) with dt
-                the first step size (FEBio sets 1 / (beta dt^2) to 1 for the
-                translations only). The nodes of a body take the
-                acceleration of its center of mass
+                rotations, the block above at time zero, J / (beta dt^2)
+                at rest, with dt the first step size (FEBio sets
+                1 / (beta dt^2) to 1 for the translations only). The nodes
+                of a body take the acceleration of its center of mass
+    initial     `initial_rigid_velocity` and `initial_rigid_angular_velocity`
+    velocities  (FERigidBodyVelocity, FERigidBodyAngularVelocity): the body
+                starts with v, w and h = J0 w, set before the initial
+                accelerations as FEBio activates them (FEModel::Activate)
 
 Different, and why
     The bodies are few, so their kinematics are computed on the host, in
@@ -101,10 +109,6 @@ Different, and why
     are many, are placed and their arms formed by kernels on the device.
 
 Reserved, not implemented
-    Initial conditions (`initial_rigid_velocity`,
-    `initial_rigid_angular_velocity`), the velocities FEBio gives a body in
-    a static step (static and dynamic steps in one run are refused for
-    such a body), the load type FOLLOW,
     connectors other than the `rigid lock` (constraints/rigid_lock.py, a
     term of its own on the entries of two bodies), clamped shell nodes, a parent body, the interpolation of the
     row arm with alpha_f below 1, and the body state in the State (it is
@@ -118,6 +122,7 @@ Gradients
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -258,6 +263,15 @@ def _add_at(
     wp.atomic_add(out, entries[k], values[k])
 
 
+@dataclass
+class _Newmark:
+    """beta and gamma alone, where the rotational update of a static step
+    needs them."""
+
+    beta: float
+    gamma: float
+
+
 class RigidSystem(Term):
     """Every rigid body with unknowns of a model, as one Term.
 
@@ -330,7 +344,15 @@ class RigidSystem(Term):
         zeros = lambda: np.zeros((count, 3))
         self.wp_, self.alp, self.hp, self.dhp = zeros(), zeros(), zeros(), zeros()
         self.w, self.al, self.h, self.dh = zeros(), zeros(), zeros(), zeros()
+        # Translation of the center (m_rp, m_vt, m_at and the values of the
+        # last converged state), updated by Newmark in every step, static
+        # ones included (FERigidSolverNew::UpdateRigidBodies): what a
+        # dynamic step after a static one starts from.
+        self.rp, self.vp, self.ap = zeros(), zeros(), zeros()
+        self.vt, self.at = zeros(), zeros()
+        self._rt = zeros()
         self._vq = zeros()
+        self._start_from_initial_conditions()
         self._moved = False  # an update of the bodies was made in this time step
         # The reaction force and torque of each body (m_Fr, m_Mr), rows as
         # the entries: at the last converged state, and at the last
@@ -346,6 +368,34 @@ class RigidSystem(Term):
         self.system = None  # set by build_system: for the time integration of the step
 
     # -- the state of the bodies ---------------------------------------------
+
+    def _start_from_initial_conditions(self) -> None:
+        """The velocities of the bodies at time zero, from their initial
+        conditions (FERigidBodyVelocity::Activate: m_vp = m_vt = v;
+        FERigidBodyAngularVelocity::Activate: m_wp = m_wt = w and
+        m_hp = m_ht = J0 w, with J0 the inertia of the reference
+        orientation). FEBio activates them before the initial accelerations
+        are solved for (FEModel::Activate). The force of that solve
+        (FESolidSolver2::ExternalForces) holds the inertial forces of the
+        bodies, which set the rate of the angular momentum,
+        m_dht = w x h + J al with al zero then: a body that spins about an
+        axis that is not a principal one starts with that rate, in the mass
+        matrix of the solve and as the rate of the last state of the first
+        time step."""
+        v0 = np.array([b.unknown.velocity for b in self.bodies], dtype=np.float64).reshape(-1, 3)
+        w0 = np.array([b.unknown.angular_velocity for b in self.bodies], dtype=np.float64).reshape(-1, 3)
+        self.vp, self.vt = v0.copy(), v0.copy()
+        self.wp_, self.w = w0.copy(), w0.copy()
+        self.hp = np.einsum("kij,kj->ki", self.inertia, w0)
+        self.h = self.hp.copy()
+        self.dhp = np.cross(w0, self.hp)
+        self.dh = self.dhp.copy()
+
+    def _at_time_zero(self, state: State):
+        """The time integration of a dynamic first step at time zero, where
+        FEBio solves for the initial accelerations, or None."""
+        ti = self.system.time_integration if self.system is not None else None
+        return ti if ti is not None and state.v is not None and state.dt == 0.0 and state.time == 0.0 else None
 
     def positions(self, u: wp.array) -> np.ndarray:
         """(bodies, 3) current position of the center of mass of every body."""
@@ -409,12 +459,14 @@ class RigidSystem(Term):
         self.Q = self.Qp.copy()
         self.Ui[:] = 0.0
         self.w, self.al, self.h, self.dh = self.wp_.copy(), self.alp.copy(), self.hp.copy(), self.dhp.copy()
+        self.vt, self.at = self.vp.copy(), self.ap.copy()
         self._moved = False
 
     def commit(self, trial_history: Any) -> None:
         self.Qp = self.Q.copy()
         self.reaction = self._reaction_trial.copy()
         self.wp_, self.alp, self.hp, self.dhp = self.w.copy(), self.al.copy(), self.h.copy(), self.dh.copy()
+        self.rp, self.vp, self.ap = self._rt.copy(), self.vt.copy(), self.at.copy()
 
     def rollback(self) -> None:
         self.Q = self.Qp.copy()
@@ -422,6 +474,9 @@ class RigidSystem(Term):
     def restart_data(self) -> dict | None:
         return {
             "Q": self.Qp.copy(),
+            "r": self.rp.copy(),
+            "v": self.vp.copy(),
+            "a": self.ap.copy(),
             "w": self.wp_.copy(),
             "al": self.alp.copy(),
             "h": self.hp.copy(),
@@ -437,6 +492,10 @@ class RigidSystem(Term):
         self.Q = self.Qp.copy()
         get = lambda key: np.zeros((count, 3)) if data is None else np.array(data[key], dtype=np.float64)
         self.wp_, self.alp, self.hp, self.dhp = get("w"), get("al"), get("h"), get("dh")
+        # A state file written before the translation was kept has none.
+        held = lambda key: get(key) if data is None or key in data else np.zeros((count, 3))
+        self.rp, self.vp, self.ap = held("r"), held("v"), held("a")
+        self.vt, self.at = self.vp.copy(), self.ap.copy()
         self.reaction = np.zeros((2 * count, 3)) if data is None else np.array(data["reaction"], dtype=np.float64)
         self._reaction_trial = self.reaction.copy()
         references = np.zeros(len(self._loads)) if data is None else np.array(data["references"])
@@ -444,6 +503,15 @@ class RigidSystem(Term):
             load.reference = float(reference)
         step = -1 if data is None else int(np.array(data["load_step"]).ravel()[0])
         self._load_step = None if step < 0 else step
+        if data is None:
+            # The start of a run: the initial conditions of the bodies, and
+            # the velocity of the center on the translation entries, which
+            # the Newmark update of the system carries.
+            self._start_from_initial_conditions()
+            if state.v is not None and self.vp.any():
+                v = self._entries(state.v)
+                v[0::2] = self.vp
+                self._write_entries(state.v, v)
         if data is None and state.a is not None:
             # The start of a run: the angular acceleration of each body is
             # what the initial accelerations gave its rotation entry
@@ -464,11 +532,13 @@ class RigidSystem(Term):
         ti = self.system.time_integration if self.system is not None else None
         return ti if ti is not None and state.v is not None and state.dt > 0.0 else None
 
-    def _rotational_kinematics(self, state: State, ti) -> None:
+    def _rotational_kinematics(self, state: State, ti, static: bool = False) -> None:
         """FERigidSolverNew::UpdateRigidBodies (and PrepStep, where the body
         has not turned): angular velocity and acceleration from the rotation
         of the time step, then the angular momentum and its rate as
-        InertialForces takes them."""
+        InertialForces takes them. In a static step InertialForces is not
+        called and the rate is UpdateRigidBodies' own,
+        (h - h_p) / (gamma dt) + dh_p (1 - 1 / gamma)."""
         dt, beta, gamma = state.dt, ti.beta, ti.gamma
         a = 1.0 / (beta * dt)
         b = a / dt
@@ -485,7 +555,10 @@ class RigidSystem(Term):
             R = rotation_matrix(self.Q[k])
             J = R @ self.inertia[k] @ R.T
             self.h[k] = J @ self.w[k]
-            self.dh[k] = np.cross(self.w[k], self.h[k]) + J @ self.al[k]
+            if static:
+                self.dh[k] = (self.h[k] - self.hp[k]) / (gamma * dt) + self.dhp[k] * (1.0 - 1.0 / gamma)
+            else:
+                self.dh[k] = np.cross(self.w[k], self.h[k]) + J @ self.al[k]
 
     def _rotational_mass(self, state: State, ti) -> np.ndarray:
         """(bodies, 3, 3): FERigidSolver::RigidMassMatrix, the rotation block."""
@@ -527,14 +600,25 @@ class RigidSystem(Term):
 
     def add_initial_mass_blocks(self) -> None:
         """The rotation blocks of the mass matrix of the initial
-        accelerations (System.mass_matrix): RigidMassMatrix at time zero
-        and at rest, J / (beta dt^2) with dt the first step size."""
+        accelerations (System.mass_matrix): RigidMassMatrix at time zero,
+        with alpha_m 1 and no turn (T = I),
+        ((gamma W + I / dt) J - gamma H) / (beta dt) - DH with dt the first
+        step size: J / (beta dt^2) at rest, and with W, H and DH of the
+        initial angular velocity where the input gives one. Where the stiffness is
+        symmetric FEBio keeps the upper triangle, as in the steps."""
         ti = self.system.time_integration
         dt = float(self.model.steps[0].control.get("step_size", 1.0))
+        skew = lambda v: np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
         blocks = self.vals.numpy()
         for k in range(len(self.bodies)):
             R = rotation_matrix(self.Q[k])
-            blocks[2 * k + 1] += R @ self.inertia[k] @ R.T / (ti.beta * dt * dt)
+            J = R @ self.inertia[k] @ R.T
+            K = ((skew(self.w[k]) * ti.gamma + np.eye(3) / dt) @ J - skew(self.h[k]) * ti.gamma) / (
+                ti.beta * dt
+            ) - skew(self.dh[k])
+            if self._symmetric_storage():
+                K = np.triu(K) + np.triu(K, 1).T
+            blocks[2 * k + 1] += K
         self.vals.assign(blocks)
 
     def take_initial_accelerations(self, state: State) -> None:
@@ -608,7 +692,56 @@ class RigidSystem(Term):
         ti = self._dynamic(state)
         if ti is not None:
             self._rotational_kinematics(state, ti)
+            self._translational_kinematics(state, ti.beta, ti.gamma)
+        elif state.dt > 0.0 and self._in_dynamic_run():
+            beta, gamma = self._static_parameters()
+            self._rotational_kinematics(state, _Newmark(beta, gamma), static=True)
+            self._translational_kinematics(state, beta, gamma)
+            if state.v is not None:
+                # FEBio's body holds these, where the nodes hold the
+                # predictor of the static step (analysis/dynamics.py,
+                # static_predictor): the body entries take the body's.
+                v, a = self._entries(state.v), self._entries(state.a)
+                v[0::2], a[0::2] = self.vt, self.at
+                self._write_entries(state.v, v)
+                self._write_entries(state.a, a)
         return OK
+
+    def _in_dynamic_run(self) -> bool:
+        """True if a step of the run is dynamic: only then do the body
+        velocities of a static step reach anything."""
+        from ..analysis.dynamics import TimeIntegration
+
+        return any(TimeIntegration.from_control(s.control) is not None for s in self.model.steps)
+
+    def _static_parameters(self) -> tuple:
+        """beta and gamma of a static step: the solver's own parameters
+        (FESolidSolver2::InitStep copies m_beta, m_gamma into the time
+        info; Init applies the rules of `rhoi` to a dynamic step only)."""
+        solver = self.model.steps[self.fields.step].control.child("solver")
+        beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
+        gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
+        return beta, gamma
+
+    def _translational_kinematics(self, state: State, beta: float, gamma: float) -> None:
+        """FERigidSolverNew::UpdateRigidBodies, the translation: m_at and
+        m_vt from the displacement of the center in the time step."""
+        dt = state.dt
+        a, b, c = 1.0 / (beta * dt), 1.0 / (beta * dt * dt), 1.0 - 0.5 / beta
+        self._rt = self._entries(state.u)[0::2]
+        self.at = (self._rt - self.rp) * b - self.vp * a + self.ap * c
+        self.vt = self.vp + (self.ap * (1.0 - gamma) + self.at * gamma) * dt
+
+    def enter_dynamic(self, state: State) -> None:
+        """A dynamic step after a static one: the body entries of the zero
+        velocity and acceleration the step starts from take what the static
+        step left on the bodies (the nodes start from zero, their
+        predictor's values in a run that began static). FEBio solves no
+        initial acceleration there (FESolidSolver2::Init)."""
+        v, a = self._entries(state.v), self._entries(state.a)
+        v[0::2], a[0::2] = self.vp, self.ap
+        self._write_entries(state.v, v)
+        self._write_entries(state.a, a)
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         """The rigid loads on one component of a body (FERigidBodyForce::
@@ -629,6 +762,15 @@ class RigidSystem(Term):
                     else self.model.load_controller(load.load_controller).value(state.time)
                 )
                 value = load.value * factor
+                if load.kind == "FOLLOW":
+                    # The force along its axis in the body's frame, turned
+                    # by the current rotation, on all three translations
+                    # (FERigidBodyForce::LoadVector, FORCE_FOLLOW). FEBio
+                    # adds no stiffness for it, and neither does this.
+                    f = np.zeros(3)
+                    f[load.component] = value
+                    values[2 * k] += rotation_matrix(self.Q[k]) @ f
+                    continue
                 if load.kind == "TARGET":
                     # A line over the analysis step from the reaction at
                     # activation to the value.
@@ -637,10 +779,12 @@ class RigidSystem(Term):
                 elif load.relative:
                     value += load.reference
                 values[2 * k + load.component // 3, load.component % 3] += value
-        ti = self._dynamic(state)
+        ti = self._dynamic(state) or self._at_time_zero(state)
         if ti is not None:
-            # The inertial moment (InertialForces). The inertial force of
-            # the translation is that of the mass of the system.
+            # The inertial moment (InertialForces; at time zero part of the
+            # force of the initial accelerations, nonzero for a body given an
+            # angular velocity). The inertial force of the translation is
+            # that of the mass of the system.
             for k in range(len(self.bodies)):
                 values[2 * k + 1] -= ti.alpha_m * self.dh[k] + (1.0 - ti.alpha_m) * self.dhp[k]
         if not values.any():

@@ -122,6 +122,11 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
         load = (
             next((x for x in unknowns[name].loads if x.name == (record.name or "")), None) if name in unknowns else None
         )
+        if load is not None and load.kind == "FOLLOW":
+            return IMPLEMENTED, (
+                "load_type FOLLOW: the force along its axis turned by the current rotation of the body, on its "
+                "three translations, with no stiffness (as in FEBio)"
+            )
         if load is not None and load.kind == "TARGET":
             return IMPLEMENTED, (
                 "load_type TARGET: over the step, from the reaction of the body when the step starts to the value"
@@ -132,6 +137,12 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
             )
         if name in moved:
             return IMPLEMENTED, "no effect: the body has no open component"
+        return NOT_SUPPORTED, ""
+    if record.tag == "rigid_ic" and record.type in ("initial_rigid_velocity", "initial_rigid_angular_velocity"):
+        name = body("rb")
+        if name in unknowns:
+            what = "velocity of the center" if record.type == "initial_rigid_velocity" else "angular velocity"
+            return IMPLEMENTED, f"the {what} of the body at time zero, before the initial accelerations"
         return NOT_SUPPORTED, ""
     if record.tag == "rigid_connector" and record.type == RIGID_LOCK:
         if body("body_a") in unknowns and body("body_b") in unknowns:

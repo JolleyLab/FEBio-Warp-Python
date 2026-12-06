@@ -194,17 +194,56 @@ class RefusalTests(unittest.TestCase):
         self.assertTrue(inspect_model(model).runnable)
 
     def test_other_entries_of_the_rigid_section(self):
-        """A rigid load or an initial condition acts on a body in ways that
-        are not built: every rigid body of the model is refused."""
+        """A rigid load whose entries are not read acts on a body in ways
+        that are not known: every rigid body of the model is refused. An
+        initial condition is read for a body with unknowns (Handoff AG,
+        piece 4h); one without a value, one declared in a step, and a
+        velocity on a body kept as geometry are refused for that body."""
         base = load("bk_rigid_lid_joint")
-        for tag, kind in (("rigid_load", "rigid_force"), ("rigid_ic", "initial_rigid_angular_velocity")):
-            model = copy.deepcopy(base)
-            rigid_section(model).children.append(
-                Record(tag, {"name": "more", "type": kind}, None, [Record("rb", {}, "lid")])
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(
+            Record("rigid_load", {"name": "more", "type": "rigid_force"}, None, [Record("rb", {}, "lid")])
+        )
+        _, problems = self.refused(model, "lid", "Rigid entry <rigid_load> is not read")
+        self.assertIn("<rigid_load>", problems["base"])
+        self.assertFalse(inspect_model(model).runnable)
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(
+            Record(
+                "rigid_ic", {"name": "more", "type": "initial_rigid_angular_velocity"}, None, [Record("rb", {}, "lid")]
             )
-            _, problems = self.refused(model, "lid", f"Rigid entry <{tag}> is not read")
-            self.assertIn(f"<{tag}>", problems["base"])
-            self.assertFalse(inspect_model(model).runnable)
+        )
+        self.refused(model, "lid", "initial_rigid_angular_velocity more: value not read")
+        self.assertFalse(inspect_model(model).runnable)
+        # The same initial condition with a value, on a body kept as geometry.
+        model = load("bk_rigid_lid_moved")
+        model.other_sections.append(
+            Record(
+                "Rigid",
+                {},
+                None,
+                [
+                    Record(
+                        "rigid_ic",
+                        {"name": "spin", "type": "initial_rigid_angular_velocity"},
+                        None,
+                        [Record("rb", {}, "lid"), Record("value", {}, np.array([0.0, 0.0, 1.0]))],
+                    )
+                ],
+            )
+        )
+        self.refused(model, "lid", "an initial velocity on a body the input fixes or moves is not read")
+        # Declared in a step.
+        model = load("bk_rigid_lid_moved")
+        rigid_section(model, 2).children.append(
+            Record(
+                "rigid_ic",
+                {"name": "spin", "type": "initial_rigid_velocity"},
+                None,
+                [Record("rb", {}, "lid"), Record("value", {}, np.array([1.0, 0.0, 0.0]))],
+            )
+        )
+        self.refused(model, "lid", "an initial condition declared in step")
         # The same in the Rigid section of a step.
         model = load("bk_rigid_lid_moved")
         rigid_section(model, 2).children.append(

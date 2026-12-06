@@ -4226,6 +4226,10 @@ def main() -> None:
     from generate_clip import cases as clip_cases
 
     cases.update(clip_cases())
+    # The pieces around the clip, Handoff AG4 (generate_clip_adjacent.py).
+    from generate_clip_adjacent import cases as clip_adjacent_cases
+
+    cases.update(clip_adjacent_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

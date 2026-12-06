@@ -271,7 +271,7 @@ class RigidLoad:
     # Indices of the analysis steps in which the load acts; None for every
     # step (a load of the model).
     steps: tuple | None = None
-    kind: str = "LOAD"  # or "TARGET"
+    kind: str = "LOAD"  # or "FOLLOW" (a force) or "TARGET"
     relative: bool = False
     # The reaction taken at activation (FEBio's m_force0, m_value0): set by
     # the rigid system when the step of the load starts.
@@ -301,6 +301,11 @@ class RigidUnknown:
     # in the reference orientation (`mass_properties`).
     mass: float = 0.0
     inertia: np.ndarray = field(default_factory=lambda: np.zeros((3, 3)))
+    # `initial_rigid_velocity` and `initial_rigid_angular_velocity`
+    # (FERigidBodyVelocity, FERigidBodyAngularVelocity): the velocity of the
+    # center and the angular velocity at time zero, spatial frame.
+    velocity: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    angular_velocity: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
     def rotations_known(self, step: int) -> bool:
         """True if a rotation component is prescribed in the step: then all
@@ -472,6 +477,10 @@ def _read_revolute(model, r) -> tuple:
     return joint, None
 
 
+# The rigid initial conditions FEBio registers (FEBioRigidSection).
+_INITIAL = {"initial_rigid_velocity": "velocity", "initial_rigid_angular_velocity": "angular_velocity"}
+
+
 def _read_load(model, r) -> tuple:
     """(RigidLoad, None) for a rigid load that is read, (None, body, reason)
     for one of a kind that is not built, (None, None, None) for one whose
@@ -484,8 +493,11 @@ def _read_load(model, r) -> tuple:
     # FEBio's enum: LOAD, FOLLOW, TARGET, by name or by number; LOAD if not given.
     given = str(r.get("load_type", "LOAD")).strip().upper()
     kind = {"0": "LOAD", "1": "FOLLOW", "2": "TARGET"}.get(given, given)
-    if kind not in ("LOAD", "TARGET"):
+    if kind not in ("LOAD", "FOLLOW", "TARGET"):
         return None, name, f"{r.type} {r.name or ''}: load_type {kind} is not built"
+    # FERigidBodyMoment::Init stops the run on a follower moment.
+    if kind == "FOLLOW" and r.type == "rigid_moment":
+        return None, name, f"{r.type} {r.name or ''}: Follower moments are not supported. (FEBio stops here)"
     # FEBio reads `relative` for LOAD only (FERigidBodyForce::Activate).
     relative = kind == "LOAD" and int(float(r.get("relative", 0))) != 0
     lc = value.attrs.get("lc")
@@ -812,6 +824,16 @@ def _reading(model) -> tuple:
                 for name in (_body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))):
                     if name is not None:
                         problem(name, f"connector {r.type!r} is not built")
+            elif r.tag == "rigid_ic" and r.type in _INITIAL:
+                name = _body_name(model, r.get("rb"))
+                if name is None:
+                    continue
+                value = r.child("value")
+                vector = None if value is None else np.asarray(value.value, dtype=np.float64).ravel()
+                if vector is None or vector.shape != (3,):
+                    problem(name, f"{r.type} {r.name or ''}: value not read")
+                    continue
+                items.append(("initial", name, _INITIAL[r.type], vector))
             elif r.tag == "rigid_load" and r.type in _LOAD_DOF:
                 # A load on a component with no equation does nothing in
                 # FEBio, so a load that is read is no problem for a body
@@ -870,11 +892,17 @@ def _reading(model) -> tuple:
                 opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
 
     locks = []
+    initial = {name: {} for name in names}
     top = read(rigid_records(model))
     activate(top, 0)
     for kind, name, *rest in top:
         if kind == "load":
             loads[name].append(rest[0])
+        elif kind == "initial":
+            # FEModel::Activate, at the start of the run; a second one of
+            # the same kind replaces the first, as FEBio activates both in
+            # file order.
+            initial[name][rest[0]] = rest[1]
         elif kind == "lock":
             locks.append(rest[0])
     for s in range(len(ends)):
@@ -884,6 +912,8 @@ def _reading(model) -> tuple:
             if kind == "load":
                 rest[0].steps = (s,)
                 loads[name].append(rest[0])
+            elif kind == "initial":
+                problem(name, f"an initial condition declared in step {model.steps[s].id} is not read")
             elif kind == "lock":
                 # A connector declared in a step acts in that step only
                 # (FEStepComponent: activated when the step starts,
@@ -928,6 +958,8 @@ def _reading(model) -> tuple:
         if open_ or name in locked:
             unknown, reason = _unknown(model, name, plan, ends, loads[name])
             if unknown is not None:
+                unknown.velocity = initial[name].get("velocity", unknown.velocity)
+                unknown.angular_velocity = initial[name].get("angular_velocity", unknown.angular_velocity)
                 unknowns[name] = unknown
             elif reason:
                 problems[name] = reason
@@ -942,6 +974,12 @@ def _reading(model) -> tuple:
                 + (f" ({why}; FEBio leaves it open whatever a condition of the model says)" if why else "")
                 + ": the body would move under the loads"
             )
+            continue
+        if any(np.any(v != 0.0) for v in initial[name].values()):
+            # FEBio gives the body the velocity, which its Newmark update
+            # of a prescribed or fixed body starts from: the rigid velocity
+            # outputs, not the motion. Not built for a body kept as geometry.
+            problems[name] = "an initial velocity on a body the input fixes or moves is not read"
             continue
         turns = any(how.kind != "fixed" for step in plan for how in step[3:])
         moves = any(how.kind != "fixed" for step in plan for how in step)

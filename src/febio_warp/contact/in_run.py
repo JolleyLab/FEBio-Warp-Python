@@ -214,11 +214,26 @@ def inspect_contact(record, model):
             return NOT_SUPPORTED, f"surface {n!r} has facets other than quad4 and tri3"
     if record.get("kc") is None:
         return NOT_SUPPORTED, "no kc"
-    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
-        return NOT_SUPPORTED, "augmented Lagrangian"
     if int(float(record.get("check_intersections", 0))) != 0:
         return NOT_SUPPORTED, "check_intersections"
     note = "pairs found at every iterate; tangent in a matrix of its own"
+    # `laugon` is a hidden integer parameter of FEContactPotential, which
+    # has no Augment and no equations of its own (FEBio 4.13.0 and develop
+    # a2a2bda): a number leaves the interface a penalty form (1, AUGLAG's
+    # number, makes FEBio run one augmentation pass per time step, in which
+    # the potential reports itself converged: the same run, cp_patch_laugon).
+    # A word is an input error in FEBio ("invalid value"). PENALTY is read
+    # here as 0, as before (deviations.md); another word is refused with
+    # FEBio's message (Handoff AG, piece 4f).
+    laugon = str(record.get("laugon", "0")).strip()
+    try:
+        number = float(laugon)
+    except ValueError:
+        if laugon.upper() != "PENALTY":
+            return NOT_SUPPORTED, f"laugon: invalid value: {laugon} (FEBio reads a number here and stops)"
+        number = 0.0
+    if number != 0.0:
+        note += f"; laugon {laugon}: no effect, as in FEBio (the interface has no augmentation)"
     if smooth:
         note = (
             FEBIO_WARP_ONLY + ". The smooth form of the contact potential: no normal test, pairs excluded by "

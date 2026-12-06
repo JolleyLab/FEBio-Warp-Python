@@ -100,6 +100,7 @@ DOMAINS = {
         "test_contact_intersections.py",
         "test_contact_objectives.py",
         "test_contact_potential.py",
+        "test_clip_adjacent.py",
         "test_edge_to_surface.py",
         "test_sliding_elastic.py",
         "test_sliding_pair.py",
@@ -132,6 +133,7 @@ DOMAINS = {
         "test_prestrain.py",
     ),
     "rigid": (
+        "test_clip_adjacent.py",
         "test_contact_moved_rigid.py",
         "test_rigid_contact.py",
         "test_rigid_dynamics.py",

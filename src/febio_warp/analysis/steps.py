@@ -383,13 +383,11 @@ def rigid_body_rows(model) -> list:
     """Coverage rows for what a rigid body with unknowns
     (constraints/rigid_system.py) is not built for in time: refused.
 
-    Static and dynamic steps in one run. FEBio's rigid solver updates the
-    velocities and accelerations of a body in every step, static ones
-    included (FERigidSolverNew::UpdateRigidBodies has no test of the
-    analysis type), so a dynamic step that follows a static one starts with
-    them, and a static step after a dynamic one changes them. The nodes
-    have FEBio's rule for a static step after a dynamic one
-    (analysis/dynamics.py, `static_predictor`); the bodies do not yet.
+    Static and dynamic steps in one run are built since December 6, 2026
+    (Handoff AG, 4b): FEBio's rigid solver updates the velocities and
+    accelerations of a body by Newmark in every step, static ones included
+    (FERigidSolverNew::UpdateRigidBodies), with the static step's own beta
+    and gamma, and the rigid system does the same.
 
     alpha_f below 1. FEBio assembles the residual of a rigid node with the
     arm interpolated between the last state and the current one
@@ -400,19 +398,7 @@ def rigid_body_rows(model) -> list:
         return []
     rows = []
     integration = [TimeIntegration.from_control(s.control) for s in model.steps]
-    dynamic = [ti is not None for ti in integration]
     for name in unknowns:
-        if any(dynamic) and not all(dynamic):
-            rows.append(
-                (
-                    "analysis",
-                    "DYNAMIC",
-                    NOT_SUPPORTED,
-                    f"rigid body {name}",
-                    "static and dynamic steps in one run with a rigid body that has open components: the "
-                    "velocities FEBio gives a rigid body in a static step are not built",
-                )
-            )
         for step, ti in zip(model.steps, integration):
             if ti is not None and ti.alpha_f != 1.0:
                 rows.append(
@@ -1476,6 +1462,11 @@ def enter_step(system: System, state: State) -> State:
     if system.time_integration is not None and state.v is None:
         zeros = lambda: wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         state = State(state.time, state.u, v=zeros(), a=zeros(), a_mass=zeros(), dt=0.0, step=state.step)
+        # A rigid body with unknowns does have a velocity: FEBio updates
+        # its bodies by Newmark in a static step too (Handoff AG, 4b).
+        for term in system.all_terms:
+            if hasattr(term, "enter_dynamic"):
+                term.enter_dynamic(state)
     return state
 
 

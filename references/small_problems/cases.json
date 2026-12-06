@@ -1666,6 +1666,69 @@
   ]
  },
  {
+  "case": "rb_spin_initial",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity"
+  ]
+ },
+ {
+  "case": "rb_spin_initial_from_zero",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity",
+   "initial accelerations"
+  ]
+ },
+ {
+  "case": "cp_patch_laugon",
+  "tier": 1,
+  "tags": [
+   "contact potential",
+   "laugon"
+  ]
+ },
+ {
+  "case": "rb_lid_static_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_follow",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "rigid_force FOLLOW",
+   "several steps"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [
