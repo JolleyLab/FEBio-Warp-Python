@@ -259,7 +259,9 @@ def _project(
 
 def _active_tape():
     """The tape that is recording, or None (as sensitivity/adjoint.py asks:
-    Warp has no public way to ask)."""
+    Warp has no public way to ask). If a later Warp moves it, this gives
+    None and the term's reverse step is not recorded: the gradient tests of
+    a prescribed-condition parameter then fail."""
     try:
         return wp._src.context.runtime.tape
     except AttributeError:

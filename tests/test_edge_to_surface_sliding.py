@@ -482,6 +482,33 @@ class TestStiffness(unittest.TestCase):
         np.testing.assert_allclose(out.numpy().ravel()[order], expect, rtol=0, atol=1e-6 * abs(expect).max())
 
 
+def five_node_wire():
+    """E1's input with a wire of five nodes and four segments, one reversed;
+    with random displacements and 0.22 down in z it has end and interior
+    nodes, nodes pressing, one with gap < 0 and one with no facet."""
+    deck = CASES / json.loads((CASES / "febio" / "es_e1_segment_through_tri3.json").read_text())["input"]
+    text = deck.read_text()
+    for old, new in [
+        (
+            '<node id="6">0.45,0.3,0.15</node>',
+            '<node id="6">0.45,0.3,0.15</node>\n<node id="7">0.6,0.2,0.12</node>\n'
+            '<node id="8">0.3,0.5,0.6</node>\n<node id="9">1.5,1.5,0.1</node>',
+        ),
+        (
+            '<elem id="2">5,6</elem>',
+            '<elem id="2">5,6</elem><elem id="3">7,6</elem><elem id="4">7,8</elem><elem id="5">8,9</elem>',
+        ),
+        (
+            '<line2 id="1">5,6</line2>',
+            '<line2 id="1">5,6</line2><line2 id="2">7,6</line2><line2 id="3">7,8</line2><line2 id="4">8,9</line2>',
+        ),
+        ('<NodeSet name="wire">5,6</NodeSet>', '<NodeSet name="wire">5,6,7,8,9</NodeSet>'),
+    ]:
+        assert old in text
+        text = text.replace(old, new)
+    return text
+
+
 class TestExactTangent(TestStiffness):
     """The tangent the adjoint solves with, `linearize(..., exact=True)`:
     FEBio's stiffness plus the change of W, against central differences of
@@ -497,26 +524,7 @@ class TestExactTangent(TestStiffness):
         nodes, a node on the facet pressing, one on it with gap < 0 and one
         with no facet. Every component free; the exact tangent against the
         differences of the term's own residual (measured 6e-11)."""
-        deck = CASES / json.loads((CASES / "febio" / "es_e1_segment_through_tri3.json").read_text())["input"]
-        text = deck.read_text()
-        for old, new in [
-            (
-                '<node id="6">0.45,0.3,0.15</node>',
-                '<node id="6">0.45,0.3,0.15</node>\n<node id="7">0.6,0.2,0.12</node>\n'
-                '<node id="8">0.3,0.5,0.6</node>\n<node id="9">1.5,1.5,0.1</node>',
-            ),
-            (
-                '<elem id="2">5,6</elem>',
-                '<elem id="2">5,6</elem><elem id="3">7,6</elem><elem id="4">7,8</elem><elem id="5">8,9</elem>',
-            ),
-            (
-                '<line2 id="1">5,6</line2>',
-                '<line2 id="1">5,6</line2><line2 id="2">7,6</line2><line2 id="3">7,8</line2><line2 id="4">8,9</line2>',
-            ),
-            ('<NodeSet name="wire">5,6</NodeSet>', '<NodeSet name="wire">5,6,7,8,9</NodeSet>'),
-        ]:
-            self.assertIn(old, text)
-            text = text.replace(old, new)
+        text = five_node_wire()
         system = build_system(read_feb_string(text), device=DEVICE)
         term = the_term(system)
         u = np.random.default_rng(3).uniform(-0.02, 0.02, (system.n, 3))
@@ -670,6 +678,74 @@ class TestGradients(unittest.TestCase):
             for row in rows:
                 self.assertNotEqual(row.finite_difference, 0.0)
                 self.assertLess(row.relative_error, 1e-5, msg=row.parameter)
+
+    def test_recorded_reverse_step(self):
+        """The term's own reverse step alone, on the wire of five nodes: u.grad
+        after a reverse pass seeded with a random lambda at R, against
+        central differences of lambda . R in every component (measured 4e-9
+        of the largest entry). Holds the weight part, which no parameter of
+        the gradient cases reaches (their prescribed components are the
+        facet's)."""
+        system = build_system(read_feb_string(five_node_wire()), device=DEVICE)
+        term = the_term(system)
+        rng = np.random.default_rng(3)
+        u0 = rng.uniform(-0.02, 0.02, (system.n, 3))
+        u0[term.edge.numpy(), 2] -= 0.22
+        lam = rng.uniform(-1.0, 1.0, (system.n, 3))
+
+        def residual(v):
+            moved = State(1.0, wp.array(v.reshape(-1, 3), dtype=wp.vec3d, device=DEVICE))
+            term.update(moved)
+            out = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+            term.residual(moved, None, out)
+            return out.numpy()
+
+        u = wp.array(u0, dtype=wp.vec3d, device=DEVICE, requires_grad=True)
+        state = State(1.0, u)
+        tape = wp.Tape()
+        with tape:
+            term.update(state)
+            out = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE, requires_grad=True)
+            term.residual(state, None, out)
+        tape.backward(grads={out: wp.array(lam, dtype=wp.vec3d, device=DEVICE)})
+        got = u.grad.numpy().copy()
+        tape.zero()
+        h = 1e-6
+        expect = np.zeros(3 * system.n)
+        for j in range(3 * system.n):
+            plus, minus = u0.ravel().copy(), u0.ravel().copy()
+            plus[j] += h
+            minus[j] -= h
+            expect[j] = ((residual(plus) - residual(minus)) * lam).sum() / (2 * h)
+        np.testing.assert_allclose(got.ravel(), expect, rtol=0, atol=1e-7 * abs(expect).max())
+
+    def test_prescribed_condition_parameter_dynamic(self):
+        """The same `scale` through the sweep over the steps of a dynamic run
+        (`run_gradient`), with rhoi 0.5 (alpha_f 2/3) and a wire of density
+        5: against differences of the run (measured 6e-10; 0 with the term's
+        reverse step left out)."""
+
+        def dynamic(text):
+            text = pressed_facet(text).replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
+            text = text.replace("<max_refs>25</max_refs>", "<max_refs>25</max_refs><rhoi>0.5</rhoi>")
+            wire = "<density>1</density>\n\t\t\t<E>1000</E>"
+            assert wire in text and "<analysis>DYNAMIC</analysis>" in text and "<rhoi>" in text
+            return text.replace(wire, "<density>5</density>\n\t\t\t<E>1000</E>")
+
+        model = free_wire("es_e1_segment_through_tri3", "5,6", 5, dynamic)
+        model.steps[0].control.child("solver").set("dtol", 1e-11)
+        model.steps[0].control.set("time_steps", 10)
+        system = build_system(model, device=DEVICE)
+        _, states = run(system, keep_states=True)
+        self.assertIsNotNone(states[-1].v)
+        self.assertLess(system.time_integration.alpha_f, 1.0)
+        output = largest_displacement(system, states[-1].u.numpy())
+        keys = ["press.scale", "wire_on_facet.penalty", "Wire.area"]
+        rows = check_parameter_gradients(system, output, rel_step=1e-4, parameters=keys)
+        self.assertEqual({row.parameter for row in rows}, set(keys))
+        for row in rows:
+            self.assertNotEqual(row.adjoint, 0.0, msg=row.parameter)
+            self.assertLess(row.relative_error, 1e-6, msg=row.parameter)
 
     def test_state_without_record_is_refused(self):
         _, model = load("es_e1_segment_through_tri3")
