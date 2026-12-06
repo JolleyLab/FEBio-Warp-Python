@@ -1666,6 +1666,41 @@
   ]
  },
  {
+  "case": "ou_rigid_lock",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "rigid lock"
+  ]
+ },
+ {
+  "case": "ou_strip_moved_block",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "contact traction",
+   "contact potential",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "ou_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "contact traction",
+   "contact potential",
+   "rigid revolute joint",
+   "dynamic"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

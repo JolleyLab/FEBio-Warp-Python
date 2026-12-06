@@ -142,7 +142,22 @@ def main(argv=None):
     if write_log:
         for target in log_file_targets(model, log_path).values():
             target.parent.mkdir(parents=True, exist_ok=True)
-    results = run(system, log=print)
+    from .assembly.system import SolveError
+
+    try:
+        results = run(system, log=print)
+    except SolveError as err:
+        # FEBio writes each state as it converges, so a failed run leaves a
+        # plot file of the states before the failure. Here they are written
+        # when the run stops, with the log data, before the error is raised.
+        partial = getattr(err, "results", None)
+        if partial is not None and partial.states:
+            write_xplt(model, partial, out)
+            print(f"the run failed: wrote {out} with the {len(partial.states)} states before the failure")
+            if write_log:
+                for written in write_logfile(model, partial, log_path, overwrite=True):
+                    print(f"wrote {written}")
+        raise
     write_xplt(model, results, out)
     print(f"wrote {out}")
     if write_log:

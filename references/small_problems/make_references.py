@@ -66,6 +66,10 @@ KEEP_FILES = (
     "en_pressure_tri3",
     "en_pressure_quad4",
     "en_patch_mooney_rivlin",
+    # The outputs of the clip (generate_clip_outputs.py).
+    "ou_rigid_lock",
+    "ou_strip_moved_block",
+    "ou_clip_a",
 )
 
 RECORD = re.compile(
@@ -163,9 +167,9 @@ def main() -> None:
         (out / f"{deck.stem}.json").write_text(
             json.dumps(ref, separators=(",", ":")) + "\n"
         )
-        print(
-            f"{deck.stem}: {len(ref['records'])} records, {len(ref['records'][0]['times'])} states"
-        )
+        # A case whose records all go to data files (file=) has none in the log.
+        states = len(ref["records"][0]["times"]) if ref["records"] else "its data files'"
+        print(f"{deck.stem}: {len(ref['records'])} records, {states} states")
 
 
 if __name__ == "__main__":

@@ -4226,6 +4226,10 @@ def main() -> None:
     from generate_clip import cases as clip_cases
 
     cases.update(clip_cases())
+    # The outputs of the clip, rigid bodies, connectors and contact traction (generate_clip_outputs.py).
+    from generate_clip_outputs import cases as clip_output_cases
+
+    cases.update(clip_output_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

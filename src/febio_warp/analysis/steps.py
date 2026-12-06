@@ -1148,6 +1148,11 @@ def build_system(
             if isinstance(term, (ContactPotentialInRun, edge_to_surface.EdgeToSurfacePotential)):
                 term.rigid_node_entries = rigid_bodies.node_entry
         terms.append(rigid_bodies)
+        # The reaction of the bodies is taken at every residual where a load
+        # reads it, and where the output asks for it (`rigid force`, Fx ...).
+        from ..output.rigid_data import needs_reaction
+
+        rigid_bodies._uses_reaction = rigid_bodies._uses_reaction or needs_reaction(model)
         # The `rigid lock` connectors between them (constraints/rigid_lock.py),
         # after the rigid system, which takes the reaction of the bodies first.
         # Its bodies have unknowns, which the coverage report refuses where
@@ -1247,8 +1252,52 @@ def build_system(
     return system
 
 
-def collect(system: System, state: State, iterations: int = 0) -> StateResult:
-    """Copy one state to the host in the form the writers use."""
+def _surface_owners(system: System) -> dict:
+    """Surface name -> the contact term whose surface FEBio's outputs find
+    under that name, or None where that surface is not a contact surface.
+
+    FEBio makes a surface for every feature that names one, in the order it
+    reads them: the Boundary, Loads and Contact sections of the model, then
+    those of each step (a surface load before a contact interface, as the
+    sections come in a FEBio 4 file), and FEMesh::FindSurface returns the
+    first of a name. A contact interface is matched to its term by its name
+    (or its surface pair where it has none), the first term of that name.
+    Names no record gives are left to the term that has them."""
+    cached = getattr(system, "_owners_of_surfaces", None)
+    if cached is not None:
+        return cached
+    model = system.model
+    claims = []
+    for section in [(model.boundary, model.loads, model.contact)] + [
+        (s.boundary, s.loads, s.contact) for s in model.steps
+    ]:
+        boundary, loads, contact = section
+        for r in list(boundary) + list(loads):
+            if r.attrs.get("surface"):
+                claims.append((r.attrs["surface"], None))
+        for r in contact:
+            for name in model.mesh.surface_pair(r.attrs.get("surface_pair")) or ():
+                claims.append((name, r.name or r.attrs.get("surface_pair", "")))
+    by_name = {}
+    contact_terms = [t for t in system.all_terms if getattr(t, "element_type", "") == "contact"]
+    for term in contact_terms:
+        by_name.setdefault(getattr(term, "name", None), term)
+    owners = {}
+    for surface, interface in claims:
+        if surface not in owners:
+            owners[surface] = None if interface is None else by_name.get(interface)
+    for term in contact_terms:
+        for name in getattr(term, "surface_names", ()) or ():
+            owners.setdefault(name, term)
+    system._owners_of_surfaces = owners
+    return owners
+
+
+def collect(system: System, state: State, iterations: int = 0, initial: bool = False) -> StateResult:
+    """Copy one state to the host in the form the writers use.
+
+    ``initial`` marks the state at time zero, which FEBio writes before the
+    first step activates its own interfaces."""
     fields = system.fields
     u = state.u.numpy()
     out = StateResult(
@@ -1300,6 +1349,27 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         system._static_damping_residual(state, damping)
         reaction[prescribed] += damping.numpy()[prescribed]
     out.reaction_force = reaction[fields.entries_of("displacement")]
+    wants_rigid = getattr(system, "_wants_rigid_outputs", None)
+    if wants_rigid is None:
+        from ..output import rigid_data
+
+        wants_rigid = system._wants_rigid_outputs = bool(rigid.rigid_materials(system.model)) and rigid_data.wanted(
+            system.model
+        )
+    if wants_rigid:
+        # FEBio's rigid body and connector data (output/rigid_data.py). The
+        # reaction of a body the input moves counts what is assembled on its
+        # nodes: the internal forces above and the contact interfaces FEBio
+        # assembles through FEResidualVector, not a contact potential, which
+        # skips rigid nodes (contact/in_run.py, add_force_off_rigid_nodes).
+        from ..output import rigid_data
+
+        assembled = wp.clone(internal)
+        for term in system.terms:
+            potential = isinstance(term, (ContactPotentialInRun, edge_to_surface.EdgeToSurfacePotential))
+            if getattr(term, "element_type", "") == "contact" and not potential:
+                term.residual(state, None, assembled)
+        rigid_data.collect(system, state, out, assembled.numpy())
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]
         out.acceleration = state.a.numpy()[fields.entries_of("displacement")]
@@ -1312,13 +1382,25 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     if (shell >= 0).any():
         out.shell_displacement = np.zeros((len(shell), 3))
         out.shell_displacement[shell >= 0] = u[shell[shell >= 0]]
+    # The surface a name stands for in FEBio's outputs is the first one of
+    # that name the model made (FEMesh::FindSurface, which the plot file and
+    # the face data records use; `_surface_owners`). Where it is not a
+    # contact surface, or its interface does not act at this state, the
+    # surface has no values (Save returns false), even if a later interface
+    # on a surface of the same name acts (seen in FEBio develop a2a2bdac on
+    # the mini clip).
+    owner = _surface_owners(system)
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
             # FEBio's surface outputs of the interface, by surface name,
             # evaluated at this state.
-            if hasattr(term, "surface_data"):
+            # An interface of a step, the first included, has no values in
+            # the state at time zero: FEBio writes that state before the
+            # step activates it (ou_clip_a, FEBio develop a2a2bda).
+            if hasattr(term, "surface_data") and not (initial and getattr(term, "steps", None) is not None):
                 for name, values in term.surface_data(state).items():
-                    out.surface.setdefault(name, {}).update(values)
+                    if owner.get(name, term) is term:  # see _surface_owners
+                        out.surface.setdefault(name, {}).update(values)
             out.contact[term.name] = term.results()
             continue
         if isinstance(term, rigid.FixedRigidPart):
@@ -1634,7 +1716,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             system.update(state)  # stresses of the reference state (zero)
             # After the update, which activates an interface with history.
             state.restart = restart_record(system, 0, 0, tend, None)
-            results.states.append(collect(system, state))
+            results.states.append(collect(system, state, initial=True))
             # In the state at time zero FEBio's "shell thickness" is the
             # thickness of the input (FEShellElement::m_ht starts as m_h0),
             # not the length of the director: FESSIShellDomain::Update,
@@ -1699,8 +1781,14 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                     continue
                 # Not FEBio's message: a likely cause this package can name.
                 note = slack_junction_note(system, state)
+                failure = SolveError(f"{err}. {note}") if note else err
+                # The states converged so far, as FEBio's plot file of a
+                # failed run holds them (it writes each state as it
+                # converges): the command line writes them before it stops
+                # (docs/design/output.md, section 3.8).
+                failure.results = results
                 if note:
-                    raise SolveError(f"{err}. {note}") from err
+                    raise failure from err
                 raise
             if first_time_step:
                 first_time_step = False
