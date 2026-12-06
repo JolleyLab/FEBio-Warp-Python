@@ -290,8 +290,8 @@ class Term:
         """Called once before the first iterate of every time step attempt.
         FEBio counterpart: the PreSolveUpdate of a domain, which moves the
         history of its material points on. Nothing for most terms; the beam
-        domain takes the rotations of the last converged state as those the
-        time step starts from (elements/beam_domain.py)."""
+        domain takes its current rotations as those the time step starts from
+        (FEBio's m_Rp = m_Rt; elements/beam_domain.py)."""
 
     def activate(self, state: State) -> None:
         """Called once when an analysis step in which the term starts to act

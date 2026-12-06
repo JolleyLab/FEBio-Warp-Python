@@ -43,7 +43,7 @@ from febio_warp.sensitivity.forward import parameter_sensitivity, unit_direction
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 AGREE = 1e-9
-# Per case: FEBio 4.13.0's iterations in each of the 20 time steps (its log).
+# Per case: FEBio 4.13.0's iterations in each of its time steps (its log).
 FEBIO_ITERATIONS = {
     "es_e1_segment_through_tri3": [1] * 5 + [3] * 6 + [4, 3, 3, 3, 4] + [1] * 4,
     "es_e2_segment_through_warped_quad4": [1] * 5 + [3, 4, 4, 4, 5, 4, 4, 4, 3, 3, 4] + [1] * 4,
@@ -56,6 +56,8 @@ FEBIO_ITERATIONS = {
     "es_e5_beam_slid_tol_0p3": [6, 3] + [4] * 9 + [5, 4, 7, 5, 5, 5, 5, 5, 20],
     "es_e5_beam_slid_tol_0p01": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 19, 7, 10],
     "es_e6_segment_search_radius": [1] * 5 + [3] * 10 + [4] + [1] * 4,
+    # E7: its 30 time steps (27 retries between them).
+    "es_e7_slide_with_retries": [5] + [3] * 9 + [4] * 4 + [5] * 5 + [4] + [1] * 10,
     "es_af2_beam_past_tube_end": [6] + [3] * 9,
     "es_af2_beam_out_and_back": [6, 3, 8, 3, 3, 5]
     + [3] * 4
@@ -277,34 +279,40 @@ class TestRetries(unittest.TestCase):
 
     A retried time step goes on from (r, s), normal and gap of the last
     converged state and the facet of the failed attempt, as FEBio does
-    (decision E2). Compared with FEBio for the first 16 time steps (9
-    retries in the first, and the first retries of the slide) at FEBio's
-    times, with its iterations, every record at 1e-9 (measured: 3.6e-12).
-    After them FEBio's next time step converges at t = 0.567249 and ours at
-    0.569906. What parts them is not this term: the retried iterates of the
-    first time step, before any node has a facet to keep, already differ
-    from FEBio's by 1.6e-3 (residual 1.564159e-4 against 1.566715e-4 at
-    t = 0.045). With the facet restored as well, the run parted at the first
-    retry of the slide (t = 0.504451, then 0.517596 against 0.521978)."""
+    (decision E2), and the beam's integration points keep what the failed
+    attempt left, as FEBio's do (`beam_retry`, deviations.md row 8l). With
+    both, the whole run is FEBio's: its 30 time steps at its times, with its
+    iterations, every record at 1e-9 (measured: 3.8e-12, CPU and a P100).
+    With the beam's points restored (`beam_retry="restored"`) the run
+    follows FEBio for 16 time steps and then converges at t = 0.569906
+    where FEBio does at 0.567249."""
 
-    def test_retries_up_to_the_slide(self):
-        case = "es_e7_slide_with_retries"
-        ref, model = load(case)
+    case = "es_e7_slide_with_retries"
+
+    def test_all_time_steps(self):
+        ref, model = load(self.case)
         self.assertTrue(inspect_model(model).runnable)
         results = run(build_system(model, device=DEVICE))
-        n = 17  # the states up to t = 0.546
         times = ref["records"][0]["times"]
-        np.testing.assert_allclose([s.time for s in results.states[:n]], times[:n], rtol=0, atol=1e-9)
-        self.assertEqual([s.iterations for s in results.states[1:n]], [5] + [3] * 9 + [4] * 4 + [5, 5])
-        # 0.569906 here, 0.567249 in FEBio: the general difference on retries.
-        # When that is found and fixed, this line fails: extend n then.
-        self.assertNotAlmostEqual(results.states[n].time, times[n], places=3)
+        self.assertEqual(len(results.states), len(times))
+        np.testing.assert_allclose([s.time for s in results.states], times, rtol=0, atol=1e-9)
+        self.assertEqual([s.iterations for s in results.states[1:]], FEBIO_ITERATIONS[self.case])
         for record in ref["records"]:
             field = "displacement" if record["data"][0] == "ux" else "reaction_force"
             nodes = model.mesh.node_index(record["items"])
             logged = np.array(record["values"])
-            found = np.stack([getattr(s, field)[nodes] for s in results.states[:n]])
-            self.assertLess(abs(found - logged[:n]).max() / abs(logged).max(), AGREE, field)
+            found = np.stack([getattr(s, field)[nodes] for s in results.states])
+            self.assertLess(abs(found - logged).max() / abs(logged).max(), AGREE, field)
+
+    def test_beam_points_restored(self):
+        ref, model = load(self.case)
+        results = run(build_system(model, device=DEVICE, beam_retry="restored"))
+        n = 17  # the states up to t = 0.546
+        times = ref["records"][0]["times"]
+        np.testing.assert_allclose([s.time for s in results.states[:n]], times[:n], rtol=0, atol=1e-9)
+        self.assertEqual([s.iterations for s in results.states[1:n]], FEBIO_ITERATIONS[self.case][: n - 1])
+        self.assertAlmostEqual(results.states[n].time, 0.569906, places=5)
+        self.assertAlmostEqual(times[n], 0.567249, places=5)
 
 
 class TestInSteps(unittest.TestCase):

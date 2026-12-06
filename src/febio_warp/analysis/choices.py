@@ -272,6 +272,32 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="beam points after a failed time step",
+        argument="beam_retry",
+        default="febio",
+        febio="febio",
+        changes_model=("restored",),
+        values={
+            "febio": (
+                "the integration points of a linear-beam part keep the rotation and the curvature a failed attempt "
+                "left, and the retried time step starts from them: FEBio does not write them to the dump it reads "
+                "back after a failure (FEElasticBeamMaterialPoint has no Serialize, at e4df3f8 and on develop at "
+                "a2a2bdac)"
+            ),
+            "restored": (
+                "they return to the last converged state, as the nodes do. The same displacements in the cases measured (bending in one plane); the nodal "
+                "rotations of a beam after a retry differ from FEBio's, which are off by what the failed attempt "
+                "left, and a time step FEBio cannot recover after a failure can converge"
+            ),
+        },
+        why=(
+            "FEBio's behavior is the default, so that a run with retries follows FEBio's iterates, times and "
+            "nodal rotations (E7 of the edge-to-surface sliding contact: all 31 states with it, 17 without). "
+            "It looks like an omission in FEBio and is kept as FEBio has it until FEBio changes "
+            "(docs/design/beams.md, 'A failed time step'; docs/design/deviations.md)"
+        ),
+    ),
+    Choice(
         area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",

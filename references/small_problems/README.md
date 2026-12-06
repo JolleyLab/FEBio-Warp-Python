@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred and eighty-eight small FEBio 4.0 input files for features the FEBio test suite
+Four hundred and eighty-nine small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -231,3 +231,11 @@ Prefixes: `mp_` material point (one element, uniform deformation), `ch_`
 chord, `bk_` small solid problems, `sh_` shell problems, `lc_` load curves, `vo_` valve outputs, `vl_` valve-like cases,
 `ve_` viscoelastic, `ps_` prestrain, `bm_` beams, `rb_` rigid bodies, `st_` sticky contact, `ti_` tied contact (node on facet),
 `te_` tied-elastic contact, `sd_` sliding-elastic between two deformable bodies, `se_` sliding-elastic to a fixed target, `sl_` slide line, `en_` strain energy outputs of shells.
+
+A beam whose time steps fail and are tried again (December 6, 2026), written by `generate_retries.py`:
+`bm_retry_one_element`, one `linear-beam` element under a tip load with `max_refs` 3 and FEBio's time
+stepper, so that each time step fails once or twice (6 time steps, 6 retries in FEBio). Made with the
+build with MKL (Pardiso) at `e4df3f8`, one thread, as the other beam references; the plot file is
+stored with it, for the nodal rotation. FEBio does not put the beam's integration points back after a
+failed time step, which this case shows and `tests/test_beam_retries.py` holds
+(docs/design/beams.md, section 9, "A failed time step").

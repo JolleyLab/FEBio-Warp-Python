@@ -557,6 +557,10 @@ class BeamDomain(Term):
     #: beam node, composed and not added (assembly/system.py reads this; the
     #: invariant beam has True).
     additive_rotations = False
+    #: What the points start a retried time step from: "febio", as a failed
+    #: attempt left them, or "restored", the last converged state
+    #: (`begin_time_step`; the choice `beam_retry` of build_system).
+    retry_history = "febio"
 
     @property
     def rotation_entries(self) -> np.ndarray:
@@ -588,7 +592,9 @@ class BeamDomain(Term):
         zeros3 = lambda: wp.zeros((E, POINTS), dtype=vec3d, **dev)
         # History of the points. `R` and `k` are those of the last update;
         # `Rp`, `Ri` and `kn` are FEBio's m_Rp, m_Ri and m_kn; the committed
-        # pair is what a rejected time step returns to.
+        # pair is that of the last converged state (a restart starts from
+        # it, and a rejected time step returns to it with `retry_history`
+        # "restored").
         self.Rp = wp.array(identity, dtype=mat33d, **dev)
         self.Ri = wp.array(identity, dtype=mat33d, **dev)
         self.R = wp.array(identity, dtype=mat33d, **dev)
@@ -621,14 +627,20 @@ class BeamDomain(Term):
 
     def begin_time_step(self) -> None:
         """FEElasticBeamMaterialPoint::Update, which FEBio calls at the
-        start of a time step: the rotation of the last converged state
-        becomes R_p and the increment of the time step starts at the
-        identity. The curvature of the last accepted iterate stays."""
-        wp.copy(self.Rp, self._committed_R)
+        start of a time step: the current rotation becomes R_p and the
+        increment of the time step starts at the identity. The curvature of
+        the last accepted iterate stays.
+
+        After a converged time step the current rotation and curvature are
+        those of the last converged state. After a failed one they are, with
+        `retry_history` "febio", what the failed attempt left: FEBio does not
+        write the beam's points to the dump it reads back, so the retried
+        time step starts from them. With "restored" the points start every
+        time step from the last converged state."""
+        if self.retry_history == "restored":
+            self._restore()
+        wp.copy(self.Rp, self.R)
         wp.copy(self.Ri, self._identity)
-        wp.copy(self.R, self._committed_R)
-        wp.copy(self.kn, self._committed_k)
-        wp.copy(self.k, self._committed_k)
 
     def incremental_update(self, du, scale, final, first, free, u_before, u_now) -> None:
         """The rotation and the curvature of the points for the increment
@@ -753,15 +765,23 @@ class BeamDomain(Term):
         wp.copy(self._committed_k, self.kn)
 
     def rollback(self) -> None:
+        """A failed time step: the points go back to the last converged
+        state with `retry_history` "restored", and stay as the failed
+        attempt left them with "febio" (`begin_time_step`)."""
+        if self.retry_history == "restored":
+            self._restore()
+
+    def _restore(self) -> None:
         wp.copy(self.R, self._committed_R)
         wp.copy(self.k, self._committed_k)
         wp.copy(self.kn, self._committed_k)
 
     def restart_data(self) -> dict | None:
         """The rotation and the curvature of every integration point at the
-        last converged state: the history of the beam (FEBio:
-        FEElasticBeamMaterialPoint::Serialize). `begin_time_step` makes them
-        R_p and the curvature of the next time step."""
+        last converged state: the history of the beam, which a continued run
+        starts from. (FEBio's FEElasticBeamMaterialPoint has no Serialize at
+        e4df3f8, so its own restart does not carry them; nor does the dump of
+        a failed time step, see `begin_time_step`.)"""
         return {"R": self._committed_R.numpy().copy(), "k": self._committed_k.numpy().copy()}
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
@@ -773,7 +793,7 @@ class BeamDomain(Term):
         else:
             self._committed_R.assign(np.asarray(data["R"], dtype=np.float64).reshape(self._committed_R.shape + (3, 3)))
             self._committed_k.assign(np.asarray(data["k"], dtype=np.float64).reshape(self._committed_k.shape + (3,)))
-        self.rollback()
+        self._restore()
         wp.copy(self.Rp, self._committed_R)
         wp.copy(self.Ri, self._identity)
 

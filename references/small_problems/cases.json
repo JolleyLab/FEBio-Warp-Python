@@ -928,6 +928,17 @@
   ]
  },
  {
+  "case": "bm_retry_one_element",
+  "tier": 1,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "nodal_load",
+   "time_stepper",
+   "max_retries"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [
