@@ -9,7 +9,7 @@ mass and inertia from the shell area, its thickness and the density
 Jacobian has no factor 1/2 for the thickness coordinate, so the mass is
 twice the area times the thickness times the density: the block of
 `rs_strip_moved_shell`, a 3 x 3 x 1 box of area 30 with thickness 1 and
-density 1, has mass 60 in FEBio's log (question 35 of open_questions.md;
+density 1, has mass 60 in FEBio's log (question 36 of open_questions.md;
 followed here).
 
 The cases are inputs of generate_clip.py with a rigid hex8 part replaced by
