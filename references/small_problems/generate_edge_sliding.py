@@ -21,16 +21,19 @@ penalty form of the type (handoff AD4, form A) and FEBio's form (AE):
         between facets that face apart, and off the plate's edge
     es_e8_ring_released_in_tube[_dynamic]
         E8: a ring of beams brought to a crimped radius by prescribed
-        displacement, with no contact, then let out against a fixed tube of
-        tri3 shells
+        displacement, with no contact, then let out by a tube of tri3 shells
+        that moves out on a load curve, the ring following it through the
+        contact
     es_e9_ring_three_steps[_dynamic]
-        E9: the ring in three steps: a tube's interface in the model, an
+        E9: the ring in three steps: the tube's interface in the model, an
         interface with the quad4 inner surface of a vessel declared in step
         2 and another on the same surface declared in step 3
 
 The ring is not crimped by a tube on `normal displacement`, as the TPVR
 inputs crimp the frame: a device starts from its crimped shape reached by
-prescribed displacement, with no contact.
+prescribed displacement, with no contact. It is not let go in one jump
+either: as in the TPVR inputs, which move their tubes back out by the 20
+they moved them in, a tube moves out on a load curve and the ring follows.
 
 FEBio's `linear-beam` has a stiffness that is not symmetric, so every case
 asks for non-symmetric storage (FEBio's build with MKL Pardiso). The
@@ -427,70 +430,98 @@ SLIDE_PENALTY = 300
 #: The crimped radius of the ring, reached by prescribed displacement.
 CRIMPED = 0.9
 
+#: The tube's radius at the end of the crimp is this much inside the
+#: ring's, about the penetration at which the ring, let go, rests against
+#: it (its hoop force against a penalty of 1000): so the release starts
+#: near balance and in contact. At a gap of zero, this code's tangent has
+#: no contact term, FEBio's has, and this code's first iteration of the
+#: release throws the ring out.
+OVERLAP = 0.001
+
 
 def ring_released(refine=1, three_steps=False, dynamic=False):
     """{title}
 
     A ring of {count} line2 `linear-beam` elements (E = 1000, G = 400,
-    A = 0.01, I = 1e-5, density {density:g}), radius 1, in the plane z = 0.
-    It is held in that plane (z and the rotations about x and y fixed at
-    every node), and against rigid motion in it by x fixed at the nodes on
-    the y axis and y at those on the x axis, which leave its radius free.
+    A = 0.01, I = 1e-5, density 1), radius 1, in the plane z = 0. It is held
+    in that plane (z and the rotations about x and y fixed at every node),
+    and against rigid motion in it by x fixed at the nodes on the y axis and
+    y at those on the x axis, which leave its radius free.
+
+    A tube of {facets} tri3 shells (neo-Hookean, E = 0.01, v = 0.3,
+    thickness 0.05) about the z axis, from z = -0.25 to 0.35: soft, so that
+    the reaction at its nodes, which are all prescribed, is the contact
+    force and not its own stretch. Its cells are offset by
+    half a cell in angle from the ring's nodes, so each node of the ring
+    faces the middle of a cell, and its rows of nodes are off the plane of
+    the ring (on it, every node of the ring would be on an edge between two
+    facets). Its facet normals point toward the axis, as on the tubes of the
+    TPVR inputs, so the ring inside it is on the side of the normal. Its
+    radius is given below as that of the middle of its cells (its nodes are
+    farther out by 1 / cos(pi / {around})). It is moved along the radius by
+    `prescribed displacement` of every node (NodeData maps, x and y, on one
+    load curve; z held), so its reaction is the contact force.
 
     Step 1 (static, ten time steps of 0.1) brings the ring to a radius of
     {crimped:g} by `prescribed displacement` of every node toward the axis
-    (NodeData maps, x and y), with no contact: a device starts from its
-    crimped shape. The condition is declared in the step, so the ring is let
-    go when the step ends, and springs back toward its own radius.
+    (NodeData maps), with no contact: a device starts from its crimped
+    shape. The condition is declared in the step, so the ring is free from
+    step 2 on. It is not let go in one jump: the tube is then just inside
+    the crimped radius, and it moves out on a load curve while the ring follows
+    it through the contact, as the TPVR inputs release the frame by moving
+    their tubes back out.
 
-    {surfaces}
+    {steps}
     The beam's stiffness is not symmetric: non-symmetric storage, FEBio's
     build with Pardiso.
     """
     count, around = 24 * refine, 24 * refine
-    density = 100 if dynamic else 1
     later = "DYNAMIC" if dynamic else "STATIC"
+    later_text = "dynamic (generalized alpha, `rhoi` 0.5, from rest)" if dynamic else "static"
     ring, ring_ids = _ring(count, 1.0, 1)
     on_y = [ring_ids[k] for k in (count // 4, 3 * count // 4)]
     on_x = [ring_ids[k] for k in (0, count // 2)]
     moved_x = [n for n in ring_ids if n not in on_y]
     moved_y = [n for n in ring_ids if n not in on_x]
     shrink = CRIMPED - 1.0
-    maps = [
-        _node_data("crimp_dx", "moved_x", [shrink * ring[n - 1][0] for n in moved_x]),
-        _node_data("crimp_dy", "moved_y", [shrink * ring[n - 1][1] for n in moved_y]),
-    ]
     crimp = section(
         "Boundary",
         _mapped("crimp_x", "moved_x", "x", "crimp_dx", 1),
         _mapped("crimp_y", "moved_y", "y", "crimp_dy", 1),
     )
     edge_xml, pairs = _edge(ring_ids, closed=True)
-    tube_radius = 1.1 if three_steps else 0.95
-    tube, tube_facets = _tube_tri3(around, 2 * refine, tube_radius, 0.3, len(ring) + 1, shift=0.05)
+    # The middle of a cell is at cos(pi / around) of its nodes' radius.
+    to_nodes = 1.0 / math.cos(math.pi / around)
+    start = 1.05 if three_steps else CRIMPED - OVERLAP
+    tube, tube_facets = _tube_tri3(around, 2 * refine, start * to_nodes, 0.3, len(ring) + 1, shift=0.05)
     tube_ids = list(range(len(ring) + 1, len(ring) + len(tube) + 1))
     points = ring + tube
+    radial = [(x / math.hypot(x, y) * to_nodes, y / math.hypot(x, y) * to_nodes) for x, y, _ in tube]
+    maps = [
+        _node_data("crimp_dx", "moved_x", [shrink * ring[n - 1][0] for n in moved_x]),
+        _node_data("crimp_dy", "moved_y", [shrink * ring[n - 1][1] for n in moved_y]),
+        _node_data("tube_dx", "tube", [r[0] for r in radial]),
+        _node_data("tube_dy", "tube", [r[1] for r in radial]),
+    ]
     elements = [_elements("line2", "Ring", pairs), _elements("tri3", "Tube", tube_facets, first=len(pairs) + 1)]
     sets = [
         nodeset("ring", ring_ids), nodeset("on_y", on_y), nodeset("on_x", on_x),
         nodeset("moved_x", moved_x), nodeset("moved_y", moved_y), nodeset("tube", tube_ids),
     ]  # fmt: skip
     surfaces = [edge_xml, _facet_surface("tube", tube_facets)]
-    materials = [_beam(1, density), _neo_hookean(2, "tube", 100)]
+    materials = [_beam(1, 1), _neo_hookean(2, "tube", 0.01)]
     domains = [
         '\t\t<BeamDomain name="Ring" mat="wire" type="linear-beam"/>',
         '\t\t<ShellDomain name="Tube" mat="tube">\n\t\t\t<shell_thickness>0.05</shell_thickness>\n\t\t</ShellDomain>',
     ]
     log = ['<node_data data="ux;uy;uz" delim=","/>', '<node_data data="Rx;Ry;Rz" delim="," node_set="tube"/>']
-    fixed = [_held("fix_tube", "tube")]
-    later_text = (
-        "dynamic (generalized alpha, `rhoi` 0.5, from rest), the ring's density 100 so that it springs back "
-        "over several time steps"
-        if dynamic
-        else "static"
-    )
+    fixed = [
+        _mapped("tube_x", "tube", "x", "tube_dx", 2, indent="\t\t"),
+        _mapped("tube_y", "tube", "y", "tube_dy", 2, indent="\t\t"),
+        _prescribed("tube_z", "tube", "z", 0, 1),
+    ]
     if three_steps:
-        title = "A ring crimped by prescribed displacement and let out against a vessel, in three steps" + (
+        title = "A ring crimped by prescribed displacement and let out by a tube against a vessel, in three steps" + (
             ", dynamic." if dynamic else "."
         )
         layers = 3 * refine
@@ -503,22 +534,25 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
         domains.append('\t\t<SolidDomain name="Vessel" mat="vessel"/>')
         log.append('<node_data data="Rx;Ry;Rz" delim="," node_set="vessel_outer"/>')
         fixed.append(_held("fix_vessel", "vessel_outer"))
+        # The tube's radius (the middle of its cells): 1.05 to just inside
+        # the crimped 0.9 in step 1, out to 1 in step 2, held in step 3.
+        tube_curve = [(0, 0), (1, CRIMPED - OVERLAP - start), (2, 1.0 - start), (3, 1.0 - start)]
         text = (
-            "A tube of {facets} tri3 shells (neo-Hookean, E = 100, v = 0.3, thickness 0.05), radius 1.1,\n"
-            "from z = -0.25 to 0.35, all its nodes held, and a vessel of {vessel} hex8 (neo-Hookean, E = 50,\n"
-            "v = 0.3) about the z axis, inner radius 0.95, outer 1.05, from z = -0.45 to 0.55, one element\n"
-            "through the wall, its outer nodes held. Both are offset by half a cell in angle from the ring's\n"
-            "nodes, their rows of nodes off its plane. The ring starts inside the vessel's wall, as the frame\n"
-            "of the TPVR inputs starts across the vessel. Facet normals of both point toward the axis.\n\n"
-            "The tube's interface (penalty 1000) is declared in the model and acts in all three steps; the\n"
-            "tube is outside the vessel, so the ring never reaches it: an interface that is active and\n"
-            "carries nothing.\n"
-            "Step 2 ({later}, ten time steps of 0.1): the ring is let go, and an interface with the vessel's\n"
-            "inner surface (quad4), penalty 200, declared in the step, acts from its start, at the positions\n"
-            "of the crimped ring. The ring, larger than the lumen, comes to rest against it.\n"
-            "Step 3 ({later}, five time steps of 0.2): the interface of step 2 has ended, and another on the\n"
-            "same surface, penalty 400, declared in this step, takes its place: the penetration halves.\n"
-        ).format(facets=len(tube_facets), vessel=len(vessel_elems), later=later_text)
+            "A vessel of {vessel} hex8 (neo-Hookean, E = 50, v = 0.3) about the z axis, inner radius 0.95,\n"
+            "outer 1.05, from z = -0.45 to 0.55, one element through the wall, its outer nodes held, offset as\n"
+            "the tube and with its inner normals toward the axis. The ring starts inside the vessel's wall, as\n"
+            "the frame of the TPVR inputs starts across the vessel. Tube and vessel do not touch each other.\n\n"
+            "The tube's interface with the ring (penalty 1000) is declared in the model and acts in all three\n"
+            "steps, as in the TPVR inputs. Step 1: the tube moves in from a radius of 1.05 to 0.899, 0.001\n"
+            "inside the crimped ring, which stays in front of it until near the end of the step, so the\n"
+            "interface carries nothing until then.\n"
+            "Step 2 ({later}, ten time steps of 0.1): the tube moves out to 1 and the ring follows it, until an\n"
+            "interface with the vessel's inner surface (quad4), penalty 200, declared in the step, takes it at\n"
+            "0.95 and the tube goes on alone.\n"
+            "Step 3 ({later}, five time steps of 0.2): the tube is held; the interface of step 2 has ended, and\n"
+            "another on the same surface, penalty 400, declared in this step, takes its place: the\n"
+            "penetration halves.\n"
+        ).format(vessel=len(vessel_elems), later=later_text)
         step_sections = [
             step_xml(1, "crimp", _control(10, 0.1), crimp),
             step_xml(
@@ -532,22 +566,21 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
         ]  # fmt: skip
         model_constraints = [section("Constraints", _sliding("ring_on_tube", "tube", 1000))]
     else:
-        title = "A ring crimped by prescribed displacement, then let out against a fixed tube of tri3 shells" + (
+        title = "A ring crimped by prescribed displacement, then let out by a tube of tri3 shells" + (
             ", dynamic." if dynamic else "."
         )
-        steps, dt = (20, 0.05) if dynamic else (5, 0.2)
+        steps, dt = (20, 0.05) if dynamic else (10, 0.1)
+        # The tube's radius: the crimped 0.9 in step 1, which the ring passes
+        # through, then out to 0.95 in step 2.
+        tube_curve = [(0, 0), (1, 0), (2, 0.05 + OVERLAP)]
         text = (
-            "A tube of {facets} tri3 shells (neo-Hookean, E = 100, v = 0.3, thickness 0.05) about the z axis,\n"
-            "radius 0.95, from z = -0.25 to 0.35, all its nodes held (`prescribed displacement` 0, for the\n"
-            "reaction, whose sum is the contact force). Its cells are offset by half a cell in angle from the\n"
-            "ring's nodes and its rows of nodes off the plane of the ring (on it, every node of the ring would\n"
-            "be on an edge between two facets). Its facet normals point toward the axis, as on the tubes of\n"
-            "the TPVR inputs, so the crimped ring is on the side of the normal.\n\n"
-            "Step 2 ({later}, {steps} time steps of {dt:g}): the ring is let go, and the tube's interface,\n"
-            "FEBio's `edge-to-surface sliding contact` of the ring on the tube, penalty 1000, declared in the\n"
-            "step, acts from its start, at the positions of the crimped ring: the ring, larger than the tube,\n"
-            "comes to rest against it.\n"
-        ).format(facets=len(tube_facets), later=later_text, steps=steps, dt=dt)
+            "The tube is at 0.899, 0.001 inside the crimped radius, and held there in step 1, which the ring\n"
+            "passes through with no interface: the ring starts behind the tube's facets.\n"
+            "Step 2 ({later}, {steps} time steps of {dt:g}): the tube's interface, FEBio's `edge-to-surface\n"
+            "sliding contact` of the ring on the tube, penalty 1000, declared in the step, acts from its start,\n"
+            "at the positions of the crimped ring (each of its nodes 0.001 behind a facet). The tube moves out to\n"
+            "0.95, and the ring, larger than that, follows it pressed against it.\n"
+        ).format(later=later_text, steps=steps, dt=dt)
         step_sections = [
             step_xml(1, "crimp", _control(10, 0.1), crimp),
             step_xml(
@@ -557,7 +590,7 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
         ]  # fmt: skip
         model_constraints = []
     doc = inspect.cleandoc(ring_released.__doc__).format(
-        title=title, count=count, density=density, crimped=CRIMPED, surfaces=text
+        title=title, count=count, facets=len(tube_facets), around=around, crimped=CRIMPED, steps=text
     )
     if refine != 1:
         doc += f"\n\nRefined by {refine} (not a stored case)."
@@ -578,7 +611,7 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
             ),
             *model_constraints,
             section("Step", *step_sections),
-            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)]), load_curve(2, tube_curve)),
             _output(*log),
         ],
     )
