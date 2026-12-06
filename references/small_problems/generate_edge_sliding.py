@@ -625,6 +625,203 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
     )
 
 
+#: The pressing load on the beam of the open-end cases, per unit length:
+#: past the end, and out and back. With 0.02 on the shorter beam of the
+#: second, FEBio and FEBio-Warp alike (iterate for iterate) stall in the
+#: first time step, the beam barely touching the tube, with line-search
+#: steps near 0.1; with 0.1 both converge.
+OPEN_END_LOAD = {False: 0.02, True: 0.1}
+
+
+def beam_at_open_end(refine=1, back=False):
+    """{title}
+
+    A tube of {facets} tri3 shells (neo-Hookean, E = 100, v = 0.3, thickness
+    0.05) about the z axis, from z = 0 to 2, open at both ends, radius 1 at
+    the middle of its cells (12 around), its facet normals toward the axis as
+    on the tubes of the TPVR inputs; every node held (x, y, z by `prescribed
+    displacement` 0, for the reaction, whose sum is the contact force on the
+    tube).
+
+    A straight beam of FEBio's `linear-beam` (E = 1000, G = 400, A = 0.01,
+    I = 1e-5, density 1), {segments} line2 elements along z at x = 0.95,
+    y = 0, inside the tube, 0.05 from the middle of a column of its cells.
+    Its root (the lower end) is clamped: rotation fixed, x, y and z
+    prescribed{drive}. Every other node carries a nodal force in +x of
+    {force:.6g} ({load:g} per unit length), on from t = 0 to {on:g} and then
+    held, which presses the beam outward onto the tube; the other nodes are
+    guided in y (zero displacement). {story}
+
+    The constraint is FEBio's `edge-to-surface sliding contact` of the beam
+    on the tube, penalty 1000, with the other settings of the TPVR inputs
+    (search_tol 0.01, search_radius 0). A node past the tube's open end
+    finds no facet in FEBio's search (its nearest surface node is on the
+    tube's boundary edge, and no projection is inside a facet), so it is
+    free and carries no force; nothing pushes along the axis.
+
+    Static, {steps} time steps of {dt:g}, full Newton, non-symmetric storage.
+    """
+    around, along = 12 * refine, 4 * refine
+    to_nodes = 1.0 / math.cos(math.pi / around)
+    tube, facets = _tube_tri3(around, along, to_nodes, 1.0, 1, shift=1.0)
+    # _tube_tri3 offsets its cells by half a cell from angle 0, so the beam
+    # at angle 0 faces the middle of a column of cells.
+    n = len(tube)
+    h = 0.25 / refine
+    if back:
+        z0, segments = 0.3, 6 * refine
+        title = "A beam pressed outward in a tri3 tube, drawn out past its open end and pushed back in."
+        drive = (
+            ", z moved by 0.75 from t = 0.25 to 0.625 and back to 0 at t = 1 (load curve 2), so that the tip, "
+            "0.2 inside the end at the start, goes 0.55 past it and comes back"
+        )
+        story = (
+            "The nodes past the end are freed one by one, bend a little outward past the tube's radius, and are "
+            "paired again as they come back in, from behind the facets by the little they bent."
+        )
+        on, steps, dt = 0.25, 40, 0.025
+        root_z = _prescribed("root_z", "root", "z", 0.75, 2)
+        curves = [load_curve(1, [(0, 0), (0.25, 1), (1, 1)]), load_curve(2, [(0, 0), (0.25, 0), (0.625, 1), (1, 0)])]
+    else:
+        z0, segments = 0.5, 9 * refine
+        title = "A beam pressed outward in a tri3 tube, running past its open end."
+        drive = " at zero (for its reaction)"
+        story = (
+            "The beam runs from z = 0.5 to 2.75, 0.75 past the tube's end at z = 2: it lies on the tube inside it "
+            "and bends outward past its radius beyond the end."
+        )
+        on, steps, dt = 1.0, 10, 0.1
+        root_z = _prescribed("root_z", "root", "z", 0, 1)
+        curves = [load_curve(1, [(0, 0), (1, 1)])]
+    beam = [(0.95, 0.0, z0 + h * k) for k in range(segments + 1)]
+    beam_ids = list(range(n + 1, n + len(beam) + 1))
+    edge_xml, pairs = _edge(beam_ids)
+    force = OPEN_END_LOAD[back] * h
+    doc = inspect.cleandoc(beam_at_open_end.__doc__).format(
+        title=title, facets=len(facets), segments=segments, drive=drive, force=force, load=OPEN_END_LOAD[back],
+        on=on, story=story, steps=steps, dt=dt,
+    )  # fmt: skip
+    if refine != 1:
+        doc += f"\n\nRefined by {refine} (not a stored case)."
+    tube_ids = list(range(1, n + 1))
+    return deck(
+        doc,
+        [
+            section("Material", _neo_hookean(1, "tube", 100), _beam(2, 1)),
+            section(
+                "Mesh",
+                _nodes("Tube", tube),
+                _nodes("Beam", beam, first=n + 1),
+                _elements("tri3", "Tube", facets),
+                _elements("line2", "Beam", pairs, first=len(facets) + 1),
+                nodeset("tube", tube_ids),
+                nodeset("root", beam_ids[:1]),
+                nodeset("loaded", beam_ids[1:]),
+                edge_xml,
+                _facet_surface("tube", facets),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Tube" mat="tube">\n\t\t\t<shell_thickness>0.05</shell_thickness>\n'
+                "\t\t</ShellDomain>",
+                '\t\t<BeamDomain name="Beam" mat="wire" type="linear-beam"/>',
+            ),
+            section(
+                "Boundary",
+                _held("fix", "tube"),
+                _bc("clamp", "root", "zero rotation", "uvw"),
+                _prescribed("root_x", "root", "x", 0, 1),
+                _prescribed("root_y", "root", "y", 0, 1),
+                root_z,
+                _bc("guide", "loaded", "zero displacement", "y"),
+            ),
+            section("Loads", _nodal_load("press", "loaded", "x", force, 1)),
+            section("Constraints", _sliding("beam_on_tube", "tube", 1000)),
+            section("Step", step_xml(1, "press", _control(steps, dt))),
+            section("LoadData", *curves),
+            _output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="tube"/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="root"/>',
+            ),
+        ],
+    )
+
+
+#: How far below the plate the held wire of the distant-facet case lies.
+DEPTH = 1.0
+
+
+def wire_behind_distant_facet(refine=1):
+    """A held wire 1 behind a plate of tri3 facets, with search_radius 0.
+
+    The plate of E3 (2 x 2, tri3 shells, neo-Hookean E = 100, v = 0.3,
+    thickness 0.1, {cells} cells a side, flat at z = 0, facet normals up),
+    every node held by `prescribed displacement` 0. A wire of FEBio's
+    `linear-beam` (as in E3), {segments} line2 elements along x at y = 0.8,
+    z = -{depth:g}, from x = 0.6 to 2.6: behind the plate (on the side its
+    normals point away from), {depth:g} from it, and the last {past} of its
+    nodes beyond the plate's edge at x = 2. Every node of the wire is held
+    (x, y, z by `prescribed displacement` 0; rotations free), so nothing
+    moves and the reaction at the wire's nodes is the contact force.
+
+    The constraint is FEBio's `edge-to-surface sliding contact`, penalty
+    1000, `search_radius` 0 (no limit), the other settings of the TPVR inputs.
+    What it shows is FEBio's rule, not a mechanics: a node behind the
+    surface is paired with the facet it projects onto, at any distance, if
+    that facet is at its nearest surface node; its gap is the whole
+    distance (here {depth:g}) and its force penalty x gap x weight. A node
+    whose projection is outside the surface (past its edge) is free.
+
+    Static, one time step of 1.
+    """
+    cells, segments = 4 * refine, 5 * refine
+    points, facets, _ = _plate(cells, False, lambda x, y: 0.0)
+    n = len(points)
+    xs = [0.6 + 2.0 * k / segments for k in range(segments + 1)]
+    wire = [(x, 0.8, -DEPTH) for x in xs]
+    wire_ids = list(range(n + 1, n + len(wire) + 1))
+    past = sum(x > 2.0 for x in xs)
+    edge_xml, pairs = _edge(wire_ids)
+    doc = inspect.cleandoc(wire_behind_distant_facet.__doc__).format(
+        cells=cells, segments=segments, depth=DEPTH, past=past
+    )
+    if refine != 1:
+        doc += f"\n\nRefined by {refine} (not a stored case)."
+    return deck(
+        doc,
+        [
+            section("Material", _neo_hookean(1, "plate", 100), _beam(2, 1)),
+            section(
+                "Mesh",
+                _nodes("Plate", points),
+                _nodes("Wire", wire, first=n + 1),
+                _elements("tri3", "Plate", facets),
+                _elements("line2", "Wire", pairs, first=len(facets) + 1),
+                nodeset("plate", list(range(1, n + 1))),
+                nodeset("wire", wire_ids),
+                edge_xml,
+                _facet_surface("plate_top", facets),
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Plate" mat="plate">\n\t\t\t<shell_thickness>0.1</shell_thickness>\n'
+                "\t\t</ShellDomain>",
+                '\t\t<BeamDomain name="Wire" mat="wire" type="linear-beam"/>',
+            ),
+            section("Boundary", _held("fix", "plate"), _held("hold", "wire")),
+            section("Constraints", _sliding("wire_on_plate", "plate_top", 1000)),
+            section("Step", step_xml(1, "hold", _control(1, 1.0))),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            _output(
+                '<node_data data="ux;uy;uz" delim=","/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="plate"/>',
+                '<node_data data="Rx;Ry;Rz" delim="," node_set="wire"/>',
+            ),
+        ],
+    )
+
+
 #: The stored cases: {name: (function, keyword arguments, extra tags)}.
 CASES = {
     "es_e3_beam_on_tri3_plate": (beam_on_plate, {}, ["tri3"]),
@@ -639,6 +836,9 @@ CASES = {
     "es_e9_ring_three_steps_dynamic": (
         ring_released, {"three_steps": True, "dynamic": True}, ["tri3", "quad4", "hex8", "dynamic"],
     ),
+    "es_af2_beam_past_tube_end": (beam_at_open_end, {}, ["tri3", "open end"]),
+    "es_af2_beam_out_and_back": (beam_at_open_end, {"back": True}, ["tri3", "open end", "load curve"]),
+    "es_af2_wire_behind_distant_facet": (wire_behind_distant_facet, {}, ["tri3", "open end"]),
 }  # fmt: skip
 
 
