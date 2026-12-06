@@ -3,8 +3,8 @@
 """FEBio's closest point projection on a surface of tri3 and quad4 facets,
 as Warp functions.
 
-Design note: docs/design/contact.md, "Edge-to-surface sliding contact
-(FEBio's form)", and "The anchored-point term".
+Design note: docs/design/contact.md, "FEBio's closest point projection",
+and "The anchored-point term".
 
 FEBio counterpart
     FECore/FESurface.cpp at `e4df3f8`: `project2tri`, `project2quad`,
