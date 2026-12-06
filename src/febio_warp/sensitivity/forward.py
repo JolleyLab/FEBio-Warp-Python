@@ -483,7 +483,8 @@ def _check_terms(system: System) -> None:
         # As in the adjoint: a term whose history is not kept per state.
         if not getattr(term, "adjoint_ready", True):
             raise NotImplementedError(
-                f"{term.name!r}: sensitivities through this term are not built (its history is not kept per state)"
+                f"{term.name!r}: sensitivities through this term are not built "
+                f"({getattr(term, 'adjoint_refusal', 'its history is not kept per state')})"
             )
 
 

@@ -100,9 +100,9 @@ def hold_history(system: System, state: State) -> None:
         if getattr(term, "adjoint_ready", True):
             continue
         if not isinstance(term, HISTORY_HELD):
-            raise NotImplementedError(
-                f"{term.name!r}: gradients through this term are not built (its history is not kept per state)"
-            )
+            # A term may say why, and what to use instead (`adjoint_refusal`).
+            why = getattr(term, "adjoint_refusal", "its history is not kept per state")
+            raise NotImplementedError(f"{term.name!r}: gradients through this term are not built ({why})")
         if _has_shell_offset(term):
             # A tied interface with `offset_shells`: the point is held half
             # a thickness from the facet along the facet's current normal,

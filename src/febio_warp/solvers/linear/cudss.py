@@ -288,6 +288,16 @@ class CudssSolver:
 
     def close(self) -> None:
         self.solver.free()
+        # The pattern arrays go with the analysis; a holder of old factors
+        # only reads `generation`, so it need not keep them.
+        self.matrix = self.rhs = self.gather = self.offsets = self.columns = None
+        # CuPy's pool keeps the blocks freed here, and the arrays of a new
+        # pattern of another size cannot reuse them: with an analysis at
+        # nearly every reformation the pool otherwise takes the card while
+        # Warp's own allocations fail (docs/design/linear_solve.md, "CuPy's
+        # pool and a pattern that changes size"). The pool is per device.
+        with self.cp.cuda.Device(self.device.ordinal):
+            self.cp.get_default_memory_pool().free_all_blocks()
 
 
 # One solver, with its analysis, per size of system. A structural matrix
