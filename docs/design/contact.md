@@ -357,7 +357,7 @@ The third case shows what the stored triangle costs: the same input converges in
 
 ## FEBio's closest point projection
 
-Handoff AE, December 5, 2026: `contact/closest_point.py`. FEBio's projection of a point on a surface of tri3 and quad4 facets and its search for the facet (`FEClosestPointProjection`), shared by the anchored interfaces (`sticky`, `tied`; `contact/anchored.py`, above) and, in a later change, FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`), whose section comes with it.
+Handoff AE, December 5, 2026: `contact/closest_point.py`. FEBio's projection of a point on a surface of tri3 and quad4 facets and its search for the facet (`FEClosestPointProjection`), shared by the anchored interfaces (`sticky`, `tied`; `contact/anchored.py`, above) and FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`, below).
 
 Read at the pinned build `e4df3f8`: `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` (`project2tri`, `project2quad`, `ProjectToSurface`, `IsInsideElement`). FEBio develop at `efd9b7f` has the same projection; `FESurface.cpp` there adds one line in `Init` (a reference Jacobian), not in the projection.
 
@@ -374,7 +374,7 @@ Read at the pinned build `e4df3f8`: `FECore/FEClosestPointProjection.cpp`, `FECo
 
 ## Edge-to-surface sliding contact (FEBio's form)
 
-Handoff AE, December 5, 2026: `contact/closest_point.py`, `contact/edge_to_surface_sliding.py`. FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`): the nodes of an edge (a wire, a beam) pressed onto a surface of facets by a penalty on the normal gap. Form A of this contact, `edge-to-surface sliding` in `contact/edge_sliding.py`, is a FEBio-Warp interface of its own (Handoff AD); this section is FEBio's class, which the default preset runs.
+Handoff AE, December 5, 2026: `contact/edge_to_surface_sliding.py`, on the projection of the section above. FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`): the nodes of an edge (a wire, a beam) pressed onto a surface of facets by a penalty on the normal gap. Form A of this contact, `edge-to-surface sliding` in `contact/edge_sliding.py`, is a FEBio-Warp interface of its own (Handoff AD); this section is FEBio's class, which every preset runs for FEBio's type (decision F1).
 
 ### What FEBio does
 
@@ -401,12 +401,7 @@ flowchart TD
 ```
 
 - **On a kept facet** (`FESurface::ProjectToSurface`). tri3: x is dropped onto the facet's plane and (r, s) are its coordinates there, with H = (1 - r - s, r, s) (`project2tri`; the kept (r, s) do not enter). quad4: Newton iterations for the nearest point of the bilinear patch, started from the kept (r, s), at most 51 increments, converged when the squared increment is below 1e-10; if they do not converge, FEBio's walk from the centroid toward x (`project2quad`). While a change is not allowed the node stays on its facet with coordinates outside it. A kept facet whose projection is outside, when a change is allowed, is searched for anew; a search that finds nothing frees the node.
-- **The search** (`FEClosestPointProjection::Project(int nodeIndex, ...)`, the form written for self-contact, with `HandleSpecialCases(true)`, boundary projection off):
-  1. The nearest surface node, by a loop over all of them, strict `<` so the first of two equally near wins. With `search_radius` above 0 only nodes within it (squared distance against the squared radius). A surface node that is the edge node, or whose facets contain the edge node, is skipped.
-  2. x is projected on each facet at that node, each from (0, 0) (`projectToPatch`, inactive facets skipped). Of those whose projection is inside within `search_tol` (in facet coordinates: r, s >= -tol and r + s <= 1 + tol on a tri3, |r|, |s| <= 1 + tol on a quad4), the nearest projection wins.
-  3. If none (`ProjectSpecial`): the facets at the nodes of those facets, a projection counting only if it is nearer than the nearest node.
-  4. If none: the projection of x on an edge of a facet at the nearest node that has that node, is shared with another facet, and is met between its ends, then projected on that facet.
-  5. If none: unless the nearest node lies on a boundary edge of the surface, the first facet at that node, with q the node's position and (r, s) left at (0, 0).
+- **The search** is the form of `FEClosestPointProjection::Project` for a node of the model, with its special cases (section "FEBio's closest point projection" above): `search_tol` is the tolerance of the inside test, `search_radius` above 0 limits the nearest surface node, and a surface node that is the edge node, or whose facets contain it, is skipped.
 - **Reach.** With `search_radius` 0, as in the TPVR inputs, nearly every edge node gets a facet however far it is. A node far in front of the surface has a negative gap and carries nothing, but it is in the matrix profile.
 - **The normal** is that of the facet at (r, s) in the current configuration, normalize(y_r x y_s) (`SurfaceNormal`). The gap is positive behind the facet. Nothing turns the normal: the outside is the side the surface's facets face.
 - **No offsets.** No wire radius and no shell thickness. The surface is at its nodes. For FEBio's `elastic-shell` those are the front face.
@@ -510,9 +505,9 @@ A first form of these cases showed a difference in the state at time zero. The t
 
 The first comparison of E9 agreed in displacements and iterations, and not in the tube's reaction from t = 1.0 to 1.4, where the ring presses on it: FEBio's reaction at a prescribed component includes the interface's force (`FEResidualVector::Assemble`, `m_Fr[-I - 2] -= fe[i]`), and the term now counts there (`counts_in_reaction`).
 
-### What is built, and the decisions until MJ decides
+### What is built, and the decisions
 
-Handoff AE, section 3 and 6. `contact/closest_point.py` holds FEBio's projection for tri3 and quad4 facets (a facet as four node indices with -1 in the fourth for a tri3) and the search with its special cases; `contact/anchored.py` calls it, and `sticky` and `tied` still refuse tri3 secondaries (decision E1). The term `EdgeToSurfaceSliding` keeps per edge node the facet, (r, s), normal and gap, and the same at the last converged state; after a failed time step it restores (r, s), normal and gap and keeps the failed attempt's facet, as FEBio does (decision E2; case E7 below; question 35 of open_questions.md). Refused: `seg_up` above 0 (decision E3), an edge other than line2, facets other than tri3 and quad4, edge or surface nodes on a rigid body with unknowns, the adjoint. `tolerance`, `minaug` and `maxaug` are reported as having no effect. The nearest node is found by the loop over all surface nodes (decision E4).
+Handoff AE, section 3 and 6. The term `EdgeToSurfaceSliding` keeps per edge node the facet, (r, s), normal and gap, and the same at the last converged state; after a failed time step it restores (r, s), normal and gap and keeps the failed attempt's facet, as FEBio does (decision E2; case E7 below; question 35 of open_questions.md). Refused: `seg_up` above 0 (decision E3), an edge other than line2, facets other than tri3 and quad4, edge or surface nodes on a rigid body with unknowns, the adjoint. `tolerance`, `minaug` and `maxaug` are reported as having no effect. The projection and the search are those of `contact/closest_point.py` (section above; decisions E1 and E4).
 
 ## Friction
 
