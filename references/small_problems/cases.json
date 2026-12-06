@@ -1617,6 +1617,38 @@
   ]
  },
  {
+  "case": "mc_clip_chords",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "linear truss",
+   "sticky",
+   "rigid revolute joint",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
+  "case": "mc_clip_valve_b",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "mc_clip_d",
   "tier": 2,
   "tags": [
