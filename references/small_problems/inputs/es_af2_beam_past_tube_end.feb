@@ -20,10 +20,13 @@ guided in y (zero displacement). The beam runs from z = 0.5 to 2.75, 0.75 past t
 
 The constraint is FEBio's `edge-to-surface sliding contact` of the beam
 on the tube, penalty 1000, with the other settings of the TPVR inputs
-(search_tol 0.01, search_radius 0). A node past the tube's open end
-finds no facet in FEBio's search (its nearest surface node is on the
-tube's boundary edge, and no projection is inside a facet), so it is
-free and carries no force; nothing pushes along the axis.
+(search_tol 0.01, search_radius 0). A node past the tube's open end is
+still paired while its projection on an edge at the end falls between
+the edge's ends, a special case of FEBio's closest point search
+(FEClosestPointProjection::ProjectSpecial): here the node 0.25 past the
+end, half a cell, which, with the beam running past the end, is the
+only node in contact in the last state. The nodes beyond it are free
+and carry no force; nothing pushes along the axis.
 
 Static, 10 time steps of 0.1, full Newton, non-symmetric storage.
 
