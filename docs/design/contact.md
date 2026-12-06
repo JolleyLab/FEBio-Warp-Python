@@ -316,7 +316,15 @@ So nearly every factorization of a sliding pair comes with an analysis under pla
 
 **Different from FEBio.** The candidates of a new projection (every facet, within the search radius on both sides of the point, where FEBio visits the leaves of an octree; the lower index wins a tie). Row 8c of [deviations.md](deviations.md) has it for the fixed target, and it holds here too.
 
-**Not built.** Augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on other materials. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
+**`auto_penalty` on any material read here (Handoff AG, piece 4d, December 6, 2026).** FEBio's `AutoPenalty` takes the material's `Tangent` at F = I, inverts it as a 6 x 6 and contracts it with the facet normal (`_isotropic_modulus` has the details). Here the same is done with the tangent of any material this code reads (`_modulus_from_tangent`): `isotropic Lee-Sacks` with `c0` scaled by `tangent_scale`, since FEBio's `Tangent` applies the scale and so its penalty depends on it, and an uncoupled material with its deviatoric tangent plus k I x I (`FEUncoupledMaterial::Tangent` at J = 1, where the pressure is zero and U''(1) = k for every volumetric form). Refused: a material that is not read, one with history, one with axes given per element. Against FEBio develop `a2a2bda`, on the blocks of `sd_blocks_two_pass` (`tests/test_clip_adjacent.py`), on CPU and a Quadro RTX 8000:
+
+| Case | Material | Largest difference | Iterations |
+| --- | --- | --- | --- |
+| `ap_blocks_lee_sacks` | `isotropic Lee-Sacks` | 4.3e-12 | 139, FEBio's |
+| `ap_blocks_lee_sacks_scaled` | the same with `tangent_scale` 2 | 3.7e-12 | 403, FEBio's |
+| `ap_blocks_mooney` | `Mooney-Rivlin` (uncoupled, three-field) | 2.1e-12 | 143, FEBio's |
+
+**Not built.** Augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on a material that is not read, has history or has axes per element, or on an element other than hex8. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
 
 **Gradients.** Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative of the force, and the exact one is not built for this case; the facet of a point is an event, held as found, and the release in tension is a kink of the force. The penalty is a device array and would carry a gradient once the exact tangent exists.
 ## Tied-elastic contact
