@@ -118,7 +118,8 @@ def solve(path, device, linear_solver):
     last = states[-1]
     total = last.u if last.rotation_total is None else last.rotation_total
     norm = float(np.linalg.norm(total.numpy()[system.fields.bc == FREE]))
-    return len(results.states) - 1, sum(s.iterations for s in results.states[1:]), norm
+    # Every converged time step, whatever the plot level keeps.
+    return len(results.iterations), sum(results.iterations), norm
 
 
 def run_input(row, path, stored, device, tolerance, time_limit):

@@ -27,3 +27,11 @@ change how FEBio iterates and not the problem solved, such as `tangent_scale`.
 |---|---|---|
 | `project_153_Parametric_Mitral.json` | `Parametric_Mitral.feb` of project 153, "Atrioventricular valve chordae branching" (Mangine, Laurence et al., Annals of Biomedical Engineering 2026, doi 10.1007/s10439-026-04310-7): 4,820 quad4 shells (isotropic Lee-Sacks), 144 `linear truss` chords in two parts, pressure, mass damping on the leaflets and, through a part list, on the chords, `contact potential`, one dynamic step of 100 time steps. FEBio 4.13.0 from source at `e4df3f8` (GCC 11.5, no MKL, skyline solver, one thread) | `tests/test_model_repository.py` |
 | `project_134_Dilation_Mitral.json` | `Dilation_Mitral.feb` of project 134, the mitral repairs of Aslan et al. (arXiv 2509.22865): step 1 of the edge-to-edge clip, 7,230 quad4 shells (isotropic Lee-Sacks), 95 spring chords, three rigid clip bodies, `contact potential` and `sticky`, one dynamic step to time 0.01. FEBio develop at `a2a2bdac` (GCC 11.5, MKL Pardiso, 8 threads), December 3, 2026, read from that run: FEBio ran a copy with `tangent_scale` 1 in place of 10 (the record's `ran`) | `tests/test_model_repository.py` |
+
+Inputs read without a FEBio reference here yet (the record and the test come with their first run):
+
+| Input | SHA-256 | |
+|---|---|---|
+| `project_152/sensitivity_baseline_sim.feb` | `0fb8ffde8683b19fb5a1f7f6606f43b24b034740dc51821f6057603bf31ae157` | Project 152, "TPVR RVOT Sensitivity Analysis and Transannular Patch Positioning" (Maheshwari, Wu et al., arXiv 2601.05410): 93,986 nodes; two tri3 crimp tubes, a `linear-beam` frame on line2, a vessel of uncoupled HGO on hex8 and penta6 with axes per element; three dynamic steps with `edge-to-surface sliding contact`. Handoff AD |
+| `project_152/pericardial_patch_location_1_stiffness_1.feb` | `76c70b2d9a578c896baf2689358e73b37962df8eaef159bf7ab4f76cb0536e75` | The same with a patch of `isotropic elastic` |
+| `project_152/pericardial_patch_location_2_stiffness_1.feb` | `6b5fec82cec72ba44ba9239a919ae7c1dfca37f9b2e2b623548d0b7c165a71f8` | The patch at its second location |
