@@ -120,12 +120,12 @@ def hold_history(system: System, state: State) -> None:
     if not held:
         return
     if state.restart is None:
-        # A State made by hand, or one a run did not keep: the anchors it
-        # was solved with are not known. The refusal every term with
+        # A State made by hand, or one a run did not keep: the anchors (or
+        # the pairing) it was solved with are not known. The refusal every term with
         # history had before the anchors were read.
         raise NotImplementedError(
             f"{held[0].name!r}: gradients through this term are not built (its history is not kept per state) for a "
-            "State without its restart record, which holds the anchors: take the State from "
+            "State without its restart record, which holds the anchors (the pairing of an edge-to-surface sliding contact): take the State from "
             "run(system, keep_states=True)"
         )
     for term in held:

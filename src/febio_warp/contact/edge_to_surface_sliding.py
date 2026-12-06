@@ -67,7 +67,9 @@ Gradients
     parameter that moves an edge node off its facet or across gap 0 is
     beyond the derivative. `penalty` is a parameter. FEBio has no
     gradients (row A7 of docs/design/beyond_febio.md; docs/design/contact.md,
-    "Gradients (stage E-G)").
+    "Gradients (stage E-G)"). A parameter of a prescribed condition acts
+    through lambda . dR/du at the prescribed components, which the term
+    puts on the tape itself (`_record_displacement_gradient`).
 
     The closest point on a quad4 stops at FEBio's tolerance (a squared
     increment below 1e-10 in (r, s), not applied), so a solve again from a
@@ -253,6 +255,15 @@ def _project(
     n = wp.normalize(wp.cross(yr, ys))
     normal[i] = n
     gap[i] = -wp.dot(n, x - q)
+
+
+def _active_tape():
+    """The tape that is recording, or None (as sensitivity/adjoint.py asks:
+    Warp has no public way to ask)."""
+    try:
+        return wp._src.context.runtime.tape
+    except AttributeError:
+        return None
 
 
 @wp.kernel
@@ -689,12 +700,52 @@ class EdgeToSurfaceSliding(Term):
         if self.found == 0:
             return
         wp.launch(_forces, dim=self.found, inputs=self._law(), outputs=[out, self.traction], device=self.device)
+        self._record_displacement_gradient(state, out)
+
+    def _record_displacement_gradient(self, state: State, out: wp.array) -> None:
+        """On a tape that gives the displacements a gradient: their part,
+        lambda . dR/du = -K^T lambda with the exact K at the pairing held.
+
+        The force kernel reads the gap, normal and weights the update left,
+        work arrays the tape does not follow back to u, so a reverse pass
+        alone gives the displacements nothing from this term. The adjoint
+        solves for the free components with K; this adds what reaches every
+        component, which the prescribed ones need (the `scale` of a
+        `normal displacement`, through `accumulate_parameter_gradients` and
+        the sweep over steps)."""
+        tape = _active_tape()
+        if tape is None or not state.u.requires_grad or not out.requires_grad:
+            return
+        # Taken now, off the tape (the kernels that make them are not part of
+        # the residual): the buffers hold this state's blocks only until the
+        # next update.
+        runtime = wp._src.context.runtime
+        runtime.tape = None
+        try:
+            parts = (self.stiffness_triplets(), self.weight_triplets())
+            blocks = [tuple(a.numpy().copy() for a in part) for part in parts]
+        finally:
+            runtime.tape = tape
+        u = state.u
+
+        def backward():
+            lam = out.grad.numpy()
+            g = np.zeros_like(lam)
+            for rows, cols, vals in blocks:
+                # (K^T lam)[c] += K_rc^T lam_r
+                np.add.at(g, cols, np.einsum("kji,kj->ki", vals, lam[rows]))
+            u.grad.assign(u.grad.numpy() - g)
+
+        tape.record_func(backward, arrays=[u, out])
 
     def linearize(self, state: State, history: Any, exact: bool = False):
         """Nothing to the block buffer (see contact_matrix). Notes whether
         the tangent asked for is the exact one, for `contact_matrix` and
         `apply_own_tangent`: FEBio's for Newton, FEBio's plus the change of
-        the weights for the adjoint."""
+        the weights for the adjoint. The flag stays until the next call:
+        Newton asks for its tangent through `System.tangent` before every
+        matrix, so a call of `contact_matrix` or `apply_own_tangent` that
+        does not follow one gets the tangent asked for last."""
         self._exact = exact
         return None
 

@@ -492,6 +492,62 @@ class TestExactTangent(TestStiffness):
     exact = True
     tri3_tolerance = 1e-8
 
+    def test_segments_of_every_kind(self):
+        """Five wire nodes and four segments, one reversed: end and interior
+        nodes, a node on the facet pressing, one on it with gap < 0 and one
+        with no facet. Every component free; the exact tangent against the
+        differences of the term's own residual (measured 6e-11)."""
+        deck = CASES / json.loads((CASES / "febio" / "es_e1_segment_through_tri3.json").read_text())["input"]
+        text = deck.read_text()
+        for old, new in [
+            (
+                '<node id="6">0.45,0.3,0.15</node>',
+                '<node id="6">0.45,0.3,0.15</node>\n<node id="7">0.6,0.2,0.12</node>\n'
+                '<node id="8">0.3,0.5,0.6</node>\n<node id="9">1.5,1.5,0.1</node>',
+            ),
+            (
+                '<elem id="2">5,6</elem>',
+                '<elem id="2">5,6</elem><elem id="3">7,6</elem><elem id="4">7,8</elem><elem id="5">8,9</elem>',
+            ),
+            (
+                '<line2 id="1">5,6</line2>',
+                '<line2 id="1">5,6</line2><line2 id="2">7,6</line2><line2 id="3">7,8</line2><line2 id="4">8,9</line2>',
+            ),
+            ('<NodeSet name="wire">5,6</NodeSet>', '<NodeSet name="wire">5,6,7,8,9</NodeSet>'),
+        ]:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        system = build_system(read_feb_string(text), device=DEVICE)
+        term = the_term(system)
+        u = np.random.default_rng(3).uniform(-0.02, 0.02, (system.n, 3))
+        u[term.edge.numpy(), 2] -= 0.22
+        state = State(1.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+        term.update(state)
+        facet, gap = term.facet.numpy().copy(), term.gap.numpy()
+        self.assertTrue((facet < 0).any() and (gap[facet >= 0] > 0).any() and (gap[facet >= 0] < 0).any())
+        term.linearize(state, None, exact=True)
+        K = np.zeros((3 * system.n, 3 * system.n))
+        for triplets in term._tangent_triplets():
+            for r, c, v in zip(*(a.numpy() for a in triplets)):
+                K[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] += v
+
+        def residual(v):
+            moved = State(1.0, wp.array(v.reshape(-1, 3), dtype=wp.vec3d, device=DEVICE))
+            term.update(moved)
+            np.testing.assert_array_equal(term.facet.numpy(), facet)
+            out = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
+            term.residual(moved, None, out)
+            return out.numpy().ravel()
+
+        h = 1e-6
+        differences = np.zeros_like(K)
+        for j in range(3 * system.n):
+            plus, minus = u.ravel().copy(), u.ravel().copy()
+            plus[j] += h
+            minus[j] -= h
+            differences[:, j] = -(residual(plus) - residual(minus)) / (2 * h)
+        np.testing.assert_allclose(K, differences, rtol=0, atol=1e-8 * abs(differences).max())
+
     def test_febio_stiffness_is_not_the_derivative(self):
         system, term, state, u, K, dofs = self.setup("es_e1_segment_through_tri3", 0.22)
         exact = K[np.ix_(dofs, dofs)]
@@ -506,7 +562,7 @@ class TestExactTangent(TestStiffness):
 PARAMETERS = ["wire_on_facet.penalty", "Support.material", "Wire.material", "Wire.area"]
 
 
-def free_wire(case, wire, driven):
+def free_wire(case, wire, driven, change=lambda text: text):
     """The input of `case` with only the wire node `driven` moved in z and
     the other free in z, so that the change of the weights W with the
     segment's length enters the free block (with both driven it does not)."""
@@ -515,7 +571,26 @@ def free_wire(case, wire, driven):
     assert node_set in text
     text = text.replace(node_set, f'{node_set}\n\t\t<NodeSet name="driven">{driven}</NodeSet>')
     text = text.replace('<bc name="wire_z" node_set="wire"', '<bc name="wire_z" node_set="driven"')
-    return read_feb_string(text)
+    return read_feb_string(change(text))
+
+
+def pressed_facet(model_text):
+    """The facet's nodes moved by a `normal displacement` (`press`, scale
+    0.02 on the load curve) in place of being held in x and y: a parameter
+    of a prescribed condition, which reaches the free components through
+    lambda . dR/du at the prescribed ones."""
+    held = """<bc name="top_xy" node_set="top" type="zero displacement">
+\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof>
+\t\t</bc>"""
+    assert held in model_text
+    return model_text.replace(
+        held,
+        """<bc name="press" surface="facet" type="normal displacement">
+\t\t\t<scale lc="1">0.02</scale>
+\t\t\t<surface_hint>0</surface_hint>
+\t\t\t<relative>0</relative>
+\t\t</bc>""",
+    )
 
 
 def pressing(model):
@@ -550,8 +625,13 @@ class TestGradients(unittest.TestCase):
     1.3e-2 (E1) and 5e-3 (E2) off."""
 
     def assert_rows(self, rows, rtol):
-        checked = [row for row in rows if row.adjoint != 0.0]
-        self.assertIn("wire_on_facet.penalty", {row.parameter for row in checked})
+        """Every row that the adjoint or the differences give as nonzero
+        (an adjoint wrongly zero is checked too); the density of the wire is
+        the one that moves nothing in a static step."""
+        checked = [row for row in rows if row.adjoint != 0.0 or row.finite_difference != 0.0]
+        self.assertGreaterEqual(
+            {row.parameter for row in checked}, {key for key in PARAMETERS if key != "Wire.material"}
+        )
         for row in checked:
             self.assertLess(row.relative_error, rtol, msg=f"{row.parameter} {row.index}")
 
@@ -571,6 +651,25 @@ class TestGradients(unittest.TestCase):
         system, states = pressing(free_wire("es_e2_segment_through_warped_quad4", "9,10", 9))
         output = largest_displacement(system, states[-1].u.numpy())
         self.assert_rows(check_parameter_gradients(system, output, rel_step=1e-4, parameters=PARAMETERS), 1e-4)
+
+    def test_prescribed_condition_parameter(self):
+        """E1 with the upper wire node free and the facet pressed by a
+        `normal displacement`: its `scale` against differences of the
+        equilibrium (measured 2e-6) and of the run (5e-11). The force kernel
+        reads work arrays the tape does not follow to u, so without the
+        term's own reverse step (`_record_displacement_gradient`) the
+        adjoint gives 0 here, against 0.72."""
+        system, states = pressing(free_wire("es_e1_segment_through_tri3", "5,6", 5, pressed_facet))
+        output = largest_displacement(system, states[-1].u.numpy())
+        keys = ["press.scale", "wire_on_facet.penalty"]
+        for rows in (
+            check_equilibrium_gradients(system, states[-1], output, rel_step=1e-4, parameters=keys),
+            check_parameter_gradients(system, output, rel_step=1e-4, parameters=keys),
+        ):
+            self.assertEqual({row.parameter for row in rows}, set(keys))
+            for row in rows:
+                self.assertNotEqual(row.finite_difference, 0.0)
+                self.assertLess(row.relative_error, 1e-5, msg=row.parameter)
 
     def test_state_without_record_is_refused(self):
         _, model = load("es_e1_segment_through_tri3")

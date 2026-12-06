@@ -521,10 +521,13 @@ With both wire nodes driven, as in E1 and E2, W depends on prescribed components
 |---|---|---|---|
 | E1, tri3, upper node free | 2e-6 | not run | 1.3e-2 |
 | E2, warped quad4, upper node free | 1e-3 (driven wire, t = 0.65), the same for steps from 1e-2 to 1e-6 | 2e-5 | 5e-3 |
+| E1, tri3, upper node free, facet moved by a `normal displacement`: its `scale` | 2e-6 | 5e-11 | |
+
+A parameter of a prescribed condition (the `scale` of a `normal displacement`, a crimp depth) reaches the free components through lambda . dR/du at the prescribed ones, which the adjoint takes from a reverse pass of the taped update and residual. The force kernel reads the gap, normal and weights that the update left in work arrays, which the tape does not follow back to u, so that pass gives nothing from this term (the adjoint gave 0 against 0.72 for the `scale` above). The term therefore records its own reverse step on the tape when it computes a residual (`_record_displacement_gradient`): u.grad -= K^T R.grad, with the exact K at the pairing held. Found by the review of E-G.
 
 The 1e-3 on E2 is FEBio's projection tolerance, not the gradient: the closest point on a quad4 stops when the squared increment of (r, s) is below 1e-10, and that increment is not applied (`closest_on_quad`). A solve again from the State with a parameter changed by a little moves the closest point by less than that, so (r, s) stays the State's, and the equilibrium found is that of a facet point held still, off the derivative by an amount linear in the step. Over the run, (r, s) moves far and is projected afresh in every update, and the differences agree with the adjoint (1e-6 with the wire driven, 2e-5 with a node free). The test uses the equilibrium differences on E1 and the run's on E2.
 
-E3 (a beam on a plate) was the planned case. Gradients through `linear-beam` are not built (`elements/beam_domain.py`, `adjoint_ready` False), so E1 and E2, truss segments, take its place. Not covered: the derivative where a parameter moves an edge node off its facet or across gap 0 (a selection, piecewise), and the reference positions of the wire (`<part>.reference_position` is a parameter of the truss alone; the contact keeps the input's positions).
+E3 (a beam on a plate) was the planned case. Gradients through `linear-beam` are not built (`elements/beam_domain.py`, `adjoint_ready` False), so E1 and E2, truss segments, take its place. Not covered: the derivative where a parameter moves an edge node off its facet or across gap 0 (a selection, piecewise), the reference positions of the wire (`<part>.reference_position` is a parameter of the truss alone; the contact keeps the input's positions), and `solve_on_tape`, whose State has no restart record and is refused, as for the anchored terms.
 
 ## Friction
 
