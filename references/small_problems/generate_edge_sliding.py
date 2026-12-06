@@ -152,9 +152,9 @@ def _prescribed(name, node_set, dof, value, lc, indent="\t\t"):
     )
 
 
-def _mapped(name, node_set, dof, data, lc, indent="\t\t\t\t"):
+def _mapped(name, node_set, dof, data, lc, indent="\t\t\t\t", kind="prescribed displacement"):
     return (
-        f'{indent}<bc name="{name}" node_set="{node_set}" type="prescribed displacement">\n'
+        f'{indent}<bc name="{name}" node_set="{node_set}" type="{kind}">\n'
         f'{indent}\t<dof>{dof}</dof>\n{indent}\t<value lc="{lc}" type="map">{data}</value>\n'
         f"{indent}\t<relative>0</relative>\n{indent}</bc>"
     )
@@ -460,7 +460,8 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
     radius is given below as that of the middle of its cells (its nodes are
     farther out by 1 / cos(pi / {around})). It is moved along the radius by
     `prescribed displacement` of every node (NodeData maps, x and y, on one
-    load curve; z held), so its reaction is the contact force.
+    load curve; z held), and its shells' back face with it (`prescribed
+    shell displacement`), so its reaction is the contact force.
 
     Step 1 (static, ten time steps of 0.1) brings the ring to a radius of
     {crimped:g} by `prescribed displacement` of every node toward the axis
@@ -519,6 +520,13 @@ def ring_released(refine=1, three_steps=False, dynamic=False):
         _mapped("tube_x", "tube", "x", "tube_dx", 2, indent="\t\t"),
         _mapped("tube_y", "tube", "y", "tube_dy", 2, indent="\t\t"),
         _prescribed("tube_z", "tube", "z", 0, 1),
+        # The back face of the shells moves with the nodes: with it free, the
+        # soft shells leave equations of almost no stiffness beside the
+        # penalty, and this code fails on them at some refinements.
+        _mapped("tube_sx", "tube", "sx", "tube_dx", 2, indent="\t\t", kind="prescribed shell displacement"),
+        _mapped("tube_sy", "tube", "sy", "tube_dy", 2, indent="\t\t", kind="prescribed shell displacement"),
+        '\t\t<bc name="tube_sz" node_set="tube" type="prescribed shell displacement">\n'
+        '\t\t\t<dof>sz</dof>\n\t\t\t<value lc="1">0</value>\n\t\t\t<relative>0</relative>\n\t\t</bc>',
     ]
     if three_steps:
         title = "A ring crimped by prescribed displacement and let out by a tube against a vessel, in three steps" + (
