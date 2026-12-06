@@ -312,6 +312,12 @@ class EdgeSliding(Term):
     """One `edge-to-surface sliding` constraint of a model."""
 
     internal = False
+    #: FEBio assembles the force of its sliding interfaces with
+    #: FEResidualVector::Assemble (FESlidingElasticInterface, and
+    #: FEEdgeToSurfaceSlidingContact), which also adds it to the reaction at a
+    #: prescribed component (m_Fr[-I - 2] -= fe): a prescribed facet node
+    #: reports the contact force on it.
+    counts_in_reaction = True
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 

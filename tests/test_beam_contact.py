@@ -30,13 +30,15 @@ triangle against a search; the wire resting on a plate of large facets; a
 symmetric tangent that is the derivative of the residual; gradients for the
 penalty, the radius of the wire, the section and the load; a plate that
 gives way under the wire; a plate moved into it, whose prescribed increment
-loads the wire in the first iteration; and the reverse sweep with a
+loads the wire in the first iteration and whose reaction counts the contact
+force, as FEBio's does; and the reverse sweep with a
 superelastic section.
 """
 
 import unittest
 
 import numpy as np
+import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
@@ -385,14 +387,33 @@ class Sliding(unittest.TestCase):
         has no load of its own: from t = 0.8 the plate lifts it. In the
         first iteration of a time step the prescribed increment times the
         tangent of the pairs is the wire's load (apply_own_tangent), so the
-        last time step, in contact from the one before, converges as Newton does: 4
-        iterations, and 8 without that load."""
+        last time step, in contact from the one before, converges as Newton
+        does: measured, 4 iterations, and 8 without that load; the test
+        allows 5."""
         system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0))
         pairs = [s.contact["wire_on_plate"]["pairs"] for s in results.states]
         self.assertEqual(pairs[1], 0)
         self.assertGreater(pairs[-2], 0)
         self.assertLessEqual(results.states[-1].iterations, 5)
         self.assertGreater(wire_displacements(system, states)[:, 2].max(), 0.4)
+
+    def test_the_reaction_of_the_lifted_plate_counts_the_contact_force(self):
+        """The plate is prescribed and moves rigidly, so its elements carry no
+        force: its reaction is the contact force on its nodes, as FEBio
+        reports it (FEResidualVector::Assemble), the opposite of that on
+        the wire."""
+        system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0))
+        term = next(t for t in system.terms if isinstance(t, EdgeSliding))
+        force = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
+        term.update(states[-1])
+        term.residual(states[-1], None, force)
+        force = force.numpy()
+        wire = system.fields.entries_of("displacement", np.arange(ELEMENTS + 1))
+        plate = system.fields.entries_of("displacement", np.arange(ELEMENTS + 1, ELEMENTS + 29))
+        reaction = results.states[-1].reaction_force[ELEMENTS + 1 :, 2].sum()
+        self.assertLess(reaction, -1.0)
+        self.assertAlmostEqual(reaction, force[plate, 2].sum(), delta=1e-9 * abs(reaction))
+        self.assertAlmostEqual(reaction, -force[wire, 2].sum(), delta=1e-9 * abs(reaction))
 
     def test_the_reverse_sweep_with_a_superelastic_section(self):
         text = wire_over_plate(height=2.0, force=1.0, superelastic=True, steps=20, contact=SLIDING)
