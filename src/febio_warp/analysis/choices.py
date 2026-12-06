@@ -355,7 +355,7 @@ def describe(chosen: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def summary(chosen: dict | None = None, preset: str | None = None) -> str:
+def summary(chosen: dict | None = None, preset: str | None = None, unused: tuple = ()) -> str:
     """What a run prints before it starts: which set of settings is in use,
     by name (the defaults, or a preset, with any single setting changed from
     it), what differs from FEBio, and first of all whether the model itself
@@ -366,6 +366,10 @@ def summary(chosen: dict | None = None, preset: str | None = None) -> str:
         preset: The preset the run was asked for, a key of PRESETS, if any.
             Without it the values are named as a preset where they are
             exactly one, and as the defaults with changes otherwise.
+        unused: The arguments of the areas the model has nothing of (a
+            `contact` with no contact potential in the input): a value there
+            that would change the model changes nothing, and gets no NOT
+            FEBIO'S MODEL line.
     """
     chosen = {**DEFAULTS, **(chosen or {})}
     named = {"the defaults": DEFAULTS, **{f"preset {name}": values for name, values in PRESETS.items()}}
@@ -386,6 +390,8 @@ def summary(chosen: dict | None = None, preset: str | None = None) -> str:
     if other:
         lines.append(f"Not FEBio's value in {len(other)} of {len(CHOICES)} areas: {', '.join(c.area for c in other)}.")
     for c, value in changes_model(chosen):
+        if c.argument in unused:
+            continue
         lines.append(
             f"NOT FEBIO'S MODEL: {c.area}, {c.argument}=\"{value}\". Results differ from FEBio's by more than the "
             f'path of the iteration. For FEBio\'s: {c.argument}="{c.febio}".'
