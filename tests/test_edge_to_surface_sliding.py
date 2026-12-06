@@ -48,6 +48,17 @@ FEBIO_ITERATIONS = {
     "es_e5_beam_slid_tol_0p3": [6, 3] + [4] * 9 + [5, 4, 7, 5, 5, 5, 5, 5, 20],
     "es_e5_beam_slid_tol_0p01": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 19, 7, 10],
     "es_e6_segment_search_radius": [1] * 5 + [3] * 10 + [4] + [1] * 4,
+    "es_af2_beam_past_tube_end": [6] + [3] * 9,
+    "es_af2_beam_out_and_back": [6, 3, 8, 3, 3, 5]
+    + [3] * 4
+    + [1] * 9
+    + [4]
+    + [1] * 4
+    + [8, 5]
+    + [1] * 4
+    + [4]
+    + [1] * 9,
+    "es_af2_wire_behind_distant_facet": [1],
     "es_af2_tip_off_flat_plate": [6, 3] + [4] * 9 + [5, 4, 5, 5, 5, 4, 4, 4, 4],
     "es_e8_ring_released_in_tube": [1] * 10 + [4] * 10,
     "es_e8_ring_released_in_tube_dynamic": [1] * 10 + [4] * 20,
@@ -113,7 +124,11 @@ def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
         logged = np.array(record["values"])[: len(results.states)]
         found = np.stack([getattr(s, field)[nodes] for s in results.states])
         test.assertEqual(found.shape, logged.shape)
-        test.assertLess(abs(found - logged).max() / abs(logged).max(), agree, field)
+        scale = abs(logged).max()
+        if scale == 0:  # a record of held nodes only
+            test.assertEqual(abs(found).max(), 0.0, field)
+        else:
+            test.assertLess(abs(found - logged).max() / scale, agree, field)
     return results
 
 
@@ -186,11 +201,48 @@ class TestPlate(unittest.TestCase):
 
 class TestOpenEnd(unittest.TestCase):
     """Handoff AF, AF2: a surface's open end, against FEBio 4.13.0 (e4df3f8
-    with MKL Pardiso). FEBio's iterations in every time step, every record
-    at 1e-9.
+    with MKL Pardiso, non-symmetric storage). FEBio's iterations in every
+    time step, every record at 1e-9 (measured: 5.4e-12).
 
-    E5's beam slid off a flat plate's edge (generate_edge_contact_febio.py):
-    the tip leaves the surface with no ridge tie on the way."""
+    AD4's three cases (generate_edge_sliding.py): a beam pressed outward in
+    a tri3 tube and running 0.75 past its open end, the beam drawn out past
+    the end and pushed back, and a held wire 1 behind a plate with
+    `search_radius` 0. E5's beam slid off a flat plate's edge
+    (generate_edge_contact_febio.py), where its tip leaves the surface with
+    no ridge tie on the way.
+
+    Two things of FEBio's model, kept here: a node 0.25 past the tube's end
+    is still paired, through the search's step on interior edges, and in the
+    last state it is the beam's only node in contact; a node behind a facet
+    is paired at any distance with `search_radius` 0, its whole distance the
+    gap."""
+
+    @staticmethod
+    def pairs(case):
+        ref, model = load(case)
+        system = build_system(model, device=DEVICE)
+        run(system)
+        (term,) = [t for t in system.terms if isinstance(t, ets.EdgeToSurfaceSliding)]
+        return term.facet.numpy(), term.gap.numpy()
+
+    def test_beam_past_tube_end(self):
+        compare(self, "es_af2_beam_past_tube_end")
+        facet, gap = self.pairs("es_af2_beam_past_tube_end")
+        # The beam's nodes from its root at z = 0.5 to 2.75, 0.25 apart; the tube ends at z = 2.
+        self.assertTrue((facet[:8] >= 0).all())  # up to z = 2.25, 0.25 past the end
+        self.assertTrue((facet[8:] == -1).all())
+        self.assertEqual(int(np.argmax(gap)), 7)
+        self.assertTrue((gap[:7] < 0).all() and gap[7] > 0)
+
+    def test_beam_out_and_back(self):
+        compare(self, "es_af2_beam_out_and_back")
+
+    def test_wire_behind_distant_facet(self):
+        compare(self, "es_af2_wire_behind_distant_facet")
+        facet, gap = self.pairs("es_af2_wire_behind_distant_facet")
+        self.assertTrue((facet[:4] >= 0).all())
+        np.testing.assert_allclose(gap[:4], 1.0, atol=1e-12)
+        self.assertTrue((facet[4:] == -1).all())  # past the plate's edge
 
     def test_tip_off_flat_plate(self):
         compare(self, "es_af2_tip_off_flat_plate")
