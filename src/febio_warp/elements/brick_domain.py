@@ -222,7 +222,51 @@ def _make_state_kernels(nodes: int):
             Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
         J[e, q] = wp.determinant(Jt) / wp.determinant(J0)
 
-    kernels = tuple(wp.kernel(f, module="unique") for f in (lagrange_strain, relative_volume))
+    def deformation_gradient(
+        X: wp.array2d(dtype=vec3d),  # (E, nodes) reference positions
+        emap: wp.array2d(dtype=wp.int32),  # (E, nodes) entry of each element node
+        u: wp.array(dtype=vec3d),
+        dN: wp.array3d(dtype=wp.float64),  # (Q, nodes, 3)
+        F: wp.array2d(dtype=mat33d),  # (E, Q)
+    ):
+        """F at every integration point, as the domain's update kernel forms
+        it. FEBio: FEElasticMaterialPoint::m_F, which the log variables Fxx
+        ... Fzz average over the points of an element. A kernel on the
+        State, as `lagrange_strain`."""
+        e, q = wp.tid()
+        J0 = mat33d()
+        Jt = mat33d()
+        for i in range(NODES):
+            dn = vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2])
+            Xi = X[e, i]
+            J0 = J0 + wp.outer(Xi, dn)
+            Jt = Jt + wp.outer(Xi + u[emap[e, i]], dn)
+        F[e, q] = Jt * wp.inverse(J0)
+
+    def point_values(
+        X: wp.array2d(dtype=vec3d),  # (E, nodes) reference positions
+        emap: wp.array2d(dtype=wp.int32),  # (E, nodes) entry of each element node
+        field: wp.array(dtype=vec3d),  # one 3-vector per entry
+        N: wp.array2d(dtype=wp.float64),  # (Q, nodes) shape values
+        reference: wp.float64,  # 1: add the reference position, 0: not
+        out: wp.array2d(dtype=vec3d),  # (E, Q)
+    ):
+        """A nodal field interpolated to every integration point,
+        sum_i N_i (reference X_i + field_i): with reference 1 and the
+        displacement, the current position of the point (FEBio's
+        FEMaterialPoint::m_rt); with reference 0 and the velocity or the
+        acceleration, FEElasticMaterialPoint::m_v or m_a. A shell is the
+        solid of its two faces, so this is FEBio's
+        FESSIShellDomain::evaluate(el, front, back, n) there."""
+        e, q = wp.tid()
+        total = vec3d()
+        for i in range(NODES):
+            total = total + N[q, i] * (reference * X[e, i] + field[emap[e, i]])
+        out[e, q] = total
+
+    kernels = tuple(
+        wp.kernel(f, module="unique") for f in (lagrange_strain, relative_volume, deformation_gradient, point_values)
+    )
     _STATE_KERNELS[nodes] = kernels
     return kernels
 
@@ -796,7 +840,7 @@ class BrickDomain(Term):
         self.shell = febio_type != "elastic-solid"
         self.element_type = element if not self.shell else {"hex8": "quad4", "penta6": "tri3"}[element]
         self.element = element
-        _, shape_derivatives, weights = element_tables(element)
+        shape_values, shape_derivatives, weights = element_tables(element)
         self.nodes = shape_derivatives.shape[1]
         self.points = len(weights)
         self.material = bound
@@ -813,6 +857,7 @@ class BrickDomain(Term):
         self.X = wp.array(X, dtype=vec3d, **dev)
         self.emap = wp.array(emap.astype(np.int32), dtype=wp.int32, **dev)
         self.dN = wp.array(shape_derivatives, dtype=wp.float64, **dev)
+        self.N = wp.array(shape_values, dtype=wp.float64, **dev)
         self.gw = wp.array(weights, dtype=wp.float64, **dev)
         self.geom = wp.array(bound.geometry_array(E), dtype=gvec, **dev)
         #: 0: `geom` has one row per element. 1: one per integration point,
@@ -1131,6 +1176,39 @@ class BrickDomain(Term):
             device=self.device,
         )
         return J
+
+    def deformation_gradient(self, state: State):
+        """F at every integration point of `state`, on the device: (E, Q)
+        mat33d, at the deformation the domain was evaluated at
+        (State.domain_u): FEBio's m_F, which is alpha_f F_t + (1 - alpha_f)
+        F_p in a dynamic step with alpha_f below 1
+        (FEElasticSolidDomain::UpdateElementStress, and the same lines of
+        the shell and three-field domains). An array that can sit on a
+        tape."""
+        F = wp.zeros((self.count, self.points), dtype=mat33d, device=self.device, requires_grad=True)
+        wp.launch(
+            _make_state_kernels(self.nodes)[2],
+            dim=(self.count, self.points),
+            inputs=[self.X, self.emap, state.domain_u, self.dN],
+            outputs=[F],
+            device=self.device,
+        )
+        return F
+
+    def point_values(self, field: wp.array, reference: bool = False):
+        """A nodal field (one 3-vector per entry) at every integration point,
+        on the device: (E, Q) vec3d; with `reference`, plus the reference
+        position. `point_values(state.domain_u, reference=True)` is FEBio's
+        m_rt, the current position of the point (at alpha_f, as m_F)."""
+        out = wp.zeros((self.count, self.points), dtype=vec3d, device=self.device, requires_grad=True)
+        wp.launch(
+            _make_state_kernels(self.nodes)[3],
+            dim=(self.count, self.points),
+            inputs=[self.X, self.emap, field, self.N, wp.float64(1.0 if reference else 0.0)],
+            outputs=[out],
+            device=self.device,
+        )
+        return out
 
     def shell_thickness(self, state: State):
         """Current thickness at the four nodes of every shell element of

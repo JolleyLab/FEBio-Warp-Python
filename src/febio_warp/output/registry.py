@@ -225,6 +225,18 @@ def _element_strain_energy(model, state):
     return {name: values[:, None] for name, values in state.element_strain_energy.items()}
 
 
+def _strain_energy_density(model, state):
+    """FEPlotStrainEnergyDensity::Save: the mean over the points of
+    StrainEnergyDensity, for a domain of class FE_DOMAIN_SOLID with an
+    elastic material; it returns false for a shell domain, so a shell part
+    is left out (FEBio lists the variable and writes no value for it)."""
+    return {
+        name: values[:, None]
+        for name, values in state.strain_energy_density.items()
+        if model.domain_of(name).kind == "SolidDomain"
+    }
+
+
 def _shell_thickness(model, state):
     return dict(state.shell_thickness)
 
@@ -415,6 +427,34 @@ for _name, _class, _type in (
 register(PlotVariable("right stretch", "FEPlotRightStretch", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("right_stretch")))
 # FEPlotNodeVelocity(PLT_VEC3F, FMT_NODE): zero in a static step.
 register(PlotVariable("nodal velocity", "FEPlotNodeVelocity", "nodal", PLT_VEC3F, FMT_NODE, _velocity))
+# FEPlotElementVelocity and FEPlotElementAcceleration (PLT_VEC3F, FMT_ITEM):
+# the mean over the integration points of FEElasticMaterialPoint::m_v and
+# m_a, for a domain whose material is a solid material and not rigid (solid
+# and shell parts; Save returns false for a rigid part, a truss, a beam and
+# a spring). Set by the domain's update in a dynamic step only, to
+# alpha_f v + (1 - alpha_f) v_n and alpha_m a + (1 - alpha_m) a_n; zero in
+# a static step, and in a static step after a dynamic one what that step
+# left. These are element variables: the nodal ones are "nodal velocity"
+# and "nodal acceleration".
+register(PlotVariable("velocity", "FEPlotElementVelocity", "domain", PLT_VEC3F, FMT_ITEM, _by_part("element_velocity")))
+register(
+    PlotVariable(
+        "acceleration", "FEPlotElementAcceleration", "domain", PLT_VEC3F, FMT_ITEM, _by_part("element_acceleration")
+    )
+)
+# FEPlotStrainEnergyDensity(PLT_FLOAT, FMT_ITEM): the mean over the
+# integration points of StrainEnergyDensity, the log's `sed`, on solid parts
+# only (not shells; see _strain_energy_density).
+register(
+    PlotVariable(
+        "strain energy density",
+        "FEPlotStrainEnergyDensity",
+        "domain",
+        PLT_FLOAT,
+        FMT_ITEM,
+        _strain_energy_density,
+    )
+)
 # FEPlotTrussStretch(PLT_FLOAT, FMT_ITEM): current over reference length, on
 # truss domains only.
 register(PlotVariable("truss stretch", "FEPlotTrussStretch", "domain", PLT_FLOAT, FMT_ITEM, _by_part("truss_stretch")))

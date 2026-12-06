@@ -1330,6 +1330,14 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             # se_patch_to_target.
             block = system.model.mesh.block(term.name)
             out.relative_volume[term.name] = np.ones(block.count)
+            # Its material points are never updated (FERigidSolidDomain::
+            # Update and FERigidShellDomain::Update do nothing): F stays the
+            # identity and the position the reference one, which
+            # FEDomain::CreateMaterialPointData sets to the shape functions
+            # at the point times the reference nodes. The mean of that over
+            # FEBio's rules of these elements is the mean of the nodes.
+            out.deformation_gradient[term.name] = np.tile(np.eye(3).ravel(), (block.count, 1))
+            out.element_position[term.name] = system.model.mesh.nodes[block.connectivity].mean(axis=1)
             if system.model.domain_of(block.name).kind == "ShellDomain":
                 try:
                     out.shell_thickness[term.name] = shell_thickness(system.model, block)
@@ -1404,6 +1412,33 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
                 axis=1,
             )
             out.principal_strain[term.name] = point_mean(principal)
+        if hasattr(term, "deformation_gradient"):
+            # FEBio's log variables Fxx ... Fzz and x, y, z of element_data
+            # (FELogElemDeformationGradientXX ..., FELogElemPosX ...): the
+            # mean over the points of m_F and m_rt, at the configuration the
+            # domain was evaluated at, alpha_f x + (1 - alpha_f) x_n.
+            out.deformation_gradient[term.name] = point_mean(term.deformation_gradient(state)).reshape(-1, 9)
+            out.element_position[term.name] = point_mean(term.point_values(state.domain_u, reference=True))
+            # FEBio's plot variables "velocity" and "acceleration"
+            # (FEPlotElementVelocity, FEPlotElementAcceleration): the mean
+            # over the points of m_v and m_a. UpdateElementStress sets them
+            # in a dynamic step only, to alpha_f v + (1 - alpha_f) v_n and
+            # alpha_m a + (1 - alpha_m) a_n; a static step leaves what the
+            # last dynamic one set, or the zero of FEElasticMaterialPoint::Init
+            # (and so at time zero: `run`). The three-field solid sets them
+            # in every analysis type (Term.static_velocity_update), so in a
+            # static step after a dynamic one it has the nodal values of
+            # FEBio's predictor.
+            if state.v_material is not None and getattr(term, "static_velocity_update", False):
+                v, a = state.v, state.a
+            elif state.v_material is not None:
+                v, a = state.v_material, state.a_material
+            elif state.v is not None and state.a_mass is not None:
+                v, a = state.domain_v, state.a_mass
+            else:
+                v = a = None
+            for kept, values in ((out.element_velocity, v), (out.element_acceleration, a)):
+                kept[term.name] = np.zeros((term.count, 3)) if values is None else point_mean(term.point_values(values))
         if getattr(term, "energy_kind", None) is not None:
             # FEBio's log variables sed and devsed (the mean over the
             # points of the strain energy density and of its deviatoric
@@ -1670,6 +1705,22 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 if name not in rigid_parts:
                     block = system.model.mesh.block(name)
                     results.states[-1].shell_thickness[name] = shell_thickness(system.model, block)
+            # The material points hold what FEDomain::CreateMaterialPointData
+            # and FEElasticMaterialPoint::Init gave them, since no update has
+            # run: F the identity, velocity and acceleration zero, and the
+            # position the shape functions at the point times the reference
+            # nodes, whose mean over FEBio's rules is the mean of the nodes.
+            # For a shell that is the mean of its nodes, not of the points
+            # through the thickness, which are half the thickness away when
+            # the nodes are on the front face. Seen in FEBio develop plot
+            # files and logs (tests/test_element_outputs.py).
+            for name in zero.deformation_gradient:
+                block = system.model.mesh.block(name)
+                zero.deformation_gradient[name] = np.tile(np.eye(3).ravel(), (block.count, 1))
+                zero.element_position[name] = system.model.mesh.nodes[block.connectivity].mean(axis=1)
+            for kept in (zero.element_velocity, zero.element_acceleration):
+                for name in kept:
+                    kept[name] = np.zeros_like(kept[name])
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)

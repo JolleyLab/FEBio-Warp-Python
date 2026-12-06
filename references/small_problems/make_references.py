@@ -71,6 +71,12 @@ KEEP_FILES = (
     "bk_levels_step_final_zero1",
     "bk_levels_mixed",
     "bk_levels_final",
+    # The element and nodal outputs of the material points (generate_element_outputs.py).
+    "oe_block_rhoi05",
+    "oe_block_midpoint",
+    "oe_shell_dynamic_static",
+    "oe_three_field_dynamic_static",
+    "oe_strip_rigid_block",
 )
 
 RECORD = re.compile(

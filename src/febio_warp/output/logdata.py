@@ -79,7 +79,10 @@ Different, and why
 Not written
     A record with a name that is not in the tables below, or whose items
     cannot be resolved, is left out whole and the coverage report lists it
-    as "not written". `rigid_body_data`, `rigid_connector_data`,
+    as "not written"; so is an element_data record that asks for `Fxx` ...
+    `Fzz` or `x`, `y`, `z` of a truss, a beam or a spring, which FEBio has
+    and which are built for solid and shell parts only (docs/design/output.md,
+    section 3.7). `rigid_body_data`, `rigid_connector_data`,
     `domain_data` and `model_data` are not written.
 
 Uses only the standard library and NumPy.
@@ -164,10 +167,13 @@ def _nodal(field_name: str, component: int):
 #: where the state does not have the quantity (a velocity in a static step).
 NODE_DATA = {}
 for _k, _axis in enumerate("xyz"):
-    # FELogNodeXPos, FELogNodeXDisp, FELogNodeXVel, FELogNodeForceX.
+    # FELogNodeXPos, FELogNodeXDisp, FELogNodeXVel, FELogNodeXAcc,
+    # FELogNodeForceX. The acceleration is FENode::m_at: zero in a static
+    # step, and the predictor's value in a static step after a dynamic one.
     NODE_DATA[_axis] = lambda model, state, k=_k: model.mesh.nodes[:, k] + state.displacement[:, k]
     NODE_DATA[f"u{_axis}"] = _nodal("displacement", _k)
     NODE_DATA[f"v{_axis}"] = _nodal("velocity", _k)
+    NODE_DATA[f"a{_axis}"] = _nodal("acceleration", _k)
     NODE_DATA[f"R{_axis}"] = _nodal("reaction_force", _k)
 
 
@@ -227,6 +233,22 @@ for _k in range(3):
     # integration points of the principal value at each point.
     ELEMENT_DATA[f"s{_k + 1}"] = _by_part("principal_stress", _k)
     ELEMENT_DATA[f"E{_k + 1}"] = _by_part("principal_strain", _k)
+    # FELogElemPosX ...: the mean over the integration points of their
+    # current position m_rt (at alpha_f x + (1 - alpha_f) x_n in a dynamic
+    # step with alpha_f below 1; the reference position on a rigid part).
+    ELEMENT_DATA["xyz"[_k]] = _by_part("element_position", _k)
+for _k, _c in enumerate(f"{i}{j}" for i in "xyz" for j in "xyz"):
+    # FELogElemDeformationGradientXX ...: the mean over the integration
+    # points of the component of m_F, which in a dynamic step with alpha_f
+    # below 1 is alpha_f F_t + (1 - alpha_f) F_p; the identity on a rigid
+    # part.
+    ELEMENT_DATA[f"F{_c}"] = _by_part("deformation_gradient", _k)
+
+#: element_data names produced for solid and shell parts only (deformable or
+#: rigid). FEBio has a value for a truss, a beam or a spring too, which is
+#: not built: a record that asks for one of them there is not written.
+SOLID_AND_SHELL_ONLY = frozenset(["x", "y", "z"] + [f"F{i}{j}" for i in "xyz" for j in "xyz"])
+_LINE_ELEMENTS = ("line2", "line3")
 
 #: face_data: names kept per facet in `state.surface[surface name]`
 #: (FELogContactGap, FELogContactPressure).
@@ -345,6 +367,15 @@ def log_records(model) -> list:
                     continue
                 rec.items = np.asarray(ids, dtype=np.int64)
                 rec.where = [elements[int(i)] for i in ids]
+                lines = {b.name for b in model.mesh.blocks if b.febio_type in _LINE_ELEMENTS}
+                blocks = {b.name for b in model.mesh.blocks}
+                beyond = {owner for owner, _ in rec.where if owner in lines or owner not in blocks}
+                if beyond and not unknown:
+                    unknown = [
+                        f"{n} on {', '.join(sorted(beyond))} (a truss, beam or spring)"
+                        for n in names
+                        if n in SOLID_AND_SHELL_ONLY
+                    ]
             else:
                 table = FACE_DATA if child.tag == "face_data" else SURFACE_DATA
                 unknown = [n for n in names if n not in table]

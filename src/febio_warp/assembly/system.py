@@ -167,6 +167,11 @@ class State:
     # shell material points keep from the last dynamic time step, which a
     # `mass damping` load of the static step reads. None in every other State.
     v_material: wp.array | None = None
+    # The same for the acceleration of those material points
+    # (FEElasticMaterialPoint::m_a, alpha_m a + (1 - alpha_m) a_n of the last
+    # dynamic update): the plot variable "acceleration" of the static step
+    # reads it (output/registry.py). None where `v_material` is None.
+    a_material: wp.array | None = None
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
