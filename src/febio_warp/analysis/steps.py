@@ -1287,9 +1287,13 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     reaction = internal.numpy() * (fields.bc != FIXED)
     prescribed = fields.bc == PRESCRIBED
     if prescribed.any():
-        # A body force is assembled element by element in FEBio, so at a
-        # prescribed component it counts too (loads/body_force.py), in a
-        # static step as in a dynamic one.
+        # FEBio counts what it assembles through FEResidualVector::Assemble
+        # at a prescribed component (m_Fr[-I - 2] -= fe[i]): a body force
+        # (loads/body_force.py), in a static step as in a dynamic one, and
+        # the force of the terms that say so (`counts_in_reaction`: the
+        # edge-to-surface sliding of either form). FEBio's other contact
+        # interfaces go through it too and are not counted here yet
+        # (deviations.md, section 4).
         body = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         for term in system.terms:
             if getattr(term, "counts_in_reaction", False):
@@ -1299,8 +1303,9 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         # At a prescribed component FEBio also counts what its domains
         # assemble element by element after the internal forces: the inertial
         # force and body forces such as mass damping (FEResidualVector::
-        # Assemble, m_Fr[-I - 2] -= fe[i]). Contact forces are not counted
-        # there (sh_self_contact_fold agrees with FEBio without them).
+        # Assemble, m_Fr[-I - 2] -= fe[i]). The edge-to-surface sliding
+        # force is counted above; other contact forces are not
+        # (sh_self_contact_fold agrees with FEBio without them).
         # Whether surface loads are is not yet checked against a FEBio run.
         dynamic = wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         system._dynamic_residual(state, dynamic)

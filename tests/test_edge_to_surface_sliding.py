@@ -7,8 +7,8 @@ references/small_problems, generate_edge_contact_febio.py), cases E1 and E2
 of Handoff AE: a truss segment driven through one facet and back, a tri3
 (the top face of a tet4) and a warped quad4 (the top face of a hex8), the
 facet's nodes free in z. Compared in every state: the displacements of the
-facet's and the wire's nodes and the reaction at the support's bottom nodes
-(whose sum is the contact force), relative to the largest logged value, at
+facet's and the wire's nodes and the reaction at a bottom node of the
+support (the contact force), relative to the largest logged value, at
 1e-9 (FEBio's log has 12 significant digits; the measured difference is
 below 1e-12); and FEBio's iterations in every time step.
 
@@ -117,12 +117,17 @@ def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
         model.steps[0].control.set("time_steps", time_steps)
     results = run(build_system(model, device=DEVICE))
     ours = [s.iterations for s in results.states[1:]]
-    count = len(ours) if iterations is None else iterations
-    test.assertEqual(ours[:count], FEBIO_ITERATIONS[case][:count])
+    if iterations is None and time_steps is None:
+        test.assertEqual(ours, FEBIO_ITERATIONS[case])
+    else:
+        count = len(ours) if iterations is None else iterations
+        test.assertEqual(ours[:count], FEBIO_ITERATIONS[case][:count])
     for record in ref["records"]:
         field = "displacement" if record["data"][0] == "ux" else "reaction_force"
         nodes = model.mesh.node_index(record["items"])
-        logged = np.array(record["values"])[: len(results.states)]
+        logged = np.array(record["values"])
+        if time_steps is not None:  # the run is cut short; FEBio's is not
+            logged = logged[: len(results.states)]
         found = np.stack([getattr(s, field)[nodes] for s in results.states])
         test.assertEqual(found.shape, logged.shape)
         scale = abs(logged).max()
@@ -134,8 +139,8 @@ def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
 
 
 class TestPlate(unittest.TestCase):
-    """Stage E-C of Handoff AE: E3, E4 and E5 (generate_edge_sliding.py,
-    shared with the penalty form; FEBio 4.13.0 at e4df3f8 with MKL Pardiso,
+    """Stage E-C of Handoff AE: E3, E4 and E5 (generate_edge_sliding.py;
+    FEBio 4.13.0 at e4df3f8 with MKL Pardiso,
     non-symmetric storage) and E6 (generate_edge_contact_febio.py).
 
     E3 and E4, a cantilever beam pressed onto a plate of tri3 or warped
@@ -240,6 +245,14 @@ class TestOpenEnd(unittest.TestCase):
 
     def test_wire_behind_distant_facet(self):
         compare(self, "es_af2_wire_behind_distant_facet")
+        # The same system run again: the state at time zero, which FEBio
+        # writes before any residual, has no reaction in either run.
+        _, model = load("es_af2_wire_behind_distant_facet")
+        system = build_system(model, device=DEVICE)
+        for _ in range(2):
+            results = run(system)
+            self.assertLess(abs(results.states[0].reaction_force).max(), 1e-12)  # 400 on a rerun before the fix
+            self.assertGreater(abs(results.states[-1].reaction_force).max(), 100.0)
         facet, gap = self.pairs("es_af2_wire_behind_distant_facet")
         self.assertTrue((facet[:4] >= 0).all())
         np.testing.assert_allclose(gap[:4], 1.0, atol=1e-12)
@@ -276,7 +289,9 @@ class TestRetries(unittest.TestCase):
         times = ref["records"][0]["times"]
         np.testing.assert_allclose([s.time for s in results.states[:n]], times[:n], rtol=0, atol=1e-9)
         self.assertEqual([s.iterations for s in results.states[1:n]], [5] + [3] * 9 + [4] * 4 + [5, 5])
-        self.assertNotAlmostEqual(results.states[n].time, times[n], places=3)  # 0.569906 here, 0.567249 in FEBio
+        # 0.569906 here, 0.567249 in FEBio: the general difference on retries.
+        # When that is found and fixed, this line fails: extend n then.
+        self.assertNotAlmostEqual(results.states[n].time, times[n], places=3)
         for record in ref["records"]:
             field = "displacement" if record["data"][0] == "ux" else "reaction_force"
             nodes = model.mesh.node_index(record["items"])
@@ -287,8 +302,8 @@ class TestRetries(unittest.TestCase):
 
 class TestInSteps(unittest.TestCase):
     """Interfaces declared in a step (STEP_CONSTRAINTS): the first projection
-    is the first update of the step. Cases E8 and E9 of Handoff AE, shared
-    with the penalty form (generate_edge_sliding.py; FEBio 4.13.0 at e4df3f8
+    is the first update of the step. Cases E8 and E9 of Handoff AE
+    (generate_edge_sliding.py; FEBio 4.13.0 at e4df3f8
     with MKL Pardiso, non-symmetric storage): a ring of beams crimped by
     prescribed displacement and let out by a tri3 tube that moves out, E8
     with the tube's interface declared in step 2, E9 with it in the model and

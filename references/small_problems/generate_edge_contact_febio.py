@@ -134,7 +134,7 @@ def slide_with_retries():
 
 
 def tip_off_flat_plate():
-    """AF2, case 3: E5's beam slid off a flat plate's edge (row 14m).
+    """AF2, case 3: E5's beam slid off a flat plate's edge.
 
     E5 (generate_edge_sliding.py, `beam_on_plate(slide=0.3)`) with the plate
     flat: no ridge, so that no node is over an edge between facets that

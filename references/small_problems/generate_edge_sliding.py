@@ -6,8 +6,9 @@ the gap to the facet each node projects onto. The TPVR inputs of project 152
 of the FEBio model repository hold a frame of `linear-beam` elements in two
 tri3 tubes with it, and let it out against a vessel with an interface of the
 type declared in each later step. No suite input uses the type. These are the
-cases E3, E4, E5, E8 and E9 of handoff AE (section 4), shared by FEBio-Warp's
-penalty form of the type (handoff AD4, form A) and FEBio's form (AE):
+cases E3, E4, E5, E8 and E9 of handoff AE (section 4), and AF2's cases at a
+surface's open end, compared with FEBio's form of the type
+(tests/test_edge_to_surface_sliding.py):
 
     es_e3_beam_on_tri3_plate[_dynamic]
         E3: a beam pressed onto a plate of tri3 shells that deforms: the

@@ -128,11 +128,11 @@ def inspect_constraint(record, model):
         return NOT_SUPPORTED, f"edge {record.get('edgelist')!r} has no segments"
     if int(record.get("seg_up", 0)) != 0:
         return NOT_SUPPORTED, (
-            "seg_up above 0: the facet change is limited by the iteration number in a time step, which a term "
-            "does not see (decision E3 of Handoff AE)"
+            "seg_up other than 0: the facet change is limited by the iteration number in a time step, which a "
+            "term does not see (docs/design/contact.md, decision E3)"
         )
     # Nodes on a rigid body with unknowns: not compared with FEBio.
-    from ..constraints.rigid_parts import body_nodes, rigid_unknowns
+    from ..constraints.rigid_parts import body_nodes, moving_rigid_nodes, rigid_unknowns
 
     unknowns = rigid_unknowns(model)
     if unknowns:
@@ -144,6 +144,13 @@ def inspect_constraint(record, model):
                 )
     given = [name for name in NO_EFFECT if record.child(name) is not None]
     note = "FEBio's penalty form: nodes of the edge on the facets they project onto"
+    moved = moving_rigid_nodes(model)
+    if moved:
+        nodes = np.unique(np.concatenate([np.ravel(segments), *[np.ravel(f) for f in surface.facets]]))
+        if any(np.isin(nodes, of_body).any() for of_body in moved.values()):
+            # FEBio adds no reaction at a rigid node (FEResidualVector::Assemble,
+            # the m_rid test); here its prescribed components take the force.
+            note += "; nodes on a rigid body the input moves: their nodal reaction is not FEBio's (not yet compared)"
     if given:
         note += f"; {', '.join(given)}: no effect, as in FEBio (the class has no augmentation)"
     return IMPLEMENTED, note
@@ -212,6 +219,9 @@ def _project(
         )
     facet[i] = f
     if f < 0:
+        # FEBio sets (r, s) to (0, 0) before each search (ProjectSurface), so
+        # a free node keeps none.
+        where[i] = wp.vec2d(f64(0.0), f64(0.0))
         gap[i] = f64(0.0)
         normal[i] = vec3d(f64(0.0), f64(0.0), f64(0.0))
         return
@@ -450,7 +460,7 @@ class EdgeToSurfaceSliding(Term):
         self.search_tolerance = float(record.get("search_tol", DEFAULTS["search_tol"]))
         self.search_radius = float(record.get("search_radius", DEFAULTS["search_radius"]))
         if int(record.get("seg_up", 0)) != 0:
-            raise ValueError("seg_up above 0 is not built (decision E3 of Handoff AE)")
+            raise ValueError("seg_up other than 0 is not built (docs/design/contact.md, decision E3)")
         self.penalty = wp.array(
             [float(record.get("penalty", DEFAULTS["penalty"]))], dtype=f64, requires_grad=True, **on
         )
@@ -525,6 +535,9 @@ class EdgeToSurfaceSliding(Term):
         else:
             for name, kept in zip(_RESTART, self._kept, strict=True):
                 kept.assign(data[name])
+        # A run from time zero writes that state before any time step
+        # (counts_in_reaction); a restart is past it.
+        self._stepped = data is not None
         wp.copy(self.facet, self._kept[0])
         self._restore()
 

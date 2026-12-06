@@ -507,7 +507,7 @@ The first comparison of E9 agreed in displacements and iterations, and not in th
 
 ### What is built, and the decisions
 
-Handoff AE, section 3 and 6. The term `EdgeToSurfaceSliding` keeps per edge node the facet, (r, s), normal and gap, and the same at the last converged state; after a failed time step it restores (r, s), normal and gap and keeps the failed attempt's facet, as FEBio does (decision E2; case E7 below; question 35 of open_questions.md). Refused: `seg_up` above 0 (decision E3), an edge other than line2, facets other than tri3 and quad4, edge or surface nodes on a rigid body with unknowns, the adjoint. `tolerance`, `minaug` and `maxaug` are reported as having no effect. The projection and the search are those of `contact/closest_point.py` (section above; decisions E1 and E4).
+Handoff AE, section 3 and 6. The term `EdgeToSurfaceSliding` keeps per edge node the facet, (r, s), normal and gap, and the same at the last converged state; after a failed time step it restores (r, s), normal and gap and keeps the failed attempt's facet, as FEBio does (decision E2; case E7 above; question 35 of open_questions.md). Its restart record holds the facet too, which FEBio's dump does not: a run read back from a restart has no failed attempt to take a facet from. A free node keeps (r, s) = (0, 0), as FEBio resets them before each search. Refused: `seg_up` above 0 (decision E3), an edge other than line2, facets other than tri3 and quad4, edge or surface nodes on a rigid body with unknowns, the adjoint. `tolerance`, `minaug` and `maxaug` are reported as having no effect. The projection and the search are those of `contact/closest_point.py` (section above; decisions E1 and E4).
 
 ## Friction
 
