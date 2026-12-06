@@ -4234,6 +4234,10 @@ def main() -> None:
     from generate_sliding_tri3 import cases as sliding_tri3_cases
 
     cases.update(sliding_tri3_cases())
+    # A `rigid` node set declared in a step, Handoff AG4 4a (generate_rigid_nodes_in_step.py).
+    from generate_rigid_nodes_in_step import cases as rigid_nodes_in_step_cases
+
+    cases.update(rigid_nodes_in_step_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

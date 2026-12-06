@@ -140,6 +140,7 @@ DOMAINS = {
         "test_rigid_dynamics.py",
         "test_rigid_lock.py",
         "test_rigid_moved.py",
+        "test_rigid_nodes_in_step.py",
         "test_rigid_refusals.py",
         "test_rigid_revolute.py",
         "test_rigid_unknowns.py",

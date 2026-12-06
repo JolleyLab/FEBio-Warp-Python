@@ -46,6 +46,8 @@ from .constraints.rigid_parts import (
     rigid_part_nodes,
     rigid_unknowns,
     rotations_returned_to_zero,
+    step_tie_problem,
+    step_tied_records,
 )
 from .coverage import (
     CONTROL_IMPLEMENTED,
@@ -248,8 +250,9 @@ def inspect(
     of a rigid body (constraints/rigid_system.py), in static steps.
 
     tied_rigid_nodes: True if the run path reads the boundary condition
-    "rigid", which ties a node set to a rigid body that is fixed or moved by
-    the input.
+    "rigid", which ties a node set to a rigid body that is read (fixed,
+    moved by the input, or with unknowns), declared in the model or in a
+    step.
     """
     rep = CoverageReport()
     axis_parts = set()  # parts whose mat_axis element data is reported with their material
@@ -855,15 +858,21 @@ _BC_PRESCRIBED = {
 def _tied_support(r, model, tied, in_step) -> tuple:
     """Coverage of a "rigid" boundary condition (FERigidNodeSet), which makes
     the nodes of a node set nodes of a rigid body. `tied` holds the bodies
-    kept as geometry (fixed, or moved by the input), or is None for a run
-    path that does not read the condition."""
-    if tied is None or in_step:
-        return NOT_SUPPORTED, "declared in a step" if in_step and tied is not None else ""
+    that are read: those kept as geometry (fixed, or moved by the input) and
+    those with unknowns; it is None for a run path that does not read the
+    condition. Declared in a step (`in_step`), the condition holds while
+    that step runs, from where its nodes are when the step starts
+    (constraints/rigid_parts.py, StepTie)."""
+    if tied is None:
+        return NOT_SUPPORTED, ""
+    step = next((s for s, other in step_tied_records(model) if other is r), None) if in_step else None
     try:
         nodes = set(np.asarray(model.mesh.node_set_indices(r.attrs.get("node_set", ""))).tolist())
     except KeyError:
         return NOT_SUPPORTED, f"node set {r.attrs.get('node_set')!r} not resolved"
-    extra = [c.tag for c in r.children if c.tag != "rb"]
+    # `clamp_shells` (hidden in FEBio, on by default) acts on shell nodes
+    # only, which are refused below whatever it says.
+    extra = [c.tag for c in r.children if c.tag not in ("rb", "clamp_shells")]
     if extra:
         return NOT_SUPPORTED, f"setting {extra[0]!r}"
     body = _rigid_body_name(model, r.get("rb"))
@@ -878,10 +887,16 @@ def _tied_support(r, model, tied, in_step) -> tuple:
             continue
         if shell and nodes & set(np.unique(b.connectivity).tolist()):
             return NOT_SUPPORTED, f"nodes of shell part {b.name!r} (their shell displacements are clamped in FEBio)"
+    when = ""
+    if step is not None:
+        problem = step_tie_problem(model, step, r)
+        if problem:
+            return NOT_SUPPORTED, problem
+        when = f", while step {model.steps[step].id} runs, from where they are when it starts"
     if not hasattr(tied[body], "moves"):
-        return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which has unknowns"
+        return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which has unknowns{when}"
     how = "moved by the input" if tied[body].moves else "fixed"
-    return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
+    return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}{when}"
 
 
 def _inspect_bc(
