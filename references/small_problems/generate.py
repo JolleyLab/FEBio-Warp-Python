@@ -4230,6 +4230,10 @@ def main() -> None:
     from generate_clip_adjacent import cases as clip_adjacent_cases
 
     cases.update(clip_adjacent_cases())
+    # Sliding-elastic with tri3 facets, Handoff AG4 4c (generate_sliding_tri3.py).
+    from generate_sliding_tri3 import cases as sliding_tri3_cases
+
+    cases.update(sliding_tri3_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

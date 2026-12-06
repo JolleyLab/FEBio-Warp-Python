@@ -1729,6 +1729,71 @@
   ]
  },
  {
+  "case": "st_wedges_press",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_primary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_secondary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_two_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass"
+  ]
+ },
+ {
+  "case": "st_blocks_mixed",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass",
+   "quad4"
+  ]
+ },
+ {
+  "case": "st_blocks_tension",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "tension",
+   "offset"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

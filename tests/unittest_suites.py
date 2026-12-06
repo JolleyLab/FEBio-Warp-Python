@@ -104,6 +104,7 @@ DOMAINS = {
         "test_edge_to_surface.py",
         "test_sliding_elastic.py",
         "test_sliding_pair.py",
+        "test_sliding_tri3.py",
         "test_sticky.py",
         "test_tied.py",
         "test_tied_elastic.py",
