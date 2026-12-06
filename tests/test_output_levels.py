@@ -125,6 +125,61 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertEqual(len(results.states), 3)
         self.assertEqual(len(states), 10)
 
+    def test_must_points_without_a_time_stepper(self):
+        """FEBio's isMustPoint needs a time controller, so PLOT_MUST_POINTS
+        and OUTPUT_MUST_POINTS write nothing in a step without one: the
+        plot has the state at time zero only, and the log no record (seen
+        with FEBio 4.13.0 by the review of December 6, 2026). The
+        iterations of every time step are counted all the same."""
+        _, model = load("bk_levels_final")
+        for step in model.steps:
+            step.control.set("plot_level", "PLOT_MUST_POINTS")
+            step.control.set("output_level", "OUTPUT_MUST_POINTS")
+        results = run(build_system(model, device=DEVICE))
+        self.assertEqual(list(results.times), [0.0])
+        self.assertEqual(results.logged, [])
+        self.assertEqual(len(results.iterations), 9)
+
+    def test_output_never_in_one_step(self):
+        """OUTPUT_NEVER in the first step, OUTPUT_MAJOR_ITRS in the second:
+        records at the second step's time steps only, and the report says
+        the level is followed."""
+        _, model = load("bk_levels_final")
+        model.steps[0].control.set("output_level", "OUTPUT_NEVER")
+        row = next(e for e in inspect_model(model).entries if e.febio_name == "output_level OUTPUT_NEVER")
+        self.assertEqual((row.status, row.note), ("implemented", "no record in this step"))
+        results = run(build_system(model, device=DEVICE))
+        np.testing.assert_allclose([s.time for s in results.logged], [1.25, 1.5, 1.75, 2.0], rtol=0, atol=1e-12)
+
+
+class SingleStepRunnerTests(unittest.TestCase):
+    """The single-step runner (compiled.py `compile` and analysis/static.py
+    `run`), which shares the coverage report, follows the same levels."""
+
+    def solve(self, plot_level, output_level="OUTPUT_MAJOR_ITRS"):
+        from febio_warp.analysis.static import run as run_single
+        from febio_warp.compiled import compile
+
+        model = read_feb(CASES.parent / "single_element" / "hex8_neo_hookean.feb")
+        self.assertIsNone(model.steps[0].control.child("time_stepper"))
+        model.steps[0].control.set("plot_level", plot_level)
+        model.steps[0].control.set("output_level", output_level)
+        return run_single(compile(model, device=DEVICE), linear_solver="direct")
+
+    def test_step_final(self):
+        every = self.solve("PLOT_MAJOR_ITRS")
+        final = self.solve("PLOT_STEP_FINAL", "OUTPUT_FINAL")
+        self.assertEqual(list(final.times), [0.0, every.times[-1]])
+        self.assertEqual([s.time for s in final.logged], [every.times[-1]])
+        self.assertEqual(final.iterations, every.iterations)
+        self.assertEqual(len(every.iterations), len(every.states) - 1)
+        np.testing.assert_array_equal(final.states[-1].displacement, every.states[-1].displacement)
+
+    def test_must_points_without_a_time_stepper(self):
+        results = self.solve("PLOT_MUST_POINTS")
+        self.assertEqual(list(results.times), [0.0])
+        self.assertGreater(len(results.iterations), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

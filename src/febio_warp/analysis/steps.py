@@ -1726,6 +1726,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             state, time = new_state, new_time
             say(f"converged at time {time:.6g} in {iterations} iterations")
             completed += 1
+            results.iterations.append(iterations)
             # Which states go to the plot file and to the log, by the levels
             # of this step (FEBioModel::WritePlot and WriteData). The step's
             # end is CB_STEP_SOLVED; the run's end is CB_SOLVED, which reads
@@ -1734,7 +1735,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             run_end = step_end and last_step
             plot_out = {
                 "PLOT_MAJOR_ITRS": True,
-                "PLOT_MUST_POINTS": at_must,
+                # isMustPoint needs a time controller: without one FEBio
+                # writes no state of the step (only the state at time zero).
+                "PLOT_MUST_POINTS": controller is not None and at_must,
                 "PLOT_STEP_FINAL": step_end,
                 "PLOT_FINAL": run_end,
                 "PLOT_NEVER": False,

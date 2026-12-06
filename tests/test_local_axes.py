@@ -21,6 +21,7 @@ import hashlib
 import json
 import pathlib
 import unittest
+from dataclasses import replace
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
@@ -117,6 +118,22 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(rows(model)["ElementData mat_axis, part Part1"][0], IMPLEMENTED)
         self.assertTrue(inspect_model(model).runnable)
 
+    def test_a_record_on_another_part_of_the_material_is_refused(self):
+        """FEBio makes a part's mat_axis record the axes of the material on
+        every part (ParseMaterialAxes); a second part of the material with
+        no rows in it has undefined axes in FEBio, so it is refused."""
+        _, model = load("bk_hgo_local_axes_record")
+        record = next(r for r in model.mesh_data if r.attrs.get("type") == "mat_axis")
+        record.attrs["elem_set"] = "Other"
+        model.domains.append(replace(model.domains[0], name="Other"))
+        block = next(b for b in model.mesh.blocks if b.name == "Part1")
+        bound, _ = bind_material(model.material("vessel"), model, uncoupled=True)
+        _, issues = element_maps(model, block, bound)
+        status = [(i.status, i.note) for i in issues if i.febio_name.startswith("mat_axis local")]
+        self.assertEqual(len(status), 1)
+        self.assertEqual(status[0][0], NOT_SUPPORTED)
+        self.assertIn("part Other of the same material", status[0][1])
+
     def test_what_is_refused(self):
         """A node number past the element's nodes (tri3 has no node 4), and
         the type inside a mixture, where FEBio would compose it with the
@@ -150,8 +167,34 @@ class ReadingTests(unittest.TestCase):
         self.assertTrue(any("not inside a mixture" in i.note for i in issues if i.status == NOT_SUPPORTED))
 
 
+# Newton iterations per time step: FEBio's, and this code's where its first
+# time step differs. The first iterates of a time step that starts at the
+# reference state depend on HGO's fiber switch (E >= 0 with E about 1e-16),
+# which the rounding of each device decides at each point
+# (docs/design/materials.md, Handoff AF5). Measured on CPU and on a Tesla
+# P100 ("cuda"); another GPU may round otherwise.
+FEBIO_ITERATIONS = {
+    "bk_hgo_local_axes": [5, 4, 4, 4, 4, 4, 4, 4, 4, 3],
+    "bk_hgo_local_axes_triple": [7, 3, 3, 3, 3, 3, 3, 3, 3, 3],
+    "bk_penta6_hgo_local_axes": [5, 4, 4, 4, 4, 4, 3, 3, 3, 3],
+    "bk_hgo_local_axes_record": [5, 4, 4, 4, 4, 4, 4, 4, 4, 4],
+}
+FIRST_TIME_STEP = {
+    ("bk_hgo_local_axes_triple", "cuda"): 6,
+    ("bk_penta6_hgo_local_axes", "cpu"): 6,
+    ("bk_hgo_local_axes_record", "cpu"): 6,
+    ("bk_hgo_local_axes_record", "cuda"): 6,
+}
+
+
+def expected_iterations(case):
+    counts = list(FEBIO_ITERATIONS[case])
+    counts[0] = FIRST_TIME_STEP.get((case, DEVICE.split(":")[0]), counts[0])
+    return counts
+
+
 class FebioAgreementTests(unittest.TestCase):
-    def check(self, case, iterations=None, total=None, model=None):
+    def check(self, case, model=None):
         ref, read = load(case)
         model = model or read
         results = run(build_system(model, device=DEVICE))
@@ -167,11 +210,7 @@ class FebioAgreementTests(unittest.TestCase):
         ):
             with self.subTest(name):
                 np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-9 * abs(logged).max())
-        counts = [s.iterations for s in results.states[1:]]
-        if iterations is not None:
-            self.assertEqual(counts, iterations)
-        if total is not None:
-            self.assertLessEqual(abs(sum(counts) - total), 1)
+        self.assertEqual(results.iterations, expected_iterations(case))
         return results, nodal
 
     def test_hex8_local_0_0_0(self):
@@ -179,37 +218,30 @@ class FebioAgreementTests(unittest.TestCase):
         the largest value (measured 5e-13, 1.4e-12 and 3.8e-12 on CPU), in
         FEBio's iterations in each time step. The free nodes move up to
         0.072 sideways, which is the frames' doing."""
-        _, nodal = self.check("bk_hgo_local_axes", [5, 4, 4, 4, 4, 4, 4, 4, 4, 3])
+        _, nodal = self.check("bk_hgo_local_axes")
         self.assertGreater(abs(nodal[..., 1:3]).max(), 0.07)
 
     def test_hex8_local_2_7_4(self):
         """The triple 2,7,4: the same tolerances (measured 5e-13, 3.5e-12,
-        6.5e-13). FEBio's 7, 3, ..., 3 iterations on CPU; on a Tesla P100
-        the first time step takes 6. At zero displacement the HGO fiber
-        strain E of a distorted element is about 1e-16 of either sign, and
-        FEBio's switch (E >= 0) puts in or leaves out a fiber tangent of
-        order k1 by the rounding of each device, so the first iterates
-        differ (docs/design/materials.md, Handoff AF5). The count is held
-        within one of FEBio's 34."""
-        self.check("bk_hgo_local_axes_triple", total=34)
+        6.5e-13). FEBio's iterations on CPU; on a Tesla P100 the first time
+        step takes 6 against FEBio's 7 (FIRST_TIME_STEP)."""
+        self.check("bk_hgo_local_axes_triple")
 
     def test_penta6_local_0_0_0(self):
         """Sixteen penta6, nodes 1, 2, 4 of the wedge (measured 5e-13,
-        1.6e-12, 3.0e-12). FEBio takes 5 iterations in the first time step
-        and this code 6, then the same in the nine others: at the reference
-        state the fiber switch of HGO (E >= 0, E about 1e-16) is decided by
-        rounding at each point, so the first tangent differs from FEBio's
-        (docs/design/materials.md, Handoff AF5)."""
-        self.check("bk_penta6_hgo_local_axes", total=37)
+        1.6e-12, 3.0e-12). FEBio takes 5 iterations in the first time step,
+        as a Tesla P100 does, and the CPU 6; the nine others are FEBio's on
+        both (FIRST_TIME_STEP)."""
+        self.check("bk_penta6_hgo_local_axes")
 
     def test_a_record_and_local_axes_is_the_record_alone(self):
         """With an ElementData record the local frames are not used: the
         run equals the same input without <mat_axis> to round-off, and both
         agree with FEBio's run of the input with both (measured 3.9e-12,
         3.1e-12, 5.7e-13), which is 0.19 of the largest reaction away from
-        FEBio's run with the local frames alone. First time step as for
-        penta6: 6 iterations against FEBio's 5."""
-        both, nodal = self.check("bk_hgo_local_axes_record", total=41)
+        FEBio's run with the local frames alone. First time step: 6
+        iterations on CPU and on a Tesla P100 against FEBio's 5."""
+        both, nodal = self.check("bk_hgo_local_axes_record")
         _, model = load("bk_hgo_local_axes_record")
         material = model.material("vessel").params
         material.children = [c for c in material.children if c.tag != "mat_axis"]

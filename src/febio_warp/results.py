@@ -121,11 +121,15 @@ class Results:
     log_states  the states the log data is written for, as the output level
                 of each step selects them; None where they are the plotted
                 states (output/logdata.py, `write_logfile`)
+    iterations  the Newton iterations of every converged time step, in
+                order, whatever the levels write: what a count of time
+                steps or iterations against FEBio reads
     """
 
     states: list = field(default_factory=list)
     software: str = "FEBio-Warp"
     log_states: list | None = None
+    iterations: list = field(default_factory=list)
 
     @property
     def logged(self) -> list:

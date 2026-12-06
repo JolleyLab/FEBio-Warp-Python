@@ -737,14 +737,15 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             # written whatever nmin is. Without one, the steps from nmin to
             # nmax are written and the last step always, and the initial
             # state only for nmin 0 or plot_zero_state. Seen with FEBio
-            # 4.13.0 (tests/test_plot_range.py). All states are kept here,
-            # so a range FEBio applies is not followed and is refused.
+            # 4.13.0 (tests/test_plot_range.py). Every converged time step is
+            # a candidate here, as the plot level selects (`plot_level`
+            # below), so a range FEBio applies is not followed and is refused.
             everything = list(np.atleast_1d(c.value)) == [0, -1]
             stepper = control.child("time_stepper") is not None
             if everything:
-                note = "0,-1: every state is written"
+                note = "0,-1: no limit; the plot level selects the states"
             elif stepper:
-                note = "FEBio applies the range only without a time stepper: every state is written"
+                note = "FEBio applies the range only without a time stepper: the plot level selects the states"
                 if float(control.get("plot_stride", 1)) != 1:
                     note += "; it moves the steps plot_stride counts from, and plot_stride is not followed"
             else:
@@ -759,8 +760,9 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             level = str(c.value).strip()
             notes = {
                 "OUTPUT_MAJOR_ITRS": "",
-                "OUTPUT_MUST_POINTS": "a record at each must point of the time stepper",
+                "OUTPUT_MUST_POINTS": "a record at each must point of the time stepper; none without one",
                 "OUTPUT_FINAL": "one record when the whole run ends, as FEBio (CB_SOLVED; the last step's level)",
+                "OUTPUT_NEVER": "no record in this step",
             }
             if level in notes:
                 rep.add("control", f"output_level {level}", IMPLEMENTED, where, notes[level])
@@ -819,7 +821,7 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             # (analysis/steps.py, `run`).
             notes = {
                 "PLOT_MAJOR_ITRS": "",
-                "PLOT_MUST_POINTS": "",
+                "PLOT_MUST_POINTS": "a state at each must point of the time stepper; none without one",
                 "PLOT_STEP_FINAL": "one state when the step ends (CB_STEP_SOLVED), and the state at time zero",
                 "PLOT_FINAL": "one state when the whole run ends (CB_SOLVED; the last step's level), "
                 "and the state at time zero",

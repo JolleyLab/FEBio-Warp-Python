@@ -889,6 +889,26 @@ def element_axes_record(model, block):
     return records[0] if len(records) == 1 else None
 
 
+def _axes_record_on_other_part(model, block) -> str | None:
+    """The name of another part of the same material that has an
+    <ElementData type="mat_axis"> record, or None. FEBio sets such a
+    record's map as the material's mat_axis (ParseMaterialAxes), for every
+    part of the material, and the map has no values on this part's
+    elements, so their axes are not defined there."""
+    try:
+        material = model.domain_of(block.name).material
+    except KeyError:
+        return None
+    for d in model.domains:
+        if d.name != block.name and d.material == material:
+            if any(
+                r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") == d.name
+                for r in model.mesh_data
+            ):
+                return d.name
+    return None
+
+
 def element_axes(model, block, bound):
     """Material axes per element of one part, from <ElementData type="mat_axis">.
 
@@ -1057,6 +1077,19 @@ def element_maps(model, block, bound):
                         where,
                         NO_EFFECT,
                         f"replaced by the part's ElementData {ELEMENT_AXES} record, as in FEBio",
+                    )
+                )
+                continue
+            other = _axes_record_on_other_part(model, block)
+            if other is not None:
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        where,
+                        NOT_SUPPORTED,
+                        f"part {other} of the same material has an ElementData {ELEMENT_AXES} record, which FEBio "
+                        "makes the material's axes on every part; this part has no rows in it, so its axes are "
+                        "undefined in FEBio",
                     )
                 )
                 continue
