@@ -1978,6 +1978,18 @@
   ]
  },
  {
+  "case": "es_e6_segment_search_radius",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
   "case": "sh_cf_biaxial_tri3_t01_h10",
   "tier": 2,
   "tags": [

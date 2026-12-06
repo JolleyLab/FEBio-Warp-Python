@@ -1,6 +1,6 @@
 """FEBio's `edge-to-surface sliding contact`, the kernel cases; written by generate.py.
 
-Cases E1 and E2 of handoff AE (section 4), for FEBio's form of the
+Cases E1, E2 and E6 of handoff AE (section 4), for FEBio's form of the
 interface (contact/edge_to_surface_sliding.py): one segment of wire on one
 facet, so that the gap, its sign, the force and the two half weights are
 seen with nothing else in the way. The other cases of the handoff (E3, E4,
@@ -11,14 +11,18 @@ E5, E8, E9) are in generate_edge_sliding.py.
     es_e2_segment_through_warped_quad4
         E2: the same over a warped quad4 facet, off its center: the twist
         term of the stiffness
+    es_e6_segment_search_radius
+        E6: E1 with `search_radius` 0.3, one end within it of a facet node
+        and the other beyond: that end passes through the facet freely
 
 The wire is driven: both of its nodes have every component prescribed, so
-the time step's solve is that of the support under the contact force. A
-contact force appears in no reaction FEBio reports (its reaction is minus
-the internal force), so the facet is the top face of one solid element
-whose top nodes are free in z only: the force shows in their displacement
-and in the reaction at the bottom nodes, held by `prescribed displacement`
-0, whose sum is the contact force on the facet.
+the time step's solve is that of the support under the contact force. The
+facet is the top face of one solid element whose top nodes are free in z
+only: the force shows in their displacement and in the reaction at the
+bottom nodes, held by `prescribed displacement` 0, whose sum is the contact
+force on the facet. (FEBio's reaction at the wire's prescribed nodes
+includes the contact force too, FEResidualVector::Assemble; it is not
+logged here.)
 """
 
 import inspect
@@ -58,7 +62,30 @@ def _control():
     )
 
 
-def segment_through_facet(quads=False):
+def segment_search_radius():
+    """E6 of handoff AE: E1 with `search_radius` {radius:g}.
+
+    The end of the wire at {a} is within {radius:g} of the facet's node at
+    the origin all the way down and is paired; the end at {b} is at least
+    0.54 from every node of the facet, so its search finds no node and it
+    stays free: it passes through the facet with no force, and only the
+    first end presses. FEBio compares the squared distance to the nearest
+    node with the squared radius (FEClosestPointProjection::Project).
+
+    Otherwise as E1:
+    """
+    a, b, radius = (0.1, 0.1), (0.45, 0.3), 0.3
+    text = segment_through_facet(a=a, b=b)
+    setting = "<search_radius>0</search_radius>"
+    assert text.count(setting) == 1
+    text = text.replace(setting, f"<search_radius>{radius:g}</search_radius>")
+    head = inspect.cleandoc(segment_search_radius.__doc__).format(
+        radius=radius, a=f"({a[0]:g}, {a[1]:g})", b=f"({b[0]:g}, {b[1]:g})"
+    )
+    return text.replace("<!--\n", f"<!--\n{head}\n\n", 1)
+
+
+def segment_through_facet(quads=False, a=None, b=None):
     """A truss segment driven through one {kind} facet and back{where}.
 
     The facet is the top face of one {solid} (neo-Hookean, E = 100,
@@ -110,7 +137,7 @@ def segment_through_facet(quads=False):
         support = [(0.25, 0.25, -1.0)] + [(x, y, 0.0) for x, y in top]
         solid, connectivity, facet = "tet4", [[1, 2, 3, 4]], [2, 3, 4]
         bottom, upper = [1], [2, 3, 4]
-        a, b = (0.2, 0.2), (0.45, 0.3)
+        a, b = a or (0.2, 0.2), b or (0.45, 0.3)
         shape = ", its top face the unit right triangle at z = 0"
         where = ""
     wire = [(a[0], a[1], height(*a) + 0.1), (b[0], b[1], height(*b) + 0.15)]
@@ -176,4 +203,5 @@ def cases() -> dict:
     return {
         "es_e1_segment_through_tri3": (segment_through_facet(), 1, [*tags, "tet4", "tri3"]),
         "es_e2_segment_through_warped_quad4": (segment_through_facet(quads=True), 1, [*tags, "hex8", "quad4"]),
+        "es_e6_segment_search_radius": (segment_search_radius(), 1, [*tags, "tet4", "tri3"]),
     }

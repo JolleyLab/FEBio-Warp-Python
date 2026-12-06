@@ -39,6 +39,15 @@ AGREE = 1e-9
 FEBIO_ITERATIONS = {
     "es_e1_segment_through_tri3": [1] * 5 + [3] * 6 + [4, 3, 3, 3, 4] + [1] * 4,
     "es_e2_segment_through_warped_quad4": [1] * 5 + [3, 4, 4, 4, 5, 4, 4, 4, 3, 3, 4] + [1] * 4,
+    "es_e3_beam_on_tri3_plate": [16, 7] + [4] * 8,
+    "es_e3_beam_on_tri3_plate_dynamic": [2, 3, 3, 8, 5, 6] + [4] * 14,
+    "es_e4_beam_on_quad4_plate": [17, 8, 4, 5, 4, 4, 4, 5, 5, 5],
+    "es_e4_beam_on_quad4_plate_dynamic": [2, 3, 3, 8, 5, 5, 5] + [4] * 13,
+    # E5: FEBio's iterations up to the time step where the tip, over the
+    # ridge, projects on the edge the two facets share (TestPlate).
+    "es_e5_beam_slid_tol_0p3": [6, 3] + [4] * 9 + [5, 4, 7, 5, 5, 5, 5, 5, 20],
+    "es_e5_beam_slid_tol_0p01": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 19, 7, 10],
+    "es_e6_segment_search_radius": [1] * 5 + [3] * 10 + [4] + [1] * 4,
     "es_e8_ring_released_in_tube": [1] * 10 + [4] * 10,
     "es_e8_ring_released_in_tube_dynamic": [1] * 10 + [4] * 20,
     "es_e9_ring_three_steps": [1] * 10 + [4, 4, 4, 4, 6] + [1] * 5 + [4, 1, 1, 1, 1],
@@ -82,6 +91,96 @@ class TestAgainstFEBio(unittest.TestCase):
 
     def test_segment_through_a_warped_quad4_facet(self):
         self.agree("es_e2_segment_through_warped_quad4")
+
+
+def compare(test, case, agree=AGREE, iterations=None, time_steps=None):
+    """Run a case and compare every logged record in every state with
+    FEBio's, relative to the record's largest value; and FEBio's iterations
+    in every time step, or in the first `iterations` of them. With
+    `time_steps`, the (one-step) case is run for that many time steps only."""
+    ref, model = load(case)
+    test.assertTrue(inspect_model(model).runnable)
+    if time_steps is not None:
+        model.steps[0].control.set("time_steps", time_steps)
+    results = run(build_system(model, device=DEVICE))
+    ours = [s.iterations for s in results.states[1:]]
+    count = len(ours) if iterations is None else iterations
+    test.assertEqual(ours[:count], FEBIO_ITERATIONS[case][:count])
+    for record in ref["records"]:
+        field = "displacement" if record["data"][0] == "ux" else "reaction_force"
+        nodes = model.mesh.node_index(record["items"])
+        logged = np.array(record["values"])[: len(results.states)]
+        found = np.stack([getattr(s, field)[nodes] for s in results.states])
+        test.assertEqual(found.shape, logged.shape)
+        test.assertLess(abs(found - logged).max() / abs(logged).max(), agree, field)
+    return results
+
+
+class TestPlate(unittest.TestCase):
+    """Stage E-C of Handoff AE: E3, E4 and E5 (generate_edge_sliding.py,
+    shared with the penalty form; FEBio 4.13.0 at e4df3f8 with MKL Pardiso,
+    non-symmetric storage) and E6 (generate_edge_contact_febio.py).
+
+    E3 and E4, a cantilever beam pressed onto a plate of tri3 or warped
+    quad4 shells, static and dynamic: FEBio's iterations in every time step,
+    every record at 1e-9 (measured: 4.2e-12).
+
+    E5, the beam slid over facet boundaries, a ridge between facets that
+    face apart and off the plate's edge: the states at 1e-7 (measured:
+    1.3e-8, in the reaction at the plate's held edge), and FEBio's
+    iterations up to the time step in which the tip, over the ridge,
+    projects on the edge the two facets share (ProjectSpecial). Both
+    facets give the same point there, so FEBio's choice between them, the
+    first whose squared distance is strictly smaller, is decided by
+    rounding; the facets' normals differ, so the iterates do. In our run
+    the two distances are equal to the last bit at t = 0.9 (tol 0.01) and
+    the first facet of the node's star is kept; FEBio takes the second.
+    Made to take the second, the run follows FEBio's norms in the first two
+    iterations of that time step and parts at the next such tie. So E5 is
+    compared to FEBio's digits and iterations up to that time step; the
+    whole run, on CPU only, by its states. On a GPU the atomic sums of the
+    force round differently from run to run, the ties go either way, and
+    the last time step takes from 9 to 20 iterations (FEBio: 20); in one of
+    17 runs on a P100 it did not converge in 25 reformations.
+
+    E6, E1 with `search_radius` 0.3: one end is within it of a facet node,
+    the other is not and passes through the facet with no force."""
+
+    def test_beam_on_tri3_plate(self):
+        compare(self, "es_e3_beam_on_tri3_plate")
+
+    def test_beam_on_tri3_plate_dynamic(self):
+        compare(self, "es_e3_beam_on_tri3_plate_dynamic")
+
+    def test_beam_on_warped_quad4_plate(self):
+        compare(self, "es_e4_beam_on_quad4_plate")
+
+    def test_beam_on_warped_quad4_plate_dynamic(self):
+        compare(self, "es_e4_beam_on_quad4_plate_dynamic")
+
+    def test_beam_slid_search_tol_0p3(self):
+        compare(self, "es_e5_beam_slid_tol_0p3", time_steps=19)
+
+    def test_beam_slid_search_tol_0p01(self):
+        compare(self, "es_e5_beam_slid_tol_0p01", time_steps=17)
+
+    @unittest.skipIf(DEVICE != "cpu", "the ties at the ridge go either way on a GPU")
+    def test_beam_slid_to_the_end(self):
+        compare(self, "es_e5_beam_slid_tol_0p3", agree=1e-7, iterations=19)
+        compare(self, "es_e5_beam_slid_tol_0p01", agree=1e-7, iterations=17)
+
+    def test_search_radius(self):
+        case = "es_e6_segment_search_radius"
+        results = compare(self, case)
+        # Without the radius the far end presses too, from t = 0.45: a
+        # larger force.
+        ref, model = load(case)
+        record = next(r for sec in model.other_sections if sec.tag == "Constraints" for r in sec.children)
+        record.set("search_radius", 0.0)
+        unlimited = run(build_system(model, device=DEVICE))
+        nodes = model.mesh.node_index(ref["records"][1]["items"])
+        force = lambda res: max(abs(s.reaction_force[nodes].sum(axis=0)[2]) for s in res.states)
+        self.assertGreater(force(unlimited), 1.05 * force(results))  # 1.106 and 1.009
 
 
 class TestInSteps(unittest.TestCase):
