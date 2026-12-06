@@ -410,7 +410,7 @@ FEBio's `edge-to-surface contact potential` (`FEEdgeToSurfaceContactPotential`, 
 
 **Gradients.** `kc` is a parameter of the system. Its adjoint gradient is approximate, 2 percent on this case: FEBio's law has the current lengths and areas as integration weights and does not differentiate them. The contact potential between surfaces has a smooth form with reference weights for exact gradients; this interface has FEBio's form only. A smooth form of it is a decision for MJ.
 
-**Not built.** `R0_min` above zero; `kc` on a load curve; FEBio's other edge interface, `edge-to-surface sliding contact`.
+**Not built.** `R0_min` above zero; `kc` on a load curve; FEBio's other edge interface, `edge-to-surface sliding contact`, in FEBio's form (handoff AE). It is read in the penalty form of `edge-to-surface sliding` with `edge_sliding="edge-sliding"` (`--preset febio_warp`; [deviations.md](deviations.md), row 14m).
 
 ## 9b. Against a rigid surface that the input moves (December 4, 2026)
 

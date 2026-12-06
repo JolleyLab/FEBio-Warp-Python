@@ -39,6 +39,8 @@ Several steps (docs/design/steps.md)
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 import warp as wp
 
@@ -58,7 +60,8 @@ from ..constraints import (
 )
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns
-from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
+from ..contact import edge_sliding as edge_sliding_contact
+from ..contact import edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
@@ -490,13 +493,17 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
     return ""
 
 
-def constraint_support(record, model):
+def constraint_support(record, model, edge_sliding_form: str = DEFAULTS["edge_sliding"]):
     """Coverage of one record of a Constraints section: (status, note), or
-    None for a constraint this run path does not know."""
+    None for a constraint this run path does not know. `edge_sliding_form`
+    is the run's value of the choice `edge_sliding`, which decides whether
+    FEBio's edge-to-surface sliding contact is read (contact/edge_sliding.py)."""
+    known = edge_sliding_contact.inspect_constraint(record, model, edge_sliding_form)
+    if known is not None:
+        return known
     modules = (
         slide_line,
         edge_to_surface,
-        edge_sliding,
         prestrain_constraint,
         node_distance,
         linear_constraint_set,
@@ -511,8 +518,11 @@ def constraint_support(record, model):
 
 
 #: The constraint types that may be declared in a step: activated when the
-#: step starts, at the state it starts from, and not acting after it.
-STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE)
+#: step starts, at the state it starts from, and not acting after it. The
+#: edge sliding contact has no state to carry: its first update in the step
+#: searches at the positions the step starts from (FEBio's type likewise:
+#: FEEdgeToSurfaceSlidingContact projects in its first Update).
+STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE, *edge_sliding_contact.TYPES)
 
 
 def contact_records(model) -> list:
@@ -545,8 +555,17 @@ def static_after_dynamic_rows(model) -> list:
     return rows
 
 
-def inspect_model(model):
-    """The coverage report of this run path: what `build_system` can build."""
+def inspect_model(model, edge_sliding_form: str = DEFAULTS["edge_sliding"]):
+    """The coverage report of this run path: what `build_system` can build.
+
+    Args:
+        model: The Model.
+        edge_sliding_form: The value of the choice `edge_sliding` of the run
+            (analysis/choices.py): FEBio's edge-to-surface sliding contact is
+            read with "edge-sliding" and refused with FEBio's value, whose
+            form is not built yet.
+    """
+    check_choice("edge_sliding", edge_sliding_form)
     report = inspect(
         model,
         load_support=load_support,
@@ -555,7 +574,7 @@ def inspect_model(model):
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
         contact_support=contact_support,
-        constraint_support=constraint_support,
+        constraint_support=functools.partial(constraint_support, edge_sliding_form=edge_sliding_form),
         several_steps=True,
         tied_rigid_nodes=True,
         rigid_body_unknowns=True,
@@ -571,6 +590,7 @@ def inspect_model(model):
         + static_after_dynamic_rows(model)
         + rigid_body_rows(model)
         + three_field_shell_rows(model)
+        + edge_sliding_contact.febio_rows(model, edge_sliding_form)
     ):
         report.add(*row)
     return report
@@ -788,6 +808,7 @@ def build_system(
     slide_line_tangent: str = DEFAULTS["slide_line_tangent"],
     nonlinear: str = DEFAULTS["nonlinear"],
     material_tangent: str = DEFAULTS["material_tangent"],
+    edge_sliding: str = DEFAULTS["edge_sliding"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -881,6 +902,7 @@ def build_system(
         slide_line_tangent=slide_line_tangent,
         nonlinear=nonlinear,
         material_tangent=material_tangent,
+        edge_sliding=edge_sliding,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -898,7 +920,7 @@ def build_system(
         )
     if trusses != "smooth" and truss_smoothing_strain is not None:
         raise ValueError('truss_smoothing_strain has no effect without trusses="smooth"')
-    report = inspect_model(model)
+    report = inspect_model(model, edge_sliding_form=edge_sliding)
     if not report.runnable:
         raise CoverageError(report)
     for row in truss_mode_report(model, trusses, float(truss_smoothing_strain or 0.0)):
@@ -1097,8 +1119,6 @@ def build_system(
                     constraint = prestrain_constraint.build(r, model, terms, device)
                     if constraint is not None:
                         augmentations.append(constraint)
-                if r.type == edge_sliding.TYPE:
-                    terms.append(edge_sliding.EdgeSliding(r, model, fields, device))
                 if r.type in edge_to_surface.TYPES:
                     tier = edge_to_surface.tier_of(r, contact)
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))
@@ -1121,15 +1141,20 @@ def build_system(
                             "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
                             f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
                         )
-    # The node distance and the linear constraint set (FEDistanceConstraint,
-    # FELinearConstraintSet), at the top level or declared in a step: with
-    # the steps in which each acts (model/activity.py).
+    # The node distance, the linear constraint set (FEDistanceConstraint,
+    # FELinearConstraintSet) and the edge sliding contact (both types), at
+    # the top level or declared in a step: with the steps in which each acts
+    # (model/activity.py).
     for r, steps in records_and_steps(model, "constraint"):
         made = None
         if r.type == node_distance.TYPE:
             made = node_distance.NodeDistance(r, model, fields, device)
         elif r.type == linear_constraint_set.TYPE:
             made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)
+        elif r.type in edge_sliding_contact.TYPES:
+            # FEBio's type is here only on edge_sliding="edge-sliding": the
+            # coverage report refuses it otherwise.
+            made = edge_sliding_contact.EdgeSliding(r, model, fields, device)
         if made is not None:
             made.steps = steps
             terms.append(made)

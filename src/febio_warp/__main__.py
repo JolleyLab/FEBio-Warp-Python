@@ -1,6 +1,6 @@
 """Command line: inspect or run a FEBio input file.
 
-    python -m febio_warp inspect model.feb
+    python -m febio_warp inspect model.feb [--preset febio_warp]
     python -m febio_warp run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
 
 `run` writes the plot file and, where the input has a <logfile>, its log
@@ -55,58 +55,62 @@ def main(argv=None):
                 "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
             )
             p.add_argument("--device", default=None)
-            # One option per area where this code has a form of its own
-            # beside FEBio's (analysis/choices.py). That module does not
-            # import Warp, so listing the choices stays cheap.
-            from .analysis.choices import CHOICES
-
-            for c in CHOICES:
-                p.add_argument(
-                    f"--{c.argument.replace('_', '-')}",
-                    choices=list(c.values),
-                    default=None,
-                    help=f"{c.area}: default {c.default}; FEBio's is {c.febio}",
-                )
             p.add_argument(
                 "--spring-smoothing-length", type=float, default=None, help="with --springs smooth: the rounding length"
             )
             p.add_argument(
                 "--truss-smoothing-strain", type=float, default=None, help="with --trusses smooth: the rounding strain"
             )
-            preset = p.add_mutually_exclusive_group()
-            preset.add_argument(
-                "--preset",
-                choices=["febio", "febio_4_13", "febio_warp"],
+        # One option per area where this code has a form of its own beside
+        # FEBio's (analysis/choices.py), for `run` and for `inspect`, since
+        # one of them (edge_sliding) decides whether a type is read. That
+        # module does not import Warp, so listing the choices stays cheap.
+        from .analysis.choices import CHOICES
+
+        for c in CHOICES:
+            p.add_argument(
+                f"--{c.argument.replace('_', '-')}",
+                choices=list(c.values),
                 default=None,
-                help="a named set of the settings above. febio: FEBio's behavior in every area. febio_4_13: the "
-                "same with the contact potential and the stiffness of mass damping and of the slide-line as FEBio "
-                "4.13.0 had them, to follow the stored references of that version. febio_warp: the "
-                "settings that suit FEBio-Warp where they are not FEBio's (the smooth contact potential, which is "
-                "another contact model; the exact material tangent). A single option given beside it comes first",
+                help=f"{c.area}: default {c.default}; FEBio's is {c.febio}",
             )
-            preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
+        preset = p.add_mutually_exclusive_group()
+        preset.add_argument(
+            "--preset",
+            choices=["febio", "febio_4_13", "febio_warp"],
+            default=None,
+            help="a named set of the settings above. febio: FEBio's behavior in every area. febio_4_13: the "
+            "same with the contact potential and the stiffness of mass damping and of the slide-line as FEBio "
+            "4.13.0 had them, to follow the stored references of that version. febio_warp: the "
+            "settings that suit FEBio-Warp where they are not FEBio's (the smooth contact potential and the "
+            "penalty form of FEBio's edge-to-surface sliding contact, which are other contact models; the exact "
+            "material tangent). A single option given beside it comes first",
+        )
+        preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
     args = parser.parse_args(argv)
 
     from .io import read_feb, write_vtkhdf, write_xplt
 
     model = read_feb(args.input)
-    if args.command == "inspect":
-        # Importing the run path imports Warp. The model and the file layers
-        # above do not need it.
-        from .analysis.steps import inspect_model
-
-        report = inspect_model(model)
-        print(report.table())
-        return 0 if report.runnable else 1
-    from .analysis.choices import CHOICES, PRESETS, summary
-    from .analysis.steps import build_system, run
-    from .coverage import CoverageError
+    from .analysis.choices import CHOICES, DEFAULTS, PRESETS, summary
 
     preset = "febio" if args.febio else args.preset
     chosen = dict(PRESETS[preset]) if preset else {}
     for c in CHOICES:
         if getattr(args, c.argument) is not None:
             chosen[c.argument] = getattr(args, c.argument)
+    if args.command == "inspect":
+        # Importing the run path imports Warp. The model and the file layers
+        # above do not need it. Of the choices, only edge_sliding changes
+        # what the report accepts.
+        from .analysis.steps import inspect_model
+
+        report = inspect_model(model, edge_sliding_form=chosen.get("edge_sliding", DEFAULTS["edge_sliding"]))
+        print(report.table())
+        return 0 if report.runnable else 1
+    from .analysis.steps import build_system, run
+    from .coverage import CoverageError
+
     if args.spring_smoothing_length is not None:
         chosen["spring_smoothing_length"] = args.spring_smoothing_length
     if args.truss_smoothing_strain is not None:

@@ -76,11 +76,15 @@ class ChoiceTests(unittest.TestCase):
     def test_the_preset_of_this_code(self):
         """FEBIO_WARP, `--preset febio_warp` of the runner: the settings
         that suit this code where they are not FEBio's. The smooth contact
-        potential, which is another model, and the exact material tangent
-        in place of a `tangent_scale`. A run asks for it; an input does
-        not carry it (issue 70)."""
+        potential and the penalty form of FEBio's edge-to-surface sliding
+        contact, which are other models, and the exact material tangent in
+        place of a `tangent_scale`. A run asks for it; an input does not
+        carry it (issue 70)."""
         self.assertEqual(set(PRESETS), {"febio", "febio_4_13", "febio_warp"})
-        self.assertEqual({a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
+        self.assertEqual(
+            {a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent", "edge_sliding"}
+        )
+        self.assertEqual(FEBIO_WARP["edge_sliding"], "edge-sliding")
         self.assertEqual((FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"]), ("smooth", "exact"))
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
         self.assertEqual(system.choices, FEBIO_WARP)
@@ -100,9 +104,13 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(summary(FEBIO, "febio").splitlines()[0], "Settings of this run: preset febio.")
         text = summary(FEBIO_WARP)
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
-        # The preset of this code differs from FEBio in its two own values
+        # The preset of this code differs from FEBio in its three own values
         # only, now that the exact tangents are FEBio's.
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn(
+            "Not FEBio's value in 3 of 10 areas: contact potential, edge-to-surface sliding contact, material tangent.",
+            text,
+        )
+        self.assertIn('NOT FEBIO\'S MODEL: edge-to-surface sliding contact, edge_sliding="edge-sliding"', text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio-dev"', text)
         # A single setting over a named set is said with it.

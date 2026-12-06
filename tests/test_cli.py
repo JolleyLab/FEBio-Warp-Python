@@ -80,7 +80,10 @@ class CommandLine(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             self.assertIn('Settings of this run: preset febio_warp, with contact="febio-dev".', text)
-            self.assertNotIn("NOT FEBIO'S MODEL", text)
+            # The preset's form of edge-to-surface sliding contact is still
+            # said, though this input has none: the line is of the settings.
+            self.assertNotIn("NOT FEBIO'S MODEL: contact", text)
+            self.assertIn('NOT FEBIO\'S MODEL: edge-to-surface sliding contact, edge_sliding="edge-sliding"', text)
             code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--febio"])
             self.assertIn("Settings of this run: preset febio.", text)
 

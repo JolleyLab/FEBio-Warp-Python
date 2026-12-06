@@ -6,13 +6,46 @@ TEMPLATE (beam contact, December 2026). Structure for discussion, not
 final. Design note: docs/design/beams.md, section 12.
 
 FEBio counterpart
-    None as an interface. FEBio's contact between an edge and a surface is
-    the edge-to-surface contact potential (contact/edge_to_surface.py); its
-    sliding interfaces (`sliding-elastic`, FESlidingElasticInterface, and
-    the node-on-facet one) are between two surfaces of facets, and a beam
-    has none. This is what `sliding-elastic` does, frictionless and in
-    compression only, with an edge in place of the primary surface: a
-    penalty on the gap between a point and the facet it projects onto.
+    `edge-to-surface sliding contact` (FEEdgeToSurfaceSlidingContact,
+    FEBioMech/FEEdgeToSurfaceSlidingContact.cpp; read at the pinned commit
+    e4df3f8), a surface constraint. Each node of the edge (line2 with nodal
+    integration) is projected onto a facet of the surface; the gap is
+    g = -nu . (x - q), nu the facet's normal at the projection q, positive
+    for penetration; the force is max(0, penalty g) nu on the node, times
+    the node's weight (the sum over its segments of half the current
+    length), and the opposite on the facet's nodes by the shape functions.
+    The facet is kept from one update to the next and searched again only
+    when the node has left it by `search_tol` (and, with `seg_up` above 0,
+    only in the first `seg_up` iterations of a time step); `search_radius`
+    0 is no limit. The class has no `Augment`: `tolerance`, `minaug` and
+    `maxaug` are read and do nothing. The beam's rotations do not enter.
+
+    This module is FEBio-Warp's form of that interface ("form A" of
+    handoff AD), under a type of its own, `edge-to-surface sliding`, with a
+    wire radius and Gauss points. It also reads FEBio's type, on the choice
+    edge_sliding="edge-sliding" (`--preset febio_warp`; analysis/choices.py):
+    then the points are FEBio's (the nodes of the edge, half the length of
+    each segment as weight), the radius is 0 and the side is FEBio's. What
+    still differs from FEBio (docs/design/deviations.md, row 14k):
+
+        the search    the closest facet at every update, within a reach
+                      (`search_radius`, or with 0 the diagonal of the box
+                      of the edge and the surface in the reference
+                      configuration, which no distance of the pair
+                      exceeds); FEBio keeps a facet until the node leaves
+                      it by search_tol. search_tol and seg_up: no effect
+        the facets    a quad4 facet as two flat triangles, and the closest
+                      point of a triangle (its face, an edge or a corner);
+                      FEBio projects onto the bilinear facet
+        the weights   half the reference length of each segment; FEBio's
+                      is the current length
+        the tangent   the derivative of the force for the pairs held; on
+                      tri3 that is FEBio's normal stiffness with the
+                      geometric terms of the facet
+
+    FEBio's own form, under FEBio's type and the default edge_sliding=
+    "febio", is not built yet (handoff AE): an input with the type is
+    refused there, with a note that names the preset that runs it.
 
 The interface
     Points along the edge (Gauss points of each two-node element, with the
@@ -78,8 +111,9 @@ import warp as wp
 import warp.sparse
 
 from ..assembly.system import State, Term
-from ..coverage import IMPLEMENTED, NOT_SUPPORTED
+from ..coverage import IMPLEMENTED, NO_EFFECT, NOT_SUPPORTED
 from ..materials.status import OK
+from ..model.activity import records_and_steps
 from .in_run import FEBIO_WARP_ONLY, _mask_rows_and_columns, _positions
 from .points import segment_points
 
@@ -90,14 +124,58 @@ mat33d = wp.mat33d
 #: The constraint type of an input. FEBio-Warp only.
 TYPE = "edge-to-surface sliding"
 _SETTINGS = ("penalty", "radius", "search_radius", "points_per_segment", "flip_secondary", "edgelist")
+#: FEBio's type (FEEdgeToSurfaceSlidingContact), which this term reads on the
+#: choice edge_sliding=FORM (the module docstring).
+FEBIO_TYPE = "edge-to-surface sliding contact"
+TYPES = (TYPE, FEBIO_TYPE)
+#: The value of the choice `edge_sliding` (analysis/choices.py) with which
+#: FEBio's type runs in this form.
+FORM = "edge-sliding"
+#: The settings of FEBio's type, with FEBio's defaults
+#: (FEEdgeToSurfaceSlidingContact's constructor).
+FEBIO_SETTINGS = {
+    "tolerance": 0.1,
+    "penalty": 1.0,
+    "minaug": 0,
+    "maxaug": 0,
+    "search_tol": 0.01,
+    "seg_up": 0,
+    "search_radius": 0.0,
+    "edgelist": None,
+}
+#: The settings of FEBio's type that do nothing in this form, and why. FEBio
+#: reads all of them; the class has no `Augment`, so the first three do
+#: nothing there either (FEBio at e4df3f8).
+NO_EFFECT_SETTINGS = {
+    "tolerance": "the tolerance of an augmentation; FEBio's class has no Augment, so it does nothing in FEBio either",
+    "minaug": "the least augmentations; FEBio's class has no Augment, so it does nothing in FEBio either",
+    "maxaug": "the most augmentations; FEBio's class has no Augment, so it does nothing in FEBio either",
+    "search_tol": (
+        "FEBio keeps a node's facet until the node leaves it by this tolerance; this form takes the closest "
+        "facet at every update, which the tolerance does not enter"
+    ),
+    "seg_up": (
+        "FEBio allows a change of facet only in the first seg_up iterations of a time step (0: always); this "
+        "form takes the closest facet at every update, as FEBio does with 0"
+    ),
+}
 _FACETS = ("quad4", "tri3")
 #: Nodes of a pair: the two of the edge element, the three of the triangle.
 SLOTS = 5
 
 
-def inspect_constraint(record, model):
+def inspect_constraint(record, model, edge_sliding: str = "febio"):
     """Coverage of one constraint record: (status, note), or None if it is
-    not this interface."""
+    not this interface.
+
+    Args:
+        record: A record of a Constraints section.
+        model: The Model.
+        edge_sliding: The run's value of the choice `edge_sliding`. FEBio's
+            type is read only with FORM; with any other it is refused.
+    """
+    if record.type == FEBIO_TYPE:
+        return _inspect_febio(record, model, edge_sliding)
     if record.type != TYPE:
         return None
     unknown = [c.tag for c in record.children if c.tag not in _SETTINGS]
@@ -126,6 +204,92 @@ def inspect_constraint(record, model):
         f"{FEBIO_WARP_ONLY}. A penalty on the gap between points of the edge and the facets they project onto: "
         "frictionless, compression only; what sliding-elastic does, with an edge for the primary surface"
     )
+
+
+def _inspect_febio(record, model, edge_sliding: str):
+    """Coverage of a record of FEBio's type."""
+    if edge_sliding != FORM:
+        return NOT_SUPPORTED, (
+            "FEBio's form of this interface (FEEdgeToSurfaceSlidingContact: the nodes of the edge, each keeping "
+            "its facet until it leaves it by search_tol) is not built yet. FEBio-Warp's penalty form of it runs "
+            f'it, which is not FEBio\'s model: --preset febio_warp, or build_system(model, edge_sliding="{FORM}")'
+        )
+    unknown = [c.tag for c in record.children if c.tag not in FEBIO_SETTINGS]
+    if unknown:
+        return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
+    surface = model.mesh.surfaces.get(record.attrs.get("surface", ""))
+    if surface is None:
+        return NOT_SUPPORTED, f"surface {record.attrs.get('surface')!r} not resolved"
+    if any(t not in _FACETS for t in surface.facet_types):
+        return NOT_SUPPORTED, "the surface has facets other than quad4 and tri3"
+    try:
+        if len(model.mesh.edge(str(record.get("edgelist")))) == 0:
+            return NOT_SUPPORTED, f"edge {record.get('edgelist')!r} has no segments"
+    except (KeyError, ValueError) as err:
+        return NOT_SUPPORTED, f"edgelist: {err}"
+    penalty = record.child("penalty")
+    value = FEBIO_SETTINGS["penalty"] if penalty is None else penalty.value
+    if not isinstance(value, (int, float)) or not value > 0:
+        return NOT_SUPPORTED, "penalty must be positive"
+    if float(record.get("search_radius", 0.0)) < 0.0:
+        return NOT_SUPPORTED, "search_radius must not be negative"
+    given = float(record.get("search_radius", 0.0))
+    reach = (
+        f"search_radius {given:g}"
+        if given > 0.0
+        else f"search_radius 0 (no limit in FEBio): the reach is {search_reach(record, model):.6g}, the diagonal "
+        "of the box of the edge and the surface in the reference configuration"
+    )
+    return IMPLEMENTED, (
+        f"edge_sliding=\"{FORM}\": run in FEBio-Warp's penalty form (`{TYPE}`), not FEBio's model. FEBio's "
+        "points (the nodes of the edge, half the length of each segment as weight, of the reference "
+        "configuration here), penalty, side (the facet normal) and no wire radius; the closest facet at every "
+        f"update, with a quad4 facet as two flat triangles. {reach}. For FEBio's form: not built yet"
+    )
+
+
+def febio_rows(model, edge_sliding: str) -> list:
+    """Coverage rows for the settings of FEBio's type that do nothing in this
+    form (NO_EFFECT_SETTINGS), for each record of the type in the model and
+    in its steps, when the run reads it (edge_sliding=FORM)."""
+    if edge_sliding != FORM:
+        return []
+    rows = []
+    for record, steps in records_and_steps(model, "constraint"):
+        if record.type != FEBIO_TYPE:
+            continue
+        where = record.name or record.attrs.get("surface", "")
+        if steps is not None:
+            where = f"{where}, declared in a step"
+        for tag, why in NO_EFFECT_SETTINGS.items():
+            if record.child(tag) is not None:
+                rows.append(("constraint", f"{FEBIO_TYPE}.{tag}", NO_EFFECT, where, why))
+    return rows
+
+
+def search_reach(record, model) -> float:
+    """How far a point of the edge looks for a facet.
+
+    FEBio's `search_radius` where the record gives one above 0. FEBio's 0 is
+    no limit; the device search needs a distance, and the one taken is the
+    diagonal of the box that holds the nodes of the edge and of the surface
+    in the reference configuration: no point of the edge is farther than
+    that from the surface there, and a point that is farther in a deformed
+    state is far outside it. The search prunes by the closest facet found
+    so far (Warp's mesh_query_point), so a long reach costs little.
+
+    For this code's own type: `search_radius` (twice the radius of the wire
+    if not given) plus the radius.
+    """
+    if record.type == TYPE:
+        return _search_radius(record) + float(record.get("radius", 0.0))
+    given = float(record.get("search_radius", 0.0))
+    if given > 0.0:
+        return given
+    surface = model.mesh.surfaces[record.attrs["surface"]]
+    nodes = np.unique(np.concatenate([np.ravel(model.mesh.edge(str(record.get("edgelist"))))] + list(surface.facets)))
+    x = np.asarray(model.mesh.nodes)[nodes]
+    return float(np.linalg.norm(x.max(axis=0) - x.min(axis=0)))
 
 
 def _search_radius(record) -> float:
@@ -309,9 +473,17 @@ def _write_row(
 
 
 class EdgeSliding(Term):
-    """One `edge-to-surface sliding` constraint of a model."""
+    """One `edge-to-surface sliding` constraint of a model, or one of FEBio's
+    `edge-to-surface sliding contact` read in this form (the module
+    docstring)."""
 
     internal = False
+    #: FEBio assembles the force of FEEdgeToSurfaceSlidingContact with
+    #: FEResidualVector::Assemble, which also adds it to the reaction at a
+    #: prescribed component (m_Fr[-I - 2] -= fe): a facet node of the surface
+    #: that is prescribed reports the contact force on it. Measured on
+    #: es_e3_beam_on_tri3_plate, whose held rim has facet nodes under the beam.
+    counts_in_reaction = True
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
@@ -324,8 +496,16 @@ class EdgeSliding(Term):
         X = np.zeros((self.n, 3))
         X[entry] = model.mesh.nodes
         segments = entry[model.mesh.edge(str(record.get("edgelist")))]
-        count = int(record.get("points_per_segment", 2))
-        points = segment_points(segments, X, 0, n_per_segment=count, rule="gauss")
+        febio = record.type == FEBIO_TYPE
+        if febio:
+            # FEBio's points: the nodes of the edge (FE_LINE2NI), each end of
+            # a segment with half its length as weight. A node shared by two
+            # segments has a point for each, at one place, so the two find
+            # the same facet: one node with the sum of the two halves.
+            points = segment_points(segments, X, 0, rule="nodal")
+        else:
+            count = int(record.get("points_per_segment", 2))
+            points = segment_points(segments, X, 0, n_per_segment=count, rule="gauss")
         self.points = P = points.count
         self._pt_nodes = wp.array(points.pt_nodes, dtype=wp.int32, **dev)
         self._pt_w = wp.array(points.pt_w, dtype=f64, **dev)
@@ -339,18 +519,24 @@ class EdgeSliding(Term):
                 triangles.append(e[[0, 2, 3]])
         triangles = np.array(triangles, dtype=np.int32)
         self._triangles = wp.array(triangles, dtype=wp.int32, **dev)
-        self._flip = -1.0 if int(record.get("flip_secondary", 0)) else 1.0
+        # FEBio's side is that of the facet normal, x_r ^ x_s
+        # (FESurface::SurfaceNormal), which is the normal of the triangles
+        # here with flip_secondary 0.
+        self._flip = -1.0 if (not febio and int(record.get("flip_secondary", 0))) else 1.0
         # Parameters, with gradients.
-        self.penalty = wp.array([float(record.get("penalty"))], dtype=f64, requires_grad=True, **dev)
+        penalty = float(record.get("penalty", FEBIO_SETTINGS["penalty"] if febio else None))
+        self.penalty = wp.array([penalty], dtype=f64, requires_grad=True, **dev)
         # A load curve on the penalty: the interface does nothing while its
         # value is zero (a wire that starts inside the wall of a vessel is
         # crimped first), and comes on with it.
-        lc = record.child("penalty").attrs.get("lc")
+        lc = record.child("penalty").attrs.get("lc") if record.child("penalty") is not None else None
         self.model = model
         self.load_controller = int(lc) if lc else None
         self.factor = 1.0
-        self.radius = wp.array([float(record.get("radius", 0.0))], dtype=f64, requires_grad=True, **dev)
-        self._reach = _search_radius(record) + float(record.get("radius", 0.0))
+        # FEBio's type has no wire radius: the gap is to the facet.
+        rho = 0.0 if febio else float(record.get("radius", 0.0))
+        self.radius = wp.array([rho], dtype=f64, requires_grad=True, **dev)
+        self._reach = search_reach(record, model)
         # Positions: in double for the forces (with a gradient, for a tape
         # over `update` and `residual`), in single for the search.
         self.X = wp.array(X, dtype=vec3d, **dev)
@@ -481,6 +667,22 @@ class EdgeSliding(Term):
             **dev,
         )
         return K
+
+    def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+        """y += alpha K x with the unconstrained tangent of the pairs that
+        press (System.apply_tangent adds it to that of the block buffer).
+        What the first right-hand side of a time step needs where a node of
+        a pair is prescribed, as those of a tube that the input moves out
+        while the edge follows it (the release of the TPVR inputs): FEBio
+        moves K times the prescribed increment to the right-hand side, and
+        `contact_matrix` returns K with those columns zeroed. Without it the
+        edge sees no load in the first iteration, and the line search of a
+        zero step divides by zero (es_e8_ring_released_in_tube)."""
+        if self.pairs == 0:
+            return
+        K = self.contact_matrix(wp.ones(self.n, dtype=vec3d, device=self.device))
+        if K is not None:
+            warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 
     def results(self) -> dict:
         """Outputs at the last update, kept per state under the name of the

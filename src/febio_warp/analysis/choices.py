@@ -127,6 +127,31 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="edge-to-surface sliding contact",
+        argument="edge_sliding",
+        default="febio",
+        febio="febio",
+        febio_warp="edge-sliding",
+        changes_model=("edge-sliding",),
+        values={
+            "febio": (
+                "FEBio's form of the type, FEEdgeToSurfaceSlidingContact (the nodes of the edge, each keeping its "
+                "facet until it leaves it by search_tol). Not built yet: an input with the type is refused, with a "
+                "note that names the value that runs it"
+            ),
+            "edge-sliding": (
+                "FEBio's type run in FEBio-Warp's penalty form (contact/edge_sliding.py): FEBio's points, penalty, "
+                "side and no wire radius, with the closest facet at every update and a quad4 facet as two flat "
+                "triangles. Another search, so not FEBio's model (docs/design/deviations.md, row 14k)"
+            ),
+        },
+        why=(
+            "FEBio's form is the default, so that an input runs as FEBio runs it or is refused; until it is built "
+            "(handoff AE) an input with the type needs the other value. The penalty form is the value of the "
+            "preset of this code: it searches on the device and has a symmetric tangent and gradients"
+        ),
+    ),
+    Choice(
         area="contact step limit",
         argument="contact_step_limit",
         default="febio",
@@ -304,8 +329,9 @@ FEBIO_4_13 = {c.argument: c.febio_4_13 or c.febio for c in CHOICES}
 DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: The preset of this code: build_system(model, **FEBIO_WARP), or
 #: `--preset febio_warp` of the runner. The values that suit this code where
-#: they are not FEBio's: the smooth contact potential, and the exact material
-#: tangent in place of a `tangent_scale`. Not "the best": which settings are
+#: they are not FEBio's: the smooth contact potential, the penalty form of
+#: FEBio's edge-to-surface sliding contact, and the exact material tangent in
+#: place of a `tangent_scale`. Not "the best": which settings are
 #: best depends on the model (Steve Maas, issue 70).
 FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
 #: The named sets a run can ask for.
