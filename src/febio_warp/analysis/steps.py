@@ -1439,6 +1439,15 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
                 v = a = None
             for kept, values in ((out.element_velocity, v), (out.element_acceleration, a)):
                 kept[term.name] = np.zeros((term.count, 3)) if values is None else point_mean(term.point_values(values))
+        if getattr(term, "febio_type", None) == "linear-truss":
+            # Fxx ... Fzz and x, y, z of element_data on a linear truss:
+            # FELinearTrussDomain::Update sets m_rt, the point between the
+            # ends at alpha_f x + (1 - alpha_f) x_n (one integration point,
+            # the middle), and never m_F, which stays the identity of
+            # FEElasticMaterialPoint::Init.
+            ends = term.X.numpy() + state.domain_u.numpy()[term.emap.numpy()]
+            out.element_position[term.name] = ends.mean(axis=1)
+            out.deformation_gradient[term.name] = np.tile(np.eye(3).ravel(), (term.count, 1))
         if getattr(term, "energy_kind", None) is not None:
             # FEBio's log variables sed and devsed (the mean over the
             # points of the strain energy density and of its deviatoric

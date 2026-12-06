@@ -4900,6 +4900,22 @@
   ]
  },
  {
+  "case": "oe_truss_chords_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "hex8"
+  ]
+ },
+ {
   "case": "oe_block_midpoint",
   "tier": 2,
   "tags": [

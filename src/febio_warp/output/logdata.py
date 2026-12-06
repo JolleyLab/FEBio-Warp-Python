@@ -80,8 +80,8 @@ Not written
     A record with a name that is not in the tables below, or whose items
     cannot be resolved, is left out whole and the coverage report lists it
     as "not written"; so is an element_data record that asks for `Fxx` ...
-    `Fzz` or `x`, `y`, `z` of a truss, a beam or a spring, which FEBio has
-    and which are built for solid and shell parts only (docs/design/output.md,
+    `Fzz` or `x`, `y`, `z` of a beam or a spring, which FEBio has and
+    which are built for solid, shell and linear-truss parts only (docs/design/output.md,
     section 3.7). `rigid_body_data`, `rigid_connector_data`,
     `domain_data` and `model_data` are not written.
 
@@ -205,8 +205,19 @@ def _effective_stress(state):
     return out
 
 
+def _jacobian(state):
+    # FELogElemJacobian: the mean of m_J over the points. A linear truss
+    # never sets it (FELinearTrussDomain::Update), so it keeps the 1 of
+    # FEElasticMaterialPoint::Init; the plot's "relative volume" has no
+    # truss domain (FEPlotRelativeVolume::Save), so the 1 is the log's only.
+    out = dict(state.relative_volume)
+    for name, F in state.deformation_gradient.items():
+        out.setdefault(name, np.ones(len(F)))
+    return out
+
+
 ELEMENT_DATA = {
-    "J": _by_part("relative_volume", None),
+    "J": _jacobian,
     "effective stress": _effective_stress,
     # FELogElemStrainEnergyDensity and FELogElemDevStrainEnergyDensity: the
     # mean over the integration points of the strain energy density, and of
@@ -244,9 +255,13 @@ for _k, _c in enumerate(f"{i}{j}" for i in "xyz" for j in "xyz"):
     # part.
     ELEMENT_DATA[f"F{_c}"] = _by_part("deformation_gradient", _k)
 
-#: element_data names produced for solid and shell parts only (deformable or
-#: rigid). FEBio has a value for a truss, a beam or a spring too, which is
-#: not built: a record that asks for one of them there is not written.
+#: element_data names produced for solid and shell parts (deformable or
+#: rigid) and for linear-truss parts. On a linear truss FEBio's
+#: FELinearTrussDomain::Update sets m_rt (the point between the ends at
+#: alpha_f x + (1 - alpha_f) x_n) and never m_F, which keeps the identity of
+#: FEElasticMaterialPoint::Init: followed. FEBio has a value for a beam or a
+#: spring too, which is not built: a record that asks for one there is not
+#: written.
 SOLID_AND_SHELL_ONLY = frozenset(["x", "y", "z"] + [f"F{i}{j}" for i in "xyz" for j in "xyz"])
 _LINE_ELEMENTS = ("line2", "line3")
 
@@ -367,12 +382,14 @@ def log_records(model) -> list:
                     continue
                 rec.items = np.asarray(ids, dtype=np.int64)
                 rec.where = [elements[int(i)] for i in ids]
-                lines = {b.name for b in model.mesh.blocks if b.febio_type in _LINE_ELEMENTS}
+                lines = {
+                    b.name for b in model.mesh.blocks if b.febio_type in _LINE_ELEMENTS and not _linear_truss(model, b)
+                }
                 blocks = {b.name for b in model.mesh.blocks}
                 beyond = {owner for owner, _ in rec.where if owner in lines or owner not in blocks}
                 if beyond and not unknown:
                     unknown = [
-                        f"{n} on {', '.join(sorted(beyond))} (a truss, beam or spring)"
+                        f"{n} on {', '.join(sorted(beyond))} (a beam or spring)"
                         for n in names
                         if n in SOLID_AND_SHELL_ONLY
                     ]
@@ -399,6 +416,15 @@ def log_records(model) -> list:
             elif unknown and not rec.problem:
                 rec.problem = "no producer for " + ", ".join(unknown)
     return out
+
+
+def _linear_truss(model, block) -> bool:
+    from ..elements.line_builders import is_truss
+
+    try:
+        return is_truss(block, model.domain_of(block.name))
+    except KeyError:
+        return False
 
 
 def _element_set(model, name, elements):

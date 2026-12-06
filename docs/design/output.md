@@ -210,7 +210,9 @@ Three things FEBio does that are followed:
 - **At time zero no update has run**: F is the identity, velocity and acceleration are zero (the initial acceleration of a dynamic step is on the nodes, not the points), and the position is that of `CreateMaterialPointData`, which for a shell is the mean of its nodes and not of the points through the thickness (those are half the thickness away when the nodes are on the front face).
 - **`velocity` and `acceleration` of the plot file are element variables.** The nodal ones are `nodal velocity` and `nodal acceleration`.
 
-Not built: `Fxx` to `Fzz` and `x`, `y`, `z` for a truss, a beam or a spring (FEBio has values there): a record that asks for them on such an element is not written, and the coverage report says so. Solids through `warp.fem` (`solids="warp.fem"`, a choice of the caller) have none of these outputs: the plot leaves the part out and the log writes 0.
+- **A linear truss never sets `m_F` or `m_J`** (`FELinearTrussDomain::Update` sets `m_rt`, `m_v`, `m_a`, the stretch and the stress): its `Fxx` to `Fzz` are those of the identity and its `J` is 1 in the log, while its `x`, `y`, `z` are the middle of its ends at alpha_f x + (1 - alpha_f) x_n. The plot's `relative volume` has no truss domain. Followed; the four project 153 inputs log `Fxx` ... `J` over all elements, chordae included (`oe_truss_chords_rhoi05`).
+
+Not built: `Fxx` to `Fzz` and `x`, `y`, `z` for a beam or a spring (FEBio has values there): a record that asks for them on such an element is not written, and the coverage report says so. Solids through `warp.fem` (`solids="warp.fem"`, a choice of the caller) have none of these outputs: the plot leaves the part out and the log writes 0.
 
 Compared with FEBio develop (a2a2bda, MKL Pardiso, 8 threads; `tests/test_element_outputs.py`, the `oe_` cases of `references/small_problems`, `generate_element_outputs.py`, with FEBio's plot file kept with each). The largest difference over every state, relative to the largest FEBio value of the column (log) or variable (plot), CPU and CUDA alike:
 
@@ -221,6 +223,7 @@ Compared with FEBio develop (a2a2bda, MKL Pardiso, 8 threads; `tests/test_elemen
 | `oe_shell_dynamic_static`: 36 quad4 shells, dynamic at alpha_f 2/3, then static | 1.8e-9 | 1.2e-9 | 1e-11 | equal | no value, as FEBio |
 | `oe_three_field_dynamic_static`: one three-field hex8, dynamic, then static | 4.5e-9 | 4.5e-9 | 1e-12 | equal | 3e-7 |
 | `oe_strip_rigid_block`: a quad4 shell strip, static, and a moved rigid hex8 block | 5e-12 | 4e-15 | 0 | zero in both; none for the block | no value, as FEBio |
+| `oe_truss_chords_rhoi05`: a damped hex8 block held by four linear trusses, alpha_f 2/3 (F identity and J 1 on the trusses) | 9.7e-12 | 1.9e-11 | 9.5e-9 | equal | 4.4e-10 |
 | Suite `dy10`, one hex8, `rhoi` 1 (plot file of the unmodified input) | | | | 4e-14 | equal |
 | Suite `dy14`, one quad4 shell, `rhoi` 1 | | | | 1.1e-10 | no value, as FEBio |
 

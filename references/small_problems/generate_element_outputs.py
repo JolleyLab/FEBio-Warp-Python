@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import re
 
-from generate_alpha_f import mass_damping
+from generate_alpha_f import mass_damping, trusses
 from generate_clip import strip_moved_block
 from generate_static_after_dynamic import shell_patch, three_field_block
 
@@ -125,6 +125,11 @@ def cases() -> dict:
             with_outputs(_with_note(mass_damping(0.5), _NOTE)),
             2,
             [*tags, "dynamic", "rhoi", "alpha_f", "hex8"],
+        ),
+        "oe_truss_chords_rhoi05": (
+            with_outputs(_with_note(trusses(0.5), _NOTE)),
+            2,
+            [*tags, "dynamic", "rhoi", "alpha_f", "linear-truss", "hex8"],
         ),
         "oe_block_midpoint": (
             with_outputs(_with_note(mass_damping(1.0), _NOTE)),

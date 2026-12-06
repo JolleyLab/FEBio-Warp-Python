@@ -17,11 +17,16 @@ What is checked (docs/design/output.md, sections 3.1 and 3.3):
         a dynamic one; not on a rigid part) and log node_data ax, ay, az
     1h  plot `strain energy density`: solid parts only, no value for a shell
 
-Against the five `oe_` inputs of references/small_problems
+Against the six `oe_` inputs of references/small_problems
 (generate_element_outputs.py), FEBio develop at a2a2bdac (`febio_dev/`, the
 log records and the plot file kept with each):
 
     oe_block_rhoi05          one hex8, dynamic, alpha_f 2/3
+    oe_truss_chords_rhoi05   a hex8 block held by four linear trusses,
+                             dynamic, alpha_f 2/3: F of a truss is the
+                             identity (FELinearTrussDomain::Update never
+                             sets m_F), its position the middle of its ends
+                             at alpha_f x + (1 - alpha_f) x_n
     oe_block_midpoint        one hex8, dynamic, alpha_f = alpha_m = 1/2
     oe_shell_dynamic_static  36 quad4 shells, dynamic at alpha_f 2/3, then
                              static
@@ -166,6 +171,18 @@ class AgainstFebioDevelop(unittest.TestCase):
         end = model.mesh.nodes[:, 2].mean() + nodes[:, :, 2].mean(axis=1)
         self.assertGreater(np.abs(z - end).max(), 1e3 * LOG_RTOL * np.abs(z).max())
 
+    def test_trusses_at_alpha_f_two_thirds(self):
+        ref, _ = self.compare("oe_truss_chords_rhoi05")
+        # FELinearTrussDomain::Update never sets m_F: F of a truss is the
+        # identity, while its position moves with the ends.
+        model = read_feb(CASES / ref["input"])
+        chords = model.mesh.block("Chords")
+        rows = [ref["records"][1]["items"].index(int(i)) for i in chords.ids]
+        F = np.array(ref["records"][1]["values"])[:, rows]
+        np.testing.assert_array_equal(F, np.broadcast_to(np.eye(3).ravel(), F.shape))
+        x = np.array(ref["records"][2]["values"])[:, rows, :3]
+        self.assertGreater(np.abs(x[-1] - x[0]).max(), 0.0)
+
     def test_block_at_the_midpoint(self):
         self.compare("oe_block_midpoint")
 
@@ -201,7 +218,7 @@ class AgainstFebioDevelop(unittest.TestCase):
 
 class Registry(unittest.TestCase):
     """Names, types and formats as in FEBio develop's plot file dictionary;
-    the refusal of a record that asks for F on a truss. No device."""
+    a record that asks for F on a truss is written. No device."""
 
     def test_types_are_febio(self):
         _, plot = reference("oe_block_rhoi05")
@@ -216,13 +233,13 @@ class Registry(unittest.TestCase):
             self.assertEqual(variable.category, "domain")
             self.assertEqual((variable.type, variable.fmt), febio[name])
 
-    def test_f_and_position_on_a_truss_are_not_written(self):
+    def test_f_and_position_on_a_truss_are_written(self):
         model = read_feb(CASES / "inputs" / "ch_truss_chords.feb")
         logfile = model.output.child("logfile")
         logfile.children.append(Record("element_data", {"data": "Fxx;J"}))
         logfile.children.append(Record("element_data", {"data": "x;sx", "elem_set": "Block"}))
         records = log_records(model)
-        self.assertIn("Fxx on Chords", records[-2].problem)
+        self.assertEqual(records[-2].problem, "")
         self.assertEqual(records[-1].problem, "")
 
 
