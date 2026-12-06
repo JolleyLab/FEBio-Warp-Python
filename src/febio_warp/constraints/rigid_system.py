@@ -89,9 +89,10 @@ Same as FEBio (source at e4df3f8)
                 residual (FENewtonSolver::QNInit), when h and dh are still
                 those of the last state: followed, since the iterations
                 depend on it. And where the input asks for a symmetric
-                stiffness (`symmetric_stiffness`, the default), FEBio keeps
-                the upper triangle of this block and the solve sees it
-                mirrored: followed in Newton's tangent, for the same reason
+                stiffness (`symmetric_stiffness`, the default), FEBio with
+                MKL Pardiso keeps the lower triangle of this block and the
+                solve sees it mirrored: followed in Newton's tangent, for
+                the same reason
     initial     FESolidSolver2::InitAccelerations: the bodies are in the
     accelerations mass matrix, with m on the translations and, on the
                 rotations, the block above at time zero, J / (beta dt^2)
@@ -586,12 +587,11 @@ class RigidSystem(Term):
         if ti is not None:
             K = self._rotational_mass(state, ti)
             if not exact and self._symmetric_storage():
-                # FEBio stores a symmetric matrix as its upper triangle, so
-                # of this block, which is not symmetric, the solve sees the
-                # upper triangle mirrored. Measured on a spinning body: with
-                # it the iterates are FEBio's, without it they converge
-                # faster than FEBio's (tests/test_rigid_dynamics.py).
-                K = np.array([np.triu(k) + np.triu(k, 1).T for k in K])
+                # FEBio with MKL Pardiso stores a symmetric matrix as its
+                # lower triangle (CompactSymmMatrix::Assemble), so of this
+                # block, which is not symmetric, the solve sees the lower
+                # triangle mirrored (rigid_bodies.md, section 17).
+                K = np.array([np.tril(k) + np.tril(k, -1).T for k in K])
             blocks[1::2] = K
         wp.copy(self.rows, self._block_rows)
         wp.copy(self.cols, self._block_rows)
@@ -605,7 +605,7 @@ class RigidSystem(Term):
         ((gamma W + I / dt) J - gamma H) / (beta dt) - DH with dt the first
         step size: J / (beta dt^2) at rest, and with W, H and DH of the
         initial angular velocity where the input gives one. Where the stiffness is
-        symmetric FEBio keeps the upper triangle, as in the steps."""
+        symmetric FEBio with Pardiso keeps the lower triangle, as in the steps."""
         ti = self.system.time_integration
         dt = float(self.model.steps[0].control.get("step_size", 1.0))
         skew = lambda v: np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
@@ -617,7 +617,7 @@ class RigidSystem(Term):
                 ti.beta * dt
             ) - skew(self.dh[k])
             if self._symmetric_storage():
-                K = np.triu(K) + np.triu(K, 1).T
+                K = np.tril(K) + np.tril(K, -1).T
             blocks[2 * k + 1] += K
         self.vals.assign(blocks)
 

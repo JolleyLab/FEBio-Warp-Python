@@ -48,13 +48,12 @@ A follower moment stops FEBio ("Follower moments are not supported.") and is
 refused with that message.
 
 rb_spin_initial asks for a symmetric stiffness, whose rotational mass block
-the solve sees through the triangle FEBio's matrix keeps: the upper one with
-the skyline solver, the lower one with Pardiso (CompactSymmMatrix::Assemble).
-This code mirrors the upper triangle, so the case is compared with the pinned
-FEBio 4.13.0 build, which has the skyline solver (`febio/`); against FEBio
-develop with Pardiso it takes 59 iterations to FEBio's 57, within 3e-8.
-rb_spin_initial_from_zero is non-symmetric, which the skyline solver does not
-take, and is compared with FEBio develop.
+the solve sees through the triangle FEBio's matrix keeps: the lower one with
+MKL Pardiso (CompactSymmMatrix::Assemble), which this code follows. It is
+compared with FEBio 4.13.0 built with Pardiso (`febio/`), 57 iterations; the
+skyline build keeps the upper triangle and takes 59, to the same answer
+within 3e-8. rb_spin_initial_from_zero is non-symmetric and is compared with
+FEBio develop.
 
 Measured December 6, 2026, on CPU and a Quadro RTX 8000: FEBio's iterations
 (the totals below), the logged displacement and stress within 3e-12 of the
@@ -78,14 +77,15 @@ FEBIO = {
     "rb_lid_static_dynamic": (83, 1e-10),
     "rb_lid_dynamic_static": (23, 1e-10),
     "rb_lid_follow": (22, 1e-10),
-    "rb_spin_initial": (59, 1e-10),
+    "rb_spin_initial": (57, 1e-10),
     "rb_spin_initial_from_zero": (86, 1e-10),
     "ap_blocks_lee_sacks": (139, 1e-10),
     "ap_blocks_lee_sacks_scaled": (403, 1e-10),
     "ap_blocks_mooney": (143, 1e-10),
 }
 
-#: The folder of the reference: FEBio develop's, but where noted.
+#: The folder of the reference: FEBio develop's, but where noted (4.13.0
+#: with Pardiso).
 FOLDER = {"rb_spin_initial": "febio"}
 
 try:
