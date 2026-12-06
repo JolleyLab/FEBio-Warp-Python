@@ -185,19 +185,21 @@ class FebioAgreementTests(unittest.TestCase):
     def test_hex8_local_2_7_4(self):
         """The triple 2,7,4: the same tolerances (measured 5e-13, 3.5e-12,
         6.5e-13). FEBio's 7, 3, ..., 3 iterations on CPU; on a Tesla P100
-        the first time step takes 6: the first iterates of the three-field
-        blocks differ between the CPU and the GPU kernels (seen before this
-        case on bk_hgo_element_axes and bk_three_field_penalty), so the count
-        is held within one of FEBio's 34."""
+        the first time step takes 6. At zero displacement the HGO fiber
+        strain E of a distorted element is about 1e-16 of either sign, and
+        FEBio's switch (E >= 0) puts in or leaves out a fiber tangent of
+        order k1 by the rounding of each device, so the first iterates
+        differ (docs/design/materials.md, Handoff AF5). The count is held
+        within one of FEBio's 34."""
         self.check("bk_hgo_local_axes_triple", total=34)
 
     def test_penta6_local_0_0_0(self):
         """Sixteen penta6, nodes 1, 2, 4 of the wedge (measured 5e-13,
         1.6e-12, 3.0e-12). FEBio takes 5 iterations in the first time step
-        and this code 6, then the same in the nine others: the three-field
-        iterates differ from the first iteration on (not the frames: the
-        hex8 cases show the same on their norms), as in
-        test_three_field.test_hex8_block_stretched_with_free_sides."""
+        and this code 6, then the same in the nine others: at the reference
+        state the fiber switch of HGO (E >= 0, E about 1e-16) is decided by
+        rounding at each point, so the first tangent differs from FEBio's
+        (docs/design/materials.md, Handoff AF5)."""
         self.check("bk_penta6_hgo_local_axes", total=37)
 
     def test_a_record_and_local_axes_is_the_record_alone(self):
