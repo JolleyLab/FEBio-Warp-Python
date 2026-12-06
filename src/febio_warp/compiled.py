@@ -752,12 +752,29 @@ def _inspect_control(control, rep, where, dynamic_support=None):
             rep.add("control", "plot_range", NO_EFFECT if everything or stepper else NOT_SUPPORTED, where, note)
         elif c.tag in CONTROL_IMPLEMENTED:
             rep.add("control", c.tag, IMPLEMENTED, where)
-        elif c.tag in ("output_level", "output_stride"):
-            # Log data is written after the run, one record per state kept
-            # (output/logdata.py), which is FEBio's default.
-            default = {"output_level": "OUTPUT_MAJOR_ITRS", "output_stride": "1"}[c.tag]
-            followed = str(c.value) == default
-            note = "" if followed else "not followed: log data is written for every state kept"
+        elif c.tag == "output_level":
+            # FEBioModel::WriteData, with the level of the step that runs:
+            # the run selects the states the log is written for
+            # (analysis/steps.py, Results.log_states; output/logdata.py).
+            level = str(c.value).strip()
+            notes = {
+                "OUTPUT_MAJOR_ITRS": "",
+                "OUTPUT_MUST_POINTS": "a record at each must point of the time stepper",
+                "OUTPUT_FINAL": "one record when the whole run ends, as FEBio (CB_SOLVED; the last step's level)",
+            }
+            if level in notes:
+                rep.add("control", f"output_level {level}", IMPLEMENTED, where, notes[level])
+            else:
+                rep.add(
+                    "control",
+                    f"output_level {level}",
+                    NO_EFFECT,
+                    where,
+                    "not followed: log data is written for every converged time step",
+                )
+        elif c.tag == "output_stride":
+            followed = str(c.value) == "1"
+            note = "" if followed else "not followed: log data is written for every converged time step"
             rep.add("control", c.tag, IMPLEMENTED if followed else NO_EFFECT, where, note)
         elif c.tag in CONTROL_NO_EFFECT:
             rep.add("control", c.tag, NO_EFFECT, where, CONTROL_NO_EFFECT[c.tag])
@@ -798,12 +815,22 @@ def _inspect_control(control, rep, where, dynamic_support=None):
                 else:
                     rep.add("solver setting", s.tag, NOT_SUPPORTED, where)
         elif c.tag == "plot_level":
-            ok = str(c.value) in ("PLOT_MAJOR_ITRS", "PLOT_MUST_POINTS")
+            # FEBioModel::WritePlot, with the level of the step that runs
+            # (analysis/steps.py, `run`).
+            notes = {
+                "PLOT_MAJOR_ITRS": "",
+                "PLOT_MUST_POINTS": "",
+                "PLOT_STEP_FINAL": "one state when the step ends (CB_STEP_SOLVED), and the state at time zero",
+                "PLOT_FINAL": "one state when the whole run ends (CB_SOLVED; the last step's level), "
+                "and the state at time zero",
+            }
+            level = str(c.value).strip()
             rep.add(
                 "control",
-                f"plot_level {c.value}",
-                IMPLEMENTED if ok else NOT_SUPPORTED,
+                f"plot_level {level}",
+                IMPLEMENTED if level in notes else NOT_SUPPORTED,
                 where,
+                notes.get(level, ""),
             )
         elif c.tag == "time_stepper":
             ok = c.type in (None, "default")

@@ -40,6 +40,8 @@ DOMAINS = {
         "test_material_warp_fem.py",
         "test_febio_agreement_material_point.py",
         "test_element_axes.py",
+        "test_local_axes.py",
+        "test_pressure_model.py",
         "test_prestrain.py",
         "test_template_prestrain.py",
         "test_viscoelastic.py",
@@ -197,6 +199,7 @@ DOMAINS = {
         "test_truss_force_output.py",
         "test_valve_outputs.py",
         "test_plot_range.py",
+        "test_output_levels.py",
         "test_shell_energy.py",
     ),
     "valve": (

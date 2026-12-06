@@ -1574,7 +1574,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
         for row in rest_length_rows(system.all_terms):
             report.add(*row)
     asked_solver = linear_solver
-    results = Results()
+    results = Results(log_states=[])
     states = []
     state = None
     time = 0.0
@@ -1601,7 +1601,10 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
         # A continued step keeps the end time it had (FEBio's m_tend).
         tend = resumed.step_end if resume else time + nsteps * dt0
         eps = tend * 1e-12
-        must_only = str(control.get("plot_level", "PLOT_MAJOR_ITRS")) == "PLOT_MUST_POINTS"
+        plot_level = str(control.get("plot_level", "PLOT_MAJOR_ITRS")).strip()
+        output_level = str(control.get("output_level", "OUTPUT_MAJOR_ITRS")).strip()
+        must_only = plot_level == "PLOT_MUST_POINTS"
+        last_step = index == len(model.steps) - 1
         stepper = control.child("time_stepper")
         controller = TimeStepController(stepper, model, dt0, tend) if stepper is not None else None
 
@@ -1634,7 +1637,20 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             system.update(state)  # stresses of the reference state (zero)
             # After the update, which activates an interface with history.
             state.restart = restart_record(system, 0, 0, tend, None)
-            results.states.append(collect(system, state))
+            # FEBioModel::WritePlot: the state at time zero is written when
+            # the first step is activated (a run of several steps) or at
+            # CB_INIT (one step), whatever the plot level other than
+            # PLOT_NEVER, and whatever plot_zero_state while the step has a
+            # time stepper or plot_range starts at 0 (a run of several steps
+            # does not look at either). Seen with FEBio 4.13.0 on a two-step
+            # case with plot_zero_state 0 and 1 (tests/test_output_levels.py).
+            # FEBioModel::WriteData: a log record at CB_INIT for
+            # OUTPUT_MAJOR_ITRS of the first step.
+            zero = collect(system, state)
+            if plot_level != "PLOT_NEVER":
+                results.states.append(zero)
+            if output_level not in ("OUTPUT_NEVER", "OUTPUT_FINAL", "OUTPUT_MUST_POINTS"):
+                results.log_states.append(zero)
             # In the state at time zero FEBio's "shell thickness" is the
             # thickness of the input (FEShellElement::m_ht starts as m_h0),
             # not the length of the director: FESSIShellDomain::Update,
@@ -1710,9 +1726,33 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             state, time = new_state, new_time
             say(f"converged at time {time:.6g} in {iterations} iterations")
             completed += 1
+            # Which states go to the plot file and to the log, by the levels
+            # of this step (FEBioModel::WritePlot and WriteData). The step's
+            # end is CB_STEP_SOLVED; the run's end is CB_SOLVED, which reads
+            # the levels of the last step.
+            step_end = not tend - time > eps
+            run_end = step_end and last_step
+            plot_out = {
+                "PLOT_MAJOR_ITRS": True,
+                "PLOT_MUST_POINTS": at_must,
+                "PLOT_STEP_FINAL": step_end,
+                "PLOT_FINAL": run_end,
+                "PLOT_NEVER": False,
+            }.get(plot_level, True)  # the levels not built are refused by the report
+            log_out = {
+                "OUTPUT_MAJOR_ITRS": True,
+                "OUTPUT_MUST_POINTS": controller is not None and at_must,
+                "OUTPUT_FINAL": run_end,
+                "OUTPUT_NEVER": False,
+            }.get(output_level, True)  # OUTPUT_MINOR_ITRS: reported as not followed
+            if plot_out or log_out:
+                out = collect(system, state, iterations=iterations)
+                out.time_step = completed
+                if plot_out:
+                    results.states.append(out)
+                if log_out:
+                    results.log_states.append(out)
             if not must_only or at_must:
-                results.states.append(collect(system, state, iterations=iterations))
-                results.states[-1].time_step = completed
                 # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before
                 # the controller chooses the next step size.
                 state.restart = restart_record(system, completed, iterations, tend, controller)

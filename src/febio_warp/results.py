@@ -114,8 +114,23 @@ class StateResult:
 
 @dataclass
 class Results:
+    """The states of a run.
+
+    states      the states of the plot file, as the plot level of each step
+                selects them (analysis/steps.py, `run`)
+    log_states  the states the log data is written for, as the output level
+                of each step selects them; None where they are the plotted
+                states (output/logdata.py, `write_logfile`)
+    """
+
     states: list = field(default_factory=list)
     software: str = "FEBio-Warp"
+    log_states: list | None = None
+
+    @property
+    def logged(self) -> list:
+        """The states the log data is written for."""
+        return self.states if self.log_states is None else self.log_states
 
     @property
     def times(self):

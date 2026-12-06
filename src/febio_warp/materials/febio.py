@@ -37,13 +37,20 @@ What is interpreted
     lc="id"             the parameter follows that load controller of the model
                         (FEBio: the curve value multiplies the parameter)
     density             kept on the material; no constitutive kernel reads it
-    mat_axis            type "vector" (a, d), built as FEMat3dVectorMap does
+    mat_axis            type "vector" (a, d), built as FEMat3dVectorMap does;
+                        type "local" (three node numbers), one frame per
+                        element as FEMat3dLocalElementMap builds it, filled
+                        per part (element_maps). A part's <ElementData
+                        type="mat_axis"> record replaces either, as in FEBio
     fiber               of a fiber material: type "vector" (<vector>) or
                         "angles" (<theta>, <phi> in degrees), a unit vector in
                         the frame of mat_axis; or "local", from one node of
                         each element to another
-    options             int / bool / enum parameters such as pressure_model must
-                        match the option the model was built with
+    pressure_model      of an uncoupled model, mixture or prestrain wrapper: any
+                        of FEBio's four names (or 0 to 3), replacing the value
+                        the model is built with (FEBio's constructor default)
+    options             other int / bool / enum parameters must match the
+                        option the model was built with
 
 Anything else is returned as an issue under its FEBio name and is not
 dropped, in keeping with the coverage report: a material with an issue of
@@ -65,6 +72,7 @@ from .compose import UNCOUPLED_MIXTURE_TYPE, solid_mixture, uncoupled_solid_mixt
 from .geometry import axes_from_element_vectors, axes_from_vectors
 from .history import has_history
 from .voigt import VI, VJ, zeros66
+from .volumetric import PRESSURE_MODELS
 
 NOT_SUPPORTED = "not yet supported"
 NO_EFFECT = "no effect here"
@@ -177,6 +185,42 @@ def one_pass(model: material_model.MaterialModel) -> Callable:
     return func
 
 
+def _with_pressure_model(model, value, issues, where):
+    """`model` built with the pressure model the input names, or None.
+
+    FEBio counterpart: FEUncoupledMaterial's enum parameter `pressure_model`
+    ("default", "NIKE3D", "Abaqus", "Abaqus (GOH)", indices 0 to 3; the input
+    may also give the index, FEBioImport::parseEnumParam). Its constructor
+    sets 0, and a class may set another (FEHolzapfelGasserOgden sets 3); the
+    input's value replaces it. The option selects code (volumetric.py), so
+    a model with another value is a model of its own: the name carries the
+    value, since the domains keep their kernels by the model's name.
+    """
+    text = str(value).strip()
+    names = list(PRESSURE_MODELS)
+    if text.isdigit() and int(text) < len(names):
+        text = names[int(text)]
+    if text not in PRESSURE_MODELS:
+        issues.append(
+            MaterialIssue(
+                "material parameter",
+                f"{where}.pressure_model",
+                NOT_SUPPORTED,
+                f"{value!r}; FEBio names {', '.join(names)} (or 0 to 3)",
+            )
+        )
+        return None
+    options = dict(model.options)
+    if options.get("pressure_model") == text:
+        return model
+    options["pressure_model"] = text
+    return replace(
+        model,
+        name=f"{model.name}__pressure_model_{PRESSURE_MODELS[text]}",
+        options=tuple(options.items()),
+    )
+
+
 def _resolve_viscoelastic(record, issues, where, maps):
     """A "viscoelastic" record: the child under <elastic>, g0, and the
     relaxation terms g1..g6 and t1..t6, of which the model keeps those up to
@@ -278,6 +322,8 @@ def _resolve_prestrain(record, issues, where, maps):
             values["k"] = float(c.value)
             if "lc" in c.attrs:
                 curves["k"] = int(c.attrs["lc"])
+        elif c.tag == "pressure_model" and uncoupled:
+            model = _with_pressure_model(model, c.value, issues, where) or model
         elif c.tag in options:
             if str(c.value).strip() != str(options[c.tag]):
                 issues.append(
@@ -394,6 +440,68 @@ def _resolve_prestrain(record, issues, where, maps):
 
 #: Marks a fiber given by two nodes of each element (<fiber type="local">).
 LOCAL_FIBER = "local"
+LOCAL_AXES = "local axes"  # <mat_axis type="local">, filled per part (element_maps)
+
+
+def _local_axes_nodes(record):
+    """The three node numbers of <mat_axis type="local">, with FEBio's rule
+    for the ones left at zero, or None with the reason.
+
+    FEBio counterpart: FEMat3dLocalElementMap (FECore/FEMat3dValuator.cpp),
+    parameter `local` (three one-based node numbers of the element). Init:
+    all three zero or less gives 1, 2, 4; the third zero or less takes the
+    second.
+    """
+    raw = record.get("local", None)
+    if raw is None:
+        raw = record.value
+    try:
+        nodes = [int(v) for v in np.asarray(raw, dtype=float).ravel()]
+    except (TypeError, ValueError):
+        return None, "three node numbers are expected"
+    if len(nodes) != 3:
+        return None, "three node numbers are expected"
+    if all(n <= 0 for n in nodes):
+        nodes = [1, 2, 4]
+    if nodes[2] <= 0:
+        nodes[2] = nodes[1]
+    if nodes[0] <= 0 or nodes[1] <= 0 or nodes[0] == nodes[1]:
+        return None, "the first two node numbers must differ and start from 1"
+    return tuple(nodes), ""
+
+
+def local_element_axes(X, connectivity, nodes):
+    """Axes per element, as FEMat3dLocalElementMap::operator() builds them.
+
+    a = x(n2) - x(n1), normalized; d = x(n3) - x(n1), or (0, 1, 0) when n3
+    is n2 (then (1, 0, 0) if |d . a| > 0.999); c = a x d, b = c x a, both
+    normalized; the frame is the columns a, b, c. Reference positions.
+
+    Args:
+        X: (N, 3) reference positions of the mesh nodes.
+        connectivity: (E, n) zero-based node indices of the elements.
+        nodes: The three one-based node numbers of the element (after
+            _local_axes_nodes).
+
+    Returns:
+        (E, 3, 3) frames. Raises ValueError where a frame is degenerate.
+    """
+    n1, n2, n3 = (n - 1 for n in nodes)
+    X = np.asarray(X, dtype=float)
+    a = X[connectivity[:, n2]] - X[connectivity[:, n1]]
+    a = a / np.linalg.norm(a, axis=1, keepdims=True)
+    if n3 != n2:
+        d = X[connectivity[:, n3]] - X[connectivity[:, n1]]
+    else:
+        d = np.tile([0.0, 1.0, 0.0], (len(a), 1))
+        d[np.abs(a[:, 1]) > 0.999] = [1.0, 0.0, 0.0]
+    c = np.cross(a, d)
+    b = np.cross(c, a)
+    nb = np.linalg.norm(b, axis=1, keepdims=True)
+    nc = np.linalg.norm(c, axis=1, keepdims=True)
+    if not (np.all(nb > 0.0) and np.all(nc > 0.0) and np.all(np.isfinite(a))):
+        raise ValueError("a degenerate frame: the nodes are on one line")
+    return np.stack([a, b / nb, c / nc], axis=2)
 
 
 def _fiber_vector(record):
@@ -479,6 +587,7 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
             values.update({f"{label}.{k}": v for k, v in cv.items()})
             curves.update({f"{label}.{k}": v for k, v in cc.items()})
             geometry.update({f"{label}.{k}": v for k, v in cg.items()})
+        pressure_model = None
         for c in record.children:
             if c.tag == "density":
                 density = float(c.value)
@@ -487,16 +596,8 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
                 if "lc" in c.attrs:
                     curves["k"] = int(c.attrs["lc"])
             elif c.tag == "pressure_model" and uncoupled:
-                # The mixture is built with FEBio's default pressure model.
-                if str(c.value).strip() != "default":
-                    issues.append(
-                        MaterialIssue(
-                            "material parameter",
-                            f"{where}.{c.tag}",
-                            NOT_SUPPORTED,
-                            f"{c.value!r}; this model is built with 'default'",
-                        )
-                    )
+                # The mixture's own; applied once the mixture is composed.
+                pressure_model = c.value
             elif c.tag == "mat_axis":
                 # The mixture's own axes Qp. FEBio composes them with those
                 # of each solid, Qp Q (FEMaterial::GetLocalCS); a fiber
@@ -537,6 +638,10 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
             names = ", ".join(m.name for _, m in parts)
             if uncoupled:
                 model = uncoupled_solid_mixture(f"uncoupled_mixture({names})", parts)
+                if pressure_model is not None:
+                    model = _with_pressure_model(model, pressure_model, issues, where)
+                    if model is None:
+                        return None, values, curves, geometry, density
             else:
                 model = solid_mixture(f"mixture({names})", parts)
         except ValueError as err:
@@ -594,6 +699,28 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
                         "so iteration counts and step sizes can differ",
                     )
                 )
+        elif tag == "mat_axis" and c.attrs.get("type") == "local" and declares_axes and not declares_fiber:
+            nodes, note = _local_axes_nodes(c)
+            if nodes is None:
+                issues.append(
+                    MaterialIssue("material parameter", f"{where}.mat_axis type 'local'", NOT_SUPPORTED, note)
+                )
+            elif path:
+                # Inside a mixture or a wrapper the frame would be composed
+                # with the parent's (FEMaterial::GetLocalCS); not built.
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        f"{where}.mat_axis type 'local'",
+                        NOT_SUPPORTED,
+                        "read on a material of its own, not inside a mixture or a wrapper",
+                    )
+                )
+            else:
+                # One frame per element: a placeholder here, the frames from
+                # the mesh for each part the material is on (element_maps).
+                geometry["mat_axis"] = np.eye(3)
+                maps[f"{where}.mat_axis"] = ("mat_axis", (LOCAL_AXES, *nodes))
         elif tag == "mat_axis":
             kind = c.attrs.get("type")
             if kind != "vector" or c.child("a") is None or c.child("d") is None:
@@ -630,6 +757,8 @@ def _resolve(record, issues, path="", maps=None, bulk_modulus_optional=False):
                         "isotropic model",
                     )
                 )
+        elif tag == "pressure_model" and model.formulation == "uncoupled":
+            model = _with_pressure_model(model, c.value, issues, where) or model
         elif tag in options:
             if str(c.value).strip() != str(options[tag]):
                 issues.append(
@@ -745,6 +874,21 @@ def bind_material(material, model=None, uncoupled: bool = False):
 ELEMENT_AXES = "mat_axis"  # the type of FEBio's <ElementData> for per-element axes
 
 
+def _element_axes_records(model, block) -> list:
+    return [
+        r
+        for r in model.mesh_data
+        if r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") == block.name
+    ]
+
+
+def element_axes_record(model, block):
+    """The part's <ElementData type="mat_axis"> record, or None (none, or
+    more than one, which element_axes refuses)."""
+    records = _element_axes_records(model, block)
+    return records[0] if len(records) == 1 else None
+
+
 def element_axes(model, block, bound):
     """Material axes per element of one part, from <ElementData type="mat_axis">.
 
@@ -773,11 +917,7 @@ def element_axes(model, block, bound):
         record or it cannot be used; issues is a list of MaterialIssue, one
         per record of this part.
     """
-    records = [
-        r
-        for r in model.mesh_data
-        if r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") == block.name
-    ]
+    records = _element_axes_records(model, block)
     if not records:
         return None, []
     where = f"part {block.name}"
@@ -902,6 +1042,39 @@ def element_maps(model, block, bound):
             fields[geometry_field] = lam[:, None, None] * A + li[:, None, None] * (np.eye(3) - A)
             issues.append(
                 MaterialIssue("mesh data", where, IMPLEMENTED, f"one stretch per element, for {geometry_field}")
+            )
+            continue
+        if isinstance(name, tuple) and name[0] == LOCAL_AXES:
+            # <mat_axis type="local">: FEMat3dLocalElementMap per element.
+            nodes = name[1:]
+            where = f"mat_axis local {','.join(map(str, nodes))}, part {block.name}"
+            if element_axes_record(model, block) is not None:
+                # FEBioMeshDataSection4::ParseMaterialAxes sets the record's
+                # map as the material's mat_axis, replacing this one.
+                issues.append(
+                    MaterialIssue(
+                        "material parameter",
+                        where,
+                        NO_EFFECT,
+                        f"replaced by the part's ElementData {ELEMENT_AXES} record, as in FEBio",
+                    )
+                )
+                continue
+            if max(nodes) > block.connectivity.shape[1]:
+                issues.append(MaterialIssue("material parameter", where, NOT_SUPPORTED, "the element has fewer nodes"))
+                continue
+            try:
+                fields[geometry_field] = local_element_axes(model.mesh.nodes, block.connectivity, nodes)
+            except ValueError as err:
+                issues.append(MaterialIssue("material parameter", where, NOT_SUPPORTED, str(err)))
+                continue
+            issues.append(
+                MaterialIssue(
+                    "material parameter",
+                    where,
+                    IMPLEMENTED,
+                    "one frame per element from its nodes (FEMat3dLocalElementMap)",
+                )
             )
             continue
         if isinstance(name, tuple):

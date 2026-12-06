@@ -42,6 +42,12 @@ flowchart TB
 
 ## 3. What is written
 
+### 3.0 Which states: the plot and output levels
+
+Added December 5, 2026 (Handoff AD3). Read at `e4df3f8` in `FEBioModel::WritePlot` and `WriteData` (`FEBioLib/FEBioModel.cpp`): every event reads the level of the step that runs. `PLOT_MAJOR_ITRS` writes at each converged time step; `PLOT_MUST_POINTS` at must points; `PLOT_STEP_FINAL` at `CB_STEP_SOLVED`, once per step; `PLOT_FINAL` at `CB_SOLVED`, once at the end of the run, with the last step's level. The state at time zero: with one step it is written at `CB_INIT` when the step has a time stepper, `plot_range` starts at 0 or `plot_zero_state` is 1; with several steps it is written when the first step is activated, and neither setting is read. The run (`analysis/steps.py`, `run`) selects the plot states (`Results.states`) and the log states (`Results.log_states`) by these rules, step by step; the device States a run keeps for a restart or the adjoint are every converged time step whatever the plot level (as before, except `PLOT_MUST_POINTS`, which keeps the must points only). `PLOT_MINOR_ITRS`, `PLOT_AUGMENTATIONS` and `PLOT_NEVER` stay refused.
+
+Seen with FEBio 4.13.0 at `e4df3f8` (MKL 2024.2 Pardiso, one thread; the skyline build writes the same states and records) on two static steps (`bk_levels_*`, `generate_tpvr_readers.py`), and followed here (`tests/test_output_levels.py`): `PLOT_STEP_FINAL` with `OUTPUT_FINAL`, `plot_zero_state` 0 and 1, no time stepper: plot states at 0, 1, 2 for both, one log record and one data file record at 2. Step 1 `PLOT_STEP_FINAL` and `OUTPUT_MAJOR_ITRS`, step 2 `PLOT_MAJOR_ITRS` and `OUTPUT_FINAL`, with a time stepper: plot at 0, 1, 1.25, 1.5, 1.75, 2; log at 0, 0.2, ..., 1 and 2. `PLOT_FINAL` in both steps: plot at 0 and 2. State times, record times and values equal FEBio's (plot to single precision, log to 1e-9 of the largest value). The three project 152 inputs ask for `PLOT_STEP_FINAL` and `OUTPUT_FINAL` in their three steps: four plot states (time zero and the end of each step) and one record in each of their two node data files.
+
 ### 3.1 Plot variables
 
 Type and format are FEBio's, read from the constructor of each class in `FEBioMech/FEBioMechPlot.h` and checked against the dictionary of a FEBio 4.13.0 plot file (`tests/test_output_registry.py`).
@@ -98,7 +104,7 @@ FEBio's `logfile` section, as `FEBioOutputSection::ParseLogfile` and `DataRecord
 | Numbers | Item and values separated by `delim` (a space by default), 12 significant digits. With `format`, the format string with `%i`, `%l`, `%g` (6 digits), `%t`. A `%n` in the format prints the two characters `%s` and a line break in place of the text before it (`DataRecord::printToFormatString`) | The same, `%n` included (`output/logdata.py`); whether FEBio intends it is question 13 of [open_questions.md](open_questions.md) |
 | Items | A node set, an element set (a part, a discrete set and a part list named as `@part_list:Name` are element sets), the facets of a surface from 1, one row for a surface | The same |
 | Step number | Time steps completed in the analysis step; it starts again in each step | The same (seen in a FEBio log of a two-step input) |
-| When | When a step converges, by `output_level` and `output_stride` | After the run, one record per state kept. `output_level` other than `OUTPUT_MAJOR_ITRS` and `output_stride` other than 1 are reported as not followed |
+| When | By the `output_level` of the step that runs (`FEBioModel::WriteData`): `OUTPUT_MAJOR_ITRS` at time zero (the first step's level, `CB_INIT`) and at every converged time step; `OUTPUT_MUST_POINTS` at the time stepper's must points; `OUTPUT_FINAL` once when the whole run ends (the last step's level, `CB_SOLVED`); `output_stride` | After the run, for the states the run selected for the log by the same rules (`Results.log_states`). `OUTPUT_MINOR_ITRS` and `output_stride` other than 1 are reported as not followed |
 | Log file | FEBio's log of the solution with the records in it | The records only |
 
 The log names are FEBio's log data classes (`FEBioMech/FEBioMechData.cpp`), and three differ from what the plot names suggest:
@@ -224,6 +230,7 @@ All four are open. "Built as" is what the code does while they are.
 | J of a tet4 part | Closed form | Round-off | `test_valve_outputs.py` |
 | Log data files and log records | FEBio's files and log of `vo_fold_with_chords` | 3e-8 of the largest value of a column or better; headings and item numbers equal | `test_log_data.py` |
 | Log records of other small cases (trusses, `sliding-elastic`, two steps, dynamic) | The stored FEBio logs | 1.2e-7 or better | `test_log_data.py` |
+| Plot and output levels per step | FEBio's plot files, logs and data files of the four `bk_levels_*` cases | State and record times equal; values 1e-9 (log), single precision (plot) | `test_output_levels.py` |
 | VTKHDF | Read back with `vtkHDFReader` | Equal to the results | `test_valve_outputs.py` |
 
 All on CPU and on CUDA. `vo_fold_with_chords` is a new small case: the folded shell strip of `sh_self_contact_fold` with three springs in two discrete sets and the Output section of the closure input. Its reference is FEBio 4.13.0 (source build at `e4df3f8`, no MKL): the log records, the plot file and the data files. Tolerances are those of single precision (plot) and of two Newton solutions converged separately (log), not of round-off.
