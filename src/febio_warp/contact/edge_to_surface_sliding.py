@@ -55,7 +55,28 @@ History
     float64}, per node in the order of `edge_nodes`.
 
 Gradients
-    Refused (`adjoint_ready` False) until stage E-G of Handoff AE.
+    Through the adjoint (sensitivity/adjoint.py), at a State a run kept,
+    with the pairing held as the run found it: the facet of each edge node
+    and its (r, s) are read from the State's record (`HISTORY_HELD`;
+    `adjoint_ready` stays False, since the term alone cannot be linearized
+    at an earlier state). The tangent the adjoint solves with is the exact
+    one (`linearize(..., exact=True)`): FEBio's stiffness, which holds the
+    weights W, plus the change of W with the segment lengths
+    (`_weight_stiffness`, W_i = sum of |x_b - x_a| / 2 over the segments at
+    node i). The pairing is a selection and is not differentiated; a
+    parameter that moves an edge node off its facet or across gap 0 is
+    beyond the derivative. `penalty` is a parameter. FEBio has no
+    gradients (row A7 of docs/design/beyond_febio.md; docs/design/contact.md,
+    "Gradients (stage E-G)").
+
+    The closest point on a quad4 stops at FEBio's tolerance (a squared
+    increment below 1e-10 in (r, s), not applied), so a solve again from a
+    State with a parameter changed by a little keeps the State's (r, s)
+    (`equilibrate`): differences of the equilibrium at one State are off
+    the derivative by about 1e-3 there (case E2). Differences of the whole
+    run agree (2e-5), and on a tri3, where the projection is exact, those
+    of the equilibrium do (2e-6, case E1). Forward sensitivities
+    (sensitivity/forward.py) are refused.
 """
 
 from __future__ import annotations
@@ -372,6 +393,66 @@ def _stiffness(
 
 
 @wp.kernel
+def _weight_stiffness(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    segments: wp.array(dtype=wp.vec2i),
+    edge: wp.array(dtype=wp.int32),
+    nodes: wp.array(dtype=wp.int32),
+    facets: wp.array(dtype=wp.vec4i),
+    facet: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    normal: wp.array(dtype=vec3d),
+    gap: wp.array(dtype=f64),
+    penalty: wp.array(dtype=f64),
+    factor: wp.array(dtype=f64),
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    vals: wp.array(dtype=mat33d),
+):
+    """The change of the weights, which FEBio's stiffness leaves out: the
+    part of K = -dR/du that the exact tangent adds (stage E-G).
+
+    Node i of segment k = (a, b) has the share J = |x_b - x_a| / 2 of its
+    weight W_i, and its force on slot m is W_i t_i v_m, with v the normal on
+    the edge node and -H_l n on node l of its facet. So, with
+    e = (x_b - x_a) / |x_b - x_a|,
+
+        K[m, a] = t_i v_m (x) e / 2,    K[m, b] = -t_i v_m (x) e / 2
+
+    One block per (segment, end, slot, column); zero for a node without a
+    facet or a traction, and for the fourth slot of a tri3."""
+    k, end, slot, m = wp.tid()
+    out = ((k * 2 + end) * wp.static(SLOTS) + slot) * 2 + m
+    i = segments[k][end]
+    j = segments[k][m]
+    row = edge[i]
+    rows[out] = row
+    cols[out] = edge[j]
+    vals[out] = mat33d()
+    f = facet[i]
+    if f < 0:
+        return
+    t = wp.max(f64(0.0), penalty[0] * factor[0] * gap[i])
+    if t == f64(0.0):
+        return
+    c = facets[f]
+    v = normal[i]
+    if slot > 0:
+        if c[slot - 1] < 0:
+            return
+        H = shape(c, where[i][0], where[i][1])
+        rows[out] = nodes[c[slot - 1]]
+        v = -H[slot - 1] * normal[i]
+    xa = position(X, u, edge[segments[k][0]])
+    xb = position(X, u, edge[segments[k][1]])
+    e = wp.normalize(xb - xa) * f64(0.5)
+    if m == 1:
+        e = -e
+    vals[out] = t * wp.outer(v, e)
+
+
+@wp.kernel
 def _apply_blocks(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
@@ -416,12 +497,13 @@ class EdgeToSurfaceSliding(Term):
         return self._stepped
 
     element_type = "contact"
-    #: The adjoint refuses a system with this term (stage E-G of Handoff AE),
-    #: and names the route to gradients today.
+    #: The term alone cannot be linearized at an earlier state: the adjoint
+    #: holds its pairing from a kept State (HISTORY_HELD of
+    #: sensitivity/adjoint.py). Forward sensitivities refuse it, and say so.
     adjoint_ready = False
     adjoint_refusal = (
-        "FEBio's edge-to-surface sliding contact has no gradients yet; FEBio-Warp's own type "
-        "'edge-to-surface sliding' (contact/edge_sliding.py) has them"
+        "forward sensitivities through FEBio's edge-to-surface sliding contact are not built; the adjoint "
+        "(sensitivity/adjoint.py) has its gradients, with the pairing of a kept State held"
     )
 
     def __init__(self, record, model, fields, device):
@@ -486,6 +568,8 @@ class EdgeToSurfaceSliding(Term):
         self._triplets = None
         self._u = None  # the displacements of the last update
         self._stepped = False  # a time step has begun (counts_in_reaction)
+        self._exact = False  # the last tangent asked for is the exact one
+        self._weight_triplets = None
 
     # -- history -------------------------------------------------------------
 
@@ -607,7 +691,12 @@ class EdgeToSurfaceSliding(Term):
         wp.launch(_forces, dim=self.found, inputs=self._law(), outputs=[out, self.traction], device=self.device)
 
     def linearize(self, state: State, history: Any, exact: bool = False):
-        return None  # see contact_matrix
+        """Nothing to the block buffer (see contact_matrix). Notes whether
+        the tangent asked for is the exact one, for `contact_matrix` and
+        `apply_own_tangent`: FEBio's for Newton, FEBio's plus the change of
+        the weights for the adjoint."""
+        self._exact = exact
+        return None
 
     def parameters(self) -> dict:
         return {"penalty": self.penalty}
@@ -635,13 +724,57 @@ class EdgeToSurfaceSliding(Term):
         )
         return self._triplets
 
+    def weight_triplets(self) -> tuple:
+        """(rows, cols, vals) of the change of the weights at the positions
+        of the last `update` (`_weight_stiffness`): what the exact tangent
+        adds to FEBio's."""
+        count = self.segments.shape[0] * 2 * SLOTS * 2
+        if self._weight_triplets is None:
+            on = dict(device=self.device)
+            self._weight_triplets = (
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=mat33d, **on),
+            )
+        wp.launch(
+            _weight_stiffness,
+            dim=(self.segments.shape[0], 2, SLOTS, 2),
+            inputs=[
+                self.X,
+                self._u,
+                self.segments,
+                self.edge,
+                self.nodes,
+                self.facets,
+                self.facet,
+                self.where,
+                self.normal,
+                self.gap,
+                self.penalty,
+                self.factor,
+            ],
+            outputs=list(self._weight_triplets),
+            device=self.device,
+        )
+        return self._weight_triplets
+
+    def _tangent_triplets(self) -> list:
+        """FEBio's blocks, and with the exact tangent those of the weights."""
+        parts = [self.stiffness_triplets()]
+        if self._exact:
+            parts.append(self.weight_triplets())
+        return parts
+
     def contact_matrix(self, free: wp.array):
         """The stiffness over the nodes with a facet as a block matrix with
         the constrained rows and columns zeroed, or None while no node has
         one. Call after `update`."""
         if self.found == 0:
             return None
-        K = warp.sparse.bsr_from_triplets(self.n, self.n, *self.stiffness_triplets(), prune_numerical_zeros=False)
+        parts = self._tangent_triplets()
+        K = warp.sparse.bsr_from_triplets(self.n, self.n, *parts[0], prune_numerical_zeros=False)
+        for extra in parts[1:]:
+            warp.sparse.bsr_axpy(warp.sparse.bsr_from_triplets(self.n, self.n, *extra, prune_numerical_zeros=False), K)
         nnz = K.nnz_sync()
         wp.launch(
             _mask_rows_and_columns,
@@ -658,10 +791,10 @@ class EdgeToSurfaceSliding(Term):
         right-hand side with it, as FEBio does with its whole matrix)."""
         if self.found == 0:
             return
-        rows, cols, vals = self.stiffness_triplets()
-        wp.launch(
-            _apply_blocks, dim=rows.shape[0], inputs=[rows, cols, vals, x, alpha], outputs=[y], device=self.device
-        )
+        for rows, cols, vals in self._tangent_triplets():
+            wp.launch(
+                _apply_blocks, dim=rows.shape[0], inputs=[rows, cols, vals, x, alpha], outputs=[y], device=self.device
+            )
 
     def results(self) -> dict:
         """At the last residual: the number of nodes that press, the largest

@@ -67,13 +67,16 @@ import warp.sparse
 
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
+from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 from ..solvers.linear.warp_linear import solve
 
 #: Terms with history that a kept State carries in its restart record in a
 #: form the adjoint puts back before it linearizes (`hold_history`). Their
 #: own `adjoint_ready` stays False: it says that the term alone, without
-#: the State's record, cannot be linearized at an earlier state.
-HISTORY_HELD = (AnchoredPoints,)
+#: the State's record, cannot be linearized at an earlier state. FEBio's
+#: edge-to-surface sliding contact keeps the facet of each edge node, and
+#: its record holds it: the pairing is held as the run found it.
+HISTORY_HELD = (AnchoredPoints, EdgeToSurfaceSliding)
 
 
 def _has_shell_offset(term) -> bool:

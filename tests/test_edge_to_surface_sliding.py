@@ -15,7 +15,11 @@ below 1e-12); and FEBio's iterations in every time step.
 The stiffness is checked against central differences of the term's own
 residual at held weights W (FEBio leaves their change out of its matrix),
 on a tri3 and a warped quad4, with both nodes behind the facet and all
-components free.
+components free; the exact tangent the adjoint solves with (FEBio's plus the
+change of W) against differences with W free. Gradients through the adjoint,
+with the pairing of a kept State held, against differences of the
+equilibrium (E1) and of the whole run (E2), each with one wire node free in
+z (docs/design/contact.md, "Gradients (stage E-G)").
 """
 
 import hashlib
@@ -32,7 +36,10 @@ from febio_warp.assembly.system import State
 from febio_warp.contact import edge_to_surface_sliding as ets
 from febio_warp.coverage import IMPLEMENTED
 from febio_warp.io import read_feb
+from febio_warp.io.feb import read_feb_string
 from febio_warp.sensitivity.adjoint import hold_history
+from febio_warp.sensitivity.check import check_equilibrium_gradients, check_parameter_gradients
+from febio_warp.sensitivity.forward import parameter_sensitivity, unit_directions
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 AGREE = 1e-9
@@ -381,6 +388,9 @@ class TestStiffness(unittest.TestCase):
     of the quad4's stiffness, or turning its sign, puts it 2e-2 and 4e-2
     (relative) from the differences, far above the tolerance."""
 
+    exact = False  # FEBio's stiffness; TestExactTangent: with the change of W
+    tri3_tolerance = 1e-7
+
     def setup(self, case, shift):
         _, model = load(case)
         system = build_system(model, device=DEVICE)
@@ -392,13 +402,17 @@ class TestStiffness(unittest.TestCase):
         term.update(state)
         self.assertEqual(term.found, 2)
         self.assertTrue((term.gap.numpy() > 0.0).all())
-        rows, cols, vals = (a.numpy() for a in term.stiffness_triplets())
+        term.linearize(state, None, exact=self.exact)
         K = np.zeros((3 * system.n, 3 * system.n))
-        for r, c, v in zip(rows, cols, vals):
-            K[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] += v
-        np.testing.assert_allclose(K, K.T, atol=1e-12 * abs(K).max())
-        nodes = sorted({*rows.tolist(), *cols.tolist()})
-        return system, term, state, u, K, [3 * k + d for k in nodes for d in range(3)]
+        nodes = set()
+        for triplets in term._tangent_triplets():
+            rows, cols, vals = (a.numpy() for a in triplets)
+            for r, c, v in zip(rows, cols, vals):
+                K[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] += v
+            nodes |= {*rows.tolist(), *cols.tolist()}
+        if not self.exact:
+            np.testing.assert_allclose(K, K.T, atol=1e-12 * abs(K).max())
+        return system, term, state, u, K, [3 * k + d for k in sorted(nodes) for d in range(3)]
 
     def test_tri3(self):
         system, term, state, u, K, dofs = self.setup("es_e1_segment_through_tri3", 0.22)
@@ -408,7 +422,8 @@ class TestStiffness(unittest.TestCase):
         def residual(v):
             moved = State(1.0, wp.array(v, dtype=wp.vec3d, device=DEVICE))
             term.update(moved)
-            wp.copy(term.weight, weight)  # W held
+            if not self.exact:
+                wp.copy(term.weight, weight)  # W held
             np.testing.assert_array_equal(term.facet.numpy(), facet)
             out = wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE)
             term.residual(moved, None, out)
@@ -420,7 +435,9 @@ class TestStiffness(unittest.TestCase):
             plus[j] += h
             minus[j] -= h
             column = -(residual(plus.reshape(-1, 3)) - residual(minus.reshape(-1, 3))) / (2 * h)
-            np.testing.assert_allclose(K[dofs, j], column[dofs], rtol=0, atol=1e-7 * abs(K).max(), err_msg=f"dof {j}")
+            np.testing.assert_allclose(
+                K[dofs, j], column[dofs], rtol=0, atol=self.tri3_tolerance * abs(K).max(), err_msg=f"dof {j}"
+            )
 
     def test_warped_quad4(self):
         system, term, state, u, K, dofs = self.setup("es_e2_segment_through_warped_quad4", 0.22)
@@ -428,11 +445,19 @@ class TestStiffness(unittest.TestCase):
         eps = float(term.penalty.numpy()[0])
         corners = list(term.nodes.numpy()[term.facets.numpy()[0]])
         edge = list(term.edge.numpy())
-        weight = term.weight.numpy()
+        held = term.weight.numpy()
+        segments = term.segments.numpy()
 
         def force(v):
             """The force of both wire nodes, on (wire nodes, facet nodes)."""
             x = X + v.reshape(-1, 3)
+            weight = held
+            if self.exact:  # W at these positions: half of each segment at the node
+                weight = np.zeros(len(edge))
+                for a, b in segments:
+                    half = np.linalg.norm(x[edge[b]] - x[edge[a]]) / 2
+                    weight[a] += half
+                    weight[b] += half
             out = np.zeros((2 + 4, 3))
             for i, e in enumerate(edge):
                 f = closest_point_force(x[e], x[corners], eps, float(weight[i])).reshape(5, 3)
@@ -457,6 +482,111 @@ class TestStiffness(unittest.TestCase):
         np.testing.assert_allclose(out.numpy().ravel()[order], expect, rtol=0, atol=1e-6 * abs(expect).max())
 
 
+class TestExactTangent(TestStiffness):
+    """The tangent the adjoint solves with, `linearize(..., exact=True)`:
+    FEBio's stiffness plus the change of W, against central differences of
+    the force with W free (at the positions). Measured 5e-11 (tri3) and
+    7e-8 (quad4); FEBio's stiffness alone is 0.36 off on the tri3, which
+    `test_febio_stiffness_is_not_the_derivative` holds."""
+
+    exact = True
+    tri3_tolerance = 1e-8
+
+    def test_febio_stiffness_is_not_the_derivative(self):
+        system, term, state, u, K, dofs = self.setup("es_e1_segment_through_tri3", 0.22)
+        exact = K[np.ix_(dofs, dofs)]
+        term.linearize(state, None, exact=False)
+        febio = np.zeros_like(K)
+        for r, c, v in zip(*(a.numpy() for a in term.stiffness_triplets())):
+            febio[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] += v
+        self.assertGreater(abs(febio[np.ix_(dofs, dofs)] - exact).max(), 0.1 * abs(exact).max())
+
+
+#: The contact's, the support's and the wire's.
+PARAMETERS = ["wire_on_facet.penalty", "Support.material", "Wire.material", "Wire.area"]
+
+
+def free_wire(case, wire, driven):
+    """The input of `case` with only the wire node `driven` moved in z and
+    the other free in z, so that the change of the weights W with the
+    segment's length enters the free block (with both driven it does not)."""
+    text = (CASES / json.loads((CASES / "febio" / f"{case}.json").read_text())["input"]).read_text()
+    node_set = f'<NodeSet name="wire">{wire}</NodeSet>'
+    assert node_set in text
+    text = text.replace(node_set, f'{node_set}\n\t\t<NodeSet name="driven">{driven}</NodeSet>')
+    text = text.replace('<bc name="wire_z" node_set="wire"', '<bc name="wire_z" node_set="driven"')
+    return read_feb_string(text)
+
+
+def pressing(model):
+    """The system of `model` run to t = 0.5 (10 time steps), where both wire
+    nodes press on the facet, with its kept States."""
+    model.steps[0].control.child("solver").set("dtol", 1e-11)
+    model.steps[0].control.set("time_steps", 10)
+    system = build_system(model, device=DEVICE)
+    _, states = run(system, keep_states=True)
+    record = states[-1].restart.terms[the_term(system).name]
+    np.testing.assert_array_equal(record["facet"], [0, 0])
+    assert (record["gap"] > 0.0).all()
+    return system, states
+
+
+def largest_displacement(system, u):
+    k = np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)
+
+    def output(u, k=k):
+        dJ = np.zeros_like(u)
+        dJ[k] = 1.0
+        return float(u[k]), dJ
+
+    return output
+
+
+class TestGradients(unittest.TestCase):
+    """The adjoint, with the pairing of the kept State held, against
+    differences: the largest free displacement (the free wire node's z) with
+    respect to `penalty`, the support's material and the wire's material and
+    area. Leaving the change of W out of the adjoint's tangent puts them
+    1.3e-2 (E1) and 5e-3 (E2) off."""
+
+    def assert_rows(self, rows, rtol):
+        checked = [row for row in rows if row.adjoint != 0.0]
+        self.assertIn("wire_on_facet.penalty", {row.parameter for row in checked})
+        for row in checked:
+            self.assertLess(row.relative_error, rtol, msg=f"{row.parameter} {row.index}")
+
+    def test_equilibrium_tri3(self):
+        """E1 with the upper wire node free in z: differences of the
+        equilibrium at the State; measured 2e-6."""
+        system, states = pressing(free_wire("es_e1_segment_through_tri3", "5,6", 5))
+        output = largest_displacement(system, states[-1].u.numpy())
+        rows = check_equilibrium_gradients(system, states[-1], output, rel_step=1e-4, parameters=PARAMETERS)
+        self.assert_rows(rows, 1e-5)
+
+    def test_run_warped_quad4(self):
+        """E2 with the upper wire node free in z: differences of the whole
+        run; measured 2e-5. Not of the equilibrium at the State: the closest
+        point on a quad4 stops at FEBio's tolerance and holds (r, s) for a
+        small change (1e-3 off; docs/design/contact.md)."""
+        system, states = pressing(free_wire("es_e2_segment_through_warped_quad4", "9,10", 9))
+        output = largest_displacement(system, states[-1].u.numpy())
+        self.assert_rows(check_parameter_gradients(system, output, rel_step=1e-4, parameters=PARAMETERS), 1e-4)
+
+    def test_state_without_record_is_refused(self):
+        _, model = load("es_e1_segment_through_tri3")
+        system = build_system(model, device=DEVICE)
+        state = State(0.5, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+        with self.assertRaisesRegex(NotImplementedError, "restart record"):
+            hold_history(system, state)
+
+    def test_forward_sensitivities_are_refused(self):
+        _, model = load("es_e1_segment_through_tri3")
+        system = build_system(model, device=DEVICE)
+        state = State(0.5, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+        with self.assertRaisesRegex(NotImplementedError, "the adjoint"):
+            parameter_sensitivity(system, state, unit_directions(system, PARAMETERS))
+
+
 class TestCoverage(unittest.TestCase):
     def test_seg_up_is_refused(self):
         _, model = load("es_e1_segment_through_tri3")
@@ -472,14 +602,6 @@ class TestCoverage(unittest.TestCase):
         status, note = ets.inspect_constraint(record, model)
         self.assertEqual(status, IMPLEMENTED)
         self.assertIn("tolerance, minaug, maxaug: no effect", note)
-
-    def test_adjoint_names_form_a(self):
-        """Until stage E-G the adjoint refuses FEBio's type and names
-        FEBio-Warp's own type, which has gradients."""
-        _, model = load("es_e1_segment_through_tri3")
-        system = build_system(model, device=DEVICE)
-        with self.assertRaisesRegex(NotImplementedError, "'edge-to-surface sliding'"):
-            hold_history(system, None)  # refused before the State is read
 
 
 if __name__ == "__main__":
