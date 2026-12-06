@@ -406,8 +406,13 @@ class EdgeToSurfaceSliding(Term):
         return self._stepped
 
     element_type = "contact"
-    #: The adjoint refuses a system with this term (stage E-G of Handoff AE).
+    #: The adjoint refuses a system with this term (stage E-G of Handoff AE),
+    #: and names the route to gradients today.
     adjoint_ready = False
+    adjoint_refusal = (
+        "FEBio's edge-to-surface sliding contact has no gradients yet; FEBio-Warp's own type "
+        "'edge-to-surface sliding' (contact/edge_sliding.py) has them"
+    )
 
     def __init__(self, record, model, fields, device):
         self.name = record.name or record.type

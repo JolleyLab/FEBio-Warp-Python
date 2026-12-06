@@ -32,6 +32,7 @@ from febio_warp.assembly.system import State
 from febio_warp.contact import edge_to_surface_sliding as ets
 from febio_warp.coverage import IMPLEMENTED
 from febio_warp.io import read_feb
+from febio_warp.sensitivity.adjoint import hold_history
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 AGREE = 1e-9
@@ -456,6 +457,14 @@ class TestCoverage(unittest.TestCase):
         status, note = ets.inspect_constraint(record, model)
         self.assertEqual(status, IMPLEMENTED)
         self.assertIn("tolerance, minaug, maxaug: no effect", note)
+
+    def test_adjoint_names_form_a(self):
+        """Until stage E-G the adjoint refuses FEBio's type and names
+        FEBio-Warp's own type, which has gradients."""
+        _, model = load("es_e1_segment_through_tri3")
+        system = build_system(model, device=DEVICE)
+        with self.assertRaisesRegex(NotImplementedError, "'edge-to-surface sliding'"):
+            hold_history(system, None)  # refused before the State is read
 
 
 if __name__ == "__main__":
