@@ -435,7 +435,7 @@ def part_nodal_mass(model, block, fields) -> tuple:
     from ..constraints.rigid_parts import _quadrature
 
     density = float(model.material(model.domain_of(block.name).material).params.get("density", 1.0))
-    _, H, w = _quadrature(block, model.mesh.nodes)
+    _, H, w = _quadrature(block, model.mesh.nodes, model)
     nodal = np.zeros(len(model.mesh.nodes))
     np.add.at(nodal, block.connectivity, density * np.einsum("eq,qn->en", w, H))
     nodes = np.unique(block.connectivity)

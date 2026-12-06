@@ -142,6 +142,7 @@ DOMAINS = {
         "test_rigid_unknowns.py",
         "test_rigid_wall.py",
         "test_sliding_elastic.py",
+        "test_rigid_shells.py",
     ),
     "loads": (
         "test_body_force.py",

@@ -206,6 +206,11 @@ FEBio reference: a run of this code with the preset `febio_warp` is stored in `f
 not stored: they do not reproduce from run to run (December 4, 2026), and regenerate from `valve_clip`; and the mini clip's stage d with each strip in contact with itself and two chords (linear trusses) from each
 strip's free edge to a fixed papillary tip, `mc_clip_chords` (`generate_clip.py`, `chords_clip`), with no FEBio
 reference: a run of this code with the preset `febio_warp` is stored in `febio_warp/` (`MiniClipWithChords`);
+rigid bodies of shell elements, written by `generate_rigid_shells.py` from those inputs with a rigid hex8 part
+replaced by the tri3 shell of its outer surface (thickness 1, a placeholder): `rs_strip_moved_shell`,
+`rs_strip_joined_shell`, `rs_strip_joined_mixed` (the block and its shell as one body) and the mini clip with
+tri3 shell arms through its four stages, `rs_clip_a` to `rs_clip_d` (`febio_dev/`, at `a2a2bdac`, 8 threads;
+`tests/test_rigid_shells.py`; docs/design/rigid_bodies.md, section 16);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

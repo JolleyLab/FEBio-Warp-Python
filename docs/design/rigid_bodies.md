@@ -46,7 +46,7 @@ From the coverage report on `main` (`b3876c0`) and the inputs. All are refused t
 | A body with free components, `bc rigid`, `rigid_force` | `ri01` |
 | The same with `rigid_fixed`, `rigid_displacement`, `rigid_rotation` | `ri03`, `ri07`, `co42`, `ms04`, `sh16`; `dy05` (dynamic) |
 | `rigid_moment` | `sh42`, `sh44` |
-| A rigid shell part (quad4) | `ri09`, `sh01` |
+| A rigid shell part (quad4) | `ri09`, `sh01` (built: section 16; both take FEBio's steps and iterations, norm within 5e-12) |
 | `bc rigid` alone reported missing (to be read before they are counted) | `sh08`, `sh09` |
 | `rigid_rotation_vector`, `rigid_euler_angles` | `ri10`, `ri11` |
 | `rigid_cable` | `ri08` |
@@ -345,7 +345,7 @@ A moved body (`bk_rigid_lid_moved`, `bk_rigid_lid_top_level`) gives the same dis
 - **The composed rotation increment is written into the Newton loop's total increment**, which the convergence norm counts: one small addition to `newton.py`, a call of a term's `write_total_increment` where the beam's hook is called. No effect was measured on the cases above.
 - **Contact on a body with unknowns was refused at first.** The contact terms keep their stiffness in a matrix of their own, which the elimination did not carry (piece K1-5). It does since December 2: see "Since then" below.
 
-Not built yet: a `rigid` condition declared in a step (`ms04`), a dynamic step after a static one with such a body, initial velocities, clamped shell nodes and rigid shell parts (`sh42`, `sh44`, `sh16`, `ri09`, `sh01`), the load type `FOLLOW`, connectors other than the `rigid lock` (built since: section 14), outputs.
+Not built yet: a `rigid` condition declared in a step (`ms04`), a dynamic step after a static one with such a body, initial velocities, clamped shell nodes and rigid shell parts (`sh42`, `sh44`, `sh16`, `ri09`, `sh01`; rigid shell parts built since: section 16), the load type `FOLLOW`, connectors other than the `rigid lock` (built since: section 14), outputs.
 
 **Since then, on `main` (December 2 and 3).** The system carries the contact stiffness to a body with unknowns (`assembly/reduction.py`), and a sticky grasp by an arm that is free to turn is compared with FEBio (`st_grasp_free_arm`, `tests/test_rigid_contact.py`). Loads of type `TARGET` and loads with `relative` are read, in static and in dynamic steps (`bk_rigid_lid_target`, `bk_rigid_lid_target_dynamic`, `tests/test_rigid_unknowns.py`). Rigid materials that FEBio merges into one body are refused with the reason (`tests/test_rigid_refusals.py`). The status paragraphs of [constraints.md](constraints.md) have each of these as it was built.
 
@@ -405,3 +405,36 @@ Read from FEBio's source at the pin (`FEBioMech/FERigidLock.cpp`, `FERigidConnec
 - **FEBio's symmetric formats keep different triangles.** With symmetric storage the case still differed by one iteration in three time steps. `SkylineMatrix::Assemble` keeps the entries with column >= row, `CompactSymmMatrix::Assemble` (MKL Pardiso, the solver of the develop references) those with row >= column; both `add` and `set` keep the upper. The lock and the joint follow the skyline (section 14, item 5); with the lower triangle mirrored for the joint the case takes FEBio develop's iterations in all 20 time steps (measured). `sliding_pair.py` and `tied_elastic.py` follow Pardiso's lower triangle. Which one a term should follow depends on the build that made its reference; one choice for the whole code is open (question 32 of [open_questions.md](open_questions.md)). The stored case asks for a non-symmetric matrix, as the clip input does, where the question does not arise: FEBio's iterations in all 20 time steps, its log within 1.5e-12 and 7.2e-12 (CPU) and 1.5e-12 and 8.5e-12 (P100).
 
 **Gradients.** A model with a revolute joint now has bodies with unknowns, which the adjoint refuses; until now its body was geometry and the gradient was taken (`tests/test_rigid_refusals.py`, `GradientTests.test_a_joint`).
+
+## 16. Rigid bodies of shell elements (Handoff AG, piece AG3): built
+
+December 6, 2026. Read from FEBio develop `a2a2bda`: `FEBioMech/FERigidShellDomain.cpp`, `FERigidBody.cpp` (UpdateMass, UpdateCOM, UpdateMOI), `FESolidDomainFactory.cpp` and the shell rules of `FECore/FEElementTraits.cpp`.
+
+**What FEBio does.** A shell part of a rigid material is a `rigid-shell` domain (`FERigidShellDomain`; `rigid-shell-old` with the old shell formulation). It adds the displacement variable only, so its nodes have no shell unknowns. Its mass, center and inertia are integrated over the reference midsurface with the element's rule (FE_SHELL_TRI3G6, FE_SHELL_QUAD4G8), and `detJ0` is |dX/dr x dX/ds| times the thickness interpolated at the point. The rule has two levels through the thickness and the Jacobian no factor 1/2 for the thickness coordinate, so **the mass of a part is twice its area times its thickness times the density** (a 3 x 3 x 1 box surface of area 30, thickness 1, density 1: mass 60 in FEBio's log). The inertia is that of the midsurface points (no thickness term), moved to the body's center by the parallel axis rule as for solids. A part without a thickness has m_h0 0 and no mass. Question 35 of [open_questions.md](open_questions.md) asks whether the factor 2 is intended; it is followed here.
+
+**What is built.** `constraints/rigid_parts.py`: `_shell_quadrature` gives the points, shape functions and weights of a tri3 or quad4 rigid shell part by FEBio's rule, and `mass_properties`, `volume_centroid` and the nodal mass of a body force use it, so a rigid shell part enters a body with unknowns, a body the input moves, or a body of solid and shell parts. `center_of_mass` of the material overrides the center as for solids. The field table gives a rigid shell node no shell displacement (`discretization/fields.py`), and a rigid shell part sharing nodes with solids is not taken for a shell-solid interface (`compiled.py`: FindSSI looks at SSI shell domains only).
+
+**Refused.** A rigid shell part that moves and shares a node with a deformable shell: FEBio clamps the director there (the "clamped shell nodes" above), not built. A rigid shell part that turns with no thickness and no `center_of_mass`: no volume (FEBio would give it zero mass and a center at the origin).
+
+**Contact on its surface.** Checked with the contact potential (the rigid shell as the secondary) and `sticky` (the arm surfaces as the primary, `flip_secondary` and `gap_offset` as the clip has them). A facet of a shell part has the orientation of its node order: FEBio's surface normal and the side of `gap_offset` follow the facet as written, and so does this code. The cases below build each shell facet from an outward hex8 face, so the side is the one the solid arm had.
+
+**Cases** (`references/small_problems/generate_rigid_shells.py`, references of FEBio develop `a2a2bda`, `tests/test_rigid_shells.py`): inputs of `generate_clip.py` with a rigid hex8 part replaced by the tri3 shell of its outer surface, thickness 1 (a placeholder) and the material's density. `rs_strip_moved_shell` (moved and turned by the input, against a strip under a contact potential), `rs_strip_joined_shell` (a body with unknowns turned by a revolute joint), `rs_strip_joined_mixed` (the hex8 block and its tri3 shell as one body), and `rs_clip_a` to `rs_clip_d`, the mini clip with its arms as tri3 shells through its four stages (dynamic with mass damping, revolute joints, a contact potential on the posterior arm, sticky grasps, the release with locks and `TARGET` loads).
+
+| Case | Iterations (here = FEBio) | Logged displacement and stress, of the largest value |
+| --- | --- | --- |
+| `rs_strip_moved_shell` | 162 | 1.5e-12, 9e-12 |
+| `rs_strip_joined_shell` | 165 | 1.6e-12, 1.1e-11 |
+| `rs_strip_joined_mixed` | 165 | 1.6e-12, 1.3e-11 |
+| `rs_clip_a` | 102 | 2.3e-12, 1.8e-11 |
+| `rs_clip_b` | 254 | 4.1e-8, 5.8e-7 |
+| `rs_clip_c` | 455 | 3.7e-8, 2.0e-8 |
+| `rs_clip_d` | 508 | 7.1e-9, 3.8e-9 |
+
+On CPU and a Quadro RTX 8000 alike (the largest of the two in the table). The mass, center and inertia of every body agree with the values FEBio logs at the start to the six digits it prints.
+
+**For the clip geometry (Handoff AA, decision for MJ).** A clip surface from SlicerHeart can go into an input as rigid tri3 parts that FEBio also reads, with no tetrahedral fill. Its thickness and density then set the mass and inertia by FEBio's rule above; with `center_of_mass` given, they matter in dynamic steps only. The clip generator is not changed until MJ decides.
+
+**FEBio's suite.** `ri09` and `sh01`, each with a rigid quad4 shell part, now run and take FEBio's steps and iterations, with the solution norm within 5.1e-12 and 1.9e-12 (`tests/test_febio_suite.py`, EXACT). `sh16`, `sh42` and `sh44` stay refused: their rigid shells share nodes with deformable shells (clamped directors).
+
+**Gradients.** None new: a rigid shell part adds mass properties to a body, computed once on the host, as for solid parts. A body with unknowns is refused by the adjoint, as before.
+

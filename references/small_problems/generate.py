@@ -4226,6 +4226,10 @@ def main() -> None:
     from generate_clip import cases as clip_cases
 
     cases.update(clip_cases())
+    # Rigid bodies of shell elements, the clip arms among them (generate_rigid_shells.py).
+    from generate_rigid_shells import cases as rigid_shell_cases
+
+    cases.update(rigid_shell_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

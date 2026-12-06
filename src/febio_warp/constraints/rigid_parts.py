@@ -98,7 +98,8 @@ The `rigid revolute joint` (December 2026)
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
     body (`merged_materials`; refused). Initial conditions, the other load types, connectors other
-    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
+    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a rigid shell part that moves and shares
+    nodes with a deformable shell (a clamped director), and dropping the nodes of
     a rigid body from the field table.
 """
 
@@ -124,7 +125,7 @@ _COMPONENTS = ("Rx_dof", "Ry_dof", "Rz_dof", "Ru_dof", "Rv_dof", "Rw_dof")
 # The `dof` of a prescribed rigid condition -> index among the six components.
 _PRESCRIBED_DOF = {DISPLACEMENT: {"x": 0, "y": 1, "z": 2}, ROTATION: {"Ru": 3, "Rv": 4, "Rw": 5}}
 # Element types whose volume centroid is computed here.
-_CENTROID_TYPES = ("tet4", "hex8")
+_CENTROID_TYPES = ("tet4", "hex8", "tri3", "quad4")
 
 
 class RigidMotionError(ValueError):
@@ -554,47 +555,86 @@ def volume_centroid(model, material: str) -> np.ndarray:
 
     FEBio integrates the density over the elements (FERigidBody::UpdateCOM);
     with one density per body that is the volume centroid. tet4 exactly;
-    hex8 with the 2x2x2 Gauss rule, as FEBio's element.
+    hex8 with the 2x2x2 Gauss rule, as FEBio's element; tri3 and quad4
+    shells as FERigidShellDomain (`_shell_quadrature`).
     """
     volume, moment = 0.0, np.zeros(3)
     for b in model.mesh.blocks:
         if model.domain_of(b.name).material != material:
             continue
-        x = model.mesh.nodes[b.connectivity]
-        if b.febio_type == "tet4":
-            v = np.einsum("ei,ei->e", x[:, 1] - x[:, 0], np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0])) / 6.0
-            volume += v.sum()
-            moment += (v[:, None] * x.mean(axis=1)).sum(axis=0)
-        elif b.febio_type == "hex8":
-            g = 1.0 / np.sqrt(3.0)
-            signs = np.array(
-                [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
-                dtype=np.float64,
-            )
-            for point in signs * g:
-                N = 0.125 * np.prod(1.0 + signs * point, axis=1)
-                dN = 0.125 * np.stack(
-                    [signs[:, a] * np.prod(np.delete(1.0 + signs * point, a, axis=1), axis=1) for a in range(3)], axis=1
-                )
-                J = np.einsum("na,eni->eia", dN, x)
-                w = np.linalg.det(J)
-                volume += w.sum()
-                moment += (w[:, None] * np.einsum("n,eni->ei", N, x)).sum(axis=0)
-        else:
+        try:
+            x, _, w = _quadrature(b, model.mesh.nodes, model)
+        except RigidMotionError:
             raise RigidMotionError(
                 f"rigid body {material!r} turns and has no center_of_mass; the centroid of a "
                 f"{b.febio_type} part is not computed here"
-            )
+            ) from None
+        volume += w.sum()
+        moment += np.einsum("eq,eqi->i", w, x)
     if volume <= 0.0:
         raise RigidMotionError(f"rigid body {material!r} has no volume")
     return moment / volume
 
 
-def _quadrature(block, X: np.ndarray):
+#: In-plane points and weights of FEBio's rules for a shell, with the two
+#: points through the thickness summed (their shape functions and the
+#: Jacobian of a rigid shell do not depend on the thickness coordinate):
+#: FE_SHELL_TRI3G6, three points of weight 1/6 at each of two levels, and
+#: FE_SHELL_QUAD4G8, 2 x 2 points of weight 1 at each of two levels.
+_SHELL_RULES = {
+    "tri3": (np.array([[1 / 6, 1 / 6], [2 / 3, 1 / 6], [1 / 6, 2 / 3]]), np.full(3, 2 / 6)),
+    "quad4": (np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) / np.sqrt(3.0), np.full(4, 2.0)),
+}
+
+
+def _shell_shape(kind: str, r: float, s: float) -> tuple:
+    """(H (n,), dH/dr (n,), dH/ds (n,)) of a tri3 or quad4 shell at (r, s), FEBio's node order."""
+    if kind == "tri3":
+        return np.array([1 - r - s, r, s]), np.array([-1.0, 1.0, 0.0]), np.array([-1.0, 0.0, 1.0])
+    a, b = np.array([-1.0, 1.0, 1.0, -1.0]), np.array([-1.0, -1.0, 1.0, 1.0])
+    return 0.25 * (1 + a * r) * (1 + b * s), 0.25 * a * (1 + b * s), 0.25 * b * (1 + a * r)
+
+
+def _shell_quadrature(block, X: np.ndarray, model):
+    """The integration of a rigid shell part, as FERigidShellDomain has it.
+
+    FERigidShellDomain::detJ0 is |dX/dr x dX/ds| times the thickness
+    interpolated at the point, with no factor 1/2 for the thickness
+    coordinate, and the rule's weights sum over two levels through the
+    thickness: the mass of a part is twice its area times its thickness
+    times the density. Followed as it is (docs/design/rigid_bodies.md,
+    section 16). The positions are those of the midsurface (CalculateCOM
+    and CalculateMOI interpolate the nodes, m_r0). A part with no thickness
+    in the input has none (m_h0 0) and no mass.
+    """
+    from ..compiled import shell_thickness
+
+    kind = block.febio_type
+    x = X[block.connectivity]
+    try:
+        h = shell_thickness(model, block)
+    except ValueError:
+        h = np.zeros(block.connectivity.shape)
+    points, weights = _SHELL_RULES[kind]
+    H, w = [], []
+    for (r, s), W in zip(points, weights, strict=True):
+        Hq, Hr, Hs = _shell_shape(kind, r, s)
+        J0 = np.linalg.norm(np.cross(np.einsum("n,eni->ei", Hr, x), np.einsum("n,eni->ei", Hs, x)), axis=1)
+        H.append(Hq)
+        w.append(W * J0 * (h @ Hq))
+    H = np.array(H)
+    return np.einsum("qn,eni->eqi", H, x), H, np.stack(w, axis=1)
+
+
+def _quadrature(block, X: np.ndarray, model=None):
     """(positions (e, q, 3), shape functions (q, n), weights (e, q)) of the
     integration points of a tet4 or hex8 part in the reference
     configuration, by the rules FEBio gives these elements by default:
-    one point for a tet4 (FE_TET4G1), 2 x 2 x 2 for a hex8 (FE_HEX8G8)."""
+    one point for a tet4 (FE_TET4G1), 2 x 2 x 2 for a hex8 (FE_HEX8G8). A
+    tri3 or quad4 part of a shell domain (`model` given) by
+    `_shell_quadrature`."""
+    if model is not None and model.domain_of(block.name).kind == "ShellDomain" and block.febio_type in _SHELL_RULES:
+        return _shell_quadrature(block, X, model)
     x = X[block.connectivity]
     if block.febio_type == "tet4":
         H = np.full((1, 4), 0.25)
@@ -649,7 +689,7 @@ def mass_properties(model, material: str, center: np.ndarray | None = None) -> t
     for b in model.mesh.blocks:
         if _block_material(model, b) != material:
             continue
-        x, H, w = _quadrature(b, model.mesh.nodes)
+        x, H, w = _quadrature(b, model.mesh.nodes, model)
         w = density * w
         mass += w.sum()
         moment += np.einsum("eq,eqi->i", w, x)
@@ -945,13 +985,9 @@ def _reading(model) -> tuple:
             continue
         turns = any(how.kind != "fixed" for step in plan for how in step[3:])
         moves = any(how.kind != "fixed" for step in plan for how in step)
-        shells = [
-            b.name
-            for b in model.mesh.blocks
-            if model.domain_of(b.name).material == name and model.domain_of(b.name).kind == "ShellDomain"
-        ]
-        if moves and shells:
-            problems[name] = f"a rigid shell part that moves ({shells[0]}) is not read"
+        clamped = _clamped_shell_part(model, name)
+        if moves and clamped:
+            problems[name] = clamped
             continue
         center = None
         if turns:
@@ -984,6 +1020,30 @@ def _reading(model) -> tuple:
     return motions, problems, unknowns, locks
 
 
+def _clamped_shell_part(model, name: str) -> str:
+    """Why a rigid body that moves cannot be read for its shell parts, or "".
+
+    A node of a rigid shell part has no shell unknowns (FERigidShellDomain
+    adds the displacement only). Where it is also a node of a deformable
+    shell, FEBio clamps the director of that shell to the body; that is not
+    built here."""
+    rigid = set(rigid_materials(model))
+    deformable = set()
+    for b in model.mesh.blocks:
+        dom = model.domain_of(b.name)
+        if dom.kind == "ShellDomain" and dom.material not in rigid:
+            deformable.update(np.unique(b.connectivity).tolist())
+    for b in model.mesh.blocks:
+        dom = model.domain_of(b.name)
+        if dom.kind == "ShellDomain" and _block_material(model, b) == name:
+            if deformable.intersection(np.unique(b.connectivity).tolist()):
+                return (
+                    f"the rigid shell part {b.name!r} shares nodes with a deformable shell: the clamped "
+                    "director of those nodes is not built"
+                )
+    return ""
+
+
 def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
     """(RigidUnknown, None) for a body with open components that the rigid
     system can solve for, or (None, reason). An empty reason leaves the
@@ -997,13 +1057,9 @@ def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
                 f"step {model.steps[s].id}: a rotation component is prescribed and another is open; FEBio stops "
                 'with "Rigid body rotations cannot mix prescribed and free components"'
             )
-    shells = [
-        b.name
-        for b in model.mesh.blocks
-        if _block_material(model, b) == name and model.domain_of(b.name).kind == "ShellDomain"
-    ]
-    if shells:
-        return None, f"a rigid shell part with open components ({shells[0]}) is not read"
+    clamped = _clamped_shell_part(model, name)
+    if clamped:
+        return None, clamped
     declared = model.material(name).value("center_of_mass")
     try:
         mass, center, inertia, _, _ = mass_properties(
