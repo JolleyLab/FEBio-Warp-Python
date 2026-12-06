@@ -58,7 +58,15 @@ from ..constraints import (
 )
 from ..constraints import prestrain as prestrain_constraint
 from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns
-from ..contact import edge_sliding, edge_to_surface, sliding_elastic, sticky, tied, tied_elastic
+from ..contact import (
+    edge_sliding,
+    edge_to_surface,
+    edge_to_surface_sliding,
+    sliding_elastic,
+    sticky,
+    tied,
+    tied_elastic,
+)
 from ..contact.in_run import SMOOTH_TYPE as SMOOTH_POTENTIAL_TYPE
 from ..contact.in_run import TYPE as POTENTIAL_TYPE
 from ..contact.in_run import ContactPotentialInRun, inspect_contact, tier_of
@@ -497,6 +505,7 @@ def constraint_support(record, model):
         slide_line,
         edge_to_surface,
         edge_sliding,
+        edge_to_surface_sliding,
         prestrain_constraint,
         node_distance,
         linear_constraint_set,
@@ -1099,6 +1108,8 @@ def build_system(
                         augmentations.append(constraint)
                 if r.type == edge_sliding.TYPE:
                     terms.append(edge_sliding.EdgeSliding(r, model, fields, device))
+                if r.type == edge_to_surface_sliding.TYPE:
+                    terms.append(edge_to_surface_sliding.EdgeToSurfaceSliding(r, model, fields, device))
                 if r.type in edge_to_surface.TYPES:
                     tier = edge_to_surface.tier_of(r, contact)
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))

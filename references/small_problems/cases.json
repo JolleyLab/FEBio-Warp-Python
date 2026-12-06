@@ -1954,6 +1954,30 @@
   ]
  },
  {
+  "case": "es_e1_segment_through_tri3",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e2_segment_through_warped_quad4",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "hex8",
+   "quad4"
+  ]
+ },
+ {
   "case": "sh_cf_biaxial_tri3_t01_h10",
   "tier": 2,
   "tags": [

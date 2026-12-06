@@ -102,6 +102,7 @@ DOMAINS = {
         "test_contact_objectives.py",
         "test_contact_potential.py",
         "test_edge_to_surface.py",
+        "test_edge_to_surface_sliding.py",
         "test_sliding_elastic.py",
         "test_sliding_pair.py",
         "test_sticky.py",
