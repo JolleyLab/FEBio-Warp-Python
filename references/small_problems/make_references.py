@@ -78,6 +78,8 @@ KEEP_FILES = (
     "oe_shell_dynamic_static",
     "oe_three_field_dynamic_static",
     "oe_strip_rigid_block",
+    # The small TPVR deployment (generate_tpvr_deploy.py): PLOT_STEP_FINAL and two node_data files.
+    "tv_small_deploy",
 )
 
 RECORD = re.compile(

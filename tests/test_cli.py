@@ -84,6 +84,24 @@ class CommandLine(unittest.TestCase):
             code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--febio"])
             self.assertIn("Settings of this run: preset febio.", text)
 
+    def test_run_says_a_model_change_only_where_the_input_has_it(self):
+        """`contact` changes the model only through a contact potential: an
+        input with none gets no NOT FEBIO'S MODEL line under the preset that
+        sets it, and the fold, with one, does (above)."""
+        from febio_warp.__main__ import unused_areas
+        from febio_warp.io import read_feb
+
+        deploy = os.path.join(ROOT, "small_problems", "inputs", "tv_small_deploy.feb")
+        fold = os.path.join(ROOT, "small_problems", "inputs", "sh_self_contact_fold.feb")
+        self.assertEqual(unused_areas(read_feb(deploy)), ("contact",))
+        self.assertEqual(unused_areas(read_feb(fold)), ())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "hex8_pressure.xplt")
+            code, text = call(["run", PRESSURE, "-o", out, "--device", DEVICE, "--preset", "febio_warp"])
+            self.assertEqual(code, 0)
+            self.assertIn("Settings of this run: preset febio_warp.", text)
+            self.assertNotIn("NOT FEBIO'S MODEL", text)
+
     def test_run_writes_a_plot_file_that_agrees_with_febio(self):
         from febio_warp.io import read_xplt
 
