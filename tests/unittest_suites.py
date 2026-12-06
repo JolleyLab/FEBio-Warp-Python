@@ -40,6 +40,8 @@ DOMAINS = {
         "test_material_warp_fem.py",
         "test_febio_agreement_material_point.py",
         "test_element_axes.py",
+        "test_local_axes.py",
+        "test_pressure_model.py",
         "test_prestrain.py",
         "test_template_prestrain.py",
         "test_viscoelastic.py",
@@ -91,6 +93,7 @@ DOMAINS = {
         "test_fit_with_jacobian.py",
     ),
     "contact": (
+        "test_closest_point.py",
         "test_contact_element_pairs.py",
         "test_contact_febio_dev.py",
         "test_contact_from_model.py",
@@ -198,6 +201,7 @@ DOMAINS = {
         "test_truss_force_output.py",
         "test_valve_outputs.py",
         "test_plot_range.py",
+        "test_output_levels.py",
         "test_shell_energy.py",
     ),
     "valve": (
@@ -238,6 +242,8 @@ CI = (
     # materials
     "test_febio_agreement_material_point.MaterialPointAgreementTest.test_stress_and_tangent_match_febio",
     "test_element_axes.FebioAgreementTests.test_block_with_a_frame_per_element",
+    "test_pressure_model",
+    "test_local_axes",
     # elements
     "test_run_path.RunPath.test_agrees_with_febio",
     "test_tet4_dedicated.FebioAgreementTests.test_block_with_a_prescribed_displacement",
@@ -267,6 +273,7 @@ CI = (
     "test_equilibrate.Gradient.test_static_adjoint_at_a_re_equilibrated_state",
     # output
     "test_output_registry",
+    "test_output_levels",
     "test_log_data.ClosureOutputSectionTests.test_log_records_against_febio_log",
     # valve
     "test_valve_outputs.TrussStretchTests.test_truss_stretch_against_febio",

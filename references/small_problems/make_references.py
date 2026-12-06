@@ -66,6 +66,11 @@ KEEP_FILES = (
     "en_pressure_tri3",
     "en_pressure_quad4",
     "en_patch_mooney_rivlin",
+    # The plot and output levels (generate_tpvr_readers.py).
+    "bk_levels_step_final_zero0",
+    "bk_levels_step_final_zero1",
+    "bk_levels_mixed",
+    "bk_levels_final",
 )
 
 RECORD = re.compile(
