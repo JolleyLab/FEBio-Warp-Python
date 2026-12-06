@@ -46,12 +46,13 @@ Stiffness
     negative.
 
 History
-    Per node the kept facet (-1 while free) and (r, s), and the same at the
-    last converged state. A time step that is tried again starts from the
-    facet and (r, s) of the last converged state (decision E2 of Handoff AE:
-    FEBio, as read, restores (r, s) but keeps the facet of the failed
-    attempt). Restart record {"facet": (P,) int32, "where": (P, 2) float64},
-    per node in the order of `edge_nodes`.
+    Per node the kept facet (-1 while free), (r, s), normal and gap, and the
+    same at the last converged state. A time step that is tried again starts
+    from (r, s), normal and gap of the last converged state and keeps the
+    facet of the failed attempt's last update, as FEBio does (its dump does
+    not hold the facet; decision E2 of Handoff AE, case E7). Restart record
+    {"facet": (P,) int32, "where": (P, 2), "normal": (P, 3), "gap": (P,)
+    float64}, per node in the order of `edge_nodes`.
 
 Gradients
     Refused (`adjoint_ready` False) until stage E-G of Handoff AE.
@@ -378,6 +379,10 @@ def _apply_blocks(
 # the term
 
 
+#: The per-node data of the last converged state, as `restart_data` names it.
+_RESTART = ("facet", "where", "normal", "gap")
+
+
 class EdgeToSurfaceSliding(Term):
     """One `edge-to-surface sliding contact` constraint of a model.
 
@@ -451,7 +456,7 @@ class EdgeToSurfaceSliding(Term):
         self._factor = 1.0
         # Per edge node: the facet (-1 while free), (r, s), the normal, the
         # gap, the weight W and the traction of the last residual; and the
-        # facet and (r, s) of the last converged state.
+        # facet, (r, s), normal and gap of the last converged state.
         P = self.count
         self.facet = wp.full(P, -1, dtype=wp.int32, **on)
         self.where = wp.zeros(P, dtype=wp.vec2d, **on)
@@ -459,7 +464,7 @@ class EdgeToSurfaceSliding(Term):
         self.gap = wp.zeros(P, dtype=f64, **on)
         self.weight = wp.zeros(P, dtype=f64, **on)
         self.traction = wp.zeros(P, dtype=f64, **on)
-        self._kept = (wp.clone(self.facet), wp.clone(self.where))
+        self._kept = (wp.clone(self.facet), wp.clone(self.where), wp.clone(self.normal), wp.clone(self.gap))
         self._active_host = np.zeros(0, dtype=np.int32)
         self._active = wp.zeros(0, dtype=wp.int32, **on)
         self.found = 0
@@ -478,33 +483,44 @@ class EdgeToSurfaceSliding(Term):
         self.found = len(index)
 
     def _restore(self) -> None:
-        wp.copy(self.facet, self._kept[0])
+        """(r, s), the normal and the gap of the last converged state; the
+        facet stays the one of the last update. FEBio writes the point data
+        before a time step and reads it back after a failure
+        (FEE2SSlidingContactPoint::Serialize: the gap, the multipliers, the
+        normal and (r, s)); the facet is a pointer and is not written, so a
+        retried time step goes on from the failed attempt's facet (decision
+        E2 of Handoff AE; case E7; open_questions.md)."""
         wp.copy(self.where, self._kept[1])
+        wp.copy(self.normal, self._kept[2])
+        wp.copy(self.gap, self._kept[3])
         self._set_active()
 
     def begin_time_step(self) -> None:
-        """A time step, or a new try of one, starts from the facets and (r, s)
-        of the last converged state (decision E2 of Handoff AE)."""
+        """A time step, or a new try of one, starts from the state the
+        last converged one left (`_restore`)."""
         self._stepped = True
         self._restore()
 
     def commit(self, trial_history: Any) -> None:
-        wp.copy(self._kept[0], self.facet)
-        wp.copy(self._kept[1], self.where)
+        for kept, now in zip(self._kept, (self.facet, self.where, self.normal, self.gap), strict=True):
+            wp.copy(kept, now)
 
     def rollback(self) -> None:
         self._restore()
 
     def restart_data(self) -> dict | None:
-        return {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+        # The facet too: a run read back from a restart has no failed attempt to take it from.
+        return {name: kept.numpy().copy() for name, kept in zip(_RESTART, self._kept, strict=True)}
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
         if data is None:
             self._kept[0].fill_(-1)
-            self._kept[1].zero_()
+            for kept in self._kept[1:]:
+                kept.zero_()
         else:
-            self._kept[0].assign(data["facet"])
-            self._kept[1].assign(data["where"])
+            for name, kept in zip(_RESTART, self._kept, strict=True):
+                kept.assign(data[name])
+        wp.copy(self.facet, self._kept[0])
         self._restore()
 
     # -- Term ----------------------------------------------------------------
