@@ -521,7 +521,7 @@ def constraint_support(record, model):
 
 #: The constraint types that may be declared in a step: activated when the
 #: step starts, at the state it starts from, and not acting after it.
-STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE)
+STEP_CONSTRAINTS = (node_distance.TYPE, linear_constraint_set.TYPE, edge_to_surface_sliding.TYPE)
 
 
 def contact_records(model) -> list:
@@ -1108,8 +1108,6 @@ def build_system(
                         augmentations.append(constraint)
                 if r.type == edge_sliding.TYPE:
                     terms.append(edge_sliding.EdgeSliding(r, model, fields, device))
-                if r.type == edge_to_surface_sliding.TYPE:
-                    terms.append(edge_to_surface_sliding.EdgeToSurfaceSliding(r, model, fields, device))
                 if r.type in edge_to_surface.TYPES:
                     tier = edge_to_surface.tier_of(r, contact)
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))
@@ -1132,12 +1130,15 @@ def build_system(
                             "The same solution as with FEBio's stiffness since its commit e71ed38, which takes "
                             f'fewer iterations: build_system(model, slide_line_tangent="{FEBIO["slide_line_tangent"]}")',
                         )
-    # The node distance and the linear constraint set (FEDistanceConstraint,
-    # FELinearConstraintSet), at the top level or declared in a step: with
-    # the steps in which each acts (model/activity.py).
+    # The node distance, the linear constraint set and FEBio's edge-to-surface
+    # sliding contact (FEDistanceConstraint, FELinearConstraintSet,
+    # FEEdgeToSurfaceSlidingContact), at the top level or declared in a step:
+    # with the steps in which each acts (model/activity.py).
     for r, steps in records_and_steps(model, "constraint"):
         made = None
-        if r.type == node_distance.TYPE:
+        if r.type == edge_to_surface_sliding.TYPE:
+            made = edge_to_surface_sliding.EdgeToSurfaceSliding(r, model, fields, device)
+        elif r.type == node_distance.TYPE:
             made = node_distance.NodeDistance(r, model, fields, device)
         elif r.type == linear_constraint_set.TYPE:
             made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)

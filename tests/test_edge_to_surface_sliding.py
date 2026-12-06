@@ -39,6 +39,10 @@ AGREE = 1e-9
 FEBIO_ITERATIONS = {
     "es_e1_segment_through_tri3": [1] * 5 + [3] * 6 + [4, 3, 3, 3, 4] + [1] * 4,
     "es_e2_segment_through_warped_quad4": [1] * 5 + [3, 4, 4, 4, 5, 4, 4, 4, 3, 3, 4] + [1] * 4,
+    "es_e8_ring_released_in_tube": [1] * 10 + [4] * 10,
+    "es_e8_ring_released_in_tube_dynamic": [1] * 10 + [4] * 20,
+    "es_e9_ring_three_steps": [1] * 10 + [4, 4, 4, 4, 6] + [1] * 5 + [4, 1, 1, 1, 1],
+    "es_e9_ring_three_steps_dynamic": [1] * 10 + [4, 4, 4, 4, 6] + [4] * 6 + [3] * 4,
 }
 
 
@@ -78,6 +82,45 @@ class TestAgainstFEBio(unittest.TestCase):
 
     def test_segment_through_a_warped_quad4_facet(self):
         self.agree("es_e2_segment_through_warped_quad4")
+
+
+class TestInSteps(unittest.TestCase):
+    """Interfaces declared in a step (STEP_CONSTRAINTS): the first projection
+    is the first update of the step. Cases E8 and E9 of Handoff AE, shared
+    with the penalty form (generate_edge_sliding.py; FEBio 4.13.0 at e4df3f8
+    with MKL Pardiso, non-symmetric storage): a ring of beams crimped by
+    prescribed displacement and let out by a tri3 tube that moves out, E8
+    with the tube's interface declared in step 2, E9 with it in the model and
+    the vessel's quad4 lumen taking the ring by interfaces declared in steps
+    2 and 3. Every logged record in every state, relative to its largest
+    value, at 1e-9 (measured: 2.9e-12), and FEBio's iterations. The tube's
+    nodes are all prescribed, so their reaction is the ring's contact force,
+    which FEBio counts there (counts_in_reaction)."""
+
+    def agree(self, case):
+        ref, model = load(case)
+        self.assertTrue(inspect_model(model).runnable)
+        results = run(build_system(model, device=DEVICE))
+        self.assertEqual([s.iterations for s in results.states[1:]], FEBIO_ITERATIONS[case])
+        for record in ref["records"]:
+            field = "displacement" if record["data"][0] == "ux" else "reaction_force"
+            nodes = model.mesh.node_index(record["items"])
+            logged = np.array(record["values"])
+            ours = np.stack([getattr(s, field)[nodes] for s in results.states])
+            self.assertEqual(ours.shape, logged.shape)
+            self.assertLess(abs(ours - logged).max() / abs(logged).max(), AGREE, field)
+
+    def test_interface_declared_in_step_2(self):
+        self.agree("es_e8_ring_released_in_tube")
+
+    def test_interface_declared_in_step_2_dynamic(self):
+        self.agree("es_e8_ring_released_in_tube_dynamic")
+
+    def test_three_steps(self):
+        self.agree("es_e9_ring_three_steps")
+
+    def test_three_steps_dynamic(self):
+        self.agree("es_e9_ring_three_steps_dynamic")
 
 
 def closest_point_force(x, y, eps, W):

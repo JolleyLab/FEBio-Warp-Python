@@ -390,6 +390,10 @@ class EdgeToSurfaceSliding(Term):
 
     internal = False
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
+    #: FEBio assembles the force into its reaction at a prescribed component
+    #: (FEResidualVector::Assemble, m_Fr[-I - 2] -= fe[i]); seen in E9, where
+    #: the prescribed tube's reaction is the ring's contact force.
+    counts_in_reaction = True
     element_type = "contact"
     #: The adjoint refuses a system with this term (stage E-G of Handoff AE).
     adjoint_ready = False
