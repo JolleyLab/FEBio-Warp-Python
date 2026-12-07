@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gradients of end displacements of a whole run, by the adjoint, and their check by differences.
 
-    uv run tools/gradient_sweep.py grad IN.feb OUT.json --device cuda:0 --tol 1e-4 \
-        --output VesselNodesOfInterestTop --output VesselNodesOfInterestBottom
-    uv run tools/gradient_sweep.py fd IN.feb OUT.json --device cuda:0 --tol 1e-4 \
-        --output VesselNodesOfInterestTop --move Part15.material 0 1e-3 +1
+    uv run tools/gradient_sweep.py grad IN.feb OUT.json --preset PRESET --device DEVICE --tol TOL \
+        --output SET_A --output SET_B
+    uv run tools/gradient_sweep.py fd IN.feb OUT.json --preset PRESET --device DEVICE --tol TOL \
+        --output SET_A --move PART.material 0 1e-3 +1
 
 Each output is the sum of |u| over a node set at the end of the run. `grad` runs
 forward with the States kept, checks the residual on the free rows at some of
 the last step's States, and runs one reverse sweep (`run_gradient`) per output;
-it writes the gradients of every `.material` parameter. `fd` runs forward once
+it writes the gradient of every parameter of the system (`system.parameters()`),
+or of those whose key contains one of the `--parameter` strings. `fd` runs forward once
 with one parameter entry scaled by (1 + SIGN * REL) and writes the outputs; a
 central difference takes two such runs. `--move` may name several keys at once
 (repeat it), so that a constant shared by two domains moves in both.
@@ -18,8 +19,9 @@ central difference takes two such runs. `--move` may name several keys at once
 The States are only roots if the forward run converges tightly: `--tol` sets
 `dtol` and `etol` of every step, and the time steppers are removed (unless
 `--keep-steppers`) so that the differences run on the same time steps as the
-gradient (docs/design/sensitivity.md, section 15). The run uses
-`--preset febio_warp` unless `--preset febio` is given.
+gradient (docs/design/sensitivity.md, section 15). Nothing is chosen for
+the model here: `--preset` names one of the presets, and `--choice ARG=VALUE`
+(repeat) changes one area of it.
 
 An input without the named sets takes them from `--node-sets FILE`, a JSON
 object of set name to node ids of that input. Rows of `State.u` are field
@@ -36,7 +38,8 @@ import time
 import numpy as np
 import warp as wp
 
-from febio_warp.analysis.choices import FEBIO, FEBIO_WARP
+from febio_warp.analysis.choices import PRESETS
+from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb_string
 from febio_warp.sensitivity.over_steps import run_gradient
@@ -75,7 +78,9 @@ def main(argv=None):
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--tol", type=float, default=None, help="dtol and etol of every step")
     parser.add_argument("--keep-steppers", action="store_true", help="keep the input's time steppers")
-    parser.add_argument("--preset", choices=("febio_warp", "febio"), default="febio_warp")
+    parser.add_argument("--preset", choices=sorted(PRESETS), required=True)
+    parser.add_argument("--choice", action="append", default=[], metavar="ARG=VALUE", help="one area (repeat)")
+    parser.add_argument("--parameter", action="append", default=[], help="report keys containing this (repeat)")
     parser.add_argument("--output", action="append", required=True, help="a node set (repeat)")
     parser.add_argument("--node-sets", help="JSON: set name to node ids, for sets the input lacks")
     parser.add_argument("--move", nargs=4, action="append", default=[], metavar=("KEY", "INDEX", "REL", "SIGN"))
@@ -83,16 +88,24 @@ def main(argv=None):
         "--residual-after",
         type=float,
         default=None,
-        help="start time of the last step: check the residual at every 20th of its States (else the end only)",
+        help="start time of the last step: check the residual at its States (else the end only)",
     )
+    parser.add_argument("--residual-every", type=int, default=20, help="every n-th State after --residual-after")
     args = parser.parse_args(argv)
 
     model = read_feb_string(prepared_text(args.input, args.tol, not args.keep_steppers))
-    system = build_system(model, device=args.device, **(FEBIO_WARP if args.preset == "febio_warp" else FEBIO))
+    chosen = dict(PRESETS[args.preset])
+    for item in args.choice:
+        name, _, value = item.partition("=")
+        if name not in chosen:
+            raise SystemExit(f"--choice {item!r}: no area {name!r}")
+        chosen[name] = check_choice(name, value)
+    system = build_system(model, device=args.device, **chosen)
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)
-    info = {"input": args.input, "tol": args.tol, "mode": args.mode, "preset": args.preset}
+    info = {"input": args.input, "tol": args.tol, "mode": args.mode, "preset": args.preset, "choices": chosen}
+    wanted = lambda key: not args.parameter or any(p in key for p in args.parameter)
 
     for key, index, rel, sign in args.move:
         a = params[key].numpy().copy()
@@ -116,7 +129,7 @@ def main(argv=None):
         after = states[-1].time if args.residual_after is None else args.residual_after
         last = [k for k, s in enumerate(states) if s.time > after + 1e-9] or [len(states) - 1]
         residuals = []
-        for k in sorted(set(last[::20] + [last[-1]])):
+        for k in sorted(set(last[:: max(args.residual_every, 1)] + [last[-1]])):
             system.update(states[k])
             r = system.residual(states[k]).numpy()[free]
             residuals.append((float(states[k].time), float(np.abs(r).max()), float(np.linalg.norm(r))))
@@ -131,10 +144,8 @@ def main(argv=None):
             g = run_gradient(system, states, {-1: seed})
             wp.synchronize()
             info["sweep s"][name] = time.time() - t0
-            info["gradients"][name] = {
-                k: np.asarray(v).reshape(-1).tolist() for k, v in g.items() if k.endswith(".material")
-            }
-        info["values"] = {k: params[k].numpy().reshape(-1).tolist() for k in params if k.endswith(".material")}
+            info["gradients"][name] = {k: np.asarray(v).reshape(-1).tolist() for k, v in g.items() if wanted(k)}
+        info["values"] = {k: params[k].numpy().reshape(-1).tolist() for k in params if wanted(k)}
 
     with open(args.out, "w") as f:
         json.dump(info, f, indent=1)

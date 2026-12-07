@@ -28,10 +28,10 @@ class GradientSweep(unittest.TestCase):
     def test_adjoint_against_differences(self):
         """Measured 1e-8 apart (relative); held to 1e-6."""
         main = tool().main
-        common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
+        common = ["--preset", "febio_warp", "--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
-            main(["grad", str(INPUT), str(out / "g.json"), *common, "--residual-after", "0"])
+            main(["grad", str(INPUT), str(out / "g.json"), *common, "--residual-after", "0", "--parameter", "Part1."])
             grad = json.loads((out / "g.json").read_text())
             values = []
             for sign in ("1", "-1"):
@@ -43,6 +43,7 @@ class GradientSweep(unittest.TestCase):
         self.assertGreater(abs(expected), 0.0)
         self.assertLess(abs(found - expected), 1e-6 * abs(expected))
         self.assertLess(grad["residual (t, max |R| free, |R| free)"][-1][1], 1e-9)
+        self.assertTrue(all(k.startswith("Part1.") for k in grad["values"]))
 
 
 if __name__ == "__main__":
