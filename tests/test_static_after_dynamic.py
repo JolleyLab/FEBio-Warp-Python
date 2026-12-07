@@ -245,6 +245,43 @@ class WhatIsRefused(unittest.TestCase):
         self.assertIn("mass damping", entry.note)
 
 
+class BeamTests(unittest.TestCase):
+    """FEBio's beam in a static step between two dynamic ones:
+    `bm_static_after_dynamic` (the cantilevers of bm_cantilever_3d; FEBio
+    4.13.0 at e4df3f8 with MKL). FEBio's predictor runs on the nodes in the
+    static step, the angular velocity and acceleration of a beam node
+    included (FESolidSolver2::PrepStep; in the material frame of the node,
+    which for a linear rule is the spatial rule turned and turned back), and
+    no inertial force acts; the third step starts from what it left.
+    Measured on December 6, 2026, on CPU: 1.8e-12 of the largest
+    displacement, FEBio's iterations in every time step."""
+
+    def test_against_febio(self):
+        ref = json.loads((CASES / "febio" / "bm_static_after_dynamic.json").read_text())
+        deck = CASES / ref["input"]
+        self.assertEqual(hashlib.sha256(deck.read_bytes()).hexdigest(), ref["input_sha256"])
+        model = read_feb(deck)
+        self.assertTrue(inspect_model(model).runnable)
+        results = run(build_system(model, device=DEVICE))
+        logged = np.array(ref["records"][0]["values"])
+        mine = np.stack([s.displacement for s in results.states])
+        self.assertEqual(mine.shape, logged.shape)
+        np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-10 * abs(logged).max())
+        # FEBio 4.13.0's iterations in each time step, from its log.
+        febio = [4, 5, 5, 5, 5, 7, 1, 1, 1, 1, 7, 8, 7, 6, 6]
+        self.assertEqual([s.iterations for s in results.states[1:]], febio)
+
+    def test_our_beam(self):
+        """The line2 part as the invariant-beam: the run goes through, and
+        the static step ends in equilibrium where the loads are held (its
+        last time steps take one iteration each)."""
+        model = read_feb(CASES / "inputs" / "bm_static_after_dynamic.feb")
+        self.assertTrue(inspect_model(model, beams="invariant").runnable)
+        results = run(build_system(model, device=DEVICE, beams="invariant"))
+        self.assertEqual(len(results.states), 16)
+        self.assertEqual([s.iterations for s in results.states[7:11]], [1, 1, 1, 1])
+
+
 if __name__ == "__main__":
     wp.config.quiet = True
     unittest.main()

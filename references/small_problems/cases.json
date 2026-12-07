@@ -429,6 +429,16 @@
   ]
  },
  {
+  "case": "bm_static_after_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "static after dynamic",
+   "steps"
+  ]
+ },
+ {
   "case": "bm_spun_arm",
   "tier": 2,
   "tags": [

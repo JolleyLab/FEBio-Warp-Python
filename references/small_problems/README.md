@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred and ninety-one small FEBio 4.0 input files for features the FEBio test suite
+Four hundred and ninety-two small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -119,6 +119,8 @@ solver does not take the beam's non-symmetric stiffness) and holds FEBio's plot 
 about its base by a `prescribed rotation` on a load controller of type `math` (same build, same test file);
 the constants of the beam's section on load curves, `bm_cantilever_curves` and
 `bm_cantilever_curves_dynamic`, E stepping from 1 to 0.75 in the run (same build; `tests/test_beam_curves.py`);
+the beam in a static step between two dynamic ones, `bm_static_after_dynamic` (same build;
+`tests/test_static_after_dynamic.py`);
 FEBio's `edge-to-surface contact potential`, `bk_edge_on_plate`: the edge of a bar pressed onto a plate
 (`tests/test_edge_to_surface.py`, same build; docs/design/contact_in_run.md, section 9a);
 penta6 solids, `bk_penta6_block` (static) and `bk_penta6_dynamic` (with mass damping), 16 wedges under a
