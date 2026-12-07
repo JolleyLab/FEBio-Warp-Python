@@ -147,7 +147,7 @@ import warp as wp
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.status import NON_FINITE, OK
 from ..materials.uniaxial import UniaxialModel
-from .beam_domain import PARAMETERS, _fill_rows_cols, element_frames
+from .beam_domain import PARAMETERS, SectionCurves, _fill_rows_cols, element_frames
 from .fiber_beam_domain import section_rule
 from .point_history import PointHistory
 
@@ -445,7 +445,7 @@ def _write_row(
     vals[i] = block
 
 
-class InvariantBeamDomain(PointHistory, Term):
+class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     """A part of two-node beams of the strain-invariant form, with FEBio's
     linear section or with a section of fibers that follow a uniaxial law.
 
@@ -517,6 +517,7 @@ class InvariantBeamDomain(PointHistory, Term):
         self.X = wp.array(X, dtype=vec3d, **grad_on)
         self.params = wp.array(np.asarray(params, dtype=np.float64), dtype=f64, **grad_on)
         self.density = float(params[0])
+        self.live, self.curves = self.params, {}  # the section in use (SectionCurves)
         # A section of fibers: the rule, the law and one state per fiber.
         self.law = law
         self.fibers = 0
@@ -587,7 +588,7 @@ class InvariantBeamDomain(PointHistory, Term):
                 dim=(self.count, self.fibers),
                 inputs=[
                     self.fibers,
-                    self.params,
+                    self.live,
                     self.law_params,
                     self._xi,
                     self._eta,
@@ -602,7 +603,7 @@ class InvariantBeamDomain(PointHistory, Term):
             wp.launch(
                 _fiber_section,
                 dim=self.count,
-                inputs=[self.params, data["Gamma"], data["Kappa"], *sums],
+                inputs=[self.live, data["Gamma"], data["Kappa"], *sums],
                 outputs=[data["N"], data["M"], data["D"]],
                 device=self.device,
             )
@@ -610,7 +611,7 @@ class InvariantBeamDomain(PointHistory, Term):
         wp.launch(
             _linear_section,
             dim=self.count,
-            inputs=[self.params, data["Gamma"], data["Kappa"]],
+            inputs=[self.live, data["Gamma"], data["Kappa"]],
             outputs=[data["N"], data["M"], data["D"]],
             device=self.device,
         )
@@ -641,6 +642,7 @@ class InvariantBeamDomain(PointHistory, Term):
 
     def update(self, state: State) -> int:
         self._last_u = state.u
+        self.section_at(state.time)
         if self.history:
             # From the history the State holds, or the committed one.
             start = self._history_start(state)
@@ -773,6 +775,10 @@ class InvariantBeamDomain(PointHistory, Term):
 
     def parameters(self) -> dict:
         own = {"section": self.params, "reference_position": self.X}
+        if self.release is not None:
+            own["release_factor"] = self.release
+        if self.radius is not None:
+            own["wire_radius"] = self.radius
         if self.law is not None:
             own["law"] = self.law_params
         return own

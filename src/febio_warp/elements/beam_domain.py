@@ -136,6 +136,123 @@ MAX_NODES = 3
 _GAUSS = 1.0 / np.sqrt(3.0)
 
 
+@wp.kernel
+def _section_in_use(
+    params: wp.array(dtype=f64),
+    factors: wp.array(dtype=f64),
+    release: wp.array(dtype=f64),
+    released: int,
+    radius: wp.array(dtype=f64),
+    round_wire: int,
+    live: wp.array(dtype=f64),
+):
+    i = wp.tid()
+    value = params[i]
+    if round_wire != 0 and i >= 3:  # A, A1, A2, I1, I2 of a round wire
+        r2 = radius[0] * radius[0]
+        if i <= 5:
+            value = f64(wp.pi) * r2
+        else:
+            value = f64(wp.pi) * r2 * r2 / f64(4.0)
+    value = value * factors[i]
+    if released != 0 and (i == 1 or i == 2):  # E and G
+        value = value * release[0]
+    live[i] = value
+
+
+class SectionCurves:
+    """FEBio's load curve on a parameter of the section (`<E lc="1">`), and
+    the release of the simple nitinol level.
+
+    FESolver::InitStep calls FEModel::EvaluateLoadParameters before every
+    time step: a parameter with a load curve is set to the value of the
+    input times the curve at the time being solved, and the material reads
+    it in every evaluation after that. The section of FEElasticBeamMaterial
+    is total (N = E A Gamma), so a step in E acts on the whole strain at
+    once. Here the values of the input stay the parameter array, with its
+    gradient, and `live` is that array times the curve values, formed by a
+    kernel in `update` (on the tape of a reverse pass, so a gradient reaches
+    the values of the input). Without curves `live` is the array itself.
+
+    A curve on the density is refused, and on A, I1 or I2 in a dynamic
+    analysis: the mass is a constant of the system (analysis/steps.py,
+    `beam_coverage`).
+
+    A round wire (`set_wire_radius`, nitinol.round_wire): A, A1, A2, I1
+    and I2 follow one radius, a parameter with a gradient.
+
+    The release (`set_release`, materials/models/nitinol.py,
+    `effective_modulus_nitinol_beam`): after `release_time` E and G are
+    multiplied by `release_factor`, which is an array of its own, a
+    parameter with a gradient on a beam that has them. FEBio's form is a
+    STEP load curve with the points (release_time, 1) and (any later time,
+    factor) on E and on G: the same numbers.
+    """
+
+    release = None
+    release_time = 0.0
+    radius = None
+
+    def _make_live(self) -> None:
+        if self.curves or self.release is not None or self.radius is not None:
+            grad = getattr(self.params, "requires_grad", False)
+            self.live = wp.zeros(len(PARAMETERS), dtype=f64, device=self.device, requires_grad=grad)
+            self._factors = wp.ones(len(PARAMETERS), dtype=f64, device=self.device)
+            self._no_release = wp.ones(1, dtype=f64, device=self.device)
+            self._no_radius = wp.zeros(1, dtype=f64, device=self.device)
+        else:
+            self.live = self.params
+
+    def set_curves(self, curves: dict) -> None:
+        """curves: index in `PARAMETERS` -> load controller."""
+        self.curves = dict(curves)
+        self._make_live()
+
+    def set_release(self, release_time: float, release_factor: float) -> None:
+        """E and G times `release_factor` at every time after `release_time`."""
+        grad = getattr(self.params, "requires_grad", False)
+        self.release_time = float(release_time)
+        self.release = wp.array([float(release_factor)], dtype=f64, device=self.device, requires_grad=grad)
+        self._make_live()
+
+    def set_wire_radius(self, radius: float) -> None:
+        """A round wire: A = A1 = A2 = pi r^2 and I1 = I2 = pi r^4 / 4 from
+        `radius`, an array of its own (a parameter with a gradient on a beam
+        that has them). The five values of the input are replaced by those
+        of the radius, also where the mass reads them."""
+        grad = getattr(self.params, "requires_grad", False)
+        r = float(radius)
+        self.radius = wp.array([r], dtype=f64, device=self.device, requires_grad=grad)
+        values = self.params.numpy().copy()
+        values[3:6] = np.pi * r**2
+        values[6:8] = np.pi * r**4 / 4.0
+        self.params.assign(values)
+        self._make_live()
+
+    def section_at(self, time: float) -> None:
+        if not self.curves and self.release is None and self.radius is None:
+            return
+        factors = np.ones(len(PARAMETERS))
+        for i, curve in self.curves.items():
+            factors[i] = curve.value(time)
+        self._factors.assign(factors)
+        released = self.release is not None and time > self.release_time
+        wp.launch(
+            _section_in_use,
+            dim=len(PARAMETERS),
+            inputs=[
+                self.params,
+                self._factors,
+                self.release if released else self._no_release,
+                int(released),
+                self._no_radius if self.radius is None else self.radius,
+                int(self.radius is not None),
+            ],
+            outputs=[self.live],
+            device=self.device,
+        )
+
+
 def shape_functions(nodes: int) -> tuple:
     """(H, Hr): values and derivatives with respect to r of the shape
     functions at the two Gauss points, (2, nodes) each. line3 in FEBio's
@@ -532,7 +649,7 @@ def _all_finite(t: wp.array2d(dtype=vec3d), m: wp.array2d(dtype=vec3d), bad: wp.
         wp.atomic_add(bad, 0, 1)
 
 
-class BeamDomain(Term):
+class BeamDomain(SectionCurves, Term):
     """FEBio "linear-beam" on line2 or line3 elements.
 
     Args:
@@ -588,6 +705,7 @@ class BeamDomain(Term):
         )
         self.params = wp.array(np.asarray(params, dtype=np.float64), dtype=f64, **dev)
         self.density = float(params[0])
+        self.live, self.curves = self.params, {}  # the section in use (SectionCurves)
         identity = np.tile(np.eye(3), (E, POINTS, 1, 1))
         zeros3 = lambda: wp.zeros((E, POINTS), dtype=vec3d, **dev)
         # History of the points. `R` and `k` are those of the last update;
@@ -671,10 +789,11 @@ class BeamDomain(Term):
         )
 
     def update(self, state: State) -> int:
+        self.section_at(state.time)
         wp.launch(
             _update_points,
             dim=self.count,
-            inputs=[self.nodes, self.emap, self.Hr, self.L0, self.Q, self.X, state.u, self.params, self.R, self.k],
+            inputs=[self.nodes, self.emap, self.Hr, self.L0, self.Q, self.X, state.u, self.live, self.R, self.k],
             outputs=[self.G0, self.Gamma, self.Kappa, self.t, self.m],
             device=self.device,
         )
@@ -697,7 +816,7 @@ class BeamDomain(Term):
             wp.launch(
                 _inertial_residual,
                 dim=self.count,
-                inputs=[self.nodes, self.emap, self.H, self.L0, self.Q, self.params, self.R, state.v, state.a],
+                inputs=[self.nodes, self.emap, self.H, self.L0, self.Q, self.live, self.R, state.v, state.a],
                 outputs=[out],
                 device=self.device,
             )
@@ -726,7 +845,7 @@ class BeamDomain(Term):
                 self.H,
                 self.L0,
                 self.Q,
-                self.params,
+                self.live,
                 self.R,
                 self.Rp,
                 self.Ri,
@@ -751,7 +870,7 @@ class BeamDomain(Term):
         wp.launch(
             _stiffness,
             dim=self.count,
-            inputs=[self.nodes, self.H, self.Hr, self.L0, self.Q, self.params, self.R, self.G0, self.t, self.m],
+            inputs=[self.nodes, self.H, self.Hr, self.L0, self.Q, self.live, self.R, self.G0, self.t, self.m],
             outputs=[self.vals],
             device=self.device,
         )

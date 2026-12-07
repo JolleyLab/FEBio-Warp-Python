@@ -89,6 +89,7 @@ from ..elements.line_builders import (
     truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
+from ..loads.body_load import parts_of
 from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
@@ -134,6 +135,14 @@ def is_invariant_beam(block, dom, beams: str = "febio") -> bool:
     if block.febio_type != "line2":
         return False
     return asked == invariant_beam_domain.TYPE or (beams == "invariant" and asked in (None, beam_domain.TYPE))
+
+
+def body_force_on(model, part: str) -> bool:
+    """Whether a body force of the model, or of one of its steps, acts on the part."""
+    records = [*model.loads, *(r for step in model.steps for r in step.loads)]
+    return any(
+        r.type in (body_force.TYPE, body_force.GENERIC_TYPE) and part in (parts_of(r, model) or ()) for r in records
+    )
 
 
 def beam_coverage(model, block, dom, beams: str = "febio") -> list:
@@ -191,8 +200,39 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
         return rows + fiber_beam_coverage(material, dynamic)
     rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
     for c in material.params.children:
-        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)) or c.attrs.get("lc"):
+        lc = c.attrs.get("lc")
+        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)):
             rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", ""))
+        elif lc and not str(lc).isdigit():
+            rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc!r}"))
+        elif lc and not any(curve.id == int(lc) for curve in model.load_controllers):
+            rows.append(
+                ("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc} not found")
+            )
+        elif lc and c.tag == "A" and body_force_on(model, block.name):
+            # The body force reads the mass once, at the input's A.
+            rows.append(
+                (
+                    "material parameter",
+                    c.tag,
+                    NOT_SUPPORTED,
+                    f"material {material.name}",
+                    "on a load curve with a body force on the part: the force would not follow it",
+                )
+            )
+        elif lc and (c.tag == "density" or (dynamic and c.tag in ("A", "I1", "I2"))):
+            # The mass is a constant of the system (beam_domain.SectionCurves).
+            rows.append(
+                (
+                    "material parameter",
+                    c.tag,
+                    NOT_SUPPORTED,
+                    f"material {material.name}",
+                    "on a load curve: the mass would follow it",
+                )
+            )
+        elif lc:
+            rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", f"on load curve {lc}"))
         elif c.tag == "density" and not dynamic:
             rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
         else:
@@ -675,7 +715,7 @@ def select_domain(
         defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
         params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
         if is_invariant_beam(block, dom, beams):
-            return invariant_beam_domain.InvariantBeamDomain(
+            beam = invariant_beam_domain.InvariantBeamDomain(
                 block.name,
                 model.mesh.nodes[block.connectivity],
                 fields.entries_of("displacement", block.connectivity),
@@ -684,16 +724,26 @@ def select_domain(
                 fields.count,
                 device,
             )
-        return beam_domain.BeamDomain(
-            block.name,
-            block.febio_type,
-            model.mesh.nodes[block.connectivity],
-            fields.entries_of("displacement", block.connectivity),
-            fields.entries_of("rotation", block.connectivity),
-            params,
-            fields.count,
-            device,
+        else:
+            beam = beam_domain.BeamDomain(
+                block.name,
+                block.febio_type,
+                model.mesh.nodes[block.connectivity],
+                fields.entries_of("displacement", block.connectivity),
+                fields.entries_of("rotation", block.connectivity),
+                params,
+                fields.count,
+                device,
+            )
+        # FEBio's load curves on the section (beam_domain.SectionCurves).
+        beam.set_curves(
+            {
+                beam_domain.PARAMETERS.index(c.tag): model.load_controller(int(c.attrs["lc"]))
+                for c in material.params.children
+                if c.tag in beam_domain.PARAMETERS and c.attrs.get("lc")
+            }
         )
+        return beam
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
     three_field = is_three_field(model, block, dom)
