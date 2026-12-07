@@ -128,6 +128,43 @@ class RemeshFrame(unittest.TestCase):
         out, _ = self.remesh(text, subdivide=2, edge="frame")
         self.assertEqual(out.count("<line2 id="), 864)
 
+    def test_references_it_does_not_rewrite_are_refused(self):
+        """An element set of frame elements (every frame element gets a new
+        id), and a discrete set on a frame node that a coarser frame drops."""
+        frame = re.search(r'<Elements type="line2" name="Frame">(.*?)</Elements>', self.text, re.S).group(1)
+        first = re.search(r'<elem id="(\d+)">', frame).group(1)
+        with_set = self.text.replace("</Mesh>", f'<ElementSet name="few">{first}</ElementSet>\n\t</Mesh>', 1)
+        with self.assertRaisesRegex(ValueError, "ElementSet 'few'"):
+            self.remesh(with_set, subdivide=2)
+        before = {int(v) for v in re.findall(r"\d+", re.sub(r'<elem id="\d+">', "", frame))}
+        out, _ = self.remesh(self.text, length=3.0)
+        gone = sorted(before - {int(v) for v in re.findall(r'<node id="(\d+)">', out)})
+        self.assertTrue(gone)
+        pair = f'<DiscreteSet name="spring"><delem>{gone[0]},{min(before)}</delem></DiscreteSet>'
+        with_spring = self.text.replace("</Mesh>", pair + "\n\t</Mesh>", 1)
+        with self.assertRaisesRegex(ValueError, "DiscreteSet 'spring'"):
+            self.remesh(with_spring, length=3.0)
+        self.remesh(with_spring, subdivide=2)  # no node is dropped
+
+    def test_a_closed_chain_with_too_few_elements_is_refused(self):
+        """A ring of 36 elements (bends of 10 degrees, below the corner angle)
+        with no kept node: one line3 element, or two coincident line2 ones,
+        would close it."""
+        nodes = "".join(
+            f'\n\t\t\t<node id="{i + 1}">{float(np.cos(i * np.pi / 18))!r},{float(np.sin(i * np.pi / 18))!r},0</node>'
+            for i in range(36)
+        )
+        elems = "".join(f'\n\t\t\t<elem id="{i + 1}">{i + 1},{(i + 1) % 36 + 1}</elem>' for i in range(36))
+        text = (
+            '<febio_spec version="4.0"><Mesh><Nodes name="Ring">' + nodes + "\n\t\t</Nodes>"
+            '<Elements type="line2" name="Ring">' + elems + "\n\t\t</Elements></Mesh>"
+            '<MeshDomains><BeamDomain name="Ring" mat="m"/></MeshDomains></febio_spec>'
+        )
+        for element, length in (("line3", 100.0), ("line2", 3.0)):
+            with self.assertRaisesRegex(ValueError, "too few elements"):
+                self.remesh(text, length=length, element=element)
+        self.remesh(text, length=0.5)
+
     def test_coarser(self):
         """Coarser than the input: chords of the polyline, the dropped nodes
         gone from the Nodes section."""

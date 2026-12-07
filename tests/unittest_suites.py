@@ -67,6 +67,7 @@ DOMAINS = {
         "test_shell_energy.py",
     ),
     "beams": (
+        "test_remesh_frame.py",
         "test_beam.py",
         "test_beam_contact.py",
         "test_beam_febio.py",
@@ -167,7 +168,6 @@ DOMAINS = {
         "test_tangent_coloring.py",
         "test_tangent_scale.py",
         "test_measure_newton.py",
-        "test_remesh_frame.py",
         "test_augmentation_hook.py",
     ),
     "analysis": (

@@ -43,7 +43,11 @@ takes chords of it, a finer one points on it.
 
 Refused: a frame element that is not line2; a node set that holds part of
 the frame and a node of a chain that is dropped (cannot happen: such nodes
-are kept); an Edge list with a segment that is not a frame element.
+are kept); an Edge list with a segment that is not a frame element; a
+closed chain that would get too few elements; a reference this tool does
+not rewrite (a discrete set or a node_data log on a dropped frame node, an
+element set, an element_data log or mesh data on frame elements, which all
+get new ids).
 
 FEBio counterpart: none (FEBio Studio has mesh refinement of a part, not of
 a beam along its struts).
@@ -59,6 +63,35 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
 import numpy as np
+
+
+def refuse_outside_references(text, part, dropped, frame_elements):
+    """Refuse an input that names frame nodes or elements where this tool
+    does not rewrite them: a discrete set or a log list on a dropped node,
+    an element set, a log list or mesh data on a frame element (every frame
+    element gets a new id). Node sets, other parts and Edge lists are handled."""
+
+    def ids(body):
+        return {int(v) for v in re.findall(r"\d+", body)}
+
+    problems = []
+    for name, body in re.findall(r'<DiscreteSet name="([^"]*)"[^>]*>(.*?)</DiscreteSet>', text, re.S):
+        if ids(body) & dropped:
+            problems.append(f"DiscreteSet {name!r} names frame nodes that are dropped")
+    for body in re.findall(r"<node_data\b[^>]*>([^<]*)</node_data>", text):
+        if ids(body) & dropped:
+            problems.append("a node_data log lists frame nodes that are dropped")
+    for name, body in re.findall(r'<ElementSet name="([^"]*)"[^>]*>(.*?)</ElementSet>', text, re.S):
+        if ids(body) & frame_elements:
+            problems.append(f"ElementSet {name!r} names frame elements")
+    for body in re.findall(r"<element_data\b[^>]*>([^<]*)</element_data>", text):
+        if ids(body) & frame_elements:
+            problems.append("an element_data log lists frame elements")
+    for tag in re.findall(r"<ElementData\b[^>]*>", text):
+        if f'elem_set="{part}"' in tag:
+            problems.append(f"mesh data on the frame part {part!r}")
+    if problems:
+        raise ValueError("not remeshed: " + "; ".join(problems))
 
 
 def _ints(text: str) -> list[int]:
@@ -229,8 +262,10 @@ def remesh(
                 ids.append(next_node)
                 next_node += 1
             ids.append(path[-1])
-        if path[0] == path[-1] and len(ids) == 2:
-            raise ValueError(f"a closed chain at node {path[0]} would become one element: use a shorter length")
+        # A closed chain with at most one kept node needs at least three
+        # elements, or its elements repeat a node or each other.
+        if path[0] == path[-1] and len(ids) - 1 < (6 if line3 else 3):
+            raise ValueError(f"a closed chain at node {path[0]} would have too few elements: use a shorter length")
         frame_nodes.update(ids)
         # The original segment of each new one: the one that holds its middle,
         # by arc length (every new point lies on the original polyline).
@@ -248,6 +283,7 @@ def remesh(
             new_elems.extend(itertools.pairwise(ids))
         lengths.append(total / count)
     dropped = sorted(frame - frame_nodes)
+    refuse_outside_references(text, part, set(dropped), {i for i, _ in elems})
     # Text surgery, in the input's own line ends.
     nl = "\r\n" if "\r\n" in text else "\n"
     out = text
