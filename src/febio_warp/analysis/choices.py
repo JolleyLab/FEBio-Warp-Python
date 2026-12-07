@@ -326,10 +326,75 @@ CHOICES = (
         },
         why=(
             "FEBio's element is the default, so an input runs as FEBio runs it. The invariant beam is the frame "
-            "of the preset of this code (decision J1 of Handoff AJ, December 6, 2026): FEBio's beam keeps a point "
+            "of the preset of this code (December 6, 2026): FEBio's beam keeps a point "
             "rotation that depends on the iterates, by design, so no gradient passes through it "
             "(docs/design/beams.md, sections 6 and 12), and its two-node element is too stiff in bending on a "
             "coarse mesh"
+        ),
+    ),
+    Choice(
+        area="edge-to-surface sliding contact",
+        argument="edge_contact",
+        default="febio",
+        febio="febio",
+        febio_warp="closest",
+        changes_model=("closest",),
+        values={
+            "febio": (
+                "FEBio's interface (FEEdgeToSurfaceSlidingContact): a node of the edge is projected onto a facet "
+                "and pushed along that facet's normal. Where a node rests on the edge between two facets that make "
+                "a valley seen from the edge, the force jumps from one normal to the other as the node changes "
+                "facet, and the residual has no root there: Newton stalls, whatever the time step"
+            ),
+            "closest": (
+                "this code's `edge-to-surface sliding` (contact/edge_sliding.py) in its place: points along the "
+                "edge, a penalty on the distance to the closest point of the surface, whose direction turns "
+                "continuously across a valley between facets (at a ridge it jumps, as FEBio's does), and the exact "
+                "tangent. Not FEBio's interface: Gauss points of the segments in place of the nodes, a quad4 facet "
+                "as two triangles, a reach of the longest facet edge behind the surface, a rounded open rim (a point "
+                "beyond its width is free), no friction"
+            ),
+        },
+        why=(
+            "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
+            "that of this code's preset (December 6, 2026): on the remeshed TPVR baseline a wire node "
+            "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
+            "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
+            "residual, which the adjoint needs"
+        ),
+    ),
+    Choice(
+        area="line search",
+        argument="line_search",
+        default="febio",
+        febio="febio",
+        febio_warp="edge-contact",
+        values={
+            "febio": (
+                "FEBio's (FELineSearch): from the full step down, the first step whose work along the increment "
+                "is within lstol of the work at its start, by quadratic interpolation"
+            ),
+            "edge-contact": (
+                "\"bracket\" in a model with an edge-to-surface sliding contact (FEBio's interface or this code's), "
+                '"febio" in any other, including one whose edge contact is the edge-to-surface contact potential; '
+                "the run says which it uses (`line_search_in_use`)"
+            ),
+            "bracket": (
+                "the full step on FEBio's rule; where the work along it has the sign opposite to that at its start "
+                "(the step overshoots), its root between the two is bracketed until the work is within half of "
+                "that at the start (or lstol, if smaller); elsewhere FEBio's. A step below lsmin is not taken as "
+                "converged; lstol 0 switches it off, as FEBio's. The step length only: the same converged states"
+            ),
+        },
+        why=(
+            "FEBio's search is the default, so a run follows FEBio's iterates. With FEBio's lstol of 0.9 a "
+            "step that overshoots a wall the tangent does not see yet is cut to about a tenth at every "
+            "iteration, and the residual falls by a tenth an iteration: a wire sliding into the valley between "
+            "two facets ran out of reformations on a correct tangent, and passes with the bracket ("
+            "December 6, 2026; docs/design/beams.md, 'Robustness'). The preset has it only where the model has an "
+            'edge contact (MJ, December 7, 2026): it switches with edge_contact="closest", since FEBio\'s beam '
+            "stalls in the same valley; elsewhere (a clip, a valve) the bracket makes a release path depend on "
+            "rounding, and the preset keeps FEBio's search there"
         ),
     ),
     Choice(
@@ -369,6 +434,21 @@ DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: tangent in place of a `tangent_scale`. Not "the best": which settings are
 #: best depends on the model (Steve Maas, issue 70).
 FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
+#: The model types of an edge-to-surface sliding contact: FEBio's interface
+#: and this code's (contact/edge_to_surface_sliding.py, contact/edge_sliding.py).
+EDGE_CONTACT_TYPES = ("edge-to-surface sliding contact", "edge-to-surface sliding")
+
+
+def line_search_in_use(value: str, types) -> str:
+    """The line search a run uses: `value`, the choice, except "edge-contact",
+    which is "bracket" where `types` (the types of the model's contact and
+    constraint records) has an edge-to-surface sliding contact and "febio"
+    elsewhere."""
+    if value != "edge-contact":
+        return value
+    return "bracket" if set(types) & set(EDGE_CONTACT_TYPES) else "febio"
+
+
 #: The named sets a run can ask for.
 PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 

@@ -83,6 +83,8 @@ class CommandLine(unittest.TestCase):
             self.assertIn("Settings of this run: preset febio_warp.", text)
             self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
             self.assertIn("NOT FEBIO'S MODEL: contact interface 'self'", text)
+            # The fold has no edge contact: the preset keeps FEBio's line search, and says so.
+            self.assertIn('Line search in use: "febio" (line_search="edge-contact").', text)
             # A single option beside the preset comes first, and is said.
             code, text = call(
                 ["run", fold, "-o", out, "--device", DEVICE, "--preset", "febio_warp", "--contact", "febio-dev"]
@@ -92,6 +94,7 @@ class CommandLine(unittest.TestCase):
             self.assertNotIn("NOT FEBIO'S MODEL", text)
             code, text = call(["run", fold, "-o", out, "--device", DEVICE, "--febio"])
             self.assertIn("Settings of this run: preset febio.", text)
+            self.assertIn('Line search in use: "febio" (line_search="febio").', text)
 
     def test_run_says_a_model_change_only_where_the_input_has_it(self):
         """`contact` changes the model only through a contact potential: an
@@ -104,7 +107,7 @@ class CommandLine(unittest.TestCase):
         fold = os.path.join(ROOT, "small_problems", "inputs", "sh_self_contact_fold.feb")
         self.assertEqual(unused_areas(read_feb(deploy)), ("contact",))
         # The fold has no beam part: `beams` changes nothing there.
-        self.assertEqual(unused_areas(read_feb(fold)), ("beams",))
+        self.assertEqual(unused_areas(read_feb(fold)), ("edge_contact", "beams"))
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "hex8_pressure.xplt")
             code, text = call(["run", PRESSURE, "-o", out, "--device", DEVICE, "--preset", "febio_warp"])

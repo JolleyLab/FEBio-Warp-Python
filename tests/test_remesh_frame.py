@@ -10,8 +10,8 @@ of the partial node sets and their positions are kept; the frame's length
 along its struts is kept (straight struts here); the whole-frame set and the
 Edge list are rewritten to the new frame; line3 elements put their middle
 node at the middle of the arc; the result reads and is runnable. That FEBio
-reads it too was checked by FEBio runs of the subdivided and line3 frames
-(Handoff AJ, December 6, 2026; not in a test: no FEBio here).
+reads it too: the remeshed deployments tv_small_deploy_line2_L05, _line3_L05
+and _sub2 have FEBio references of their own (tests/test_tpvr_small_deploy.py).
 """
 
 import importlib.util
@@ -173,6 +173,43 @@ class RemeshFrame(unittest.TestCase):
         model = self.check(text, summary, "line2", length_rtol=1e-3)
         self.assertLess(summary["elements_after"], 432)
         self.assertEqual(len(model.mesh.nodes), len(self.model.mesh.nodes) - (405 - summary["nodes_after"]))
+
+
+class Manifest(unittest.TestCase):
+    """--check regenerates a manifest's outputs byte for byte."""
+
+    def test_check_of_a_small_manifest(self):
+        import hashlib
+        import json
+        import tempfile
+
+        rf = tool()
+        raw = DECK.read_bytes()
+        made = ROOT / "references" / "small_problems" / "inputs" / "tv_small_deploy_line3_L05.feb"
+        entry = {
+            "output": "x.feb",
+            "source": "tv_small_deploy.feb",
+            "source_sha256": hashlib.sha256(raw).hexdigest(),
+            "args": ["--length", "0.5", "--element", "line3"],
+            "output_sha256": hashlib.sha256(made.read_bytes()).hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d, "m.json")
+            path.write_text(json.dumps({"outputs": [entry]}))
+            self.assertEqual(rf.check(str(path), str(DECK.parent), d), [])
+            self.assertEqual(pathlib.Path(d, "x.feb").read_bytes(), made.read_bytes())
+            path.write_text(json.dumps({"outputs": [dict(entry, output_sha256="0" * 64)]}))
+            self.assertEqual(len(rf.check(str(path), str(DECK.parent))), 1)
+            path.write_text(json.dumps({"outputs": [dict(entry, source_sha256="0" * 64)]}))
+            self.assertIn("source", rf.check(str(path), str(DECK.parent))[0])
+
+    def test_the_tpvr_baseline_manifest(self):
+        import os
+
+        source = pathlib.Path(os.environ.get("FEBIO_MODEL_REPOSITORY", "/nonexistent"), "project_152")
+        if not source.is_dir():
+            self.skipTest("FEBIO_MODEL_REPOSITORY with project_152 is not here")
+        self.assertEqual(tool().check(str(ROOT / "tools" / "remeshed_tpvr_baseline.json")), [])
 
 
 if __name__ == "__main__":

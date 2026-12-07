@@ -82,6 +82,9 @@ class NewtonSettings:
     lsmin: float = 0.01
     lsiter: int = 5
     ls_check_jacobians: bool = False
+    # The run choice line_search (analysis/choices.py): "febio" (FELineSearch)
+    # or "bracket" (`bracket_line_search`). Not an input setting.
+    line_search: str = "febio"
     # The strategy between reformations (FENewtonSolver, FENewtonStrategy).
     # Read from the input always; followed only by a strategy made with
     # `strategy_from_settings` (nonlinear="input").
@@ -142,6 +145,13 @@ def _largest_move(du: wp.array(dtype=vec3d), largest: wp.array(dtype=wp.float64)
     """largest[0] = max over entries of |du|^2, on the device."""
     i = wp.tid()
     wp.atomic_max(largest, 0, wp.length_sq(du[i]))
+
+
+@wp.kernel
+def _largest_on_rows(du: wp.array(dtype=vec3d), rows: wp.array(dtype=wp.int32), largest: wp.array(dtype=wp.float64)):
+    """largest[0] = max over the given entries of |du|^2, on the device."""
+    i = wp.tid()
+    wp.atomic_max(largest, 0, wp.length_sq(du[rows[i]]))
 
 
 @wp.kernel
@@ -211,6 +221,84 @@ def line_search(settings: NewtonSettings, r0: float, evaluate):
         if n >= settings.lsiter:
             evaluate(smin)
             return smin
+
+
+#: The bracketing search: accept where |r(s) / r0| is below this, after at
+#: most BRACKET_STEPS evaluations between the two signs.
+BRACKET_TOLERANCE = 0.5
+BRACKET_STEPS = 10
+
+
+def bracket_line_search(settings: NewtonSettings, r0: float, evaluate):
+    """A line search that brackets the root of the work along the step, the
+    run choice line_search="bracket" (not FEBio's).
+
+    FEBio's search accepts the first step with |r(s) / r0| <= lstol (0.9 by
+    default), interpolating down from s = 1. Where the full step overshoots
+    a wall the tangent does not see yet (a wire that slides down a slope and
+    across the valley at its foot into the far side), r(1) has the sign
+    opposite to r0 and is large, and FEBio's rule takes s near 0.1 at every
+    iteration, so the residual falls by a tenth an iteration and the time
+    step runs out of reformations on a correct tangent (December
+    6, 2026; docs/design/beams.md, 'Robustness').
+
+    Here s = 1 is accepted on FEBio's rule (|r(1) / r0| <= lstol). Otherwise,
+    when r(1) and r0 differ in sign, the root of r between 0 and 1 is
+    bracketed (regula falsi, the trial kept 5 % inside the bracket, with a
+    bisection every third step) until |r(s) / r0| <= min(lstol,
+    BRACKET_TOLERANCE), at most BRACKET_STEPS evaluations; if none is
+    reached, the end of the bracket on the side of r0 (the step that still
+    does work) is taken, or, where no trial had the sign of r0, the trial
+    with the smallest |r| (which may be past the root). When r(1) has the sign of r0 FEBio's rule is
+    followed. With ls_check_jacobians a trial whose update fails (SolveError)
+    becomes the far end of the bracket, and a failure at s = 1 hands over to
+    FEBio's search, which halves the step. As with FEBio's search, lstol = 0
+    switches it off (the caller does not call it).
+
+    The step length only: the residual, the tangent and the converged state
+    are those of the model, and the adjoint is unchanged. The caller does
+    not count a step below lsmin as converged (`_solve_step`).
+    """
+    try:
+        r1 = evaluate(1.0)
+    except SolveError:
+        if not settings.ls_check_jacobians:
+            raise
+        return line_search(settings, r0, evaluate)
+    if abs(r1) < 1e-17 or abs(r1) <= settings.lstol * abs(r0):
+        return 1.0
+    if r1 * r0 > 0.0:
+        return line_search(settings, r0, evaluate)
+    tolerance = min(settings.lstol, BRACKET_TOLERANCE)
+    a, ra, b, rb = 0.0, r0, 1.0, r1
+    smin, rmin = 1.0, abs(r1)
+    last = 1.0
+    for k in range(BRACKET_STEPS):
+        if k % 3 == 2 or rb is None:
+            s = 0.5 * (a + b)
+        else:
+            s = a - ra * (b - a) / (rb - ra)
+            s = min(max(s, a + 0.05 * (b - a)), b - 0.05 * (b - a))
+        try:
+            r = evaluate(s)
+        except SolveError:
+            if not settings.ls_check_jacobians:
+                raise
+            b, rb, last = s, None, None  # the far end, where the update fails
+            continue
+        last = s
+        if abs(r) < rmin:
+            smin, rmin = s, abs(r)
+        if abs(r) <= tolerance * abs(r0):
+            return s
+        if r * ra > 0.0:
+            a, ra = s, r
+        else:
+            b, rb = s, r
+    s = a if a > 0.0 else smin
+    if s != last:
+        evaluate(s)
+    return s
 
 
 @wp.kernel
@@ -976,6 +1064,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     total_start = u_start if state0.rotation_total is None else state0.rotation_total
     moves = [t.max_move for t in system.terms if getattr(t, "max_move", None) is not None]
     max_move = min(moves) if moves else None
+    # A limit on the rotation of a node in one iterate, of a term that keeps
+    # the total rotation vector as its unknown (the invariant beam; not
+    # FEBio's). Path only: the converged states are those of the residual.
+    capped = [t for t in system.terms if getattr(t, "rotation_cap", None)]
+    rotation_cap = min(t.rotation_cap for t in capped) if capped else None
+    if capped:
+        cap_rows = wp.array(np.unique(np.concatenate([t.rotation_rows for t in capped])), dtype=wp.int32, device=device)
 
     def reform():
         # FENewtonSolver::ReformStiffness: at most max_refs in one time step.
@@ -1033,6 +1128,23 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)
+        alpha, solved = 1.0, None  # the cap's scaling of this iterate, and du as solved
+        if rotation_cap is not None and cap_rows.shape[0]:
+            # An increment that turns a node of such a term by more than the
+            # cap is scaled as a whole to it, before the line search, as if
+            # the solve had returned it: at a far iterate the exact tangent of
+            # that beam can be indefinite and return its near-null mode
+            # amplified (docs/design/beams.md, Robustness). One number comes
+            # back to the host.
+            turned = wp.zeros(1, dtype=wp.float64, device=device)
+            wp.launch(_largest_on_rows, dim=cap_rows.shape[0], inputs=[du, cap_rows], outputs=[turned], device=device)
+            largest = float(np.sqrt(turned.numpy()[0]))
+            if largest > rotation_cap:
+                alpha = rotation_cap / largest
+                if strategy.needs_direction:
+                    solved = wp.clone(du)  # the secant updates read the direction as solved
+                wp.launch(_scale, dim=n, inputs=[du, alpha], device=device)
+                say(f"   rotation increment {largest:.3g} rad capped to {rotation_cap:g}")
         if max_move is not None:
             # A rule of the contact potential made a rule of the step: no
             # node moves farther than R_out in one iterate, or a point could
@@ -1074,14 +1186,15 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             return inner(du, trial["R1"])
 
         if settings.lstol > 0:
-            step = line_search(settings, inner(du, rhs), evaluate)
+            search = bracket_line_search if settings.line_search == "bracket" else line_search
+            step = search(settings, inner(du, rhs), evaluate)
         else:
             step = 1.0
             evaluate(step)
         R1 = trial["R1"]
-        direction = du
+        direction = du if solved is None else solved
         if step != 1.0:
-            if strategy.needs_direction:
+            if strategy.needs_direction and solved is None:
                 direction = wp.clone(du)  # the direction as solved for
             wp.launch(_scale, dim=n, inputs=[du, step], device=device)  # du is now the step taken
         if is_rotation is None:
@@ -1127,6 +1240,17 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 ok = False
         if not ok and normR1 < settings.min_residual:
             ok = True
+        # The two rules of this code come after FEBio's min_residual, so that
+        # what they refuse is refused whatever the residual.
+        if settings.line_search == "bracket" and settings.lstol > 0 and step < settings.lsmin:
+            # The bracketing search can return a step below lsmin (a wall
+            # close ahead), which FEBio's replaces by 0.5: never taken as
+            # converged, whatever the strategy (bracket_line_search).
+            ok = False
+        if alpha < 1.0:
+            # A capped iterate is never taken as converged: its norms are of
+            # the scaled increment, and the states are to be roots.
+            ok = False
         STATS["iterations"] += 1
         say(
             f"  time {time:.6g} iteration {it + 1}: R {normR1:.6e} E {normE1:.6e} "
@@ -1182,7 +1306,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 normEm = normEi = normE1
                 normRi = normR1
                 force = True
-        if force or not strategy.update(step, du, rhs, R1, direction):
+        # The step taken is step * alpha of the direction as solved.
+        if force or not strategy.update(step * alpha, du, rhs, R1, direction):
             reform()
         R = R1
         it += 1

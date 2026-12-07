@@ -27,6 +27,36 @@ The interface
                  element by the shape functions; on the facet the opposite,
                  shared to its nodes by the barycentric coordinates of q
 
+    An open rim (an edge of one facet only, or a node on one): a point
+    whose closest point is there is past the rim. Its gap is to the plane
+    of that facet, h = d . m, and a taper rounds the rim off:
+
+        gap      g = h - rho
+        energy   E = eps w psi <-g>^2 / 2,  psi = (1 - s^2)^2 for s < 1, 0 beyond
+                 s = (distance from the rim in the facet's plane) / rim_width
+
+    The force is the gradient of E, with the turn of the facet's normal at
+    its nodes. E and the force are continuous across the rim edge (psi = 1
+    there, and the gap is that of the face) and across the plane, so the
+    force has no jump at the rim; a point further than `rim_width` beside
+    it carries nothing, as FEBio's form leaves a node that projects on no
+    facet. `rim_width` defaults to a quarter of the mean length of the open
+    edges (RIM_FRACTION); a setting of the input can give it, not the run
+    choice edge_contact="closest". Past a node of the rim the plane is that
+    of the facet the search finds (in single precision, so a tie between
+    two facets is decided by rounding); between two rim facets at an angle
+    the gap can jump there by the depth times (1 - cos angle), second order
+    in the angle, and none where they are flat. An interior ridge that ends
+    at a rim node has a jump of the same order (the distance on one side,
+    the plane on the other). With a radius rho above 0 the rule acts on the
+    side of the wire too (0 < h < rho): a wire that meets the rim edge-on is
+    pushed along the facet's normal, and one with rho above `rim_width`
+    overlaps the edge by up to rho - rim_width before a force. The signed
+    distance to the rim edge (what was here before December 7, 2026) jumped
+    by twice the distance from the rim where a point crossed the plane: a
+    wire held behind the end of a tube it never touched
+    (docs/design/beams.md, Robustness).
+
     Compression only: a point with a positive gap carries nothing (FEBio's
     `tension` 0). No friction: the force is along n, and the point slides
     freely over the surface. The closest point is taken on triangles (a
@@ -91,10 +121,14 @@ mat33d = wp.mat33d
 #: form answers to: FEBio's `edge-to-surface sliding contact` is FEBio's class
 #: under every preset (contact/edge_to_surface_sliding.py, decision F1).
 TYPE = "edge-to-surface sliding"
-_SETTINGS = ("penalty", "radius", "search_radius", "points_per_segment", "flip_secondary", "edgelist")
+_SETTINGS = ("penalty", "radius", "search_radius", "points_per_segment", "flip_secondary", "edgelist", "rim_width")
 _FACETS = ("quad4", "tri3")
 #: Nodes of a pair: the two of the edge element, the three of the triangle.
 SLOTS = 5
+#: The default width of the rounded rim, as a fraction of the mean length of
+#: the open edges: a narrow taper, so that a wire that runs on past the end
+#: of a tube (a frame beyond a crimping tube) is not held by it.
+RIM_FRACTION = 0.25
 
 
 def inspect_constraint(record, model):
@@ -128,6 +162,30 @@ def inspect_constraint(record, model):
         f"{FEBIO_WARP_ONLY}. A penalty on the gap between points of the edge and the facets they project onto: "
         "frictionless, compression only; what sliding-elastic does, with an edge for the primary surface"
     )
+
+
+def open_rim(triangles: np.ndarray, X: np.ndarray):
+    """(T,) the rim bits of each triangle (`_rim_bit`): bit i if the edge
+    opposite corner i is an edge of this triangle only, bit 3 + i if
+    corner i is on such an edge; and the mean length of those edges in the
+    reference positions X (0 without any)."""
+    T = len(triangles)
+    if T == 0:
+        return np.zeros(0, dtype=np.int32), 0.0
+    # Edge opposite corner i: corners (i + 1, i + 2).
+    edges = np.concatenate([triangles[:, [1, 2]], triangles[:, [2, 0]], triangles[:, [0, 1]]])
+    edges = np.sort(edges, axis=1).astype(np.int64)
+    _, inverse, counts = np.unique(edges, axis=0, return_inverse=True, return_counts=True)
+    opened = (counts[inverse.reshape(-1)] == 1).reshape(3, T).T  # (T, 3) by opposite corner
+    on_rim = np.zeros(int(triangles.max()) + 1, dtype=bool)
+    rim_edges = edges.reshape(3, T, 2).transpose(1, 0, 2)[opened]
+    on_rim[rim_edges.reshape(-1)] = True
+    bits = np.zeros(T, dtype=np.int32)
+    for i in range(3):
+        bits |= opened[:, i].astype(np.int32) << i
+        bits |= on_rim[triangles[:, i]].astype(np.int32) << (3 + i)
+    width = float(np.linalg.norm(X[rim_edges[:, 0]] - X[rim_edges[:, 1]], axis=1).mean()) if len(rim_edges) else 0.0
+    return bits, width
 
 
 def _search_radius(record) -> float:
@@ -200,6 +258,30 @@ def _find(
         face[k] = query.face
 
 
+@wp.func
+def _rim_bit(bary: vec3d, rim: int) -> int:
+    """1 if the closest point (barycentric coordinates `bary`, exact zeros
+    on an edge or at a corner) is on an open rim of the surface: an edge of
+    this triangle only, or a node on such an edge. `rim`: bit i for the edge
+    opposite corner i, bit 3 + i for corner i."""
+    zero = f64(0.0)
+    nz = 0
+    i = 0
+    j = 0
+    for c in range(3):
+        if bary[c] == zero:
+            nz += 1
+            i = c
+        else:
+            j = c
+    open_ = 0
+    if nz == 1:
+        open_ = (rim >> i) & 1
+    if nz == 2:
+        open_ = (rim >> (3 + j)) & 1
+    return open_
+
+
 @wp.kernel
 def _pairs(
     x: wp.array(dtype=vec3d),
@@ -208,6 +290,8 @@ def _pairs(
     weight: wp.array(dtype=f64),
     face: wp.array(dtype=wp.int32),
     triangles: wp.array2d(dtype=wp.int32),
+    rim: wp.array(dtype=wp.int32),
+    rim_width: f64,
     flip: f64,
     radius: wp.array(dtype=f64),
     penalty: wp.array(dtype=f64),
@@ -231,11 +315,50 @@ def _pairs(
     bary = closest_barycentric(p, a, b, c)
     d = p - (bary[0] * a + bary[1] * b + bary[2] * c)
     distance = wp.length(d)
-    m = flip * wp.normalize(wp.cross(b - a, c - a))
+    normal = wp.cross(b - a, c - a)
+    area2 = wp.length(normal)
+    m = flip * wp.normalize(normal)
+    eps = penalty[0] * factor
+    if _rim_bit(bary, rim[f]) == 1:
+        # Past an open rim: the rounded rim. The gap to the plane of the
+        # facet, h - rho, weighted by psi = (1 - s^2)^2, s the distance
+        # from the rim in that plane over the rim width; nothing beyond it.
+        h = wp.dot(p - a, m)
+        g = h - radius[0]
+        width2 = rim_width * rim_width
+        s2 = f64(1.0)
+        if width2 > f64(0.0) and area2 > f64(0.0):  # a degenerate facet holds nothing past its rim
+            s2 = (wp.dot(d, d) - h * h) / width2
+        if s2 >= f64(1.0):
+            gap[k] = f64(1.0e300)
+            return
+        gap[k] = g
+        if g < f64(0.0) and eps > f64(0.0):
+            psi = (f64(1.0) - s2) * (f64(1.0) - s2)
+            dpsi = f64(-2.0) * (f64(1.0) - s2)  # d psi / d s^2
+            # E = eps w psi g^2 / 2; its gradient is
+            #   eps w (psi g grad h + g^2 / 2 dpsi grad s^2), with
+            #   grad s^2 = (grad |d|^2 - 2 h grad h) / width^2
+            # and the closest point held on the rim (it minimizes |d|).
+            # grad h: m at p; at b and c through the turn of the normal
+            # (v the part of p - a in the plane); at a, minus the rest.
+            v = (p - a) - h * m
+            gb = (flip / area2) * wp.cross(c - a, v)
+            gc = (flip / area2) * wp.cross(v, b - a)
+            ga = -m - gb - gc
+            ch = eps * weight[k] * (psi * g - g * g * dpsi * h / width2)
+            cd = eps * weight[k] * g * g * dpsi / width2  # times grad |d|^2 / 2
+            force = -(ch * m + cd * d)  # on the point
+            fp[k, 0] = w0 * force
+            fp[k, 1] = w1 * force
+            fp[k, 2] = -(ch * ga - cd * bary[0] * d)
+            fp[k, 3] = -(ch * gb - cd * bary[1] * d)
+            fp[k, 4] = -(ch * gc - cd * bary[2] * d)
+            energy[k] = f64(0.5) * eps * weight[k] * psi * g * g
+        return
     side = wp.where(wp.dot(d, m) < f64(0.0), f64(-1.0), f64(1.0))
     g = side * distance - radius[0]
     gap[k] = g
-    eps = penalty[0] * factor
     if g < f64(0.0) and eps > f64(0.0):
         # On the surface itself (d = 0) the normal is the facet's.
         n = m
@@ -323,6 +446,65 @@ class EdgeSliding(Term):
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
+    @classmethod
+    def from_febio_form(cls, record, model, fields, device):
+        """This interface in place of FEBio's `edge-to-surface sliding
+        contact` (contact/edge_to_surface_sliding.py), the run choice
+        edge_contact="closest" (analysis/choices.py): the same edge list,
+        surface, penalty (FEBio's default 1 if absent, with its load curve)
+        and name, a wire of no radius, and a reach of the longest edge of the
+        surface's facets.
+
+        What differs from FEBio's form, beside the points (Gauss points of the
+        segments, not the nodes) and quad4 facets (two triangles):
+
+        - The force turns continuously across an edge between two facets that
+          make a valley seen from the wire, where FEBio's jumps from one
+          facet normal to the other. At a ridge seen from the wire the
+          closest point of a penetrating point jumps between the facets at
+          the bisector, so the direction jumps there as FEBio's does.
+        - Reach: a point further behind the surface than the longest facet
+          edge finds no face and carries no force. FEBio's form with
+          `search_radius` 0 has no such limit. A wire already deep in the
+          wall when the interface comes on is not held.
+        - An open rim: a point past the rim of the surface and within the
+          rim width beside it is held by the plane of the last facet, with a
+          force that tapers to nothing at that width (the rounded rim of the
+          module docstring); FEBio's form leaves such a node free.
+        - `search_tol`, `seg_up` and `search_radius` of the record have no
+          counterpart (the closest point is found anew at every update) and
+          are not read; `tolerance`, `minaug` and `maxaug` have no effect in
+          FEBio's form either. Friction (`fric_coeff`, of this code only) is
+          not built here and is refused (ValueError).
+        """
+        from ..model.model import Record
+        from .edge_to_surface_sliding import DEFAULTS as FEBIO_DEFAULTS
+
+        if float(record.get("fric_coeff", 0.0)) != 0.0:
+            raise ValueError(f'{record.name}: fric_coeff with edge_contact="closest" is not built')
+        surface = model.mesh.surfaces[record.attrs["surface"]]
+        X = np.asarray(model.mesh.nodes)
+        longest = 0.0
+        for facet in surface.facets:
+            ring = X[np.asarray(facet)]
+            longest = max(longest, float(np.max(np.linalg.norm(ring - np.roll(ring, 1, axis=0), axis=1))))
+        penalty = record.child("penalty")
+        children = [
+            Record(
+                "penalty",
+                dict(penalty.attrs) if penalty is not None else {},
+                float(record.get("penalty", FEBIO_DEFAULTS["penalty"])),
+            ),
+            Record("radius", {}, 0.0),
+            Record("search_radius", {}, longest),
+            Record("points_per_segment", {}, 2),
+            Record("edgelist", {}, str(record.get("edgelist"))),
+        ]
+        shim = Record(
+            "constraint", {"name": record.name, "surface": record.attrs["surface"], "type": TYPE}, None, children
+        )
+        return cls(shim, model, fields, device)
+
     def __init__(self, record, model, fields, device):
         self.name = record.name or record.type
         self.device = device
@@ -347,6 +529,12 @@ class EdgeSliding(Term):
                 triangles.append(e[[0, 2, 3]])
         triangles = np.array(triangles, dtype=np.int32)
         self._triangles = wp.array(triangles, dtype=wp.int32, **dev)
+        rim, width = open_rim(triangles, X)
+        self._rim = wp.array(rim, dtype=wp.int32, **dev)
+        #: The width of the rounded rim (the module docstring): the setting,
+        #: or RIM_FRACTION of the mean length of the open edges in the
+        #: reference.
+        self.rim_width = float(record.get("rim_width", RIM_FRACTION * width))
         self._flip = -1.0 if int(record.get("flip_secondary", 0)) else 1.0
         # Parameters, with gradients.
         self.penalty = wp.array([float(record.get("penalty"))], dtype=f64, requires_grad=True, **dev)
@@ -399,6 +587,8 @@ class EdgeSliding(Term):
                 self._weight,
                 self._face,
                 self._triangles,
+                self._rim,
+                float(self.rim_width),
                 self._flip,
                 self.radius,
                 self.penalty,

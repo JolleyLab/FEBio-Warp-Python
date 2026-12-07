@@ -496,6 +496,49 @@ def dynamic_cantilever(elements, kind=TYPE, element="line2", steps=40, loads=Non
     return text.replace("<pt>0,0</pt><pt>1,1</pt>", "<pt>0,0</pt><pt>1,1</pt><pt>1000,1</pt>")
 
 
+class RotationCap(unittest.TestCase):
+    """Newton scales an increment that turns a node by more than
+    ROTATION_CAP (1 rad) as a whole to it (solvers/nonlinear/newton.py;
+    beams.md, 'Robustness'). The half circle in two time steps: the first
+    iterate of each turns the tip by about pi / 2. The path changes, not the
+    states."""
+
+    def test_capped_run_ends_at_the_half_circle(self):
+        lines = []
+        system = build_system(read_feb_string(cantilever(8, HalfCircle.MOMENT, steps=2)), device=DEVICE, **FEBIO_4_13)
+        _, states = run(system, keep_states=True, log=lambda *a: lines.append(" ".join(map(str, a))))
+        self.assertTrue(any("capped to 1" in line for line in lines))
+        np.testing.assert_allclose(tip(system, states, "rotation"), [0.0, 0.0, np.pi], atol=1e-9)
+        reference = solve(cantilever(8, HalfCircle.MOMENT))[1][-1].u.numpy()
+        np.testing.assert_allclose(states[-1].u.numpy(), reference, rtol=0, atol=1e-9)
+
+    def test_gradient_through_a_capped_run(self):
+        system = build_system(read_feb_string(cantilever(6, THREE_D, steps=1)), device=DEVICE, **FEBIO_4_13)
+        lines = []
+        _, states = run(system, keep_states=True, log=lambda *a: lines.append(" ".join(map(str, a))))
+        self.assertTrue(any("capped to 1" in line for line in lines))
+        weights = np.random.default_rng(0).standard_normal((system.n, 3))
+        gradients, _ = parameter_gradient(system, states[-1], weights)
+
+        def output():
+            return float((weights * run(system, keep_states=True)[1][-1].u.numpy()).sum())
+
+        key = "Wire.section"
+        array = system.parameters()[key]
+        base = array.numpy().copy()
+        for index in [(1,), (2,), (6,), (7,)]:  # E, G, I1, I2
+            h = 1e-5 * abs(base[index])
+            values = []
+            for sign in (1.0, -1.0):
+                moved = base.copy()
+                moved[index] += sign * h
+                array.assign(moved)
+                values.append(output())
+            array.assign(base)
+            expected = (values[0] - values[1]) / (2.0 * h)
+            np.testing.assert_allclose(np.asarray(gradients[key])[index], expected, rtol=1e-5, err_msg=f"{key}{index}")
+
+
 class Dynamics(unittest.TestCase):
     """Dynamic steps: the consistent mass of the translations and one rotary
     inertia at each node (the module docstring of the element)."""
