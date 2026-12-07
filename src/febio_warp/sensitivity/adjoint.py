@@ -165,13 +165,15 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
-    if system.fields.relative_in_a_step():
+    if system.fields.relative_in_a_step() and not through_history:
         # The target of such a condition is the state its step starts from
-        # plus its value: a dependence on an earlier state that neither the
-        # adjoint of one state nor the sweep over steps follows yet.
+        # plus its value: a dependence on an earlier state that the adjoint
+        # of one state does not follow. The sweep over steps does
+        # (over_steps.py, "Conditions with relative").
         raise NotImplementedError(
-            "gradients through a prescribed condition with relative = 1 that is declared in a later step are "
-            "not built (its offset is the state the step starts from)"
+            "gradients through a prescribed condition with relative = 1 that is declared in a later step need "
+            "the sweep over the run (its offset is the state the step starts from): use "
+            "sensitivity.over_steps.run_gradient with every state of the run"
         )
     if state.v_material is not None:
         # A static step after a dynamic one (analysis/dynamics.py,
