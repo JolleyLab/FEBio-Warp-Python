@@ -161,6 +161,12 @@ TYPE = "invariant-beam"
 #: The length of a nodal rotation vector at which a converged time step is
 #: refused: 0.1 rad short of a whole turn, where dLambda/dtheta loses rank.
 WHOLE_TURN = 2.0 * np.pi - 0.1
+#: The largest rotation of a node in one Newton iterate, in rad: a larger
+#: increment is scaled as a whole to it (solvers/nonlinear/newton.py). Path
+#: only; docs/design/beams.md, Robustness. Above what a load step of the
+#: tests asks (a half circle in two steps, a 45-degree bend in three), where
+#: 0.5 stalled the bend; below the faults of the TPVR crimp (1.2 to 17).
+ROTATION_CAP = 1.0
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.
 SLOTS = 4
@@ -472,6 +478,8 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     #: iterate adds to: not FEBio's rule for a beam node (the module
     #: docstring). The system reads this (assembly/system.py).
     additive_rotations = True
+    #: Newton's limit on the rotation of a node in one iterate (ROTATION_CAP).
+    rotation_cap = ROTATION_CAP
 
     def __init__(
         self,
@@ -512,6 +520,9 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
         self.emap = wp.array(emap, dtype=wp.int32, **dev)
         # The rotation entries of the part's nodes, for the check of a whole turn.
         self._rotation_rows = np.unique(self.rotation_entries)
+        #: The same rows, and the largest rotation of a node in one Newton
+        #: iterate (Newton scales a larger increment as a whole to it).
+        self.rotation_rows = self._rotation_rows
         self._last_u = None
         # Differentiable parameters.
         self.X = wp.array(X, dtype=vec3d, **grad_on)
