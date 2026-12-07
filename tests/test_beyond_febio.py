@@ -38,6 +38,7 @@ OTHER_FORMS = {
     ("material_tangent", "exact"),
     ("solids", "warp.fem"),
     ("beam_retry", "restored"),
+    ("line_search", "bracket"),
 }
 #: Arguments of `build_system` that are neither a choice nor an addition.
 PLAIN_ARGUMENTS = {"model", "device"}

@@ -323,6 +323,64 @@ class EdgeSliding(Term):
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
+    @classmethod
+    def from_febio_form(cls, record, model, fields, device):
+        """This interface in place of FEBio's `edge-to-surface sliding
+        contact` (contact/edge_to_surface_sliding.py), the run choice
+        edge_contact="closest" (analysis/choices.py): the same edge list,
+        surface, penalty (FEBio's default 1 if absent, with its load curve)
+        and name, a wire of no radius, and a reach of the longest edge of the
+        surface's facets.
+
+        What differs from FEBio's form, beside the points (Gauss points of the
+        segments, not the nodes) and quad4 facets (two triangles):
+
+        - The force turns continuously across an edge between two facets that
+          make a valley seen from the wire, where FEBio's jumps from one
+          facet normal to the other. At a ridge seen from the wire the
+          closest point of a penetrating point jumps between the facets at
+          the bisector, so the direction jumps there as FEBio's does.
+        - Reach: a point further behind the surface than the longest facet
+          edge finds no face and carries no force. FEBio's form with
+          `search_radius` 0 has no such limit. A wire already deep in the
+          wall when the interface comes on is not held.
+        - An open rim: a point past the rim of the surface and behind the
+          plane of its last facets, within reach, is drawn to the rim edge;
+          FEBio's form leaves such a node free.
+        - `search_tol`, `seg_up` and `search_radius` of the record have no
+          counterpart (the closest point is found anew at every update) and
+          are not read; `tolerance`, `minaug` and `maxaug` have no effect in
+          FEBio's form either. Friction (`fric_coeff`, of this code only) is
+          not built here and is refused (ValueError).
+        """
+        from ..model.model import Record
+        from .edge_to_surface_sliding import DEFAULTS as FEBIO_DEFAULTS
+
+        if float(record.get("fric_coeff", 0.0)) != 0.0:
+            raise ValueError(f'{record.name}: fric_coeff with edge_contact="closest" is not built')
+        surface = model.mesh.surfaces[record.attrs["surface"]]
+        X = np.asarray(model.mesh.nodes)
+        longest = 0.0
+        for facet in surface.facets:
+            ring = X[np.asarray(facet)]
+            longest = max(longest, float(np.max(np.linalg.norm(ring - np.roll(ring, 1, axis=0), axis=1))))
+        penalty = record.child("penalty")
+        children = [
+            Record(
+                "penalty",
+                dict(penalty.attrs) if penalty is not None else {},
+                float(record.get("penalty", FEBIO_DEFAULTS["penalty"])),
+            ),
+            Record("radius", {}, 0.0),
+            Record("search_radius", {}, longest),
+            Record("points_per_segment", {}, 2),
+            Record("edgelist", {}, str(record.get("edgelist"))),
+        ]
+        shim = Record(
+            "constraint", {"name": record.name, "surface": record.attrs["surface"], "type": TYPE}, None, children
+        )
+        return cls(shim, model, fields, device)
+
     def __init__(self, record, model, fields, device):
         self.name = record.name or record.type
         self.device = device

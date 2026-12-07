@@ -26,14 +26,15 @@ from pathlib import Path
 def unused_areas(model) -> tuple:
     """The arguments of the choices that change the model only through
     records the input does not have: `contact` acts on a `contact potential`
-    and an `edge-to-surface contact potential`, and on nothing else; `beams`
-    acts on line2 parts of FEBio's beam. The run banner says such a value
-    changes nothing here."""
-    from .contact import edge_to_surface, in_run
+    and an `edge-to-surface contact potential`, and on nothing else;
+    `edge_contact` on an `edge-to-surface sliding contact`; `beams` acts on
+    line2 parts of FEBio's beam. The run banner says such a value changes
+    nothing here."""
+    from .contact import edge_to_surface, edge_to_surface_sliding, in_run
     from .model.activity import records_and_steps
 
     types = {r.type for family in ("contact", "constraint") for r, _ in records_and_steps(model, family)}
-    acts_on = {"contact": {*in_run.TYPES, *edge_to_surface.TYPES}}
+    acts_on = {"contact": {*in_run.TYPES, *edge_to_surface.TYPES}, "edge_contact": {edge_to_surface_sliding.TYPE}}
     unused = [argument for argument, kinds in acts_on.items() if not types & kinds]
     beam_parts = [
         b
@@ -150,7 +151,10 @@ def main(argv=None):
         # changes the model first (Steve Maas, issue 70).
         print(summary(system.choices, preset, unused_areas(model)))
         for entry in system.report.entries:
-            if entry.category == "contact" and "smooth contact potential" in f"{entry.febio_name} {entry.note}":
+            if entry.category == "contact" and (
+                "smooth contact potential" in f"{entry.febio_name} {entry.note}"
+                or entry.note.startswith('edge_contact="closest"')
+            ):
                 print(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")
             if entry.category == "domain" and entry.febio_name.startswith("invariant-beam"):
                 print(f"NOT FEBIO'S MODEL: {entry.where} runs the invariant-beam of this code, not FEBio's element")

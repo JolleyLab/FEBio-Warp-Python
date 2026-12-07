@@ -82,6 +82,9 @@ class NewtonSettings:
     lsmin: float = 0.01
     lsiter: int = 5
     ls_check_jacobians: bool = False
+    # The run choice line_search (analysis/choices.py): "febio" (FELineSearch)
+    # or "bracket" (`bracket_line_search`). Not an input setting.
+    line_search: str = "febio"
     # The strategy between reformations (FENewtonSolver, FENewtonStrategy).
     # Read from the input always; followed only by a strategy made with
     # `strategy_from_settings` (nonlinear="input").
@@ -211,6 +214,83 @@ def line_search(settings: NewtonSettings, r0: float, evaluate):
         if n >= settings.lsiter:
             evaluate(smin)
             return smin
+
+
+#: The bracketing search: accept where |r(s) / r0| is below this, after at
+#: most BRACKET_STEPS evaluations between the two signs.
+BRACKET_TOLERANCE = 0.5
+BRACKET_STEPS = 10
+
+
+def bracket_line_search(settings: NewtonSettings, r0: float, evaluate):
+    """A line search that brackets the root of the work along the step, the
+    run choice line_search="bracket" (not FEBio's).
+
+    FEBio's search accepts the first step with |r(s) / r0| <= lstol (0.9 by
+    default), interpolating down from s = 1. Where the full step overshoots
+    a wall the tangent does not see yet (a wire that slides down a slope and
+    across the valley at its foot into the far side), r(1) has the sign
+    opposite to r0 and is large, and FEBio's rule takes s near 0.1 at every
+    iteration, so the residual falls by a tenth an iteration and the time
+    step runs out of reformations on a correct tangent (Handoff AJ, December
+    6, 2026; docs/design/beams.md, 'Robustness').
+
+    Here s = 1 is accepted on FEBio's rule (|r(1) / r0| <= lstol). Otherwise,
+    when r(1) and r0 differ in sign, the root of r between 0 and 1 is
+    bracketed (regula falsi, the trial kept 5 % inside the bracket, with a
+    bisection every third step) until |r(s) / r0| <= min(lstol,
+    BRACKET_TOLERANCE), at most BRACKET_STEPS evaluations; if none is
+    reached, the end of the bracket on the side of r0 (the step that still
+    does work) is taken. When r(1) has the sign of r0 FEBio's rule is
+    followed. With ls_check_jacobians a trial whose update fails (SolveError)
+    becomes the far end of the bracket, and a failure at s = 1 hands over to
+    FEBio's search, which halves the step. As with FEBio's search, lstol = 0
+    switches it off (the caller does not call it).
+
+    The step length only: the residual, the tangent and the converged state
+    are those of the model, and the adjoint is unchanged. The caller does
+    not count a step below lsmin as converged (`_solve_step`).
+    """
+    try:
+        r1 = evaluate(1.0)
+    except SolveError:
+        if not settings.ls_check_jacobians:
+            raise
+        return line_search(settings, r0, evaluate)
+    if abs(r1) < 1e-17 or abs(r1) <= settings.lstol * abs(r0):
+        return 1.0
+    if r1 * r0 > 0.0:
+        return line_search(settings, r0, evaluate)
+    tolerance = min(settings.lstol, BRACKET_TOLERANCE)
+    a, ra, b, rb = 0.0, r0, 1.0, r1
+    smin, rmin = 1.0, abs(r1)
+    last = 1.0
+    for k in range(BRACKET_STEPS):
+        if k % 3 == 2 or rb is None:
+            s = 0.5 * (a + b)
+        else:
+            s = a - ra * (b - a) / (rb - ra)
+            s = min(max(s, a + 0.05 * (b - a)), b - 0.05 * (b - a))
+        try:
+            r = evaluate(s)
+        except SolveError:
+            if not settings.ls_check_jacobians:
+                raise
+            b, rb, last = s, None, None  # the far end, where the update fails
+            continue
+        last = s
+        if abs(r) < rmin:
+            smin, rmin = s, abs(r)
+        if abs(r) <= tolerance * abs(r0):
+            return s
+        if r * ra > 0.0:
+            a, ra = s, r
+        else:
+            b, rb = s, r
+    s = a if a > 0.0 else smin
+    if s != last:
+        evaluate(s)
+    return s
 
 
 @wp.kernel
@@ -1071,7 +1151,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             return inner(du, trial["R1"])
 
         if settings.lstol > 0:
-            step = line_search(settings, inner(du, rhs), evaluate)
+            search = bracket_line_search if settings.line_search == "bracket" else line_search
+            step = search(settings, inner(du, rhs), evaluate)
         else:
             step = 1.0
             evaluate(step)
@@ -1114,6 +1195,11 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         if settings.dtol > 0 and normu > settings.dtol**2 * normU:
             ok = False
         if settings.etol > 0 and normE1 > settings.etol * normEi:
+            ok = False
+        if settings.line_search == "bracket" and settings.lstol > 0 and step < settings.lsmin:
+            # The bracketing search can return a step below lsmin (a wall
+            # close ahead), which FEBio's replaces by 0.5: never taken as
+            # converged, whatever the strategy (bracket_line_search).
             ok = False
         if strategy.febio_rules:
             # Also not converged: a line search step below lsmin, and an

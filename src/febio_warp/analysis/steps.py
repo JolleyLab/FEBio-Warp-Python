@@ -856,6 +856,8 @@ def build_system(
     material_tangent: str = DEFAULTS["material_tangent"],
     beam_retry: str = DEFAULTS["beam_retry"],
     beams: str = DEFAULTS["beams"],
+    edge_contact: str = DEFAULTS["edge_contact"],
+    line_search: str = DEFAULTS["line_search"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -941,6 +943,19 @@ def build_system(
     line3 part keeps FEBio's element). Not FEBio's element: the coverage
     report has a row for each part it changes
     (elements/invariant_beam_domain.py; docs/design/beams.md, section 12).
+    edge_contact: "febio" (the default: FEBio's `edge-to-surface sliding
+    contact`, contact/edge_to_surface_sliding.py) or "closest" (each such
+    interface as this code's `edge-to-surface sliding`,
+    contact/edge_sliding.py: the closest point of the surface, a force that
+    turns continuously across facet edges, the exact tangent; the preset of
+    this code). Not FEBio's interface: the coverage report has a row for
+    each interface it changes (docs/design/beams.md, 'Robustness').
+    line_search: "febio" (the default: FEBio's line search, FELineSearch)
+    or "bracket" (where the full step overshoots, so that the work along it
+    changes sign, the root of the work is bracketed:
+    solvers/nonlinear/newton.py, bracket_line_search; the preset of this
+    code). The step length only: the converged states and the adjoint are
+    those of the model.
 
     rest_length: rest lengths of trusses and springs other than their node
     distances, as {truss part name or discrete set name: one length per
@@ -965,6 +980,8 @@ def build_system(
         material_tangent=material_tangent,
         beam_retry=beam_retry,
         beams=beams,
+        edge_contact=edge_contact,
+        line_search=line_search,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -1211,7 +1228,26 @@ def build_system(
     # with the steps in which each acts (model/activity.py).
     for r, steps in records_and_steps(model, "constraint"):
         made = None
-        if r.type == edge_to_surface_sliding.TYPE:
+        if r.type == edge_to_surface_sliding.TYPE and edge_contact == "closest":
+            made = edge_sliding.EdgeSliding.from_febio_form(r, model, fields, device)
+            # The coverage row of the interface says what runs: this code's
+            # interface in place of FEBio's (one row, not two).
+            note = (
+                'edge_contact="closest": run as the edge-to-surface sliding of this code (the closest point of the '
+                "surface: a force that turns continuously across a valley between facets, the exact tangent; radius "
+                f"0, reach {made._reach:.4g}; search_tol, seg_up and search_radius not read). Not FEBio's interface: "
+                'edge_contact="febio"'
+            )
+            rows = [
+                e
+                for e in report.entries
+                if e.febio_name == r.type and (e.where == made.name or e.where.endswith(f": {made.name}"))
+            ]
+            for e in rows:
+                e.note = note
+            if not rows:
+                report.add("contact", r.type, IMPLEMENTED, made.name, note)
+        elif r.type == edge_to_surface_sliding.TYPE:
             made = edge_to_surface_sliding.EdgeToSurfaceSliding(r, model, fields, device)
         elif r.type == node_distance.TYPE:
             made = node_distance.NodeDistance(r, model, fields, device)
@@ -1697,6 +1733,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
         system.set_step(index)
         control = step.control
         settings = NewtonSettings.from_record(control.child("solver"))
+        settings.line_search = getattr(system, "choices", {}).get("line_search", "febio")
         # One strategy object per step, as FEBio has one solver per step: it
         # keeps factors, and its request for a reformation after a failed
         # time step, from one time step to the next, and starts afresh with
