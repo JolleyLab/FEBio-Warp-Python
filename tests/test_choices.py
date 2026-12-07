@@ -77,8 +77,9 @@ class ChoiceTests(unittest.TestCase):
         """FEBIO_WARP, `--preset febio_warp` of the runner: the settings
         that suit this code where they are not FEBio's. The smooth contact
         potential, which is another model, the exact material tangent in
-        place of a `tangent_scale`, the invariant beam, the closest-point form
-        of the edge-to-surface sliding contact and the bracketing line search
+        place of a `tangent_scale`, the invariant beam with its cap on the
+        rotation of an iterate, the closest-point form of the edge-to-surface
+        sliding contact with its rounded rim and the bracketing line search
         (docs/design/beams.md, 'Robustness'). A run asks for it; an input does
         not carry it (issue 70)."""
         self.assertEqual(set(PRESETS), {"febio", "febio_4_13", "febio_warp"})
@@ -90,6 +91,16 @@ class ChoiceTests(unittest.TestCase):
             (FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"], FEBIO_WARP["beams"]),
             ("smooth", "exact", "invariant"),
         )
+        # MJ, December 7, 2026: the three defaults of the preset for a beam
+        # frame; FEBio's under `--preset febio` and by default.
+        self.assertEqual((FEBIO_WARP["edge_contact"], FEBIO_WARP["line_search"]), ("closest", "bracket"))
+        self.assertEqual((FEBIO["edge_contact"], FEBIO["line_search"]), ("febio", "febio"))
+        beam = model_of("es_e3_beam_on_tri3_plate")
+        caps = lambda **choices: [
+            getattr(t, "rotation_cap", None) for t in build_system(beam, device=DEVICE, **choices).terms
+        ]
+        self.assertIn(1.0, caps(**FEBIO_WARP))
+        self.assertFalse(any(caps(**FEBIO)))
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
         self.assertEqual(system.choices, FEBIO_WARP)
         (contact,) = [t for t in system.terms if getattr(t, "element_type", "") == "contact"]

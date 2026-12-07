@@ -148,6 +148,13 @@ def _largest_move(du: wp.array(dtype=vec3d), largest: wp.array(dtype=wp.float64)
 
 
 @wp.kernel
+def _largest_on_rows(du: wp.array(dtype=vec3d), rows: wp.array(dtype=wp.int32), largest: wp.array(dtype=wp.float64)):
+    """largest[0] = max over the given entries of |du|^2, on the device."""
+    i = wp.tid()
+    wp.atomic_max(largest, 0, wp.length_sq(du[rows[i]]))
+
+
+@wp.kernel
 def _set_scaled_sum(base: wp.array(dtype=vec3d), du: wp.array(dtype=vec3d), s: wp.float64, u: wp.array(dtype=vec3d)):
     """u = base + s du: the trial displacement of a line search."""
     i = wp.tid()
@@ -1055,6 +1062,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     total_start = u_start if state0.rotation_total is None else state0.rotation_total
     moves = [t.max_move for t in system.terms if getattr(t, "max_move", None) is not None]
     max_move = min(moves) if moves else None
+    # A limit on the rotation of a node in one iterate, of a term that keeps
+    # the total rotation vector as its unknown (the invariant beam; not
+    # FEBio's). Path only: the converged states are those of the residual.
+    capped = [t for t in system.terms if getattr(t, "rotation_cap", None)]
+    rotation_cap = min(t.rotation_cap for t in capped) if capped else None
+    if capped:
+        cap_rows = wp.array(np.unique(np.concatenate([t.rotation_rows for t in capped])), dtype=wp.int32, device=device)
 
     def reform():
         # FENewtonSolver::ReformStiffness: at most max_refs in one time step.
@@ -1112,6 +1126,23 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)
+        alpha, solved = 1.0, None  # the cap's scaling of this iterate, and du as solved
+        if rotation_cap is not None and cap_rows.shape[0]:
+            # An increment that turns a node of such a term by more than the
+            # cap is scaled as a whole to it, before the line search, as if
+            # the solve had returned it: at a far iterate the exact tangent of
+            # that beam can be indefinite and return its near-null mode
+            # amplified (docs/design/beams.md, Robustness). One number comes
+            # back to the host.
+            turned = wp.zeros(1, dtype=wp.float64, device=device)
+            wp.launch(_largest_on_rows, dim=cap_rows.shape[0], inputs=[du, cap_rows], outputs=[turned], device=device)
+            largest = float(np.sqrt(turned.numpy()[0]))
+            if largest > rotation_cap:
+                alpha = rotation_cap / largest
+                if strategy.needs_direction:
+                    solved = wp.clone(du)  # the secant updates read the direction as solved
+                wp.launch(_scale, dim=n, inputs=[du, alpha], device=device)
+                say(f"   rotation increment {largest:.3g} rad capped to {rotation_cap:g}")
         if max_move is not None:
             # A rule of the contact potential made a rule of the step: no
             # node moves farther than R_out in one iterate, or a point could
@@ -1159,9 +1190,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             step = 1.0
             evaluate(step)
         R1 = trial["R1"]
-        direction = du
+        direction = du if solved is None else solved
         if step != 1.0:
-            if strategy.needs_direction:
+            if strategy.needs_direction and solved is None:
                 direction = wp.clone(du)  # the direction as solved for
             wp.launch(_scale, dim=n, inputs=[du, step], device=device)  # du is now the step taken
         if is_rotation is None:
@@ -1210,6 +1241,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 ok = False
             if settings.diverge_reform and normE1 > normEm:
                 ok = False
+        if alpha < 1.0:
+            # A capped iterate is never taken as converged: its norms are of
+            # the scaled increment, and the states are to be roots.
+            ok = False
         if not ok and normR1 < settings.min_residual:
             ok = True
         STATS["iterations"] += 1
@@ -1267,7 +1302,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 normEm = normEi = normE1
                 normRi = normR1
                 force = True
-        if force or not strategy.update(step, du, rhs, R1, direction):
+        # The step taken is step * alpha of the direction as solved.
+        if force or not strategy.update(step * alpha, du, rhs, R1, direction):
             reform()
         R = R1
         it += 1

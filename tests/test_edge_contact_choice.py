@@ -38,8 +38,8 @@ INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_pro
 SLOPE, START = 0.125, 0.97
 #: A start 0.1 up the slope: with FEBio's line search the first increment
 #: crosses the valley into the far side and is cut to about a tenth at every
-#: iteration, and the time step runs out of reformations on a correct
-#: tangent; the bracketing line search gets through.
+#: iteration on a correct tangent (19 iterations; the bracketing line search
+#: takes 9).
 FAR = 0.9
 
 
@@ -133,11 +133,14 @@ class Valley(unittest.TestCase):
         free = np.asarray(system.fields.free, dtype=bool)
         self.assertLess(np.abs(R[free]).max(), 1e-6)
 
-    def test_far_start_needs_the_bracket(self):
-        with self.assertRaises(SolveError):
-            run(build("closest", start=FAR))
-        results = run(build("closest", start=FAR, line_search="bracket"))
-        self.assertEqual(len(results.iterations), 10)
+    def test_far_start_with_the_bracket(self):
+        """FEBio's search takes about a tenth of the step at each iteration
+        of the first time step (19 iterations; it stalled in 25 before the
+        rim was rounded); the bracket takes 9."""
+        febio = run(build("closest", start=FAR)).iterations
+        bracket = run(build("closest", start=FAR, line_search="bracket")).iterations
+        self.assertEqual(len(bracket), 10)
+        self.assertLess(bracket[0], febio[0])
 
     def test_gradients_against_differences_of_runs(self):
         """The penalty, the section and the load, through the run that slides
