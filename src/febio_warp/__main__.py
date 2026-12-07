@@ -66,8 +66,9 @@ def main(argv=None):
             p.add_argument(
                 "--beams",
                 choices=["febio", "invariant"],
-                default="febio",
-                help="beam element: the report as a run with this value would build it (default febio)",
+                default=None,
+                help="beam element: the report as a run with this value would build it "
+                "(default: the run file's, else febio)",
             )
         if name == "run":
             p.add_argument(
@@ -131,7 +132,7 @@ def main(argv=None):
     from .io import read_feb, write_vtkhdf, write_xplt
 
     run_file = None
-    if args.input.endswith(".toml"):
+    if args.input.lower().endswith(".toml"):
         from .runfile import RunFileError, apply_control, load
 
         try:
@@ -154,7 +155,12 @@ def main(argv=None):
         # above do not need it.
         from .analysis.steps import inspect_model
 
-        report = inspect_model(model, beams=args.beams)
+        beams = args.beams
+        if beams is None and run_file is not None:
+            from .analysis.choices import PRESETS
+
+            beams = run_file.choices.get("beams", PRESETS[run_file.preset]["beams"] if run_file.preset else None)
+        report = inspect_model(model, beams=beams or "febio")
         print(report.table())
         return 0 if report.runnable else 1
     from .analysis.choices import CHOICES, PRESETS, summary
@@ -175,6 +181,12 @@ def main(argv=None):
         chosen["spring_smoothing_length"] = args.spring_smoothing_length
     if args.truss_smoothing_strain is not None:
         chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
+    linear_solver = run_file.linear_solver if run_file is not None else "auto"
+    from .solvers.linear.warp_linear import METHODS
+
+    if linear_solver not in METHODS:
+        print(f"run file {run_file.path}: linear_solver {linear_solver!r} is not one of {METHODS}")
+        return 2
     try:
         device = args.device or (run_file.device if run_file is not None else None)
         system = build_system(model, device=resolve_device(device) if device else None, **chosen)
@@ -221,7 +233,7 @@ def main(argv=None):
     from .assembly.system import SolveError
 
     try:
-        results = run(system, log=print, linear_solver=run_file.linear_solver if run_file is not None else "auto")
+        results = run(system, log=print, linear_solver=linear_solver)
     except SolveError as err:
         # FEBio writes each state as it converges, so a failed run leaves a
         # plot file of the states before the failure. Here they are written

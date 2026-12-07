@@ -9,7 +9,7 @@ A run file is TOML::
     preset = "febio_warp"  # one of the presets, or left out (the defaults)
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"
-    output = "out/baseline.xplt"  # relative to the run file; default beside the input
+    output = "out/baseline.xplt"  # relative to the run file; default beside the run file
 
     [choices]  # one area of the preset changed (analysis/choices.py)
     beams = "invariant"
@@ -20,7 +20,8 @@ A run file is TOML::
     dtmax = 0.02
     fixed_grid = true  # the time steppers removed: the input's step size throughout
 
-A file names nothing else: an unknown key is an error, every choice is
+A file names nothing else (the smoothing lengths of the command line
+have no key): an unknown key is an error, every choice is
 checked against the choices of this version, and there is no inheritance
 between run files. Options on the command line come after the file
 (`--device`, `-o`, a choice).
@@ -90,6 +91,8 @@ def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, hel
     sha256 is not `expected_sha256`."""
     if spec.startswith(REPOSITORY):
         relative = spec[len(REPOSITORY) :].lstrip("/")
+        if ".." in Path(relative).parts:
+            raise RunFileError(f"input {spec!r}: a repository file is named without '..'")
         root = repository_root()
         path = root / relative
         if not path.is_file():
@@ -124,6 +127,8 @@ def load(path) -> RunFile:
     path = Path(path).resolve()
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError as err:
+        raise RunFileError(f"{path}: cannot be read ({err})") from err
     except tomllib.TOMLDecodeError as err:
         raise RunFileError(f"{path}: not TOML: {err}") from err
     unknown = set(data) - KEYS
@@ -131,6 +136,12 @@ def load(path) -> RunFile:
         raise RunFileError(f"{path}: unknown keys {sorted(unknown)}; a run file has {sorted(KEYS)}")
     if "input" not in data:
         raise RunFileError(f"{path}: no input")
+    for name in ("input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output"):
+        if name in data and not isinstance(data[name], str):
+            raise RunFileError(f"{path}: {name} must be a string")
+    for name in ("choices", "control"):
+        if name in data and not isinstance(data[name], dict):
+            raise RunFileError(f"{path}: [{name}] must be a table")
     preset = data.get("preset")
     if preset is not None and preset not in PRESETS:
         raise RunFileError(f"{path}: preset {preset!r} is not one of {sorted(PRESETS)}")
@@ -150,6 +161,8 @@ def load(path) -> RunFile:
     for name in ("dtol", "etol", "dtmax"):
         if name in control and (not isinstance(control[name], int | float) or isinstance(control[name], bool)):
             raise RunFileError(f"{path}: [control] {name} must be a number")
+        if name in control and control[name] <= 0:
+            raise RunFileError(f"{path}: [control] {name} must be above zero")
     if "fixed_grid" in control and not isinstance(control["fixed_grid"], bool):
         raise RunFileError(f"{path}: [control] fixed_grid must be true or false")
     if control.get("fixed_grid") and "dtmax" in control:
@@ -197,6 +210,8 @@ def apply_control(model, control: dict) -> list:
                 )
             stepper.set("dtmax", float(control["dtmax"]))
             said.append(f"{where}: dtmax = {control['dtmax']!r}")
+    if "dtmax" in control and not any(line.endswith(f"dtmax = {control['dtmax']!r}") for line in said):
+        said.append("dtmax: no step of the input has a time stepper; nothing changed")
     return said
 
 

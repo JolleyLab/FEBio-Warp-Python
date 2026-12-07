@@ -49,7 +49,7 @@ A run file (TOML) names an input with its preset, choices, device and solver set
 one command:
 
 ```bash
-uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a small TPVR deployment, about a minute on a GPU
+uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a small TPVR deployment, about a minute on a GPU (hours on a CPU)
 ```
 
 Its keys are `input` (a path relative to the file, or `model_repository:project_<n>/<file>` for a file of
@@ -203,7 +203,7 @@ a GPU, SciPy's sparse LU on the CPU.
 
 The Warp wheel on PyPI is built with CUDA 13, which runs on GPUs of compute capability 7.5 and
 later. On an older GPU (a Pascal P100, sm_60) Warp stops with "Use a CUDA 12 build of Warp on this
-GPU". A run with `device = "auto"` then says so and runs on the CPU. To run on such a GPU, put
+GPU". A run with `device = "auto"` then says so and runs on the CPU, which for the example takes hours. To run on such a GPU, put
 Warp's CUDA 12 wheel of the same version in place of PyPI's after `uv sync`, and run without
 syncing again (a sync restores PyPI's wheel):
 

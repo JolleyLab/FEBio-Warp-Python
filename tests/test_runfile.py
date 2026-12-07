@@ -107,7 +107,7 @@ class Load(unittest.TestCase):
     def test_example_reads(self):
         run = load(EXAMPLE)
         self.assertTrue(run.input.is_file())
-        self.assertEqual((run.preset, run.device), ("febio_warp", "auto"))
+        self.assertEqual((run.preset, run.device), (None, "auto"))
 
 
 class Control(unittest.TestCase):
@@ -169,6 +169,54 @@ class Command(unittest.TestCase):
             code, text = call(["run", str(path)])
             self.assertEqual(code, 2)
             self.assertIn("not found", text)
+
+    def test_command_line_after_the_file(self):
+        """The command line's preset and choices come after the file's, the
+        file's output is relative to it, and a bad linear solver stops before
+        the model is built."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            path.write_text(
+                f'input = "{PRESSURE}"\npreset = "febio_warp"\ndevice = "{DEVICE}"\noutput = "out/q.xplt"\n'
+                '[choices]\nbeams = "febio"\n'
+            )
+            code, text = call(["run", str(path), "--preset", "febio", "--beams", "invariant"])
+            self.assertEqual(code, 0, text)
+            self.assertIn('Settings of this run: preset febio, with beams="invariant".', text)
+            self.assertTrue((pathlib.Path(tmp) / "out" / "q.xplt").is_file())
+            path.write_text(f'input = "{PRESSURE}"\nlinear_solver = "bogus"\n')
+            code, text = call(["run", str(path)])
+            self.assertEqual(code, 2)
+            self.assertIn("bogus", text)
+
+    def test_inspect_takes_the_files_beam(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            path.write_text(
+                f'input = "{EXAMPLE.parent / "../../references/small_problems/inputs/tv_small_deploy_line2_L05.feb"}"\n[choices]\nbeams = "invariant"\n'
+            )
+            code, text = call(["inspect", str(path)])
+        self.assertIn("invariant-beam", text)
+
+
+class Refusals(unittest.TestCase):
+    def test_wrong_types_and_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            for body in (
+                "input = 3\n",
+                f'input = "{PRESSURE}"\nchoices = "x"\n',
+                f'input = "{PRESSURE}"\ncontrol = 3\n',
+                f'input = "{PRESSURE}"\npreset = ["a"]\n',
+                f'input = "{PRESSURE}"\ninput_sha256 = 1\n',
+                f'input = "{PRESSURE}"\n[control]\ndtol = -1\n',
+                'input = "model_repository:../x.feb"\n',
+            ):
+                path.write_text(body)
+                with self.subTest(body=body), self.assertRaises(RunFileError):
+                    load(path)
+            with self.assertRaises(RunFileError):
+                load(pathlib.Path(tmp) / "none.toml")
 
 
 if __name__ == "__main__":
