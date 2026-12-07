@@ -246,7 +246,9 @@ flowchart LR
 
 Not built for it: friction, an augmented Lagrangian, a penalty on a load curve.
 
-**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A curved reference. Three-node elements. A hand-derived geometric stiffness. Crossings in a braid are not planned (MJ, December 2).
+**The choice of a run** (December 6, 2026, decision J1 of Handoff AJ). `build_system(model, beams="invariant")`, `--beams invariant` on the command line, runs every line2 part with a beam material as this element without an edit of the input; `--preset febio_warp` asks for it, `--preset febio` and the default keep FEBio's element. The coverage report and the run's banner say the model is not FEBio's; a line3 part keeps FEBio's element (`analysis/choices.py`; `tests/test_invariant_beam.py`, `Binding`).
+
+**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A converged time step that leaves a node within 0.1 rad of a whole turn is refused with the reason (`WHOLE_TURN`). A curved reference. Three-node elements. A hand-derived geometric stiffness. Crossings in a braid are not planned (MJ, December 2).
 
 ## 13. Toward a beam-based TPVR expansion (December 2, 2026)
 
