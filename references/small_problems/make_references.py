@@ -85,6 +85,7 @@ KEEP_FILES = (
     "oe_strip_rigid_block",
     # The small TPVR deployment (generate_tpvr_deploy.py): PLOT_STEP_FINAL and two node_data files.
     "tv_small_deploy",
+    "tv_small_deploy_short",  # the example run compares its plot file (examples/tpvr/small_deploy.toml)
 )
 
 RECORD = re.compile(

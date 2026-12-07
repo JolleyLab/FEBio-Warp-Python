@@ -45,6 +45,21 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 model is not FEBio's; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
 
+A run file (TOML) names an input with its preset, choices, device and solver settings, so that a run is
+one command:
+
+```bash
+uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a small TPVR deployment to t = 1.3, a few minutes on a CPU, against FEBio
+```
+
+Its keys are `input` (a path relative to the file, or `model_repository:project_<n>/<file>` for a file of
+the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), found under
+`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `[choices]`, `device` (`"auto"`: the
+first GPU, else the CPU), `linear_solver`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
+`fixed_grid` for the input's step size throughout, `last_step` to end with that step) applied to every
+step, and `reference`, a FEBio plot file of the input that the run is compared with at the end; options on
+the command line come after it. `src/febio_warp/runfile.py` has the format.
+
 ## Design and status
 
 ```mermaid
@@ -186,6 +201,18 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
 a GPU, SciPy's sparse LU on the CPU.
+
+The Warp wheel on PyPI is built with CUDA 13, which runs on GPUs of compute capability 7.5 and
+later. On an older GPU (a Pascal P100, sm_60) Warp stops with "Use a CUDA 12 build of Warp on this
+GPU". A run with `device = "auto"` then says so and runs on the CPU, which for the example takes a few minutes. To run on such a GPU, put
+Warp's CUDA 12 wheel of the same version in place of PyPI's after `uv sync`, and run without
+syncing again (a sync restores PyPI's wheel):
+
+```bash
+uv sync --extra dev --extra gpu
+uv pip install "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl"
+uv run --no-sync -m febio_warp run examples/tpvr/small_deploy.toml
+```
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.20.0; see the

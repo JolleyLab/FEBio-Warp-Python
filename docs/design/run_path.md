@@ -61,6 +61,8 @@ flowchart TB
 | `run` | `FEAnalysis`, `FETimeStepController` | Control settings; retries; must points | A step maps one State to the next |
 | `parameter_gradient`, `solve_on_tape` | none | | Added |
 
+**Run files.** `febio_warp run` also takes a TOML run file in place of an input (`runfile.py`): the input (a path, or a file of the FEBio model repository with its sha256), the preset and choices, the device, the linear solver, the output, and `[control]`, which sets `dtol`, `etol` or `dtmax` in every analysis step, or removes the time steppers, or ends the run with a given step. With `reference`, a plot file of FEBio's run of the input, the run ends with the largest difference of the displacement at each time both hold. The file is read into the same `Model` before `build_system`, so nothing after it differs from a run of the edited input. The command line comes after the file. The device `"auto"` is Warp's preferred device; a GPU that the installed Warp cannot compile for (the CUDA 13 wheel on a GPU older than sm_75) gives the CPU, with one line that says so.
+
 ## 3. One Newton iteration
 
 ```mermaid

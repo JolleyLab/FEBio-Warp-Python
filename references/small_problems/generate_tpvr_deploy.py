@@ -540,11 +540,32 @@ def cases() -> dict:
     ]  # fmt: skip
     text = small_deploy()
     out = {CASE: (text, 3, tags)}
+    out[f"{CASE}_short"] = (shortened(text), 3, tags)
     out.update(remeshed(text, tags))
     return out
 
 
-# The frame resampled by tools/remesh_frame.py: the input
+#: Time steps of step 2 in the short case: its end at t = 1.3, a few minutes on a CPU.
+SHORT_STEPS = 30
+
+
+def shortened(text: str) -> str:
+    """CASE ending early: step 2 with SHORT_STEPS of its 100 time steps (the
+    release under way, the vessel's contact on), and no step 3. Everything
+    else as CASE has it. The example run of the repository
+    (examples/tpvr/small_deploy.toml)."""
+    full = "<time_steps>100</time_steps>"
+    steps = text.index(full, text.index('<step id="2"'))
+    text = text[:steps] + f"<time_steps>{SHORT_STEPS}</time_steps>" + text[steps + len(full) :]
+    head = "A small three-step TPVR deployment"
+    assert head in text
+    text = text.replace(head, f"The small TPVR deployment {CASE} ending at t = 1.3 (no step 3); otherwise", 1)
+    three = text.index('\t\t<step id="3"')
+    end = text.index("</step>\n", three) + len("</step>\n")
+    return text[:three] + text[end:]
+
+
+# The frame resampled by febio_warp.remesh (tools/remesh_frame.py): the input
 # outside the frame unchanged, so FEBio and FEBio-Warp run each at another
 # density of the same problem. {case: (remesh_frame.py arguments, tags added)}.
 REMESHED = {
@@ -555,15 +576,10 @@ REMESHED = {
 
 
 def remeshed(text: str, tags: list) -> dict:
-    """The REMESHED cases, made by tools/remesh_frame.py from the text of CASE,
+    """The REMESHED cases, made by febio_warp.remesh from the text of CASE,
     as `python tools/remesh_frame.py tv_small_deploy.feb out.feb ARGS` makes them."""
-    import importlib.util
-    from pathlib import Path
+    from febio_warp import remesh as module
 
-    tool = Path(__file__).resolve().parents[2] / "tools" / "remesh_frame.py"
-    spec = importlib.util.spec_from_file_location("remesh_frame", tool)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     out = {}
     for case, (args, more) in REMESHED.items():
         a = module.parse_args(["in.feb", "out.feb", *args])

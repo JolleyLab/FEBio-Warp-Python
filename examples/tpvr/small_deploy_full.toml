@@ -1,0 +1,10 @@
+# The whole small TPVR deployment of small_deploy.toml: three steps to t = 3,
+# with FEBio's settings (the defaults). Under a minute on a GPU (17-40 s on a
+# Tesla P100); on a CPU about twelve minutes.
+#
+#   uv run -m febio_warp run examples/tpvr/small_deploy_full.toml
+input = "../../references/small_problems/inputs/tv_small_deploy.feb"
+input_sha256 = "4db790589d16bd9f54a95c67a64b1b17b121e3a095d1596836d9e5c967ea6537"
+reference = "../../references/small_problems/febio/tv_small_deploy.xplt"
+device = "auto"
+output = "out_full/small_deploy_full.xplt"

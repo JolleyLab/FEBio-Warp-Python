@@ -38,3 +38,5 @@ references/small_problems/outputs/
 
 # Plot files written by the examples
 examples/**/*.xplt
+examples/**/out/
+examples/**/out_full/
