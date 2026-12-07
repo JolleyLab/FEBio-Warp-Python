@@ -573,15 +573,10 @@ REMESHED = {
 
 
 def remeshed(text: str, tags: list) -> dict:
-    """The REMESHED cases, made by tools/remesh_frame.py from the text of CASE,
+    """The REMESHED cases, made by febio_warp.remesh from the text of CASE,
     as `python tools/remesh_frame.py tv_small_deploy.feb out.feb ARGS` makes them."""
-    import importlib.util
-    from pathlib import Path
+    from febio_warp import remesh as module
 
-    tool = Path(__file__).resolve().parents[2] / "tools" / "remesh_frame.py"
-    spec = importlib.util.spec_from_file_location("remesh_frame", tool)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
     out = {}
     for case, (args, more) in REMESHED.items():
         a = module.parse_args(["in.feb", "out.feb", *args])

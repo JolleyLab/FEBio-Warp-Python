@@ -14,7 +14,7 @@ reads it too: the remeshed deployments tv_small_deploy_line2_L05, _line3_L05
 and _sub2 have FEBio references of their own (tests/test_tpvr_small_deploy.py).
 """
 
-import importlib.util
+import importlib
 import pathlib
 import re
 import unittest
@@ -30,10 +30,7 @@ DECK = ROOT / "references" / "small_problems" / "inputs" / "tv_small_deploy.feb"
 
 
 def tool():
-    spec = importlib.util.spec_from_file_location("remesh_frame", ROOT / "tools" / "remesh_frame.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module("febio_warp.remesh")
 
 
 def frame_of(model):

@@ -4,7 +4,7 @@
 over a node set at the end of the run, against a central difference of two
 runs of the tool's own `fd` mode (docs/design/sensitivity.md, section 15)."""
 
-import importlib.util
+import importlib
 import json
 import pathlib
 import tempfile
@@ -17,10 +17,7 @@ INPUT = ROOT / "references" / "small_problems" / "inputs" / "bk_mass_damping.feb
 
 
 def tool():
-    spec = importlib.util.spec_from_file_location("gradient_sweep", ROOT / "tools" / "gradient_sweep.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module("febio_warp.sensitivity.sweep")
 
 
 @comprehensive_tier("the tool's grad mode and two fd runs: about 9 s on one core")
@@ -76,6 +73,33 @@ class Arguments(unittest.TestCase):
             )
             a = json.loads((out / "a.json").read_text())["J"]["y0"]
             b = json.loads((out / "b.json").read_text())["J"]["same"]
+        self.assertEqual(a, b)
+
+    def test_a_run_file(self):
+        """A run file gives the input, the preset and [control]: the same
+        output as the input with the options."""
+        main = tool().main
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\n[control]\ndtol = 1e-10\netol = 1e-10\n')
+            main(
+                [
+                    "fd",
+                    str(INPUT),
+                    str(out / "a.json"),
+                    "--preset",
+                    "febio",
+                    "--device",
+                    DEVICE,
+                    "--tol",
+                    "1e-10",
+                    "--output",
+                    "y0",
+                ]
+            )
+            main(["fd", str(out / "r.toml"), str(out / "b.json"), "--device", DEVICE, "--output", "y0"])
+            a = json.loads((out / "a.json").read_text())["J"]["y0"]
+            b = json.loads((out / "b.json").read_text())["J"]["y0"]
         self.assertEqual(a, b)
 
     def test_refusals(self):
