@@ -183,7 +183,7 @@ def inspect_constraint(record, model):
         if float(record.get("fric_coeff")) < 0.0:
             return NOT_SUPPORTED, "fric_coeff below 0"
         note += (
-            "; fric_coeff: FEBio-Warp only (FEBio's class has no friction and does not read it): regularized "
+            "; fric_coeff: FEBio-Warp only (FEBio's class has no such parameter: FEBio 4.13.0 stops on it as an unrecognized tag): regularized "
             "Coulomb on a committed anchor, contact/edge_friction.py; not verified against FEBio"
         )
     return IMPLEMENTED, note
