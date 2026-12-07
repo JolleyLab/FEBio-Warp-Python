@@ -151,6 +151,7 @@ DOMAINS = {
         "test_rigid_unknowns.py",
         "test_rigid_wall.py",
         "test_sliding_elastic.py",
+        "test_clip_outputs.py",
     ),
     "loads": (
         "test_body_force.py",
@@ -209,6 +210,7 @@ DOMAINS = {
         "test_plot_range.py",
         "test_output_levels.py",
         "test_shell_energy.py",
+        "test_clip_outputs.py",
     ),
     "valve": (
         "test_valve_closure.py",

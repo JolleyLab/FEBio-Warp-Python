@@ -86,7 +86,7 @@ from ..assembly.system import State, Term
 from ..constraints.rigid_parts import moving_rigid_nodes
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
-from .gap import febio_point_gap, point_pressure
+from .gap import febio_point_gap, point_pressure, point_traction
 from .intersections import FacetIntersections
 from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size, tri_facet_points
 from .potential import ContactPotential, from_febio_block
@@ -636,16 +636,29 @@ class ContactPotentialInRun(Term):
             outputs=[pressure],
             device=self.device,
         )
+        traction = wp.zeros(n, dtype=wp.vec3d, **dev)
+        wp.launch(
+            point_traction,
+            dim=n,
+            inputs=[self.potential.f_pts, per_area, self._scale],
+            outputs=[traction],
+            device=self.device,
+        )
         gap, pressure, area = gap.numpy(), pressure.numpy(), s.cur_weight.numpy()
+        traction = traction.numpy()
         total = len(self._facet_point_count)
         per_facet = lambda a: np.bincount(self._point_facet, weights=a, minlength=total) / self._facet_point_count
         gap, pressure_facet = per_facet(gap), per_facet(pressure)
+        # FEPlotContactTraction: FEContactPotentialSurface::GetContactTraction,
+        # the mean of m_tc over the points of the facet.
+        traction_facet = np.stack([per_facet(traction[:, c]) for c in range(3)], axis=1)
         out = {}
         for body, (name, (start, count)) in enumerate(zip(self.surface_names, self.surface_facets)):
             mine = self.potential.points.body == body
             out[name] = {
                 "contact gap": gap[start : start + count],
                 "contact pressure": pressure_facet[start : start + count],
+                "contact traction": traction_facet[start : start + count],
                 "contact area": float(area[mine & (pressure > 0.0)].sum()),
             }
         return out

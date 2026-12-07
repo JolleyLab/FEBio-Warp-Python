@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred and ninety-four small FEBio 4.0 input files for features the FEBio test suite
+Four hundred and ninety-seven small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -210,6 +210,11 @@ FEBio reference: a run of this code with the preset `febio_warp` is stored in `f
 not stored: they do not reproduce from run to run (December 4, 2026), and regenerate from `valve_clip`; and the mini clip's stage d with each strip in contact with itself and two chords (linear trusses) from each
 strip's free edge to a fixed papillary tip, `mc_clip_chords` (`generate_clip.py`, `chords_clip`), with no FEBio
 reference: a run of this code with the preset `febio_warp` is stored in `febio_warp/` (`MiniClipWithChords`);
+the outputs of the clip, written by `generate_clip_outputs.py`: `rl_lock_auglag`, `cp_strip_moved_block` and
+`mc_clip_a` with an Output section of the rigid body plot variables, `contact traction` and `contact pressure`,
+and the log records `rigid_body_data` and `rigid_connector_data`, as `ou_rigid_lock`, `ou_strip_moved_block`
+and `ou_clip_a`, each with FEBio develop's plot file and data files kept (`febio_dev/`, at `a2a2bdac`, 8 threads;
+`tests/test_clip_outputs.py`; docs/design/output.md, section 3.7);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`
