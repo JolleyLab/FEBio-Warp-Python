@@ -110,6 +110,7 @@ import warp.sparse
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
+from . import pattern as contact_pattern
 from .in_run import FEBIO_WARP_ONLY, _mask_rows_and_columns, _positions
 from .points import segment_points
 
@@ -433,6 +434,26 @@ def _write_row(
     vals[i] = block
 
 
+@wp.kernel
+def _pattern_flags(
+    face: wp.array(dtype=wp.int32),
+    gap: wp.array(dtype=f64),
+    distance: f64,
+    press: wp.array(dtype=wp.int32),
+    far: wp.array(dtype=wp.int32),
+):
+    """For contact_pattern="neighbours": a point with a facet presses with a
+    negative gap, and is far beyond `distance` in front of it."""
+    k = wp.tid()
+    press[k] = 0
+    far[k] = 0
+    if face[k] >= 0:
+        if gap[k] < f64(0.0):
+            press[k] = 1
+        if gap[k] > distance:
+            far[k] = 1
+
+
 class EdgeSliding(Term):
     """One `edge-to-surface sliding` constraint of a model."""
 
@@ -559,6 +580,12 @@ class EdgeSliding(Term):
         self._rows = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
         self._cols = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
         self._vals = wp.zeros(P * SLOTS * SLOTS, dtype=mat33d, **dev)
+        #: The block pattern of the contact matrix (contact/pattern.py): the
+        #: run choice contact_pattern, set by build_system.
+        self.pattern = "pairs"
+        self._neighbours = None
+        self._triangles_host = triangles
+        self._X_host = X
         self._seeds = []
         for slot in range(SLOTS):
             for component in range(3):
@@ -645,7 +672,32 @@ class EdgeSliding(Term):
     def contact_matrix(self, free: wp.array):
         """The tangent of the pairs that press, as a block matrix with the
         constrained rows and columns zeroed, or None without any. By
-        reverse mode through the pair kernel (the module docstring)."""
+        reverse mode through the pair kernel (the module docstring), on the
+        block pattern of `self.pattern` (contact/pattern.py)."""
+        return self._matrix(free, self.pattern == "neighbours")
+
+    def _neighbour_triplets(self):
+        """The pairs' triplets on the "neighbours" pattern (contact/pattern.py)."""
+        if self._neighbours is None:
+            self._neighbours = contact_pattern.NeighbourPattern(
+                self._triangles_host, contact_pattern.mean_edge(self._triangles_host, self._X_host), self.device
+            )
+            self._own_count = wp.full(self.points, 2, dtype=wp.int32, device=self.device)
+        P = self.points
+        press = wp.zeros(P, dtype=wp.int32, device=self.device)
+        far = wp.zeros(P, dtype=wp.int32, device=self.device)
+        wp.launch(
+            _pattern_flags,
+            dim=P,
+            inputs=[self._face, self.data["gap"], float(self._neighbours.distance)],
+            outputs=[press, far],
+            device=self.device,
+        )
+        return self._neighbours.apply(
+            self._rows, self._cols, self._vals, SLOTS * SLOTS, press, far, self._face, self._pt_nodes, self._own_count
+        )
+
+    def _matrix(self, free: wp.array, neighbours: bool):
         if self.pairs == 0:
             return None
         dev = dict(device=self.device)
@@ -666,9 +718,8 @@ class EdgeSliding(Term):
             outputs=[self._rows, self._cols],
             **dev,
         )
-        K = warp.sparse.bsr_from_triplets(
-            self.n, self.n, self._rows, self._cols, self._vals, prune_numerical_zeros=False
-        )
+        triplets = self._neighbour_triplets() if neighbours else (self._rows, self._cols, self._vals)
+        K = warp.sparse.bsr_from_triplets(self.n, self.n, *triplets, prune_numerical_zeros=False)
         nnz = K.nnz_sync()
         if nnz == 0:
             return None
@@ -691,7 +742,7 @@ class EdgeSliding(Term):
         load from the surface's move in the first iteration."""
         if self.pairs == 0:
             return
-        K = self.contact_matrix(wp.ones(self.n, dtype=vec3d, device=self.device))
+        K = self._matrix(wp.ones(self.n, dtype=vec3d, device=self.device), False)
         if K is not None:
             warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 

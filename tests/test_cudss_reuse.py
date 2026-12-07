@@ -4,6 +4,9 @@ skipped otherwise.
 
     padded   a matrix whose blocks lie in the union pattern is solved without
              a new analysis, and to the answer of a fresh solve
+    lazy     ("cudss-lazy") zero blocks outside the pattern keep the analysis,
+             a nonzero one forces a new analysis on the matrix's own pattern;
+             every solve is that of the matrix itself
     reuse    with factors of an earlier matrix, GMRES preconditioned by them
              gives the same solution; a matrix far from the factored one
              falls back to a factorization
@@ -166,6 +169,44 @@ class SolverTests(unittest.TestCase):
         # Emptied after the old arrays were dropped, or it would free nothing.
         self.assertEqual(dropped, [True])
         self.assertEqual(first.generation, -1)
+
+    def test_lazy_keeps_the_analysis_only_for_zero_blocks(self):
+        """ "cudss-lazy": a matrix with explicit zero blocks outside the
+        analysed pattern is factored on it (exact: the zeros change nothing);
+        one with a nonzero block outside is analysed again, on its own
+        pattern, never solved without that block."""
+        import warp as wp
+        import warp.sparse
+
+        def matrix(blocks):
+            rows = wp.array([r for r, _, _ in blocks], dtype=wp.int32, device=DEVICE)
+            cols = wp.array([c for _, c, _ in blocks], dtype=wp.int32, device=DEVICE)
+            vals = wp.array([v * np.eye(3) for _, _, v in blocks], dtype=wp.mat33d, device=DEVICE)
+            A = warp.sparse.bsr_from_triplets(3, 3, rows, cols, vals, prune_numerical_zeros=False)
+            dense = np.zeros((9, 9))
+            for r, c, v in blocks:
+                dense[3 * r : 3 * r + 3, 3 * c : 3 * c + 3] += v * np.eye(3)
+            return A, dense
+
+        diagonal = [(0, 0, 4.0), (1, 1, 5.0), (2, 2, 6.0)]
+        cases = (
+            (diagonal, 1, 0, 0),  # the first pattern: one analysis
+            (diagonal + [(0, 2, 0.0), (2, 0, 0.0)], 1, 1, 0),  # zero blocks outside: kept
+            (diagonal + [(0, 1, 1.0), (1, 0, 1.0)], 2, 1, 1),  # a nonzero block outside: analysed again
+            (diagonal + [(0, 2, 0.0)], 2, 2, 1),  # zero again, outside the new pattern: kept
+        )
+        b = np.arange(1.0, 10.0)
+        for blocks, analyses, kept, reanalysed in cases:
+            A, dense = matrix(blocks)
+            x, _ = solve(A, wp.array(b.reshape(3, 3), dtype=wp.vec3d, device=DEVICE), "cudss-lazy")
+            np.testing.assert_allclose(x.numpy().reshape(-1), np.linalg.solve(dense, b), rtol=1e-12)
+            self.assertEqual(
+                (self.module.STATS["analyses"], self.module.STATS["lazy_kept"], self.module.STATS["lazy_reanalysed"]),
+                (analyses, kept, reanalysed),
+            )
+        # The lazy solver is its own, beside the grow-only one of the same size.
+        self.assertIsInstance(self.module.solver_for(A, lazy=True), self.module.LazyCudssSolver)
+        self.assertNotIsInstance(self.module.solver_for(A), self.module.LazyCudssSolver)
 
     def test_factor_then_back_solve(self):
         """One factorization, several right-hand sides, against the host
@@ -379,6 +420,24 @@ class RunTests(unittest.TestCase):
                     if method == "cudss-reuse":
                         self.assertGreater(stats["reused"], 0)
                         self.assertLess(stats["factorizations"], stats["solves"])
+        cudss_reuse.reset()
+
+    def test_lazy_runs_as_the_host_direct_solve(self):
+        """ "cudss-lazy" on the two contact cases: the run of the host direct
+        solve, with fewer analyses than factorizations."""
+        from febio_warp.solvers.linear import cudss_reuse
+
+        for case in ("bk_contact_potential_patch", "sh_self_contact_fold"):
+            with self.subTest(case=case):
+                _, model = load(case)
+                want = run(build_system(model, device=DEVICE), linear_solver="sparse")
+                cudss_reuse.reset()
+                results = run(build_system(model, device=DEVICE), linear_solver="cudss-lazy")
+                u = np.stack([s.displacement for s in results.states])
+                u_want = np.stack([s.displacement for s in want.states])
+                self.assertEqual(u.shape, u_want.shape)
+                self.assertLess(abs(u - u_want).max() / abs(u_want).max(), 1e-8)
+                self.assertLess(cudss_reuse.STATS["analyses"], cudss_reuse.STATS["factorizations"])
         cudss_reuse.reset()
 
     def test_non_symmetric_tangent_against_febio(self):

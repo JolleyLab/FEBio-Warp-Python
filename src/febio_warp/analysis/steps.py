@@ -908,6 +908,7 @@ def build_system(
     beams: str = DEFAULTS["beams"],
     edge_contact: str = DEFAULTS["edge_contact"],
     line_search: str = DEFAULTS["line_search"],
+    contact_pattern: str = DEFAULTS["contact_pattern"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -1011,6 +1012,10 @@ def build_system(
     sliding contact, "febio" in any other; `system.line_search` is the one
     in use). The step length only: the converged states and the adjoint are
     those of the model.
+    contact_pattern: "pairs" (the default: the blocks of the pairs in hand,
+    as FEBio assembles them) or "neighbours" (the same values on a wider
+    pattern, for the linear solver "cudss-lazy": contact/pattern.py). Either
+    form of the edge-to-surface sliding contact; the same matrix and run.
 
     rest_length: rest lengths of trusses and springs other than their node
     distances, as {truss part name or discrete set name: one length per
@@ -1037,6 +1042,7 @@ def build_system(
         beams=beams,
         edge_contact=edge_contact,
         line_search=line_search,
+        contact_pattern=contact_pattern,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -1255,6 +1261,7 @@ def build_system(
                         augmentations.append(constraint)
                 if r.type == edge_sliding.TYPE:
                     terms.append(edge_sliding.EdgeSliding(r, model, fields, device))
+                    terms[-1].pattern = contact_pattern
                 if r.type in edge_to_surface.TYPES:
                     tier = edge_to_surface.tier_of(r, contact)
                     terms.append(edge_to_surface.EdgeToSurfacePotential(r, model, fields, device, tier=tier))
@@ -1312,6 +1319,8 @@ def build_system(
         elif r.type == linear_constraint_set.TYPE:
             made = linear_constraint_set.LinearConstraintSet(r, model, fields, device)
         if made is not None:
+            if hasattr(made, "pattern"):
+                made.pattern = contact_pattern
             made.steps = steps
             terms.append(made)
     if rest_length:
@@ -1777,6 +1786,16 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     if say is not None and linear_solver == "auto" and getattr(system, "nonlinear", None) != "reuse":
         where = "on the device" if chosen == "cudss" else "on the host"
         say(f'linear solver: "{chosen}" ({where}; chosen for {system.device})')
+    used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else chosen
+    if (
+        say is not None
+        and getattr(system, "choices", {}).get("contact_pattern") == "neighbours"
+        and used != "cudss-lazy"
+    ):
+        say(
+            f'note: contact_pattern="neighbours" pays only with the linear solver "cudss-lazy"; with "{used}" '
+            "it adds fill (the same matrix and run)"
+        )
     return chosen
 
 

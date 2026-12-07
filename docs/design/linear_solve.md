@@ -215,12 +215,13 @@ A method asked for by name is never replaced, so `"direct"` on a GPU still means
 
 ### A pattern that only grows, and factors reused across solves
 
-`solvers/linear/cudss_reuse.py`, two methods beside `"cudss"`; optional in the same way (nvmath-python, CuPy, a CUDA device). Tests: `tests/test_cudss_reuse.py`.
+`solvers/linear/cudss_reuse.py`, three methods beside `"cudss"`; optional in the same way (nvmath-python, CuPy, a CUDA device). Tests: `tests/test_cudss_reuse.py`.
 
 | Method | What it does | What it saves |
 | --- | --- | --- |
 | `"cudss-padded"` | Keeps the union of every block pattern it has been given. A matrix whose blocks lie in the union is scattered into it, zeros elsewhere, and only factored. The analysis is repeated only when a block appears that was never seen | Analyses, when contact pairs come and go between patterns already seen |
 | `"cudss-reuse"` | The same pattern, and the factors of an earlier matrix as the preconditioner of GMRES on the device with the current matrix. When GMRES needs more than `MAX_INNER` iterations (12), or the previous reused solve needed more than `STALE` (6), the current matrix is factored | Factorizations. Newton's direction is that of the exact tangent, to the tolerance of the Krylov solve (`RTOL`, 1e-10), so the iteration counts of the run do not change |
+| `"cudss-lazy"` | Keeps the analysis while every block outside its pattern is zero, scattering the blocks inside; analyses again, on the matrix's own pattern (not a union), as soon as a block outside is not zero. The matrix factored is the matrix given, to the last bit (the result agrees with `"cudss"` to rounding, since another pattern orders the factorization differently) | Analyses, when the pattern changes by blocks that are zero: contact pairs listed but not pressing. Exact (below) |
 
 FEBio does the corresponding thing with one matrix profile and a quasi-Newton update between reformations. Nothing here enters a gradient: the adjoint is solved with the exact tangent of the converged state.
 
@@ -235,6 +236,24 @@ Measured with `"cudss-reuse"` on the three shape-enforcement inputs of FEBio mod
 The counts are of the run with FEBio's contact form. The pattern still changes often on these inputs, since new blocks keep appearing as the leaflets close, and an analysis at the mitral size costs about 290 ms: analysis is a third of the cuDSS time that remains. When these were measured the inputs needed terms that were not yet on `main` (a sliding interface against a rigid target); they are now ([shape_enforcement.md](shape_enforcement.md)). The inputs themselves are public and are not stored in the repository; the tests use the generated contact cases.
 
 Tried and left off: adding the blocks between structural neighbours of a new block to the union (`PAD_NEIGHBOURS`). On HLHS it cut the analyses from 129 to 83 and made the union 2.5 times larger and the run slower. Two limits to keep in view. The union never shrinks, so a long run through many contact configurations pays fill for patterns it has left. And in a reverse sweep the transposed matrix would be preconditioned by factors of the untransposed one, which is correct but will usually fall back to a factorization; the adjoint does not use these methods today. One practical point: CuPy's memory pool is emptied before each analysis, without which cuDSS ran out of device memory at the mitral size.
+
+### Lazy analysis and the neighbour pattern
+
+Two options that change nothing in what is solved, only how often cuDSS analyses. Both are off unless a run asks for them, and neither is in a preset.
+
+- **`"cudss-lazy"`** (`LazyCudssSolver`, above). A contact term hands the solver a pattern that often differs from the last only by zero blocks: pairs in the list that do not press. Leaving those out is exact; a nonzero block outside the pattern is never left out, it forces a new analysis. The new pattern is the matrix's own, so the factors do not grow with the history of the contact as the union of `"cudss-padded"` does. Counters: `STATS["lazy_kept"]` and `STATS["lazy_reanalysed"]`.
+- **`contact_pattern="neighbours"`** (a run choice, `contact/pattern.py`; both forms of the edge-to-surface sliding contact). The pattern of the pairs changes whenever a point moves onto the next facet, pressing or not. With this value a pressing point also carries zero blocks over the nodes of the facets around its facet, so a slide to the next facet stays inside the pattern; and the blocks of points more than a mean facet edge clear of the surface, which are zero, are left out. The values are the same. A point taken as far that has a nonzero block keeps its blocks, and the run says so once (a warning; `pattern.STATS["kept_nonzero_far"]`). The pattern is made on the device; the table of facet neighbours, once, on the host. With a solver other than `"cudss-lazy"` the added zeros only add fill, and the run log says so.
+
+Measured with the same policies applied as patches before they were in the library, on a Tesla P100 (cuDSS 0.8.0.10 through nvmath-python 1.0.1), against `"cudss"` in the same batch. Every row has the steps and iterations of `"cudss"`, and the end state to 1e-8 or better.
+
+| Input | `"cudss"` | Lazy | Lazy + neighbours |
+| --- | --- | --- | --- |
+| Valve closure, smooth contact (`P2Prolapse_Mitral` of project 134 and `Parametric_Mitral` of project 153; also on a Quadro RTX 8000) | 1 | 0.76 to 0.87 | (no edge contact) |
+| TPVR baseline (project 152), 30 time steps of step 2 from a converged state | 254.8 s | 0.60 | 94.0 s (0.37) |
+| TPVR baseline, the whole run | 2,034 s, 1,088 analyses | | 880 s (0.43), 99 analyses |
+| TPVR baseline, frame remeshed at 0.5 and 0.25 mm with the closest-point edge contact | 1,187 and 1,232 s | | 0.40 and 0.48 |
+
+What remains on the TPVR run with both: the factorization (about half of the run), and the analyses that are left (a median of 10 to 16 nonzero blocks outside the pattern, out of about 1.2 million). Settings that change the model (the time step, a prescribed crimp, the density of the frame) are not options of the solver and are not recommended here.
 
 **Questions these raise for the Warp and cuDSS teams.** Collected so that they can be asked together. A summary written for those teams, with the cuDSS counts of a closure and of a reverse sweep and the commands to repeat them, is in [cudss_needs.md](cudss_needs.md).
 

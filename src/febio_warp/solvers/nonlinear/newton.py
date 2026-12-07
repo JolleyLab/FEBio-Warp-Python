@@ -603,7 +603,7 @@ class FullNewton(Strategy):
     #: `solve` in one call: an iterative method would copy its matrix to
     #: keep it, and "cudss-reuse" decides there whether older factors serve
     #: as a preconditioner (cudss_reuse.py).
-    FACTORED = ("direct", "sparse", "cudss", "cudss-padded")
+    FACTORED = ("direct", "sparse", "cudss", "cudss-padded", "cudss-lazy")
 
     def _take(self, A) -> None:
         self.linear_solver = resolve(self.linear_solver, A.values.device)

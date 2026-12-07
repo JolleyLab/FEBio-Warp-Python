@@ -126,7 +126,7 @@ class ChoiceTests(unittest.TestCase):
         # The preset of this code differs from FEBio in its own values only,
         # now that the exact tangents are FEBio's.
         self.assertIn(
-            "Not FEBio's value in 6 of 13 areas: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.",
+            "Not FEBio's value in 6 of 14 areas: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.",
             text,
         )
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
@@ -137,7 +137,7 @@ class ChoiceTests(unittest.TestCase):
         text = summary(FEBIO_WARP, unused=("contact", "beams", "edge_contact"))
         self.assertNotIn("NOT FEBIO'S MODEL", text)
         self.assertIn(
-            "Not FEBio's value in 6 of 13 areas: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.",
+            "Not FEBio's value in 6 of 14 areas: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.",
             text,
         )
         # A single setting over a named set is said with it.
