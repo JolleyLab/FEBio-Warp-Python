@@ -134,6 +134,12 @@ class StateResult:
     discrete: dict = field(default_factory=dict)
     contact: dict = field(default_factory=dict)
     surface: dict = field(default_factory=dict)
+    #: Rigid bodies by material name: {"position": (3,), "quaternion": (4,),
+    #: ...} (output/rigid_data.py, BODY_KEYS); FEBio's FERigidBody data.
+    rigid: dict = field(default_factory=dict)
+    #: Rigid connectors in FEBio's order of nonlinear constraints: [{"force",
+    #: "moment", "translation", "rotation"}] (output/rigid_data.py).
+    connectors: list = field(default_factory=list)
 
 
 @dataclass

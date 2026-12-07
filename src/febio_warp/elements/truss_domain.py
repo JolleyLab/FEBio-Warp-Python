@@ -54,6 +54,13 @@ Different, and why
     A nonlinear chord law can replace the linear one without touching this
     file (decision C2).
 
+A load curve on E
+    FEBio's `lc` on a parameter: the value is the input's times the
+    curve's, set at the time of each time step. The parameter rows keep the
+    input's values and `factor` the curve values; the kernel uses their
+    product (line2.ParameterCurves). FEBio checks E > 0 on the input's value
+    only, so a curve may cut the truss and restore it.
+
 A law with history (not in FEBio's truss)
     A uniaxial law with history (materials/uniaxial.py; the superelastic
     placeholder of materials/models/nitinol.py) keeps one state vector per
@@ -80,6 +87,7 @@ from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from ..materials.uniaxial import UniaxialModel
 from .line2 import (
     AxialOutputs,
+    ParameterCurves,
     axial_internal_force,
     axial_stiffness,
     geometric_length,
@@ -112,6 +120,7 @@ def _make_update(model: UniaxialModel):
         area: wp.array(dtype=wp.float64),  # (E,) A, reference
         region: wp.array(dtype=wp.int32),  # (E,) row of `params`
         params: wp.array(dtype=pvec),  # material parameter rows
+        factor: wp.array(dtype=pvec),  # load curve values on them, 1 without a curve
         length: wp.array(dtype=wp.float64),  # (E,) l
         axis: wp.array(dtype=vec3d),  # (E,) unit vector, node a to node b
         stretch: wp.array(dtype=wp.float64),  # (E,) lambda
@@ -130,7 +139,8 @@ def _make_update(model: UniaxialModel):
         # here; a kernel cannot throw, so the element reports a status.
         if l > wp.float64(0.0) and L > wp.float64(0.0):
             lam = l / L
-            t, Et, unused = law(wp.log(lam), params[region[i]], wp.vector(wp.float64(0.0), length=1))
+            p = wp.cw_mul(params[region[i]], factor[region[i]])
+            t, Et, unused = law(wp.log(lam), p, wp.vector(wp.float64(0.0), length=1))
             V = L * area[i]
             N = t * V / l
             if wp.isfinite(N):
@@ -164,6 +174,7 @@ def _history_update(law, pvec, svec):
         area: wp.array(dtype=wp.float64),
         region: wp.array(dtype=wp.int32),
         params: wp.array(dtype=pvec),
+        factor: wp.array(dtype=pvec),
         committed: wp.array(dtype=svec),  # (E,) history at the last converged time step
         length: wp.array(dtype=wp.float64),
         axis: wp.array(dtype=vec3d),
@@ -183,7 +194,7 @@ def _history_update(law, pvec, svec):
         L = rest_length[i]
         if l > wp.float64(0.0) and L > wp.float64(0.0):
             lam = l / L
-            t, Et, new_state = law(wp.log(lam), params[region[i]], committed[i])
+            t, Et, new_state = law(wp.log(lam), wp.cw_mul(params[region[i]], factor[region[i]]), committed[i])
             V = L * area[i]
             N = t * V / l
             if wp.isfinite(N):
@@ -239,7 +250,7 @@ def _truss_lumped_mass(
     wp.atomic_add(out, emap[i, 1], m)
 
 
-class TrussDomain(PointHistory, AxialOutputs, Term):
+class TrussDomain(PointHistory, ParameterCurves, AxialOutputs, Term):
     """One part of two-node trusses with one truss material: FEBio "linear-truss".
 
     Args:
@@ -258,6 +269,9 @@ class TrussDomain(PointHistory, AxialOutputs, Term):
         region: Row of `params` used by each element. All zero unless given.
         poisson_ratio: FEBio's `v`, used only for the reported Cauchy stress.
         density: Reference density, kept for the mass matrix.
+        curves: Load curves on material parameters, one {parameter index:
+            function of time} per row of `params` (line2.ParameterCurves):
+            the value used at a time is the row's times the curve's.
     """
 
     internal = True
@@ -284,6 +298,7 @@ class TrussDomain(PointHistory, AxialOutputs, Term):
         region=None,
         poisson_ratio: float = 0.5,
         density: float = 1.0,
+        curves=None,
     ):
         self.name = name
         self.law = model
@@ -314,6 +329,7 @@ class TrussDomain(PointHistory, AxialOutputs, Term):
         self.rest_length = wp.array(geometric if rest_length is None else rest_length, dtype=wp.float64, **grad_on)
         self.area = wp.array(np.broadcast_to(np.asarray(area, np.float64), (E,)).copy(), dtype=wp.float64, **grad_on)
         self.params = wp.array(params, dtype=self.pvec, **grad_on)
+        self._init_curves(curves, len(params), len(model.param_names))
         # Element data of the last update.
         self.data = self._new_data(requires_grad=True)
         self.status = wp.zeros(E, dtype=wp.int32, **dev)
@@ -339,7 +355,8 @@ class TrussDomain(PointHistory, AxialOutputs, Term):
     def _launch_update(self, state: State, data: dict, status: wp.array, trial: wp.array | None = None) -> None:
         # FELinearTrussDomain::Update: the ends at alpha_f x + (1 - alpha_f) x_n
         # (State.domain_u; the end of the time step when alpha_f = 1).
-        inputs = [self.X, self.emap, state.domain_u, self.rest_length, self.area, self.region, self.params]
+        self.apply_curves(state.time)
+        inputs = [self.X, self.emap, state.domain_u, self.rest_length, self.area, self.region, self.params, self.factor]
         outputs = [
             data["length"],
             data["axis"],

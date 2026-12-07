@@ -82,8 +82,7 @@ Not written
     as "not written"; so is an element_data record that asks for `Fxx` ...
     `Fzz` or `x`, `y`, `z` of a beam or a spring, which FEBio has and
     which are built for solid, shell and linear-truss parts only (docs/design/output.md,
-    section 3.7). `rigid_body_data`, `rigid_connector_data`,
-    `domain_data` and `model_data` are not written.
+    section 3.9). `domain_data` and `model_data` are not written.
 
 Uses only the standard library and NumPy.
 """
@@ -272,7 +271,19 @@ FACE_DATA = ("contact gap", "contact pressure")
 #: (FELogContactArea).
 SURFACE_DATA = ("contact area",)
 
-KINDS = ("node_data", "element_data", "face_data", "surface_data")
+#: face_data `contact_traction` (FELogContactTraction), with a component
+#: `.x`, `.y`, `.z` or `.norm`: FEContactSurface::GetSurfaceTraction, the
+#: stress of the solid element under the facet projected to its nodes, times
+#: the normal, at the facet's points, averaged. It is zero for a facet of a
+#: shell part or of a rigid part (no solid element, or one without stress),
+#: which is what is built. Without a component FEBio's FELogComponentData
+#: has no component to give (Init fails) and the column is 0 (seen in FEBio
+#: develop a2a2bdac). FEBio's plot variable `contact traction` is another
+#: quantity (output/registry.py).
+CONTACT_TRACTION = ("contact_traction", "contact_traction.x", "contact_traction.y", "contact_traction.z",
+                    "contact_traction.norm")  # fmt: skip
+
+KINDS = ("node_data", "element_data", "face_data", "surface_data", "rigid_body_data", "rigid_connector_data")
 
 
 # ---------------------------------------------------------------------------
@@ -352,6 +363,9 @@ def log_records(model) -> list:
             if child.tag not in KINDS:
                 rec.problem = f"{child.tag} is not written"
                 continue
+            if child.tag in ("rigid_body_data", "rigid_connector_data"):
+                rec.problem = _rigid_record(model, child, rec, names)
+                continue
             if child.tag == "node_data":
                 unknown = [n for n in names if n not in NODE_DATA]
                 node_set = child.attrs.get("node_set")
@@ -394,7 +408,7 @@ def log_records(model) -> list:
                         if n in SOLID_AND_SHELL_ONLY
                     ]
             else:
-                table = FACE_DATA if child.tag == "face_data" else SURFACE_DATA
+                table = FACE_DATA + CONTACT_TRACTION if child.tag == "face_data" else SURFACE_DATA
                 unknown = [n for n in names if n not in table]
                 rec.surface = child.attrs.get("surface")
                 if rec.surface not in model.mesh.surfaces:
@@ -409,6 +423,13 @@ def log_records(model) -> list:
                     rec.where = rec.items - 1
                     if len(rec.items) and (rec.where.min() < 0 or rec.where.max() >= count):
                         rec.problem = "facet number out of range"
+                    elif any(n in CONTACT_TRACTION for n in names):
+                        solid = _solid_under(model, rec.surface)
+                        if solid:
+                            rec.problem = (
+                                f"contact_traction on a facet of the solid part {solid!r}: the stress of the "
+                                "element projected to the facet (FEContactSurface::GetSurfaceTraction) is not built"
+                            )
                 elif rec.surface in contact_surfaces:
                     rec.items = np.array([contact_surfaces.index(rec.surface) + 1])
             if not names:
@@ -416,6 +437,77 @@ def log_records(model) -> list:
             elif unknown and not rec.problem:
                 rec.problem = "no producer for " + ", ".join(unknown)
     return out
+
+
+def _solid_under(model, surface: str) -> str | None:
+    """The name of a part that is neither a shell nor rigid and has a facet
+    of the surface on it, or None: FEBio's log `contact_traction` reads the
+    stress of such a part."""
+    from ..constraints.rigid_parts import _block_material, rigid_materials
+
+    facets = model.mesh.surfaces[surface].facets
+    nodes = set(np.unique(np.concatenate(facets)).tolist()) if len(facets) else set()
+    rigid = set(rigid_materials(model))
+    for block in model.mesh.blocks:
+        try:
+            kind = model.domain_of(block.name).kind
+        except KeyError:
+            continue
+        if kind == "ShellDomain" or _block_material(model, block) in rigid:
+            continue
+        if (
+            block.connectivity.ndim == 2
+            and block.connectivity.shape[1] >= 4
+            and nodes & set(block.connectivity.ravel().tolist())
+        ):
+            return block.name
+    return None
+
+
+def _rigid_record(model, child, rec: LogRecord, names: list) -> str:
+    """Resolve a `rigid_body_data` or `rigid_connector_data` record; the
+    problem, or "".
+
+    rigid_body_data: the items are material IDs (ObjectDataRecord::Evaluate
+    finds the rigid body of material item - 1); without items, every rigid
+    material (SelectAllItems). rigid_connector_data: the items are places
+    among FEBio's nonlinear constraints, from 1 (NLConstraintDataRecord);
+    without items, all of them. Here the nonlinear constraints are the rigid
+    connectors, those of the model then those of each step, which is FEBio's
+    order where the model has no other: a model with a Constraints section
+    is refused for this record, its numbers would not be FEBio's.
+    """
+    from ..constraints.rigid_parts import rigid_materials
+    from . import rigid_data
+
+    picked = _text_numbers(child)
+    if child.tag == "rigid_body_data":
+        unknown = [n for n in names if n not in rigid_data.RIGID_BODY_DATA]
+        by_id = {int(m.id): m.name for m in model.materials}
+        rigid = set(rigid_materials(model))
+        ids = picked if len(picked) else np.array([int(m.id) for m in model.materials if m.name in rigid], np.int64)
+        if not len(ids):
+            # FEBio writes the record with no rows; here it is left out.
+            return "the model has no rigid material"
+        if any(int(i) not in by_id or by_id[int(i)] not in rigid for i in ids):
+            return "an item is not the ID of a rigid material"
+        rec.items = np.asarray(ids, dtype=np.int64)
+        rec.where = [by_id[int(i)] for i in ids]
+    else:
+        unknown = [n for n in names if n not in rigid_data.RIGID_CONNECTOR_DATA]
+        if any(s.tag == "Constraints" for s in model.other_sections) or any(
+            r.tag == "Constraints" for s in model.steps for r in s.other
+        ):
+            return "a model with a Constraints section: FEBio numbers those among the connectors"
+        count = len(rigid_data.connector_records(model))
+        ids = picked if len(picked) else np.arange(1, count + 1)
+        if len(ids) and (ids.min() < 1 or ids.max() > count):
+            return "connector number out of range"
+        rec.items = np.asarray(ids, dtype=np.int64)
+        rec.where = rec.items - 1
+    if not names:
+        return "no data names"
+    return "no producer for " + ", ".join(unknown) if unknown else ""
 
 
 def _linear_truss(model, block) -> bool:
@@ -469,9 +561,25 @@ def record_values(model, record: LogRecord, state) -> np.ndarray:
                 if owner in by_owner:
                     out[i, j] = by_owner[owner][k]
         elif record.kind == "face_data":
+            if name in CONTACT_TRACTION:
+                continue  # zero on shell and rigid facets (CONTACT_TRACTION)
             kept = state.surface.get(record.surface, {})
             if name in kept:
                 out[:, j] = np.asarray(kept[name])[record.where]
+        elif record.kind == "rigid_body_data":
+            from .rigid_data import RIGID_BODY_DATA
+
+            rigid = getattr(state, "rigid", {}) or {}
+            for i, material in enumerate(record.where):
+                if material in rigid:
+                    out[i, j] = RIGID_BODY_DATA[name](rigid[material])
+        elif record.kind == "rigid_connector_data":
+            from .rigid_data import RIGID_CONNECTOR_DATA
+
+            connectors = getattr(state, "connectors", []) or []
+            for i, k in enumerate(record.where):
+                if k < len(connectors):
+                    out[i, j] = RIGID_CONNECTOR_DATA[name](connectors[k])
         else:
             out[:, j] = state.surface.get(record.surface, {}).get(name, 0.0)
     return out

@@ -43,7 +43,7 @@ covered:
                 and kept for a restart; a point released in tension
     coverage    the inputs are runnable, and which class reads a record;
                 refused with the reason: friction with `tension`, augmented
-                Lagrangian, shell bottoms, facets other than quad4,
+                Lagrangian, shell bottoms, facets other than quad4 and tri3,
                 `auto_penalty` on a material that is not built; the adjoint
                 refuses the term
 
@@ -570,18 +570,21 @@ class CoverageTests(unittest.TestCase):
         refused(setting("node_reloc", 1), "node_reloc = 1")
         refused(setting("shell_bottom_secondary", 1), "shell_bottom_secondary = 1")
 
-        def tri3(m):
-            m.mesh.surfaces["lower_top"].facet_types[0] = "tri3"
+        def tri6(m):
+            m.mesh.surfaces["lower_top"].facet_types[0] = "tri6"
 
-        refused(tri3, "secondary facets other than quad4")
+        refused(tri6, "secondary facets other than quad4 and tri3")
         refused(lambda m: m.contact[0].child("offset").attrs.update(lc="1"), "a load curve on 'offset'")
 
-        # auto_penalty asks for the stiffness of the material under each facet.
+        # auto_penalty asks for the tangent of the material under each facet
+        # at F = I, of any material this code reads (Handoff AG, piece 4d);
+        # a material that is not read has none.
         def other_material(m):
             m.contact[0].child("auto_penalty").value = 1
-            m.materials[0].type = "Mooney-Rivlin"
+            m.materials[0].type = "no such material"
+            m.materials[0].params.attrs["type"] = "no such material"
 
-        refused(other_material, "auto_penalty on material 'Mooney-Rivlin'")
+        refused(other_material, "auto_penalty on material 'no such material': the material is not read")
 
     def test_the_adjoint_refuses_the_term(self):
         _, model = load("sd_blocks_one_pass")
