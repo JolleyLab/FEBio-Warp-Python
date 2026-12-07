@@ -161,8 +161,10 @@ REMESHED = ("tv_small_deploy_sub2", "tv_small_deploy_line2_L05", "tv_small_deplo
 class RemeshedTests(unittest.TestCase):
     """The same deployment with the frame at other densities, line2 and
     line3, against FEBio's log record of the frame's vertices (its times and
-    positions), within BOUND (measured 2e-6 to 8e-6 on the
-    CPU). Their references keep that record only."""
+    positions), within BOUND. Measured on a Tesla P100 (cuDSS, December 7,
+    2026): 2.0e-6 (sub2), 1.8e-6 (line2) and 2.3e-6 (line3), 25 to 53 s a
+    case; a CPU run of the three on one core had not ended after two hours,
+    so no CPU figure is stated. Their references keep that record only."""
 
     def check(self, case):
         ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
