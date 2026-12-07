@@ -28,6 +28,10 @@ Two things are done here
     union then grows. As contact settles the union stops changing.
     ("cudss-padded")
 
+    A lazy pattern (LazyCudssSolver below). The analysis is kept while the
+    blocks outside its pattern are zero, and repeated on A's own pattern
+    when one is not. Exact. ("cudss-lazy")
+
     Reuse of factors. With factors of an earlier matrix M at hand, the
     system A x = b is solved by GMRES on the device, preconditioned by
     those factors: each iteration costs one product with A and one pair of
@@ -75,6 +79,8 @@ STATS = {
     "seconds_krylov": 0.0,
     "seconds_load": 0.0,
     "union_blocks": 0,
+    "lazy_kept": 0,
+    "lazy_reanalysed": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for cuDSS's default; and the host threads it may use.
@@ -226,6 +232,12 @@ class PaddedCudssSolver:
             position = cp.searchsorted(self.keys, keys)
         self.blocks[...] = 0.0
         self.blocks[position] = cp.asarray(A.values)[:nnz]
+        self._finish_load()
+
+    def _finish_load(self) -> None:
+        """`self.blocks` into the CSR value buffer, and the analysis if the
+        pattern is new."""
+        cp = self.cp
         self.current.data[...] = self.blocks.reshape(-1)[self.gather]
         if not self.planned:
             self.factored_matrix.data[...] = self.current.data
@@ -367,23 +379,72 @@ class PaddedCudssSolver:
             self.solver.free()
 
 
+class LazyCudssSolver(PaddedCudssSolver):
+    """("cudss-lazy") The analysis is kept while every block of A outside its
+    pattern is zero, and repeated, on the pattern of A itself, as soon as one
+    is not.
+
+    A contact term often hands the solver a block pattern that differs from
+    the last one only by blocks that are zero (pairs that are listed but not
+    pressing). Their values change nothing in A, so leaving them out of the
+    factored matrix is exact: the matrix factored is A, to the last bit. A
+    nonzero block outside the pattern can never be left out; it forces a new
+    analysis. Unlike "cudss-padded", the new pattern is A's own, not the union
+    of every pattern seen, so the factors do not grow with the history of the
+    contact.
+
+    Measured (docs/design/linear_solve.md, section 6): on two public valve
+    inputs with smooth contact, 0.76-0.87 of the wall time of "cudss"; on the
+    TPVR baseline of FEBio model repository project 152, with the
+    "neighbours" contact pattern, 99 analyses in place of 1,088 and 0.43 of
+    the wall time, with the same steps, iterations and end state."""
+
+    def _load(self, A) -> None:
+        cp = self.cp
+        keys, nnz = self._block_keys(A)
+        values = cp.asarray(A.values)[:nnz]
+        if self.keys is None:
+            self._plan(cp.unique(keys))
+        position = cp.searchsorted(self.keys, keys)
+        inside = position < self.keys.shape[0]
+        inside &= self.keys[cp.minimum(position, self.keys.shape[0] - 1)] == keys
+        keep = None
+        if not bool(inside.all()):
+            if bool(cp.any(values[~inside] != 0.0)):
+                self._plan(cp.unique(keys))
+                position = cp.searchsorted(self.keys, keys)
+                STATS["lazy_reanalysed"] += 1
+            else:
+                keep = inside
+                STATS["lazy_kept"] += 1
+        self.blocks[...] = 0.0
+        if keep is None:
+            self.blocks[position] = values
+        else:
+            self.blocks[position[keep]] = values[keep]
+        self._finish_load()
+
+
 _SOLVERS: dict = {}
 
 
-def solver_for(A) -> PaddedCudssSolver:
-    """The solver for the device and size of A, made at the first call."""
-    key = (A.values.device.alias, A.nrow)
+def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
+    """The solver for the device and size of A, made at the first call: the
+    grow-only one, or with lazy=True the lazy one ("cudss-lazy")."""
+    key = (A.values.device.alias, A.nrow, lazy)
     solver = _SOLVERS.get(key)
     if solver is None:
-        solver = _SOLVERS[key] = PaddedCudssSolver(A.nrow, A.values.device)
+        kind = LazyCudssSolver if lazy else PaddedCudssSolver
+        solver = _SOLVERS[key] = kind(A.nrow, A.values.device)
     return solver
 
 
-def solve(A, b: wp.array, reuse: bool = False) -> wp.array:
+def solve(A, b: wp.array, reuse: bool = False, lazy: bool = False) -> wp.array:
     """Solve A x = b with cuDSS on a grow-only pattern; with reuse=True, by
     GMRES preconditioned with the factors of an earlier matrix where that
-    converges in a few iterations."""
-    return solver_for(A).solve(A, b, reuse)
+    converges in a few iterations; with lazy=True, on the lazy pattern
+    (LazyCudssSolver)."""
+    return solver_for(A, lazy).solve(A, b, reuse)
 
 
 def reset() -> None:

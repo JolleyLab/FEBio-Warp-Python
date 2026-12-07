@@ -97,6 +97,7 @@ from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
 from . import edge_friction
+from . import pattern as contact_pattern
 from .closest_point import (
     facet_corners,
     facet_table,
@@ -499,6 +500,36 @@ def _apply_blocks(
 _RESTART = ("facet", "where", "normal", "gap")
 
 
+@wp.kernel
+def _pattern_points(
+    active: wp.array(dtype=wp.int32),
+    facet: wp.array(dtype=wp.int32),
+    gap: wp.array(dtype=f64),
+    distance: f64,
+    own_node: wp.array2d(dtype=wp.int32),
+    own_node_count: wp.array(dtype=wp.int32),
+    press: wp.array(dtype=wp.int32),
+    far: wp.array(dtype=wp.int32),
+    facet_p: wp.array(dtype=wp.int32),
+    own: wp.array2d(dtype=wp.int32),
+    own_count: wp.array(dtype=wp.int32),
+):
+    """For contact_pattern="neighbours", per node with a facet (the rows of
+    `stiffness_triplets`): it presses at a gap of zero or more (FEBio's
+    HEAVYSIDE), and is far beyond `distance` clear of the facet; its facet;
+    its own nodes, the node and its neighbours along the edge (the columns of
+    the weights' and the friction's blocks)."""
+    p = wp.tid()
+    i = active[p]
+    g = gap[i]
+    press[p] = wp.where(g >= f64(0.0), 1, 0)
+    far[p] = wp.where(g < -distance, 1, 0)
+    facet_p[p] = facet[i]
+    own_count[p] = own_node_count[i]
+    for j in range(own_node.shape[1]):
+        own[p, j] = own_node[i, j]
+
+
 class EdgeToSurfaceSliding(Term):
     """One `edge-to-surface sliding contact` constraint of a model.
 
@@ -609,6 +640,13 @@ class EdgeToSurfaceSliding(Term):
         self._stepped = False  # a time step has begun (counts_in_reaction)
         self._exact = False  # the last tangent asked for is the exact one
         self._weight_triplets = None
+        #: The block pattern of the contact matrix (contact/pattern.py): the
+        #: run choice contact_pattern, set by build_system.
+        self.pattern = "pairs"
+        self._neighbours = None
+        self._facet_nodes_host = np.where(table >= 0, entry[s_nodes][np.maximum(table, 0)], -1)
+        self._X_host = X
+        self._segments_host = np.searchsorted(self.edge_nodes, segments)
 
     # -- history -------------------------------------------------------------
 
@@ -952,6 +990,8 @@ class EdgeToSurfaceSliding(Term):
         if self.found == 0:
             return None
         parts = self._tangent_triplets()
+        if self.pattern == "neighbours":
+            parts[0] = self._neighbour_triplets(parts[0])
         K = warp.sparse.bsr_from_triplets(self.n, self.n, *parts[0], prune_numerical_zeros=False)
         for extra in parts[1:]:
             warp.sparse.bsr_axpy(warp.sparse.bsr_from_triplets(self.n, self.n, *extra, prune_numerical_zeros=False), K)
@@ -963,6 +1003,49 @@ class EdgeToSurfaceSliding(Term):
             device=self.device,
         )
         return K
+
+    def _neighbour_triplets(self, triplets) -> tuple:
+        """FEBio's blocks on the "neighbours" pattern (contact/pattern.py).
+        The weights' and the friction's blocks, which only the exact tangent
+        and friction add, keep their own pattern."""
+        on = dict(device=self.device)
+        if self._neighbours is None:
+            self._neighbours = contact_pattern.NeighbourPattern(
+                self._facet_nodes_host, contact_pattern.mean_edge(self._facet_nodes_host, self._X_host), self.device
+            )
+            edge = self.edge.numpy()
+            near = [[i] for i in range(self.count)]
+            for a, b in self._segments_host:
+                near[a].append(int(b))
+                near[b].append(int(a))
+            width = max(len(n) for n in near)
+            own = np.full((self.count, width), -1, dtype=np.int32)
+            for i, n in enumerate(near):
+                own[i, : len(n)] = edge[n]
+            self._own_node = wp.array(own, dtype=wp.int32, **on)
+            self._own_node_count = wp.array([len(n) for n in near], dtype=wp.int32, **on)
+        P = self.found
+        press = wp.zeros(P, dtype=wp.int32, **on)
+        far = wp.zeros(P, dtype=wp.int32, **on)
+        facet = wp.zeros(P, dtype=wp.int32, **on)
+        own = wp.zeros((P, self._own_node.shape[1]), dtype=wp.int32, **on)
+        own_count = wp.zeros(P, dtype=wp.int32, **on)
+        wp.launch(
+            _pattern_points,
+            dim=P,
+            inputs=[
+                self._active,
+                self.facet,
+                self.gap,
+                float(self._neighbours.distance),
+                self._own_node,
+                self._own_node_count,
+            ],
+            outputs=[press, far, facet, own, own_count],
+            **on,
+        )
+        rows, cols, vals = (wp.clone(a) for a in triplets)  # apply_own_tangent keeps the stock ones
+        return self._neighbours.apply(rows, cols, vals, SLOTS * SLOTS, press, far, facet, own, own_count)
 
     def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
         """y += alpha K x with the unconstrained stiffness of the nodes with a

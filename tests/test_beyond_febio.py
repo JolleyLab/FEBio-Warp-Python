@@ -41,6 +41,7 @@ OTHER_FORMS = {
     ("beam_retry", "restored"),
     ("line_search", "bracket"),
     ("line_search", "edge-contact"),
+    ("contact_pattern", "neighbours"),
 }
 #: Arguments of `build_system` that are neither a choice nor an addition.
 PLAIN_ARGUMENTS = {"model", "device"}

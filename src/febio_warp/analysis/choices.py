@@ -398,6 +398,30 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="edge contact pattern",
+        argument="contact_pattern",
+        default="pairs",
+        febio="pairs",
+        values={
+            "pairs": (
+                "the blocks of the pairs in hand: each point (node) with a facet, by its facet's nodes, zero while "
+                "it does not press. The values of FEBio's interface"
+            ),
+            "neighbours": (
+                'the same values on a wider pattern, for the linear solver "cudss-lazy": zero blocks over a '
+                "pressing point and the nodes of the facets around its facet, so a slide to the next facet keeps "
+                "the analysis; the zero blocks of points more than a mean facet edge clear left out "
+                "(contact/pattern.py). The same matrix, solves and run; with another solver only more fill"
+            ),
+        },
+        why=(
+            "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
+            'only with "cudss-lazy": on the TPVR baseline of model repository project 152, 0.37 of the wall time '
+            'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
+            "(docs/design/linear_solve.md, section 6). Not in a preset until the gradient tests run with it"
+        ),
+    ),
+    Choice(
         area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",

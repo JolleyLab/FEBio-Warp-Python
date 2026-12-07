@@ -27,14 +27,21 @@ def unused_areas(model) -> tuple:
     """The arguments of the choices that change the model only through
     records the input does not have: `contact` acts on a `contact potential`
     and an `edge-to-surface contact potential`, and on nothing else;
-    `edge_contact` on an `edge-to-surface sliding contact`; `beams` acts on
+    `edge_contact` on an `edge-to-surface sliding contact`; `contact_pattern`
+    on either edge-to-surface sliding form; `beams` acts on
     line2 parts of FEBio's beam. The run banner says such a value changes
     nothing here."""
     from .contact import edge_to_surface, edge_to_surface_sliding, in_run
     from .model.activity import records_and_steps
 
     types = {r.type for family in ("contact", "constraint") for r, _ in records_and_steps(model, family)}
-    acts_on = {"contact": {*in_run.TYPES, *edge_to_surface.TYPES}, "edge_contact": {edge_to_surface_sliding.TYPE}}
+    from .contact import edge_sliding
+
+    acts_on = {
+        "contact": {*in_run.TYPES, *edge_to_surface.TYPES},
+        "edge_contact": {edge_to_surface_sliding.TYPE},
+        "contact_pattern": {edge_to_surface_sliding.TYPE, edge_sliding.TYPE},
+    }
     unused = [argument for argument, kinds in acts_on.items() if not types & kinds]
     beam_parts = [
         b

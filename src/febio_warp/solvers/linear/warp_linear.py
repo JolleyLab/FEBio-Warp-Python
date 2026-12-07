@@ -47,7 +47,7 @@ import warp.optim.linear
 
 from ...assembly.system import SolveError
 
-METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse")
+METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
 
 #: How to install cuDSS, for the messages here and in cudss.py.
 INSTALL_CUDSS = (
@@ -335,7 +335,8 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
     FEBio counterpart: LinearSolver::Factor. The methods are those of
     `solve`; "auto" is the direct solve for the device of A (`resolve`); "direct" and "sparse" are both the sparse LU of SciPy on the
     host, and stop with SolverUnavailable where it is not installed. "cudss" analyses the pattern when it differs from the last one;
-    "cudss-padded" and "cudss-reuse" factor on the pattern that only grows
+    "cudss-padded" and "cudss-reuse" factor on the pattern that only grows,
+    "cudss-lazy" on the lazy pattern
     (cudss_reuse.py; the reuse of older factors by a Krylov solve belongs to
     `solve` and has no part here, where the caller decides when to factor).
     An iterative method keeps the matrix and solves in `back_solve`.
@@ -361,10 +362,10 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
         from . import cudss
 
         factors = _CudssFactors(cudss.solver_for(A), A, columns)
-    elif method in ("cudss-padded", "cudss-reuse"):
+    elif method in ("cudss-padded", "cudss-reuse", "cudss-lazy"):
         from . import cudss_reuse
 
-        factors = _CudssFactors(cudss_reuse.solver_for(A), A, columns)
+        factors = _CudssFactors(cudss_reuse.solver_for(A, lazy=method == "cudss-lazy"), A, columns)
     else:
         factors = _KrylovFactors(A, method, tol)
     if A.values.device.is_cuda:
@@ -396,13 +397,13 @@ def solve(A, b: wp.array, method: str = "auto", tol: float = 1e-13):
         if not np.isfinite(x).all():
             raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(x.reshape(n, 3), dtype=wp.vec3d, device=b.device), 1
-    if method in ("cudss-padded", "cudss-reuse"):
+    if method in ("cudss-padded", "cudss-reuse", "cudss-lazy"):
         # cuDSS on a pattern that only grows, optionally reusing factors
-        # across solves (cudss_reuse.py, beside cudss.py).
+        # across solves, or on the lazy pattern (cudss_reuse.py, beside cudss.py).
         from . import cudss, cudss_reuse
 
         try:
-            return cudss_reuse.solve(A, b, reuse=method == "cudss-reuse"), 1
+            return cudss_reuse.solve(A, b, reuse=method == "cudss-reuse", lazy=method == "cudss-lazy"), 1
         except cudss.CudssNumericalError as err:
             raise SolveError(str(err)) from err
     if method == "cudss":
