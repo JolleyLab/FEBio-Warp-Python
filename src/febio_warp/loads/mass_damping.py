@@ -49,8 +49,21 @@ def inspect_load(record, model):
         return NOT_SUPPORTED, problem
     note = "through the mass blocks of the part" + ("" if part else "s (all parts)")
     note += "; C on a load curve" if curve else ""
+    beams = [name for name in parts_of(record, model) if _is_beam_part(model, name)]
+    if beams:
+        # FEElasticBeamDomain::ElementBodyForce gives FEMassDamping::force a
+        # beam's point, which has no FEElasticMaterialPoint: FEBio 4.13.0
+        # stops with a segmentation fault (docs/design/open_questions.md,
+        # question 38). Here C M v on the translations, which is what its
+        # body force integrates.
+        note += f"; on beam part(s) {', '.join(beams)}: FEBio 4.13.0 stops with a segmentation fault (open question 38)"
     partial = element_set_note(record, model)
     return IMPLEMENTED, note + ("; " + partial if partial else "")
+
+
+def _is_beam_part(model, name: str) -> bool:
+    dom = model.domain_of(name)
+    return dom is not None and dom.kind == "BeamDomain"
 
 
 def _records_and_steps(model) -> list:

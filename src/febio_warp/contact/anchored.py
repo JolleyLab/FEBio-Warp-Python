@@ -714,10 +714,27 @@ class AnchoredPoints(Term):
         (FEContactSurface::GetContactArea returns 0). The same is given for
         a tied interface, by our reading of FETiedContactSurface, which
         overrides the traction only; not compared with a plot file of FEBio."""
-        return {
-            name: {"contact gap": np.zeros(count), "contact pressure": np.zeros(count), "contact area": 0.0}
+        out = {
+            name: {
+                "contact gap": np.zeros(count),
+                "contact pressure": np.zeros(count),
+                "contact area": 0.0,
+                "contact traction": np.zeros((count, 3)),
+            }
             for name, count in zip(self.surface_names, self._facet_counts)
         }
+        # FEPlotContactTraction: FEStickySurface::GetContactTraction (and
+        # FETiedContactSurface's), the mean over the nodes of a primary
+        # facet of the nodal traction, zero at a node that is not attached.
+        # The secondary surface holds none (zeros).
+        traction = self.traction.numpy() * (self.facet.numpy() >= 0)[:, None]
+        place = np.full(len(self.model.mesh.nodes), -1, dtype=np.int64)
+        place[self.primary_nodes] = np.arange(len(self.primary_nodes))
+        facets = self.model.mesh.surfaces[self.surface_names[0]].facets
+        out[self.surface_names[0]]["contact traction"] = np.array(
+            [traction[place[np.asarray(f)]].mean(axis=0) for f in facets]
+        ).reshape(-1, 3)
+        return out
 
     def results(self) -> dict:
         """At the last residual: the number of attached nodes, the nodes of

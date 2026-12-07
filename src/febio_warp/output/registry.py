@@ -418,3 +418,43 @@ register(PlotVariable("nodal velocity", "FEPlotNodeVelocity", "nodal", PLT_VEC3F
 # FEPlotTrussStretch(PLT_FLOAT, FMT_ITEM): current over reference length, on
 # truss domains only.
 register(PlotVariable("truss stretch", "FEPlotTrussStretch", "domain", PLT_FLOAT, FMT_ITEM, _by_part("truss_stretch")))
+# FEPlotContactTraction(PLT_VEC3F, FMT_ITEM): per facet of every surface of
+# an active contact interface, FEContactSurface::GetContactTraction. What it
+# is depends on the interface: for a contact potential the mean over the
+# facet's points of the traction m_tc (FEContactPotentialSurface), for
+# `sticky` and `tied` the mean over the facet's nodes of the nodal traction
+# (FEStickySurface, FETiedContactSurface), for `sliding-elastic` the mean
+# over the points of m_tr (FESlidingElasticSurface). The contact terms
+# compute it (contact/in_run.py, contact/anchored.py, ...).
+register(
+    PlotVariable(
+        "contact traction", "FEPlotContactTraction", "surface", PLT_VEC3F, FMT_ITEM, _surface("contact traction")
+    )
+)
+
+
+def _rigid(key: str):
+    """Producer of a rigid plot variable (output/rigid_data.py)."""
+    from .rigid_data import plot_values
+
+    return plot_values(key)
+
+
+# The rigid body variables FEPlotRigid* (PLT_VEC3F, FMT_REGION): one vector
+# per part of a rigid material, that of its body. `rigid position` is the
+# center of mass m_rt; `rigid angular position` and `rigid rotation vector`
+# are both the rotation vector of m_qt (FEBioMechPlot.cpp); `Euler angle` is
+# m_euler; `rigid force` and `rigid torque` the reaction m_Fr, m_Mr.
+for _name, _class, _key in (
+    ("rigid position", "FEPlotRigidDisplacement", "position"),
+    ("rigid velocity", "FEPlotRigidVelocity", "velocity"),
+    ("rigid acceleration", "FEPlotRigidAcceleration", "acceleration"),
+    ("rigid angular position", "FEPlotRigidRotation", "rotation vector"),
+    ("rigid angular velocity", "FEPlotRigidAngularVelocity", "angular velocity"),
+    ("rigid angular acceleration", "FEPlotRigidAngularAcceleration", "angular acceleration"),
+    ("Euler angle", "FEPlotRigidEuler", "Euler angle"),
+    ("rigid rotation vector", "FEPlotRigidRotationVector", "rotation vector"),
+    ("rigid force", "FEPlotRigidReactionForce", "force"),
+    ("rigid torque", "FEPlotRigidReactionTorque", "torque"),
+):
+    register(PlotVariable(_name, _class, "domain", PLT_VEC3F, FMT_REGION, _rigid(_key)))
