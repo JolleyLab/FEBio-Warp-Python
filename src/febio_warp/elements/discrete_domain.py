@@ -39,6 +39,13 @@ Different, and why
     neochord length can be a design variable without moving nodes. It carries
     gradients, as the parameter rows do.
 
+A load curve on E or scale
+    As FEBio: the input's value times the curve's, set at the time of each
+    time step; parameter rows and curve factors are kept apart
+    (line2.ParameterCurves). E of the two linear springs must stay positive:
+    FEBio validates the scaled value at each time step and ends the run
+    where it is not, and so does `update` (InvalidParameterError).
+
 Not implemented
     Springs attached to rigid bodies (FEBio's domain carries the rigid
     rotation degrees of freedom), "discrete composite", "Hill", "torsion
@@ -57,6 +64,7 @@ from ..materials.status import NON_FINITE, OK
 from ..materials.uniaxial import UniaxialModel
 from .line2 import (
     AxialOutputs,
+    ParameterCurves,
     axial_internal_force,
     axial_stiffness,
     geometric_length,
@@ -67,6 +75,11 @@ vec3d = wp.vec3d
 mat33d = wp.mat33d
 
 _KERNELS = {}
+
+
+class InvalidParameterError(ValueError):
+    """A material parameter out of FEBio's range at a time step, where FEBio
+    ends the run with an error (no retry of the time step)."""
 
 
 def _make_update(model: UniaxialModel):
@@ -87,6 +100,7 @@ def _make_update(model: UniaxialModel):
         rest_length: wp.array(dtype=wp.float64),  # (E,) L0
         region: wp.array(dtype=wp.int32),  # (E,) discrete set of each spring
         params: wp.array(dtype=pvec),  # one parameter row per discrete set
+        factor: wp.array(dtype=pvec),  # load curve values on them, 1 without a curve
         length: wp.array(dtype=wp.float64),  # (E,) L, or 1 for a collapsed spring
         axis: wp.array(dtype=vec3d),  # (E,) e, or (1, 1, 1) for a collapsed spring
         distance: wp.array(dtype=wp.float64),  # (E,) L as it is, for the outputs
@@ -111,7 +125,7 @@ def _make_update(model: UniaxialModel):
         if wp.static(is_stretch):
             s = L / L0
             ds = one / L0
-        F, dF, unused = law(s, params[region[i]], wp.vector(zero, length=1))
+        F, dF, unused = law(s, wp.cw_mul(params[region[i]], factor[region[i]]), wp.vector(zero, length=1))
         # FEBio, in FESpringMaterial::Stiffness and FENonlinearSpringMaterial:
         # if (Lt == 0) { F = 0; Lt = 1; e = vec3d(1, 1, 1); }
         # The guard is for the force and the stiffness block only. FEBio's
@@ -137,7 +151,7 @@ def _make_update(model: UniaxialModel):
     return kernel
 
 
-class DiscreteDomain(AxialOutputs, Term):
+class DiscreteDomain(ParameterCurves, AxialOutputs, Term):
     """All springs of a model that share one law: FEBio "discrete" domains, batched.
 
     Args:
@@ -154,13 +168,35 @@ class DiscreteDomain(AxialOutputs, Term):
         device: Warp device.
         rest_length: Rest length per spring. The distance between the
             reference node positions unless given, as in FEBio.
+        curves: Load curves on material parameters, one {parameter index:
+            function of time} per discrete set (line2.ParameterCurves): the
+            value used at a time is the set's times the curve's.
+        positive: Indices of the parameters FEBio requires to be positive
+            (E of the linear springs). With a curve on one, a time step
+            whose scaled value is not positive stops the run, as FEBio's
+            validation of the materials at the start of each time step
+            does (FESolver::InitStep).
     """
 
     internal = True
     febio_type = "discrete"
     element_type = "discrete"
 
-    def __init__(self, name, model, X, emap, params, n_entries, device, region=None, set_names=(), rest_length=None):
+    def __init__(
+        self,
+        name,
+        model,
+        X,
+        emap,
+        params,
+        n_entries,
+        device,
+        region=None,
+        set_names=(),
+        rest_length=None,
+        curves=None,
+        positive=(),
+    ):
         self.name = name
         self.law = model
         self.device = device
@@ -185,6 +221,8 @@ class DiscreteDomain(AxialOutputs, Term):
         # Differentiable parameters.
         self.rest_length = wp.array(geometric if rest_length is None else rest_length, dtype=wp.float64, **grad_on)
         self.params = wp.array(np.atleast_2d(np.asarray(params, dtype=np.float64)), dtype=self.pvec, **grad_on)
+        self._init_curves(curves, self.params.shape[0], len(model.param_names))
+        self.positive = tuple(positive)
         # Element data of the last update.
         self.data = self._new_data(requires_grad=True)
         self.status = wp.zeros(E, dtype=wp.int32, **dev)
@@ -229,10 +267,11 @@ class DiscreteDomain(AxialOutputs, Term):
         )
 
     def _launch_update(self, state: State, data: dict, status: wp.array) -> None:
+        self.apply_curves(state.time)
         wp.launch(
             self._update,
             dim=self.count,
-            inputs=[self.X, self.emap, state.u, self.rest_length, self.region, self.params],
+            inputs=[self.X, self.emap, state.u, self.rest_length, self.region, self.params, self.factor],
             outputs=[
                 data["length"],
                 data["axis"],
@@ -248,6 +287,7 @@ class DiscreteDomain(AxialOutputs, Term):
     # -- Term ----------------------------------------------------------------
 
     def update(self, state: State) -> int:
+        self._check_positive(state.time)
         self._launch_update(state, self.data, self.status)
         return int(self.status.numpy().max()) if self.count else OK
 
@@ -301,6 +341,27 @@ class DiscreteDomain(AxialOutputs, Term):
             return None
         _, start, end = self.set_slices[name]
         return emap[start:end]
+
+    def _check_positive(self, time: float) -> None:
+        """FEBio's range check on a parameter that a load curve scales.
+
+        FESolver::InitStep evaluates the curves at the time of the step and
+        validates every material again; a spring's E is a plain double
+        whose value is then the scaled one, and E > 0 fails with "Invalid
+        value for parameter", which ends the run (no retry). FEBio does not
+        validate the scaled values at time 0, before the first step."""
+        if not self.positive or not self.time_dependent or time <= 0.0:
+            return
+        values = self.params.numpy() * self.factors_at(time)
+        for row, curves in enumerate(self.curves):
+            for index in self.positive:
+                if index in curves and not values[row, index] > 0.0:
+                    name = self.set_names[row] if row < len(self.set_names) else self.name
+                    raise InvalidParameterError(
+                        f"Invalid value for parameter: {name}.{self.law.param_names[index]} = "
+                        f"{values[row, index]:g} at time {time:g} (the load curve on it brings it there; "
+                        "FEBio requires it to be positive and stops the run here)"
+                    )
 
     # -- beyond Term ---------------------------------------------------------
 

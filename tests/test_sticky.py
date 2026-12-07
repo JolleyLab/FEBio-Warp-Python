@@ -61,8 +61,8 @@ What is covered:
                 node attaching again from the next update; `snap_tol`, and
                 not at activation; the cap of the force; the activation of
                 an interface of a step
-    coverage    the inputs are runnable; refused with the reason: augmented
-                Lagrangian, a tri3 secondary, a primary with facets other
+    coverage    the inputs are runnable; refused with the reason: a `laugon`
+                other than PENALTY and AUGLAG, a tri3 secondary, a primary with facets other
                 than tri3 and quad4, a surface pair that is not found, a
                 setting that is not known, a load curve on a setting other
                 than the penalty, and a primary on a rigid body with a free
@@ -613,11 +613,13 @@ class CoverageTests(unittest.TestCase):
     def test_what_is_refused(self):
         _, model = load("st_grasp_tri3")
         changed = copy.deepcopy(model)
-        changed.contact[0].child("laugon").value = "AUGLAG"
+        # FEBio's enum for sticky is PENALTY and AUGLAG (built,
+        # tests/test_sticky_auglag.py); any other value is refused.
+        changed.contact[0].child("laugon").value = "LAGMULT"
         report = inspect_model(changed)
         self.assertFalse(report.runnable)
         row = next(e for e in report.entries if e.febio_name == "sticky")
-        self.assertIn("augmented Lagrangian", row.note)
+        self.assertIn("laugon 'LAGMULT'", row.note)
         # Release and snap are read.
         changed = copy.deepcopy(model)
         changed.contact[0].child("max_traction").value = 0.01

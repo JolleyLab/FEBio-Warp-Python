@@ -871,8 +871,10 @@ def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "auto"
 
 def _augments(term) -> bool:
     """Whether a term defines its own `augment` (Term.augment is the default
-    that has nothing to augment)."""
-    return type(term).augment is not Term.augment
+    that has nothing to augment) and has it on: a term may say it has not
+    (`augmenting` False, as a three-field domain with `laugon` 0), and is
+    then left out of the augmentations, as FEBio leaves such a domain."""
+    return type(term).augment is not Term.augment and getattr(term, "augmenting", True)
 
 
 def solve_step(
@@ -948,12 +950,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         device=device,
     )
     # Nodes of a rigid body that the input moves are prescribed too.
-    any_prescribed = bool(fields.prescribed) or bool(fields.rigid)
+    rigid_acting = fields.rigid_acting()
+    any_prescribed = bool(fields.prescribed) or bool(rigid_acting)
     # The increment the first right-hand side takes, K du. For the nodes of
     # a rigid body FEBio takes it linear in the rotation increment, while
     # the nodes move by the rotation itself (FieldTable.rigid_first_increments).
     du_first = du_p
-    if fields.rigid:
+    if rigid_acting:
         host = du_p.numpy().copy()
         for entries, increment in fields.rigid_first_increments(system.model, state0.step, state0.time, time):
             host[entries] = increment
@@ -999,6 +1002,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     # right-hand side as a prescribed increment is. None without one.
     lifts = [t.first_lift(u, time) for t in system.terms if hasattr(t, "first_lift")]
     lift = next((x for x in lifts if x is not None), None)
+    state.newton_iteration = 0
     R = evaluate_residual()
     if reform_first:
         reform()
@@ -1025,6 +1029,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     augmentations = [*getattr(system, "augmentations", ()), *(t for t in system.terms if _augments(t))]
     naug = 0
     while True:
+        state.newton_iteration = it
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)

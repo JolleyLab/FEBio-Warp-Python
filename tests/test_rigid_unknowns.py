@@ -359,15 +359,13 @@ class ReadingTests(unittest.TestCase):
         self.assertNotIn("lid", rigid_parts.rigid_unknowns(model))
         self.assertIn("cannot mix prescribed and free components", rigid_parts.rigid_motions(model)[1]["lid"])
         self.assertFalse(inspect_model(model).runnable)
-        # Static and dynamic steps in one run: FEBio gives a rigid body
-        # velocities in a static step, which are not built
-        # (tests/test_rigid_dynamics.py has the dynamic steps that run).
+        # Static and dynamic steps in one run are read: FEBio's rigid
+        # solver gives a body velocities by Newmark in a static step too
+        # (Handoff AG, piece 4b; tests/test_clip_adjacent.py).
         model = small("bk_rigid_lid_released")
         model.steps[2].control.set("analysis", "DYNAMIC")
         self.assertIn("lid", rigid_parts.rigid_unknowns(model))
-        report = inspect_model(model)
-        self.assertFalse(report.runnable)
-        self.assertIn("static and dynamic steps in one run with a rigid body", report.table())
+        self.assertTrue(inspect_model(model).runnable)
         # A dynamic step with alpha_f below 1 (rhoi 0.5).
         damped = small("rb_spin")
         damped.steps[0].control.child("solver").children.append(Record("rhoi", {}, 0.5))
@@ -376,7 +374,8 @@ class ReadingTests(unittest.TestCase):
         self.assertIn("with a rigid body that has open components: built for alpha_f = 1", report.table())
         # Load types that are not built, and a load that is not read.
         base = self.freed()
-        for extra, reason in (([Record("load_type", {}, "FOLLOW")], "load_type FOLLOW is not built"),):
+        # A follower moment stops FEBio (FERigidBodyMoment::Init).
+        for extra, reason in (([Record("load_type", {}, "FOLLOW")], "Follower moments are not supported."),):
             model = copy.deepcopy(base)
             load = Record(
                 "rigid_load",
@@ -433,17 +432,15 @@ class ReadingTests(unittest.TestCase):
         self.assertGreater(abs(loads["more x"].reference + 0.01), 0.1)
 
     def test_target_loads_beside_alpha_f_and_mixed_steps(self):
-        """A body with `TARGET` loads meets the same two refusals as every
-        body with unknowns: static and dynamic steps in one run (FEBio gives
-        a body velocities in a static step), and a dynamic step with alpha_f
-        below 1. The reaction a `TARGET` load reads would be taken across
-        such a step boundary, or at the interpolated configuration, and
-        neither is built."""
+        """A body with `TARGET` loads meets the refusal of every body with
+        unknowns in a dynamic step with alpha_f below 1: the reaction a
+        `TARGET` load reads would be taken at the interpolated
+        configuration, which is not built. Static and dynamic steps in one
+        run are read (Handoff AG, piece 4b: rb_lid_static_dynamic, a
+        `TARGET` release in a dynamic step after a static one)."""
         mixed = small("bk_rigid_lid_target")
         mixed.steps[1].control.set("analysis", "DYNAMIC")
-        report = inspect_model(mixed)
-        self.assertFalse(report.runnable)
-        self.assertIn("static and dynamic steps in one run with a rigid body", report.table())
+        self.assertTrue(inspect_model(mixed).runnable)
         damped = small("bk_rigid_lid_target")
         for step in damped.steps:
             step.control.set("analysis", "DYNAMIC")

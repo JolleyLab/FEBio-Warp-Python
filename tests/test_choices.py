@@ -80,8 +80,13 @@ class ChoiceTests(unittest.TestCase):
         in place of a `tangent_scale`. A run asks for it; an input does
         not carry it (issue 70)."""
         self.assertEqual(set(PRESETS), {"febio", "febio_4_13", "febio_warp"})
-        self.assertEqual({a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent"})
-        self.assertEqual((FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"]), ("smooth", "exact"))
+        self.assertEqual(
+            {a for a in FEBIO_WARP if FEBIO_WARP[a] != DEFAULTS[a]}, {"contact", "material_tangent", "beams"}
+        )
+        self.assertEqual(
+            (FEBIO_WARP["contact"], FEBIO_WARP["material_tangent"], FEBIO_WARP["beams"]),
+            ("smooth", "exact", "invariant"),
+        )
         system = build_system(model_of("sh_self_contact_fold"), device=DEVICE, **FEBIO_WARP)
         self.assertEqual(system.choices, FEBIO_WARP)
         (contact,) = [t for t in system.terms if getattr(t, "element_type", "") == "contact"]
@@ -100,16 +105,17 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(summary(FEBIO, "febio").splitlines()[0], "Settings of this run: preset febio.")
         text = summary(FEBIO_WARP)
         self.assertEqual(text.splitlines()[0], "Settings of this run: preset febio_warp.")
-        # The preset of this code differs from FEBio in its two own values
+        # The preset of this code differs from FEBio in its three own values
         # only, now that the exact tangents are FEBio's.
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn("Not FEBio's value in 3 of 11 areas: contact potential, material tangent, beam element.", text)
         self.assertIn('NOT FEBIO\'S MODEL: contact potential, contact="smooth"', text)
         self.assertIn('For FEBio\'s: contact="febio-dev"', text)
         # A model with no contact potential is not changed by it: no such
         # line, though the value is still listed as not FEBio's.
-        text = summary(FEBIO_WARP, unused=("contact",))
+        self.assertIn('NOT FEBIO\'S MODEL: beam element, beams="invariant"', text)
+        text = summary(FEBIO_WARP, unused=("contact", "beams"))
         self.assertNotIn("NOT FEBIO'S MODEL", text)
-        self.assertIn("Not FEBio's value in 2 of 9 areas: contact potential, material tangent.", text)
+        self.assertIn("Not FEBio's value in 3 of 11 areas: contact potential, material tangent, beam element.", text)
         # A single setting over a named set is said with it.
         first = summary({**FEBIO_WARP, "nonlinear": "newton"}, "febio_warp").splitlines()[0]
         self.assertEqual(first, 'Settings of this run: preset febio_warp, with nonlinear="newton".')
