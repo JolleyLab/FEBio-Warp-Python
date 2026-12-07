@@ -319,7 +319,7 @@ CHOICES = (
         },
         why=(
             "FEBio's element is the default, so an input runs as FEBio runs it. The invariant beam is the frame "
-            "of the preset of this code (decision J1 of Handoff AJ, December 6, 2026): FEBio's beam keeps a point "
+            "of the preset of this code (December 6, 2026): FEBio's beam keeps a point "
             "rotation that depends on the iterates, by design, so no gradient passes through it "
             "(docs/design/beams.md, sections 6 and 12), and its two-node element is too stiff in bending on a "
             "coarse mesh"
@@ -369,7 +369,8 @@ CHOICES = (
             ),
             "edge-contact": (
                 "\"bracket\" in a model with an edge-to-surface sliding contact (FEBio's interface or this code's), "
-                '"febio" in any other; the run says which it uses (`line_search_in_use`)'
+                '"febio" in any other, including one whose edge contact is the edge-to-surface contact potential; '
+                "the run says which it uses (`line_search_in_use`)"
             ),
             "bracket": (
                 "the full step on FEBio's rule; where the work along it has the sign opposite to that at its start "

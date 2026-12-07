@@ -10,7 +10,6 @@
     "--length",
     "0.25"
    ],
-   "tool_commit": "fdc6bce",
    "output_sha256": "7ee4ffd056476c817af59c8d13ab43373a207c78c6ae5dcfaf816bc494331249"
   },
   {
@@ -22,7 +21,6 @@
     "--length",
     "0.5"
    ],
-   "tool_commit": "fdc6bce",
    "output_sha256": "d1f3d486d441fae0eb56efd79502be96ef6197b7fec46afcd7c018c7c844bbcc"
   },
   {
@@ -36,7 +34,6 @@
     "--element",
     "line3"
    ],
-   "tool_commit": "fdc6bce",
    "output_sha256": "1b9cd19804eea55165fa9752c7e44f88637ccd5df956820fd5047f5b59c6432b"
   }
  ]

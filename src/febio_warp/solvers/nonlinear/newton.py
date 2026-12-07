@@ -248,7 +248,8 @@ def bracket_line_search(settings: NewtonSettings, r0: float, evaluate):
     bisection every third step) until |r(s) / r0| <= min(lstol,
     BRACKET_TOLERANCE), at most BRACKET_STEPS evaluations; if none is
     reached, the end of the bracket on the side of r0 (the step that still
-    does work) is taken. When r(1) has the sign of r0 FEBio's rule is
+    does work) is taken, or, where no trial had the sign of r0, the trial
+    with the smallest |r| (which may be past the root). When r(1) has the sign of r0 FEBio's rule is
     followed. With ls_check_jacobians a trial whose update fails (SolveError)
     becomes the far end of the bracket, and a failure at s = 1 hands over to
     FEBio's search, which halves the step. As with FEBio's search, lstol = 0
@@ -1229,11 +1230,6 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             ok = False
         if settings.etol > 0 and normE1 > settings.etol * normEi:
             ok = False
-        if settings.line_search == "bracket" and settings.lstol > 0 and step < settings.lsmin:
-            # The bracketing search can return a step below lsmin (a wall
-            # close ahead), which FEBio's replaces by 0.5: never taken as
-            # converged, whatever the strategy (bracket_line_search).
-            ok = False
         if strategy.febio_rules:
             # Also not converged: a line search step below lsmin, and an
             # energy norm above its largest value so far.
@@ -1241,12 +1237,19 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 ok = False
             if settings.diverge_reform and normE1 > normEm:
                 ok = False
+        if not ok and normR1 < settings.min_residual:
+            ok = True
+        # The two rules of this code come after FEBio's min_residual, so that
+        # what they refuse is refused whatever the residual.
+        if settings.line_search == "bracket" and settings.lstol > 0 and step < settings.lsmin:
+            # The bracketing search can return a step below lsmin (a wall
+            # close ahead), which FEBio's replaces by 0.5: never taken as
+            # converged, whatever the strategy (bracket_line_search).
+            ok = False
         if alpha < 1.0:
             # A capped iterate is never taken as converged: its norms are of
             # the scaled increment, and the states are to be roots.
             ok = False
-        if not ok and normR1 < settings.min_residual:
-            ok = True
         STATS["iterations"] += 1
         say(
             f"  time {time:.6g} iteration {it + 1}: R {normR1:.6e} E {normE1:.6e} "

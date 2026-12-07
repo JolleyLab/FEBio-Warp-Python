@@ -246,7 +246,7 @@ flowchart LR
 
 Not built for it: friction, an augmented Lagrangian, a penalty on a load curve.
 
-**The choice of a run** (December 6, 2026, decision J1 of Handoff AJ). `build_system(model, beams="invariant")`, `--beams invariant` on the command line, runs every line2 part with a beam material as this element without an edit of the input; `--preset febio_warp` asks for it, `--preset febio` and the default keep FEBio's element. The coverage report and the run's banner say the model is not FEBio's; a line3 part keeps FEBio's element (`analysis/choices.py`; `tests/test_invariant_beam.py`, `Binding`).
+**The choice of a run** (December 6, 2026). `build_system(model, beams="invariant")`, `--beams invariant` on the command line, runs every line2 part with a beam material as this element without an edit of the input; `--preset febio_warp` asks for it, `--preset febio` and the default keep FEBio's element. The coverage report and the run's banner say the model is not FEBio's; a line3 part keeps FEBio's element (`analysis/choices.py`; `tests/test_invariant_beam.py`, `Binding`).
 
 **Robustness (December 6-7, 2026).** On the project 152 baseline remeshed for this element (line2 at 0.5 mm), a run with `--beams invariant` stopped in step 2 at t = 1.557: Newton stalled at every cut of the time step down to 5.6e-4, the line search taking about 0.12 of each step. The cause is not in the element:
 

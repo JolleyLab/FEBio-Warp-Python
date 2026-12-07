@@ -24,7 +24,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.analysis.choices import DEFAULTS, FEBIO, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, run
@@ -142,6 +142,9 @@ class Valley(unittest.TestCase):
         self.assertEqual(len(bracket), 10)
         self.assertLess(bracket[0], febio[0])
 
+    @comprehensive_tier(
+        "adjoint against differences of runs through the valley with the bracket; about 11 s on one core (the runs above are the fast case)"
+    )
     def test_gradients_against_differences_of_runs(self):
         """The penalty, the section and the load, through the run that slides
         from 0.1 up the slope into the valley, with both the closest-point

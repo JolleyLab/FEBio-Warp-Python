@@ -20,7 +20,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401
 from test_beam_contact import ELEMENTS, INERTIA, LENGTH, SLIDING, wire_over_plate
 
 from febio_warp.analysis.steps import build_system, run
@@ -132,6 +132,9 @@ class RoundedRim(unittest.TestCase):
         self.assertGreater(term(system).pairs, 0)
         self.assertLess(check_tangent(system, states[-1], exact=True).relative, 1e-6)
 
+    @comprehensive_tier(
+        "adjoint against differences of five runs through the rounded rim; about 13 s on one core (the force and tangent checks above are the fast case)"
+    )
     def test_gradients_against_differences_of_runs(self):
         """The penalty, the load and the section, through a run that presses
         the wire onto the rounded rim."""

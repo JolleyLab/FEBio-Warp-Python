@@ -1268,7 +1268,10 @@ def build_system(
                 if e.febio_name == r.type and (e.where == made.name or e.where.endswith(f": {made.name}"))
             ]
             for e in rows:
-                e.note = note
+                # What FEBio's row says of rigid nodes holds for this form too;
+                # its remarks on FEBio's parameters do not.
+                kept = [part for part in e.note.split("; ")[1:] if "rigid body" in part]
+                e.note = "; ".join([note, *kept])
             if not rows:
                 report.add("contact", r.type, IMPLEMENTED, made.name, note)
         elif r.type == edge_to_surface_sliding.TYPE:
