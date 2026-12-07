@@ -582,6 +582,34 @@ class Binding(unittest.TestCase):
         three = inspect_model(read_feb_string(cantilever(4, THREE_D, element="line3")))
         self.assertFalse(three.runnable)
 
+    def test_the_choice_of_the_run(self):
+        """beams="invariant" runs an input's linear-beam as this element,
+        without an edit of the input, and says so; a line3 part keeps
+        FEBio's element."""
+        febios = cantilever(4, THREE_D, kind="linear-beam")
+        system = build_system(read_feb_string(febios), device=DEVICE, beams="invariant")
+        self.assertEqual(system.choices["beams"], "invariant")
+        self.assertEqual(sum(isinstance(t, InvariantBeamDomain) for t in system.terms), 1)
+        (row,) = [e for e in system.report.entries if e.febio_name.startswith(TYPE)]
+        self.assertIn('beams="invariant"', row.note)
+        self.assertFalse(any(isinstance(t, InvariantBeamDomain) for t in build_system(read_feb_string(febios)).terms))
+        # The same element and the same answer as the input that names it.
+        _, states = run(system, keep_states=True)
+        named, named_states = solve(cantilever(4, THREE_D))
+        np.testing.assert_allclose(states[-1].u.numpy(), named_states[-1].u.numpy(), rtol=0, atol=1e-12)
+        three = inspect_model(read_feb_string(cantilever(4, THREE_D, kind="linear-beam", element="line3")), "invariant")
+        self.assertTrue(three.runnable, msg=three.table())
+        self.assertTrue(any("FEBio's element kept" in e.note for e in three.entries))
+
+    def test_a_whole_turn_is_refused(self):
+        """A tip bent through nearly a whole turn (an end moment of 1.99 pi
+        E I / L) is refused at the converged time step that gets there,
+        with the reason and FEBio's element as the way out."""
+        moment = load("w", 1.99 * np.pi * E * I2 / LENGTH)
+        with self.assertRaisesRegex(ValueError, "whole turn") as caught:
+            solve(cantilever(16, moment))
+        self.assertIn('beams="febio"', str(caught.exception))
+
     def test_a_node_shared_with_febios_beam_is_refused(self):
         more = '<Elements type="line2" name="Other"><elem id="100">5,4</elem></Elements>'
         with self.assertRaisesRegex(NotImplementedError, "different rules"):

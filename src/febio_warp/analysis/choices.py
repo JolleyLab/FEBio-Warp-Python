@@ -298,6 +298,34 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="beam element",
+        argument="beams",
+        default="febio",
+        febio="febio",
+        febio_warp="invariant",
+        changes_model=("invariant",),
+        values={
+            "febio": (
+                "the beam parts as the input has them: FEBio's `linear-beam` element, and the `invariant-beam` "
+                "element of this code only where the input names that domain type"
+            ),
+            "invariant": (
+                "every line2 part with a beam material as the `invariant-beam` of this code (one section at the "
+                "middle of the element, strains of the relative rotation of its nodes, a state that is a function "
+                "of the nodal unknowns, so gradients pass through it). Not FEBio's element: the deployed shape "
+                "differs from FEBio's by the error of each element at the mesh density. A line3 part keeps "
+                "FEBio's element. A node may not turn through a whole turn"
+            ),
+        },
+        why=(
+            "FEBio's element is the default, so an input runs as FEBio runs it. The invariant beam is the frame "
+            "of the preset of this code (decision J1 of Handoff AJ, December 6, 2026): FEBio's beam keeps a point "
+            "rotation that depends on the iterates, by design, so no gradient passes through it "
+            "(docs/design/beams.md, sections 6 and 12), and its two-node element is too stiff in bending on a "
+            "coarse mesh"
+        ),
+    ),
+    Choice(
         area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",

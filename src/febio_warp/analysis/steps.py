@@ -126,19 +126,31 @@ INVARIANT_BEAM_NOTE = (
 )
 
 
-def is_invariant_beam(block, dom) -> bool:
-    """A beam part whose domain asks for the strain-invariant element."""
-    return dom.params.attrs.get("type") == invariant_beam_domain.TYPE and block.febio_type == "line2"
+def is_invariant_beam(block, dom, beams: str = "febio") -> bool:
+    """A beam part run as the strain-invariant element: its domain asks for
+    it, or the run does (beams="invariant") and the domain is FEBio's beam.
+    Line2 only."""
+    asked = dom.params.attrs.get("type")
+    if block.febio_type != "line2":
+        return False
+    return asked == invariant_beam_domain.TYPE or (beams == "invariant" and asked in (None, beam_domain.TYPE))
 
 
-def beam_coverage(model, block, dom) -> list:
-    """Coverage rows of a beam part: the domain, its settings, its material."""
+def beam_coverage(model, block, dom, beams: str = "febio") -> list:
+    """Coverage rows of a beam part: the domain, its settings, its material.
+    `beams` is the choice of the run (analysis/choices.py)."""
     where = f"part {block.name}"
     material = model.material(dom.material)
-    if is_invariant_beam(block, dom):
-        rows = [
-            ("domain", f"{invariant_beam_domain.TYPE}, {block.febio_type}", IMPLEMENTED, where, INVARIANT_BEAM_NOTE)
-        ]
+    if is_invariant_beam(block, dom, beams):
+        note = INVARIANT_BEAM_NOTE
+        if dom.params.attrs.get("type") != invariant_beam_domain.TYPE:
+            note = (
+                "beams=\"invariant\": the input's linear-beam run as the invariant-beam of this code. Not FEBio's "
+                "element: a two-node beam whose state is a function of its nodal rotation vectors, for gradients; "
+                "with FEBio's linear-beam material it converges to FEBio's beam under mesh refinement. For FEBio's "
+                'element: beams="febio"'
+            )
+        rows = [("domain", f"{invariant_beam_domain.TYPE}, {block.febio_type}", IMPLEMENTED, where, note)]
         if material.type not in (beam_domain.TYPE, SUPERELASTIC_BEAM):
             rows.append(("material", material.type, NOT_SUPPORTED, where, f"on an {invariant_beam_domain.TYPE} part"))
         for step in model.steps:
@@ -164,7 +176,10 @@ def beam_coverage(model, block, dom) -> list:
                 )
             )
     else:
-        rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, "")]
+        note = ""
+        if beams == "invariant" and dom.params.attrs.get("type") in (None, beam_domain.TYPE):
+            note = f'beams="invariant": FEBio\'s element kept, the {invariant_beam_domain.TYPE} is line2 only'
+        rows = [("domain", f"linear-beam, {block.febio_type}", IMPLEMENTED, where, note)]
     if dom.params.attrs.get("type") not in (None, beam_domain.TYPE, invariant_beam_domain.TYPE):
         rows.append(("domain", str(dom.params.attrs.get("type")), NOT_SUPPORTED, where, "with a linear-beam material"))
     if dom.params.attrs.get("type") == invariant_beam_domain.TYPE and block.febio_type != "line2":
@@ -250,10 +265,10 @@ def is_three_field(model, block, dom) -> bool:
     return bound is not None and bound.model.formulation == "uncoupled"
 
 
-def line_support(model, block, dom):
+def line_support(model, block, dom, beams: str = "febio"):
     """Coverage rows of a truss or a beam part, or None for any other part."""
     if is_beam(model, block, dom):
-        return beam_coverage(model, block, dom)
+        return beam_coverage(model, block, dom, beams)
     return truss_coverage(model, block, dom) if is_truss(block, dom) else None
 
 
@@ -554,13 +569,16 @@ def static_after_dynamic_rows(model) -> list:
     return rows
 
 
-def inspect_model(model):
-    """The coverage report of this run path: what `build_system` can build."""
+def inspect_model(model, beams: str = "febio"):
+    """The coverage report of this run path: what `build_system` can build.
+    `beams` is the choice of the run (analysis/choices.py): with
+    "invariant" the rows of the beam parts are those of that element."""
+    check_choice("beams", beams)
     report = inspect(
         model,
         load_support=load_support,
         domain_support=domain_support,
-        line_support=line_support,
+        line_support=lambda model, block, dom: line_support(model, block, dom, beams),
         discrete_support=discrete_support,
         dynamic_support=dynamic_support,
         contact_support=contact_support,
@@ -586,7 +604,15 @@ def inspect_model(model):
 
 
 def select_domain(
-    model, block, fields, directors, device, solids="dedicated", trusses="febio", truss_smoothing_strain=0.0
+    model,
+    block,
+    fields,
+    directors,
+    device,
+    solids="dedicated",
+    trusses="febio",
+    truss_smoothing_strain=0.0,
+    beams="febio",
 ):
     """The domain term for one element block.
 
@@ -614,7 +640,7 @@ def select_domain(
         return rigid.RigidBodyPart(block.name, *part_nodal_mass(model, block, fields))
     if is_beam(model, block, dom):
         material = model.material(dom.material)
-        if material.type == SUPERELASTIC_BEAM and is_invariant_beam(block, dom):
+        if material.type == SUPERELASTIC_BEAM and is_invariant_beam(block, dom, beams):
             params, law, values, shape, points, _ = fiber_beam_material(material)
             return invariant_beam_domain.InvariantBeamDomain(
                 block.name,
@@ -648,7 +674,7 @@ def select_domain(
         # FEElasticBeamMaterial: density 1 and everything else 0 unless given.
         defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
         params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
-        if is_invariant_beam(block, dom):
+        if is_invariant_beam(block, dom, beams):
             return invariant_beam_domain.InvariantBeamDomain(
                 block.name,
                 model.mesh.nodes[block.connectivity],
@@ -812,6 +838,7 @@ def build_system(
     nonlinear: str = DEFAULTS["nonlinear"],
     material_tangent: str = DEFAULTS["material_tangent"],
     beam_retry: str = DEFAULTS["beam_retry"],
+    beams: str = DEFAULTS["beams"],
     rest_length: dict | None = None,
 ) -> System:
     """Check coverage, then build the field table and the term list.
@@ -890,6 +917,13 @@ def build_system(
     steps and the nodal rotations after a retry differ; the displacements
     of the converged states agree in the cases measured, which bend in one
     plane. BeamDomain.retry_history.
+    beams: "febio" (the default: the beam parts as the input has them,
+    FEBio's linear-beam unless the input names the invariant-beam domain)
+    or "invariant" (every line2 part with a beam material as the
+    invariant-beam of this code, the frame of the preset of this code; a
+    line3 part keeps FEBio's element). Not FEBio's element: the coverage
+    report has a row for each part it changes
+    (elements/invariant_beam_domain.py; docs/design/beams.md, section 12).
 
     rest_length: rest lengths of trusses and springs other than their node
     distances, as {truss part name or discrete set name: one length per
@@ -913,6 +947,7 @@ def build_system(
         nonlinear=nonlinear,
         material_tangent=material_tangent,
         beam_retry=beam_retry,
+        beams=beams,
     )
     for argument, value in chosen.items():
         check_choice(argument, value)
@@ -930,7 +965,7 @@ def build_system(
         )
     if trusses != "smooth" and truss_smoothing_strain is not None:
         raise ValueError('truss_smoothing_strain has no effect without trusses="smooth"')
-    report = inspect_model(model)
+    report = inspect_model(model, beams)
     if not report.runnable:
         raise CoverageError(report)
     for row in truss_mode_report(model, trusses, float(truss_smoothing_strain or 0.0)):
@@ -1056,7 +1091,7 @@ def build_system(
     fields = build_field_table(model)
     directors = shell_directors(model)
     terms = [
-        select_domain(model, b, fields, directors, device, solids, trusses, float(truss_smoothing_strain or 0.0))
+        select_domain(model, b, fields, directors, device, solids, trusses, float(truss_smoothing_strain or 0.0), beams)
         for b in model.mesh.blocks
     ]
     # Springs of the Discrete section: one term per spring law in use.

@@ -94,7 +94,8 @@ class CommandLine(unittest.TestCase):
         deploy = os.path.join(ROOT, "small_problems", "inputs", "tv_small_deploy.feb")
         fold = os.path.join(ROOT, "small_problems", "inputs", "sh_self_contact_fold.feb")
         self.assertEqual(unused_areas(read_feb(deploy)), ("contact",))
-        self.assertEqual(unused_areas(read_feb(fold)), ())
+        # The fold has no beam part: `beams` changes nothing there.
+        self.assertEqual(unused_areas(read_feb(fold)), ("beams",))
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "hex8_pressure.xplt")
             code, text = call(["run", PRESSURE, "-o", out, "--device", DEVICE, "--preset", "febio_warp"])

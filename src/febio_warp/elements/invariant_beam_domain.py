@@ -158,6 +158,9 @@ mat66d = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
 
 #: The domain type of an input that asks for this element.
 TYPE = "invariant-beam"
+#: The length of a nodal rotation vector at which a converged time step is
+#: refused: 0.1 rad short of a whole turn, where dLambda/dtheta loses rank.
+WHOLE_TURN = 2.0 * np.pi - 0.1
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.
 SLOTS = 4
@@ -507,6 +510,9 @@ class InvariantBeamDomain(PointHistory, Term):
             axis=1,
         )
         self.emap = wp.array(emap, dtype=wp.int32, **dev)
+        # The rotation entries of the part's nodes, for the check of a whole turn.
+        self._rotation_rows = np.unique(self.rotation_entries)
+        self._last_u = None
         # Differentiable parameters.
         self.X = wp.array(X, dtype=vec3d, **grad_on)
         self.params = wp.array(np.asarray(params, dtype=np.float64), dtype=f64, **grad_on)
@@ -634,6 +640,7 @@ class InvariantBeamDomain(PointHistory, Term):
         )
 
     def update(self, state: State) -> int:
+        self._last_u = state.u
         if self.history:
             # From the history the State holds, or the committed one.
             start = self._history_start(state)
@@ -642,6 +649,23 @@ class InvariantBeamDomain(PointHistory, Term):
         else:
             self._launch(state.u, self._zero, self.data)
         return OK if np.isfinite(self.data["fe"].numpy()).all() else NON_FINITE
+
+    def commit(self, trial_history=None) -> None:
+        """Accept a converged time step, after checking that no node of the
+        part has turned near a whole turn from the reference (WHOLE_TURN)."""
+        if self._last_u is not None:
+            theta = np.linalg.norm(self._last_u.numpy()[self._rotation_rows], axis=1)
+            k = int(np.argmax(theta))
+            if theta[k] >= WHOLE_TURN:
+                raise ValueError(
+                    f"{self.name!r}: the rotation vector of entry {int(self._rotation_rows[k])} has length "
+                    f"{theta[k]:.4f} rad, within {2.0 * np.pi - WHOLE_TURN:.2f} rad of a whole turn from the "
+                    f"reference, where the map from the vector to the rotation loses rank. The {TYPE} keeps the "
+                    "total rotation vector of a node as its unknown and is not built for more than a turn "
+                    "(docs/design/beams.md, section 12). FEBio's element has no such limit: "
+                    'build_system(model, beams="febio")'
+                )
+        super().commit(trial_history)
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         if state.alpha_f != 1.0:
