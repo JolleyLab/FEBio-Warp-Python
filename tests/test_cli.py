@@ -15,9 +15,18 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "references")
 PRESSURE = os.path.join(ROOT, "single_element", "hex8_pressure.feb")
-# An input the run path cannot run: a prescribed deformation is not supported.
-# (The open mitral input served here until dynamics and contact were templated.)
-NOT_RUNNABLE = os.path.join(ROOT, "small_problems", "inputs", "bk_hgo_three_field.feb")
+# An input the run path cannot run: the three-field block of the small
+# problems with FEBio's secant stress on its domain, which is not built.
+# (bk_hgo_three_field served here until the augmented Lagrangian was built.)
+_BLOCK = os.path.join(ROOT, "small_problems", "inputs", "bk_three_field_penalty.feb")
+_TMP = tempfile.TemporaryDirectory()
+NOT_RUNNABLE = os.path.join(_TMP.name, "secant_stress.feb")
+with open(_BLOCK) as _f:
+    _text = _f.read()
+_open = '<SolidDomain name="Part1" mat="m" type="three-field-solid">'
+assert _text.count(_open) == 1
+with open(NOT_RUNNABLE, "w") as _f:
+    _f.write(_text.replace(_open, _open + "\n\t\t\t<secant_stress>1</secant_stress>"))
 
 try:
     import warp as wp

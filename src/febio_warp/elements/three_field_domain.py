@@ -71,9 +71,18 @@ How it is built
     pattern does not change. The bulk modulus k is one of the material's
     parameters, so the tape passes through all three.
 
-Not implemented, and refused
-    The augmented Lagrangian (`laugon` 1 on the domain: the run path has no
-    augmentation loop).
+The augmented Lagrangian
+    With `laugon` 1 on the domain each element carries a multiplier Lk
+    (0 at the start), its pressure is ep = Lk / eJ + U'(eJ) and its
+    dilatational stiffness gains -Lk / eJ^2. After a converged iteration
+    `augment` makes FEBio's update Lk += k ln(eJ) until the norm of the
+    multipliers changes by less than `atol` (FE3FieldElasticSolidDomain::
+    Augment); the Newton loop then iterates again. Lk is history: it is
+    committed with the step, restored on a retry and kept for a restart.
+    The midpoint rule (alpha_f = 1/2) replaces the stress pressure by a
+    difference quotient of U, which has no Lk, while its tangent keeps
+    ep with Lk; followed as FEBio has it. Gradients are refused: Lk depends
+    on the solutions of every augmentation before.
 """
 
 # No `from __future__ import annotations` here: Warp evaluates the annotations
@@ -142,14 +151,16 @@ def _make_kernels(bound, nodes: int, points: int):
         dN: wp.array3d(dtype=wp.float64),
         gw: wp.array(dtype=wp.float64),
         params: wp.array(dtype=pvec),
+        Lk: wp.array(dtype=wp.float64),  # (E,) multiplier of the augmented Lagrangian
         eJ: wp.array(dtype=wp.float64),  # (E,) average dilatation
-        ep: wp.array(dtype=wp.float64),  # (E,) pressure U'(eJ)
+        ep: wp.array(dtype=wp.float64),  # (E,) pressure Lk h'(eJ) + U'(eJ)
         V0: wp.array(dtype=wp.float64),  # (E,) reference volume
         gbar: wp.array2d(dtype=vec3d),  # (E, nodes) integral of grad N_a dv
         status: wp.array(dtype=wp.int32),  # (E,)
     ):
-        """eJ = v / V and ep = U'(eJ) of one element, and the derivative of
-        its current volume with respect to its node positions."""
+        """eJ = v / V and ep = Lk h'(eJ) + U'(eJ) of one element, h = ln,
+        and the derivative of its current volume with respect to its node
+        positions. Lk is 0 unless the augmented Lagrangian is on."""
         e = wp.tid()
         v = wp.float64(0.0)
         V = wp.float64(0.0)
@@ -182,7 +193,7 @@ def _make_kernels(bound, nodes: int, points: int):
         status[e] = wp.static(OK)
         V0[e] = V
         eJ[e] = v / V
-        ep[e] = dU(v / V, params[0][K_INDEX])
+        ep[e] = Lk[e] / (v / V) + dU(v / V, params[0][K_INDEX])
 
     def point_pass(
         X: wp.array2d(dtype=vec3d),
@@ -231,17 +242,20 @@ def _make_kernels(bound, nodes: int, points: int):
 
     def dilatational(
         params: wp.array(dtype=pvec),
+        Lk: wp.array(dtype=wp.float64),
         eJ: wp.array(dtype=wp.float64),
         V0: wp.array(dtype=wp.float64),
         gbar: wp.array2d(dtype=vec3d),
         scale: wp.float64,
         vals: wp.array(dtype=mat33d),
     ):
-        """vals += scale (U''(eJ) / V) g_i (x) g_j: ElementDilatationalStiffness.
+        """vals += scale ((U''(eJ) + Lk h''(eJ)) / V) g_i (x) g_j:
+        ElementDilatationalStiffness, h'' = -1 / eJ^2.
         `scale` is 1 unless alpha_f is below 1 (`linearize`). Not taped: the
         tangent is not differentiated."""
         e, i, j = wp.tid()
-        k = scale * d2U(eJ[e], params[0][K_INDEX]) / V0[e]
+        J = eJ[e]
+        k = scale * (d2U(J, params[0][K_INDEX]) - Lk[e] / (J * J)) / V0[e]
         t = (e * NODES + i) * NODES + j
         vals[t] = vals[t] + k * wp.outer(gbar[e, i], gbar[e, j])
 
@@ -381,6 +395,68 @@ class ThreeFieldDomain(BrickDomain):
         self.V0 = wp.zeros(E, dtype=wp.float64, **grad_on)
         self.gbar = wp.zeros((E, self.nodes), dtype=vec3d, **grad_on)
         self.element_status = wp.zeros(E, dtype=wp.int32, device=device)
+        # The augmented Lagrangian (`set_augmentation`): off, as FEBio's
+        # default `laugon` 0, and then Lk stays 0.
+        self.laugon = False
+        self.atol, self.minaug, self.maxaug = 0.01, 0, 0
+        self.Lk = wp.zeros(E, dtype=wp.float64, device=device)
+        self._committed_Lk = np.zeros(E)
+
+    def set_augmentation(self, laugon: bool, atol: float = 0.01, minaug: int = 0, maxaug: int = 0) -> None:
+        """The settings of FE3FieldElasticSolidDomain (and of the shell
+        domain): `laugon`, `atol`, `minaug`, `maxaug`, with FEBio's defaults."""
+        self.laugon = bool(laugon)
+        self.atol, self.minaug, self.maxaug = float(atol), int(minaug), int(maxaug)
+
+    def augment(self, state: State, naug: int) -> bool:
+        """FE3FieldElasticSolidDomain::Augment, at the converged iterate of
+        the last `update`: with L0 = Lk and L1 = Lk + k h(eJ) over the
+        elements, converged when |(|L1| - |L0|) / |L1|| is below `atol`
+        (0 when |L1| is at most 1e-10), not before `minaug` augmentations
+        and always after `maxaug` when it is above 0. If not, Lk becomes L1
+        and the caller iterates the step again."""
+        if not self.laugon:
+            return True
+        k = float(self.params.numpy()[0][self.material.model.param_names.index("k")])
+        L0 = self.Lk.numpy()
+        L1 = L0 + k * np.log(self.eJ.numpy())
+        n0, n1 = float(np.linalg.norm(L0)), float(np.linalg.norm(L1))
+        change = abs((n1 - n0) / n1) if abs(n1) > 1e-10 else 0.0
+        converged = change < self.atol
+        if self.minaug > naug:
+            converged = False
+        if self.maxaug > 0 and self.maxaug <= naug:
+            converged = True
+        if not converged:
+            self.Lk.assign(L1)
+        return converged
+
+    def commit(self, trial_history: Any) -> None:
+        super().commit(trial_history)
+        self._committed_Lk = self.Lk.numpy().copy()
+
+    def begin_time_step(self) -> None:
+        """Every attempt of a time step starts from the multipliers of the
+        last converged one: a retry after a failure too (FEBio restores
+        ELEM_DATA, Lk with it, from its dump)."""
+        super().begin_time_step()
+        self.Lk.assign(self._committed_Lk)
+
+    def rollback(self) -> None:
+        super().rollback()
+        self.Lk.assign(self._committed_Lk)
+
+    def restart_data(self) -> dict | None:
+        data = super().restart_data()
+        if not self.laugon:
+            return data
+        return {**(data or {}), "Lk": self._committed_Lk.copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        rest = None if data is None else {key: v for key, v in data.items() if key != "Lk"}
+        super().set_restart_data(rest or None, state)
+        self._committed_Lk = np.zeros(self.count) if data is None or "Lk" not in data else np.asarray(data["Lk"])
+        self.Lk.assign(self._committed_Lk)
 
     def update(self, state: State) -> int:
         if self.material.time_dependent:
@@ -391,7 +467,7 @@ class ThreeFieldDomain(BrickDomain):
         wp.launch(
             self._element_pass,
             dim=self.count,
-            inputs=[self.X, self.emap, u, self.dN, self.gw, self.params],
+            inputs=[self.X, self.emap, u, self.dN, self.gw, self.params, self.Lk],
             outputs=[self.eJ, self.ep, self.V0, self.gbar, self.element_status],
             device=self.device,
         )
@@ -441,7 +517,7 @@ class ThreeFieldDomain(BrickDomain):
             wp.launch(
                 self._element_pass,
                 dim=E,
-                inputs=[self.X, self.emap, u, self.dN, self.gw, self.params],
+                inputs=[self.X, self.emap, u, self.dN, self.gw, self.params, self.Lk],
                 outputs=[work[key], work["ep"], work["V0"], work["gbar"], work["status"]],
                 device=self.device,
             )
@@ -477,7 +553,7 @@ class ThreeFieldDomain(BrickDomain):
             dim=(self.count, self.nodes, self.nodes),
             # FEBio forms each g_a with a weight of alpha_f, so their product
             # has alpha_f squared; the derivative of the force has it once.
-            inputs=[self.params, self.eJ, self.V0, self.gbar, state.alpha_f if exact else state.alpha_f**2],
+            inputs=[self.params, self.Lk, self.eJ, self.V0, self.gbar, state.alpha_f if exact else state.alpha_f**2],
             outputs=[self.vals],
             device=self.device,
         )

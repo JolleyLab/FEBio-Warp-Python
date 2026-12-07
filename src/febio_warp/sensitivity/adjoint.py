@@ -190,6 +190,14 @@ def adjoint_solve(
             "constraint) are not built: the adjoint solution is not spread to the dependent entries"
         )
     for term in system.terms:
+        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
+            # elements/three_field_domain.py: the multiplier Lk of each
+            # element is the sum of the pressures of every augmentation
+            # before, so it depends on the solution; the sweep holds it fixed.
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through the augmented Lagrangian of a three-field domain (laugon 1) are "
+                "not built: the multipliers depend on the solution of every augmentation before"
+            )
         # The history of a material is carried by the sweep over steps
         # only; the anchors of an interface are held below (`hold_history`).
         if getattr(term, "history", False) and not through_history:
