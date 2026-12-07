@@ -197,8 +197,8 @@ class RemeshedTests(unittest.TestCase):
 class ShortTests(unittest.TestCase):
     """`tv_small_deploy_short`, the run of examples/tpvr/small_deploy.toml:
     the deployment to t = 1.3, against FEBio's plot file of it. Its time
-    steps are the first 40 of the whole run, with FEBio's iterations on the
-    CPU. Measured December 7, 2026: the displacement within 6.0e-7 of FEBio
+    steps are the first 40 of the whole run, with the iterations of FEBio's
+    log of the whole run on the CPU (the short run's log is not kept). Measured December 7, 2026: the displacement within 6.0e-7 of FEBio
     on the CPU (188 s on one core), 5.0e-4 on a P100 (8 s)."""
 
     @comprehensive_tier("the deployment to t = 1.3: about three minutes on the CPU")
@@ -212,7 +212,8 @@ class ShortTests(unittest.TestCase):
             self.assertEqual(list(results.iterations), FEBIO_ITERATIONS[:40])
         febio = read_xplt(CASES / "febio" / f"{case}.xplt")
         self.assertAlmostEqual(febio.times[-1], 1.3, places=6)
-        # The plot file holds single precision. On a GPU the frame's proximal
+        # The plot file holds single precision (about 5e-7 at displacements
+        # near 9, so 1e-5 on the CPU). On a GPU the frame's proximal
         # end differs by about 5e-4 (as at t = 2 in the whole run; module
         # docstring): 5.0e-4 on a P100.
         bound = 1e-5 if DEVICE == "cpu" else 1e-3

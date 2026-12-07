@@ -557,12 +557,15 @@ def shortened(text: str) -> str:
     full = "<time_steps>100</time_steps>"
     steps = text.index(full, text.index('<step id="2"'))
     text = text[:steps] + f"<time_steps>{SHORT_STEPS}</time_steps>" + text[steps + len(full) :]
+    head = "A small three-step TPVR deployment"
+    assert head in text
+    text = text.replace(head, f"The small TPVR deployment {CASE} ending at t = 1.3 (no step 3); otherwise", 1)
     three = text.index('\t\t<step id="3"')
     end = text.index("</step>\n", three) + len("</step>\n")
     return text[:three] + text[end:]
 
 
-# The frame resampled by tools/remesh_frame.py: the input
+# The frame resampled by febio_warp.remesh (tools/remesh_frame.py): the input
 # outside the frame unchanged, so FEBio and FEBio-Warp run each at another
 # density of the same problem. {case: (remesh_frame.py arguments, tags added)}.
 REMESHED = {

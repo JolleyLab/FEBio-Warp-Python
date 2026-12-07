@@ -12,7 +12,7 @@
 # deployment is small_deploy_full.toml. Any option on the command line comes
 # after the file (--device cpu, -o, a choice).
 input = "../../references/small_problems/inputs/tv_small_deploy_short.feb"
-input_sha256 = "5928e69c2305c721e7d92b094482b40a8ccaa914f8dc175a4566b72f654c43ba"
+input_sha256 = "c1baccede16f5b330969111ed394ec575b0b1e49f74a8aa7df8f7dce0b1c3310"
 reference = "../../references/small_problems/febio/tv_small_deploy_short.xplt"
 device = "auto"
 output = "out/small_deploy.xplt"

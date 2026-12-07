@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""tools/gradient_sweep.py on `bk_mass_damping`: the adjoint of the sum of |u|
+"""febio_warp.sensitivity.sweep (tools/gradient_sweep.py) on `bk_mass_damping`: the adjoint of the sum of |u|
 over a node set at the end of the run, against a central difference of two
 runs of the tool's own `fd` mode (docs/design/sensitivity.md, section 15)."""
 
@@ -101,6 +101,16 @@ class Arguments(unittest.TestCase):
             a = json.loads((out / "a.json").read_text())["J"]["y0"]
             b = json.loads((out / "b.json").read_text())["J"]["y0"]
         self.assertEqual(a, b)
+
+    def test_keep_steppers_over_the_run_file(self):
+        """--keep-steppers keeps a time stepper that the run file's fixed_grid would remove."""
+        retry = INPUT.parent / "bm_retry_one_element.feb"
+        model, control, _ = tool().prepared_model(retry, None, False, {"fixed_grid": True, "dtmax": 0.02})
+        self.assertNotIn("fixed_grid", control)
+        self.assertEqual(model.steps[0].control.child("time_stepper").get("dtmax"), 0.02)
+        model, control, said = tool().prepared_model(retry, None, True, {"dtmax": 0.02})
+        self.assertIsNone(model.steps[0].control.child("time_stepper"))
+        self.assertIn("dtmax of the run file not used", said[0])
 
     def test_refusals(self):
         main = tool().main

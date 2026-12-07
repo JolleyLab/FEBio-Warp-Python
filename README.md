@@ -56,8 +56,9 @@ Its keys are `input` (a path relative to the file, or `model_repository:project_
 the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), found under
 `FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `[choices]`, `device` (`"auto"`: the
 first GPU, else the CPU), `linear_solver`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
-`fixed_grid` for the input's step size throughout) applied to every step; options on the command line
-come after it. `src/febio_warp/runfile.py` has the format.
+`fixed_grid` for the input's step size throughout, `last_step` to end with that step) applied to every
+step, and `reference`, a FEBio plot file of the input that the run is compared with at the end; options on
+the command line come after it. `src/febio_warp/runfile.py` has the format.
 
 ## Design and status
 

@@ -273,18 +273,26 @@ def compare_plot_files(run, reference) -> list:
     of the same input (FEBio's), at each time both hold: the largest
     difference at a node, in percent of the reference's largest
     displacement at that time. Plot files hold single precision, which
-    limits the agreement to about 1e-5 percent."""
+    limits the agreement to about 1e-5 percent. A reference that cannot be
+    read, has no displacement or other node ids gives one line that says so."""
     import numpy as np
 
     from .io.xplt import read_xplt
 
-    mine, ref = read_xplt(str(run)), read_xplt(str(reference))
-    if len(mine.nodes) != len(ref.nodes):
-        return [f"reference {reference}: {len(ref.nodes)} nodes, the run {len(mine.nodes)}: not compared"]
-    u_mine, u_ref = mine.variable("displacement"), ref.variable("displacement")
+    try:
+        mine, ref = read_xplt(str(run)), read_xplt(str(reference))
+        u_mine, u_ref = mine.variable("displacement"), ref.variable("displacement")
+    except (OSError, KeyError, ValueError) as err:
+        return [f"reference {reference}: not compared ({type(err).__name__}: {err})"]
+    if not np.array_equal(np.asarray(mine.node_ids), np.asarray(ref.node_ids)):
+        return [f"reference {reference}: its nodes are not the run's (ids or order differ): not compared"]
+    times = np.asarray(ref.times, dtype=float)
+    # Within a hundredth of the smallest time step of the reference.
+    gap = np.diff(np.unique(times))
+    tol = 0.01 * float(gap.min()) if gap.size else 1e-6
     lines = []
     for i, t in enumerate(mine.times):
-        j = next((j for j, r in enumerate(ref.times) if abs(r - t) <= 1e-6 * max(1.0, abs(t))), None)
+        j = next((j for j, r in enumerate(times) if abs(r - t) <= tol), None)
         if j is None or t == 0.0:
             continue
         largest = float(np.linalg.norm(u_ref[j], axis=1).max())

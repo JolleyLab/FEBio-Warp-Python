@@ -60,16 +60,22 @@ from febio_warp.sensitivity.over_steps import run_gradient
 def prepared_model(path, tol, fixed_grid, control=None):
     """The input with `control` (a run file's [control]) applied, then
     `dtol` and `etol` of every step set to `tol`, and with `fixed_grid` its
-    time steppers removed (febio_warp/runfile.py, apply_control)."""
+    time steppers removed, or kept without it whatever `control` says
+    (febio_warp/runfile.py, apply_control). Returns the model, the control
+    applied and the lines that say what changed."""
     model = read_feb(str(path))
     control = dict(control or {})
+    said = []
     if fixed_grid:
         control["fixed_grid"] = True
-        control.pop("dtmax", None)
+        if control.pop("dtmax", None) is not None:
+            said.append("dtmax of the run file not used: the time steppers are removed (--keep-steppers keeps them)")
+    else:
+        control.pop("fixed_grid", None)
     if tol is not None:
         control.update(dtol=tol, etol=tol)
-    apply_control(model, control)
-    return model
+    said += apply_control(model, control)
+    return model, control, said
 
 
 def node_rows(model, names, node_sets_file):
@@ -129,7 +135,7 @@ def main(argv=None):
         raise SystemExit("--preset: name one (or give a run file that names one)")
     device = args.device or (resolve_device(run_file.device) if run_file is not None else "cpu")
     try:
-        model = prepared_model(
+        model, control, said = prepared_model(
             run_file.input if run_file is not None else args.input,
             args.tol,
             not args.keep_steppers,
@@ -137,6 +143,9 @@ def main(argv=None):
         )
     except RunFileError as err:
         raise SystemExit(str(err)) from err
+    for line in said:
+        print(line)
+    linear_solver = run_file.linear_solver if run_file is not None else "auto"
     chosen = dict(PRESETS[preset])
     if run_file is not None:
         chosen.update(run_file.choices)
@@ -152,7 +161,16 @@ def main(argv=None):
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)
-    info = {"input": args.input, "tol": args.tol, "mode": args.mode, "preset": preset, "choices": chosen}
+    info = {
+        "input": args.input,
+        "model input": str(run_file.input if run_file is not None else args.input),
+        "tol": args.tol,
+        "control": control,
+        "linear_solver": linear_solver,
+        "mode": args.mode,
+        "preset": preset,
+        "choices": chosen,
+    }
     wanted = lambda key: not args.parameter or any(p in key for p in args.parameter)
     if args.parameter and not any(wanted(k) for k in params):
         raise SystemExit(f"--parameter {args.parameter}: no parameter matches; the keys are {sorted(params)}")
@@ -170,7 +188,7 @@ def main(argv=None):
     info["moved"] = args.move
 
     t0 = time.time()
-    results, states = run(system, keep_states=True)
+    results, states = run(system, keep_states=True, linear_solver=linear_solver)
     wp.synchronize()
     info["forward s"] = time.time() - t0
     info["time steps"] = len(states) - 1
@@ -198,7 +216,7 @@ def main(argv=None):
             seed[disp[rows]] = np.divide(ui, norm, out=np.zeros_like(ui), where=norm > 0)
             t0 = time.time()
             try:
-                g = run_gradient(system, states, {-1: seed})
+                g = run_gradient(system, states, {-1: seed}, linear_solver=linear_solver)
             except ValueError as err:
                 if "any other static run needs only parameter_gradient" not in str(err):
                     raise

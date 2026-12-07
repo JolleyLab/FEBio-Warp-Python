@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""tools/remesh_frame.py on the frame of `tv_small_deploy`: a line2 frame of
+"""febio_warp.remesh (tools/remesh_frame.py) on the frame of `tv_small_deploy`: a line2 frame of
 432 elements, 27 junctions, nine anchor nodes in eight node sets, one node set
 of the whole frame (`FrameAll`, which the crimp moves) and the Edge list the
 four interfaces use.
@@ -207,6 +207,20 @@ class Manifest(unittest.TestCase):
         if not source.is_dir():
             self.skipTest("FEBIO_MODEL_REPOSITORY with project_152 is not here")
         self.assertEqual(tool().check(str(ROOT / "tools" / "remeshed_tpvr_baseline.json")), [])
+
+
+class Wrapper(unittest.TestCase):
+    def test_tools_script_runs_the_module(self):
+        """`tools/remesh_frame.py` and `tools/gradient_sweep.py` run the package's modules."""
+        import subprocess
+        import sys
+
+        for name in ("remesh_frame.py", "gradient_sweep.py"):
+            done = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / name), "--help"], capture_output=True, text=True, timeout=300
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("usage", done.stdout)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="ISO-8859-1"?>
 <!--
-A small three-step TPVR deployment with every piece of the project 152 inputs; written by generate.py.
+The small TPVR deployment tv_small_deploy ending at t = 1.3 (no step 3); otherwise with every piece of the project 152 inputs; written by generate.py.
 
 The FEBio model repository project "TPVR RVOT Sensitivity Analysis and
 Transannular Patch Positioning" (project 152; Maheshwari, Wu et al., arXiv
