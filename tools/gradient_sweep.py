@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import time
 
 import numpy as np
@@ -46,27 +45,22 @@ import warp as wp
 from febio_warp.analysis.choices import PRESETS
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
-from febio_warp.io import read_feb_string
+from febio_warp.io import read_feb
+from febio_warp.runfile import apply_control
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 
 
-def prepared_text(path, tol, fixed_grid):
-    """The input with its tolerances set to `tol`, and its time steppers removed for a fixed grid."""
-    with open(path, encoding="latin-1") as f:
-        text = f.read()
-    # Comments are left out, so that a commented-out tag is neither set nor counted.
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    if fixed_grid:
-        text = re.sub(r"\s*<time_stepper\b[^>]*/>", "", text)
-        text = re.sub(r"\s*<time_stepper(\s[^>]*)?>.*?</time_stepper>", "", text, flags=re.S)
+def prepared_model(path, tol, fixed_grid):
+    """The input with `dtol` and `etol` of every step set to `tol`, and with
+    `fixed_grid` its time steppers removed: the [control] of a run file
+    (febio_warp/runfile.py, apply_control)."""
+    model = read_feb(str(path))
+    control = {"fixed_grid": True} if fixed_grid else {}
     if tol is not None:
-        steps = max(len(re.findall(r"<solver\b", text)), 1)
-        for name in ("dtol", "etol"):
-            text, n = re.subn(rf"<{name}>[^<]*</{name}>", f"<{name}>{tol!r}</{name}>", text)
-            if n < steps:
-                raise SystemExit(f"--tol: {n} <{name}> tags for {steps} solver blocks; add the tag to each step")
-    return text
+        control.update(dtol=tol, etol=tol)
+    apply_control(model, control)
+    return model
 
 
 def node_rows(model, names, node_sets_file):
@@ -115,7 +109,7 @@ def main(argv=None):
     parser.add_argument("--residual-every", type=int, default=20, help="every n-th State after --residual-after")
     args = parser.parse_args(argv)
 
-    model = read_feb_string(prepared_text(args.input, args.tol, not args.keep_steppers))
+    model = prepared_model(args.input, args.tol, not args.keep_steppers)
     chosen = dict(PRESETS[args.preset])
     for item in args.choice:
         name, sep, value = item.partition("=")

@@ -93,22 +93,6 @@ class Arguments(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 main([*base, *extra])
 
-    def test_tolerance_tags(self):
-        """A commented-out tag is not counted; a self-closing time stepper goes without taking a step with it."""
-        prepared = tool().prepared_text
-        with tempfile.TemporaryDirectory() as d:
-            path = pathlib.Path(d) / "in.feb"
-            path.write_text(
-                "<febio_spec><Control><time_stepper/><solver><!-- <dtol>1</dtol> --><etol>1</etol></solver></Control>"
-                "<Step><step><Control><time_stepper><dtmax>1</dtmax></time_stepper><solver><dtol>1</dtol>"
-                "<etol>1</etol></solver></Control></step></Step></febio_spec>"
-            )
-            with self.assertRaises(SystemExit):
-                prepared(path, 1e-4, True)  # the first solver has no dtol
-            text = prepared(path, None, True)
-        self.assertNotIn("time_stepper", text)
-        self.assertIn("<step><Control><solver><dtol>1</dtol>", text.replace("\n", "").replace(" ", ""))
-
 
 if __name__ == "__main__":
     unittest.main()

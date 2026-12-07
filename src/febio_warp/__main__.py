@@ -61,7 +61,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("inspect", "run"):
         p = sub.add_parser(name)
-        p.add_argument("input")
+        p.add_argument("input", help="a FEBio input (.feb), or a run file (.toml: src/febio_warp/runfile.py)")
         if name == "inspect":
             p.add_argument(
                 "--beams",
@@ -94,7 +94,7 @@ def main(argv=None):
                 help="also write the axial force of each truss part (the chord tension) to a data file "
                 "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
             )
-            p.add_argument("--device", default=None)
+            p.add_argument("--device", default=None, help='a Warp device, or "auto" (the first GPU, else the CPU)')
             # One option per area where this code has a form of its own
             # beside FEBio's (analysis/choices.py). That module does not
             # import Warp, so listing the choices stays cheap.
@@ -130,7 +130,25 @@ def main(argv=None):
 
     from .io import read_feb, write_vtkhdf, write_xplt
 
-    model = read_feb(args.input)
+    run_file = None
+    if args.input.endswith(".toml"):
+        from .runfile import RunFileError, apply_control, load
+
+        try:
+            run_file = load(args.input)
+        except RunFileError as err:
+            print(err)
+            return 2
+        model = read_feb(str(run_file.input))
+        print(f"Run file {run_file.path}: input {run_file.input}")
+        try:
+            for line in apply_control(model, run_file.control):
+                print(f"Run file [control]: {line}")
+        except RunFileError as err:
+            print(err)
+            return 2
+    else:
+        model = read_feb(args.input)
     if args.command == "inspect":
         # Importing the run path imports Warp. The model and the file layers
         # above do not need it.
@@ -142,9 +160,14 @@ def main(argv=None):
     from .analysis.choices import CHOICES, PRESETS, summary
     from .analysis.steps import build_system, run
     from .coverage import CoverageError
+    from .runfile import resolve_device
 
     preset = "febio" if args.febio else args.preset
+    if preset is None and run_file is not None:
+        preset = run_file.preset
     chosen = dict(PRESETS[preset]) if preset else {}
+    if run_file is not None:
+        chosen.update(run_file.choices)
     for c in CHOICES:
         if getattr(args, c.argument) is not None:
             chosen[c.argument] = getattr(args, c.argument)
@@ -153,7 +176,8 @@ def main(argv=None):
     if args.truss_smoothing_strain is not None:
         chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
     try:
-        system = build_system(model, device=args.device, **chosen)
+        device = args.device or (run_file.device if run_file is not None else None)
+        system = build_system(model, device=resolve_device(device) if device else None, **chosen)
         # Which settings were selected, said before the run, with what
         # changes the model first (Steve Maas, issue 70).
         print(summary(system.choices, preset, unused_areas(model)))
@@ -176,7 +200,12 @@ def main(argv=None):
     # it names in the same folder.
     from .output.logdata import is_foreign_log, log_file_targets, log_records, write_logfile
 
-    out = args.output or str(Path(args.input).with_suffix(".xplt"))
+    if args.output:
+        out = args.output
+    elif run_file is not None:
+        out = str(run_file.output or run_file.path.with_suffix(".xplt"))
+    else:
+        out = str(Path(args.input).with_suffix(".xplt"))
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     log_path = Path(out).with_suffix(".log")
     write_log = any(not r.problem for r in log_records(model))
@@ -192,7 +221,7 @@ def main(argv=None):
     from .assembly.system import SolveError
 
     try:
-        results = run(system, log=print)
+        results = run(system, log=print, linear_solver=run_file.linear_solver if run_file is not None else "auto")
     except SolveError as err:
         # FEBio writes each state as it converges, so a failed run leaves a
         # plot file of the states before the failure. Here they are written

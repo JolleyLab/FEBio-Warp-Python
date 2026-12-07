@@ -45,6 +45,20 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 model is not FEBio's; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
 
+A run file (TOML) names an input with its preset, choices, device and solver settings, so that a run is
+one command:
+
+```bash
+uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a small TPVR deployment, about a minute on a GPU
+```
+
+Its keys are `input` (a path relative to the file, or `model_repository:project_<n>/<file>` for a file of
+the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), found under
+`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `[choices]`, `device` (`"auto"`: the
+first GPU, else the CPU), `linear_solver`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
+`fixed_grid` for the input's step size throughout) applied to every step; options on the command line
+come after it. `src/febio_warp/runfile.py` has the format.
+
 ## Design and status
 
 ```mermaid

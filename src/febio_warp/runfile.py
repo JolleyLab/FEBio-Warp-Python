@@ -1,0 +1,209 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Run files: what `febio_warp run` reads in place of an input and options.
+
+A run file is TOML::
+
+    input = "model_repository:project_152/sensitivity_baseline_sim.feb"
+    input_sha256 = "0fb8ffde..."  # checked when given
+    preset = "febio_warp"  # one of the presets, or left out (the defaults)
+    device = "auto"  # Warp's default device: the first GPU, else the CPU
+    linear_solver = "auto"
+    output = "out/baseline.xplt"  # relative to the run file; default beside the input
+
+    [choices]  # one area of the preset changed (analysis/choices.py)
+    beams = "invariant"
+
+    [control]  # in every analysis step of the input
+    dtol = 1e-4
+    etol = 1e-4
+    dtmax = 0.02
+    fixed_grid = true  # the time steppers removed: the input's step size throughout
+
+A file names nothing else: an unknown key is an error, every choice is
+checked against the choices of this version, and there is no inheritance
+between run files. Options on the command line come after the file
+(`--device`, `-o`, a choice).
+
+Inputs. A path is relative to the run file. `model_repository:` names a
+file of the FEBio model repository (https://repo.febio.org/modelRepo), as
+`model_repository:project_<number>/<file>`, under the folder in
+FEBIO_MODEL_REPOSITORY, or by default under ~/.cache/febio_warp/model_repository.
+A missing file raises with where to put it; `input_sha256` is checked.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .model.model import Record
+
+#: The prefix of an input of the FEBio model repository.
+REPOSITORY = "model_repository:"
+#: Where repository files are looked for without FEBIO_MODEL_REPOSITORY.
+DEFAULT_REPOSITORY = Path.home() / ".cache" / "febio_warp" / "model_repository"
+#: The page of the open projects of the FEBio model repository.
+REPOSITORY_PAGE = "https://repo.febio.org/modelRepo/UserProjects"
+
+KEYS = {"input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output", "choices", "control"}
+CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid"}
+
+
+class RunFileError(ValueError):
+    """A run file that cannot be read as one, or whose input is not there."""
+
+
+@dataclass
+class RunFile:
+    path: Path
+    input: Path
+    preset: str | None = None
+    choices: dict = field(default_factory=dict)
+    device: str = "auto"
+    linear_solver: str = "auto"
+    output: Path | None = None
+    control: dict = field(default_factory=dict)
+
+
+def repository_root() -> Path:
+    """The folder of the FEBio model repository's files: FEBIO_MODEL_REPOSITORY, or the default."""
+    value = os.environ.get("FEBIO_MODEL_REPOSITORY")
+    return Path(value).expanduser() if value else DEFAULT_REPOSITORY
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, help_text: str | None = None) -> Path:
+    """The file an input names: a path relative to `base`, or a file of the
+    FEBio model repository (`model_repository:project_<n>/<file>`). Raises
+    RunFileError where it is missing (with where to get it) or where its
+    sha256 is not `expected_sha256`."""
+    if spec.startswith(REPOSITORY):
+        relative = spec[len(REPOSITORY) :].lstrip("/")
+        root = repository_root()
+        path = root / relative
+        if not path.is_file():
+            project = relative.split("/", 1)[0]
+            lines = [
+                f"input {spec!r}: {path} not found.",
+                f"Download {project} from the FEBio model repository ({REPOSITORY_PAGE}) and unpack it so that "
+                f"{root / relative} exists, or set FEBIO_MODEL_REPOSITORY to the folder that holds {project}/.",
+            ]
+            if help_text:
+                lines.append(help_text)
+            raise RunFileError("\n".join(lines))
+    else:
+        path = (base / spec).resolve()
+        if not path.is_file():
+            raise RunFileError(f"input {spec!r}: {path} not found" + (f"\n{help_text}" if help_text else ""))
+    if expected_sha256 is not None:
+        found = sha256(path)
+        if found != expected_sha256.lower():
+            raise RunFileError(
+                f"input {spec!r}: {path} has sha256 {found}, the run file asks for {expected_sha256}: "
+                "another version of the file"
+            )
+    return path
+
+
+def load(path) -> RunFile:
+    """Read and check a run file (the module docstring)."""
+    from .analysis.choices import CHOICES, PRESETS
+    from .analysis.choices import check as check_choice
+
+    path = Path(path).resolve()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as err:
+        raise RunFileError(f"{path}: not TOML: {err}") from err
+    unknown = set(data) - KEYS
+    if unknown:
+        raise RunFileError(f"{path}: unknown keys {sorted(unknown)}; a run file has {sorted(KEYS)}")
+    if "input" not in data:
+        raise RunFileError(f"{path}: no input")
+    preset = data.get("preset")
+    if preset is not None and preset not in PRESETS:
+        raise RunFileError(f"{path}: preset {preset!r} is not one of {sorted(PRESETS)}")
+    arguments = {c.argument for c in CHOICES}
+    choices = dict(data.get("choices", {}))
+    for name, value in choices.items():
+        if name not in arguments:
+            raise RunFileError(f"{path}: [choices] {name!r} is not a choice; the choices are {sorted(arguments)}")
+        try:
+            check_choice(name, value)
+        except ValueError as err:
+            raise RunFileError(f"{path}: [choices] {err}") from err
+    control = dict(data.get("control", {}))
+    unknown = set(control) - CONTROL_KEYS
+    if unknown:
+        raise RunFileError(f"{path}: unknown [control] keys {sorted(unknown)}; [control] has {sorted(CONTROL_KEYS)}")
+    for name in ("dtol", "etol", "dtmax"):
+        if name in control and (not isinstance(control[name], int | float) or isinstance(control[name], bool)):
+            raise RunFileError(f"{path}: [control] {name} must be a number")
+    if "fixed_grid" in control and not isinstance(control["fixed_grid"], bool):
+        raise RunFileError(f"{path}: [control] fixed_grid must be true or false")
+    if control.get("fixed_grid") and "dtmax" in control:
+        raise RunFileError(f"{path}: [control] dtmax has no effect with fixed_grid (no time stepper)")
+    base = path.parent
+    output = data.get("output")
+    return RunFile(
+        path=path,
+        input=resolve_input(data["input"], base, data.get("input_sha256"), data.get("input_help")),
+        preset=preset,
+        choices=choices,
+        device=str(data.get("device", "auto")),
+        linear_solver=str(data.get("linear_solver", "auto")),
+        output=(base / output).resolve() if output else None,
+        control=control,
+    )
+
+
+def apply_control(model, control: dict) -> list:
+    """Set [control] in every analysis step of `model` (in place): `dtol`
+    and `etol` of the solver, `dtmax` of the time stepper (a step without
+    one is left as it is: it runs at its own step size), and with
+    `fixed_grid` the time steppers removed. Returns what was changed, one
+    line per change, for the run to print."""
+    said = []
+    for step in model.steps:
+        where = f"step {step.id}" + (f" ({step.name})" if step.name else "")
+        solver = step.control.child("solver")
+        for name in ("dtol", "etol"):
+            if name in control:
+                if solver is None:
+                    solver = Record("solver")
+                    step.control.children.append(solver)
+                solver.set(name, float(control[name]))
+                said.append(f"{where}: {name} = {control[name]!r}")
+        stepper = step.control.child("time_stepper")
+        if control.get("fixed_grid") and stepper is not None:
+            step.control.children.remove(stepper)
+            said.append(f"{where}: time stepper removed (fixed grid of step size {step.control.get('step_size')})")
+        elif "dtmax" in control and stepper is not None:
+            current = stepper.child("dtmax")
+            if current is not None and "lc" in current.attrs:
+                raise RunFileError(
+                    f"{where}: dtmax has a load curve (must points) in the input; [control] dtmax would drop it"
+                )
+            stepper.set("dtmax", float(control["dtmax"]))
+            said.append(f"{where}: dtmax = {control['dtmax']!r}")
+    return said
+
+
+def resolve_device(name: str | None):
+    """`"auto"` (or None) is Warp's default device: the first GPU where there is one, else the CPU."""
+    if name in (None, "auto"):
+        import warp as wp
+
+        return str(wp.get_preferred_device())
+    return name

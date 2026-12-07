@@ -246,6 +246,7 @@ DOMAINS = {
         "test_docs_links.py",
         "test_beyond_febio.py",
         "test_cli.py",
+        "test_runfile.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
         "test_gradient_sweep.py",

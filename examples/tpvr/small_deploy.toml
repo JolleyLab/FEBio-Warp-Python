@@ -1,0 +1,14 @@
+# A small TPVR deployment: the frame of tv_small_deploy (FEBio's beam, the
+# published input's mesh) remeshed to line2 at 0.5 mm for the invariant
+# beam, crimped and deployed in a tube (references/small_problems, with its
+# FEBio reference). Run from the repository:
+#
+#   uv sync --extra dev                 # add --extra gpu on a machine with an NVIDIA GPU
+#   uv run -m febio_warp run examples/tpvr/small_deploy.toml
+#
+# The plot file is written beside this file (small_deploy.xplt). Any option
+# on the command line comes after the file (--device cpu, -o, a choice).
+input = "../../references/small_problems/inputs/tv_small_deploy_line2_L05.feb"
+input_sha256 = "cd8d304e8a606e48ab02cac461c53466d5a6469e539d534e6a8938197707a6c0"
+preset = "febio_warp"
+device = "auto"
