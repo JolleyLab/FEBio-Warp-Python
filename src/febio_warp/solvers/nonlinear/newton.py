@@ -330,7 +330,6 @@ STATS = {
     "iterations": 0,
     "residual_evaluations": 0,
     "reformations": 0,
-    "material_fallbacks": 0,  # reformations with a term's material tangent (`_solve_step`)
     "updates": 0,
     "seconds_assembly": 0.0,  # tangent and matrix, without the factorization
     "seconds_residual": 0.0,  # update of the terms and residual
@@ -1025,40 +1024,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     # FEBio asks IsActive() before it calls Augment.
     augmentations = [*getattr(system, "augmentations", ()), *(t for t in system.terms if _augments(t))]
     naug = 0
-    # Terms that offer a tangent without the geometric part, for an
-    # increment that is not a direction of descent (below).
-    fallbacks = [t for t in system.terms if getattr(t, "material_tangent", False)]
     while True:
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)
-        first = inner(du, rhs) if fallbacks and it > 0 else 0.0
-        if first < 0.0 and -first > normEi:
-            # Not a direction of descent, and larger in energy than the
-            # first iterate of the time step: a divergent increment. Not a
-            # rule of FEBio: only a term that offers a material tangent
-            # gives it (the invariant beam, whose exact tangent, with its
-            # geometric part at the resultants of an iterate far from
-            # equilibrium, can be indefinite and return its near-null mode
-            # amplified; docs/design/beams.md, section 12). The stiffness is
-            # reformed with that tangent and the increment solved again; the
-            # next reformation is exact. A tangent that is indefinite near
-            # equilibrium (a compressed ring) gives a small du . R and is
-            # left alone: there exact Newton converges, and the material
-            # tangent alone may be singular.
-            for term in fallbacks:
-                term.material_only = True
-            try:
-                reform()
-            finally:
-                for term in fallbacks:
-                    term.material_only = False
-            STATS["material_fallbacks"] += 1
-            du, linear_iterations = strategy.solve(rhs)
-            system.mask(du)
-            say(
-                f"  time {time:.6g}: du . R = {first:.3e}, not a descent: the stiffness is reformed with the material tangent"
-            )
         if max_move is not None:
             # A rule of the contact potential made a rule of the step: no
             # node moves farther than R_out in one iterate, or a point could
