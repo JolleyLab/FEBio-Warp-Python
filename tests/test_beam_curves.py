@@ -20,6 +20,11 @@ Our beam (`invariant-beam`) reads the section through the same mixin: a
 constant curve value v on E gives what E v gives, and the gradient with
 respect to the section through a curve against central differences of
 whole runs. FEBio has no such element to compare with.
+
+The release of the simple nitinol level (nitinol.effective_modulus_nitinol_beam):
+E and G times the release factor after the release time give, on both
+beams, what FEBio's form of it gives, a STEP curve on E and on G; on our
+beam the factor carries a gradient, against central differences.
 """
 
 import hashlib
@@ -33,6 +38,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import NOT_SUPPORTED
 from febio_warp.io import read_feb, read_feb_string
+from febio_warp.materials.models.nitinol import effective_modulus_nitinol_beam
 from febio_warp.sensitivity.adjoint import parameter_gradient
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
@@ -94,9 +100,18 @@ class Coverage(unittest.TestCase):
         self.assertFalse(inspect_model(model).runnable)
 
 
-def cantilever(e_curve: str) -> str:
+def cantilever(
+    e_curve: str, g_curve: str | None = None, beam: str = "invariant-beam", interpolate: str = "LINEAR"
+) -> str:
     """Eight line2 elements along x, clamped at x = 0, a tip force and moment
-    on a ramp; E on curve 2, given by its points."""
+    on a ramp; E on curve 2, given by its points, and G on curve 3 if given."""
+    g = '<G lc="3">4</G>' if g_curve else "<G>4</G>"
+    g_lc = (
+        f'<load_controller id="3" type="loadcurve"><interpolate>{interpolate}</interpolate><extend>CONSTANT</extend>'
+        f"<points>{g_curve}</points></load_controller>"
+        if g_curve
+        else ""
+    )
     nodes = "\n".join(f'\t\t\t<node id="{i + 1}">{0.25 * i:g},0,0</node>' for i in range(9))
     elems = "\n".join(f'\t\t\t<elem id="{i + 1}">{i + 1},{i + 2}</elem>' for i in range(8))
     load = lambda name, dof, value: (
@@ -121,7 +136,7 @@ def cantilever(e_curve: str) -> str:
 	</Control>
 	<Material>
 		<material id="1" name="wire" type="linear-beam">
-			<density>1</density><E lc="2">10</E><G>4</G><A>1</A><A1>0.8</A1><A2>0.7</A2><I1>0.05</I1><I2>0.08</I2>
+			<density>1</density><E lc="2">10</E>{g}<A>1</A><A1>0.8</A1><A2>0.7</A2><I1>0.05</I1><I2>0.08</I2>
 		</material>
 	</Material>
 	<Mesh>
@@ -135,7 +150,7 @@ def cantilever(e_curve: str) -> str:
 		<NodeSet name="tip">9</NodeSet>
 	</Mesh>
 	<MeshDomains>
-		<BeamDomain name="Wire" mat="wire" type="invariant-beam"/>
+		<BeamDomain name="Wire" mat="wire" type="{beam}"/>
 	</MeshDomains>
 	<Boundary>
 		<bc name="hold" node_set="root" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>
@@ -149,8 +164,9 @@ def cantilever(e_curve: str) -> str:
 	<LoadData>
 		<load_controller id="1" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
 			<points><pt>0,0</pt><pt>1,1</pt></points></load_controller>
-		<load_controller id="2" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
+		<load_controller id="2" type="loadcurve"><interpolate>{interpolate}</interpolate><extend>CONSTANT</extend>
 			<points>{e_curve}</points></load_controller>
+		{g_lc}
 	</LoadData>
 </febio_spec>
 """
@@ -197,6 +213,63 @@ class OurBeam(unittest.TestCase):
         scale = abs(expected).max()
         self.assertGreater(scale, 0.0)
         np.testing.assert_allclose(found, expected, rtol=0, atol=1e-6 * scale)
+
+
+ONE = "<pt>0,1</pt><pt>1,1</pt>"
+RELEASE = 0.55  # between time steps 0.5 and 0.6
+FACTOR = 0.75
+STEP_CURVE = (
+    f"<pt>{RELEASE},1</pt><pt>{RELEASE + 1},{FACTOR}</pt>"  # FEBio's STEP: the later value after the first point
+)
+
+
+class Release(unittest.TestCase):
+    """The simple nitinol level on a beam: E and G times the release factor
+    after the release time (nitinol.effective_modulus_nitinol_beam)."""
+
+    def released(self, beam):
+        system = build_system(read_feb_string(cantilever(ONE, beam=beam)), device=DEVICE)
+        effective_modulus_nitinol_beam(system, "Wire", RELEASE, FACTOR)
+        return system
+
+    def test_same_as_step_curves_on_E_and_G(self):
+        """The release and FEBio's form of it, a STEP curve on E and on G, at every state, on both beams."""
+        for beam in ("linear-beam", "invariant-beam"):
+            mine = run(self.released(beam))
+            text = cantilever(STEP_CURVE, STEP_CURVE, beam=beam, interpolate="STEP")
+            curves = run(build_system(read_feb_string(text), device=DEVICE))
+            a = np.stack([s.displacement for s in mine.states])
+            b = np.stack([s.displacement for s in curves.states])
+            np.testing.assert_allclose(a, b, rtol=0, atol=1e-12 * abs(b).max(), err_msg=beam)
+            # It acts: the tip gives way after the release.
+            tip = np.linalg.norm(a[:, -1], axis=1)
+            self.assertGreater(tip[6] - tip[5], 1.5 * (tip[5] - tip[4]), beam)
+
+    def test_gradient_of_the_factor(self):
+        """J = W . u at the end: the gradient with respect to the release
+        factor (and the section) against central differences of runs."""
+        system = self.released("invariant-beam")
+        _, states = run(system, keep_states=True)
+        weights = np.random.default_rng(2).standard_normal((system.n, 3))
+        gradients, _ = parameter_gradient(system, states[-1], weights)
+        array = system.parameters()["Wire.release_factor"]
+        h = 1e-5 * FACTOR
+        values = []
+        for sign in (1.0, -1.0):
+            array.assign(np.array([FACTOR + sign * h]))
+            _, s = run(system, keep_states=True)
+            values.append(float((weights * s[-1].u.numpy()).sum()))
+        array.assign(np.array([FACTOR]))
+        expected = (values[0] - values[1]) / (2.0 * h)
+        found = float(np.asarray(gradients["Wire.release_factor"])[0])
+        self.assertGreater(abs(expected), 0.0)
+        self.assertLess(abs(found - expected), 1e-6 * abs(expected))
+
+    def test_a_fiber_section_is_refused(self):
+        system = build_system(read_feb_string(cantilever(ONE)), device=DEVICE)
+        next(t for t in system.terms if t.name == "Wire").law = object()
+        with self.assertRaisesRegex(ValueError, "does not read E"):
+            effective_modulus_nitinol_beam(system, "Wire", RELEASE, FACTOR)
 
 
 if __name__ == "__main__":

@@ -368,7 +368,7 @@ The third column is what the first version does. Each was a proposal until Decem
 The first version is the smallest law and plumbing that give use (a) a gradient on a public example. What it leaves out, in the order the applications are likely to ask for it, with what each needs. None is planned until something measured asks for it.
 
 
-**Fidelity, as a question to come back to** (MJ, December 2, 2026): depending on how fast the fiber-section beam is on a GPU for a whole device, two levels may be wanted, a low-fidelity one for searches and a high-fidelity one for results. The effective-modulus form of `nitinol.py` (level 1, a step in E) may already be the low one; a section of few fibers, or a moment-curvature law fitted to the fiber section, are others. Not to be explored until the cost of the fiber section on a device mesh has been measured.
+**Fidelity, as a question to come back to** (MJ, December 2, 2026): depending on how fast the fiber-section beam is on a GPU for a whole device, two levels may be wanted, a low-fidelity one for searches and a high-fidelity one for results. The effective-modulus form of `nitinol.py` (level 1, a step in E) may already be the low one; a section of few fibers, or a moment-curvature law fitted to the fiber section, are others. Not to be explored until the cost of the fiber section on a device mesh has been measured. Level 1 on a beam is built since December 6, 2026 (`effective_modulus_nitinol_beam`; [beams.md](beams.md), section 12): a release factor on E and G with a gradient on the `invariant-beam`.
 
 | Beyond the first version | When it would be wanted | What it needs |
 | --- | --- | --- |
