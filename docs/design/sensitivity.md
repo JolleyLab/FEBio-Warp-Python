@@ -2,7 +2,7 @@
 
 First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
 
-**Also new in v0.5.** A fit with the Jacobian: Levenberg-Marquardt steps with the forward sweep's Jacobian, on a small patch and on the closure of the open mitral input (section 13).
+**Also new in v0.5.** Gradients of a whole TPVR device run, checked against differences of runs (section 15). A fit with the Jacobian: Levenberg-Marquardt steps with the forward sweep's Jacobian, on a small patch and on the closure of the open mitral input (section 13).
 
 **What changed from v0.4** (December 2026, v0.5). The grouping that lets parameter directions share residual evaluations (section 11) is now a tool of its own, `assembly/coloring.py`, and has a second use: the tangent of a whole model against the derivative of its residual, in a number of evaluations that does not grow with the model. It is section 12, with decision points G1 to G5.
 
@@ -528,4 +528,52 @@ The restart record then needs nothing of its own for these terms: what a restart
 | S11 | Where history lives | (a) In the State, as device arrays by term and name. (b) In the terms, with a copy per stored State made by the sweep | (a). It is what makes a step a function of the State, and it replaces the restart copies. (b) is less change today and repeats the restart mechanism on the device | Warp team, MJ |
 | S12 | A gradient where the run depends on its iterates | (a) Refuse. (b) Return the derivative of the model with the history as found, and say with it that it is not the derivative of the run, with a measure of the difference where one was taken | (b) for sticky attachments and converged multipliers, since the uses are fits and designs where the event is not meant to move; (a) stays the default until a case has been measured | MJ, Steve |
 | S13 | The anchor's own position | (a) A constant of the reverse sweep. (b) The projection on the tape of the event's step | (a) first, with the limit said; (b) when a design variable acts through where a suture or a clip takes hold | MJ |
+
+## 15. A whole device run: gradients on the TPVR baseline (December 7, 2026)
+
+The project 152 baseline (the TPVR frame crimped by tubes and deployed in the patient's vessel, three analysis steps) with the frame remeshed to 0.5 mm as the invariant beam (`tools/remesh_frame.py`, [beams.md](beams.md) section 13.7), run with `--preset febio_warp`. Outputs: the sum of |u| over each of the input's sets `VesselNodesOfInterestTop` and `VesselNodesOfInterestBottom` at the end of the run. Parameters: every `.material` array, among them the six constants of the vessel's HGO material (c, k1, k2, kappa, gamma, k; two domains share them, and their gradients are summed) and, on the input with a patch, the patch's E. The tool is `tools/gradient_sweep.py`.
+
+**The States must be roots.** With the input's `dtol` and `etol` of 0.01 the kept States are equilibria only to that relative tolerance, and an adjoint assumes they are roots. With both set to 1e-4 in every step the residual on the free rows is at most 4.3e-5 on the baseline and 5.2e-5 with the patch (max norm, at six States of the last step: every twentieth and the last). Both runs on the input's own grid with the time steppers removed (10 steps of 0.1, then 2 x 100 of 0.01), so that the differences below run on the same steps as the gradient:
+
+| Run | `dtol`, `etol` | Time steps | Newton iterations | Forward | J top | J bottom |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 0.01 (the input's) | 210 | 785 | 1,377 s | 10.52219 | 25.87500 |
+| Baseline | 1e-4 | 210 | 1,200 | 2,067 s | 10.52417 | 25.87855 |
+| Patch (`project_152/pericardial_patch_location_1_stiffness_1.feb`, E = 1,100) | 1e-4 | 210 | 1,148 | 1,817 s | 10.42657 | 25.60310 |
+
+The tighter tolerance costs half again the iterations and the forward time, and moves J by 2e-4 of itself. The runs were made with a script of the same procedure, which `tools/gradient_sweep.py` packages; the tool itself is checked on a small case (`tests/test_gradient_sweep.py`). Each reverse sweep (one per output, every parameter at once) took 388 s on the baseline and 359 s with the patch: about 1.8 s per State. A scouting run at the input's tolerance (214 States) put the States at 1.9 GB on the card, its peak at 5.7 GB and 97 % of a sweep step in the transpose solve (one P100; wall times on a shared machine).
+
+**Against central differences of whole runs** at the same tolerance and grid (relative steps as given; both HGO domains move together):
+
+| Parameter | Step | Output | Differences | Adjoint | Apart |
+| --- | --- | --- | --- | --- | --- |
+| c | 1e-3 | top | -2.2550e-2 | -2.2533e-2 | 0.07 % |
+| c | 1e-3 | bottom | -2.9470e-2 | -2.9433e-2 | 0.13 % |
+| k1 | 1e-3 | top | -8.0613e-5 | -8.0165e-5 | 0.6 % |
+| k1 | 1e-3 | bottom | -8.4830e-5 | -8.4129e-5 | 0.8 % |
+
+For the patch's E the differences do not settle (adjoint 4.45e-5 on top, -5.66e-5 on bottom):
+
+| Step | Top: slope, apart | Bottom: slope, apart |
+| --- | --- | --- |
+| central, 1e-2 | 3.82e-5, -14 % | -5.30e-5, -6 % |
+| forward, 1e-2 | 5.13e-5, +15 % | -5.50e-5, -3 % |
+| backward, 1e-2 | 2.52e-5, -43 % | -5.09e-5, -10 % |
+| forward, 2e-2 | 4.48e-5, +1 % | -5.61e-5, -1 % |
+| backward, 5e-2 | 9.33e-5, +109 % | -5.13e-5, -9 % |
+
+The patch's E moves J by only about 3e-4 at a step of 1e-2. Truncation does not explain the scatter, since it would shrink with the step. The count of pressing points of the vessel's interface differs between the unmoved run and the one at -1e-2 in 55 of the 211 States (8 points at most at -5e-2), and three points press at the end in one run and not in the other, so contact coming and going was the leading explanation. It is ruled out: with the pairing of the unmoved run held in every Newton iteration of each time step (the facet of each point of the vessel's interface, and no force at a point that did not press there, so that no point can enter contact; a held point whose gap opens still leaves it, which happened at 2 points at most per time step), the unmoved run is reproduced to 1e-12 in J and the differences at +-1e-2 are those of the free runs to a percent (top: central -15 %, forward +15 %, backward -45 % from the adjoint). The one-sided slopes themselves disagree (forward +15 %, backward -45 % at 1e-2 on top), which a smooth J(E) would not show at a step of 1 %, whatever the adjoint: J is not smooth in E near this state, or depends on the path of the iterates, through something the hold does not cover (the tubes' contact, which is free in the held runs; where the line search or the rotation cap acts; another interface). Repeated runs of the unmoved input agree to 1e-12 in J (four runs on three cards; the run whose States the adjoint used differs from them by 6.7e-6, iterations 1,148 against 1,109 to 1,126), but the moved inputs do not repeat on the GPU: a second run at +1e-2 differs from the first by 3e-6 in J on top (0.6 % of the move of J) and 5e-5 on bottom (8 %), and a second run at -1e-2 stopped at time 2.4 (no convergence in 50 reformations) where the first ran to the end. The paths of the three runs part at time 0.9, at the end of the crimp (37, 35 and 37 iterations; line-search steps that differ from the fourth digit); the rotation cap acts there and at 0.2, 14 times in each run, so it does not tell the runs apart. Differences of whole runs on this input therefore do not resolve E's effect from the scatter of the runs. The gradient for the patch's E is therefore not checked on this input (unresolved): on top the adjoint lies between the two one-sided slopes, on bottom beyond both (3 % from the forward one). Not yet done: the differences at +-1e-2 at a tighter tolerance, and the same parameter on a small input where differences converge with the step, which would separate the adjoint from the response. c and k1, whose J moves about 15 times (c) and 3 times (k1) more than E's at the steps used, are checked.
+
+For c and k1 an offset of the adjoint's own run of the size seen on the patch input (7e-6 in J) is a few tenths of a percent of the difference, the size of what is apart. The invariant beam's state is a function of the nodal unknowns, not of the path (its note), so the beam brings no history of the iterates into the sweep; what depends on the path is only which iterates the line search and the rotation cap pass through, and the tolerance bounds where they end.
+
+**What the gradients say.** Normalized sensitivities (p / J) dJ/dp at the baseline, top and bottom:
+
+| Output | c | k1 | k2 | kappa | gamma | k |
+| --- | --- | --- | --- | --- | --- | --- |
+| top | -0.43 | -0.10 | -5e-6 | 1.51 | 6e-4 | -0.046 |
+| bottom | -0.23 | -0.044 | -9e-7 | 0.85 | 3e-4 | -0.024 |
+
+The baseline's kappa is 0.333, so close to 1/3 that the fiber term is nearly isotropic: the fiber invariant is then I1 / 3 whatever the fiber direction, so gamma acts only through 1 - 3 kappa = 0.001, and k2 only through the square of a small strain. The patch input has kappa 0.33 (1 - 3 kappa = 0.01), and gives the same order (c -0.41, k1 -0.105, kappa 1.65 on top) with gamma nine times larger (0.0055), which is that difference of kappa, not the patch. The patch's own E acts weakly by the adjoint (+0.0047 top, -0.0024 bottom), and that value is not confirmed by differences (above). Scaled by the spread the published study gave each constant (standard deviations of 49.6 % for c, 33 % for k1, 36 % for kappa, 26.7 % for gamma and 39.8 % for k2), the order for these outputs is kappa, c, k1, then gamma and k2 far below; k was not varied there. The scaling is only indicative for kappa: at 0.333 it cannot rise past 1/3, so a spread of 36 % about it is not one the material allows. The study is Maheshwari, Wu et al., arXiv 2601.05410; its spread is of its own distribution, whose mean of kappa is 0.0833.
+
+**Against the published study.** Its ranking (Sobol indices; c, k1 and gamma lead for the 95th percentile of the first principal stress, c for the strains) is of other outputs: percentiles of stress and strain over the vessel, not the displacement of these two sets, and it varied kappa about a mean of 0.0833, where gamma and k2 act, not about the inputs' 0.333 (baseline) and 0.33 (patch). A ranking of displacements at the input's own constants is therefore not a check of it; it agrees in the sign of c and k1 (stiffer, less displacement) and in c being the strongest of the constants the study and this run both make act. Which files the study read its outputs from is not stated: a `node_data` log of these sets in FEBio 4.13.0 holds other nodes than the sets name, on inputs whose node ids do not run from 1 to N (question 37 of [open_questions.md](open_questions.md)); the outputs here are of the sets' own nodes.
 

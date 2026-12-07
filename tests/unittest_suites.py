@@ -248,6 +248,7 @@ DOMAINS = {
         "test_cli.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
+        "test_gradient_sweep.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_compare_with_reference.py",
