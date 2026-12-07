@@ -80,6 +80,18 @@ Materials with history (docs/design/nitinol.md, section 5)
     array its `update` writes; and the pair (start, end) under its name in
     the `history` of every State that converged with it.
 
+Conditions with relative (docs/design/constraints.md, section 4)
+    A `prescribed displacement` or `normal displacement` with relative = 1
+    declared in analysis step s holds its components at o + f(t), where the
+    offset o is their displacement at the state step s starts from, u_b
+    (`FieldTable.activate`). Every state of step s reads u_b through o. The
+    sweep keeps o_bar, the sum over the states of the step of dJ/du_n at the
+    condition's components (the direct part and what the adjoint and the
+    reverse passes give them, as for a parameter of the condition), and
+    when it reaches u_b adds o_bar to u_bar there, at those components. A
+    static run with such a condition is a run the sweep is for: its last
+    state reads the ones where its steps started.
+
 Limits of this template
     The mass of a truss follows its area and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
@@ -110,13 +122,23 @@ def _seed(seeds, k, shape):
     return np.zeros(shape) if value is None else np.asarray(value, dtype=np.float64)
 
 
+def _predictor_constants(system: System, step: int) -> tuple:
+    """beta and gamma of FEBio's predictor in a static step (analysis/dynamics.py,
+    `static_predictor`): the input's, or 1/4 and 1/2."""
+    solver = system.model.steps[step].control.child("solver")
+    beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
+    gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
+    return beta, gamma
+
+
 def _history_terms(system: System) -> list:
     return [term for term in system.terms if getattr(term, "history", False)]
 
 
 def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
     """dJ/dp for every parameter array of the system, through a dynamic run,
-    or through any run of a model whose materials have history.
+    through any run of a model whose materials have history, or through a
+    run with a `relative` condition declared in a later step.
 
     Args:
         system: The system that was run.
@@ -138,16 +160,21 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         A dict keyed like `system.parameters()`.
     """
     with_history = _history_terms(system)
-    if all(s.v is None for s in states) and not with_history:
+    relative = system.fields.relative_in_a_step()
+    if all(s.v is None for s in states) and not with_history and not relative:
         raise ValueError(
-            "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
-            "last state"
+            "run_gradient is for a run with a dynamic step, history or a relative condition of a later step; "
+            "any other static run needs only parameter_gradient at its last state"
         )
-    if any(s.v_material is not None for s in states):
-        raise NotImplementedError(
-            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
-            "the dynamic step left (State.v_material), which a mass damping load reads"
-        )
+    # A static step after a dynamic one is followed (below), but for a mass
+    # damping load acting in it, which reads the velocity the dynamic step left.
+    acting = lambda step: any(d.steps is None or step in d.steps for d in system.all_damping_loads)
+    for s in states:
+        if s.v_material is not None and acting(s.step):
+            raise NotImplementedError(
+                "gradients through a static step that follows a dynamic one with a mass damping load acting in "
+                "it are not built: the load reads the velocity the dynamic step left (State.v_material)"
+            )
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)
@@ -226,6 +253,32 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         tape.zero()
         return to_u, to_q
 
+    # dJ/do of each condition with relative declared in a step after the
+    # first (its offset o), by the condition's id, summed over the states of
+    # the step it is declared in.
+    offset_bar = {}
+
+    def add_offsets(reached) -> None:
+        """At a state of the current analysis step: what dJ/du_n gives the
+        offsets of the step's conditions with relative."""
+        for p in system.fields.prescribed:
+            if p.relative and p.declared:
+                more = reached[p.entries, p.component]
+                offset_bar[id(p)] = offset_bar[id(p)] + more if id(p) in offset_bar else more.copy()
+
+    def offsets_to_start(k, u_bar):
+        """u_bar of the state before state k. If that is the state the step
+        of state k started from, the offsets of the conditions the step
+        declares were read there: what they gathered is added."""
+        step = states[k].step
+        if not relative or states[k - 1].step == step:
+            return u_bar
+        u_bar = u_bar.copy()  # not the caller's seed
+        for p in system.fields.steps[step].prescribed:
+            if p.relative and p.declared == step and id(p) in offset_bar:
+                np.add.at(u_bar[:, p.component], p.entries, offset_bar.pop(id(p)))
+        return u_bar
+
     # Sensitivities of J to the state in hand, as host arrays.
     u_bar = _seed(dJ_du, count - 1, shape)
     v_bar, a_bar = np.zeros(shape), np.zeros(shape)
@@ -240,9 +293,13 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         # term that did not act in the step passes through unchanged.
         held = [term for term in with_history if term.name in state.history]
         live = any(q_bar[term.name].any() for term in held if term.name in q_bar)
-        if state.v is None:
+        if state.v is None or ti is None:
             # A state of a static step: R_n(u_n; q_{n-1}, p) = 0, with
-            # nothing but the history read from the state before.
+            # nothing but the history read from the state before. After a
+            # dynamic step its velocity and acceleration are FEBio's
+            # predictor of those of the state before (`static_predictor`),
+            # which no force of the step reads: what later states pass to
+            # them goes back through that linear map (below).
             passed = u_bar.copy()  # dJ/du_n with the free components solved for
             to_q = {}
             if (u_bar * free).any() or live:
@@ -264,9 +321,24 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             if prescribed:
                 # Through the targets of the prescribed components of this state.
                 add_prescribed_parameter_gradients(system, state.time, passed, totals)
+            if relative:
+                add_offsets(passed)
             u_bar = _seed(dJ_du, k - 1, shape)
-            v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+            if state.v is not None and before.v is not None and (v_bar.any() or a_bar.any()):
+                # a = (1 - 1/(2 beta)) a_n - v_n / (beta dt),
+                # v = v_n + ((1 - gamma) a_n + gamma a) dt, with the static
+                # step's own beta and gamma: the transpose.
+                beta, gamma = _predictor_constants(system, state.step)
+                c_aa = 1.0 - 0.5 / beta
+                c_av = -1.0 / (beta * dt)
+                v_bar, a_bar = (
+                    a_bar * c_av + v_bar * (1.0 + gamma * dt * c_av),
+                    a_bar * c_aa + v_bar * dt * ((1.0 - gamma) + gamma * c_aa),
+                )
+            else:
+                v_bar, a_bar = np.zeros(shape), np.zeros(shape)
             q_bar = add_history({**q_bar, **to_q}, history_seed(k - 1))
+            u_bar = offsets_to_start(k, u_bar)
             continue
         # What v_n and a_n pass to u_n (the kinematics update is linear in u_n):
         # da/du = 1 / (beta dt^2), dv/du = gamma / (beta dt).
@@ -276,8 +348,11 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             # an output that reads a prescribed component of this state.
             if prescribed and u_bar.any():
                 add_prescribed_parameter_gradients(system, state.time, u_bar, totals)
+            if relative:
+                add_offsets(u_bar)
             u_bar = _seed(dJ_du, k - 1, shape)
             q_bar = add_history(q_bar, history_seed(k - 1))
+            u_bar = offsets_to_start(k, u_bar)
             continue
 
         # The step again, on a tape: kinematics, update, residual. After a
@@ -318,20 +393,24 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             prev_u += from_q_before
         to_u, more = collect(tape, trial, held)
         add_history(to_q, more)
+        # dJ/du_n with the free components solved for: the direct part, and
+        # what the reverse passes give the displacement of the step (lambda .
+        # dR/du_n, what v_n and a_n pass to u_n, and what the history of the
+        # step passes to it). Through the targets of the prescribed
+        # components it reaches their parameters and the offsets of
+        # conditions with relative.
+        reached = u_bar + to_u + (from_q if from_q is not None else 0.0)
         if prescribed:
-            # dJ/du_n with the free components solved for: the direct part,
-            # and what the reverse passes give the displacement of the step
-            # (lambda . dR/du_n, what v_n and a_n pass to u_n, and what the
-            # history of the step passes to it). Through the targets of the
-            # prescribed components it reaches their parameters.
-            reached = u_bar + to_u + (from_q if from_q is not None else 0.0)
             add_prescribed_parameter_gradients(system, state.time, reached, totals)
+        if relative:
+            add_offsets(reached)
         u_bar = prev_u + _seed(dJ_du, k - 1, shape)
         if after_static:
             v_bar, a_bar = np.zeros(shape), np.zeros(shape)  # zeros that depend on nothing
         else:
             v_bar, a_bar = prev_v, prev_a
         q_bar = add_history({**q_bar, **to_q}, history_seed(k - 1))
+        u_bar = offsets_to_start(k, u_bar)
         if say is not None:
             say(f"reverse step {k}: time {state.time:.6g}, |lambda| {np.linalg.norm(lam.numpy()):.3e}")
 
@@ -368,4 +447,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     # The terms with history back at the last state, where the run left them.
     if states[-1].restart is not None:
         hold_history(system, states[-1])
+    if offset_bar:
+        raise NotImplementedError(
+            "run_gradient: the States start inside a step with a relative condition; the state its offset was "
+            "read at is not among them, so that path of the gradient cannot be followed"
+        )
     return totals

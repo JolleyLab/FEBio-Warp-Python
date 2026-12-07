@@ -28,14 +28,18 @@ Points, gap and force
     augmentation (`tolerance`, `minaug`, `maxaug` are read by FEBio and not
     used).
 
-The facet of a node (FEEdgeToSurfaceSlidingContact::ProjectSurface, with
-`seg_up` 0)
-    In every update: a node with a facet is projected on it, a quad4 from
-    the kept (r, s); if the projection is outside the facet by more than
+The facet of a node (FEEdgeToSurfaceSlidingContact::ProjectSurface)
+    In an update that may change facets: a node with a facet is projected
+    on it, a quad4 from the kept (r, s); if the projection is outside the facet by more than
     `search_tol`, the surface is searched (the form of the search for a node
     of the model, within `search_radius` if it is above zero). A node
     without one is searched for. A node the search finds nothing for is
-    free: gap 0, no force, nothing in the matrix.
+    free: gap 0, no force, nothing in the matrix. Facets may change in
+    every update with `seg_up` 0 (FEBio's default); with `seg_up` N above
+    0, only while the Newton iteration of the time step (FEBio's m_niter,
+    from 0; State.newton_iteration) is at most N, and in the first update
+    of the run. In the other updates a node is projected on the facet it
+    has, inside it or not, and a node without one stays free.
 
 Stiffness
     FEBio's ContactNodalStiffness, in closed form, times W, on the three
@@ -55,7 +59,30 @@ History
     float64}, per node in the order of `edge_nodes`.
 
 Gradients
-    Refused (`adjoint_ready` False) until stage E-G of Handoff AE.
+    Through the adjoint (sensitivity/adjoint.py), at a State a run kept,
+    with the pairing held as the run found it: the facet of each edge node
+    and its (r, s) are read from the State's record (`HISTORY_HELD`;
+    `adjoint_ready` stays False, since the term alone cannot be linearized
+    at an earlier state). The tangent the adjoint solves with is the exact
+    one (`linearize(..., exact=True)`): FEBio's stiffness, which holds the
+    weights W, plus the change of W with the segment lengths
+    (`_weight_stiffness`, W_i = sum of |x_b - x_a| / 2 over the segments at
+    node i). The pairing is a selection and is not differentiated; a
+    parameter that moves an edge node off its facet or across gap 0 is
+    beyond the derivative. `penalty` is a parameter. FEBio has no
+    gradients (row A7 of docs/design/beyond_febio.md; docs/design/contact.md,
+    "Gradients (stage E-G)"). A parameter of a prescribed condition acts
+    through lambda . dR/du at the prescribed components, which the term
+    puts on the tape itself (`_record_displacement_gradient`).
+
+    The closest point on a quad4 stops at FEBio's tolerance (a squared
+    increment below 1e-10 in (r, s), not applied), so a solve again from a
+    State with a parameter changed by a little keeps the State's (r, s)
+    (`equilibrate`): differences of the equilibrium at one State are off
+    the derivative by about 1e-3 there (case E2). Differences of the whole
+    run agree (2e-5), and on a tri3, where the projection is exact, those
+    of the equilibrium do (2e-6, case E1). Forward sensitivities
+    (sensitivity/forward.py) are refused.
 """
 
 from __future__ import annotations
@@ -69,6 +96,7 @@ import warp.sparse
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
+from . import edge_friction
 from .closest_point import (
     facet_corners,
     facet_table,
@@ -101,6 +129,9 @@ DEFAULTS = {
 }
 #: Read by FEBio and never used: the class has no Augment.
 NO_EFFECT = ("tolerance", "minaug", "maxaug")
+#: FEBio-Warp only (contact/edge_friction.py): FEBio's class has no such
+#: parameter and stops on it. 0, the default, is FEBio's interface.
+OURS = {"fric_coeff": 0.0}
 _FACETS = ("tri3", "quad4")
 #: Nodes of a pair: the edge node and the four of a facet (the fourth
 #: unused on a tri3).
@@ -112,7 +143,7 @@ def inspect_constraint(record, model):
     not this interface."""
     if record.type != TYPE:
         return None
-    unknown = [c.tag for c in record.children if c.tag not in (*DEFAULTS, "edgelist")]
+    unknown = [c.tag for c in record.children if c.tag not in (*DEFAULTS, *OURS, "edgelist")]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     surface = model.mesh.surfaces.get(record.attrs.get("surface", ""))
@@ -126,11 +157,6 @@ def inspect_constraint(record, model):
         return NOT_SUPPORTED, f"edgelist (FEBio creates it as line2): {err}"
     if len(segments) == 0:
         return NOT_SUPPORTED, f"edge {record.get('edgelist')!r} has no segments"
-    if int(record.get("seg_up", 0)) != 0:
-        return NOT_SUPPORTED, (
-            "seg_up other than 0: the facet change is limited by the iteration number in a time step, which a "
-            "term does not see (docs/design/contact.md, decision E3)"
-        )
     # Nodes on a rigid body with unknowns: not compared with FEBio.
     from ..constraints.rigid_parts import body_nodes, moving_rigid_nodes, rigid_unknowns
 
@@ -153,6 +179,13 @@ def inspect_constraint(record, model):
             note += "; nodes on a rigid body the input moves: their nodal reaction is not FEBio's (not yet compared)"
     if given:
         note += f"; {', '.join(given)}: no effect, as in FEBio (the class has no augmentation)"
+    if float(record.get("fric_coeff", 0.0)) != 0.0:
+        if float(record.get("fric_coeff")) < 0.0:
+            return NOT_SUPPORTED, "fric_coeff below 0"
+        note += (
+            "; fric_coeff: FEBio-Warp only (FEBio's class has no such parameter: FEBio 4.13.0 stops on it as an unrecognized tag): regularized "
+            "Coulomb on a committed anchor, contact/edge_friction.py; not verified against FEBio"
+        )
     return IMPLEMENTED, note
 
 
@@ -192,14 +225,16 @@ def _project(
     on_boundary: wp.array(dtype=wp.int32),
     tol: f64,
     radius: f64,
+    update_segments: int,  # 1: a facet may change (FEBio's bupseg)
     facet: wp.array(dtype=wp.int32),  # (P,) in: the kept facet; out: the facet now
     where: wp.array(dtype=wp.vec2d),  # (P,) in and out: (r, s)
     normal: wp.array(dtype=vec3d),
     gap: wp.array(dtype=f64),
 ):
-    """FEEdgeToSurfaceSlidingContact::ProjectSurface with `seg_up` 0 (a
-    facet change is allowed in every update). Selection: never
-    differentiated."""
+    """FEEdgeToSurfaceSlidingContact::ProjectSurface(bupseg). With
+    `update_segments` 1 a node outside its facet, or without one, is
+    searched for; with 0 a node keeps its facet, inside it or not, and a
+    node without one stays free. Selection: never differentiated."""
     i = wp.tid()
     x = position(X, u, edge[i])
     f = facet[i]
@@ -209,11 +244,11 @@ def _project(
     if f >= 0:
         c = facets[f]
         q, r, s = project_on(X, u, nodes, c, x, where[i][0], where[i][1])
-        if not inside(c, r, s, tol):
+        if update_segments == 1 and not inside(c, r, s, tol):
             f, q, r, s = search(
                 X, u, x, edge[i], radius, nodes, facets, star_start, star_facet, interior_edge, on_boundary, tol, 1
             )
-    else:
+    elif update_segments == 1:
         f, q, r, s = search(
             X, u, x, edge[i], radius, nodes, facets, star_start, star_facet, interior_edge, on_boundary, tol, 1
         )
@@ -232,6 +267,17 @@ def _project(
     n = wp.normalize(wp.cross(yr, ys))
     normal[i] = n
     gap[i] = -wp.dot(n, x - q)
+
+
+def _active_tape():
+    """The tape that is recording, or None (as sensitivity/adjoint.py asks:
+    Warp has no public way to ask). If a later Warp moves it, this gives
+    None and the term's reverse step is not recorded: the gradient tests of
+    a prescribed-condition parameter then fail."""
+    try:
+        return wp._src.context.runtime.tape
+    except AttributeError:
+        return None
 
 
 @wp.kernel
@@ -372,6 +418,66 @@ def _stiffness(
 
 
 @wp.kernel
+def _weight_stiffness(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    segments: wp.array(dtype=wp.vec2i),
+    edge: wp.array(dtype=wp.int32),
+    nodes: wp.array(dtype=wp.int32),
+    facets: wp.array(dtype=wp.vec4i),
+    facet: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    normal: wp.array(dtype=vec3d),
+    gap: wp.array(dtype=f64),
+    penalty: wp.array(dtype=f64),
+    factor: wp.array(dtype=f64),
+    rows: wp.array(dtype=wp.int32),
+    cols: wp.array(dtype=wp.int32),
+    vals: wp.array(dtype=mat33d),
+):
+    """The change of the weights, which FEBio's stiffness leaves out: the
+    part of K = -dR/du that the exact tangent adds (stage E-G).
+
+    Node i of segment k = (a, b) has the share J = |x_b - x_a| / 2 of its
+    weight W_i, and its force on slot m is W_i t_i v_m, with v the normal on
+    the edge node and -H_l n on node l of its facet. So, with
+    e = (x_b - x_a) / |x_b - x_a|,
+
+        K[m, a] = t_i v_m (x) e / 2,    K[m, b] = -t_i v_m (x) e / 2
+
+    One block per (segment, end, slot, column); zero for a node without a
+    facet or a traction, and for the fourth slot of a tri3."""
+    k, end, slot, m = wp.tid()
+    out = ((k * 2 + end) * wp.static(SLOTS) + slot) * 2 + m
+    i = segments[k][end]
+    j = segments[k][m]
+    row = edge[i]
+    rows[out] = row
+    cols[out] = edge[j]
+    vals[out] = mat33d()
+    f = facet[i]
+    if f < 0:
+        return
+    t = wp.max(f64(0.0), penalty[0] * factor[0] * gap[i])
+    if t == f64(0.0):
+        return
+    c = facets[f]
+    v = normal[i]
+    if slot > 0:
+        if c[slot - 1] < 0:
+            return
+        H = shape(c, where[i][0], where[i][1])
+        rows[out] = nodes[c[slot - 1]]
+        v = -H[slot - 1] * normal[i]
+    xa = position(X, u, edge[segments[k][0]])
+    xb = position(X, u, edge[segments[k][1]])
+    e = wp.normalize(xb - xa) * f64(0.5)
+    if m == 1:
+        e = -e
+    vals[out] = t * wp.outer(v, e)
+
+
+@wp.kernel
 def _apply_blocks(
     rows: wp.array(dtype=wp.int32),
     cols: wp.array(dtype=wp.int32),
@@ -416,12 +522,13 @@ class EdgeToSurfaceSliding(Term):
         return self._stepped
 
     element_type = "contact"
-    #: The adjoint refuses a system with this term (stage E-G of Handoff AE),
-    #: and names the route to gradients today.
+    #: The term alone cannot be linearized at an earlier state: the adjoint
+    #: holds its pairing from a kept State (HISTORY_HELD of
+    #: sensitivity/adjoint.py). Forward sensitivities refuse it, and say so.
     adjoint_ready = False
     adjoint_refusal = (
-        "FEBio's edge-to-surface sliding contact has no gradients yet; FEBio-Warp's own type "
-        "'edge-to-surface sliding' (contact/edge_sliding.py) has them"
+        "forward sensitivities through FEBio's edge-to-surface sliding contact are not built; the adjoint "
+        "(sensitivity/adjoint.py) has its gradients, with the pairing of a kept State held"
     )
 
     def __init__(self, record, model, fields, device):
@@ -459,8 +566,22 @@ class EdgeToSurfaceSliding(Term):
         # Parameters.
         self.search_tolerance = float(record.get("search_tol", DEFAULTS["search_tol"]))
         self.search_radius = float(record.get("search_radius", DEFAULTS["search_radius"]))
-        if int(record.get("seg_up", 0)) != 0:
-            raise ValueError("seg_up other than 0 is not built (docs/design/contact.md, decision E3)")
+        # Friction, FEBio-Warp only (contact/edge_friction.py): the anchor of
+        # each node (facet, -1 for none, and (r, s)), committed and trial;
+        # the state and the force W T of the last residual.
+        self.fric_coeff = float(record.get("fric_coeff", OURS["fric_coeff"]))
+        P = self.count
+        self.anchor = wp.full(P, -1, dtype=wp.int32, **on)
+        self.anchor_where = wp.zeros(P, dtype=wp.vec2d, **on)
+        self._kept_anchor = (np.full(P, -1, dtype=np.int32), np.zeros((P, 2)))
+        self.friction_state = wp.zeros(P, dtype=wp.int32, **on)
+        self.friction = wp.zeros(P, dtype=vec3d, **on)
+        self._friction_triplets = None
+        self._friction_weight_triplets = None
+        # FEBio's m_nsegup, and m_bfirst: the first update of the run
+        # always searches (FEEdgeToSurfaceSlidingContact::Update).
+        self.seg_up = int(float(record.get("seg_up", DEFAULTS["seg_up"])))
+        self._first = True
         self.penalty = wp.array(
             [float(record.get("penalty", DEFAULTS["penalty"]))], dtype=f64, requires_grad=True, **on
         )
@@ -486,6 +607,8 @@ class EdgeToSurfaceSliding(Term):
         self._triplets = None
         self._u = None  # the displacements of the last update
         self._stepped = False  # a time step has begun (counts_in_reaction)
+        self._exact = False  # the last tangent asked for is the exact one
+        self._weight_triplets = None
 
     # -- history -------------------------------------------------------------
 
@@ -508,6 +631,8 @@ class EdgeToSurfaceSliding(Term):
         wp.copy(self.where, self._kept[1])
         wp.copy(self.normal, self._kept[2])
         wp.copy(self.gap, self._kept[3])
+        self.anchor.assign(self._kept_anchor[0])
+        self.anchor_where.assign(self._kept_anchor[1])
         self._set_active()
 
     def begin_time_step(self) -> None:
@@ -519,13 +644,43 @@ class EdgeToSurfaceSliding(Term):
     def commit(self, trial_history: Any) -> None:
         for kept, now in zip(self._kept, (self.facet, self.where, self.normal, self.gap), strict=True):
             wp.copy(kept, now)
+        if self.fric_coeff > 0.0:
+            self._commit_anchors()
+
+    def _commit_anchors(self) -> None:
+        """The anchors of the converged state (edge_friction.commit_anchors)."""
+        wp.launch(
+            edge_friction.commit_anchors,
+            dim=self.count,
+            inputs=[
+                self.X,
+                self._u,
+                self.edge,
+                self.nodes,
+                self.facets,
+                self.facet,
+                self.where,
+                self.traction,
+                self.weight,
+                self.friction_state,
+                self.friction,
+                self.penalty,
+                self.factor,
+            ],
+            outputs=[self.anchor, self.anchor_where],
+            device=self.device,
+        )
+        self._kept_anchor = (self.anchor.numpy().copy(), self.anchor_where.numpy().copy())
 
     def rollback(self) -> None:
         self._restore()
 
     def restart_data(self) -> dict | None:
         # The facet too: a run read back from a restart has no failed attempt to take it from.
-        return {name: kept.numpy().copy() for name, kept in zip(_RESTART, self._kept, strict=True)}
+        data = {name: kept.numpy().copy() for name, kept in zip(_RESTART, self._kept, strict=True)}
+        if self.fric_coeff > 0.0:
+            data["anchor"], data["anchor_where"] = (a.copy() for a in self._kept_anchor)
+        return data
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
         if data is None:
@@ -535,9 +690,16 @@ class EdgeToSurfaceSliding(Term):
         else:
             for name, kept in zip(_RESTART, self._kept, strict=True):
                 kept.assign(data[name])
+        if data is None or "anchor" not in data:
+            self._kept_anchor = (np.full(self.count, -1, dtype=np.int32), np.zeros((self.count, 2)))
+        else:
+            self._kept_anchor = (np.asarray(data["anchor"], dtype=np.int32), np.asarray(data["anchor_where"]))
         # A run from time zero writes that state before any time step
         # (counts_in_reaction); a restart is past it.
         self._stepped = data is not None
+        # A run from time zero searches in its first update whatever
+        # `seg_up` is (FEBio's m_bfirst); a restart is past it.
+        self._first = data is None
         wp.copy(self.facet, self._kept[0])
         self._restore()
 
@@ -555,6 +717,10 @@ class EdgeToSurfaceSliding(Term):
             self.factor.assign([self._factor])
         self._u = state.u
         self.update_weights(state)
+        # FEEdgeToSurfaceSlidingContact::Update: (m_bfirst || m_nsegup == 0) ?
+        # true : (niter <= m_nsegup), with niter the Newton iteration.
+        segments = self._first or self.seg_up == 0 or state.newton_iteration <= self.seg_up
+        self._first = False
         wp.launch(
             _project,
             dim=self.count,
@@ -567,6 +733,7 @@ class EdgeToSurfaceSliding(Term):
                 *self._tables,
                 self.search_tolerance,
                 self.search_radius,
+                int(segments),
             ],
             outputs=[self.facet, self.where, self.normal, self.gap],
             device=self.device,
@@ -602,12 +769,113 @@ class EdgeToSurfaceSliding(Term):
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         self.traction.zero_()
+        self.friction_state.zero_()
+        self.friction.zero_()
         if self.found == 0:
             return
         wp.launch(_forces, dim=self.found, inputs=self._law(), outputs=[out, self.traction], device=self.device)
+        if self.fric_coeff > 0.0:
+            wp.launch(
+                edge_friction.forces,
+                dim=self.found,
+                inputs=[self.X, self._u, *self._friction_inputs()],
+                outputs=[out, self.friction_state, self.friction],
+                device=self.device,
+            )
+        self._record_displacement_gradient(state, out)
+
+    def _friction_inputs(self) -> list:
+        return [
+            self._active,
+            self.edge,
+            self.nodes,
+            self.facets,
+            self.facet,
+            self.where,
+            self.anchor,
+            self.anchor_where,
+            self.weight,
+            self.penalty,
+            self.factor,
+            self.fric_coeff,
+        ]
+
+    def friction_triplets(self) -> list:
+        """(rows, cols, vals) of the friction's stiffness at the positions of
+        the last `update`, with the change of the weights; [] without
+        friction (contact/edge_friction.py)."""
+        if self.fric_coeff <= 0.0 or self.found == 0:
+            return []
+        on = dict(device=self.device)
+        count = edge_friction.SLOTS * edge_friction.SLOTS * self.found
+        if self._friction_triplets is None or self._friction_triplets[0].shape[0] != count:
+            self._friction_triplets = tuple(wp.zeros(count, dtype=t, **on) for t in (wp.int32, wp.int32, mat33d))
+        wp.launch(
+            edge_friction.stiffness,
+            dim=(self.found, edge_friction.SLOTS),
+            inputs=[self.X, self._u, *self._friction_inputs()],
+            outputs=list(self._friction_triplets),
+            device=self.device,
+        )
+        count = self.segments.shape[0] * 2 * edge_friction.SLOTS * 2
+        if self._friction_weight_triplets is None:
+            self._friction_weight_triplets = tuple(wp.zeros(count, dtype=t, **on) for t in (wp.int32, wp.int32, mat33d))
+        inputs = self._friction_inputs()
+        wp.launch(
+            edge_friction.weight_stiffness,
+            dim=(self.segments.shape[0], 2, edge_friction.SLOTS, 2),
+            inputs=[self.X, self._u, self.segments, *inputs[1:8], *inputs[9:]],
+            outputs=list(self._friction_weight_triplets),
+            device=self.device,
+        )
+        return [self._friction_triplets, self._friction_weight_triplets]
+
+    def _record_displacement_gradient(self, state: State, out: wp.array) -> None:
+        """On a tape that gives the displacements a gradient: their part,
+        lambda . dR/du = -K^T lambda with the exact K at the pairing held.
+
+        The force kernel reads the gap, normal and weights the update left,
+        work arrays the tape does not follow back to u, so a reverse pass
+        alone gives the displacements nothing from this term. The adjoint
+        solves for the free components with K; this adds what reaches every
+        component, which the prescribed ones need (the `scale` of a
+        `normal displacement`, through `accumulate_parameter_gradients` and
+        the sweep over steps)."""
+        tape = _active_tape()
+        if tape is None or not state.u.requires_grad or not out.requires_grad:
+            return
+        # Taken now, off the tape (the kernels that make them are not part of
+        # the residual): the buffers hold this state's blocks only until the
+        # next update.
+        runtime = wp._src.context.runtime
+        runtime.tape = None
+        try:
+            parts = (self.stiffness_triplets(), self.weight_triplets())
+            blocks = [tuple(a.numpy().copy() for a in part) for part in parts]
+        finally:
+            runtime.tape = tape
+        u = state.u
+
+        def backward():
+            lam = out.grad.numpy()
+            g = np.zeros_like(lam)
+            for rows, cols, vals in blocks:
+                # (K^T lam)[c] += K_rc^T lam_r
+                np.add.at(g, cols, np.einsum("kji,kj->ki", vals, lam[rows]))
+            u.grad.assign(u.grad.numpy() - g)
+
+        tape.record_func(backward, arrays=[u, out])
 
     def linearize(self, state: State, history: Any, exact: bool = False):
-        return None  # see contact_matrix
+        """Nothing to the block buffer (see contact_matrix). Notes whether
+        the tangent asked for is the exact one, for `contact_matrix` and
+        `apply_own_tangent`: FEBio's for Newton, FEBio's plus the change of
+        the weights for the adjoint. The flag stays until the next call:
+        Newton asks for its tangent through `System.tangent` before every
+        matrix, so a call of `contact_matrix` or `apply_own_tangent` that
+        does not follow one gets the tangent asked for last."""
+        self._exact = exact
+        return None
 
     def parameters(self) -> dict:
         return {"penalty": self.penalty}
@@ -635,13 +903,58 @@ class EdgeToSurfaceSliding(Term):
         )
         return self._triplets
 
+    def weight_triplets(self) -> tuple:
+        """(rows, cols, vals) of the change of the weights at the positions
+        of the last `update` (`_weight_stiffness`): what the exact tangent
+        adds to FEBio's."""
+        count = self.segments.shape[0] * 2 * SLOTS * 2
+        if self._weight_triplets is None:
+            on = dict(device=self.device)
+            self._weight_triplets = (
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=wp.int32, **on),
+                wp.zeros(count, dtype=mat33d, **on),
+            )
+        wp.launch(
+            _weight_stiffness,
+            dim=(self.segments.shape[0], 2, SLOTS, 2),
+            inputs=[
+                self.X,
+                self._u,
+                self.segments,
+                self.edge,
+                self.nodes,
+                self.facets,
+                self.facet,
+                self.where,
+                self.normal,
+                self.gap,
+                self.penalty,
+                self.factor,
+            ],
+            outputs=list(self._weight_triplets),
+            device=self.device,
+        )
+        return self._weight_triplets
+
+    def _tangent_triplets(self) -> list:
+        """FEBio's blocks, and with the exact tangent those of the weights."""
+        parts = [self.stiffness_triplets()]
+        if self._exact:
+            parts.append(self.weight_triplets())
+        # The friction's own tangent, whole in every tangent: it is not FEBio's.
+        return parts + self.friction_triplets()
+
     def contact_matrix(self, free: wp.array):
         """The stiffness over the nodes with a facet as a block matrix with
         the constrained rows and columns zeroed, or None while no node has
         one. Call after `update`."""
         if self.found == 0:
             return None
-        K = warp.sparse.bsr_from_triplets(self.n, self.n, *self.stiffness_triplets(), prune_numerical_zeros=False)
+        parts = self._tangent_triplets()
+        K = warp.sparse.bsr_from_triplets(self.n, self.n, *parts[0], prune_numerical_zeros=False)
+        for extra in parts[1:]:
+            warp.sparse.bsr_axpy(warp.sparse.bsr_from_triplets(self.n, self.n, *extra, prune_numerical_zeros=False), K)
         nnz = K.nnz_sync()
         wp.launch(
             _mask_rows_and_columns,
@@ -658,10 +971,10 @@ class EdgeToSurfaceSliding(Term):
         right-hand side with it, as FEBio does with its whole matrix)."""
         if self.found == 0:
             return
-        rows, cols, vals = self.stiffness_triplets()
-        wp.launch(
-            _apply_blocks, dim=rows.shape[0], inputs=[rows, cols, vals, x, alpha], outputs=[y], device=self.device
-        )
+        for rows, cols, vals in self._tangent_triplets():
+            wp.launch(
+                _apply_blocks, dim=rows.shape[0], inputs=[rows, cols, vals, x, alpha], outputs=[y], device=self.device
+            )
 
     def results(self) -> dict:
         """At the last residual: the number of nodes that press, the largest
@@ -674,4 +987,13 @@ class EdgeToSurfaceSliding(Term):
             "nodes with a facet": int(found.sum()),
             "largest gap": float(gap.max()) if len(gap) else 0.0,
             "normal force": float((self.weight.numpy() * t).sum()),
+            **(
+                {
+                    "sticking nodes": int((self.friction_state.numpy() == edge_friction.STICK).sum()),
+                    "slipping nodes": int((self.friction_state.numpy() == edge_friction.SLIP).sum()),
+                    "friction force": self.friction.numpy().sum(axis=0).tolist(),
+                }
+                if self.fric_coeff > 0.0
+                else {}
+            ),
         }

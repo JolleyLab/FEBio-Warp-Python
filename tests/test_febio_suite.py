@@ -110,6 +110,9 @@ EXACT = {
     "bt02": (1e-9, "five line2 beams rolled up twice by an end moment, static"),
     "bt03": (1e-9, "two line3 beams rolled up once by an end moment, static"),
     "bt05": (1e-9, "four line3 beams under a transverse end load, dynamic, 100 steps"),
+    # Rigid shell parts (Handoff AG3, December 6, 2026): 5.1e-12 and 1.9e-12.
+    "ri09": (1e-9, "a body with a rigid quad4 shell part, 200 steps"),
+    "sh01": (1e-9, "a rigid quad4 shell part beside deformable shells, 10 steps"),
 }
 
 # The quick tier's sample of EXACT: one problem of each kind, each well under a

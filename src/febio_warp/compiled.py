@@ -46,6 +46,8 @@ from .constraints.rigid_parts import (
     rigid_part_nodes,
     rigid_unknowns,
     rotations_returned_to_zero,
+    step_tie_problem,
+    step_tied_records,
 )
 from .coverage import (
     CONTROL_IMPLEMENTED,
@@ -122,6 +124,11 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
         load = (
             next((x for x in unknowns[name].loads if x.name == (record.name or "")), None) if name in unknowns else None
         )
+        if load is not None and load.kind == "FOLLOW":
+            return IMPLEMENTED, (
+                "load_type FOLLOW: the force along its axis turned by the current rotation of the body, on its "
+                "three translations, with no stiffness (as in FEBio)"
+            )
         if load is not None and load.kind == "TARGET":
             return IMPLEMENTED, (
                 "load_type TARGET: over the step, from the reaction of the body when the step starts to the value"
@@ -132,6 +139,12 @@ def _rigid_support(record, model, moved: dict, fixed: set, unknowns: dict | None
             )
         if name in moved:
             return IMPLEMENTED, "no effect: the body has no open component"
+        return NOT_SUPPORTED, ""
+    if record.tag == "rigid_ic" and record.type in ("initial_rigid_velocity", "initial_rigid_angular_velocity"):
+        name = body("rb")
+        if name in unknowns:
+            what = "velocity of the center" if record.type == "initial_rigid_velocity" else "angular velocity"
+            return IMPLEMENTED, f"the {what} of the body at time zero, before the initial accelerations"
         return NOT_SUPPORTED, ""
     if record.tag == "rigid_connector" and record.type == RIGID_LOCK:
         if body("body_a") in unknowns and body("body_b") in unknowns:
@@ -192,6 +205,7 @@ def inspect(
     dynamic_support=None,
     contact_support=None,
     constraint_support=None,
+    initial_support=None,
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
     rigid_body_unknowns: bool = False,
@@ -214,6 +228,9 @@ def inspect(
     not a solid material.
     discrete_support: optional function (model) -> list of report rows for the
     Discrete section (springs). Without it the section is not supported.
+    initial_support: optional function (record, model) -> (status, note) for
+    an initial condition of the top-level Initial section. Without it every
+    initial condition is reported as not supported.
     step_constraints: the types of constraint a run path can activate in a
     step (a Constraints section inside a <step>). A type not named is
     reported as not supported there, and with none named the whole section is.
@@ -237,8 +254,9 @@ def inspect(
     of a rigid body (constraints/rigid_system.py), in static steps.
 
     tied_rigid_nodes: True if the run path reads the boundary condition
-    "rigid", which ties a node set to a rigid body that is fixed or moved by
-    the input.
+    "rigid", which ties a node set to a rigid body that is read (fixed,
+    moved by the input, or with unknowns), declared in the model or in a
+    step.
     """
     rep = CoverageReport()
     axis_parts = set()  # parts whose mat_axis element data is reported with their material
@@ -364,16 +382,25 @@ def inspect(
             )
         for c in dom.params.children:
             if three_field and c.tag in ("laugon", "atol", "minaug", "maxaug"):
-                # The settings of the augmented Lagrangian. Off (laugon 0,
-                # FEBio's default) they have no effect; on, the run path has
-                # no augmentation loop.
+                # The settings of the augmented Lagrangian
+                # (elements/three_field_domain.py). Off (laugon 0, FEBio's
+                # default) the other three have no effect.
                 on = int(float(dom.params.get("laugon", 0))) != 0
                 rep.add(
                     "domain setting",
                     c.tag,
-                    NOT_SUPPORTED if on else NO_EFFECT,
+                    IMPLEMENTED if on or c.tag == "laugon" else NO_EFFECT,
                     where,
-                    "augmented Lagrangian (no augmentation loop in the run path)" if on else "laugon is 0",
+                    (
+                        "augmented Lagrangian of the element pressure"
+                        + (
+                            "; not compared with FEBio on a shell (the comparison is a hex8 block)"
+                            if dom.kind == "ShellDomain"
+                            else ""
+                        )
+                    )
+                    if on
+                    else "laugon is 0",
                 )
             elif dom.kind == "ShellDomain" and c.tag == "shell_thickness":
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)
@@ -451,6 +478,7 @@ def inspect(
     # Shells that share nodes with solid elements. FEBio then ties the solid to
     # the shell's back face (FESSIShellDomain::FindSSI), which is not done here.
     shell_nodes, solid_nodes = set(), set()
+    rigid_names = set(rigid_materials(model))
     for block in model.mesh.blocks:
         try:
             kind = model.domain_of(block.name).kind
@@ -458,7 +486,10 @@ def inspect(
             continue
         nodes = set(np.unique(block.connectivity).tolist())
         if kind == "ShellDomain":
-            shell_nodes |= nodes
+            # A rigid shell part (FERigidShellDomain) is not an SSI shell
+            # domain and ties nothing: a body of solid and shell parts.
+            if model.domain_of(block.name).material not in rigid_names:
+                shell_nodes |= nodes
         elif kind == "SolidDomain":
             # FindSSI looks at solid domains only. A truss or a spring that
             # shares a node with a shell acts on the node's `displacement`
@@ -487,6 +518,19 @@ def inspect(
                 IMPLEMENTED,
                 f"{r.attrs.get('name')} on {r.attrs.get('node_set')}",
                 "a nodal map; where it is used is listed separately",
+            )
+        elif (
+            r.tag == "SurfaceData"
+            and isinstance(r.value, np.ndarray)
+            and r.attrs.get("type") is None
+            and r.attrs.get("data_type", "scalar") == "scalar"
+        ):
+            rep.add(
+                "mesh data",
+                "SurfaceData, scalar",
+                IMPLEMENTED,
+                f"{r.attrs.get('name')} on {r.attrs.get('surface')}",
+                "a surface map; where it is used is listed separately",
             )
         elif r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") in axis_parts:
             pass  # reported with the part's material, above
@@ -581,7 +625,11 @@ def inspect(
                         status, note = NOT_SUPPORTED, "declared in a step: activation by step is not built for it"
                     rep.add("Constraints", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
                 continue
-            rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
+            note = ""
+            if r.tag == "Initial":
+                # FENodalIC::Activate writes its values when the step starts.
+                note = "initial conditions declared in a step: only those of the top-level Initial section are built"
+            rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}", note)
     for name, step_id, lost in rotations_returned_to_zero(model):
         # FEBio's rule, followed; said out loud because it moves the body.
         rep.add(
@@ -640,7 +688,11 @@ def inspect(
             for c in r.children:
                 # constraint_support: optional function (record, model) ->
                 # (status, note), or None for a constraint it does not know.
-                known = constraint_support(c, model) if r.tag == "Constraints" and constraint_support else None
+                known = None
+                if r.tag == "Constraints" and constraint_support:
+                    known = constraint_support(c, model)
+                elif r.tag == "Initial" and initial_support:
+                    known = initial_support(c, model)
                 status, note = known if known is not None else (NOT_SUPPORTED, "")
                 rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:
@@ -873,15 +925,21 @@ _BC_PRESCRIBED = {
 def _tied_support(r, model, tied, in_step) -> tuple:
     """Coverage of a "rigid" boundary condition (FERigidNodeSet), which makes
     the nodes of a node set nodes of a rigid body. `tied` holds the bodies
-    kept as geometry (fixed, or moved by the input), or is None for a run
-    path that does not read the condition."""
-    if tied is None or in_step:
-        return NOT_SUPPORTED, "declared in a step" if in_step and tied is not None else ""
+    that are read: those kept as geometry (fixed, or moved by the input) and
+    those with unknowns; it is None for a run path that does not read the
+    condition. Declared in a step (`in_step`), the condition holds while
+    that step runs, from where its nodes are when the step starts
+    (constraints/rigid_parts.py, StepTie)."""
+    if tied is None:
+        return NOT_SUPPORTED, ""
+    step = next((s for s, other in step_tied_records(model) if other is r), None) if in_step else None
     try:
         nodes = set(np.asarray(model.mesh.node_set_indices(r.attrs.get("node_set", ""))).tolist())
     except KeyError:
         return NOT_SUPPORTED, f"node set {r.attrs.get('node_set')!r} not resolved"
-    extra = [c.tag for c in r.children if c.tag != "rb"]
+    # `clamp_shells` (hidden in FEBio, on by default) acts on shell nodes
+    # only, which are refused below whatever it says.
+    extra = [c.tag for c in r.children if c.tag not in ("rb", "clamp_shells")]
     if extra:
         return NOT_SUPPORTED, f"setting {extra[0]!r}"
     body = _rigid_body_name(model, r.get("rb"))
@@ -896,10 +954,16 @@ def _tied_support(r, model, tied, in_step) -> tuple:
             continue
         if shell and nodes & set(np.unique(b.connectivity).tolist()):
             return NOT_SUPPORTED, f"nodes of shell part {b.name!r} (their shell displacements are clamped in FEBio)"
+    when = ""
+    if step is not None:
+        problem = step_tie_problem(model, step, r)
+        if problem:
+            return NOT_SUPPORTED, problem
+        when = f", while step {model.steps[step].id} runs, from where they are when it starts"
     if not hasattr(tied[body], "moves"):
-        return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which has unknowns"
+        return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which has unknowns{when}"
     how = "moved by the input" if tied[body].moves else "fixed"
-    return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}"
+    return IMPLEMENTED, f"{len(nodes)} nodes follow rigid body {body!r}, which is {how}{when}"
 
 
 def _inspect_bc(
@@ -1106,8 +1170,11 @@ def shell_directors(model: Model) -> np.ndarray | None:
     any_shell = False
     for block in mesh.blocks:
         dom = model.domain_of(block.name)
-        if dom.kind != "ShellDomain" or dom.material in fixed_rigid_materials(model):
-            continue  # a fixed rigid part is geometry, not a shell
+        if dom.kind != "ShellDomain" or dom.material in rigid_materials(model):
+            # A rigid shell part has no director (FERigidShellDomain adds no
+            # shell unknowns); one that shares nodes with a deformable shell
+            # and moves is refused (constraints/rigid_parts.py).
+            continue
         any_shell = True
         h = shell_thickness(model, block)
         n = block.connectivity.shape[1]

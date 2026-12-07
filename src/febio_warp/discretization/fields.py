@@ -46,11 +46,12 @@ from ..constraints import normal_displacement, prescribed_deformation
 from ..constraints.prescribed import nodal_scale
 from ..constraints.rigid_parts import (
     body_nodes,
-    fixed_rigid_materials,
     fixed_rigid_nodes,
     moving_rigid_nodes,
+    rigid_materials,
     rigid_motions,
     rigid_unknowns,
+    step_ties,
 )
 from ..model import activity as model_activity
 
@@ -134,6 +135,14 @@ class RigidPrescribed:
     entries: np.ndarray  # (n,) entry index
     reference: np.ndarray  # (n, 3) reference positions
     material: str  # the rigid body
+    # For the nodes of a "rigid" boundary condition declared in a step
+    # (`FieldTable.tied`): the index of that step, in which alone they
+    # follow the body, and their own reference positions. `reference` is
+    # then FEBio's m_ra, the place of each node in the reference frame of
+    # the body, taken from where the node is when the step starts
+    # (`FieldTable.tie`); until then it is the reference position.
+    step: int | None = None
+    X: np.ndarray | None = None
 
 
 @dataclass
@@ -152,10 +161,20 @@ class RigidBodyEntries:
     material: str
     displacement: int  # entry index
     rotation: int  # entry index
-    nodes: np.ndarray  # (n,) node indices: those of the parts and those tied to the body
+    nodes: np.ndarray  # (n,) node indices: those of the parts and those tied to the body (see `acting`)
     node_entries: np.ndarray  # (n,) their displacement entries
     center: np.ndarray  # (3,) the center of mass in the reference configuration
     unknown: object = None  # the RigidUnknown of constraints/rigid_parts.py
+    # With a "rigid" boundary condition declared in a step: (steps, n) bool,
+    # True where a node follows the body while the step runs. The nodes of
+    # the parts and those tied by a condition of the model do in every
+    # step; those of a condition of a step in that step only, and they come
+    # after the others in `nodes`. None: every node in every step.
+    acting: np.ndarray | None = None
+
+    def entries_in(self, step: int) -> np.ndarray:
+        """The displacement entries of the nodes that follow the body in `step`."""
+        return self.node_entries if self.acting is None else self.node_entries[self.acting[step]]
 
 
 @dataclass
@@ -200,6 +219,10 @@ class FieldTable:
     # (material name -> RigidMotion). The same in every step.
     rigid: list = field(default_factory=list)
     rigid_motions: dict = field(default_factory=dict)
+    # The nodes that a "rigid" boundary condition declared in a step ties to
+    # a rigid body kept as geometry: RigidPrescribed per condition, each
+    # acting in its step only (`rigid_acting`).
+    tied: list = field(default_factory=list)
     # Rigid bodies with unknowns: RigidBodyEntries per body, in the order of
     # their entries, which follow those of the nodes.
     bodies: list = field(default_factory=list)
@@ -224,6 +247,48 @@ class FieldTable:
             if p.relative and p.declared == step:
                 p.offset = np.asarray(u, dtype=np.float64)[p.entries, p.component].copy()
 
+    def rigid_acting(self) -> list:
+        """The RigidPrescribed that act in the current step: the bodies the
+        input moves, and the nodes a condition of the step ties to a body
+        kept as geometry."""
+        if not self.tied:
+            return self.rigid
+        return self.rigid + [t for t in self.tied if t.step == self.step]
+
+    def tie(self, model, step: int, u: np.ndarray, at_step: int | None, at_time: float = 0.0) -> None:
+        """FERigidNodeSet::Activate for the "rigid" conditions that analysis
+        step `step` declares on bodies kept as geometry: each node keeps the
+        place it has now in the frame of its body, m_ra = r0 + R^T (x - r),
+        with x the position of the node, and r0, r and R the reference
+        position, the position and the rotation of the body.
+
+        Called where the step starts, with the body as the step before left
+        it. A run that continues inside the step calls it with the state it
+        continues from and the body at that time: the node follows the body
+        there, so the same place comes out.
+
+        Args:
+            model: The Model, for the load curves of the motions.
+            step: Index of the analysis step whose conditions are activated.
+            u: (count, 3) the displacement now.
+            at_step, at_time: The step and the time at which the motion of
+                the body is taken; None for a body in its reference place.
+        """
+        from ..constraints.rigid_parts import rotation_matrix
+
+        u = np.asarray(u, dtype=np.float64)
+        for t in self.tied:
+            if t.step != step:
+                continue
+            motion = self.rigid_motions[t.material]
+            q = np.zeros(6) if at_step is None else motion.components(model, self.rigid_motions, at_step, at_time)
+            x = t.X + u[t.entries]
+            if motion.center is None or not np.any(q[3:] != 0.0):
+                t.reference = x - q[:3]
+            else:
+                # Row vectors: (R^T v)^T = v^T R.
+                t.reference = motion.center + (x - motion.center - q[:3]) @ rotation_matrix(q[3:])
+
     def offsets(self, step: int) -> dict:
         """The offsets the `relative` conditions of analysis step `step`
         hold, by their position among the prescribed conditions of the
@@ -247,8 +312,16 @@ class FieldTable:
     def relative_in_a_step(self) -> bool:
         """True if a condition with `relative` is declared in a step after
         the first: its target then depends on the state the step starts
-        from, which the gradients through a run do not follow yet."""
+        from, which `run_gradient` follows through the offset."""
         return any(p.relative and p.declared for fields in self.steps for p in fields.prescribed)
+
+    def tied_in_a_later_step(self) -> bool:
+        """True if a "rigid" boundary condition declared in a step after the
+        first ties nodes to a body kept as geometry: their targets then
+        depend on the state the step starts from (`tie`), which the
+        gradients through a run do not follow yet. (Tied to a body with
+        unknowns they are dependent entries, which the adjoint refuses.)"""
+        return any(t.step for t in self.tied)
 
     def prescribed_parameter_gradients(self, model, time: float, g: np.ndarray) -> dict:
         """Derivative of an output with respect to each parameter of the
@@ -329,9 +402,13 @@ class FieldTable:
             target[p.entries, p.component] = p.scale * f
             if p.offset is not None:
                 target[p.entries, p.component] += p.offset
-        for body in self.rigid:
+        for body in self.rigid_acting():
             motion = self.rigid_motions[body.material]
             target[body.entries] = motion.displacement(model, self.rigid_motions, self.step, time, body.reference)
+            if body.X is not None:
+                # A node tied in a step: its place in the body is not its
+                # reference position (FERigidSystem::UpdateMesh with m_ra).
+                target[body.entries] += body.reference - body.X
         return target
 
     def rigid_first_increments(self, model, step_before: int, time_before: float, time: float) -> list:
@@ -360,7 +437,7 @@ class FieldTable:
         from ..constraints.rigid_parts import rotation_matrix
 
         out = []
-        for body in self.rigid:
+        for body in self.rigid_acting():
             motion = self.rigid_motions[body.material]
             before = motion.components(model, self.rigid_motions, step_before, time_before)
             delta = motion.components(model, self.rigid_motions, self.step, time) - before
@@ -409,9 +486,10 @@ def build_field_table(model) -> FieldTable:
     N = len(mesh.nodes)
     active = np.zeros((N, len(VARIABLES)), dtype=bool)
     active[:, 0] = True
-    # A fixed rigid part is geometry (constraints/rigid.py): its nodes keep a
-    # displacement entry, fixed below, and get no shell displacement.
-    rigid = fixed_rigid_materials(model)
+    # The node of a rigid shell part gets no shell displacement
+    # (FERigidShellDomain adds the displacement only): its displacement
+    # entry is fixed, prescribed or dependent on a body below.
+    rigid = set(rigid_materials(model))
     for block in mesh.blocks:
         dom = model.domain_of(block.name)
         if dom.kind == "ShellDomain" and dom.material not in rigid:
@@ -424,10 +502,24 @@ def build_field_table(model) -> FieldTable:
     # Rigid bodies with unknowns: two entries each, after those of the nodes
     # (FERigidSolver::InitEquations numbers the bodies after the nodes).
     unknowns = rigid_unknowns(model)
+    # "rigid" boundary conditions declared in a step (FERigidNodeSet as a
+    # step component): their nodes follow the body in that step only.
+    ties = step_ties(model)
     bodies = []
-    for name, nodes in body_nodes(model, list(unknowns)).items():
+    for name, of_body in body_nodes(model, list(unknowns)).items():
+        nodes, acting = of_body, None
+        own = [t for t in ties if t.material == name]
+        if own:
+            taken = np.setdiff1d(np.unique(np.concatenate([t.nodes for t in own])), of_body)
+            nodes = np.concatenate([of_body, taken]).astype(np.int32)
+            acting = np.zeros((len(model.steps), len(nodes)), dtype=bool)
+            acting[:, : len(of_body)] = True
+            for t in own:
+                acting[t.step, len(of_body) :] |= np.isin(taken, t.nodes)
         bodies.append(
-            RigidBodyEntries(name, count, count + 1, nodes, entry[nodes, 0], unknowns[name].center, unknowns[name])
+            RigidBodyEntries(
+                name, count, count + 1, nodes, entry[nodes, 0], unknowns[name].center, unknowns[name], acting=acting
+            )
         )
         count += 2
 
@@ -460,6 +552,13 @@ def build_field_table(model) -> FieldTable:
             e = table.entries_of("displacement", nodes)
             table.rigid.append(RigidPrescribed(e, mesh.nodes[nodes].astype(np.float64), name))
             moved_entries.append(e)
+    geometry = rigid_motions(model)[0] if ties else {}
+    for t in ties:
+        if t.material in geometry:
+            table.rigid_motions = geometry
+            X = mesh.nodes[t.nodes].astype(np.float64)
+            e = table.entries_of("displacement", t.nodes)
+            table.tied.append(RigidPrescribed(e, X.copy(), t.material, step=t.step, X=X))
     base = table.bc
     activity = model_activity.build_activity(model)
     for s in range(len(activity.spans)):
@@ -522,10 +621,11 @@ def build_field_table(model) -> FieldTable:
                     offset=np.zeros(len(e)) if relative else None,
                 )
             )
-        # The nodes of a rigid body the input moves follow the body, whatever
+        # The nodes of a rigid body the input moves, and those a condition of
+        # this step ties to a body kept as geometry, follow the body, whatever
         # a nodal condition says of them (in FEBio a rigid node has no
         # unknowns of its own).
-        for e in moved_entries:
+        for e in moved_entries + [t.entries for t in table.tied if t.step == s]:
             table.steps[s].bc[e] = PRESCRIBED
             table.steps[s].zeroed[e] = False
             table.steps[s].released[e] = False
@@ -564,7 +664,7 @@ def _lay_body(table: FieldTable, body: RigidBodyEntries, s: int) -> None:
     where it is zero.
     """
     fields = table.steps[s]
-    e = body.node_entries
+    e = body.entries_in(s)
     fields.bc[e] = DEPENDENT
     fields.zeroed[e] = False
     fields.released[e] = False
