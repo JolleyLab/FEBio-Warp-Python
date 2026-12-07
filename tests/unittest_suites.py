@@ -200,6 +200,7 @@ DOMAINS = {
         "test_rigid_dynamics.py",
     ),
     "sensitivity": (
+        "test_gradient_sweep.py",
         "test_finesse_gradients.py",
         "test_fit_with_jacobian.py",
         "test_forward_sensitivity.py",
@@ -246,6 +247,7 @@ DOMAINS = {
         "test_cli.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
+        "test_gradient_sweep.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_compare_with_reference.py",
