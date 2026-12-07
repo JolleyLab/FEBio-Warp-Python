@@ -67,6 +67,7 @@ DOMAINS = {
         "test_shell_energy.py",
     ),
     "beams": (
+        "test_remesh_frame.py",
         "test_beam.py",
         "test_beam_contact.py",
         "test_beam_febio.py",
@@ -189,6 +190,7 @@ DOMAINS = {
         "test_forward_sensitivity.py",
         "test_gradients_through_anchors.py",
         "test_history_adjoint.py",
+        "test_relative_gradient.py",
         "test_sensitivity_over_steps.py",
         "test_truss_design_gradients.py",
         "test_truss_gradient_table.py",
@@ -226,6 +228,7 @@ DOMAINS = {
         "test_beyond_febio.py",
         "test_cli.py",
         "test_measure_newton.py",
+        "test_remesh_frame.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_compare_with_reference.py",

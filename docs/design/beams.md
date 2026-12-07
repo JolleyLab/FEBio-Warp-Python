@@ -246,7 +246,9 @@ flowchart LR
 
 Not built for it: friction, an augmented Lagrangian, a penalty on a load curve.
 
-**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A curved reference. Three-node elements. A hand-derived geometric stiffness. Crossings in a braid are not planned (MJ, December 2).
+**The choice of a run** (December 6, 2026, decision J1 of Handoff AJ). `build_system(model, beams="invariant")`, `--beams invariant` on the command line, runs every line2 part with a beam material as this element without an edit of the input; `--preset febio_warp` asks for it, `--preset febio` and the default keep FEBio's element. The coverage report and the run's banner say the model is not FEBio's; a line3 part keeps FEBio's element (`analysis/choices.py`; `tests/test_invariant_beam.py`, `Binding`).
+
+**Not built.** More than one turn of a node (MJ, December 2: probably not needed; to be looked at only if a device asks for it). A converged time step that leaves a node within 0.1 rad of a whole turn is refused with the reason (`WHOLE_TURN`). A curved reference. Three-node elements. A hand-derived geometric stiffness. Crossings in a braid are not planned (MJ, December 2).
 
 ## 13. Toward a beam-based TPVR expansion (December 2, 2026)
 
@@ -363,3 +365,7 @@ The two plateaus show: about 26 to 28 while the fibers transform on loading (rad
 **Into the vessel.** Crimped to 4 into the vessel of modulus 3 and released, the superelastic ring deploys to 10.3781 (crimped by forces at level 0.8: 10.3794); crimped to 3 into the vessel of modulus 30, to 9.7660 (by forces: 9.767). Both converge.
 
 **What is not robust yet.** The release from a full crimp takes small steps: about 800 time steps for the 60 asked, with the steps cut to about 5e-4 of the time while the ring unloads from martensite (17 min and 13 min for the two vessel runs on the GPU). The ring alone crimped to 3 does not converge in its release, with a penalty of 2000 or 200, and with 60 or 120 steps: with 60, one step at time 2.81 lands on another equilibrium (all 48 nodes pressing, force 1900, the fibers transformed again) and Newton fails later at 2.96; with 120 it fails at 2.07. The cylinder's force and tangent are held by the tests above, so this is the solution path of the superelastic beam under a held displacement, not yet investigated. The full-tier test therefore holds the vessel run by its convergence and deployed radius, and the gradient there by its sign only.
+
+### 13.7 The frame's density is a choice of the input: a remesh tool (December 6, 2026)
+
+The published TPVR inputs carry the frame at about 0.1 mm per element, which FEBio's two-node `linear-beam` needs; its three-node beam and the invariant beam reach the same deployed shape with far fewer elements (section 12). `tools/remesh_frame.py` writes an input with the frame resampled along its struts (by a target length, or by splitting each element), the rest of the input unchanged: nodes in a node set that holds part of the frame, nodes shared with another part and corners are kept, node sets that hold the whole frame and Edge lists over it are rewritten. References it does not rewrite are refused (a discrete set or a log on a dropped node, an element set, a log or mesh data on frame elements). An Edge list keeps the weighting of the input: FEBio weights an edge node by half the length of its listed segments, and the published project 152 inputs list four frame elements twice and leave four out, so each new segment is listed as often as the original it lies in (`--edge frame` lists the frame once instead). `tests/test_remesh_frame.py` checks the tool on the frame of `tv_small_deploy`.
