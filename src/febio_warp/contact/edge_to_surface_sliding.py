@@ -96,6 +96,7 @@ import warp.sparse
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
+from . import edge_friction
 from .closest_point import (
     facet_corners,
     facet_table,
@@ -128,6 +129,9 @@ DEFAULTS = {
 }
 #: Read by FEBio and never used: the class has no Augment.
 NO_EFFECT = ("tolerance", "minaug", "maxaug")
+#: FEBio-Warp only (contact/edge_friction.py): FEBio's class has no such
+#: parameter and stops on it. 0, the default, is FEBio's interface.
+OURS = {"fric_coeff": 0.0}
 _FACETS = ("tri3", "quad4")
 #: Nodes of a pair: the edge node and the four of a facet (the fourth
 #: unused on a tri3).
@@ -139,7 +143,7 @@ def inspect_constraint(record, model):
     not this interface."""
     if record.type != TYPE:
         return None
-    unknown = [c.tag for c in record.children if c.tag not in (*DEFAULTS, "edgelist")]
+    unknown = [c.tag for c in record.children if c.tag not in (*DEFAULTS, *OURS, "edgelist")]
     if unknown:
         return NOT_SUPPORTED, f"setting(s) not read: {', '.join(unknown)}"
     surface = model.mesh.surfaces.get(record.attrs.get("surface", ""))
@@ -175,6 +179,13 @@ def inspect_constraint(record, model):
             note += "; nodes on a rigid body the input moves: their nodal reaction is not FEBio's (not yet compared)"
     if given:
         note += f"; {', '.join(given)}: no effect, as in FEBio (the class has no augmentation)"
+    if float(record.get("fric_coeff", 0.0)) != 0.0:
+        if float(record.get("fric_coeff")) < 0.0:
+            return NOT_SUPPORTED, "fric_coeff below 0"
+        note += (
+            "; fric_coeff: FEBio-Warp only (FEBio's class has no such parameter: FEBio 4.13.0 stops on it as an unrecognized tag): regularized "
+            "Coulomb on a committed anchor, contact/edge_friction.py; not verified against FEBio"
+        )
     return IMPLEMENTED, note
 
 
@@ -555,6 +566,18 @@ class EdgeToSurfaceSliding(Term):
         # Parameters.
         self.search_tolerance = float(record.get("search_tol", DEFAULTS["search_tol"]))
         self.search_radius = float(record.get("search_radius", DEFAULTS["search_radius"]))
+        # Friction, FEBio-Warp only (contact/edge_friction.py): the anchor of
+        # each node (facet, -1 for none, and (r, s)), committed and trial;
+        # the state and the force W T of the last residual.
+        self.fric_coeff = float(record.get("fric_coeff", OURS["fric_coeff"]))
+        P = self.count
+        self.anchor = wp.full(P, -1, dtype=wp.int32, **on)
+        self.anchor_where = wp.zeros(P, dtype=wp.vec2d, **on)
+        self._kept_anchor = (np.full(P, -1, dtype=np.int32), np.zeros((P, 2)))
+        self.friction_state = wp.zeros(P, dtype=wp.int32, **on)
+        self.friction = wp.zeros(P, dtype=vec3d, **on)
+        self._friction_triplets = None
+        self._friction_weight_triplets = None
         # FEBio's m_nsegup, and m_bfirst: the first update of the run
         # always searches (FEEdgeToSurfaceSlidingContact::Update).
         self.seg_up = int(float(record.get("seg_up", DEFAULTS["seg_up"])))
@@ -608,6 +631,8 @@ class EdgeToSurfaceSliding(Term):
         wp.copy(self.where, self._kept[1])
         wp.copy(self.normal, self._kept[2])
         wp.copy(self.gap, self._kept[3])
+        self.anchor.assign(self._kept_anchor[0])
+        self.anchor_where.assign(self._kept_anchor[1])
         self._set_active()
 
     def begin_time_step(self) -> None:
@@ -619,13 +644,43 @@ class EdgeToSurfaceSliding(Term):
     def commit(self, trial_history: Any) -> None:
         for kept, now in zip(self._kept, (self.facet, self.where, self.normal, self.gap), strict=True):
             wp.copy(kept, now)
+        if self.fric_coeff > 0.0:
+            self._commit_anchors()
+
+    def _commit_anchors(self) -> None:
+        """The anchors of the converged state (edge_friction.commit_anchors)."""
+        wp.launch(
+            edge_friction.commit_anchors,
+            dim=self.count,
+            inputs=[
+                self.X,
+                self._u,
+                self.edge,
+                self.nodes,
+                self.facets,
+                self.facet,
+                self.where,
+                self.traction,
+                self.weight,
+                self.friction_state,
+                self.friction,
+                self.penalty,
+                self.factor,
+            ],
+            outputs=[self.anchor, self.anchor_where],
+            device=self.device,
+        )
+        self._kept_anchor = (self.anchor.numpy().copy(), self.anchor_where.numpy().copy())
 
     def rollback(self) -> None:
         self._restore()
 
     def restart_data(self) -> dict | None:
         # The facet too: a run read back from a restart has no failed attempt to take it from.
-        return {name: kept.numpy().copy() for name, kept in zip(_RESTART, self._kept, strict=True)}
+        data = {name: kept.numpy().copy() for name, kept in zip(_RESTART, self._kept, strict=True)}
+        if self.fric_coeff > 0.0:
+            data["anchor"], data["anchor_where"] = (a.copy() for a in self._kept_anchor)
+        return data
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
         if data is None:
@@ -635,6 +690,10 @@ class EdgeToSurfaceSliding(Term):
         else:
             for name, kept in zip(_RESTART, self._kept, strict=True):
                 kept.assign(data[name])
+        if data is None or "anchor" not in data:
+            self._kept_anchor = (np.full(self.count, -1, dtype=np.int32), np.zeros((self.count, 2)))
+        else:
+            self._kept_anchor = (np.asarray(data["anchor"], dtype=np.int32), np.asarray(data["anchor_where"]))
         # A run from time zero writes that state before any time step
         # (counts_in_reaction); a restart is past it.
         self._stepped = data is not None
@@ -710,10 +769,66 @@ class EdgeToSurfaceSliding(Term):
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         self.traction.zero_()
+        self.friction_state.zero_()
+        self.friction.zero_()
         if self.found == 0:
             return
         wp.launch(_forces, dim=self.found, inputs=self._law(), outputs=[out, self.traction], device=self.device)
+        if self.fric_coeff > 0.0:
+            wp.launch(
+                edge_friction.forces,
+                dim=self.found,
+                inputs=[self.X, self._u, *self._friction_inputs()],
+                outputs=[out, self.friction_state, self.friction],
+                device=self.device,
+            )
         self._record_displacement_gradient(state, out)
+
+    def _friction_inputs(self) -> list:
+        return [
+            self._active,
+            self.edge,
+            self.nodes,
+            self.facets,
+            self.facet,
+            self.where,
+            self.anchor,
+            self.anchor_where,
+            self.weight,
+            self.penalty,
+            self.factor,
+            self.fric_coeff,
+        ]
+
+    def friction_triplets(self) -> list:
+        """(rows, cols, vals) of the friction's stiffness at the positions of
+        the last `update`, with the change of the weights; [] without
+        friction (contact/edge_friction.py)."""
+        if self.fric_coeff <= 0.0 or self.found == 0:
+            return []
+        on = dict(device=self.device)
+        count = edge_friction.SLOTS * edge_friction.SLOTS * self.found
+        if self._friction_triplets is None or self._friction_triplets[0].shape[0] != count:
+            self._friction_triplets = tuple(wp.zeros(count, dtype=t, **on) for t in (wp.int32, wp.int32, mat33d))
+        wp.launch(
+            edge_friction.stiffness,
+            dim=(self.found, edge_friction.SLOTS),
+            inputs=[self.X, self._u, *self._friction_inputs()],
+            outputs=list(self._friction_triplets),
+            device=self.device,
+        )
+        count = self.segments.shape[0] * 2 * edge_friction.SLOTS * 2
+        if self._friction_weight_triplets is None:
+            self._friction_weight_triplets = tuple(wp.zeros(count, dtype=t, **on) for t in (wp.int32, wp.int32, mat33d))
+        inputs = self._friction_inputs()
+        wp.launch(
+            edge_friction.weight_stiffness,
+            dim=(self.segments.shape[0], 2, edge_friction.SLOTS, 2),
+            inputs=[self.X, self._u, self.segments, *inputs[1:8], *inputs[9:]],
+            outputs=list(self._friction_weight_triplets),
+            device=self.device,
+        )
+        return [self._friction_triplets, self._friction_weight_triplets]
 
     def _record_displacement_gradient(self, state: State, out: wp.array) -> None:
         """On a tape that gives the displacements a gradient: their part,
@@ -827,7 +942,8 @@ class EdgeToSurfaceSliding(Term):
         parts = [self.stiffness_triplets()]
         if self._exact:
             parts.append(self.weight_triplets())
-        return parts
+        # The friction's own tangent, whole in every tangent: it is not FEBio's.
+        return parts + self.friction_triplets()
 
     def contact_matrix(self, free: wp.array):
         """The stiffness over the nodes with a facet as a block matrix with
@@ -871,4 +987,13 @@ class EdgeToSurfaceSliding(Term):
             "nodes with a facet": int(found.sum()),
             "largest gap": float(gap.max()) if len(gap) else 0.0,
             "normal force": float((self.weight.numpy() * t).sum()),
+            **(
+                {
+                    "sticking nodes": int((self.friction_state.numpy() == edge_friction.STICK).sum()),
+                    "slipping nodes": int((self.friction_state.numpy() == edge_friction.SLIP).sum()),
+                    "friction force": self.friction.numpy().sum(axis=0).tolist(),
+                }
+                if self.fric_coeff > 0.0
+                else {}
+            ),
         }
