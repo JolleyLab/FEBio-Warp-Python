@@ -361,11 +361,15 @@ CHOICES = (
         argument="line_search",
         default="febio",
         febio="febio",
-        febio_warp="bracket",
+        febio_warp="edge-contact",
         values={
             "febio": (
                 "FEBio's (FELineSearch): from the full step down, the first step whose work along the increment "
                 "is within lstol of the work at its start, by quadratic interpolation"
+            ),
+            "edge-contact": (
+                "\"bracket\" in a model with an edge-to-surface sliding contact (FEBio's interface or this code's), "
+                '"febio" in any other; the run says which it uses (`line_search_in_use`)'
             ),
             "bracket": (
                 "the full step on FEBio's rule; where the work along it has the sign opposite to that at its start "
@@ -379,7 +383,10 @@ CHOICES = (
             "step that overshoots a wall the tangent does not see yet is cut to about a tenth at every "
             "iteration, and the residual falls by a tenth an iteration: a wire sliding into the valley between "
             "two facets ran out of reformations on a correct tangent, and passes with the bracket ("
-            "December 6, 2026; docs/design/beams.md, 'Robustness')"
+            "December 6, 2026; docs/design/beams.md, 'Robustness'). The preset has it only where the model has an "
+            'edge contact (MJ, December 7, 2026): it switches with edge_contact="closest", since FEBio\'s beam '
+            "stalls in the same valley; elsewhere (a clip, a valve) the bracket makes a release path depend on "
+            "rounding, and the preset keeps FEBio's search there"
         ),
     ),
     Choice(
@@ -419,6 +426,21 @@ DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: tangent in place of a `tangent_scale`. Not "the best": which settings are
 #: best depends on the model (Steve Maas, issue 70).
 FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
+#: The model types of an edge-to-surface sliding contact: FEBio's interface
+#: and this code's (contact/edge_to_surface_sliding.py, contact/edge_sliding.py).
+EDGE_CONTACT_TYPES = ("edge-to-surface sliding contact", "edge-to-surface sliding")
+
+
+def line_search_in_use(value: str, types) -> str:
+    """The line search a run uses: `value`, the choice, except "edge-contact",
+    which is "bracket" where `types` (the types of the model's contact and
+    constraint records) has an edge-to-surface sliding contact and "febio"
+    elsewhere."""
+    if value != "edge-contact":
+        return value
+    return "bracket" if set(types) & set(EDGE_CONTACT_TYPES) else "febio"
+
+
 #: The named sets a run can ask for.
 PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 

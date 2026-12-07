@@ -327,6 +327,8 @@ class OnThePreset(unittest.TestCase):
         model = read_feb(path)
         system = build_system(model, device=DEVICE, **FEBIO_WARP)
         self.assertEqual(system.choices["contact"], "smooth")
+        # No edge contact in the clip: the preset keeps FEBio's line search.
+        self.assertEqual(system.line_search, "febio")
         joints = [t for t in system.all_terms if isinstance(t, RigidLockTerm)]
         results = run(system)
         states = results.states

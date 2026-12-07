@@ -237,8 +237,30 @@ class BracketLineSearch(unittest.TestCase):
 
     def test_choice(self):
         self.assertEqual(
-            (DEFAULTS["line_search"], FEBIO["line_search"], FEBIO_WARP["line_search"]), ("febio", "febio", "bracket")
+            (DEFAULTS["line_search"], FEBIO["line_search"], FEBIO_WARP["line_search"]),
+            ("febio", "febio", "edge-contact"),
         )
+
+    def test_preset_brackets_only_with_edge_contact(self):
+        """The preset's line search is the bracket in a model with an edge
+        contact, of either form, and FEBio's in any other; "bracket" asked
+        for is the bracket in any model."""
+        from febio_warp.analysis.choices import line_search_in_use
+
+        cases = [
+            ("edge-contact", ["edge-to-surface sliding contact"], "bracket"),
+            ("edge-contact", ["edge-to-surface sliding", "sliding-elastic"], "bracket"),
+            ("edge-contact", ["sliding-elastic", "contact potential"], "febio"),
+            ("edge-contact", [], "febio"),
+            ("bracket", [], "bracket"),
+            ("febio", ["edge-to-surface sliding contact"], "febio"),
+        ]
+        for value, types, used in cases:
+            with self.subTest(value=value, types=types):
+                self.assertEqual(line_search_in_use(value, types), used)
+        for edge_contact in ("febio", "closest"):
+            with self.subTest(edge_contact=edge_contact):
+                self.assertEqual(build(edge_contact, line_search="edge-contact").line_search, "bracket")
 
 
 if __name__ == "__main__":

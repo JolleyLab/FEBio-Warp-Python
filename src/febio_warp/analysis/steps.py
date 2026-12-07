@@ -97,7 +97,7 @@ from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.linear.warp_linear import check_available, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
-from .choices import DEFAULTS, FEBIO, FEBIO_4_13
+from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
@@ -975,8 +975,10 @@ def build_system(
     line_search: "febio" (the default: FEBio's line search, FELineSearch)
     or "bracket" (where the full step overshoots, so that the work along it
     changes sign, the root of the work is bracketed:
-    solvers/nonlinear/newton.py, bracket_line_search; the preset of this
-    code). The step length only: the converged states and the adjoint are
+    solvers/nonlinear/newton.py, bracket_line_search) or "edge-contact"
+    (the preset of this code: "bracket" in a model with an edge-to-surface
+    sliding contact, "febio" in any other; `system.line_search` is the one
+    in use). The step length only: the converged states and the adjoint are
     those of the model.
 
     rest_length: rest lengths of trusses and springs other than their node
@@ -1328,6 +1330,11 @@ def build_system(
     system.report = report
     system.springs = springs
     system.choices = chosen
+    #: The line search the Newton loop uses: the choice, with "edge-contact"
+    #: resolved on this model (analysis/choices.py, line_search_in_use).
+    system.line_search = line_search_in_use(
+        line_search, (r.type for family in ("contact", "constraint") for r, _ in records_and_steps(model, family))
+    )
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
     # The step limit of the contact potentials (a rule of this code, row 6 of
@@ -1755,7 +1762,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
         system.set_step(index)
         control = step.control
         settings = NewtonSettings.from_record(control.child("solver"))
-        settings.line_search = getattr(system, "choices", {}).get("line_search", "febio")
+        settings.line_search = getattr(system, "line_search", "febio")
         # One strategy object per step, as FEBio has one solver per step: it
         # keeps factors, and its request for a reformation after a failed
         # time step, from one time step to the next, and starts afresh with

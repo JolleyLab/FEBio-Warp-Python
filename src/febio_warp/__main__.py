@@ -150,6 +150,7 @@ def main(argv=None):
         # Which settings were selected, said before the run, with what
         # changes the model first (Steve Maas, issue 70).
         print(summary(system.choices, preset, unused_areas(model)))
+        print(f'Line search in use: "{system.line_search}" (line_search="{system.choices["line_search"]}").')
         for entry in system.report.entries:
             if entry.category == "contact" and (
                 "smooth contact potential" in f"{entry.febio_name} {entry.note}"

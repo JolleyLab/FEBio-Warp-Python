@@ -93,9 +93,12 @@ class ChoiceTests(unittest.TestCase):
         )
         # MJ, December 7, 2026: the three defaults of the preset for a beam
         # frame; FEBio's under `--preset febio` and by default.
-        self.assertEqual((FEBIO_WARP["edge_contact"], FEBIO_WARP["line_search"]), ("closest", "bracket"))
+        # The bracket only where the model has an edge contact (MJ, December 7, 2026).
+        self.assertEqual((FEBIO_WARP["edge_contact"], FEBIO_WARP["line_search"]), ("closest", "edge-contact"))
         self.assertEqual((FEBIO["edge_contact"], FEBIO["line_search"]), ("febio", "febio"))
         beam = model_of("es_e3_beam_on_tri3_plate")
+        self.assertEqual(build_system(beam, device=DEVICE, **FEBIO_WARP).line_search, "bracket")
+        self.assertEqual(build_system(beam, device=DEVICE, **FEBIO).line_search, "febio")
         caps = lambda **choices: [
             getattr(t, "rotation_cap", None) for t in build_system(beam, device=DEVICE, **choices).terms
         ]
