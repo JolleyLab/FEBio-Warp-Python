@@ -2,7 +2,19 @@
 
 December 4, 2026. Measured at `888a22b`. The settings were surveyed for the forward run, with decision [L3](linear_solve.md#7-decision-points) (symmetry) in view. The detail of the linear solve is in [linear_solve.md](linear_solve.md), section 6, and what a valve closure asks of cuDSS is in [cudss_needs.md](cudss_needs.md).
 
-On two mitral valve inputs run to the end on a Tesla P100, the symmetric matrix type (`SYMMETRIC` with the `LOWER` view) was the only cuDSS setting tried that beat the defaults by more than the run-to-run spread with an unchanged answer: factorization 17 to 27 % faster, whole runs 4 to 8 % faster. The analysis phase, about 60 % of cuDSS time on these inputs, did not change with any setting. These are the first two phases of a survey; combinations, other inputs and confirming repeats were not run.
+**Status, December 7, 2026.** A dated record, kept for its measurements. Three things to know before using it:
+
+- It was measured with cuDSS 0.8.0.10, the version pinned here, on one GPU model. It has not been repeated on a later cuDSS release or on another GPU.
+- The symmetric type is not adopted and not built. It is measured below for Newton's matrix only. The exact tangent that the adjoint solves with is not symmetric under a follower pressure ([linear_solve.md](linear_solve.md), section 6), so the adjoint keeps the general type. For now Newton keeps it too, which leaves one path for both solves. That is our present reading, not a settled choice.
+- These are our measurements of a library we use, not statements about cuDSS in general. The cuDSS developers know it far better than we do; corrections are welcome.
+
+On two mitral valve inputs run to the end on a Tesla P100:
+
+- **The analysis phase is about 60 % of cuDSS time, and no setting tried changed it.** It is repeated because contact changes the pattern.
+- **The cuDSS defaults were the best general-type settings tried.**
+- **The symmetric matrix type** (`SYMMETRIC` with the `LOWER` view) was the only setting that beat the defaults by more than the run-to-run spread with an unchanged answer: factorization 17 to 27 % faster, whole runs 4 to 8 % faster.
+
+These are the first two phases of a survey; combinations, other inputs and confirming repeats were not run.
 
 ## Setup
 
