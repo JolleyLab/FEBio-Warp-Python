@@ -24,7 +24,7 @@ body force on a rigid part, and the initial accelerations. What is covered:
     mass        mass, center of mass and inertia of a hex8 cube and of tet4
                 parts against closed forms, with FEBio's rules (one
                 integration point for a tet4; a given center used as it is)
-    the block   the rotational mass block Newton gets is the upper triangle
+    the block   the rotational mass block Newton gets is the lower triangle
                 mirrored where the input asks for a symmetric stiffness, and
                 the block itself otherwise and for the adjoint
 
@@ -107,7 +107,8 @@ class FebioAgreementTests(unittest.TestCase):
 
     def test_the_rotational_mass_block(self):
         """`rb_spin` asks for a symmetric stiffness: Newton's block of the
-        rotation is the upper triangle of FEBio's block mirrored, and the
+        rotation is the lower triangle of FEBio's block mirrored (MKL
+        Pardiso's CompactSymmMatrix), and the
         block for the adjoint is the block itself, which is not symmetric
         once the body turns."""
         _, model = small("rb_spin")
@@ -120,7 +121,7 @@ class FebioAgreementTests(unittest.TestCase):
         self.assertGreater(abs(full - full.T).max(), 1e-3 * abs(full).max())
         rigid.linearize(state, None, False)
         newton = rigid.vals.numpy()[1]
-        np.testing.assert_allclose(newton, np.triu(full) + np.triu(full, 1).T, atol=CLOSED_FORM * abs(full).max())
+        np.testing.assert_allclose(newton, np.tril(full) + np.tril(full, -1).T, atol=CLOSED_FORM * abs(full).max())
         rigid.linearize(state, None, True)
         np.testing.assert_allclose(rigid.vals.numpy()[1], full, atol=CLOSED_FORM * abs(full).max())
         # The translation block is left to the mass of the system.

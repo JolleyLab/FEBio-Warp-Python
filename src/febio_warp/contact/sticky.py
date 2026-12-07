@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Sticky contact in its penalty form, as a term of a run.
+"""Sticky contact, in its penalty form and by augmented Lagrangian, as a term of a run.
 
 FEBio's `sticky` interface with `laugon` PENALTY, compared with FEBio 4.13.0
-on stored cases and on one input of FEBio's test suite (tests/test_sticky.py).
-Design note: docs/design/contact.md, "Sticky contact".
+on stored cases and on one input of FEBio's test suite (tests/test_sticky.py);
+with `laugon` AUGLAG (`StickyAugmented`, December 2026), compared with FEBio
+develop on stored cases (tests/test_sticky_auglag.py).
+Design note: docs/design/contact.md, "Sticky contact" and "Sticky contact by
+augmented Lagrangian".
 
 The interface is one setting of the anchored-point term
 (contact/anchored.py, which holds the kernels and the state): points at the
@@ -91,8 +94,26 @@ FEBio counterpart
     (FEAnalysis::Solve serializes the model before a time step and reads it
     back after a failure; FEStickySurface::Data is part of what is written).
 
+    With `laugon` AUGLAG (FEStickyInterface::Augment) each primary node has a
+    Lagrange multiplier Lm, a vector, zero at the start:
+
+      traction     t = Lm + penalty g, in the force, the cap and the release
+                   test; a released node has Lm set to zero. The stiffness
+                   is the penalty's alone.
+      augment      after each converged iteration: L0 = |Lm| and
+                   L1 = |Lm + penalty g| over all primary nodes (g zero for
+                   a free node), converged when |L1 - L0| / L1 (0 for L1 at
+                   most 1e-10) is below `tolerance`, never before `minaug`
+                   augmentations and always from `maxaug`; if not, Lm +=
+                   penalty g at every node. FEBio logs that change and the
+                   root mean square of |g| over the attached nodes
+                   ("tied interface # n").
+      history      Lm is kept from one time step to the next and is part of
+                   what FEBio serializes, so a step that is tried again
+                   starts from the multipliers of the last converged state.
+
 Same as FEBio
-    All of the above for `laugon` PENALTY: the point with its offset along
+    All of the above, for `laugon` PENALTY and AUGLAG: the point with its offset along
     the reference normal, the projection and its special cases, the
     attachment test with `snap_tol` and the release by `max_traction` in
     every update, the cap of the force, the kept facet coordinates, the force with the reference
@@ -122,8 +143,9 @@ Different, and why
     the kept coordinates from the start. The converged state is the same.
 
 Not built (refused by the coverage report)
-    Augmented Lagrangian; a tri3 secondary surface; facets other than tri3
-    and quad4.
+    A `laugon` other than PENALTY and AUGLAG (0 and 1; FEBio's enum for this
+    interface has no other); a tri3 secondary surface; facets other than
+    tri3 and quad4.
 
 Compared with FEBio, and not
     Compared (tests/test_sticky.py): a rigid primary that the input moves,
@@ -141,9 +163,18 @@ Compared with FEBio, and not
     curved secondary), which the cases do not reach; a tri3 primary on a
     deformable body.
 
+    AUGLAG, compared with FEBio develop (tests/test_sticky_auglag.py): the
+    block on the slab without and with release, the grasp by a quad4 arm,
+    and the mini clip's grasps through its third step, which includes a
+    time step that is cut and tried again; FEBio's iterations, every
+    augmentation report and the logged values.
+
 Gradients
     Not planned, and refused (`adjoint_ready`; sensitivity/adjoint.py), so
-    that a gradient through a model with this term fails with a reason.
+    that a gradient through a model with this term fails with a reason. With
+    AUGLAG the same holds; the multipliers are a fixed-point iteration on top
+    of the solve, and a reverse sweep would hold the converged multipliers
+    of each state as data, as it would the attachments.
     Between attachment events the term is a set of linear springs and its
     tangent is exact, so the adjoint of a state would be right with the
     attachments of that state. But the attachments are kept for the state
@@ -155,16 +186,28 @@ Gradients
 
 from __future__ import annotations
 
+import numpy as np
+
+from ..assembly.system import State
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from .anchored import ON_CROSSING, AnchoredPoints, nodal_areas_and_normals
 
-__all__ = ["TYPE", "Sticky", "inspect_contact", "nodal_areas_and_normals"]
+__all__ = ["TYPE", "Sticky", "StickyAugmented", "inspect_contact", "nodal_areas_and_normals", "term"]
 
 TYPE = "sticky"
 
 _READ = ("penalty", "search_tolerance", "flip_secondary", "gap_offset", "max_traction", "snap_tol")
-# Augmentation settings, which do nothing with PENALTY.
+# Augmentation settings: read with AUGLAG, and of no effect with PENALTY.
 _NO_EFFECT = ("tolerance", "minaug", "maxaug")
+#: `laugon` as FEBio reads it for this interface (an enum: the word or its
+#: number), and whether it is the augmented Lagrangian.
+_LAUGON = {"PENALTY": False, "0": False, "AUGLAG": True, "1": True}
+
+
+def augmented(record) -> bool:
+    """Whether the interface is enforced by augmented Lagrangian (`laugon`
+    AUGLAG or 1). A value that is neither is refused by `inspect_contact`."""
+    return _LAUGON.get(str(record.get("laugon", "PENALTY")).strip().upper(), False)
 
 
 def _surface_pair(record, model):
@@ -185,19 +228,36 @@ def inspect_contact(record, model):
         return NOT_SUPPORTED, "primary facets other than tri3 and quad4"
     if any(t != "quad4" for t in secondary.facet_types):
         return NOT_SUPPORTED, "secondary facets other than quad4"
-    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
-        return NOT_SUPPORTED, "augmented Lagrangian"
+    laugon = str(record.get("laugon", "PENALTY")).strip().upper()
+    if laugon not in _LAUGON:
+        # FEBio's enum for this interface is PENALTY and AUGLAG only.
+        return NOT_SUPPORTED, f"laugon {laugon!r} (PENALTY or AUGLAG)"
+    auglag = _LAUGON[laugon]
+    read = _READ + _NO_EFFECT if auglag else _READ
     for c in record.children:
         if c.tag not in _READ and c.tag not in _NO_EFFECT and c.tag != "laugon":
             return NOT_SUPPORTED, f"setting {c.tag!r}"
         # FEBio scales any of these by its load curve; only the penalty's is read here.
-        if c.tag in _READ and c.tag != "penalty" and c.attrs.get("lc"):
+        if c.tag in read and c.tag != "penalty" and c.attrs.get("lc"):
             return NOT_SUPPORTED, f"a load curve on {c.tag!r} (only the penalty's is read)"
+    form = (
+        "augmented Lagrangian: a multiplier per node, augmented after each converged iteration "
+        "(FEStickyInterface::Augment)"
+        if auglag
+        else "penalty form"
+    )
     return IMPLEMENTED, (
-        "penalty form: a node attaches when it crosses the secondary surface (within snap_tol) and is "
+        f"{form}: a node attaches when it crosses the secondary surface (within snap_tol) and is "
         "released above max_traction; "
         "FEBio's stiffness, which is exact; tangent in a matrix of its own"
     )
+
+
+def term(record, model, fields, device):
+    """The term of one sticky interface: `StickyAugmented` with `laugon`
+    AUGLAG, which takes part in the augmentation loop, else `Sticky`."""
+    cls = StickyAugmented if augmented(record) else Sticky
+    return cls(record, model, fields, device)
 
 
 class Sticky(AnchoredPoints):
@@ -228,4 +288,54 @@ class Sticky(AnchoredPoints):
             flip=bool(int(float(record.get("flip_secondary", 0)))),
             snap_tol=float(record.get("snap_tol", 0.0)),
             max_traction=float(record.get("max_traction", 0.0)),
+            augmented=augmented(record),
         )
+        # FEBio's defaults (the constructor of FEStickyInterface).
+        self.tolerance = float(record.get("tolerance", 0.01))
+        self.minaug = int(float(record.get("minaug", 0)))
+        self.maxaug = int(float(record.get("maxaug", 10)))
+
+
+class StickyAugmented(Sticky):
+    """One "sticky" interface with `laugon` AUGLAG.
+
+    The traction of an attached node is t = Lm + penalty g, with Lm its
+    Lagrange multiplier (zero at the start, and set back to zero when the
+    node is released); the release test and the cap see that t, and the
+    stiffness is the penalty's alone, as in FEBio. `augment` is
+    FEStickyInterface::Augment.
+    """
+
+    def __init__(self, record, model, fields, device):
+        super().__init__(record, model, fields, device)
+        #: What each augmentation found: (naug, normal force change, gap
+        #: norm, converged), the two numbers FEBio logs.
+        self.augment_log = []
+
+    def augment(self, state: State, naug: int) -> bool:
+        """FEStickyInterface::Augment, at the converged iterate `state`.
+
+        With the gaps g of the last update (zero for a free node) and
+        eps the penalty at this time: L0 = |Lm|, L1 = |Lm + eps g| over all
+        primary nodes, the change |L1 - L0| / L1 (zero for L1 at most
+        1e-10), and the root mean square of |g| over the attached nodes,
+        which FEBio logs and does not test. Converged when the change is
+        below `tolerance`, not before `minaug` augmentations and always
+        from `maxaug`. If not, Lm += eps g at every node."""
+        eps = float(self.penalty.numpy()[0]) * self._factor
+        Lm = self.multiplier.numpy()
+        g = self.gaps(state)
+        lm = Lm + g * eps
+        normL0 = float(np.sqrt(np.sum(Lm * Lm)))
+        normL1 = float(np.sqrt(np.sum(lm * lm)))
+        normgc = float(np.sqrt(np.sum(g * g) / max(self.attached, 1)))
+        pctn = abs((normL1 - normL0) / normL1) if abs(normL1) > 1e-10 else 0.0
+        converged = pctn < self.tolerance
+        if naug < self.minaug:
+            converged = False
+        if naug >= self.maxaug:
+            converged = True
+        if not converged:
+            self.multiplier.assign(lm)
+        self.augment_log.append((naug, pctn, normgc, converged))
+        return converged

@@ -67,13 +67,16 @@ import warp.sparse
 
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
+from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 from ..solvers.linear.warp_linear import solve
 
 #: Terms with history that a kept State carries in its restart record in a
 #: form the adjoint puts back before it linearizes (`hold_history`). Their
 #: own `adjoint_ready` stays False: it says that the term alone, without
-#: the State's record, cannot be linearized at an earlier state.
-HISTORY_HELD = (AnchoredPoints,)
+#: the State's record, cannot be linearized at an earlier state. FEBio's
+#: edge-to-surface sliding contact keeps the facet of each edge node, and
+#: its record holds it: the pairing is held as the run found it.
+HISTORY_HELD = (AnchoredPoints, EdgeToSurfaceSliding)
 
 
 def _has_shell_offset(term) -> bool:
@@ -117,12 +120,12 @@ def hold_history(system: System, state: State) -> None:
     if not held:
         return
     if state.restart is None:
-        # A State made by hand, or one a run did not keep: the anchors it
-        # was solved with are not known. The refusal every term with
+        # A State made by hand, or one a run did not keep: the anchors (or
+        # the pairing) it was solved with are not known. The refusal every term with
         # history had before the anchors were read.
         raise NotImplementedError(
             f"{held[0].name!r}: gradients through this term are not built (its history is not kept per state) for a "
-            "State without its restart record, which holds the anchors: take the State from "
+            "State without its restart record, which holds the anchors (the pairing of an edge-to-surface sliding contact): take the State from "
             "run(system, keep_states=True)"
         )
     for term in held:
@@ -162,21 +165,31 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
-    if system.fields.relative_in_a_step():
+    if system.fields.relative_in_a_step() and not through_history:
         # The target of such a condition is the state its step starts from
-        # plus its value: a dependence on an earlier state that neither the
-        # adjoint of one state nor the sweep over steps follows yet.
+        # plus its value: a dependence on an earlier state that the adjoint
+        # of one state does not follow. The sweep over steps does
+        # (over_steps.py, "Conditions with relative").
         raise NotImplementedError(
-            "gradients through a prescribed condition with relative = 1 that is declared in a later step are "
-            "not built (its offset is the state the step starts from)"
+            "gradients through a prescribed condition with relative = 1 that is declared in a later step need "
+            "the sweep over the run (its offset is the state the step starts from): use "
+            "sensitivity.over_steps.run_gradient with every state of the run"
         )
-    if state.v_material is not None:
-        # A static step after a dynamic one (analysis/dynamics.py,
-        # `static_predictor`): the residual may read a velocity that
-        # earlier states set, a dependence no sweep follows yet.
+    if system.fields.tied_in_a_later_step():
+        # The place of such a node in its body is the state its step starts
+        # from: the same dependence on an earlier state.
         raise NotImplementedError(
-            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
-            "the dynamic step left (State.v_material), which a mass damping load reads"
+            'gradients through a "rigid" boundary condition that is declared in a later step are not built '
+            "(its nodes follow the body from where they are when the step starts)"
+        )
+    if state.v_material is not None and system.damping_loads:
+        # A static step after a dynamic one (analysis/dynamics.py,
+        # `static_predictor`) with a mass damping load acting: its residual
+        # reads a velocity that earlier states set, a dependence no sweep
+        # follows yet. Without one the residual reads the displacement only.
+        raise NotImplementedError(
+            "gradients through a static step that follows a dynamic one with a mass damping load acting in it are not "
+            "built: the load reads the velocity the dynamic step left (State.v_material)"
         )
     if getattr(system, "reduction", None) is not None:
         raise NotImplementedError(
@@ -184,6 +197,19 @@ def adjoint_solve(
             "constraint) are not built: the adjoint solution is not spread to the dependent entries"
         )
     for term in system.terms:
+        if isinstance(term, EdgeToSurfaceSliding) and term.fric_coeff > 0.0:
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through friction on the edge-to-surface sliding contact (fric_coeff, "
+                "FEBio-Warp only) are not built: the anchors and the stick or slip of each node are not followed"
+            )
+        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
+            # elements/three_field_domain.py: the multiplier Lk of each
+            # element is the sum of the pressures of every augmentation
+            # before, so it depends on the solution; the sweep holds it fixed.
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through the augmented Lagrangian of a three-field domain (laugon 1) are "
+                "not built: the multipliers depend on the solution of every augmentation before"
+            )
         # The history of a material is carried by the sweep over steps
         # only; the anchors of an interface are held below (`hold_history`).
         if getattr(term, "history", False) and not through_history:

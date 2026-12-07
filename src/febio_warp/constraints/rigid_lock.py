@@ -35,11 +35,12 @@ Same as FEBio
                 written there: not the derivative of the force (the arms of
                 its columns are those at time t, and the rotation terms are
                 FEBio's), and not symmetric. FEBio assembles a matrix of an
-                element into a symmetric matrix as its upper triangle (the
-                skyline solver of the references: SkylineMatrix::Assemble
-                keeps the entries with column >= row), so where the step
-                asks for a symmetric stiffness the solve sees the upper
-                triangle of this one mirrored, in the order of the equations;
+                element into a symmetric matrix as its lower triangle (MKL
+                Pardiso, the baseline: CompactSymmMatrix::Assemble keeps
+                the entries with row >= column; the skyline solver keeps
+                the upper), so where the step asks for a symmetric
+                stiffness the solve sees the lower triangle of this one
+                mirrored, in the order of the equations;
                 its columns on a prescribed component go whole to the
                 right-hand side (FELinearSystem::Assemble). Both followed
     AUGLAG      after a converged iteration (FERigidLock::Augment): the
@@ -230,15 +231,15 @@ class RigidLockTerm(Term):
     def linearize(self, state: State, history: Any, exact: bool = False) -> BlockTangent:
         K = self.stiffness(state)
         if not exact and self.rigid._symmetric_storage():
-            # The upper triangle mirrored, among the components with an
+            # The lower triangle mirrored (MKL Pardiso), among the components with an
             # equation, in the order of the equations (entry, component);
             # the columns of the other components stay whole, for the
             # right-hand side.
             order = (3 * np.repeat(self.entries, 3) + np.tile(np.arange(3), 4)).astype(np.int64)
             system = self.rigid.system
             free = system.free.numpy()[self.entries].reshape(-1) != 0.0
-            lower = (order[:, None] > order[None, :]) & free[:, None] & free[None, :]
-            K = np.where(lower, K.T, K)
+            upper = (order[:, None] < order[None, :]) & free[:, None] & free[None, :]
+            K = np.where(upper, K.T, K)
         blocks = K.reshape(4, 3, 4, 3).transpose(0, 2, 1, 3).reshape(16, 3, 3)
         wp.copy(self.rows, self._block_rows)
         wp.copy(self.cols, self._block_cols)

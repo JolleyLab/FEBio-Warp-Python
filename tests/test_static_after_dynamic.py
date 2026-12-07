@@ -36,7 +36,7 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -227,10 +227,61 @@ class StateOfAStaticStep(unittest.TestCase):
         self.assertLess(check_tangent(system, states[-1], exact=True).relative, 1e-6)
 
 
+@comprehensive_tier("one run and two per parameter entry, about 15 s on CPU")
+class Gradients(unittest.TestCase):
+    """The reverse sweep through a static step between two dynamic ones
+    (sensitivity/over_steps.py): the static states are solved as static, and
+    what the dynamic step after them reads of their velocity and
+    acceleration, FEBio's predictor of those of the state before, goes back
+    through that linear map. `ch_truss_dynamic_static_dynamic` with its
+    mass damping taken out (a damping load acting in the static step reads
+    the velocity the dynamic step left, which is refused below): J = W . u
+    at the last state and at the end of the static step, against central
+    differences of whole runs for every parameter. Without the predictor's
+    part the gradient is wrong by far more than the tolerance."""
+
+    def test_against_differences(self):
+        import re
+
+        text = (CASES / "inputs" / "ch_truss_dynamic_static_dynamic.feb").read_text(encoding="latin-1")
+        text, n = re.subn(r"\s*<body_load [^>]*type=\"mass damping\">.*?</body_load>", "", text, flags=re.S)
+        self.assertEqual(n, 2)
+        from febio_warp.io import read_feb_string
+
+        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_4_13)
+        _, states = run(system, keep_states=True)
+        static = [k for k, s in enumerate(states) if s.v_material is not None]
+        self.assertTrue(static)
+        middle = static[-1]
+        weights = np.random.default_rng(0).standard_normal((system.n, 3))
+        output = lambda st: float((weights * (st[-1].u.numpy() + 0.5 * st[middle].u.numpy())).sum())
+        gradients = run_gradient(system, states, {-1: weights, middle: 0.5 * weights})
+        for key, array in system.parameters().items():
+            base = array.numpy().copy()
+            found = np.asarray(gradients[key], dtype=np.float64).reshape(-1)
+            expected = np.zeros_like(found)
+            for i in range(found.size):
+                value = abs(base.reshape(-1)[i])
+                h = 1e-5 * (value if value > 0.0 else 1e-2)
+                values = []
+                for sign in (1.0, -1.0):
+                    moved = base.copy()
+                    moved.reshape(-1)[i] += sign * h
+                    array.assign(moved)
+                    values.append(output(run(system, keep_states=True)[1]))
+                array.assign(base)
+                expected[i] = (values[0] - values[1]) / (2.0 * h)
+            scale = max(abs(expected).max(), abs(found).max())
+            if scale == 0.0:
+                continue
+            np.testing.assert_allclose(found, expected, rtol=0, atol=1e-6 * scale, err_msg=key)
+
+
 class WhatIsRefused(unittest.TestCase):
     def test_gradients(self):
-        """The state of such a static step reads a velocity that earlier
-        states set; no sweep follows that yet."""
+        """The state of such a static step with a mass damping load acting
+        in it reads a velocity that earlier states set; no sweep follows
+        that yet."""
         system, _, states = solved("bk_three_field_dynamic_then_static")
         seed = np.zeros((system.n, 3))
         with self.assertRaisesRegex(NotImplementedError, "static step that follows a dynamic one"):
@@ -243,6 +294,43 @@ class WhatIsRefused(unittest.TestCase):
         entry = next(e for e in inspect_model(model).entries if e.febio_name == "STATIC after DYNAMIC")
         self.assertEqual((entry.status, entry.where), ("implemented", "step 2"))
         self.assertIn("mass damping", entry.note)
+
+
+class BeamTests(unittest.TestCase):
+    """FEBio's beam in a static step between two dynamic ones:
+    `bm_static_after_dynamic` (the cantilevers of bm_cantilever_3d; FEBio
+    4.13.0 at e4df3f8 with MKL). FEBio's predictor runs on the nodes in the
+    static step, the angular velocity and acceleration of a beam node
+    included (FESolidSolver2::PrepStep; in the material frame of the node,
+    which for a linear rule is the spatial rule turned and turned back), and
+    no inertial force acts; the third step starts from what it left.
+    Measured on December 6, 2026, on CPU: 1.8e-12 of the largest
+    displacement, FEBio's iterations in every time step."""
+
+    def test_against_febio(self):
+        ref = json.loads((CASES / "febio" / "bm_static_after_dynamic.json").read_text())
+        deck = CASES / ref["input"]
+        self.assertEqual(hashlib.sha256(deck.read_bytes()).hexdigest(), ref["input_sha256"])
+        model = read_feb(deck)
+        self.assertTrue(inspect_model(model).runnable)
+        results = run(build_system(model, device=DEVICE))
+        logged = np.array(ref["records"][0]["values"])
+        mine = np.stack([s.displacement for s in results.states])
+        self.assertEqual(mine.shape, logged.shape)
+        np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-10 * abs(logged).max())
+        # FEBio 4.13.0's iterations in each time step, from its log.
+        febio = [4, 5, 5, 5, 5, 7, 1, 1, 1, 1, 7, 8, 7, 6, 6]
+        self.assertEqual([s.iterations for s in results.states[1:]], febio)
+
+    def test_our_beam(self):
+        """The line2 part as the invariant-beam: the run goes through, and
+        the static step ends in equilibrium where the loads are held (its
+        last time steps take one iteration each)."""
+        model = read_feb(CASES / "inputs" / "bm_static_after_dynamic.feb")
+        self.assertTrue(inspect_model(model, beams="invariant").runnable)
+        results = run(build_system(model, device=DEVICE, beams="invariant"))
+        self.assertEqual(len(results.states), 16)
+        self.assertEqual([s.iterations for s in results.states[7:11]], [1, 1, 1, 1])
 
 
 if __name__ == "__main__":

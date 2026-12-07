@@ -294,8 +294,7 @@ class ReadingTests(unittest.TestCase):
         elsewhere.attrs["node_set"] = "nowhere"
         for tie, in_step, reason in (
             (record(rb="m"), False, "rigid body 'm' not found"),
-            (record(clamp_shells=0), False, "setting 'clamp_shells'"),
-            (record(), True, "declared in a step"),
+            (record(penalty=1), False, "setting 'penalty'"),
             (elsewhere, False, "node set 'nowhere' not resolved"),
         ):
             with self.subTest(reason):
@@ -305,6 +304,18 @@ class ReadingTests(unittest.TestCase):
                 self.assertFalse(report.runnable)
                 entry = next(e for e in report.entries if e.where.endswith("tie"))
                 self.assertIn(reason, entry.note)
+        # Read since December 2026: `clamp_shells` away from shells, and the
+        # condition declared in a step (tests/test_rigid_nodes_in_step.py).
+        for tie, in_step, note in (
+            (record(clamp_shells=0), False, "3 nodes follow rigid body 'lid'"),
+            (record(), True, "while step 2 runs, from where they are when it starts"),
+        ):
+            with self.subTest(note):
+                changed = copy.deepcopy(model)
+                (changed.steps[1].boundary if in_step else changed.boundary).append(tie)
+                report = inspect_model(changed)
+                self.assertTrue(report.runnable, report.table())
+                self.assertIn(note, next(e for e in report.entries if e.where.endswith("tie")).note)
         # Nodes of a shell part: FEBio also clamps their shell displacements
         # to the body (`clamp_shells`), which is not built. The pinned edge
         # of the shell patch of `st_grasp_tri3`, tied to its rigid arm.
