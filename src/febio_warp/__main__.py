@@ -26,14 +26,26 @@ from pathlib import Path
 def unused_areas(model) -> tuple:
     """The arguments of the choices that change the model only through
     records the input does not have: `contact` acts on a `contact potential`
-    and an `edge-to-surface contact potential`, and on nothing else. The run
-    banner says such a value changes nothing here."""
+    and an `edge-to-surface contact potential`, and on nothing else; `beams`
+    acts on line2 parts of FEBio's beam. The run banner says such a value
+    changes nothing here."""
     from .contact import edge_to_surface, in_run
     from .model.activity import records_and_steps
 
     types = {r.type for family in ("contact", "constraint") for r, _ in records_and_steps(model, family)}
     acts_on = {"contact": {*in_run.TYPES, *edge_to_surface.TYPES}}
-    return tuple(argument for argument, kinds in acts_on.items() if not types & kinds)
+    unused = [argument for argument, kinds in acts_on.items() if not types & kinds]
+    beam_parts = [
+        b
+        for b in model.mesh.blocks
+        if b.febio_type == "line2"
+        and (d := model.domain_of(b.name)) is not None
+        and d.kind == "BeamDomain"
+        and d.params.attrs.get("type") in (None, "linear-beam")
+    ]
+    if not beam_parts:
+        unused.append("beams")
+    return tuple(unused)
 
 
 def main(argv=None):
@@ -42,6 +54,13 @@ def main(argv=None):
     for name in ("inspect", "run"):
         p = sub.add_parser(name)
         p.add_argument("input")
+        if name == "inspect":
+            p.add_argument(
+                "--beams",
+                choices=["febio", "invariant"],
+                default="febio",
+                help="beam element: the report as a run with this value would build it (default febio)",
+            )
         if name == "run":
             p.add_argument(
                 "-o",
@@ -95,7 +114,8 @@ def main(argv=None):
                 "same with the contact potential and the stiffness of mass damping and of the slide-line as FEBio "
                 "4.13.0 had them, to follow the stored references of that version. febio_warp: the "
                 "settings that suit FEBio-Warp where they are not FEBio's (the smooth contact potential, which is "
-                "another contact model; the exact material tangent). A single option given beside it comes first",
+                "another contact model; the invariant beam, which is another element; the exact material tangent). "
+                "A single option given beside it comes first",
             )
             preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
     args = parser.parse_args(argv)
@@ -108,7 +128,7 @@ def main(argv=None):
         # above do not need it.
         from .analysis.steps import inspect_model
 
-        report = inspect_model(model)
+        report = inspect_model(model, beams=args.beams)
         print(report.table())
         return 0 if report.runnable else 1
     from .analysis.choices import CHOICES, PRESETS, summary
@@ -132,6 +152,8 @@ def main(argv=None):
         for entry in system.report.entries:
             if entry.category == "contact" and "smooth contact potential" in f"{entry.febio_name} {entry.note}":
                 print(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")
+            if entry.category == "domain" and entry.febio_name.startswith("invariant-beam"):
+                print(f"NOT FEBIO'S MODEL: {entry.where} runs the invariant-beam of this code, not FEBio's element")
     except CoverageError as err:
         print(err.report.table())
         return 1

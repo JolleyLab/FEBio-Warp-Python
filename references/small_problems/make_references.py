@@ -54,6 +54,7 @@ KEEP_FILES = (
     "bk_surface_reaction_force",
     "bm_cantilever_3d",
     "bm_spun_arm",
+    "bm_retry_one_element",
     # The strain energy outputs of shells (generate_shell_energy.py).
     "en_biaxial_tri3_isotropic_elastic",
     "en_biaxial_tri3_neo_hookean",

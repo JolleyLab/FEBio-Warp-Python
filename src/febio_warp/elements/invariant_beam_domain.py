@@ -147,7 +147,7 @@ import warp as wp
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.status import NON_FINITE, OK
 from ..materials.uniaxial import UniaxialModel
-from .beam_domain import PARAMETERS, _fill_rows_cols, element_frames
+from .beam_domain import PARAMETERS, SectionCurves, _fill_rows_cols, element_frames
 from .fiber_beam_domain import section_rule
 from .point_history import PointHistory
 
@@ -158,6 +158,9 @@ mat66d = wp.types.matrix(shape=(6, 6), dtype=wp.float64)
 
 #: The domain type of an input that asks for this element.
 TYPE = "invariant-beam"
+#: The length of a nodal rotation vector at which a converged time step is
+#: refused: 0.1 rad short of a whole turn, where dLambda/dtheta loses rank.
+WHOLE_TURN = 2.0 * np.pi - 0.1
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.
 SLOTS = 4
@@ -442,7 +445,7 @@ def _write_row(
     vals[i] = block
 
 
-class InvariantBeamDomain(PointHistory, Term):
+class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     """A part of two-node beams of the strain-invariant form, with FEBio's
     linear section or with a section of fibers that follow a uniaxial law.
 
@@ -507,10 +510,14 @@ class InvariantBeamDomain(PointHistory, Term):
             axis=1,
         )
         self.emap = wp.array(emap, dtype=wp.int32, **dev)
+        # The rotation entries of the part's nodes, for the check of a whole turn.
+        self._rotation_rows = np.unique(self.rotation_entries)
+        self._last_u = None
         # Differentiable parameters.
         self.X = wp.array(X, dtype=vec3d, **grad_on)
         self.params = wp.array(np.asarray(params, dtype=np.float64), dtype=f64, **grad_on)
         self.density = float(params[0])
+        self.live, self.curves = self.params, {}  # the section in use (SectionCurves)
         # A section of fibers: the rule, the law and one state per fiber.
         self.law = law
         self.fibers = 0
@@ -581,7 +588,7 @@ class InvariantBeamDomain(PointHistory, Term):
                 dim=(self.count, self.fibers),
                 inputs=[
                     self.fibers,
-                    self.params,
+                    self.live,
                     self.law_params,
                     self._xi,
                     self._eta,
@@ -596,7 +603,7 @@ class InvariantBeamDomain(PointHistory, Term):
             wp.launch(
                 _fiber_section,
                 dim=self.count,
-                inputs=[self.params, data["Gamma"], data["Kappa"], *sums],
+                inputs=[self.live, data["Gamma"], data["Kappa"], *sums],
                 outputs=[data["N"], data["M"], data["D"]],
                 device=self.device,
             )
@@ -604,7 +611,7 @@ class InvariantBeamDomain(PointHistory, Term):
         wp.launch(
             _linear_section,
             dim=self.count,
-            inputs=[self.params, data["Gamma"], data["Kappa"]],
+            inputs=[self.live, data["Gamma"], data["Kappa"]],
             outputs=[data["N"], data["M"], data["D"]],
             device=self.device,
         )
@@ -634,6 +641,8 @@ class InvariantBeamDomain(PointHistory, Term):
         )
 
     def update(self, state: State) -> int:
+        self._last_u = state.u
+        self.section_at(state.time)
         if self.history:
             # From the history the State holds, or the committed one.
             start = self._history_start(state)
@@ -642,6 +651,23 @@ class InvariantBeamDomain(PointHistory, Term):
         else:
             self._launch(state.u, self._zero, self.data)
         return OK if np.isfinite(self.data["fe"].numpy()).all() else NON_FINITE
+
+    def commit(self, trial_history=None) -> None:
+        """Accept a converged time step, after checking that no node of the
+        part has turned near a whole turn from the reference (WHOLE_TURN)."""
+        if self._last_u is not None:
+            theta = np.linalg.norm(self._last_u.numpy()[self._rotation_rows], axis=1)
+            k = int(np.argmax(theta))
+            if theta[k] >= WHOLE_TURN:
+                raise ValueError(
+                    f"{self.name!r}: the rotation vector of entry {int(self._rotation_rows[k])} has length "
+                    f"{theta[k]:.4f} rad, within {2.0 * np.pi - WHOLE_TURN:.2f} rad of a whole turn from the "
+                    f"reference, where the map from the vector to the rotation loses rank. The {TYPE} keeps the "
+                    "total rotation vector of a node as its unknown and is not built for more than a turn "
+                    "(docs/design/beams.md, section 12). FEBio's element has no such limit: "
+                    'build_system(model, beams="febio")'
+                )
+        super().commit(trial_history)
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         if state.alpha_f != 1.0:
@@ -749,6 +775,10 @@ class InvariantBeamDomain(PointHistory, Term):
 
     def parameters(self) -> dict:
         own = {"section": self.params, "reference_position": self.X}
+        if self.release is not None:
+            own["release_factor"] = self.release
+        if self.radius is not None:
+            own["wire_radius"] = self.radius
         if self.law is not None:
             own["law"] = self.law_params
         return own

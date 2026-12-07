@@ -410,6 +410,35 @@
   ]
  },
  {
+  "case": "bm_cantilever_curves",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "line2",
+   "line3"
+  ]
+ },
+ {
+  "case": "bm_cantilever_curves_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "bm_static_after_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "static after dynamic",
+   "steps"
+  ]
+ },
+ {
   "case": "bm_spun_arm",
   "tier": 2,
   "tags": [
@@ -925,6 +954,17 @@
    "rigid body",
    "unknowns",
    "rigid node set"
+  ]
+ },
+ {
+  "case": "bm_retry_one_element",
+  "tier": 1,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "nodal_load",
+   "time_stepper",
+   "max_retries"
   ]
  },
  {
@@ -1916,6 +1956,34 @@
    "non-symmetric",
    "tri3",
    "load curve"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_1",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_3",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
   ]
  },
  {
