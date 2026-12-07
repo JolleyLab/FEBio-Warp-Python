@@ -1,0 +1,43 @@
+{
+ "about": "Remeshed frames of the project 152 TPVR baseline (Handoff AJ1.2b, December 6, 2026). The outputs (~13 MB each) are not in the repository: `python tools/remesh_frame.py --check tools/remeshed_tpvr_baseline.json` regenerates each from its source, under $FEBIO_MODEL_REPOSITORY, and compares sha256 byte for byte. Made with tools/remesh_frame.py at commit fdc6bce. A copy with SHA256SUMS: /mnt/isilon/Peds_Valve_Shared/jolleym_warp_febio/tpvr_remeshed/2026-12-06/.",
+ "outputs": [
+  {
+   "output": "base_L025.feb",
+   "use": "the invariant beam (line2) at 0.25 mm",
+   "source": "project_152/sensitivity_baseline_sim.feb",
+   "source_sha256": "0fb8ffde8683b19fb5a1f7f6606f43b24b034740dc51821f6057603bf31ae157",
+   "args": [
+    "--length",
+    "0.25"
+   ],
+   "tool_commit": "fdc6bce",
+   "output_sha256": "7ee4ffd056476c817af59c8d13ab43373a207c78c6ae5dcfaf816bc494331249"
+  },
+  {
+   "output": "base_L05.feb",
+   "use": "the invariant beam (line2) at 0.5 mm",
+   "source": "project_152/sensitivity_baseline_sim.feb",
+   "source_sha256": "0fb8ffde8683b19fb5a1f7f6606f43b24b034740dc51821f6057603bf31ae157",
+   "args": [
+    "--length",
+    "0.5"
+   ],
+   "tool_commit": "fdc6bce",
+   "output_sha256": "d1f3d486d441fae0eb56efd79502be96ef6197b7fec46afcd7c018c7c844bbcc"
+  },
+  {
+   "output": "base_q05.feb",
+   "use": "FEBio's beam, line3 at 0.5 mm",
+   "source": "project_152/sensitivity_baseline_sim.feb",
+   "source_sha256": "0fb8ffde8683b19fb5a1f7f6606f43b24b034740dc51821f6057603bf31ae157",
+   "args": [
+    "--length",
+    "0.5",
+    "--element",
+    "line3"
+   ],
+   "tool_commit": "fdc6bce",
+   "output_sha256": "1b9cd19804eea55165fa9752c7e44f88637ccd5df956820fd5047f5b59c6432b"
+  }
+ ]
+}

@@ -4,6 +4,7 @@
 
     uv run tools/remesh_frame.py in.feb out.feb --length 0.5
     uv run tools/remesh_frame.py in.feb out.feb --subdivide 2 --element line3
+    uv run tools/remesh_frame.py --check tools/remeshed_tpvr_baseline.json [--out DIR]
 
 A device frame is a line2 part of `linear-beam` (or `invariant-beam`)
 elements. Its density is a choice of the input, not of the problem: FEBio's
@@ -363,7 +364,40 @@ def remesh(
     return out, summary
 
 
-def main(argv=None) -> int:
+def check(manifest: str, root: str | None = None, out: str | None = None) -> list[str]:
+    """Regenerate every output of a manifest (a JSON file: "outputs", each
+    with "source" relative to `root` (default $FEBIO_MODEL_REPOSITORY),
+    "source_sha256", "args" and "output_sha256") and compare. Returns the
+    problems found, empty when each source and output matches byte for byte.
+    With `out`, each output is also written there."""
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+
+    entries = json.loads(Path(manifest).read_text())["outputs"]
+    base = Path(root or os.environ.get("FEBIO_MODEL_REPOSITORY", ""))
+    problems = []
+    for e in entries:
+        source = base / e["source"]
+        if not source.is_file():
+            problems.append(f"{e['output']}: source {source} not found")
+            continue
+        raw = source.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != e["source_sha256"]:
+            problems.append(f"{e['output']}: source {source} differs from the manifest's sha256")
+            continue
+        a = parse_args(["in.feb", "out.feb", *e["args"]])
+        text, _ = remesh(raw.decode("latin-1"), a.part, a.length, a.subdivide, a.element, a.corner, a.edge)
+        data = text.encode("latin-1")
+        if hashlib.sha256(data).hexdigest() != e["output_sha256"]:
+            problems.append(f"{e['output']}: regenerated output differs from the manifest's sha256")
+        if out:
+            Path(out, e["output"]).write_bytes(data)
+    return problems
+
+
+def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("input")
     p.add_argument("output")
@@ -380,7 +414,24 @@ def main(argv=None) -> int:
         help="an Edge list over the frame: as the input lists it, segment by segment (default), or the whole frame "
         "once each",
     )
-    a = p.parse_args(argv)
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--check"]:
+        # --check MANIFEST [--root DIR] [--out DIR]: regenerate and compare.
+        c = argparse.ArgumentParser(prog="remesh_frame.py --check")
+        c.add_argument("manifest")
+        c.add_argument("--root", help="where the sources are (default $FEBIO_MODEL_REPOSITORY)")
+        c.add_argument("--out", help="also write the outputs into this folder")
+        k = c.parse_args(argv[1:])
+        problems = check(k.manifest, k.root, k.out)
+        for line in problems:
+            print(line)
+        print("all outputs match" if not problems else f"{len(problems)} problem(s)")
+        return 1 if problems else 0
+    a = parse_args(argv)
     # Bytes as they are: FEBio's inputs are often ISO-8859-1, with CRLF line ends.
     with open(a.input, encoding="latin-1", newline="") as f:
         text = f.read()

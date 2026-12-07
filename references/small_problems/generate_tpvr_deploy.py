@@ -538,7 +538,38 @@ def cases() -> dict:
         "Holzapfel-Gasser-Ogden", "pressure_model", "mat_axis local", "ElementData mat_axis", "penta6",
         "Broyden", "PLOT_STEP_FINAL", "OUTPUT_FINAL", "load controller math",
     ]  # fmt: skip
-    return {CASE: (small_deploy(), 3, tags)}
+    text = small_deploy()
+    out = {CASE: (text, 3, tags)}
+    out.update(remeshed(text, tags))
+    return out
+
+
+# The frame resampled by tools/remesh_frame.py (Handoff AJ1.3): the input
+# outside the frame unchanged, so FEBio and FEBio-Warp run each at another
+# density of the same problem. {case: (remesh_frame.py arguments, tags added)}.
+REMESHED = {
+    f"{CASE}_sub2": (["--subdivide", "2"], []),
+    f"{CASE}_line2_L05": (["--length", "0.5"], []),
+    f"{CASE}_line3_L05": (["--length", "0.5", "--element", "line3"], ["line3"]),
+}
+
+
+def remeshed(text: str, tags: list) -> dict:
+    """The REMESHED cases, made by tools/remesh_frame.py from the text of CASE,
+    as `python tools/remesh_frame.py tv_small_deploy.feb out.feb ARGS` makes them."""
+    import importlib.util
+    from pathlib import Path
+
+    tool = Path(__file__).resolve().parents[2] / "tools" / "remesh_frame.py"
+    spec = importlib.util.spec_from_file_location("remesh_frame", tool)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    out = {}
+    for case, (args, more) in REMESHED.items():
+        a = module.parse_args(["in.feb", "out.feb", *args])
+        new, _ = module.remesh(text, a.part, a.length, a.subdivide, a.element, a.corner, a.edge)
+        out[case] = (new, 3, [t for t in tags if not (more and t == "line2")] + more + ["remesh_frame"])
+    return out
 
 
 if __name__ == "__main__":

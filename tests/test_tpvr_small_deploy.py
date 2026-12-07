@@ -153,5 +153,44 @@ class AgainstFebioTests(unittest.TestCase):
                     np.testing.assert_allclose(rows, febio_rows, rtol=0, atol=BOUND)
 
 
+#: The frame resampled by tools/remesh_frame.py (generate_tpvr_deploy.py,
+#: REMESHED), each with its own FEBio reference (same build, December 6, 2026).
+REMESHED = ("tv_small_deploy_sub2", "tv_small_deploy_line2_L05", "tv_small_deploy_line3_L05")
+
+
+class RemeshedTests(unittest.TestCase):
+    """The same deployment with the frame at other densities, line2 and
+    line3, against FEBio's log record of the frame's vertices (its times and
+    positions), within BOUND (Handoff AJ1.3 measured 2e-6 to 8e-6 on the
+    CPU). Their references keep that record only."""
+
+    def check(self, case):
+        ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+        deck = CASES / ref["input"]
+        self.assertEqual(hashlib.sha256(deck.read_bytes()).hexdigest(), ref["input_sha256"])
+        model = read_feb(deck)
+        results = run(build_system(model, device=DEVICE))
+        record = ref["records"][0]
+        np.testing.assert_allclose([s.time for s in results.logged], record["times"], rtol=0, atol=1e-9)
+        # The remeshed frame drops nodes: an id is not its row.
+        row = {int(i): k for k, i in enumerate(model.mesh.node_ids)}
+        rows = np.array([row[i] for i in record["items"]])
+        mine = np.stack([s.displacement[rows] for s in results.logged])
+        X = np.asarray(model.mesh.nodes)[rows]
+        np.testing.assert_allclose(mine + X, np.array(record["values"]), rtol=0, atol=BOUND)
+
+    @all_tier("a whole deployment with the frame split in two")
+    def test_sub2(self):
+        self.check(REMESHED[0])
+
+    @all_tier("a whole deployment with a line2 frame at 0.5 mm")
+    def test_line2_L05(self):
+        self.check(REMESHED[1])
+
+    @all_tier("a whole deployment with a line3 frame at 0.5 mm")
+    def test_line3_L05(self):
+        self.check(REMESHED[2])
+
+
 if __name__ == "__main__":
     unittest.main()
