@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<febio_spec version="4.0">
+	<Module type="solid"/>
+	<Material>
+		<material id="1" name="wire" type="linear-beam">
+			<density>1</density>
+			<E>1000</E>
+			<G>400</G>
+			<A>0.01</A>
+			<A1>0.01</A1>
+			<A2>0.01</A2>
+			<I1>1e-05</I1>
+			<I2>1e-05</I2>
+		</material>
+	</Material>
+	<Mesh>
+		<Nodes name="Beam">
+			<node id="1">0.35,0.8,0</node>
+			<node id="2">0.55,0.8,0</node>
+		</Nodes>
+		<Elements type="line2" name="Beam">
+			<elem id="1">1,2</elem>
+		</Elements>
+		<NodeSet name="root">1</NodeSet>
+		<NodeSet name="loaded">2</NodeSet>
+	</Mesh>
+	<MeshDomains>
+		<BeamDomain name="Beam" mat="wire" type="linear-beam"/>
+	</MeshDomains>
+	<Boundary>
+		<bc name="hold" node_set="root" type="zero displacement">
+			<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>
+		</bc>
+		<bc name="clamp" node_set="root" type="zero rotation">
+			<u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof>
+		</bc>
+		<bc name="guide" node_set="loaded" type="zero displacement">
+			<y_dof>1</y_dof>
+		</bc>
+	</Boundary>
+	<Loads>
+		<nodal_load name="press" node_set="loaded" type="nodal_load">
+			<relative>0</relative>
+			<dof>z</dof>
+			<scale lc="1">-2</scale>
+		</nodal_load>
+	</Loads>
+	<Step>
+		<step id="1" name="press">
+			<Control>
+				<analysis>STATIC</analysis>
+				<time_steps>4</time_steps>
+				<step_size>0.05</step_size>
+				<time_stepper type="default">
+					<max_retries>10</max_retries>
+					<opt_iter>10</opt_iter>
+					<dtmin>1e-05</dtmin>
+					<dtmax>0.05</dtmax>
+				</time_stepper>
+				<solver type="solid">
+					<symmetric_stiffness>non-symmetric</symmetric_stiffness>
+					<max_refs>3</max_refs>
+					<dtol>1e-7</dtol>
+					<etol>1e-12</etol>
+					<rtol>0</rtol>
+					<lstol>0.9</lstol>
+					<qn_method type="BFGS">
+						<max_ups>0</max_ups>
+					</qn_method>
+				</solver>
+			</Control>
+		</step>
+	</Step>
+	<LoadData>
+		<load_controller id="1" type="loadcurve">
+			<interpolate>LINEAR</interpolate>
+			<extend>CONSTANT</extend>
+			<points>
+				<pt>0,0</pt>
+				<pt>0.5,1</pt>
+				<pt>1,1</pt>
+			</points>
+		</load_controller>
+	</LoadData>
+	<Output>
+		<plotfile type="febio">
+			<var type="displacement"/>
+		</plotfile>
+		<logfile>
+			<node_data data="ux;uy;uz" delim=","/>
+		</logfile>
+	</Output>
+</febio_spec>

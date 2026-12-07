@@ -410,6 +410,35 @@
   ]
  },
  {
+  "case": "bm_cantilever_curves",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "line2",
+   "line3"
+  ]
+ },
+ {
+  "case": "bm_cantilever_curves_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "bm_static_after_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "static after dynamic",
+   "steps"
+  ]
+ },
+ {
   "case": "bm_spun_arm",
   "tier": 2,
   "tags": [
@@ -925,6 +954,17 @@
    "rigid body",
    "unknowns",
    "rigid node set"
+  ]
+ },
+ {
+  "case": "bm_retry_one_element",
+  "tier": 1,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "nodal_load",
+   "time_stepper",
+   "max_retries"
   ]
  },
  {
@@ -1951,6 +1991,119 @@
   ]
  },
  {
+  "case": "ou_rigid_lock",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "rigid lock"
+  ]
+ },
+ {
+  "case": "ou_strip_moved_block",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "contact traction",
+   "contact potential",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "ou_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "contact traction",
+   "contact potential",
+   "rigid revolute joint",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "rs_strip_moved_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid_displacement",
+   "rigid_rotation",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_mixed",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "mixed rigid body"
+  ]
+ },
+ {
+  "case": "rs_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_b",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_c",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky"
+  ]
+ },
+ {
+  "case": "rs_clip_d",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [
@@ -2166,6 +2319,34 @@
    "non-symmetric",
    "tri3",
    "load curve"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_1",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_3",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
   ]
  },
  {

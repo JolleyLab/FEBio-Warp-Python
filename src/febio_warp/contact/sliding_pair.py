@@ -1347,7 +1347,18 @@ class SlidingElasticPair(Term):
                     "contact gap": self._facet_mean(each.gap, k),
                     "contact pressure": self._facet_mean(each.pressure, k),
                 }
+                if self.fric_coeff == 0.0:
+                    # FEPlotContactTraction: FESlidingElasticSurface::
+                    # GetContactTraction, the mean over the points of m_tr,
+                    # which in the slip branch without friction is
+                    # -nu Ln (UpdateContactPressures). With friction the
+                    # tangential part is not kept here, and the variable is
+                    # not given.
+                    t = -each.normal.numpy() * each.pressure.numpy()[:, None]
+                    out[name]["contact traction"] = t.reshape(each.count, 4, 3).mean(axis=1)
             else:
                 zeros = np.zeros(self._facet_counts[k])
                 out[name] = {"contact gap": zeros, "contact pressure": zeros.copy()}
+                if self.fric_coeff == 0.0:
+                    out[name]["contact traction"] = np.zeros((self._facet_counts[k], 3))
         return out

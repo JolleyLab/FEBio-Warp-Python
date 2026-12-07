@@ -46,9 +46,9 @@ from ..constraints import normal_displacement, prescribed_deformation
 from ..constraints.prescribed import nodal_scale
 from ..constraints.rigid_parts import (
     body_nodes,
-    fixed_rigid_materials,
     fixed_rigid_nodes,
     moving_rigid_nodes,
+    rigid_materials,
     rigid_motions,
     rigid_unknowns,
     step_ties,
@@ -312,7 +312,7 @@ class FieldTable:
     def relative_in_a_step(self) -> bool:
         """True if a condition with `relative` is declared in a step after
         the first: its target then depends on the state the step starts
-        from, which the gradients through a run do not follow yet."""
+        from, which `run_gradient` follows through the offset."""
         return any(p.relative and p.declared for fields in self.steps for p in fields.prescribed)
 
     def tied_in_a_later_step(self) -> bool:
@@ -486,9 +486,10 @@ def build_field_table(model) -> FieldTable:
     N = len(mesh.nodes)
     active = np.zeros((N, len(VARIABLES)), dtype=bool)
     active[:, 0] = True
-    # A fixed rigid part is geometry (constraints/rigid.py): its nodes keep a
-    # displacement entry, fixed below, and get no shell displacement.
-    rigid = fixed_rigid_materials(model)
+    # The node of a rigid shell part gets no shell displacement
+    # (FERigidShellDomain adds the displacement only): its displacement
+    # entry is fixed, prescribed or dependent on a body below.
+    rigid = set(rigid_materials(model))
     for block in mesh.blocks:
         dom = model.domain_of(block.name)
         if dom.kind == "ShellDomain" and dom.material not in rigid:

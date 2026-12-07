@@ -46,6 +46,18 @@ NOT_IN_THE_FOLD_CASE = (
     "beam strain",
     "beam curvature",
     "element strain energy",
+    # The mini clip's (ou_clip_a).
+    "contact traction",
+    "rigid position",
+    "rigid velocity",
+    "rigid acceleration",
+    "rigid angular position",
+    "rigid angular velocity",
+    "rigid angular acceleration",
+    "Euler angle",
+    "rigid rotation vector",
+    "rigid force",
+    "rigid torque",
 )
 
 
@@ -65,7 +77,8 @@ class RegistryTests(unittest.TestCase):
         # The fold case, the truss case for `truss stretch`, the held block
         # for `surface reaction force`, and the beam cases for `rotation`,
         # the beam variables and `nodal acceleration`, and a shell element for
-        # `element strain energy`.
+        # `element strain energy`, and the mini clip for the rigid body
+        # variables and `contact traction`.
         seen = set()
         for febio in (
             self.febio,
@@ -74,6 +87,8 @@ class RegistryTests(unittest.TestCase):
             read_xplt(CASES / "febio" / "bm_cantilever_3d.xplt"),
             read_xplt(CASES / "febio" / "bm_spun_arm.xplt"),
             read_xplt(CASES / "febio" / "en_pressure_quad4.xplt"),
+            # The rigid body variables and `contact traction` (FEBio develop).
+            read_xplt(CASES / "febio_dev" / "ou_clip_a.xplt"),
         ):
             for category, items in febio.dictionary.items():
                 for item in items:

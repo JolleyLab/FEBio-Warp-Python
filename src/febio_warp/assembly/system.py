@@ -167,6 +167,12 @@ class State:
     # shell material points keep from the last dynamic time step, which a
     # `mass damping` load of the static step reads. None in every other State.
     v_material: wp.array | None = None
+    # The Newton iteration of the time step this State is an iterate of,
+    # from 0 (FEBio's m_niter, as FENewtonSolver::Quasin counts it: 0 for
+    # the first residual and the line search of the first iteration, and
+    # not reset by an augmentation). Set by the Newton loop; read by the
+    # edge contact's `seg_up`.
+    newton_iteration: int = 0
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and
@@ -290,8 +296,8 @@ class Term:
         """Called once before the first iterate of every time step attempt.
         FEBio counterpart: the PreSolveUpdate of a domain, which moves the
         history of its material points on. Nothing for most terms; the beam
-        domain takes the rotations of the last converged state as those the
-        time step starts from (elements/beam_domain.py)."""
+        domain takes its current rotations as those the time step starts from
+        (FEBio's m_Rp = m_Rt; elements/beam_domain.py)."""
 
     def activate(self, state: State) -> None:
         """Called once when an analysis step in which the term starts to act

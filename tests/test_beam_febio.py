@@ -33,7 +33,7 @@ from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import NO_EFFECT
 from febio_warp.elements import beam_domain
-from febio_warp.io import read_feb, read_xplt
+from febio_warp.io import read_feb, read_feb_string, read_xplt
 from febio_warp.io.xplt import plot_file_from_results
 from febio_warp.sensitivity.adjoint import parameter_gradient
 
@@ -83,6 +83,27 @@ class CoverageTests(unittest.TestCase):
         names = [e.febio_name for e in report.entries]
         for name in ("prescribed rotation", "math", "nodal acceleration", "rotation"):
             self.assertIn(name, names)
+
+    def test_mass_damping_on_a_beam(self):
+        """FEBio 4.13.0 stops with a segmentation fault on mass damping on a
+        beam part (docs/design/open_questions.md, question 38); here it runs
+        as C M v on the translations, and the row names FEBio's fault. The
+        damping holds the tips back in the swing of a dynamic step."""
+        text = (CASES / "inputs" / f"{CASE}.feb").read_text(encoding="latin-1")
+        text = text.replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
+        tips = []
+        for C in (0.0, 5.0):
+            damped = text.replace(
+                "\t</Loads>",
+                f'\t\t<body_load name="damp" elem_set="Straight2" type="mass damping"><C>{C:g}</C></body_load>\n\t</Loads>',
+                1,
+            )
+            model = read_feb_string(damped)
+            entry = next(e for e in inspect_model(model).entries if e.febio_name == "mass damping")
+            self.assertIn("segmentation fault", entry.note)
+            results = run(build_system(model, device=DEVICE))
+            tips.append(np.linalg.norm(results.states[3].displacement[4]))
+        self.assertLess(tips[1], 0.9 * tips[0])
 
     def test_unknown_material_parameter_is_refused(self):
         _, model = load()
