@@ -10,8 +10,8 @@ of the partial node sets and their positions are kept; the frame's length
 along its struts is kept (straight struts here); the whole-frame set and the
 Edge list are rewritten to the new frame; line3 elements put their middle
 node at the middle of the arc; the result reads and is runnable. That FEBio
-reads it too was checked by FEBio runs of the subdivided and line3 frames
-(Handoff AJ, December 6, 2026; not in a test: no FEBio here).
+reads it too: the remeshed deployments tv_small_deploy_line2_L05, _line3_L05
+and _sub2 have FEBio references of their own (tests/test_tpvr_small_deploy.py).
 """
 
 import importlib.util

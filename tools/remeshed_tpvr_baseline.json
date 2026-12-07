@@ -1,5 +1,5 @@
 {
- "about": "Remeshed frames of the project 152 TPVR baseline (Handoff AJ1.2b, December 6, 2026). The outputs (~13 MB each) are not in the repository: `python tools/remesh_frame.py --check tools/remeshed_tpvr_baseline.json` regenerates each from its source, under $FEBIO_MODEL_REPOSITORY, and compares sha256 byte for byte. Made with tools/remesh_frame.py at commit fdc6bce. A copy with SHA256SUMS: /mnt/isilon/Peds_Valve_Shared/jolleym_warp_febio/tpvr_remeshed/2026-12-06/.",
+ "about": "Remeshed frames of the project 152 TPVR baseline (December 6, 2026). The outputs (~13 MB each) are not in the repository: `python tools/remesh_frame.py --check tools/remeshed_tpvr_baseline.json` regenerates each from its source, under $FEBIO_MODEL_REPOSITORY, and compares sha256 byte for byte. `--check` rebuilds them with the tool as it is, so the hashes hold for the current tool.",
  "outputs": [
   {
    "output": "base_L025.feb",

@@ -4,7 +4,7 @@
 (the default) or this code's `edge-to-surface sliding` in its place
 ("closest", the preset of this code).
 
-The reproducer (Handoff AJ, December 6, 2026; docs/design/beams.md,
+The reproducer (December 6, 2026; docs/design/beams.md,
 'Robustness'): case E3 (a cantilever wire of six line2 elements pressed by
 nodal forces onto a tri3 plate) with the plate folded into a valley along
 the wire, z = 0.125 |y - 1| (14.25 degrees between its sides, as two facets

@@ -161,7 +161,7 @@ REMESHED = ("tv_small_deploy_sub2", "tv_small_deploy_line2_L05", "tv_small_deplo
 class RemeshedTests(unittest.TestCase):
     """The same deployment with the frame at other densities, line2 and
     line3, against FEBio's log record of the frame's vertices (its times and
-    positions), within BOUND (Handoff AJ1.3 measured 2e-6 to 8e-6 on the
+    positions), within BOUND (measured 2e-6 to 8e-6 on the
     CPU). Their references keep that record only."""
 
     def check(self, case):

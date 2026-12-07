@@ -344,13 +344,13 @@ CHOICES = (
                 "edge, a penalty on the distance to the closest point of the surface, whose direction turns "
                 "continuously across a valley between facets (at a ridge it jumps, as FEBio's does), and the exact "
                 "tangent. Not FEBio's interface: Gauss points of the segments in place of the nodes, a quad4 facet "
-                "as two triangles, a reach of the longest facet edge behind the surface, a point past an open rim "
-                "drawn to it, no friction"
+                "as two triangles, a reach of the longest facet edge behind the surface, a rounded open rim (a point "
+                "beyond its width is free), no friction"
             ),
         },
         why=(
             "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
-            "that of this code's preset (Handoff AJ, December 6, 2026): on the remeshed TPVR baseline a wire node "
+            "that of this code's preset (December 6, 2026): on the remeshed TPVR baseline a wire node "
             "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
             "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
             "residual, which the adjoint needs"
@@ -378,7 +378,7 @@ CHOICES = (
             "FEBio's search is the default, so a run follows FEBio's iterates. With FEBio's lstol of 0.9 a "
             "step that overshoots a wall the tangent does not see yet is cut to about a tenth at every "
             "iteration, and the residual falls by a tenth an iteration: a wire sliding into the valley between "
-            "two facets ran out of reformations on a correct tangent, and passes with the bracket (Handoff AJ, "
+            "two facets ran out of reformations on a correct tangent, and passes with the bracket ("
             "December 6, 2026; docs/design/beams.md, 'Robustness')"
         ),
     ),

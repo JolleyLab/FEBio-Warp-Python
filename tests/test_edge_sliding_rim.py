@@ -3,7 +3,7 @@
 """The open rim of `edge-to-surface sliding` (contact/edge_sliding.py): the
 rounded rim, and the reproducer of what it replaced.
 
-The reproducer (Handoff AJ, December 7, 2026; docs/design/beams.md,
+The reproducer (December 7, 2026; docs/design/beams.md,
 'Robustness'): the cantilever wire over a plate of test_beam_contact.py,
 moved sideways past the plate's open rim (y = 1). Before, a point whose
 closest point was on the rim got the signed distance to the rim edge as its

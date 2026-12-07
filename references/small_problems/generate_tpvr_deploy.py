@@ -544,7 +544,7 @@ def cases() -> dict:
     return out
 
 
-# The frame resampled by tools/remesh_frame.py (Handoff AJ1.3): the input
+# The frame resampled by tools/remesh_frame.py: the input
 # outside the frame unchanged, so FEBio and FEBio-Warp run each at another
 # density of the same problem. {case: (remesh_frame.py arguments, tags added)}.
 REMESHED = {
