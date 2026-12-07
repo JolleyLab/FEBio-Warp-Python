@@ -162,6 +162,22 @@ def trusses(rhoi: float) -> str:
     return _with_rhoi(text, rhoi, note)
 
 
+def damped_chords(rhoi: float, C: float = 100.0) -> str:
+    """`trusses` with the chords damped hard (C on the chords), so that the
+    damping stiffness of a truss decides the iterations: FEBio's has no
+    alpha_f on a truss domain (FELinearTrussDomain::BodyForceStiffness)."""
+    text = _replace_once(
+        trusses(rhoi),
+        'elem_set="Chords" type="mass damping">\n\t\t\t<C>1</C>',
+        f'elem_set="Chords" type="mass damping">\n\t\t\t<C>{C:g}</C>',
+    )
+    return _replace_once(
+        text,
+        "mass damping C = 1 on the block and on the chords.",
+        f"mass damping C = 1 on the block and C = {C:g} on the chords.",
+    )
+
+
 def viscoelastic(rhoi: float) -> str:
     text = _replace_once(viscoelastic_block("creep"), "<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
     text = _replace_once(text, "Twelve static time steps", "Twelve time steps")
@@ -179,6 +195,11 @@ def cases() -> dict:
         out[f"sh_lee_sacks_pressure_{key}"] = (shell_patch(rhoi), 2, [*tags, "elastic-shell", "mass damping"])
         out[f"ch_truss_chords_{key}"] = (trusses(rhoi), 2, [*tags, "linear-truss", "mass damping"])
         out[f"bk_tet4_mass_damping_{key}"] = (tet4(rhoi), 2, [*tags, "tet4", "mass damping"])
+    out["ch_truss_chords_damped_rhoi05"] = (
+        damped_chords(0.5),
+        2,
+        ["dynamic", "rhoi", "alpha_f", "linear-truss", "mass damping"],
+    )
     out["ve_block_creep_rhoi05"] = (
         viscoelastic(0.5),
         2,

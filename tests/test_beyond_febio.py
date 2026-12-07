@@ -32,6 +32,7 @@ OTHER_FORMS = {
     ("contact", "febio-4.13"),
     ("damping_tangent", "febio-4.13"),
     ("damping_tangent", "consistent"),
+    ("damping_tangent", "exact"),
     ("slide_line_tangent", "febio-4.13"),
     ("nonlinear", "newton"),
     ("nonlinear", "reuse"),
