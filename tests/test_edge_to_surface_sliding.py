@@ -55,8 +55,8 @@ FEBIO_ITERATIONS = {
     # ridge, projects on the edge the two facets share (TestPlate).
     "es_e5_beam_slid_tol_0p3": [6, 3] + [4] * 9 + [5, 4, 7, 5, 5, 5, 5, 5, 20],
     "es_e5_beam_slid_tol_0p01": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 19, 7, 10],
-    "es_aj6_beam_slid_seg_up_1": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 6, 6, 6],
-    "es_aj6_beam_slid_seg_up_3": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 8, 9, 8],
+    "es_beam_slid_seg_up_1": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 6, 6, 6],
+    "es_beam_slid_seg_up_3": [6] + [4] * 9 + [5, 5, 5, 5, 5, 4, 5, 8, 9, 8],
     "es_e6_segment_search_radius": [1] * 5 + [3] * 10 + [4] + [1] * 4,
     # E7: its 30 time steps (27 retries between them).
     "es_e7_slide_with_retries": [5] + [3] * 9 + [4] * 4 + [5] * 5 + [4] + [1] * 10,
@@ -203,14 +203,20 @@ class TestPlate(unittest.TestCase):
         up to the tie at the ridge (t = 0.9, where ours takes 7 to FEBio's
         6 and ends at the same state), every state at 1e-9 (measured
         2.6e-10). Its states differ from those of `seg_up` 0 by 0.8 percent
-        of the largest displacement from t = 0.6 on."""
-        compare(self, "es_aj6_beam_slid_seg_up_1", iterations=17)
+        of the largest displacement from t = 0.6 on. On a GPU the tie goes
+        the other way and the run does not join FEBio's again, so there it
+        is compared to the time step before the tie."""
+        if DEVICE == "cpu":
+            compare(self, "es_beam_slid_seg_up_1", iterations=17)
+        else:
+            compare(self, "es_beam_slid_seg_up_1", time_steps=17)
 
     def test_seg_up_3(self):
         """The same with `seg_up` 3, to the time step before the second tie
         (t = 0.95, where the run parts from FEBio's by 0.8 percent and
-        joins it again at t = 1)."""
-        compare(self, "es_aj6_beam_slid_seg_up_3", time_steps=18)
+        joins it again at t = 1). On a GPU the tie at t = 0.9 goes the other
+        way, so there it is compared to the time step before it."""
+        compare(self, "es_beam_slid_seg_up_3", time_steps=18 if DEVICE == "cpu" else 17)
 
     @unittest.skipIf(DEVICE != "cpu", "the ties at the ridge go either way on a GPU")
     def test_beam_slid_to_the_end(self):
@@ -789,7 +795,7 @@ class TestGradients(unittest.TestCase):
 
 class TestCoverage(unittest.TestCase):
     def test_seg_up_is_supported(self):
-        _, model = load("es_aj6_beam_slid_seg_up_1")
+        _, model = load("es_beam_slid_seg_up_1")
         record = next(r for s in model.other_sections if s.tag == "Constraints" for r in s.children)
         status, _ = ets.inspect_constraint(record, model)
         self.assertEqual(status, IMPLEMENTED)

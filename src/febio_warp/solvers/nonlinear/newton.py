@@ -871,8 +871,10 @@ def strategy_from_settings(settings: NewtonSettings, linear_solver: str = "auto"
 
 def _augments(term) -> bool:
     """Whether a term defines its own `augment` (Term.augment is the default
-    that has nothing to augment)."""
-    return type(term).augment is not Term.augment
+    that has nothing to augment) and has it on: a term may say it has not
+    (`augmenting` False, as a three-field domain with `laugon` 0), and is
+    then left out of the augmentations, as FEBio leaves such a domain."""
+    return type(term).augment is not Term.augment and getattr(term, "augmenting", True)
 
 
 def solve_step(

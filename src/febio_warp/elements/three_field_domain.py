@@ -408,6 +408,12 @@ class ThreeFieldDomain(BrickDomain):
         self.laugon = bool(laugon)
         self.atol, self.minaug, self.maxaug = float(atol), int(minaug), int(maxaug)
 
+    @property
+    def augmenting(self) -> bool:
+        """Only with `laugon` on does the domain take part in the
+        augmentations (FEBio: DoAugmentations is entered for such a domain)."""
+        return self.laugon
+
     def augment(self, state: State, naug: int) -> bool:
         """FE3FieldElasticSolidDomain::Augment, at the converged iterate of
         the last `update`: with L0 = Lk and L1 = Lk + k h(eJ) over the

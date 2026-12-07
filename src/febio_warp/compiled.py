@@ -373,7 +373,16 @@ def inspect(
                     c.tag,
                     IMPLEMENTED if on or c.tag == "laugon" else NO_EFFECT,
                     where,
-                    "augmented Lagrangian of the element pressure" if on else "laugon is 0",
+                    (
+                        "augmented Lagrangian of the element pressure"
+                        + (
+                            "; not compared with FEBio on a shell (the comparison is a hex8 block)"
+                            if dom.kind == "ShellDomain"
+                            else ""
+                        )
+                    )
+                    if on
+                    else "laugon is 0",
                 )
             elif dom.kind == "ShellDomain" and c.tag == "shell_thickness":
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)

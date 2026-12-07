@@ -264,8 +264,9 @@ class FebioAgreementTests(unittest.TestCase):
         every state (measured 2e-12 on CPU), and FEBio's 64 iterations: two
         augmentations in each of the ten steps (FEBio 4.13.0 at e4df3f8,
         Pardiso; the stored record is of the skyline build at 552138d). The
-        multipliers pull every element's volume back towards its
-        reference."""
+        count is held to within one, as in the penalty case: a P100 took 63,
+        a convergence test met at its threshold. The multipliers pull every
+        element's volume back towards its reference."""
         results, records = self.run_case("bk_hgo_three_field")
         self.close(np.stack([s.displacement for s in results.states]), records["ux"][..., :3], 1e-8)
         R = np.stack([s.reaction_force for s in results.states])[..., 0]
@@ -273,7 +274,7 @@ class FebioAgreementTests(unittest.TestCase):
         stress = np.stack([s.stress["Part1"] for s in results.states])
         logged = records["sx"]
         self.close(stress.reshape(logged.shape[0], logged.shape[1], -1)[..., :6], logged[..., :6], 1e-8)
-        self.assertEqual(sum(s.iterations for s in results.states), 64)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states) - 64), 1)
 
     def test_penta6_block_under_a_nodal_force_and_a_body_force(self):
         """Displacement and stress at every state, every node above the
@@ -285,6 +286,17 @@ class FebioAgreementTests(unittest.TestCase):
 
 
 class AugmentationTests(unittest.TestCase):
+    def test_only_with_laugon_is_it_an_augmentation(self):
+        """With `laugon` 0 (FEBio's default) Newton leaves the domain out of
+        the augmentations, as FEBio enters DoAugmentations only for a domain
+        with it on."""
+        from febio_warp.solvers.nonlinear.newton import _augments
+
+        term = OneElement("hex8").term
+        self.assertFalse(_augments(term))
+        term.set_augmentation(True)
+        self.assertTrue(_augments(term))
+
     def test_augment_rollback_and_restart(self):
         """Augmentations of a compressed hex8 at one state, `atol` 0.01 and
         `maxaug` 2: the first takes Lk from 0 to k ln(eJ) and is not
