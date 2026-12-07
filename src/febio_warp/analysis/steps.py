@@ -584,31 +584,6 @@ def contact_records(model) -> list:
     return [record for record, _ in records_and_steps(model, "contact")]
 
 
-def static_after_dynamic_rows(model) -> list:
-    """Coverage rows for what a static step after a dynamic one is not built
-    for: a model with beams, whose nodes would keep an angular velocity
-    that FEBio's predictor changes by a rule of its own
-    (FESolidSolver2::PrepStep, "beams"). Empty for any other model."""
-    analyses = [str(s.control.get("analysis", "STATIC")).upper() for s in model.steps]
-    if not any(a == "STATIC" and "DYNAMIC" in analyses[:k] for k, a in enumerate(analyses)):
-        return []
-    rows = []
-    for block in model.mesh.blocks:
-        dom = model.domain_of(block.name)
-        if dom is not None and is_beam(model, block, dom):
-            rows.append(
-                (
-                    "analysis",
-                    "STATIC after DYNAMIC",
-                    NOT_SUPPORTED,
-                    f"part {block.name}",
-                    "a static step after a dynamic one is not built for beams (the angular velocity of a beam "
-                    "node under FEBio's predictor)",
-                )
-            )
-    return rows
-
-
 def inspect_model(model, beams: str = "febio"):
     """The coverage report of this run path: what `build_system` can build.
     `beams` is the choice of the run (analysis/choices.py): with
@@ -632,13 +607,7 @@ def inspect_model(model, beams: str = "febio"):
         three_field_support=is_three_field,
         step_constraints=STEP_CONSTRAINTS,
     )
-    for row in (
-        midpoint_rows(model)
-        + beam_alpha_rows(model)
-        + static_after_dynamic_rows(model)
-        + rigid_body_rows(model)
-        + three_field_shell_rows(model)
-    ):
+    for row in midpoint_rows(model) + beam_alpha_rows(model) + rigid_body_rows(model) + three_field_shell_rows(model):
         report.add(*row)
     return report
 
@@ -753,15 +722,18 @@ def select_domain(
     conn = block.connectivity
     nodes = model.mesh.nodes
     if three_field and dom.kind == "SolidDomain":
-        return three_field_domain.ThreeFieldDomain(
-            block.name,
-            bound,
-            nodes[conn],
-            fields.entries_of("displacement", conn),
-            fields.count,
-            model,
-            device,
-            element=block.febio_type,
+        return with_augmentation(
+            three_field_domain.ThreeFieldDomain(
+                block.name,
+                bound,
+                nodes[conn],
+                fields.entries_of("displacement", conn),
+                fields.count,
+                model,
+                device,
+                element=block.febio_type,
+            ),
+            dom,
         )
     if dom.kind == "SolidDomain":
         if block.febio_type == "penta6":
@@ -822,10 +794,27 @@ def select_domain(
     element = "penta6" if block.febio_type == "tri3" else "hex8"
     if three_field:
         # "three-field-shell" (FE3FieldElasticShellDomain), static steps only.
-        return three_field_domain.ThreeFieldDomain(
-            block.name, bound, X, emap, fields.count, model, device, element=element, shell=True
+        return with_augmentation(
+            three_field_domain.ThreeFieldDomain(
+                block.name, bound, X, emap, fields.count, model, device, element=element, shell=True
+            ),
+            dom,
         )
     return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element=element)
+
+
+def with_augmentation(term, dom):
+    """A three-field domain with the augmented Lagrangian of its domain
+    record (`laugon`, `atol`, `minaug`, `maxaug`; FEBio's defaults where
+    not given)."""
+    get = dom.params.get
+    term.set_augmentation(
+        int(float(get("laugon", 0))) != 0,
+        float(get("atol", 0.01)),
+        int(float(get("minaug", 0))),
+        int(float(get("maxaug", 0))),
+    )
+    return term
 
 
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.

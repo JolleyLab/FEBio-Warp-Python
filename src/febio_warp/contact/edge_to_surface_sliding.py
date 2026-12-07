@@ -28,14 +28,18 @@ Points, gap and force
     augmentation (`tolerance`, `minaug`, `maxaug` are read by FEBio and not
     used).
 
-The facet of a node (FEEdgeToSurfaceSlidingContact::ProjectSurface, with
-`seg_up` 0)
-    In every update: a node with a facet is projected on it, a quad4 from
-    the kept (r, s); if the projection is outside the facet by more than
+The facet of a node (FEEdgeToSurfaceSlidingContact::ProjectSurface)
+    In an update that may change facets: a node with a facet is projected
+    on it, a quad4 from the kept (r, s); if the projection is outside the facet by more than
     `search_tol`, the surface is searched (the form of the search for a node
     of the model, within `search_radius` if it is above zero). A node
     without one is searched for. A node the search finds nothing for is
-    free: gap 0, no force, nothing in the matrix.
+    free: gap 0, no force, nothing in the matrix. Facets may change in
+    every update with `seg_up` 0 (FEBio's default); with `seg_up` N above
+    0, only while the Newton iteration of the time step (FEBio's m_niter,
+    from 0; State.newton_iteration) is at most N, and in the first update
+    of the run. In the other updates a node is projected on the facet it
+    has, inside it or not, and a node without one stays free.
 
 Stiffness
     FEBio's ContactNodalStiffness, in closed form, times W, on the three
@@ -149,11 +153,6 @@ def inspect_constraint(record, model):
         return NOT_SUPPORTED, f"edgelist (FEBio creates it as line2): {err}"
     if len(segments) == 0:
         return NOT_SUPPORTED, f"edge {record.get('edgelist')!r} has no segments"
-    if int(record.get("seg_up", 0)) != 0:
-        return NOT_SUPPORTED, (
-            "seg_up other than 0: the facet change is limited by the iteration number in a time step, which a "
-            "term does not see (docs/design/contact.md, decision E3)"
-        )
     # Nodes on a rigid body with unknowns: not compared with FEBio.
     from ..constraints.rigid_parts import body_nodes, moving_rigid_nodes, rigid_unknowns
 
@@ -215,14 +214,16 @@ def _project(
     on_boundary: wp.array(dtype=wp.int32),
     tol: f64,
     radius: f64,
+    update_segments: int,  # 1: a facet may change (FEBio's bupseg)
     facet: wp.array(dtype=wp.int32),  # (P,) in: the kept facet; out: the facet now
     where: wp.array(dtype=wp.vec2d),  # (P,) in and out: (r, s)
     normal: wp.array(dtype=vec3d),
     gap: wp.array(dtype=f64),
 ):
-    """FEEdgeToSurfaceSlidingContact::ProjectSurface with `seg_up` 0 (a
-    facet change is allowed in every update). Selection: never
-    differentiated."""
+    """FEEdgeToSurfaceSlidingContact::ProjectSurface(bupseg). With
+    `update_segments` 1 a node outside its facet, or without one, is
+    searched for; with 0 a node keeps its facet, inside it or not, and a
+    node without one stays free. Selection: never differentiated."""
     i = wp.tid()
     x = position(X, u, edge[i])
     f = facet[i]
@@ -232,11 +233,11 @@ def _project(
     if f >= 0:
         c = facets[f]
         q, r, s = project_on(X, u, nodes, c, x, where[i][0], where[i][1])
-        if not inside(c, r, s, tol):
+        if update_segments == 1 and not inside(c, r, s, tol):
             f, q, r, s = search(
                 X, u, x, edge[i], radius, nodes, facets, star_start, star_facet, interior_edge, on_boundary, tol, 1
             )
-    else:
+    elif update_segments == 1:
         f, q, r, s = search(
             X, u, x, edge[i], radius, nodes, facets, star_start, star_facet, interior_edge, on_boundary, tol, 1
         )
@@ -554,8 +555,10 @@ class EdgeToSurfaceSliding(Term):
         # Parameters.
         self.search_tolerance = float(record.get("search_tol", DEFAULTS["search_tol"]))
         self.search_radius = float(record.get("search_radius", DEFAULTS["search_radius"]))
-        if int(record.get("seg_up", 0)) != 0:
-            raise ValueError("seg_up other than 0 is not built (docs/design/contact.md, decision E3)")
+        # FEBio's m_nsegup, and m_bfirst: the first update of the run
+        # always searches (FEEdgeToSurfaceSlidingContact::Update).
+        self.seg_up = int(float(record.get("seg_up", DEFAULTS["seg_up"])))
+        self._first = True
         self.penalty = wp.array(
             [float(record.get("penalty", DEFAULTS["penalty"]))], dtype=f64, requires_grad=True, **on
         )
@@ -635,6 +638,9 @@ class EdgeToSurfaceSliding(Term):
         # A run from time zero writes that state before any time step
         # (counts_in_reaction); a restart is past it.
         self._stepped = data is not None
+        # A run from time zero searches in its first update whatever
+        # `seg_up` is (FEBio's m_bfirst); a restart is past it.
+        self._first = data is None
         wp.copy(self.facet, self._kept[0])
         self._restore()
 
@@ -652,6 +658,10 @@ class EdgeToSurfaceSliding(Term):
             self.factor.assign([self._factor])
         self._u = state.u
         self.update_weights(state)
+        # FEEdgeToSurfaceSlidingContact::Update: (m_bfirst || m_nsegup == 0) ?
+        # true : (niter <= m_nsegup), with niter the Newton iteration.
+        segments = self._first or self.seg_up == 0 or state.newton_iteration <= self.seg_up
+        self._first = False
         wp.launch(
             _project,
             dim=self.count,
@@ -664,6 +674,7 @@ class EdgeToSurfaceSliding(Term):
                 *self._tables,
                 self.search_tolerance,
                 self.search_radius,
+                int(segments),
             ],
             outputs=[self.facet, self.where, self.normal, self.gap],
             device=self.device,
