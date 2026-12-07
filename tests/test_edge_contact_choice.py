@@ -135,12 +135,19 @@ class Valley(unittest.TestCase):
 
     def test_far_start_with_the_bracket(self):
         """FEBio's search takes about a tenth of the step at each iteration
-        of the first time step (19 iterations; it stalled in 25 before the
-        rim was rounded); the bracket takes 9."""
-        febio = run(build("closest", start=FAR)).iterations
+        of the first time step: on the CPU it gets through in 19 iterations
+        (it stalled in 25 before the rim was rounded); on a Tesla P100 it
+        runs out of the 25 reformations, a path that rounding decides near a
+        stall (with the host's direct solve on the device too). The bracket
+        takes 9 on the CPU and 8 on the P100."""
+        try:
+            febio_first = run(build("closest", start=FAR)).iterations[0]
+        except SolveError:
+            febio_first = float("inf")
         bracket = run(build("closest", start=FAR, line_search="bracket")).iterations
         self.assertEqual(len(bracket), 10)
-        self.assertLess(bracket[0], febio[0])
+        self.assertLessEqual(bracket[0], 9)
+        self.assertLess(bracket[0], febio_first)
 
     @comprehensive_tier(
         "adjoint against differences of runs through the valley with the bracket; about 11 s on one core (the runs above are the fast case)"
