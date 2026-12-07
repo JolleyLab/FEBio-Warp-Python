@@ -122,6 +122,15 @@ def _seed(seeds, k, shape):
     return np.zeros(shape) if value is None else np.asarray(value, dtype=np.float64)
 
 
+def _predictor_constants(system: System, step: int) -> tuple:
+    """beta and gamma of FEBio's predictor in a static step (analysis/dynamics.py,
+    `static_predictor`): the input's, or 1/4 and 1/2."""
+    solver = system.model.steps[step].control.child("solver")
+    beta = float(solver.get("beta", 0.25)) if solver is not None else 0.25
+    gamma = float(solver.get("gamma", 0.5)) if solver is not None else 0.5
+    return beta, gamma
+
+
 def _history_terms(system: System) -> list:
     return [term for term in system.terms if getattr(term, "history", False)]
 
@@ -156,11 +165,15 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
             "last state"
         )
-    if any(s.v_material is not None for s in states):
-        raise NotImplementedError(
-            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
-            "the dynamic step left (State.v_material), which a mass damping load reads"
-        )
+    # A static step after a dynamic one is followed (below), but for a mass
+    # damping load acting in it, which reads the velocity the dynamic step left.
+    acting = lambda step: any(d.steps is None or step in d.steps for d in system.all_damping_loads)
+    for s in states:
+        if s.v_material is not None and acting(s.step):
+            raise NotImplementedError(
+                "gradients through a static step that follows a dynamic one with a mass damping load acting in "
+                "it are not built: the load reads the velocity the dynamic step left (State.v_material)"
+            )
     n, device = system.n, system.device
     step_in_use = system.step
     count = len(states)
@@ -279,9 +292,13 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         # term that did not act in the step passes through unchanged.
         held = [term for term in with_history if term.name in state.history]
         live = any(q_bar[term.name].any() for term in held if term.name in q_bar)
-        if state.v is None:
+        if state.v is None or ti is None:
             # A state of a static step: R_n(u_n; q_{n-1}, p) = 0, with
-            # nothing but the history read from the state before.
+            # nothing but the history read from the state before. After a
+            # dynamic step its velocity and acceleration are FEBio's
+            # predictor of those of the state before (`static_predictor`),
+            # which no force of the step reads: what later states pass to
+            # them goes back through that linear map (below).
             passed = u_bar.copy()  # dJ/du_n with the free components solved for
             to_q = {}
             if (u_bar * free).any() or live:
@@ -306,7 +323,19 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             if relative:
                 add_offsets(passed)
             u_bar = _seed(dJ_du, k - 1, shape)
-            v_bar, a_bar = np.zeros(shape), np.zeros(shape)
+            if state.v is not None and before.v is not None and (v_bar.any() or a_bar.any()):
+                # a = (1 - 1/(2 beta)) a_n - v_n / (beta dt),
+                # v = v_n + ((1 - gamma) a_n + gamma a) dt, with the static
+                # step's own beta and gamma: the transpose.
+                beta, gamma = _predictor_constants(system, state.step)
+                c_aa = 1.0 - 0.5 / beta
+                c_av = -1.0 / (beta * dt)
+                v_bar, a_bar = (
+                    a_bar * c_av + v_bar * (1.0 + gamma * dt * c_av),
+                    a_bar * c_aa + v_bar * dt * ((1.0 - gamma) + gamma * c_aa),
+                )
+            else:
+                v_bar, a_bar = np.zeros(shape), np.zeros(shape)
             q_bar = add_history({**q_bar, **to_q}, history_seed(k - 1))
             u_bar = offsets_to_start(k, u_bar)
             continue
