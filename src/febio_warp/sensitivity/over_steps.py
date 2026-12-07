@@ -128,7 +128,8 @@ def _history_terms(system: System) -> list:
 
 def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
     """dJ/dp for every parameter array of the system, through a dynamic run,
-    or through any run of a model whose materials have history.
+    through any run of a model whose materials have history, or through a
+    run with a `relative` condition declared in a later step.
 
     Args:
         system: The system that was run.
@@ -153,8 +154,8 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     relative = system.fields.relative_in_a_step()
     if all(s.v is None for s in states) and not with_history and not relative:
         raise ValueError(
-            "run_gradient is for a run with a dynamic step; a static one needs only parameter_gradient at its "
-            "last state"
+            "run_gradient is for a run with a dynamic step, history or a relative condition of a later step; "
+            "any other static run needs only parameter_gradient at its last state"
         )
     if any(s.v_material is not None for s in states):
         raise NotImplementedError(
@@ -417,4 +418,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     # The terms with history back at the last state, where the run left them.
     if states[-1].restart is not None:
         hold_history(system, states[-1])
+    if offset_bar:
+        raise NotImplementedError(
+            "run_gradient: the States start inside a step with a relative condition; the state its offset was "
+            "read at is not among them, so that path of the gradient cannot be followed"
+        )
     return totals

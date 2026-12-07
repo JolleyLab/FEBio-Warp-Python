@@ -247,7 +247,7 @@ class FieldTable:
     def relative_in_a_step(self) -> bool:
         """True if a condition with `relative` is declared in a step after
         the first: its target then depends on the state the step starts
-        from, which the gradients through a run do not follow yet."""
+        from, which `run_gradient` follows through the offset."""
         return any(p.relative and p.declared for fields in self.steps for p in fields.prescribed)
 
     def prescribed_parameter_gradients(self, model, time: float, g: np.ndarray) -> dict:

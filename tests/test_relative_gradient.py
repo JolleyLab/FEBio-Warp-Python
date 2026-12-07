@@ -35,7 +35,13 @@ import unittest
 from unittest import mock
 
 import numpy as np
-from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13, FEBIO_WARP
 from febio_warp.analysis.steps import build_system, run
@@ -260,13 +266,12 @@ def without_the_term():
     return mock.patch.object(FieldTable, "relative_in_a_step", lambda self: False)
 
 
-@comprehensive_tier("gradients through relative conditions: each entry two whole runs")
-class RelativeGradients(unittest.TestCase):
-    def check(self, problem, rtol=1e-6):
+class Check:
+    def check(self, problem, rtol=1e-7):
         self.assertTrue(problem.system.fields.relative_in_a_step())
         states = problem.run()
         gradients = run_gradient(problem.system, states, {-1: problem.weights})
-        problem.compare(self, gradients, rtol)
+        worst = problem.compare(self, gradients, rtol)
         if any(s.v is not None for s in states):
             # The sweep without the term is wrong by far more than the tolerance.
             with without_the_term():
@@ -277,21 +282,35 @@ class RelativeGradients(unittest.TestCase):
                 for k in gradients
             )
             self.assertGreater(off, 100 * rtol)
+        return worst
+
+
+class RelativeGradientQuick(Check, unittest.TestCase):
+    """One case in the quick tier: the static block, about 5 s on one core."""
 
     def test_block_static(self):
         self.check(Problem(_block("STATIC"), **FEBIO_4_13))
 
+
+@comprehensive_tier("gradients through relative conditions: each entry two whole runs, about 5 s a case on one core")
+class RelativeGradients(Check, unittest.TestCase):
+    # Measured worst errors against differences (relative to the largest entry of each array):
+    # block 1.6e-9 static, 5.2e-9 dynamic; tube 8.8e-11 static, 1.1e-9 dynamic.
     def test_block_dynamic(self):
-        self.check(Problem(_block("DYNAMIC"), **FEBIO_4_13), rtol=1e-5)
+        self.check(Problem(_block("DYNAMIC"), **FEBIO_4_13))
 
     def test_tube_static(self):
         self.check(Problem(_tube("STATIC"), **FEBIO_4_13))
 
     def test_tube_dynamic(self):
-        self.check(Problem(_tube("DYNAMIC"), **FEBIO_4_13), rtol=1e-5)
+        self.check(Problem(_tube("DYNAMIC"), **FEBIO_4_13))
 
+
+@all_tier("gradient through relative conditions moving a beam segment on a facet: about 200 s on one core")
+class RelativeGradientSegment(Check, unittest.TestCase):
     def test_segment_on_a_facet(self):
-        self.check(Problem(_segment(), **FEBIO_WARP), rtol=1e-5)
+        # Measured worst error 1.7e-7 (Plate.material), the others at most 9e-9.
+        self.check(Problem(_segment(), **FEBIO_WARP), rtol=1e-6)
 
 
 class Refusals(unittest.TestCase):
