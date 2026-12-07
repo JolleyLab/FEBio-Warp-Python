@@ -142,10 +142,19 @@ def _section_in_use(
     factors: wp.array(dtype=f64),
     release: wp.array(dtype=f64),
     released: int,
+    radius: wp.array(dtype=f64),
+    round_wire: int,
     live: wp.array(dtype=f64),
 ):
     i = wp.tid()
-    value = params[i] * factors[i]
+    value = params[i]
+    if round_wire != 0 and i >= 3:  # A, A1, A2, I1, I2 of a round wire
+        r2 = radius[0] * radius[0]
+        if i <= 5:
+            value = f64(wp.pi) * r2
+        else:
+            value = f64(wp.pi) * r2 * r2 / f64(4.0)
+    value = value * factors[i]
     if released != 0 and (i == 1 or i == 2):  # E and G
         value = value * release[0]
     live[i] = value
@@ -169,6 +178,9 @@ class SectionCurves:
     analysis: the mass is a constant of the system (analysis/steps.py,
     `beam_coverage`).
 
+    A round wire (`set_wire_radius`, nitinol.round_wire): A, A1, A2, I1
+    and I2 follow one radius, a parameter with a gradient.
+
     The release (`set_release`, materials/models/nitinol.py,
     `effective_modulus_nitinol_beam`): after `release_time` E and G are
     multiplied by `release_factor`, which is an array of its own, a
@@ -179,13 +191,15 @@ class SectionCurves:
 
     release = None
     release_time = 0.0
+    radius = None
 
     def _make_live(self) -> None:
-        if self.curves or self.release is not None:
+        if self.curves or self.release is not None or self.radius is not None:
             grad = getattr(self.params, "requires_grad", False)
             self.live = wp.zeros(len(PARAMETERS), dtype=f64, device=self.device, requires_grad=grad)
             self._factors = wp.ones(len(PARAMETERS), dtype=f64, device=self.device)
             self._no_release = wp.ones(1, dtype=f64, device=self.device)
+            self._no_radius = wp.zeros(1, dtype=f64, device=self.device)
         else:
             self.live = self.params
 
@@ -201,8 +215,22 @@ class SectionCurves:
         self.release = wp.array([float(release_factor)], dtype=f64, device=self.device, requires_grad=grad)
         self._make_live()
 
+    def set_wire_radius(self, radius: float) -> None:
+        """A round wire: A = A1 = A2 = pi r^2 and I1 = I2 = pi r^4 / 4 from
+        `radius`, an array of its own (a parameter with a gradient on a beam
+        that has them). The five values of the input are replaced by those
+        of the radius, also where the mass reads them."""
+        grad = getattr(self.params, "requires_grad", False)
+        r = float(radius)
+        self.radius = wp.array([r], dtype=f64, device=self.device, requires_grad=grad)
+        values = self.params.numpy().copy()
+        values[3:6] = np.pi * r**2
+        values[6:8] = np.pi * r**4 / 4.0
+        self.params.assign(values)
+        self._make_live()
+
     def section_at(self, time: float) -> None:
-        if not self.curves and self.release is None:
+        if not self.curves and self.release is None and self.radius is None:
             return
         factors = np.ones(len(PARAMETERS))
         for i, curve in self.curves.items():
@@ -212,7 +240,14 @@ class SectionCurves:
         wp.launch(
             _section_in_use,
             dim=len(PARAMETERS),
-            inputs=[self.params, self._factors, self.release if released else self._no_release, int(released)],
+            inputs=[
+                self.params,
+                self._factors,
+                self.release if released else self._no_release,
+                int(released),
+                self._no_radius if self.radius is None else self.radius,
+                int(self.radius is not None),
+            ],
             outputs=[self.live],
             device=self.device,
         )

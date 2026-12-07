@@ -777,6 +777,8 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
         own = {"section": self.params, "reference_position": self.X}
         if self.release is not None:
             own["release_factor"] = self.release
+        if self.radius is not None:
+            own["wire_radius"] = self.radius
         if self.law is not None:
             own["law"] = self.law_params
         return own
