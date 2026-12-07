@@ -205,6 +205,7 @@ def equilibrate(
     info = {"method": method, "iterations": 0, "time_steps": 0, "before": before, "after": before}
     control = system.model.steps[state.step].control
     settings = NewtonSettings.from_record(control.child("solver"))
+    settings.line_search = getattr(system, "choices", {}).get("line_search", "febio")
     strategy, linear_solver = newton_strategy(system, settings, linear_solver)
     zeros = lambda: wp.zeros(system.n, dtype=vec3d, device=system.device)
 

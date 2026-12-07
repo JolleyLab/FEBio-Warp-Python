@@ -326,6 +326,63 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="edge-to-surface sliding contact",
+        argument="edge_contact",
+        default="febio",
+        febio="febio",
+        febio_warp="closest",
+        changes_model=("closest",),
+        values={
+            "febio": (
+                "FEBio's interface (FEEdgeToSurfaceSlidingContact): a node of the edge is projected onto a facet "
+                "and pushed along that facet's normal. Where a node rests on the edge between two facets that make "
+                "a valley seen from the edge, the force jumps from one normal to the other as the node changes "
+                "facet, and the residual has no root there: Newton stalls, whatever the time step"
+            ),
+            "closest": (
+                "this code's `edge-to-surface sliding` (contact/edge_sliding.py) in its place: points along the "
+                "edge, a penalty on the distance to the closest point of the surface, whose direction turns "
+                "continuously across a valley between facets (at a ridge it jumps, as FEBio's does), and the exact "
+                "tangent. Not FEBio's interface: Gauss points of the segments in place of the nodes, a quad4 facet "
+                "as two triangles, a reach of the longest facet edge behind the surface, a point past an open rim "
+                "drawn to it, no friction"
+            ),
+        },
+        why=(
+            "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
+            "that of this code's preset (Handoff AJ, December 6, 2026): on the remeshed TPVR baseline a wire node "
+            "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
+            "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
+            "residual, which the adjoint needs"
+        ),
+    ),
+    Choice(
+        area="line search",
+        argument="line_search",
+        default="febio",
+        febio="febio",
+        febio_warp="bracket",
+        values={
+            "febio": (
+                "FEBio's (FELineSearch): from the full step down, the first step whose work along the increment "
+                "is within lstol of the work at its start, by quadratic interpolation"
+            ),
+            "bracket": (
+                "the full step on FEBio's rule; where the work along it has the sign opposite to that at its start "
+                "(the step overshoots), its root between the two is bracketed until the work is within half of "
+                "that at the start (or lstol, if smaller); elsewhere FEBio's. A step below lsmin is not taken as "
+                "converged; lstol 0 switches it off, as FEBio's. The step length only: the same converged states"
+            ),
+        },
+        why=(
+            "FEBio's search is the default, so a run follows FEBio's iterates. With FEBio's lstol of 0.9 a "
+            "step that overshoots a wall the tangent does not see yet is cut to about a tenth at every "
+            "iteration, and the residual falls by a tenth an iteration: a wire sliding into the valley between "
+            "two facets ran out of reformations on a correct tangent, and passes with the bracket (Handoff AJ, "
+            "December 6, 2026; docs/design/beams.md, 'Robustness')"
+        ),
+    ),
+    Choice(
         area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",
