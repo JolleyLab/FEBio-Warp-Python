@@ -190,6 +190,11 @@ def adjoint_solve(
             "constraint) are not built: the adjoint solution is not spread to the dependent entries"
         )
     for term in system.terms:
+        if isinstance(term, EdgeToSurfaceSliding) and term.fric_coeff > 0.0:
+            raise NotImplementedError(
+                f"{term.name!r}: gradients through friction on the edge-to-surface sliding contact (fric_coeff, "
+                "FEBio-Warp only) are not built: the anchors and the stick or slip of each node are not followed"
+            )
         if getattr(term, "laugon", False) and hasattr(term, "Lk"):
             # elements/three_field_domain.py: the multiplier Lk of each
             # element is the sum of the pressures of every augmentation

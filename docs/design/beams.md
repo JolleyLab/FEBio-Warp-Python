@@ -290,7 +290,10 @@ This is use (a) of the nitinol note in its smallest form: the deployed shape of 
 2. **A cover as a surface.** The cloth as membrane or shell elements over the cells of the frame, tied to the wire's nodes, in contact with the vessel through the contact between surfaces that exists (the smooth contact potential). This is what the cloth is, mechanically: it carries the contact, spreads it, and seals. It needs shells tied to beam nodes (nodes shared between a beam part and a shell part, which the field table allows) and a cloth material (a membrane with almost no bending stiffness). The wire's own contact then matters only where the cover is absent.
 3. **Friction**, below.
 
-### 13.3 Friction: a first design, not built
+### 13.3 Friction: a first design; the wire's friction built December 6, 2026
+
+**As built (Handoff AJ, AJ6.6).** Friction of the wire on the edge contact, as `fric_coeff` on FEBio's `edge-to-surface sliding contact` (FEBio-Warp only: FEBio's class has none; [deviations.md](deviations.md), row 14m; `contact/edge_friction.py`). The law is the one below with the normal part left FEBio's: the tangential part of the vector to an anchor, capped at mu t_n, the anchor a material point of the surface committed per time step (moved by the return mapping after a slip, so a steady slide keeps mu t_n). The tangent is the differences of the law per node plus the change of the weights; gradients are refused, so the held-branch history adjoint described below is still to build. Checked in closed form and against differences of the residual (`tests/test_edge_friction.py`), not against FEBio.
+
 
 Why it matters here: a covered frame does not slide in the vessel as a bare one does, so where it lands depends on the path of the release (it is deployed progressively from a sheath), and its resistance to migration is friction. Without friction the deployed position along the vessel is set by geometry alone.
 
