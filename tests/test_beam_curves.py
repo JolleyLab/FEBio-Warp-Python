@@ -24,7 +24,9 @@ whole runs. FEBio has no such element to compare with.
 The release of the simple nitinol level (nitinol.effective_modulus_nitinol_beam):
 E and G times the release factor after the release time give, on both
 beams, what FEBio's form of it gives, a STEP curve on E and on G; on our
-beam the factor carries a gradient, against central differences.
+beam the factor carries a gradient, against central differences. A round
+wire given by its radius (nitinol.round_wire) against the five numbers of
+its section in the input, and the gradient of the radius.
 """
 
 import hashlib
@@ -38,7 +40,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.coverage import NOT_SUPPORTED
 from febio_warp.io import read_feb, read_feb_string
-from febio_warp.materials.models.nitinol import effective_modulus_nitinol_beam
+from febio_warp.materials.models.nitinol import effective_modulus_nitinol_beam, round_wire
 from febio_warp.sensitivity.adjoint import parameter_gradient
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
@@ -270,6 +272,59 @@ class Release(unittest.TestCase):
         next(t for t in system.terms if t.name == "Wire").law = object()
         with self.assertRaisesRegex(ValueError, "does not read E"):
             effective_modulus_nitinol_beam(system, "Wire", RELEASE, FACTOR)
+
+
+WIRE = 0.5  # A 0.79 and I 0.049, near the section of the case
+
+
+class RoundWire(unittest.TestCase):
+    """A section given by a wire radius (nitinol.round_wire): A, A1, A2 =
+    pi r^2 and I1, I2 = pi r^4 / 4."""
+
+    def five(self, r):
+        a, i = np.pi * r**2, np.pi * r**4 / 4.0
+        return f"<A>{a!r}</A><A1>{a!r}</A1><A2>{a!r}</A2><I1>{i!r}</I1><I2>{i!r}</I2>"
+
+    def test_same_as_the_five_numbers(self):
+        for beam in ("linear-beam", "invariant-beam"):
+            system = build_system(read_feb_string(cantilever(STEP, beam=beam)), device=DEVICE)
+            round_wire(system, "Wire", WIRE)
+            mine = run(system)
+            text = cantilever(STEP, beam=beam).replace(
+                "<A>1</A><A1>0.8</A1><A2>0.7</A2><I1>0.05</I1><I2>0.08</I2>", self.five(WIRE)
+            )
+            given = run(build_system(read_feb_string(text), device=DEVICE))
+            a = np.stack([s.displacement for s in mine.states])
+            b = np.stack([s.displacement for s in given.states])
+            np.testing.assert_allclose(a, b, rtol=0, atol=1e-12 * abs(b).max(), err_msg=beam)
+
+    def test_gradient_of_the_radius(self):
+        """Through all five, with E on its curve, against central differences of runs."""
+        system = build_system(read_feb_string(cantilever(STEP)), device=DEVICE)
+        round_wire(system, "Wire", WIRE)
+        _, states = run(system, keep_states=True)
+        weights = np.random.default_rng(3).standard_normal((system.n, 3))
+        gradients, _ = parameter_gradient(system, states[-1], weights)
+        array = system.parameters()["Wire.wire_radius"]
+        h = 1e-5 * WIRE
+        values = []
+        for sign in (1.0, -1.0):
+            array.assign(np.array([WIRE + sign * h]))
+            _, s = run(system, keep_states=True)
+            values.append(float((weights * s[-1].u.numpy()).sum()))
+        array.assign(np.array([WIRE]))
+        expected = (values[0] - values[1]) / (2.0 * h)
+        found = float(np.asarray(gradients["Wire.wire_radius"])[0])
+        self.assertGreater(abs(expected), 0.0)
+        self.assertLess(abs(found - expected), 1e-6 * abs(expected))
+        # The section's own A to I2 no longer act: their gradient is zero.
+        np.testing.assert_array_equal(np.asarray(gradients["Wire.section"])[3:], 0.0)
+
+    def test_a_dynamic_analysis_is_refused(self):
+        text = cantilever(ONE).replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")
+        system = build_system(read_feb_string(text), device=DEVICE)
+        with self.assertRaisesRegex(ValueError, "static analysis"):
+            round_wire(system, "Wire", WIRE)
 
 
 if __name__ == "__main__":

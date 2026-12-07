@@ -167,6 +167,29 @@ def effective_modulus_nitinol_beam(system, part: str, release_time: float, relea
     return term
 
 
+def round_wire(system, part: str, radius: float):
+    """The section of a beam part as a round wire of `radius`: A, A1, A2 =
+    pi r^2 (shear areas equal to A, as the baseline TPVR frame has them) and
+    I1, I2 = pi r^4 / 4. On the `invariant-beam` the radius is a parameter
+    with a gradient through all five, "<part>.wire_radius" of
+    `system.parameters()`. FEBio's form is the five numbers in the input.
+
+    Static analyses only: the mass reads A, I1 and I2, and its dependence on
+    the radius carries no gradient. Returns the beam term.
+    """
+    from ...analysis.dynamics import is_dynamic
+
+    term = next((t for t in system.terms if t.name == part and hasattr(t, "set_wire_radius")), None)
+    if term is None:
+        raise ValueError(f"{part!r} is not a beam part of the system")
+    if getattr(term, "law", None) is not None:
+        raise ValueError(f"{part!r} has a section of fibers with a law, whose radius is its own: no round wire")
+    if is_dynamic(system.model):
+        raise ValueError("a round wire by its radius is for a static analysis: the mass reads A, I1 and I2")
+    term.set_wire_radius(radius)
+    return term
+
+
 def published_tpvr_frame():
     """The device frame material of the six open TPVR inputs (kPa, mm, kg/mm^3)."""
     return Material(
