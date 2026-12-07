@@ -339,6 +339,9 @@ def static_predictor(system: System, state: State, state0: State) -> None:
     # 0.5 in its dynamic step the static states are FEBio's to 1e-12 with
     # it, and 3e-3 off with the velocity of the end of the step.
     state.v_material = state0.v_material if state0.v_material is not None else state0.domain_v
+    # And its acceleration, alpha_m a + (1 - alpha_m) a_n (State.a_mass),
+    # which only the plot variable "acceleration" reads.
+    state.a_material = state0.a_material if state0.v_material is not None else state0.a_mass
 
 
 def initial_state(system: System, linear_solver: str = "auto") -> State:

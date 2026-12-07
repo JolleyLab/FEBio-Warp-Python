@@ -7,7 +7,7 @@ Template for discussion, November 29, 2026 (v0.3). v0.3 has a first registry in 
 ## 1. Summary
 
 - **One table says what is written.** `output/registry.py` maps FEBio's plot variable name to its dictionary section, type, storage format and producer. The plot file writer, the VTKHDF writer and the coverage report read it.
-- **Twenty plot variables were written when this note was revised, 27 on December 4, 2026, and 38 on December 6**: the four beam variables, `rotation`, `nodal acceleration` and `element strain energy` came on December 4, the ten rigid body variables and `contact traction` on December 6 (section 3.7). The twenty: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
+- **Twenty plot variables were written when this note was revised, 27 on December 4, 2026, and 41 on December 6**: the four beam variables, `rotation`, `nodal acceleration` and `element strain energy` came on December 4, the ten rigid body variables and `contact traction` (section 3.7) and the element `velocity`, `acceleration` and `strain energy density` (section 3.9) on December 6. The twenty: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
 - **Log data is written as FEBio writes it** (`output/logdata.py`): `node_data`, `element_data`, `face_data`, `surface_data`, `rigid_body_data` and `rigid_connector_data`, to the files the records name or to the log file. The command line `run` writes them beside the plot file, which it did not do before (section 3.3).
 - **The closure input reports no output as "not written"**, and its written files agree with FEBio's within about 1 percent in the published measures (section 6).
 - **Outputs follow FEBio's definitions**, also where they surprise: the gap of a contact potential is not the smallest distance (section 3.2), and the element log names `Ux`, `Uy`, `Uz` are stretches, not displacements (section 3.3).
@@ -71,6 +71,8 @@ Type and format are FEBio's, read from the constructor of each class in `FEBioMe
 | `surface reaction force` | | | `FEPlotNetSurfaceReactionForce` | vector, surface (`FMT_REGION`) | The registry, from the nodal reaction forces of the state: the sum over the nodes of the surface, each once. Written for the surface a request names (`<var type="surface reaction force" surface="name"/>`), one dictionary entry per request, as FEBio lists it. A request that names no surface is listed with no values: FEBio builds the surface from the request and otherwise writes the variable only for a surface another feature has built, which is not followed. The nodal reaction FEBio reports is zero at a fixed component, so a face held by `zero displacement` sums to zero and one held by a prescribed displacement to the load it carries (both seen in FEBio 4.13.0 runs). Against FEBio's plot file and the sums of its logged nodal reactions on `bk_surface_reaction_force` (`tests/test_surface_reaction_force.py`): 2e-6 of the largest component against the file, which is in single precision, and 1e-9 against the log |
 | `nodal velocity` | | | `FEPlotNodeVelocity` | vector, node | The State; zero in a static step, as in FEBio |
 | `element strain energy` | | | `FEPlotElementStrainEnergy` | scalar, element | Brick and three-field domains: the integral of the strain energy density over the reference volume of the element; 0 for `viscoelastic` and `prestrain elastic`, as FEBio (section 3.6) |
+| `velocity`, `acceleration` | | | `FEPlotElementVelocity`, `FEPlotElementAcceleration` | vector, element | Brick and three-field domains (solids and shells): the mean over the points of the material point's velocity and acceleration, alpha_f v + (1 - alpha_f) v_n and alpha_m a + (1 - alpha_m) a_n. Not the nodal variables, which are `nodal velocity` and `nodal acceleration`. Left out for a rigid part, a truss, a beam and a spring, as FEBio (section 3.9) |
+| `strain energy density` | | | `FEPlotStrainEnergyDensity` | scalar, element | Solid parts of the brick and three-field domains: the mean over the points of the strain energy density, the log's `sed`. Listed with no value for a shell part, as FEBio (sections 3.6 and 3.9) |
 
 The rows without a mark are not requested by either input. They are the variables a user of FEBio Studio would add to a valve model from values the terms already hold (section 3.5).
 
@@ -116,8 +118,8 @@ The log names are FEBio's log data classes (`FEBioMech/FEBioMechData.cpp`), and 
 
 | Record | Names written |
 | --- | --- |
-| `node_data` | `x`, `y`, `z`; `ux`, `uy`, `uz`; `vx`, `vy`, `vz`; `Rx`, `Ry`, `Rz` |
-| `element_data` | `sx` to `sxz`; `s1`, `s2`, `s3`; `Ex` to `Exz`; `E1`, `E2`, `E3`; `Ux` to `Uxz`; `J`; `sed`, `devsed`; `effective stress`; `discrete element force`, `discrete element elongation`, `discrete element stretch` |
+| `node_data` | `x`, `y`, `z`; `ux`, `uy`, `uz`; `vx`, `vy`, `vz`; `ax`, `ay`, `az`; `Rx`, `Ry`, `Rz` |
+| `element_data` | `sx` to `sxz`; `s1`, `s2`, `s3`; `Ex` to `Exz`; `E1`, `E2`, `E3`; `Ux` to `Uxz`; `Fxx` to `Fzz`; `x`, `y`, `z`; `J`; `sed`, `devsed`; `effective stress`; `discrete element force`, `discrete element elongation`, `discrete element stretch` |
 | `face_data` | `contact gap`, `contact pressure` |
 | `surface_data` | `contact area` |
 
@@ -164,7 +166,7 @@ December 4, 2026, step 4 of the order in [patch_planning.md](patch_planning.md) 
 | `current element strain energy` | plot, element | Integral of the material point's `m_Wt`, which FEBio sets only in a step at alpha_f = 1/2, so 0 in a static step (seen in FEBio 4.13.0) | no: not the same integral; it would need the midpoint rule's stored energy |
 | `sed` | log, element | Mean over the points of `StrainEnergyDensity`; 0 for a rigid material | yes, since December 4, 2026 |
 | `devsed` | log, element | As `sed` with the deviatoric energy of an uncoupled material; 0 for any other | yes, since December 4, 2026 |
-| `strain energy density`, `deviatoric strain energy density`, `specific strain energy` | plot, element | **Not written for a shell**: `Save` returns false for a domain that is not solid. FEBio lists the variable in the dictionary and writes no value for the shell part (seen in FEBio 4.13.0) | not needed for shells; not built |
+| `strain energy density`, `deviatoric strain energy density`, `specific strain energy` | plot, element | **Not written for a shell**: `Save` returns false for a domain that is not solid. FEBio lists the variable in the dictionary and writes no value for the shell part (seen in FEBio 4.13.0) | `strain energy density` since December 6, 2026: listed, with values for the solid parts and none for a shell part, as FEBio (section 3.9); the other two not built |
 
 Two details matter for the energy outputs. FEBio's `StrainEnergyDensity` is 0 for `viscoelastic` (overridden to return 0 in `FEViscoElasticMaterial.h`; the full form in the `.cpp` is commented out) and for `prestrain elastic` (`FEPrestrainElastic` does not override the base, which returns 0), so `sed` and `element strain energy` are 0 for both. And the strain energy measure the patch work needs for a shell is the log's `sed` or the plot's `element strain energy`, not the plot's `strain energy density`, which FEBio does not write for shells.
 
@@ -188,7 +190,7 @@ The same from the plot file and log this code writes. FEBio itself agrees with t
 
 The planner's membrane strain energy and FEBio's shell energy, which includes bending, agree only where bending is negligible.
 
-Not listed: the general element variables that are not shell-specific (`PK2 stress`, `PK1 stress`, `infinitesimal strain`, `Almansi strain`, `deformation gradient`, the Cauchy-Green and left stretch tensors, the log's `Fxx`, `Sxx`, `Pxx`, `Hx`, `Vx`, `ex` families and others). Some apply to shells; which do was not read here. Seventeen shell-related names above, in twelve rows, were missing on December 4, more than this step was to build without a choice; MJ chose the energy outputs (below).
+Not listed: the general element variables that are not shell-specific (`PK2 stress`, `PK1 stress`, `infinitesimal strain`, `Almansi strain`, `deformation gradient`, the Cauchy-Green and left stretch tensors, the log's `Sxx`, `Pxx`, `Hx`, `Vx`, `ex` families and others; `Fxx` is written since December 6, 2026, section 3.9). Some apply to shells; which do was not read here. Seventeen shell-related names above, in twelve rows, were missing on December 4, more than this step was to build without a choice; MJ chose the energy outputs (below).
 
 ### 3.7 The outputs of the clip: rigid bodies, connectors, contact traction
 
@@ -227,6 +229,45 @@ Not verified: the reaction of a moved body under sticky or sliding contact, and 
 ### 3.8 A run that fails
 
 FEBio writes each state to the plot file as it converges, so a failed run leaves the states before the failure. Here the states are collected in memory: on a `SolveError` the run attaches them to the error (`err.results`), and the command line writes the plot file and the log data from them, says how many states it wrote, and raises the error. Not written on a failure: the VTKHDF file and the axial force files. `tests/test_run_path.py`, `FailedRun`.
+
+### 3.9 Outputs of the material points: F, position, velocity, acceleration, strain energy density
+
+December 6, 2026 (Handoff AG, piece AG1: 1a, 1b, 1g, 1h). Read in FEBio develop at `a2a2bda`: the log classes `FELogElemDeformationGradientXX` to `ZZ`, `FELogElemPosX` to `Z` and `FELogNodeXAcc` to `ZAcc` (`FEBioMech/FEBioMechData.cpp`), the plot classes `FEPlotElementVelocity`, `FEPlotElementAcceleration` and `FEPlotStrainEnergyDensity` (`FEBioMech/FEBioMechPlot.cpp`), and where the material point values are set: `UpdateElementStress` of `FEElasticSolidDomain`, `FEElasticShellDomain`, `FE3FieldElasticSolidDomain`, and `FEDomain::CreateMaterialPointData`.
+
+| Name | Kind | FEBio | Here |
+| --- | --- | --- | --- |
+| `Fxx`, `Fxy`, ..., `Fzz` | log, element | The mean over the points of `m_F`. **At alpha_f below 1, `m_F` is alpha_f F_t + (1 - alpha_f) F_p**, the deformation the stress is evaluated at, not that of the end of the time step; on a shell the mean is over all points, through the thickness too | The same: a kernel of the brick domain (`deformation_gradient`) at `State.domain_u`, the mean taken on the device |
+| `x`, `y`, `z` | log, element | The mean over the points of `m_rt`, the position of the point at the same configuration (alpha_f x + (1 - alpha_f) x_n) | The same, by the shape functions at the points (`point_values`) |
+| `velocity`, `acceleration` | plot, element | The mean over the points of `m_v` and `m_a`: in a dynamic step alpha_f v + (1 - alpha_f) v_n and alpha_m a + (1 - alpha_m) a_n (so 2 a - a_n with `rhoi` 0). Set only in a dynamic step (`m_update_dynamic`), so zero in a static step and kept from the last dynamic update in a static step after one; but the three-field solid sets them in every step, from the nodal values FEBio's predictor leaves in a static step. `Save` returns false for a rigid part, a truss, a beam and a spring | The same (`State.domain_v`, `State.a_mass`; `State.v_material` and `State.a_material` in a static step after a dynamic one; `Term.static_velocity_update` for the three-field solid) |
+| `ax`, `ay`, `az` | log, node | `FENode::m_at` | The State's acceleration, as `nodal acceleration`: zero in a static step, the predictor's value in a static step after a dynamic one |
+| `strain energy density` | plot, element | The mean over the points of `StrainEnergyDensity`, for a domain of class `FE_DOMAIN_SOLID` with an elastic material: no value for a shell or a rigid part | The same numbers as the log's `sed`, for the solid parts |
+
+Three things FEBio does that are followed:
+
+- **A rigid part's material points are never updated** (`FERigidSolidDomain::Update` does nothing): its `Fxx` to `Fzz` are those of the identity and its `x`, `y`, `z` the reference position of the element (the shape functions at the points times the reference nodes, whose mean over FEBio's rules is the mean of the nodes), while the body moves.
+- **At time zero no update has run**: F is the identity, velocity and acceleration are zero (the initial acceleration of a dynamic step is on the nodes, not the points), and the position is that of `CreateMaterialPointData`, which for a shell is the mean of its nodes and not of the points through the thickness (those are half the thickness away when the nodes are on the front face).
+- **`velocity` and `acceleration` of the plot file are element variables.** The nodal ones are `nodal velocity` and `nodal acceleration`.
+
+- **A linear truss never sets `m_F` or `m_J`** (`FELinearTrussDomain::Update` sets `m_rt`, `m_v`, `m_a`, the stretch and the stress): its `Fxx` to `Fzz` are those of the identity and its `J` is 1 in the log, while its `x`, `y`, `z` are the middle of its ends at alpha_f x + (1 - alpha_f) x_n. The plot's `relative volume` has no truss domain. Followed; the four project 153 inputs log `Fxx` ... `J` over all elements, chordae included (`oe_truss_chords_rhoi05`).
+
+Not built: `Fxx` to `Fzz` and `x`, `y`, `z` for a beam or a spring (FEBio has values there): a record that asks for them on such an element is not written, and the coverage report says so. Solids through `warp.fem` (`solids="warp.fem"`, a choice of the caller) have none of these outputs: the plot leaves the part out and the log writes 0.
+
+Compared with FEBio develop (a2a2bda, MKL Pardiso, 8 threads; `tests/test_element_outputs.py`, the `oe_` cases of `references/small_problems`, `generate_element_outputs.py`, with FEBio's plot file kept with each). The largest difference over every state, relative to the largest FEBio value of the column (log) or variable (plot), CPU and CUDA alike:
+
+| Case | `Fxx` ... | `x`, `y`, `z` | `ax` ... | `velocity`, `acceleration` | `strain energy density` |
+| --- | --- | --- | --- | --- | --- |
+| `oe_block_rhoi05`: one hex8, dynamic, alpha_f 2/3 | 1e-12 or less | 1e-12 or less | 6e-12 | equal (single precision) | equal |
+| `oe_block_midpoint`: the same at alpha_f = alpha_m = 1/2 | 1e-12 or less | 1e-12 or less | 1e-9 | equal | equal |
+| `oe_shell_dynamic_static`: 36 quad4 shells, dynamic at alpha_f 2/3, then static | 1.8e-9 | 1.2e-9 | 1e-11 | equal | no value, as FEBio |
+| `oe_three_field_dynamic_static`: one three-field hex8, dynamic, then static | 4.5e-9 | 4.5e-9 | 1e-12 | equal | 3e-7 |
+| `oe_strip_rigid_block`: a quad4 shell strip, static, and a moved rigid hex8 block | 5e-12 | 4e-15 | 0 | zero in both; none for the block | no value, as FEBio |
+| `oe_truss_chords_rhoi05`: a damped hex8 block held by four linear trusses, alpha_f 2/3 (F identity and J 1 on the trusses) | 9.7e-12 | 1.9e-11 | 9.5e-9 | equal | 4.4e-10 |
+| Suite `dy10`, one hex8, `rhoi` 1 (plot file of the unmodified input) | | | | 4e-14 | equal |
+| Suite `dy14`, one quad4 shell, `rhoi` 1 | | | | 1.1e-10 | no value, as FEBio |
+
+The three-field block's static step converges linearly in both codes (FEBio's damping stiffness), so both stop at `dtol` and its displacements differ by 2e-7. The suite has no input in the solid module that logs `Fxx`, `x`, `y`, `z` of an element or `ax`; `dy10` to `dy15` and other inputs request `strain energy density` (and `dy10` to `dy15` `velocity` and `acceleration`), of which `dy10` and `dy14` run here (`dy12` and `dy15` need the dynamic three-field terms of a material or a shell not built, `bf01` a load not built).
+
+Gradients. F and the positions at the points are kernels on the State with their inputs and outputs declared, as the strain is, so an objective can be built on them on a tape; the velocity and acceleration at the points are the same interpolation kernel on `State.domain_v` and `State.a_mass`. No gradient test covers them yet. The run path takes their means for output only, on the device.
 
 ## 4. How it is built
 
@@ -271,6 +312,7 @@ All four are open. "Built as" is what the code does while they are.
 | Plot and output levels per step | FEBio's plot files, logs and data files of the four `bk_levels_*` cases | State and record times equal; values 1e-9 (log), single precision (plot) | `test_output_levels.py` |
 | VTKHDF | Read back with `vtkHDFReader` | Equal to the results | `test_valve_outputs.py` |
 | Rigid body and connector data, `contact traction` | FEBio develop's files of `ou_rigid_lock`, `ou_strip_moved_block`, `ou_clip_a` | Log 6e-7 of a column's largest value or better; plot single precision (section 3.7) | `test_clip_outputs.py` |
+| `Fxx` to `Fzz`, `x`, `y`, `z` of element_data; `ax`, `ay`, `az`; `velocity`, `acceleration`, `strain energy density` | FEBio develop's logs and plot files of the five `oe_` cases, and its plot files of suite `dy10` and `dy14` | Section 3.9 | `test_element_outputs.py` |
 
 All on CPU and on CUDA. `vo_fold_with_chords` is a new small case: the folded shell strip of `sh_self_contact_fold` with three springs in two discrete sets and the Output section of the closure input. Its reference is FEBio 4.13.0 (source build at `e4df3f8`, no MKL): the log records, the plot file and the data files. Tolerances are those of single precision (plot) and of two Newton solutions converged separately (log), not of round-off.
 
@@ -293,7 +335,7 @@ With FEBio's form of the contact potential (`contact="febio"`, now `"febio-4.13"
 
 ## 7. Open and reserved
 
-- **More names.** Not written, and each needs a value the terms do not hold yet: the log names `ax`, `ay`, `az` (the plot variable `nodal acceleration` is written since); `strain energy density` (`sed` is written since December 4); `contact force`; `contact traction` of `sliding-elastic` with friction; `discrete element strain energy`; the deformation gradient and the other stress and strain measures of the log (`Fxx`, `Sx`, `Pxx`, `hx`); `fiber stretch`. A name that is not written is reported by `inspect`, and the run proceeds.
+- **More names.** Not written, and each needs a value the terms do not hold yet: `contact force`; `contact traction` of `sliding-elastic` with friction; `discrete element strain energy`; the other stress and strain measures of the log (`Sx`, `Pxx`, `hx`); `fiber stretch`. (`ax`, `ay`, `az`, `strain energy density`, `sed` and `Fxx` to `Fzz` are written since; section 3.9.) A name that is not written is reported by `inspect`, and the run proceeds.
 - **A file has not been opened in FEBio Studio** (section 3.5).
 - **`Lagrange strain` of solids through `warp.fem`** (`solids="warp.fem"`). On the default route a tet4 part has it since December 2, 2026 (against the closed form of one deformation gradient per element, `tests/test_tet4_dedicated.py`; not against a FEBio plot file).
 - **Streaming** results to the writer (O3).

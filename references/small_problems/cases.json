@@ -5661,5 +5661,96 @@
    "output_level",
    "node_data"
   ]
+ },
+ {
+  "case": "oe_block_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_truss_chords_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_block_midpoint",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "midpoint",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_shell_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "static after dynamic",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "oe_three_field_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "static after dynamic",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "oe_strip_rigid_block",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "elastic-shell",
+   "rigid",
+   "contact potential"
+  ]
  }
 ]

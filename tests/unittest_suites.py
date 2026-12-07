@@ -219,6 +219,7 @@ DOMAINS = {
         "test_output_levels.py",
         "test_shell_energy.py",
         "test_clip_outputs.py",
+        "test_element_outputs.py",
     ),
     "valve": (
         "test_valve_closure.py",
