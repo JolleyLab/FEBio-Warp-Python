@@ -51,8 +51,11 @@ def prepared_text(path, tol, fixed_grid):
     if fixed_grid:
         text = re.sub(r"\s*<time_stepper\b.*?</time_stepper>", "", text, flags=re.S)
     if tol is not None:
+        steps = max(len(re.findall(r"<solver\b", text)), 1)
         for name in ("dtol", "etol"):
-            text = re.sub(rf"<{name}>[^<]*</{name}>", f"<{name}>{tol!r}</{name}>", text)
+            text, n = re.subn(rf"<{name}>[^<]*</{name}>", f"<{name}>{tol!r}</{name}>", text)
+            if n < steps:
+                raise SystemExit(f"--tol: {n} <{name}> tags for {steps} solver blocks; add the tag to each step")
     return text
 
 
@@ -88,7 +91,8 @@ def main(argv=None):
         "--residual-after",
         type=float,
         default=None,
-        help="start time of the last step: check the residual at its States (else the end only)",
+        help="start time of the last step: check the residual at its States (else the end only); the "
+        "system is set to the last step after the run, so an earlier time checks States against the wrong step",
     )
     parser.add_argument("--residual-every", type=int, default=20, help="every n-th State after --residual-after")
     args = parser.parse_args(argv)
