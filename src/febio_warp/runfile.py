@@ -200,10 +200,22 @@ def apply_control(model, control: dict) -> list:
     return said
 
 
-def resolve_device(name: str | None):
-    """`"auto"` (or None) is Warp's default device: the first GPU where there is one, else the CPU."""
-    if name in (None, "auto"):
-        import warp as wp
+def resolve_device(name: str | None, warn=print):
+    """`"auto"` (or None) is Warp's preferred device: the first GPU where
+    there is one, else the CPU. A GPU this build of Warp cannot compile for
+    (the PyPI wheel is built with CUDA 13, which needs compute capability
+    7.5: a Pascal P100 is refused) gives the CPU, with one line through
+    `warn`, in place of failing at the first kernel. Any other name is
+    returned as it is."""
+    if name not in (None, "auto"):
+        return name
+    import warp as wp
 
-        return str(wp.get_preferred_device())
-    return name
+    device = wp.get_preferred_device()
+    if device.is_cuda:
+        try:
+            device.get_cuda_compile_arch()
+        except RuntimeError as err:
+            warn(f'device "auto": {device.alias} cannot run with this Warp ({err}); running on the CPU')
+            return "cpu"
+    return str(device)

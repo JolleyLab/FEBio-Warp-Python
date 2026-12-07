@@ -203,8 +203,15 @@ a GPU, SciPy's sparse LU on the CPU.
 
 The Warp wheel on PyPI is built with CUDA 13, which runs on GPUs of compute capability 7.5 and
 later. On an older GPU (a Pascal P100, sm_60) Warp stops with "Use a CUDA 12 build of Warp on this
-GPU": install Warp's CUDA 12 wheel of the same version from its releases in place of PyPI's, or run
-on the CPU (`--device cpu`).
+GPU". A run with `device = "auto"` then says so and runs on the CPU. To run on such a GPU, put
+Warp's CUDA 12 wheel of the same version in place of PyPI's after `uv sync`, and run without
+syncing again (a sync restores PyPI's wheel):
+
+```bash
+uv sync --extra dev --extra gpu
+uv pip install "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl"
+uv run --no-sync -m febio_warp run examples/tpvr/small_deploy.toml
+```
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.20.0; see the

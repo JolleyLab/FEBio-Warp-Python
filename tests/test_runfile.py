@@ -137,6 +137,23 @@ class Command(unittest.TestCase):
         self.assertEqual(resolve_device("cpu"), "cpu")
         self.assertIn(resolve_device("auto").split(":")[0], ("cpu", "cuda"))
 
+    def test_auto_falls_back_to_the_cpu_on_an_unsupported_gpu(self):
+        """A GPU this Warp cannot compile for (CUDA 13 on sm_60) gives the CPU and one warning."""
+        import warp as wp
+
+        class Old:
+            is_cuda = True
+            alias = "cuda:0"
+
+            def get_cuda_compile_arch(self):
+                raise RuntimeError("CUDA 13.4 requires sm_75 or higher, but sm_60 (device cuda:0) was specified")
+
+        said = []
+        with mock.patch.object(wp, "get_preferred_device", return_value=Old()):
+            self.assertEqual(resolve_device("auto", warn=said.append), "cpu")
+        self.assertEqual(len(said), 1)
+        self.assertIn("sm_60", said[0])
+
     def test_run_a_run_file(self):
         """`febio_warp run FILE.toml`: the file's preset and [control], the
         command line's device and output after it."""
