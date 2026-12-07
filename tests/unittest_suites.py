@@ -190,6 +190,7 @@ DOMAINS = {
         "test_forward_sensitivity.py",
         "test_gradients_through_anchors.py",
         "test_history_adjoint.py",
+        "test_relative_gradient.py",
         "test_sensitivity_over_steps.py",
         "test_truss_design_gradients.py",
         "test_truss_gradient_table.py",
