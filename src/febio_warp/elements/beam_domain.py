@@ -811,7 +811,7 @@ class BeamDomain(SectionCurves, Term):
             outputs=[out],
             device=self.device,
         )
-        if state.v is not None:
+        if self._inertial(state):
             # A dynamic step: the rate of angular momentum of the sections.
             wp.launch(
                 _inertial_residual,
@@ -820,6 +820,16 @@ class BeamDomain(SectionCurves, Term):
                 outputs=[out],
                 device=self.device,
             )
+
+    def _inertial(self, state: State) -> bool:
+        """A state of a dynamic step. A static step after a dynamic one has
+        a velocity too (analysis/dynamics.py, `static_predictor`: FEBio's
+        predictor runs in every analysis type, for the angular velocity of
+        a beam node as well), but FEBio adds no inertial force there
+        (FESolidSolver2 calls InertialForces in a dynamic analysis only)."""
+        if state.v is None:
+            return False
+        return self.system is None or self.system.time_integration is not None
 
     def mass_coefficients(self) -> np.ndarray:
         """Consistent mass, one number per stiffness block in the order of
@@ -874,7 +884,7 @@ class BeamDomain(SectionCurves, Term):
             outputs=[self.vals],
             device=self.device,
         )
-        if state.v is not None and state.dt > 0.0:
+        if self._inertial(state) and state.dt > 0.0:
             ti = self.system.time_integration
             self._add_inertial_stiffness(state.v, state.a, 1.0 / (ti.beta * state.dt**2), state.dt * ti.gamma)
         return BlockTangent(self.n, self.rows, self.cols, self.vals)

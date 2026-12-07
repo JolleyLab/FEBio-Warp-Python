@@ -304,8 +304,10 @@ So the static state is not that of the loads alone when a `mass damping` load ac
 | Mass damping | `System._static_damping_residual`: the force through the mass blocks, with `v_material` on the blocks of solid and shell domains and `v` on those of three-field solids and trusses (`Term.static_velocity_update`). The reaction force at a prescribed component counts it, as in a dynamic step |
 | Outputs | Velocity and acceleration of the static states are written, as FEBio writes them |
 | Restart | `v_material` is in the state file |
-| Coverage | The row "STATIC after DYNAMIC" says what happens to the velocity and to mass damping. Refused: a model with beams, whose rotation has a predictor of its own |
+| Coverage | The row "STATIC after DYNAMIC" says what happens to the velocity and to mass damping. A model with beams since December 6, 2026 (below) |
 | Gradients | Refused (`run_gradient`, `parameter_gradient`, `run_sensitivity`): the residual of the static step reads a velocity that earlier states set, and no sweep follows that |
+
+**Beams (December 6, 2026; Handoff AJ, AJ6.1).** FEBio's predictor in `FESolidSolver2::PrepStep` runs on the angular velocity and acceleration of a beam node too, in the material frame of the node's rotation; the rule is linear and the frame orthogonal, so it is the spatial rule `static_predictor` already applies to every entry. What was missing was the beam's side: its inertial force and stiffness read `state.v`, which a static step after a dynamic one has, and the step's time integration, which it has not. They are now taken in a dynamic step only, as FEBio calls `InertialForces` in a dynamic analysis only. Against FEBio 4.13.0 (e4df3f8, MKL) on `bm_static_after_dynamic` (the cantilevers of `bm_cantilever_3d`, dynamic, static, dynamic): 1.8e-12 of the largest displacement and FEBio's iterations in each of the 15 time steps, the third step starting from what the predictor left (`tests/test_static_after_dynamic.py`, `BeamTests`). The `invariant-beam` runs the same sequence.
 
 ### What was measured
 

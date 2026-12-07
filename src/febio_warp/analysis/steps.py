@@ -562,31 +562,6 @@ def contact_records(model) -> list:
     return [record for record, _ in records_and_steps(model, "contact")]
 
 
-def static_after_dynamic_rows(model) -> list:
-    """Coverage rows for what a static step after a dynamic one is not built
-    for: a model with beams, whose nodes would keep an angular velocity
-    that FEBio's predictor changes by a rule of its own
-    (FESolidSolver2::PrepStep, "beams"). Empty for any other model."""
-    analyses = [str(s.control.get("analysis", "STATIC")).upper() for s in model.steps]
-    if not any(a == "STATIC" and "DYNAMIC" in analyses[:k] for k, a in enumerate(analyses)):
-        return []
-    rows = []
-    for block in model.mesh.blocks:
-        dom = model.domain_of(block.name)
-        if dom is not None and is_beam(model, block, dom):
-            rows.append(
-                (
-                    "analysis",
-                    "STATIC after DYNAMIC",
-                    NOT_SUPPORTED,
-                    f"part {block.name}",
-                    "a static step after a dynamic one is not built for beams (the angular velocity of a beam "
-                    "node under FEBio's predictor)",
-                )
-            )
-    return rows
-
-
 def inspect_model(model, beams: str = "febio"):
     """The coverage report of this run path: what `build_system` can build.
     `beams` is the choice of the run (analysis/choices.py): with
@@ -610,13 +585,7 @@ def inspect_model(model, beams: str = "febio"):
         three_field_support=is_three_field,
         step_constraints=STEP_CONSTRAINTS,
     )
-    for row in (
-        midpoint_rows(model)
-        + beam_alpha_rows(model)
-        + static_after_dynamic_rows(model)
-        + rigid_body_rows(model)
-        + three_field_shell_rows(model)
-    ):
+    for row in midpoint_rows(model) + beam_alpha_rows(model) + rigid_body_rows(model) + three_field_shell_rows(model):
         report.add(*row)
     return report
 
