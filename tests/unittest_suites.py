@@ -167,6 +167,7 @@ DOMAINS = {
         "test_mass_damping.py",
         "test_run_path_pressure.py",
         "test_tri3_pressure.py",
+        "test_traction_and_pressure_maps.py",
         "test_loads_in_step.py",
         "test_parameter_load_curves.py",
         "test_load_curve_extend.py",
@@ -193,6 +194,7 @@ DOMAINS = {
         "test_step_fields.py",
         "test_two_step_held_map.py",
         "test_idle_dynamic_step.py",
+        "test_initial_conditions.py",
         "test_rigid_dynamics.py",
     ),
     "sensitivity": (

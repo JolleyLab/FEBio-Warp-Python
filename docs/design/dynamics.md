@@ -180,7 +180,7 @@ A step solves R_n(u_n; u_{n-1}, v_{n-1}, a_{n-1}, p) = 0. The reverse sweep is i
 
 - Built since (section 12): alpha_f below 1.
 - Rigid body inertia, for the dilation model.
-- Initial velocity conditions. Neither application input has an `Initial` section.
+- Built since: initial velocity conditions, `velocity` and `shell velocity` ([steps.md](steps.md), section 14).
 
 ## 11. Depends on
 
@@ -260,3 +260,48 @@ At `e71ed382`, four commits past the pin. Of these, `95263fae` touches this sect
 - The shell stiffness, the dilatational stiffness and the midpoint correction are as at the pin.
 
 The references of this section are of 4.13.0 and are compared with `"febio-4.13"`. FEBio at `e71ed382` was not run on them.
+
+## 13. A traction, and a pressure that varies over the surface
+
+December 6, 2026 (Handoff AG, piece AG5). Two surface loads beside the follower pressure, read from FEBio develop at `a2a2bda` and compared with it (MKL Pardiso).
+
+### What FEBio does
+
+| Load | FEBio | Load vector on node a | Stiffness |
+| --- | --- | --- | --- |
+| `traction` | `FETractionLoad`: `scale` (default 1, the parameter that takes the load curve), `traction` (a vector, default zero), `shell_bottom`, `linear` | sum_n w_n H_a (scale lc) t \|dx/dr x dx/ds\|: a fixed direction times the area at the point, of the current facet, or of the reference facet with `linear` 1. With `shell_bottom` on the back face, t reversed | None. `StiffnessMatrix` is empty, also with `linear` 0, where the load does depend on the solution through the area (a TODO in the source says so) |
+| `pressure` given as a map | `<pressure type="map">name</pressure>`: `FEMappedValue` on a `SurfaceData` of the load's surface. The map is an `FESurfaceMap` in its default storage `FMT_MULT`: as many values per facet as the largest facet of the surface has nodes; a row of one value fills them all (`FEBioMeshDataSection4::ParseSurfaceData`). At a point, sum_j H_j v_j over the facet's nodes (`FESurfaceMap::value`) | As the pressure, with p the value at the point times the load curve | As the pressure, with the same value at the point |
+| `pressure` given as math | `type="math"`, or a text that is not a number (the reader then takes "math"): `FEMathValue`, a function of X, Y, Z, the reference position of the point (`m_r0`, set by `FESurface::Init`, on the back face with `shell_bottom`), and t, the current time | The same | The same |
+
+### What was built
+
+- `loads/traction.py`, a term of its own on the shape tables and tangents of `loads/pressure.py` (quad4 and tri3 facets, one surface or mixed). Newton gets zero blocks, as FEBio has no stiffness, so the iterations are FEBio's. `linearize(exact=True)` returns the derivative of the load, the change of the area, -w H_a (scale lc) t (x) [Gr_b (dx/ds x n) + Gs_b (n x dx/dr)], for the adjoint (checked against central differences).
+- `loads/pressure.py` takes a value per point: `values` (F, 4), the value at each integration point (1 for a number, a math expression evaluated there) or, for a map, the values at the facet nodes interpolated in the kernel. The pressure scale is then 1, as FEMappedValue and FEMathValue take the load curve alone. A number runs as before, to the bit (its values are exactly 1). A math expression is evaluated on the host (`model/math_expression.py`, `compile_point_function`), again at each new time if it names t.
+- The reader takes the rows of a `SurfaceData` by `lid` whatever their tag, as FEBio does; FEBio Studio writes `<face>`, and the writer now does too. A scalar `SurfaceData` is reported as a surface map in the coverage report.
+
+### Refused
+
+A traction given as a map or math (`FEParamVec3` with another valuator) or with a load curve on `traction`; a map on another surface than the load's (FEBio would read it by facet number and not check); a map of another storage (`FMT_NODE`) or from a generator (`type` on the `SurfaceData`); rows of one value and rows of several in one map; a math expression with a name other than X, Y, Z, t (FEBio would look it up among parameters and mesh data maps).
+
+### What was measured
+
+FEBio develop at `a2a2bda` (MKL Pardiso, 8 threads), cases of `references/small_problems/generate_loads_initial.py`, references in `febio_dev/`, ten static time steps each (`tests/test_traction_and_pressure_maps.py`):
+
+| Case | What it holds | Iterations per time step, FEBio and here | Agreement (CPU and Quadro RTX 8000) |
+| --- | --- | --- | --- |
+| `bk_traction_hex8` | One hex8, traction on a face | 6, 6, 8, 9, 9, 10, 11, 12, 12, 13; the same | Displacement 1.0e-12, stress 1.9e-12 of the largest value |
+| `bk_traction_tet4` | Six tet4, traction on two tri3 facets | 5, 5, 6, 6, 7, 7, 8, 8, 8, 9; the same | 1.1e-12, 2.5e-12 |
+| `bk_traction_linear_patch` | 2 x 2 x 2 distorted hex8, `linear` 1 | 4 (seven time steps), then 3; the same | 7.0e-13, 1.6e-12 |
+| `sh_traction_bottom` | 18 tri3 shells, `shell_bottom` 1 | 4, 3, then 4; the same | 1.3e-12, 1.6e-12 |
+| `bk_pressure_map_hex8` | One hex8, a map value per facet node | 4, 6, 6, 7, 8, 8, 9, 9, 10, 11; the same | 3.4e-12, 5.0e-13 |
+| `bk_pressure_map_patch` | 2 x 2 x 1 hex8, a map value per facet | 4, 5, 5, 6, 6, 7, 7, 7, 8, 8; the same | 9.1e-13, 5.3e-13 |
+| `bk_pressure_math_tet4` | Six tet4, 0.05*(1+X)*(1-0.3*Y)+0.02*t | 4, 5, 5, 6, 6, 7, 7, 8, 8, 9; the same | 5.2e-13, 1.4e-12 |
+| `bk_pressure_math_untyped` | 2 x 2 x 1 hex8, 0.02+0.1*X*Y without a type | 4, 5, 5, 6, 6, 6, 6, 7, 7, 8; the same | 9.8e-13, 6.7e-13 |
+
+Two FEBio test suite inputs became runnable and agree with the values the suite stores (with `**FEBIO_4_13`): `ma14` (a traction, 10 steps, 60 iterations, norm 2e-13 from FEBio's) and `mi36` (a math pressure, 10 steps, 20 iterations, 7e-13). The other suite inputs with a traction (`ar02`, `mg01`, `ma16`, `mi38`, `te02`, `te04`, `te05`) need other pieces (mesh adaptation, materials, the `ut4-solid` domain, `fixed normal displacement`); the suite has no pressure map.
+
+### Gradients
+
+- Traction: with respect to the three components of `traction` and to `scale` (adjoint against central differences, 1e-6), through the exact tangent above.
+- Pressure: with respect to the scale, as before, and for a map with respect to every value of the map (`"<load name>.values"`, adjoint against central differences, 1e-6). A math expression has no gradient of its own.
+

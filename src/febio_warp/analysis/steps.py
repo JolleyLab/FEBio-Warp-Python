@@ -88,7 +88,7 @@ from ..elements.line_builders import (
     truss_coverage,
     truss_mode_report,
 )
-from ..loads import body_force, mass_damping, nodal_load, pressure
+from ..loads import body_force, mass_damping, nodal_load, pressure, traction
 from ..loads.body_load import parts_of
 from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
@@ -97,6 +97,7 @@ from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.linear.warp_linear import check_available, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
+from . import initial
 from .choices import DEFAULTS, FEBIO, FEBIO_4_13
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
@@ -621,6 +622,7 @@ def inspect_model(model, beams: str = "febio"):
         dynamic_support=dynamic_support,
         contact_support=contact_support,
         constraint_support=constraint_support,
+        initial_support=initial.inspect_condition,
         several_steps=True,
         tied_rigid_nodes=True,
         rigid_body_unknowns=True,
@@ -843,6 +845,7 @@ def with_augmentation(term, dom):
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.
 LOADS = {
     pressure.TYPE: pressure,
+    traction.TYPE: traction,
     nodal_load.TYPE: nodal_load,
     nodal_load.FORCE_TYPE: nodal_load,
     mass_damping.TYPE: mass_damping,
@@ -868,6 +871,8 @@ def select_load(record, model, fields, directors, device, domains=None):
         return body_force.BodyForce(record, model, fields, domains, device)
     if record.type in (nodal_load.TYPE, nodal_load.FORCE_TYPE):
         return nodal_load.NodalLoad(record, model, fields, directors, device)
+    if record.type == traction.TYPE:
+        return traction.TractionLoad(record, model, fields, directors, device)
     return pressure.PressureLoad(record, model, fields, directors, device)
 
 
@@ -1918,6 +1923,8 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 state = initial_state(system, linear_solver)
             else:
                 state = system.state()
+            # The initial velocities of the Initial section (FENodalIC::Activate).
+            initial.apply(system, state)
             states.append(state)
             # A system that has run before: a term with history returns to
             # how it was built (sticky contact would otherwise start with

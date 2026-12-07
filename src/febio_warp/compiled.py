@@ -205,6 +205,7 @@ def inspect(
     dynamic_support=None,
     contact_support=None,
     constraint_support=None,
+    initial_support=None,
     several_steps: bool = False,
     tied_rigid_nodes: bool = False,
     rigid_body_unknowns: bool = False,
@@ -227,6 +228,9 @@ def inspect(
     not a solid material.
     discrete_support: optional function (model) -> list of report rows for the
     Discrete section (springs). Without it the section is not supported.
+    initial_support: optional function (record, model) -> (status, note) for
+    an initial condition of the top-level Initial section. Without it every
+    initial condition is reported as not supported.
     step_constraints: the types of constraint a run path can activate in a
     step (a Constraints section inside a <step>). A type not named is
     reported as not supported there, and with none named the whole section is.
@@ -515,6 +519,19 @@ def inspect(
                 f"{r.attrs.get('name')} on {r.attrs.get('node_set')}",
                 "a nodal map; where it is used is listed separately",
             )
+        elif (
+            r.tag == "SurfaceData"
+            and isinstance(r.value, np.ndarray)
+            and r.attrs.get("type") is None
+            and r.attrs.get("data_type", "scalar") == "scalar"
+        ):
+            rep.add(
+                "mesh data",
+                "SurfaceData, scalar",
+                IMPLEMENTED,
+                f"{r.attrs.get('name')} on {r.attrs.get('surface')}",
+                "a surface map; where it is used is listed separately",
+            )
         elif r.tag == "ElementData" and r.attrs.get("type") == ELEMENT_AXES and r.attrs.get("elem_set") in axis_parts:
             pass  # reported with the part's material, above
         elif r.tag == "ElementData" and (r.attrs.get("name"), r.attrs.get("elem_set")) in map_records:
@@ -608,7 +625,11 @@ def inspect(
                         status, note = NOT_SUPPORTED, "declared in a step: activation by step is not built for it"
                     rep.add("Constraints", c.type or c.tag, status, f"step {step.id}: {c.name or ''}", note)
                 continue
-            rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}")
+            note = ""
+            if r.tag == "Initial":
+                # FENodalIC::Activate writes its values when the step starts.
+                note = "initial conditions declared in a step: only those of the top-level Initial section are built"
+            rep.add(r.tag, r.type or r.tag, NOT_SUPPORTED, f"step {step.id}", note)
     for name, step_id, lost in rotations_returned_to_zero(model):
         # FEBio's rule, followed; said out loud because it moves the body.
         rep.add(
@@ -667,7 +688,11 @@ def inspect(
             for c in r.children:
                 # constraint_support: optional function (record, model) ->
                 # (status, note), or None for a constraint it does not know.
-                known = constraint_support(c, model) if r.tag == "Constraints" and constraint_support else None
+                known = None
+                if r.tag == "Constraints" and constraint_support:
+                    known = constraint_support(c, model)
+                elif r.tag == "Initial" and initial_support:
+                    known = initial_support(c, model)
                 status, note = known if known is not None else (NOT_SUPPORTED, "")
                 rep.add(r.tag, c.type or c.tag, status, c.name or "", note)
     for lc in model.load_controllers:

@@ -5663,6 +5663,108 @@
   ]
  },
  {
+  "case": "bk_traction_hex8",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load"
+  ]
+ },
+ {
+  "case": "bk_traction_tet4",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "tet4",
+   "tri3 facets"
+  ]
+ },
+ {
+  "case": "bk_traction_linear_patch",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "linear"
+  ]
+ },
+ {
+  "case": "sh_traction_bottom",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "shell_bottom",
+   "tri3 shell"
+  ]
+ },
+ {
+  "case": "bk_pressure_map_hex8",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "SurfaceData",
+   "map"
+  ]
+ },
+ {
+  "case": "bk_pressure_map_patch",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "SurfaceData",
+   "map"
+  ]
+ },
+ {
+  "case": "bk_pressure_math_tet4",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "math",
+   "tet4"
+  ]
+ },
+ {
+  "case": "bk_pressure_math_untyped",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "math"
+  ]
+ },
+ {
+  "case": "bk_initial_velocity",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "bk_initial_velocity_damped",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sh_initial_shell_velocity",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC",
+   "shell velocity",
+   "quad4 shell"
+  ]
+ },
+ {
   "case": "oe_block_rhoi05",
   "tier": 2,
   "tags": [

@@ -4411,6 +4411,11 @@ def main() -> None:
 
     cases.update(element_output_cases())
 
+    # A traction, a pressure from a map or a math expression, initial velocities, Handoff AG5 (generate_loads_initial.py).
+    from generate_loads_initial import cases as loads_initial_cases
+
+    cases.update(loads_initial_cases())
+
     index = []
     for name, (text, tier, tags) in cases.items():
         (OUT / f"{name}.feb").write_text(text)
