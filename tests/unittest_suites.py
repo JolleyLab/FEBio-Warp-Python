@@ -167,6 +167,7 @@ DOMAINS = {
         "test_tangent_coloring.py",
         "test_tangent_scale.py",
         "test_measure_newton.py",
+        "test_remesh_frame.py",
         "test_augmentation_hook.py",
     ),
     "analysis": (
@@ -226,6 +227,7 @@ DOMAINS = {
         "test_beyond_febio.py",
         "test_cli.py",
         "test_measure_newton.py",
+        "test_remesh_frame.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_compare_with_reference.py",
