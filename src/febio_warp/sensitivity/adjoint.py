@@ -175,13 +175,14 @@ def adjoint_solve(
             "the sweep over the run (its offset is the state the step starts from): use "
             "sensitivity.over_steps.run_gradient with every state of the run"
         )
-    if state.v_material is not None:
+    if state.v_material is not None and system.damping_loads:
         # A static step after a dynamic one (analysis/dynamics.py,
-        # `static_predictor`): the residual may read a velocity that
-        # earlier states set, a dependence no sweep follows yet.
+        # `static_predictor`) with a mass damping load acting: its residual
+        # reads a velocity that earlier states set, a dependence no sweep
+        # follows yet. Without one the residual reads the displacement only.
         raise NotImplementedError(
-            "gradients through a static step that follows a dynamic one are not built: its state carries the velocity "
-            "the dynamic step left (State.v_material), which a mass damping load reads"
+            "gradients through a static step that follows a dynamic one with a mass damping load acting in it are not "
+            "built: the load reads the velocity the dynamic step left (State.v_material)"
         )
     if getattr(system, "reduction", None) is not None:
         raise NotImplementedError(
