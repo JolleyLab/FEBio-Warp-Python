@@ -144,6 +144,29 @@ def effective_modulus_nitinol(E, v, density, release_time, release_factor, law="
     return Material(model=model, params={"E": E, "v": v}, density=density, schedules={"E": curve})
 
 
+def effective_modulus_nitinol_beam(system, part: str, release_time: float, release_factor: float):
+    """Level 1 nitinol on a beam: E and G of the part's section step to
+    `release_factor` times their value after `release_time` (v held, as
+    `effective_modulus_nitinol` holds it for a solid).
+
+    Acts on a built system (analysis/steps.py, `build_system`), on either
+    beam (`linear-beam` or `invariant-beam`); E and G may carry load curves
+    of the input as well, and the factor multiplies them. On the
+    `invariant-beam` the factor is a parameter with a gradient,
+    "<part>.release_factor" of `system.parameters()`. FEBio's form of the
+    same run is a STEP load curve with the points (release_time, 1) and
+    (a later time, release_factor) on E and on G (elements/beam_domain.py,
+    `SectionCurves`). Returns the beam term.
+    """
+    term = next((t for t in system.terms if t.name == part and hasattr(t, "set_release")), None)
+    if term is None:
+        raise ValueError(f"{part!r} is not a beam part of the system")
+    if getattr(term, "law", None) is not None:
+        raise ValueError(f"{part!r} has a section of fibers with a law, which does not read E: no release")
+    term.set_release(release_time, release_factor)
+    return term
+
+
 def published_tpvr_frame():
     """The device frame material of the six open TPVR inputs (kPa, mm, kg/mm^3)."""
     return Material(

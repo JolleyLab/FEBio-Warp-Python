@@ -137,13 +137,23 @@ _GAUSS = 1.0 / np.sqrt(3.0)
 
 
 @wp.kernel
-def _section_in_use(params: wp.array(dtype=f64), factors: wp.array(dtype=f64), live: wp.array(dtype=f64)):
+def _section_in_use(
+    params: wp.array(dtype=f64),
+    factors: wp.array(dtype=f64),
+    release: wp.array(dtype=f64),
+    released: int,
+    live: wp.array(dtype=f64),
+):
     i = wp.tid()
-    live[i] = params[i] * factors[i]
+    value = params[i] * factors[i]
+    if released != 0 and (i == 1 or i == 2):  # E and G
+        value = value * release[0]
+    live[i] = value
 
 
 class SectionCurves:
-    """FEBio's load curve on a parameter of the section (`<E lc="1">`).
+    """FEBio's load curve on a parameter of the section (`<E lc="1">`), and
+    the release of the simple nitinol level.
 
     FESolver::InitStep calls FEModel::EvaluateLoadParameters before every
     time step: a parameter with a load curve is set to the value of the
@@ -158,29 +168,51 @@ class SectionCurves:
     A curve on the density is refused, and on A, I1 or I2 in a dynamic
     analysis: the mass is a constant of the system (analysis/steps.py,
     `beam_coverage`).
+
+    The release (`set_release`, materials/models/nitinol.py,
+    `effective_modulus_nitinol_beam`): after `release_time` E and G are
+    multiplied by `release_factor`, which is an array of its own, a
+    parameter with a gradient on a beam that has them. FEBio's form is a
+    STEP load curve with the points (release_time, 1) and (any later time,
+    factor) on E and on G: the same numbers.
     """
+
+    release = None
+    release_time = 0.0
+
+    def _make_live(self) -> None:
+        if self.curves or self.release is not None:
+            grad = getattr(self.params, "requires_grad", False)
+            self.live = wp.zeros(len(PARAMETERS), dtype=f64, device=self.device, requires_grad=grad)
+            self._factors = wp.ones(len(PARAMETERS), dtype=f64, device=self.device)
+            self._no_release = wp.ones(1, dtype=f64, device=self.device)
+        else:
+            self.live = self.params
 
     def set_curves(self, curves: dict) -> None:
         """curves: index in `PARAMETERS` -> load controller."""
         self.curves = dict(curves)
-        if self.curves:
-            grad = getattr(self.params, "requires_grad", False)
-            self.live = wp.zeros(len(PARAMETERS), dtype=f64, device=self.device, requires_grad=grad)
-            self._factors = wp.ones(len(PARAMETERS), dtype=f64, device=self.device)
-        else:
-            self.live = self.params
+        self._make_live()
+
+    def set_release(self, release_time: float, release_factor: float) -> None:
+        """E and G times `release_factor` at every time after `release_time`."""
+        grad = getattr(self.params, "requires_grad", False)
+        self.release_time = float(release_time)
+        self.release = wp.array([float(release_factor)], dtype=f64, device=self.device, requires_grad=grad)
+        self._make_live()
 
     def section_at(self, time: float) -> None:
-        if not self.curves:
+        if not self.curves and self.release is None:
             return
         factors = np.ones(len(PARAMETERS))
         for i, curve in self.curves.items():
             factors[i] = curve.value(time)
         self._factors.assign(factors)
+        released = self.release is not None and time > self.release_time
         wp.launch(
             _section_in_use,
             dim=len(PARAMETERS),
-            inputs=[self.params, self._factors],
+            inputs=[self.params, self._factors, self.release if released else self._no_release, int(released)],
             outputs=[self.live],
             device=self.device,
         )

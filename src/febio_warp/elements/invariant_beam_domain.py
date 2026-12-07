@@ -775,6 +775,8 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
 
     def parameters(self) -> dict:
         own = {"section": self.params, "reference_position": self.X}
+        if self.release is not None:
+            own["release_factor"] = self.release
         if self.law is not None:
             own["law"] = self.law_params
         return own
