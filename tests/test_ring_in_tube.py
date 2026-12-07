@@ -311,8 +311,10 @@ class ElasticRing(unittest.TestCase):
 
 def released_round_wire(system):
     """The simple nitinol level: E (and G) times 0.75 once the crimp starts
-    to come off (t > 2), and the section as a round wire of radius WIRE."""
-    effective_modulus_nitinol_beam(system, "Ring", 2.0, RELEASE_FACTOR)
+    to come off (from the first state past t = 2.05, between two time steps so
+    that rounding of the time does not decide the state), and the section as a
+    round wire of radius WIRE."""
+    effective_modulus_nitinol_beam(system, "Ring", 2.05, RELEASE_FACTOR)
     round_wire(system, "Ring", WIRE)
 
 

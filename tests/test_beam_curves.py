@@ -79,6 +79,14 @@ class FebioAgreement(unittest.TestCase):
         self.check("bm_cantilever_curves_dynamic")
 
 
+WEIGHT = '\t\t<body_load name="weight" type="const"><x>0</x><y>0</y><z>-0.01</z></body_load>\n\t</Loads>'
+
+
+def with_weight(text):
+    """The text with a body force on every part (the body force reads the mass once, at the input's A)."""
+    return text.replace("\t</Loads>", WEIGHT, 1)
+
+
 class Coverage(unittest.TestCase):
     def status(self, model, name):
         return [e.status for e in inspect_model(model).entries if e.febio_name == name]
@@ -95,6 +103,12 @@ class Coverage(unittest.TestCase):
             self.assertIn(NOT_SUPPORTED, self.status(model, name), name)
         for name in ("E", "G", "A1", "A2"):
             self.assertNotIn(NOT_SUPPORTED, self.status(model, name), name)
+
+    def test_a_curve_on_A_with_a_body_force_is_refused(self):
+        text = with_weight(cantilever(STEP)).replace("<A>1</A>", '<A lc="2">1</A>')
+        report = inspect_model(read_feb_string(text))
+        self.assertIn(NOT_SUPPORTED, [e.status for e in report.entries if e.febio_name == "A"])
+        self.assertFalse(report.runnable)
 
     def test_a_missing_curve_is_refused(self):
         _, model = load("bm_cantilever_curves")
@@ -319,6 +333,11 @@ class RoundWire(unittest.TestCase):
         self.assertLess(abs(found - expected), 1e-6 * abs(expected))
         # The section's own A to I2 no longer act: their gradient is zero.
         np.testing.assert_array_equal(np.asarray(gradients["Wire.section"])[3:], 0.0)
+
+    def test_a_body_force_is_refused(self):
+        system = build_system(read_feb_string(with_weight(cantilever(STEP))), device=DEVICE)
+        with self.assertRaisesRegex(ValueError, "body force"):
+            round_wire(system, "Wire", WIRE)
 
     def test_a_dynamic_analysis_is_refused(self):
         text = cantilever(ONE).replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>")

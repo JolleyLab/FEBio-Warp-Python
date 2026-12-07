@@ -89,6 +89,7 @@ from ..elements.line_builders import (
     truss_mode_report,
 )
 from ..loads import body_force, mass_damping, nodal_load, pressure
+from ..loads.body_load import parts_of
 from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
@@ -134,6 +135,14 @@ def is_invariant_beam(block, dom, beams: str = "febio") -> bool:
     if block.febio_type != "line2":
         return False
     return asked == invariant_beam_domain.TYPE or (beams == "invariant" and asked in (None, beam_domain.TYPE))
+
+
+def body_force_on(model, part: str) -> bool:
+    """Whether a body force of the model, or of one of its steps, acts on the part."""
+    records = [*model.loads, *(r for step in model.steps for r in step.loads)]
+    return any(
+        r.type in (body_force.TYPE, body_force.GENERIC_TYPE) and part in (parts_of(r, model) or ()) for r in records
+    )
 
 
 def beam_coverage(model, block, dom, beams: str = "febio") -> list:
@@ -194,9 +203,22 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
         lc = c.attrs.get("lc")
         if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)):
             rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", ""))
+        elif lc and not str(lc).isdigit():
+            rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc!r}"))
         elif lc and not any(curve.id == int(lc) for curve in model.load_controllers):
             rows.append(
                 ("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc} not found")
+            )
+        elif lc and c.tag == "A" and body_force_on(model, block.name):
+            # The body force reads the mass once, at the input's A.
+            rows.append(
+                (
+                    "material parameter",
+                    c.tag,
+                    NOT_SUPPORTED,
+                    f"material {material.name}",
+                    "on a load curve with a body force on the part: the force would not follow it",
+                )
             )
         elif lc and (c.tag == "density" or (dynamic and c.tag in ("A", "I1", "I2"))):
             # The mass is a constant of the system (beam_domain.SectionCurves).

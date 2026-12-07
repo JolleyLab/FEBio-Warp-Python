@@ -174,8 +174,8 @@ def round_wire(system, part: str, radius: float):
     with a gradient through all five, "<part>.wire_radius" of
     `system.parameters()`. FEBio's form is the five numbers in the input.
 
-    Static analyses only: the mass reads A, I1 and I2, and its dependence on
-    the radius carries no gradient. Returns the beam term.
+    Static analyses without a body force on the part only: the mass reads A,
+    I1 and I2, and its dependence on the radius carries no gradient. Returns the beam term.
     """
     from ...analysis.dynamics import is_dynamic
 
@@ -186,6 +186,10 @@ def round_wire(system, part: str, radius: float):
         raise ValueError(f"{part!r} has a section of fibers with a law, whose radius is its own: no round wire")
     if is_dynamic(system.model):
         raise ValueError("a round wire by its radius is for a static analysis: the mass reads A, I1 and I2")
+    from ...analysis.steps import body_force_on
+
+    if body_force_on(system.model, part):
+        raise ValueError("a round wire by its radius: a body force on the part reads the mass at the input's A")
     term.set_wire_radius(radius)
     return term
 
