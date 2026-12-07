@@ -23,6 +23,11 @@ gradient (docs/design/sensitivity.md, section 15). Nothing is chosen for
 the model here: `--preset` names one of the presets, and `--choice ARG=VALUE`
 (repeat) changes one area of it.
 
+A static run without history gives the gradient at its last state
+(`parameter_gradient`). What the reverse sweep does not follow it refuses
+after the forward run (rigid bodies among them: sensitivity/over_steps.py),
+so try an input on a short version of itself first.
+
 An input without the named sets takes them from `--node-sets FILE`, a JSON
 object of set name to node ids of that input. Rows of `State.u` are field
 entries (`system.fields.entries_of("displacement")`), not node numbers.
@@ -42,14 +47,19 @@ from febio_warp.analysis.choices import PRESETS
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb_string
+from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 
 
 def prepared_text(path, tol, fixed_grid):
     """The input with its tolerances set to `tol`, and its time steppers removed for a fixed grid."""
-    text = open(path, encoding="latin-1").read()
+    with open(path, encoding="latin-1") as f:
+        text = f.read()
+    # Comments are left out, so that a commented-out tag is neither set nor counted.
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     if fixed_grid:
-        text = re.sub(r"\s*<time_stepper\b.*?</time_stepper>", "", text, flags=re.S)
+        text = re.sub(r"\s*<time_stepper\b[^>]*/>", "", text)
+        text = re.sub(r"\s*<time_stepper(\s[^>]*)?>.*?</time_stepper>", "", text, flags=re.S)
     if tol is not None:
         steps = max(len(re.findall(r"<solver\b", text)), 1)
         for name in ("dtol", "etol"):
@@ -61,13 +71,19 @@ def prepared_text(path, tol, fixed_grid):
 
 def node_rows(model, names, node_sets_file):
     """Mesh indices of each named set, from the input or from a file of node ids."""
-    given = json.load(open(node_sets_file)) if node_sets_file else {}
+    given = {}
+    if node_sets_file:
+        with open(node_sets_file) as f:
+            given = json.load(f)
     rows = {}
     for name in names:
         if name in model.mesh.node_sets:
             rows[name] = np.asarray(model.mesh.node_set_indices(name))
         elif name in given:
-            rows[name] = np.asarray(model.mesh.node_index(given[name]))
+            try:
+                rows[name] = np.asarray(model.mesh.node_index(given[name]))
+            except (KeyError, ValueError) as err:
+                raise SystemExit(f"--node-sets {name!r}: a node id not in the input ({err})") from err
         else:
             raise SystemExit(f"no node set {name!r} in the input or in --node-sets")
     return rows
@@ -79,7 +95,9 @@ def main(argv=None):
     parser.add_argument("input")
     parser.add_argument("out")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--tol", type=float, default=None, help="dtol and etol of every step")
+    parser.add_argument(
+        "--tol", type=float, default=None, help="dtol and etol of every step (set: a looser value loosens them)"
+    )
     parser.add_argument("--keep-steppers", action="store_true", help="keep the input's time steppers")
     parser.add_argument("--preset", choices=sorted(PRESETS), required=True)
     parser.add_argument("--choice", action="append", default=[], metavar="ARG=VALUE", help="one area (repeat)")
@@ -100,19 +118,30 @@ def main(argv=None):
     model = read_feb_string(prepared_text(args.input, args.tol, not args.keep_steppers))
     chosen = dict(PRESETS[args.preset])
     for item in args.choice:
-        name, _, value = item.partition("=")
-        if name not in chosen:
-            raise SystemExit(f"--choice {item!r}: no area {name!r}")
-        chosen[name] = check_choice(name, value)
+        name, sep, value = item.partition("=")
+        if not sep or name not in chosen:
+            raise SystemExit(f"--choice {item!r}: give AREA=VALUE with one of the areas {sorted(chosen)}")
+        try:
+            chosen[name] = check_choice(name, value)
+        except ValueError as err:
+            raise SystemExit(f"--choice {item!r}: {err}") from err
     system = build_system(model, device=args.device, **chosen)
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)
     info = {"input": args.input, "tol": args.tol, "mode": args.mode, "preset": args.preset, "choices": chosen}
     wanted = lambda key: not args.parameter or any(p in key for p in args.parameter)
+    if args.parameter and not any(wanted(k) for k in params):
+        raise SystemExit(f"--parameter {args.parameter}: no parameter matches; the keys are {sorted(params)}")
 
     for key, index, rel, sign in args.move:
+        if key not in params:
+            raise SystemExit(f"--move {key!r}: no such parameter; the keys are {sorted(params)}")
         a = params[key].numpy().copy()
+        if not 0 <= int(index) < a.size:
+            raise SystemExit(f"--move {key} {index}: the array has {a.size} entries")
+        if float(sign) not in (1.0, -1.0):
+            raise SystemExit(f"--move SIGN is +1 or -1, got {sign}")
         a.reshape(-1)[int(index)] *= 1.0 + float(sign) * float(rel)
         params[key].assign(a)
     info["moved"] = args.move
@@ -145,7 +174,13 @@ def main(argv=None):
             norm = np.linalg.norm(ui, axis=1, keepdims=True)
             seed[disp[rows]] = np.divide(ui, norm, out=np.zeros_like(ui), where=norm > 0)
             t0 = time.time()
-            g = run_gradient(system, states, {-1: seed})
+            try:
+                g = run_gradient(system, states, {-1: seed})
+            except ValueError as err:
+                if "any other static run needs only parameter_gradient" not in str(err):
+                    raise
+                # A static run without history: the gradient at its last state is that of the run.
+                g = parameter_gradient(system, states[-1], seed)[0]
             wp.synchronize()
             info["sweep s"][name] = time.time() - t0
             info["gradients"][name] = {k: np.asarray(v).reshape(-1).tolist() for k, v in g.items() if wanted(k)}

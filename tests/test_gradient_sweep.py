@@ -46,5 +46,69 @@ class GradientSweep(unittest.TestCase):
         self.assertTrue(all(k.startswith("Part1.") for k in grad["values"]))
 
 
+class Arguments(unittest.TestCase):
+    """The tool's refusals and `--node-sets`, without a run where it can refuse first."""
+
+    def test_node_sets_from_a_file(self):
+        """A set the input lacks, named by node ids in a JSON file, gives the
+        output of the input's own set."""
+        from febio_warp.io import read_feb
+
+        model = read_feb(str(INPUT))
+        ids = [int(model.mesh.node_ids[i]) for i in model.mesh.node_set_indices("y0")]
+        main = tool().main
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            (out / "sets.json").write_text(json.dumps({"same": ids}))
+            common = ["--preset", "febio", "--device", DEVICE, "--tol", "1e-10"]
+            main(["fd", str(INPUT), str(out / "a.json"), *common, "--output", "y0"])
+            main(
+                [
+                    "fd",
+                    str(INPUT),
+                    str(out / "b.json"),
+                    *common,
+                    "--output",
+                    "same",
+                    "--node-sets",
+                    str(out / "sets.json"),
+                ]
+            )
+            a = json.loads((out / "a.json").read_text())["J"]["y0"]
+            b = json.loads((out / "b.json").read_text())["J"]["same"]
+        self.assertEqual(a, b)
+
+    def test_refusals(self):
+        main = tool().main
+        base = ["fd", str(INPUT), "x.json", "--preset", "febio", "--device", DEVICE, "--output", "y0"]
+        for extra in (
+            ["--choice", "beams"],
+            ["--choice", "beams=zzz"],
+            ["--move", "nothing.material", "0", "1e-3", "1"],
+            ["--move", "Part1.material", "99", "1e-3", "1"],
+            ["--move", "Part1.material", "0", "1e-3", "0.5"],
+            ["--parameter", "zzz"],
+            ["--output", "no_such_set"],
+        ):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                main([*base, *extra])
+
+    def test_tolerance_tags(self):
+        """A commented-out tag is not counted; a self-closing time stepper goes without taking a step with it."""
+        prepared = tool().prepared_text
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "in.feb"
+            path.write_text(
+                "<febio_spec><Control><time_stepper/><solver><!-- <dtol>1</dtol> --><etol>1</etol></solver></Control>"
+                "<Step><step><Control><time_stepper><dtmax>1</dtmax></time_stepper><solver><dtol>1</dtol>"
+                "<etol>1</etol></solver></Control></step></Step></febio_spec>"
+            )
+            with self.assertRaises(SystemExit):
+                prepared(path, 1e-4, True)  # the first solver has no dtol
+            text = prepared(path, None, True)
+        self.assertNotIn("time_stepper", text)
+        self.assertIn("<step><Control><solver><dtol>1</dtol>", text.replace("\n", "").replace(" ", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
