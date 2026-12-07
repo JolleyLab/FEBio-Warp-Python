@@ -950,12 +950,13 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         device=device,
     )
     # Nodes of a rigid body that the input moves are prescribed too.
-    any_prescribed = bool(fields.prescribed) or bool(fields.rigid)
+    rigid_acting = fields.rigid_acting()
+    any_prescribed = bool(fields.prescribed) or bool(rigid_acting)
     # The increment the first right-hand side takes, K du. For the nodes of
     # a rigid body FEBio takes it linear in the rotation increment, while
     # the nodes move by the rotation itself (FieldTable.rigid_first_increments).
     du_first = du_p
-    if fields.rigid:
+    if rigid_acting:
         host = du_p.numpy().copy()
         for entries, increment in fields.rigid_first_increments(system.model, state0.step, state0.time, time):
             host[entries] = increment

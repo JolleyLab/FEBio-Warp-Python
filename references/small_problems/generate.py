@@ -4326,6 +4326,22 @@ def main() -> None:
     from generate_rigid_shells import cases as rigid_shell_cases
 
     cases.update(rigid_shell_cases())
+    # The pieces around the clip, Handoff AG4 (generate_clip_adjacent.py).
+    from generate_clip_adjacent import cases as clip_adjacent_cases
+
+    cases.update(clip_adjacent_cases())
+    # Sliding-elastic with tri3 facets, Handoff AG4 4c (generate_sliding_tri3.py).
+    from generate_sliding_tri3 import cases as sliding_tri3_cases
+
+    cases.update(sliding_tri3_cases())
+    # A `rigid` node set declared in a step, Handoff AG4 4a (generate_rigid_nodes_in_step.py).
+    from generate_rigid_nodes_in_step import cases as rigid_nodes_in_step_cases
+
+    cases.update(rigid_nodes_in_step_cases())
+    # Sticky contact by augmented Lagrangian, Handoff AG4e (generate_sticky_auglag.py).
+    from generate_sticky_auglag import cases as sticky_auglag_cases
+
+    cases.update(sticky_auglag_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

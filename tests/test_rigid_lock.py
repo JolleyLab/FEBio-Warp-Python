@@ -23,10 +23,12 @@ arms to the base at the last stage of the clip procedure (Handoff T, T2).
 In each: FEBio's iterations in every time step and its logged displacement
 and stress. Measured December 4, 2026, CPU: within 3.1e-12 of the largest
 value. Two choices of the tangent were settled on these runs. FEBio's
-skyline matrix keeps the upper triangle of the lock's matrix, which is not
-symmetric: with the lower one mirrored the iterations of penalty (the last
-three steps, 6 against 5) and auglag_bfgs differ, and with the matrix whole
-those of auglag_bfgs (17 against 16 in the first step of the lock). And the
+symmetric matrix keeps one triangle of the lock's matrix, which is not
+symmetric: the lower with MKL Pardiso, which this code follows and the
+references are made with (FEBio 4.13.0 with Pardiso, remade December 6,
+2026), the upper with the skyline solver; the two builds give the same
+answer within 2e-9 and differ by an iteration here and there. With the
+matrix whole the iterations of auglag_bfgs differ from either. And the
 columns of the lock on the components the input prescribes go to the
 right-hand side: without them penalty takes 6 iterations in every time step
 of step 2, FEBio 5.
@@ -49,11 +51,11 @@ from febio_warp.output.logdata import log_records, record_values
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 STEP_1 = [1, 1, 1, 1, 1]
-#: FEBio 4.13.0's iterations in each time step.
+#: FEBio 4.13.0's iterations in each time step (built with MKL Pardiso).
 FEBIO_ITERATIONS = {
-    "rl_lock_penalty": STEP_1 + [6] + [5] * 9,
+    "rl_lock_penalty": STEP_1 + [6] + [5] * 6 + [6] * 3,
     "rl_lock_auglag": STEP_1 + [12] + [3] * 9,
-    "rl_lock_auglag_bfgs": STEP_1 + [16, 10, 10] + [11] * 7,
+    "rl_lock_auglag_bfgs": STEP_1 + [15, 10, 10, 10] + [11] * 6,
     "rl_lock_free_pair": STEP_1 + [11, 9, 8, 7, 6, 6, 5, 5, 4, 3],
     "rl_lock_free_pair_swapped": STEP_1 + [11, 9, 8, 7, 6, 6, 5, 5, 4, 3],
 }

@@ -1706,6 +1706,291 @@
   ]
  },
  {
+  "case": "ap_blocks_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks"
+  ]
+ },
+ {
+  "case": "ap_blocks_lee_sacks_scaled",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks",
+   "tangent_scale"
+  ]
+ },
+ {
+  "case": "ap_blocks_mooney",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "Mooney-Rivlin",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "rb_spin_initial",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity"
+  ]
+ },
+ {
+  "case": "rb_spin_initial_from_zero",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity",
+   "initial accelerations"
+  ]
+ },
+ {
+  "case": "cp_patch_laugon",
+  "tier": 1,
+  "tags": [
+   "contact potential",
+   "laugon"
+  ]
+ },
+ {
+  "case": "rb_lid_static_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_follow",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "rigid_force FOLLOW",
+   "several steps"
+  ]
+ },
+ {
+  "case": "st_wedges_press",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_primary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_secondary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_two_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass"
+  ]
+ },
+ {
+  "case": "st_blocks_mixed",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass",
+   "quad4"
+  ]
+ },
+ {
+  "case": "st_blocks_tension",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "tension",
+   "offset"
+  ]
+ },
+ {
+  "case": "rn_grab_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_grab_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_release_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_release_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_grab_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_grab_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "sa_block_on_slab",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "deformable primary",
+   "solid secondary"
+  ]
+ },
+ {
+  "case": "sa_block_released",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "max_traction",
+   "snap_tol"
+  ]
+ },
+ {
+  "case": "sa_grasp_quad4",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "rigid body",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "sa_mc_clip_c",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "ou_rigid_lock",
   "tier": 2,
   "tags": [

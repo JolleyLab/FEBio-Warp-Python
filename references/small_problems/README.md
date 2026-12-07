@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Five hundred and four small FEBio 4.0 input files for features the FEBio test suite
+Five hundred and thirty-one small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -31,7 +31,16 @@ workstation: FEBio 4.13.0 from source at commit `e4df3f8`, GCC 11.5, no MKL,
 skyline solver, one thread (MJ, November 29, 2026: the build used so far, to be
 refined as needed). Older references name a GCC 13 build of the same commit or
 of `552138d`; where a case has been remade with the pinned build its values did
-not change (`ch_truss_chords`). They are not remade for the build string alone. The seven references of `se_patch_to_target`, `se_patch_to_target_flipped`,
+not change (`ch_truss_chords`). They are not remade for the build string alone.
+
+**Since December 6, 2026 the baseline is MKL Pardiso** (MJ: FEBio's release solver, and faster; the
+answers are the same): new and remade references come from FEBio 4.13.0 at the same commit built with
+MKL Pardiso, one thread. Where a term's stiffness is not symmetric and the input asks for a symmetric
+one, Pardiso keeps the lower triangle and the skyline solver the upper, so the iterations can differ
+by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
+`bk_rigid_lid_dynamic`, `bk_rigid_lid_target_dynamic`, `bk_rigid_lid_joint`, `st_grasp_free_arm`
+and the five `rl_lock_` cases) were remade with the Pardiso build that day, and differ from the
+skyline ones by 1e-13 to 2.6e-8. Skyline references of other cases stay. The seven references of `se_patch_to_target`, `se_patch_to_target_flipped`,
 `se_patch_to_quad_target`, `sh_annulus_map` and the three `sl_` inputs were remade with the pinned
 build on December 4, 2026, when `generate.py` began to take its comments from the docstrings without
 their indentation (the same on every Python version); only the comment of each input changed, and
