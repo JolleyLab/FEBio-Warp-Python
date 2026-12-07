@@ -472,6 +472,11 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     #: iterate adds to: not FEBio's rule for a beam node (the module
     #: docstring). The system reads this (assembly/system.py).
     additive_rotations = True
+    #: It offers a tangent without the geometric part (`linearize`,
+    #: `material_only`), which Newton takes for an increment that is not a
+    #: direction of descent (solvers/nonlinear/newton.py, `_solve_step`).
+    material_tangent = True
+    material_only = False
 
     def __init__(
         self,
@@ -693,22 +698,28 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
             _strains, dim=self.count, inputs=[*geometry, self._zero], outputs=[data["Gamma"], data["Kappa"]], **dev
         )
         self._section(data, start, trial)
-        # The geometric part: the force at fixed resultants, on a tape.
-        tape = wp.Tape()
-        with tape:
-            wp.launch(
-                _forces,
-                dim=self.count,
-                inputs=[*geometry, de, data["N"], data["M"]],
-                outputs=[data["fe"], data["t"], data["m"], data["frame"]],
-                **dev,
-            )
-        for slot, component, seed in self._seeds:
-            tape.backward(grads={data["fe"]: seed})
-            wp.launch(
-                _write_row, dim=(self.count, SLOTS), inputs=[de.grad, slot, component], outputs=[self.vals], **dev
-            )
-            tape.zero()
+        if self.material_only and not exact:
+            # G D G^T / L alone, symmetric and positive semidefinite: what
+            # Newton reforms with when the exact tangent gave an increment
+            # that is not a direction of descent. Never for the adjoint.
+            self.vals.zero_()
+        else:
+            # The geometric part: the force at fixed resultants, on a tape.
+            tape = wp.Tape()
+            with tape:
+                wp.launch(
+                    _forces,
+                    dim=self.count,
+                    inputs=[*geometry, de, data["N"], data["M"]],
+                    outputs=[data["fe"], data["t"], data["m"], data["frame"]],
+                    **dev,
+                )
+            for slot, component, seed in self._seeds:
+                tape.backward(grads={data["fe"]: seed})
+                wp.launch(
+                    _write_row, dim=(self.count, SLOTS), inputs=[de.grad, slot, component], outputs=[self.vals], **dev
+                )
+                tape.zero()
         # The material part: the columns of G, then G D G^T / L.
         scratch = self._new_data()
         for k, (N, M) in enumerate(self._units):
