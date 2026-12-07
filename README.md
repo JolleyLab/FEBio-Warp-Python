@@ -201,6 +201,11 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
 a GPU, SciPy's sparse LU on the CPU.
 
+The Warp wheel on PyPI is built with CUDA 13, which runs on GPUs of compute capability 7.5 and
+later. On an older GPU (a Pascal P100, sm_60) Warp stops with "Use a CUDA 12 build of Warp on this
+GPU": install Warp's CUDA 12 wheel of the same version from its releases in place of PyPI's, or run
+on the CPU (`--device cpu`).
+
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.20.0; see the
 [Warp installation guide](https://nvidia.github.io/warp/v1.20/user_guide/installation.html).
