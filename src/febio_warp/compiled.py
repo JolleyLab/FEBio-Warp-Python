@@ -460,6 +460,7 @@ def inspect(
     # Shells that share nodes with solid elements. FEBio then ties the solid to
     # the shell's back face (FESSIShellDomain::FindSSI), which is not done here.
     shell_nodes, solid_nodes = set(), set()
+    rigid_names = set(rigid_materials(model))
     for block in model.mesh.blocks:
         try:
             kind = model.domain_of(block.name).kind
@@ -467,7 +468,10 @@ def inspect(
             continue
         nodes = set(np.unique(block.connectivity).tolist())
         if kind == "ShellDomain":
-            shell_nodes |= nodes
+            # A rigid shell part (FERigidShellDomain) is not an SSI shell
+            # domain and ties nothing: a body of solid and shell parts.
+            if model.domain_of(block.name).material not in rigid_names:
+                shell_nodes |= nodes
         elif kind == "SolidDomain":
             # FindSSI looks at solid domains only. A truss or a spring that
             # shares a node with a shell acts on the node's `displacement`
@@ -1115,8 +1119,11 @@ def shell_directors(model: Model) -> np.ndarray | None:
     any_shell = False
     for block in mesh.blocks:
         dom = model.domain_of(block.name)
-        if dom.kind != "ShellDomain" or dom.material in fixed_rigid_materials(model):
-            continue  # a fixed rigid part is geometry, not a shell
+        if dom.kind != "ShellDomain" or dom.material in rigid_materials(model):
+            # A rigid shell part has no director (FERigidShellDomain adds no
+            # shell unknowns); one that shares nodes with a deformable shell
+            # and moves is refused (constraints/rigid_parts.py).
+            continue
         any_shell = True
         h = shell_thickness(model, block)
         n = block.connectivity.shape[1]

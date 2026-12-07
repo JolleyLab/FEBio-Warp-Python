@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Four hundred and ninety-seven small FEBio 4.0 input files for features the FEBio test suite
+Five hundred and four small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -215,6 +215,11 @@ the outputs of the clip, written by `generate_clip_outputs.py`: `rl_lock_auglag`
 and the log records `rigid_body_data` and `rigid_connector_data`, as `ou_rigid_lock`, `ou_strip_moved_block`
 and `ou_clip_a`, each with FEBio develop's plot file and data files kept (`febio_dev/`, at `a2a2bdac`, 8 threads;
 `tests/test_clip_outputs.py`; docs/design/output.md, section 3.7);
+rigid bodies of shell elements, written by `generate_rigid_shells.py` from those inputs with a rigid hex8 part
+replaced by the tri3 shell of its outer surface (thickness 1, a placeholder): `rs_strip_moved_shell`,
+`rs_strip_joined_shell`, `rs_strip_joined_mixed` (the block and its shell as one body) and the mini clip with
+tri3 shell arms through its four stages, `rs_clip_a` to `rs_clip_d` (`febio_dev/`, at `a2a2bdac`, 8 threads;
+`tests/test_rigid_shells.py`; docs/design/rigid_bodies.md, section 16);
 material axes per element from `ElementData`, `bk_hgo_element_axes` (eight hex8 of HGO unconstrained with
 eight frames; `tests/test_element_axes.py`, same build; docs/design/materials.md, "Per-element material axes");
 two contact inputs, `bk_contact_potential_patch` and `sh_self_contact_fold`

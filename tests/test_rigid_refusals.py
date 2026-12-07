@@ -213,17 +213,30 @@ class RefusalTests(unittest.TestCase):
         self.refused(model, "lid", "Rigid entry <rigid_load> is not read")
 
     def test_a_rigid_shell_part_that_moves(self):
-        """`se_patch_to_target` has a fixed rigid shell surface, which is
-        read. Moved, it is refused: the director of a rigid shell node is
-        not turned here."""
+        """`se_patch_to_target` has a fixed rigid shell surface. Moved, it is
+        read since December 6, 2026 (Handoff AG3: a rigid shell node has no
+        shell unknowns, as in FEBio; tests/test_rigid_shells.py). A rigid
+        shell part that shares a node with a deformable shell is refused: FEBio
+        clamps the director there, which is not built."""
         base = load("se_patch_to_target")
-        for kind, dof in ((rigid_parts.DISPLACEMENT, "z"), (rigid_parts.ROTATION, "Rw")):
-            model = copy.deepcopy(base)
-            rigid_section(model).children.append(prescribed("push", kind, "target", dof))
-            self.refused(model, "target", "a rigid shell part that moves")
-            report = inspect_model(model)
-            self.assertFalse(report.runnable)
-            self.assertIn("a rigid shell part that moves", report.table())
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.DISPLACEMENT, "target", "z"))
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertIn("target", motions)
+        self.assertNotIn("target", problems)
+        # Turned, it needs a center: this surface has no thickness in the
+        # input, so no volume (FEBio gives it zero mass and puts its center
+        # at the origin), and no center_of_mass.
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.ROTATION, "target", "Rw"))
+        self.refused(model, "target", "has no volume")
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.DISPLACEMENT, "target", "z"))
+        deformable = next(b for b in model.mesh.blocks if model.domain_of(b.name).material != "target")
+        target = next(b for b in model.mesh.blocks if model.domain_of(b.name).material == "target")
+        target.connectivity[0, 0] = deformable.connectivity[0, 0]
+        self.refused(model, "target", "shares nodes with a deformable shell")
+        self.assertFalse(inspect_model(model).runnable)
 
 
 # A unit cube cut into five tetrahedra (four at corners, of volume 1/6, and

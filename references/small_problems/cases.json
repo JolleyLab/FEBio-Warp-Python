@@ -1741,6 +1741,84 @@
   ]
  },
  {
+  "case": "rs_strip_moved_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid_displacement",
+   "rigid_rotation",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_mixed",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "mixed rigid body"
+  ]
+ },
+ {
+  "case": "rs_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_b",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_c",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky"
+  ]
+ },
+ {
+  "case": "rs_clip_d",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [
