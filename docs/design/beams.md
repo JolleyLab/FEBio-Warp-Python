@@ -256,6 +256,8 @@ Not built for it: friction, an augmented Lagrangian, a penalty on a load curve.
 
 **A round wire as one number (December 6, 2026; AJ4.3).** `nitinol.round_wire(system, part, radius)` gives the section A = A1 = A2 = pi r^2 (shear areas equal to A, as the baseline TPVR frame has them; r = 0.1875 gives its numbers) and I1 = I2 = pi r^4 / 4, formed from the radius in the kernel of the section in use, so that on the `invariant-beam` the radius `<part>.wire_radius` carries a gradient through all five. The same as the five numbers in the input to 1e-12 on both beams; the gradient against central differences of runs to 1e-6. Static analyses only (the mass reads A, I1, I2 and its dependence on the radius carries no gradient); rectangular struts later.
 
+**Both on the ring in the tube (AJ4.4).** The elastic ring of `tests/test_ring_in_tube.py` with a release at t = 2 (factor 0.75) and its section as a round wire of radius 0.25: the release opens the vessel less, and the gradient of the deployed mean radius with respect to the wire's E, the release factor and the wire radius, by the adjoint of the last state, agrees with central differences of runs to 1e-5 relative (`ReleasedRing`, comprehensive tier).
+
 ## 13. Toward a beam-based TPVR expansion (December 2, 2026)
 
 MJ: do the ring; think about the ideal contact for thin wires, which in practice are often covered by cloth that does not let them move through tissue as easily; start to think about friction; then explore step by step toward a beam-based TPVR expansion like the tet-meshed models of the FEBio model repository, with a simple vessel first and HGO later. Keep it simple and incremental; not the full TPVR yet.

@@ -52,11 +52,18 @@ is the ring alone. Those are tested in tests/test_rigid_cylinder.py.
 import unittest
 
 import numpy as np
-from support import DEVICE, all_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb_string
+from febio_warp.materials.models.nitinol import effective_modulus_nitinol_beam, round_wire
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 
@@ -220,10 +227,12 @@ def ring_in_tube(
 class Deployment:
     """One run of the model, with the mean radius of the ring as output."""
 
-    def __init__(self, **options):
+    def __init__(self, prepare=None, **options):
         text, self.count = ring_in_tube(**options)
         self.model = read_feb_string(text)
         self.system = build_system(self.model, device=DEVICE, **FEBIO_4_13)
+        if prepare is not None:
+            prepare(self.system)  # before the run: a release, a round wire
         self.X = self.model.mesh.nodes[: self.count]
         self.entries = self.system.fields.entries_of("displacement", np.arange(self.count))
         self.results, self.states = run(self.system, keep_states=True)
@@ -298,6 +307,45 @@ class ElasticRing(unittest.TestCase):
             np.testing.assert_allclose(np.asarray(gradients[key])[index], expected, rtol=1e-5, err_msg=key)
         # A stiffer vessel holds the ring smaller.
         self.assertLess(np.asarray(gradients["Vessel.material"])[0, 0], 0.0)
+
+
+def released_round_wire(system):
+    """The simple nitinol level: E (and G) times 0.75 once the crimp starts
+    to come off (t > 2), and the section as a round wire of radius WIRE."""
+    effective_modulus_nitinol_beam(system, "Ring", 2.0, RELEASE_FACTOR)
+    round_wire(system, "Ring", WIRE)
+
+
+RELEASE_FACTOR = 0.75
+
+
+@comprehensive_tier("two runs of the ring and six for the differences, about a minute on CPU")
+class ReleasedRing(unittest.TestCase):
+    """The elastic ring with the simple nitinol level and its wire as one
+    number (docs/design/beams.md, section 12): the gradient of the deployed
+    mean radius with respect to the wire's E, the release factor and the
+    wire radius, by the adjoint of the last state, against differences of
+    runs (relative step 1e-4)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.deployed = Deployment(prepare=released_round_wire, crimp=1.5, tube_E=1.0, steps=30)
+        cls.plain = Deployment(crimp=1.5, tube_E=1.0, steps=30)
+
+    def test_the_release_softens_the_ring(self):
+        """A softer ring opens the vessel less."""
+        self.assertLess(self.deployed.radius(self.deployed.states[-1]), self.plain.radius(self.plain.states[-1]))
+
+    def test_the_gradient_of_the_deployed_radius(self):
+        d = self.deployed
+        gradients, _ = parameter_gradient(d.system, d.states[-1], d.radius_weights())
+        for key, index in (("Ring.section", (1,)), ("Ring.release_factor", (0,)), ("Ring.wire_radius", (0,))):
+            expected = d.difference(key, index, 1e-4)
+            np.testing.assert_allclose(np.asarray(gradients[key])[index], expected, rtol=1e-5, err_msg=key)
+        # A stiffer wire, a smaller drop at release, a thicker wire: each opens the ring further.
+        for key in ("Ring.section", "Ring.release_factor", "Ring.wire_radius"):
+            index = 1 if key == "Ring.section" else 0
+            self.assertGreater(np.asarray(gradients[key])[index], 0.0, key)
 
 
 class SuperelasticRing(unittest.TestCase):
