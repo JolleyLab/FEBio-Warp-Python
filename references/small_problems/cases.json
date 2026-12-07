@@ -1717,6 +1717,119 @@
   ]
  },
  {
+  "case": "ou_rigid_lock",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "rigid lock"
+  ]
+ },
+ {
+  "case": "ou_strip_moved_block",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "contact traction",
+   "contact potential",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "ou_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "contact traction",
+   "contact potential",
+   "rigid revolute joint",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "rs_strip_moved_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid_displacement",
+   "rigid_rotation",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_mixed",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "mixed rigid body"
+  ]
+ },
+ {
+  "case": "rs_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_b",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_c",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky"
+  ]
+ },
+ {
+  "case": "rs_clip_d",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET"
+  ]
+ },
+ {
   "case": "ap_blocks_lee_sacks",
   "tier": 2,
   "tags": [
@@ -1999,119 +2112,6 @@
    "dynamic",
    "rigid_displacement",
    "multiple steps"
-  ]
- },
- {
-  "case": "ou_rigid_lock",
-  "tier": 2,
-  "tags": [
-   "rigid_body_data",
-   "rigid outputs",
-   "rigid_connector_data",
-   "rigid lock"
-  ]
- },
- {
-  "case": "ou_strip_moved_block",
-  "tier": 2,
-  "tags": [
-   "rigid_body_data",
-   "rigid outputs",
-   "contact traction",
-   "contact potential",
-   "rigid_displacement",
-   "rigid_rotation"
-  ]
- },
- {
-  "case": "ou_clip_a",
-  "tier": 2,
-  "tags": [
-   "rigid_body_data",
-   "rigid outputs",
-   "rigid_connector_data",
-   "contact traction",
-   "contact potential",
-   "rigid revolute joint",
-   "dynamic"
-  ]
- },
- {
-  "case": "rs_strip_moved_shell",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid_displacement",
-   "rigid_rotation",
-   "contact potential"
-  ]
- },
- {
-  "case": "rs_strip_joined_shell",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential"
-  ]
- },
- {
-  "case": "rs_strip_joined_mixed",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential",
-   "mixed rigid body"
-  ]
- },
- {
-  "case": "rs_clip_a",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential",
-   "dynamic",
-   "mass damping"
-  ]
- },
- {
-  "case": "rs_clip_b",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential",
-   "dynamic",
-   "mass damping"
-  ]
- },
- {
-  "case": "rs_clip_c",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential",
-   "dynamic",
-   "mass damping",
-   "sticky"
-  ]
- },
- {
-  "case": "rs_clip_d",
-  "tier": 2,
-  "tags": [
-   "rigid shell",
-   "rigid revolute joint",
-   "contact potential",
-   "dynamic",
-   "mass damping",
-   "sticky",
-   "rigid lock",
-   "rigid_force TARGET",
-   "rigid_moment TARGET"
   ]
  },
  {
@@ -2528,6 +2528,32 @@
  },
  {
   "case": "tv_small_deploy",
+  "tier": 3,
+  "tags": [
+   "several steps",
+   "dynamic",
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "tri3",
+   "elastic-shell",
+   "normal displacement",
+   "relative",
+   "prescribed displacement",
+   "zero rotation",
+   "Holzapfel-Gasser-Ogden",
+   "pressure_model",
+   "mat_axis local",
+   "ElementData mat_axis",
+   "penta6",
+   "Broyden",
+   "PLOT_STEP_FINAL",
+   "OUTPUT_FINAL",
+   "load controller math"
+  ]
+ },
+ {
+  "case": "tv_small_deploy_short",
   "tier": 3,
   "tags": [
    "several steps",
@@ -5755,6 +5781,97 @@
   ]
  },
  {
+  "case": "oe_block_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_truss_chords_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_block_midpoint",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "midpoint",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_shell_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "static after dynamic",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "oe_three_field_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "static after dynamic",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "oe_strip_rigid_block",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "elastic-shell",
+   "rigid",
+   "contact potential"
+  ]
+ },
+ {
   "case": "bk_traction_hex8",
   "tier": 2,
   "tags": [
@@ -5854,97 +5971,6 @@
    "DYNAMIC",
    "shell velocity",
    "quad4 shell"
-  ]
- },
- {
-  "case": "oe_block_rhoi05",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "dynamic",
-   "rhoi",
-   "alpha_f",
-   "hex8"
-  ]
- },
- {
-  "case": "oe_truss_chords_rhoi05",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "dynamic",
-   "rhoi",
-   "alpha_f",
-   "linear-truss",
-   "hex8"
-  ]
- },
- {
-  "case": "oe_block_midpoint",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "dynamic",
-   "rhoi",
-   "alpha_f",
-   "midpoint",
-   "hex8"
-  ]
- },
- {
-  "case": "oe_shell_dynamic_static",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "dynamic",
-   "rhoi",
-   "alpha_f",
-   "static after dynamic",
-   "elastic-shell"
-  ]
- },
- {
-  "case": "oe_three_field_dynamic_static",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "dynamic",
-   "static after dynamic",
-   "three-field-solid"
-  ]
- },
- {
-  "case": "oe_strip_rigid_block",
-  "tier": 2,
-  "tags": [
-   "element outputs",
-   "velocity",
-   "acceleration",
-   "Fxx",
-   "strain energy density",
-   "elastic-shell",
-   "rigid",
-   "contact potential"
   ]
  }
 ]

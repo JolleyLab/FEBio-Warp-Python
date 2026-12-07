@@ -259,6 +259,11 @@ def main(argv=None):
     if args.vtkhdf:
         write_vtkhdf(model, results, args.vtkhdf, axial_force=args.axial_force)
         print(f"wrote {args.vtkhdf}")
+    if run_file is not None and run_file.reference is not None:
+        from .runfile import compare_plot_files
+
+        for line in compare_plot_files(out, run_file.reference):
+            print(line)
     return 0
 
 

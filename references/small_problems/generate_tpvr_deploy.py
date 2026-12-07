@@ -540,8 +540,26 @@ def cases() -> dict:
     ]  # fmt: skip
     text = small_deploy()
     out = {CASE: (text, 3, tags)}
+    out[f"{CASE}_short"] = (shortened(text), 3, tags)
     out.update(remeshed(text, tags))
     return out
+
+
+#: Time steps of step 2 in the short case: its end at t = 1.3, a few minutes on a CPU.
+SHORT_STEPS = 30
+
+
+def shortened(text: str) -> str:
+    """CASE ending early: step 2 with SHORT_STEPS of its 100 time steps (the
+    release under way, the vessel's contact on), and no step 3. Everything
+    else as CASE has it. The example run of the repository
+    (examples/tpvr/small_deploy.toml)."""
+    full = "<time_steps>100</time_steps>"
+    steps = text.index(full, text.index('<step id="2"'))
+    text = text[:steps] + f"<time_steps>{SHORT_STEPS}</time_steps>" + text[steps + len(full) :]
+    three = text.index('\t\t<step id="3"')
+    end = text.index("</step>\n", three) + len("</step>\n")
+    return text[:three] + text[end:]
 
 
 # The frame resampled by tools/remesh_frame.py: the input

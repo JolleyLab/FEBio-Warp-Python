@@ -10,6 +10,7 @@ A run file is TOML::
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
+    reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
 
     [choices]  # one area of the preset changed (analysis/choices.py)
     beams = "invariant"
@@ -19,6 +20,7 @@ A run file is TOML::
     etol = 1e-4
     dtmax = 0.02
     fixed_grid = true  # the time steppers removed: the input's step size throughout
+    last_step = 1  # the run ends with this analysis step of the input
 
 A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is
@@ -50,8 +52,19 @@ DEFAULT_REPOSITORY = Path.home() / ".cache" / "febio_warp" / "model_repository"
 #: The page of the open projects of the FEBio model repository.
 REPOSITORY_PAGE = "https://repo.febio.org/modelRepo/UserProjects"
 
-KEYS = {"input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output", "choices", "control"}
-CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid"}
+KEYS = {
+    "input",
+    "input_sha256",
+    "input_help",
+    "preset",
+    "device",
+    "linear_solver",
+    "output",
+    "reference",
+    "choices",
+    "control",
+}
+CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid", "last_step"}
 
 
 class RunFileError(ValueError):
@@ -67,6 +80,7 @@ class RunFile:
     device: str = "auto"
     linear_solver: str = "auto"
     output: Path | None = None
+    reference: Path | None = None
     control: dict = field(default_factory=dict)
 
 
@@ -136,7 +150,7 @@ def load(path) -> RunFile:
         raise RunFileError(f"{path}: unknown keys {sorted(unknown)}; a run file has {sorted(KEYS)}")
     if "input" not in data:
         raise RunFileError(f"{path}: no input")
-    for name in ("input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output"):
+    for name in ("input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output", "reference"):
         if name in data and not isinstance(data[name], str):
             raise RunFileError(f"{path}: {name} must be a string")
     for name in ("choices", "control"):
@@ -165,10 +179,19 @@ def load(path) -> RunFile:
             raise RunFileError(f"{path}: [control] {name} must be above zero")
     if "fixed_grid" in control and not isinstance(control["fixed_grid"], bool):
         raise RunFileError(f"{path}: [control] fixed_grid must be true or false")
+    if "last_step" in control and (
+        not isinstance(control["last_step"], int) or isinstance(control["last_step"], bool) or control["last_step"] < 1
+    ):
+        raise RunFileError(f"{path}: [control] last_step must be a whole number from 1")
     if control.get("fixed_grid") and "dtmax" in control:
         raise RunFileError(f"{path}: [control] dtmax has no effect with fixed_grid (no time stepper)")
     base = path.parent
     output = data.get("output")
+    reference = data.get("reference")
+    if reference is not None:
+        reference = (base / reference).resolve()
+        if not reference.is_file():
+            raise RunFileError(f"{path}: reference {reference} not found")
     return RunFile(
         path=path,
         input=resolve_input(data["input"], base, data.get("input_sha256"), data.get("input_help")),
@@ -177,6 +200,7 @@ def load(path) -> RunFile:
         device=str(data.get("device", "auto")),
         linear_solver=str(data.get("linear_solver", "auto")),
         output=(base / output).resolve() if output else None,
+        reference=reference,
         control=control,
     )
 
@@ -186,8 +210,16 @@ def apply_control(model, control: dict) -> list:
     and `etol` of the solver, `dtmax` of the time stepper (a step without
     one is left as it is: it runs at its own step size), and with
     `fixed_grid` the time steppers removed. Returns what was changed, one
-    line per change, for the run to print."""
+    line per change, for the run to print. With `last_step` the steps after
+    it are left out."""
     said = []
+    if "last_step" in control:
+        n = int(control["last_step"])
+        if n > len(model.steps):
+            raise RunFileError(f"[control] last_step {n}: the input has {len(model.steps)} analysis steps")
+        if n < len(model.steps):
+            del model.steps[n:]
+            said.append(f"the run ends with step {n} of the input")
     for step in model.steps:
         where = f"step {step.id}" + (f" ({step.name})" if step.name else "")
         solver = step.control.child("solver")
@@ -234,3 +266,32 @@ def resolve_device(name: str | None, warn=print):
             warn(f'device "auto": {device.alias} cannot run with this Warp ({err}); running on the CPU')
             return "cpu"
     return str(device)
+
+
+def compare_plot_files(run, reference) -> list:
+    """The displacement of a run's plot file against a reference plot file
+    of the same input (FEBio's), at each time both hold: the largest
+    difference at a node, in percent of the reference's largest
+    displacement at that time. Plot files hold single precision, which
+    limits the agreement to about 1e-5 percent."""
+    import numpy as np
+
+    from .io.xplt import read_xplt
+
+    mine, ref = read_xplt(str(run)), read_xplt(str(reference))
+    if len(mine.nodes) != len(ref.nodes):
+        return [f"reference {reference}: {len(ref.nodes)} nodes, the run {len(mine.nodes)}: not compared"]
+    u_mine, u_ref = mine.variable("displacement"), ref.variable("displacement")
+    lines = []
+    for i, t in enumerate(mine.times):
+        j = next((j for j, r in enumerate(ref.times) if abs(r - t) <= 1e-6 * max(1.0, abs(t))), None)
+        if j is None or t == 0.0:
+            continue
+        largest = float(np.linalg.norm(u_ref[j], axis=1).max())
+        diff = float(np.linalg.norm(np.asarray(u_mine[i]) - np.asarray(u_ref[j]), axis=1).max())
+        share = 100.0 * diff / largest if largest > 0 else float("nan")
+        lines.append(
+            f"against {Path(reference).name} at time {t:g}: largest difference of the displacement {diff:.3g}, "
+            f"{share:.2g} % of the largest displacement ({largest:.4g})"
+        )
+    return lines or [f"reference {reference}: no time in common with the run"]

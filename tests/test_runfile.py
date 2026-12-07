@@ -16,13 +16,14 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.__main__ import main
 from febio_warp.io import read_feb
-from febio_warp.runfile import RunFileError, apply_control, load, resolve_device
+from febio_warp.runfile import RunFileError, apply_control, compare_plot_files, load, resolve_device
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INPUTS = ROOT / "references" / "small_problems" / "inputs"
 RETRY = INPUTS / "bm_retry_one_element.feb"  # one step with a time stepper, dtmax 0.05
 PRESSURE = ROOT / "references" / "single_element" / "hex8_pressure.feb"
 EXAMPLE = ROOT / "examples" / "tpvr" / "small_deploy.toml"
+SHORT = INPUTS / "tv_small_deploy_short.feb"  # two steps
 
 
 def call(argv):
@@ -105,9 +106,10 @@ class Load(unittest.TestCase):
         self.assertIn("remesh_frame.py --check", text)
 
     def test_example_reads(self):
-        run = load(EXAMPLE)
-        self.assertTrue(run.input.is_file())
-        self.assertEqual((run.preset, run.device), (None, "auto"))
+        for path in (EXAMPLE, EXAMPLE.with_name("small_deploy_full.toml")):
+            run = load(path)
+            self.assertTrue(run.input.is_file() and run.reference.is_file())
+            self.assertEqual((run.preset, run.device), (None, "auto"))
 
 
 class Control(unittest.TestCase):
@@ -124,6 +126,21 @@ class Control(unittest.TestCase):
         model = read_feb(str(RETRY))
         apply_control(model, {"fixed_grid": True})
         self.assertIsNone(model.steps[0].control.child("time_stepper"))
+
+    def test_last_step(self):
+        model = read_feb(str(SHORT))
+        self.assertEqual(len(model.steps), 2)
+        apply_control(model, {"last_step": 1})
+        self.assertEqual(len(model.steps), 1)
+        with self.assertRaises(RunFileError):
+            apply_control(model, {"last_step": 2})
+
+    def test_reference(self):
+        """The comparison with a plot file, here FEBio's against itself."""
+        ref = INPUTS.parent / "febio" / "tv_small_deploy_short.xplt"
+        lines = compare_plot_files(ref, ref)
+        self.assertEqual(len(lines), 2)  # t = 1 and 1.3
+        self.assertIn("largest difference of the displacement 0, 0 %", lines[-1])
 
     def test_dtmax_with_a_load_curve_is_refused(self):
         model = read_feb(str(RETRY))
