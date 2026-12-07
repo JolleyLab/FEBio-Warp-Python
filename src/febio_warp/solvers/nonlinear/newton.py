@@ -999,6 +999,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     # right-hand side as a prescribed increment is. None without one.
     lifts = [t.first_lift(u, time) for t in system.terms if hasattr(t, "first_lift")]
     lift = next((x for x in lifts if x is not None), None)
+    state.newton_iteration = 0
     R = evaluate_residual()
     if reform_first:
         reform()
@@ -1025,6 +1026,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     augmentations = [*getattr(system, "augmentations", ()), *(t for t in system.terms if _augments(t))]
     naug = 0
     while True:
+        state.newton_iteration = it
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)

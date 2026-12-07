@@ -101,12 +101,12 @@ def _control(steps, dt, analysis="STATIC"):
     )
 
 
-def _sliding(name, surface, penalty, search_tol=0.01, indent="\t\t"):
+def _sliding(name, surface, penalty, search_tol=0.01, indent="\t\t", seg_up=0):
     """One `edge-to-surface sliding contact` with the settings of the TPVR
-    inputs but the penalty and `search_tol`."""
+    inputs but the penalty, `search_tol` and `seg_up`."""
     rows = [
         ("tolerance", 0.1), ("penalty", penalty), ("minaug", 0), ("maxaug", 0),
-        ("search_tol", search_tol), ("seg_up", 0), ("search_radius", 0), ("edgelist", "wire"),
+        ("search_tol", search_tol), ("seg_up", seg_up), ("search_radius", 0), ("edgelist", "wire"),
     ]  # fmt: skip
     body = "".join(f"{indent}\t<{k}>{v}</{k}>\n" for k, v in rows)
     return (
@@ -210,7 +210,7 @@ def _nodal_load(name, node_set, dof, value, lc):
     )
 
 
-def beam_on_plate(refine=1, quads=False, dynamic=False, slide=None):
+def beam_on_plate(refine=1, quads=False, dynamic=False, slide=None, seg_up=0):
     """{title}
 
     A plate of {kind} shells, 2 x 2 (neo-Hookean, E = 100, v = 0.3, density
@@ -260,6 +260,11 @@ def beam_on_plate(refine=1, quads=False, dynamic=False, slide=None):
             f"A cantilever pressed onto a tri3 plate with a ridge and slid along it, search_tol {slide:g}: "
             "facet boundaries, the ridge, the plate's edge."
         )
+        if seg_up:
+            title += (
+                f" With seg_up {seg_up}: a node changes facet only in the first {seg_up + 1} iterations of a "
+                "time step, and after them is projected on the facet it has, inside or not."
+            )
         drive = (
             f": held, and moved by 0.6 along x and {0.6 * RIDGE:g} up, along the plate's slope, from t = 0.5 to 1, so "
             "that the beam slides across facets and the ridge and its "
@@ -353,7 +358,7 @@ def beam_on_plate(refine=1, quads=False, dynamic=False, slide=None):
                 _bc("guide", "loaded", "zero displacement", "y"),
             ),
             section("Loads", _nodal_load("press", "loaded", "z", -force, 1)),
-            section("Constraints", _sliding("beam_on_plate", "plate_top", penalty, search_tol=tol)),
+            section("Constraints", _sliding("beam_on_plate", "plate_top", penalty, search_tol=tol, seg_up=seg_up)),
             section("Step", step_xml(1, "press", _control(steps, dt, "DYNAMIC" if dynamic else "STATIC"))),
             section("LoadData", *curves),
             _output(
@@ -834,6 +839,8 @@ CASES = {
     "es_e4_beam_on_quad4_plate_dynamic": (beam_on_plate, {"quads": True, "dynamic": True}, ["quad4", "dynamic"]),
     "es_e5_beam_slid_tol_0p3": (beam_on_plate, {"slide": 0.3}, ["tri3", "load curve"]),
     "es_e5_beam_slid_tol_0p01": (beam_on_plate, {"slide": 0.01}, ["tri3", "load curve"]),
+    "es_aj6_beam_slid_seg_up_1": (beam_on_plate, {"slide": 0.01, "seg_up": 1}, ["tri3", "load curve", "seg_up"]),
+    "es_aj6_beam_slid_seg_up_3": (beam_on_plate, {"slide": 0.01, "seg_up": 3}, ["tri3", "load curve", "seg_up"]),
     "es_e8_ring_released_in_tube": (ring_released, {}, ["tri3"]),
     "es_e8_ring_released_in_tube_dynamic": (ring_released, {"dynamic": True}, ["tri3", "dynamic"]),
     "es_e9_ring_three_steps": (ring_released, {"three_steps": True}, ["tri3", "quad4", "hex8"]),
