@@ -4318,6 +4318,30 @@ def main() -> None:
     from generate_clip import cases as clip_cases
 
     cases.update(clip_cases())
+    # The outputs of the clip, rigid bodies, connectors and contact traction (generate_clip_outputs.py).
+    from generate_clip_outputs import cases as clip_output_cases
+
+    cases.update(clip_output_cases())
+    # Rigid bodies of shell elements, the clip arms among them (generate_rigid_shells.py).
+    from generate_rigid_shells import cases as rigid_shell_cases
+
+    cases.update(rigid_shell_cases())
+    # The pieces around the clip, Handoff AG4 (generate_clip_adjacent.py).
+    from generate_clip_adjacent import cases as clip_adjacent_cases
+
+    cases.update(clip_adjacent_cases())
+    # Sliding-elastic with tri3 facets, Handoff AG4 4c (generate_sliding_tri3.py).
+    from generate_sliding_tri3 import cases as sliding_tri3_cases
+
+    cases.update(sliding_tri3_cases())
+    # A `rigid` node set declared in a step, Handoff AG4 4a (generate_rigid_nodes_in_step.py).
+    from generate_rigid_nodes_in_step import cases as rigid_nodes_in_step_cases
+
+    cases.update(rigid_nodes_in_step_cases())
+    # Sticky contact by augmented Lagrangian, Handoff AG4e (generate_sticky_auglag.py).
+    from generate_sticky_auglag import cases as sticky_auglag_cases
+
+    cases.update(sticky_auglag_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 
@@ -4374,10 +4398,23 @@ def main() -> None:
 
     cases.update(template_prestrain_cases())
 
+    # A load curve on a chord's stiffness, and a math force function, Handoff AG2 (generate_chord_switches.py).
+    from generate_chord_switches import cases as chord_switch_cases
+
+    cases.update(chord_switch_cases())
     # The readings of the TPVR inputs of project 152, Handoff AD (generate_tpvr_readers.py).
     from generate_tpvr_readers import cases as tpvr_reader_cases
 
     cases.update(tpvr_reader_cases())
+    # Element and nodal outputs of the material points, Handoff AG (generate_element_outputs.py).
+    from generate_element_outputs import cases as element_output_cases
+
+    cases.update(element_output_cases())
+
+    # A traction, a pressure from a map or a math expression, initial velocities, Handoff AG5 (generate_loads_initial.py).
+    from generate_loads_initial import cases as loads_initial_cases
+
+    cases.update(loads_initial_cases())
 
     index = []
     for name, (text, tier, tags) in cases.items():

@@ -705,7 +705,18 @@ class TiedElastic(Term):
         FETiedElasticSurface gives a vector gap and a traction, and does not
         fill what those two variables read (our reading; not compared with a
         plot file of FEBio)."""
-        return {
-            name: {"contact gap": np.zeros(count), "contact pressure": np.zeros(count)}
+        out = {
+            name: {
+                "contact gap": np.zeros(count),
+                "contact pressure": np.zeros(count),
+                "contact traction": np.zeros((count, 3)),
+            }
             for name, count in zip(self.surface_names, self._facet_counts)
         }
+        # FEPlotContactTraction: FETiedElasticSurface::GetContactTraction,
+        # the mean over the points of the facet of the traction of each pass
+        # (not compared with a plot file of FEBio).
+        for k, name in enumerate(self.surface_names[: len(self.passes)]):
+            each = self.passes[k]
+            out[name]["contact traction"] = each.traction.numpy().reshape(-1, 4, 3).mean(axis=1)
+        return out

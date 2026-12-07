@@ -45,7 +45,7 @@ def write_state(path, state: State) -> None:
     calls `read_state`.
     """
     arrays = {"u": state.u.numpy()}
-    for name in ("v", "a", "a_mass", "rotation_total", "rotation_increment", "v_material"):
+    for name in ("v", "a", "a_mass", "rotation_total", "rotation_increment", "v_material", "a_material"):
         if getattr(state, name) is not None:
             arrays[name] = getattr(state, name).numpy()
     meta = {"format": FORMAT, "version": VERSION, "time": state.time, "dt": state.dt, "step": state.step}
@@ -100,6 +100,7 @@ def read_state(path, system: System) -> State:
         rotation_total=on_device("rotation_total"),
         rotation_increment=on_device("rotation_increment"),
         v_material=on_device("v_material"),
+        a_material=on_device("a_material"),
     )
     saved = meta.get("restart")
     if saved is not None:

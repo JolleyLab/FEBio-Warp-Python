@@ -190,9 +190,13 @@ class Registry(unittest.TestCase):
         _, plot, _ = reference("en_pressure_quad4")
         (item,) = [i for i in plot.dictionary["domain"] if i.name == "element strain energy"]
         self.assertEqual((variable.category, variable.type, variable.fmt), ("domain", item.type, item.fmt))
-        # Not built: FEBio writes no value for a shell, and m_Wt is 0 in a
+        # `strain energy density` is built for solid parts and, as FEBio,
+        # writes no value for a shell (tests/test_element_outputs.py);
+        # `current element strain energy` is not built: m_Wt is 0 in a
         # static step (docs/design/output.md, section 3.6).
-        self.assertIsNone(registry.plot_variable("strain energy density"))
+        variable = registry.plot_variable("strain energy density")
+        (item,) = [i for i in plot.dictionary["domain"] if i.name == "strain energy density"]
+        self.assertEqual((variable.category, variable.type, variable.fmt), ("domain", item.type, item.fmt))
         self.assertIsNone(registry.plot_variable("current element strain energy"))
 
 
@@ -223,7 +227,10 @@ class FebioAgreement(unittest.TestCase):
             folder = pathlib.Path(tmp)
             write_xplt(model, results, folder / "out.xplt")
             write_logfile(model, results, folder / "out.log")
-            ours_element = plot_values(read_xplt(folder / "out.xplt"), "element strain energy")
+            written = read_xplt(folder / "out.xplt")
+            ours_element = plot_values(written, "element strain energy")
+            # Listed, as FEBio lists it, with no value for the shell part.
+            self.assertTrue(all(v is None for v in plot_values(written, "strain energy density")))
             ours_log = energy_record(read_log_records(folder / "out.log"))
         for t in range(len(results.states)):
             np.testing.assert_allclose(ours_element[t], febio_element[t], rtol=0, atol=1e-6 * scale_element)

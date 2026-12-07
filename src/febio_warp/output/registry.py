@@ -225,6 +225,18 @@ def _element_strain_energy(model, state):
     return {name: values[:, None] for name, values in state.element_strain_energy.items()}
 
 
+def _strain_energy_density(model, state):
+    """FEPlotStrainEnergyDensity::Save: the mean over the points of
+    StrainEnergyDensity, for a domain of class FE_DOMAIN_SOLID with an
+    elastic material; it returns false for a shell domain, so a shell part
+    is left out (FEBio lists the variable and writes no value for it)."""
+    return {
+        name: values[:, None]
+        for name, values in state.strain_energy_density.items()
+        if model.domain_of(name).kind == "SolidDomain"
+    }
+
+
 def _shell_thickness(model, state):
     return dict(state.shell_thickness)
 
@@ -415,6 +427,74 @@ for _name, _class, _type in (
 register(PlotVariable("right stretch", "FEPlotRightStretch", "domain", PLT_MAT3FS, FMT_ITEM, _by_part("right_stretch")))
 # FEPlotNodeVelocity(PLT_VEC3F, FMT_NODE): zero in a static step.
 register(PlotVariable("nodal velocity", "FEPlotNodeVelocity", "nodal", PLT_VEC3F, FMT_NODE, _velocity))
+# FEPlotElementVelocity and FEPlotElementAcceleration (PLT_VEC3F, FMT_ITEM):
+# the mean over the integration points of FEElasticMaterialPoint::m_v and
+# m_a, for a domain whose material is a solid material and not rigid (solid
+# and shell parts; Save returns false for a rigid part, a truss, a beam and
+# a spring). Set by the domain's update in a dynamic step only, to
+# alpha_f v + (1 - alpha_f) v_n and alpha_m a + (1 - alpha_m) a_n; zero in
+# a static step, and in a static step after a dynamic one what that step
+# left. These are element variables: the nodal ones are "nodal velocity"
+# and "nodal acceleration".
+register(PlotVariable("velocity", "FEPlotElementVelocity", "domain", PLT_VEC3F, FMT_ITEM, _by_part("element_velocity")))
+register(
+    PlotVariable(
+        "acceleration", "FEPlotElementAcceleration", "domain", PLT_VEC3F, FMT_ITEM, _by_part("element_acceleration")
+    )
+)
+# FEPlotStrainEnergyDensity(PLT_FLOAT, FMT_ITEM): the mean over the
+# integration points of StrainEnergyDensity, the log's `sed`, on solid parts
+# only (not shells; see _strain_energy_density).
+register(
+    PlotVariable(
+        "strain energy density",
+        "FEPlotStrainEnergyDensity",
+        "domain",
+        PLT_FLOAT,
+        FMT_ITEM,
+        _strain_energy_density,
+    )
+)
 # FEPlotTrussStretch(PLT_FLOAT, FMT_ITEM): current over reference length, on
 # truss domains only.
 register(PlotVariable("truss stretch", "FEPlotTrussStretch", "domain", PLT_FLOAT, FMT_ITEM, _by_part("truss_stretch")))
+# FEPlotContactTraction(PLT_VEC3F, FMT_ITEM): per facet of every surface of
+# an active contact interface, FEContactSurface::GetContactTraction. What it
+# is depends on the interface: for a contact potential the mean over the
+# facet's points of the traction m_tc (FEContactPotentialSurface), for
+# `sticky` and `tied` the mean over the facet's nodes of the nodal traction
+# (FEStickySurface, FETiedContactSurface), for `sliding-elastic` the mean
+# over the points of m_tr (FESlidingElasticSurface). The contact terms
+# compute it (contact/in_run.py, contact/anchored.py, ...).
+register(
+    PlotVariable(
+        "contact traction", "FEPlotContactTraction", "surface", PLT_VEC3F, FMT_ITEM, _surface("contact traction")
+    )
+)
+
+
+def _rigid(key: str):
+    """Producer of a rigid plot variable (output/rigid_data.py)."""
+    from .rigid_data import plot_values
+
+    return plot_values(key)
+
+
+# The rigid body variables FEPlotRigid* (PLT_VEC3F, FMT_REGION): one vector
+# per part of a rigid material, that of its body. `rigid position` is the
+# center of mass m_rt; `rigid angular position` and `rigid rotation vector`
+# are both the rotation vector of m_qt (FEBioMechPlot.cpp); `Euler angle` is
+# m_euler; `rigid force` and `rigid torque` the reaction m_Fr, m_Mr.
+for _name, _class, _key in (
+    ("rigid position", "FEPlotRigidDisplacement", "position"),
+    ("rigid velocity", "FEPlotRigidVelocity", "velocity"),
+    ("rigid acceleration", "FEPlotRigidAcceleration", "acceleration"),
+    ("rigid angular position", "FEPlotRigidRotation", "rotation vector"),
+    ("rigid angular velocity", "FEPlotRigidAngularVelocity", "angular velocity"),
+    ("rigid angular acceleration", "FEPlotRigidAngularAcceleration", "angular acceleration"),
+    ("Euler angle", "FEPlotRigidEuler", "Euler angle"),
+    ("rigid rotation vector", "FEPlotRigidRotationVector", "rotation vector"),
+    ("rigid force", "FEPlotRigidReactionForce", "force"),
+    ("rigid torque", "FEPlotRigidReactionTorque", "torque"),
+):
+    register(PlotVariable(_name, _class, "domain", PLT_VEC3F, FMT_REGION, _rigid(_key)))

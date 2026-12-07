@@ -149,6 +149,24 @@ def febio_point_gap(
 
 
 @wp.kernel
+def point_traction(
+    f_pts: wp.array(dtype=vec3d),
+    weight: wp.array(dtype=f64),
+    scale: f64,
+    traction: wp.array(dtype=vec3d),
+):
+    """FEBio's traction FECPContactPoint::m_tc at a point of a contact
+    potential, as a vector: the force on the point over `scale` times its
+    weight (see `point_pressure`, which is its length)."""
+    i = wp.tid()
+    w = scale * weight[i]
+    if w > f64(0.0):
+        traction[i] = f_pts[i] / w
+    else:
+        traction[i] = vec3d()
+
+
+@wp.kernel
 def point_pressure(
     f_pts: wp.array(dtype=vec3d),
     weight: wp.array(dtype=f64),

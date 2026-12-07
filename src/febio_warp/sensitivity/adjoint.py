@@ -175,6 +175,13 @@ def adjoint_solve(
             "the sweep over the run (its offset is the state the step starts from): use "
             "sensitivity.over_steps.run_gradient with every state of the run"
         )
+    if system.fields.tied_in_a_later_step():
+        # The place of such a node in its body is the state its step starts
+        # from: the same dependence on an earlier state.
+        raise NotImplementedError(
+            'gradients through a "rigid" boundary condition that is declared in a later step are not built '
+            "(its nodes follow the body from where they are when the step starts)"
+        )
     if state.v_material is not None and system.damping_loads:
         # A static step after a dynamic one (analysis/dynamics.py,
         # `static_predictor`) with a mass damping load acting: its residual

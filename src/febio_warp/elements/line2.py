@@ -217,3 +217,62 @@ class AxialOutputs:
         w = np.zeros(self.n)
         w[np.asarray(entries, dtype=np.int64).ravel()] = 1.0
         return wp.array(w, dtype=wp.float64, device=self.device)
+
+
+class ParameterCurves:
+    """Load curves on material parameters of a line domain, as FEBio has them.
+
+    FEBio counterpart
+        A parameter with an `lc` attribute: FEModel::EvaluateLoadParameters
+        sets it to its value in the input times the curve's value, and
+        FESolver::InitStep calls that once per time step, at the time the
+        step solves for, before the step's first iteration
+        (FEAnalysis::SolveStep, InitStep(newTime)). The value then holds
+        through the iterations of the step. For a truss's E (an
+        FEParamDouble) FEBio sets a scale factor; for a spring's E or
+        scale (a plain double) it sets the value. Both are the value of
+        the input times the curve.
+
+    Here
+        The parameter rows (`params`) keep the values of the input, and a
+        second array of rows, `factor`, holds the curve values, 1 where a
+        parameter has no curve. The kernels use params * factor. `factor`
+        is written on the host when the domain is evaluated at a time it was
+        not last written for, so a time step writes it once, at the time
+        of its state, as FEBio does. The rows stay the design variables: a
+        gradient with respect to `params` is that of the input's value,
+        with the curve value at each time step as a factor (the derivative
+        of the scaled value is the curve value). The curve itself has no
+        gradient.
+
+    A domain calls `_init_curves` with one {parameter index: curve} per
+    parameter row, where a curve is a function of time.
+    """
+
+    def _init_curves(self, curves, rows: int, size: int) -> None:
+        self.curves = [dict(c or {}) for c in (curves or [])]
+        if self.curves and len(self.curves) != rows:
+            raise ValueError(f"{self.name}: {len(self.curves)} rows of curves for {rows} parameter rows")
+        self.factor = wp.array(np.ones((rows, size)), dtype=self.pvec, device=self.device)
+        self._factor_time = None
+
+    @property
+    def time_dependent(self) -> bool:
+        """Whether a parameter of the domain follows a load curve."""
+        return any(self.curves)
+
+    def factors_at(self, time: float) -> np.ndarray:
+        """The curve values at `time`, one row per parameter row (host)."""
+        out = np.ones((len(self.curves), self.pvec._length_))
+        for row, curves in enumerate(self.curves):
+            for index, curve in curves.items():
+                out[row, index] = float(curve(time))
+        return out
+
+    def apply_curves(self, time: float) -> None:
+        """Write `factor` for `time`, if a curve is set and the time is not
+        the one it was last written for."""
+        if not self.time_dependent or self._factor_time == time:
+            return
+        self.factor.assign(self.factors_at(time))
+        self._factor_time = time

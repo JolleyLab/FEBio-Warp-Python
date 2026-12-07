@@ -86,7 +86,7 @@ from ..assembly.system import State, Term
 from ..constraints.rigid_parts import moving_rigid_nodes
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
-from .gap import febio_point_gap, point_pressure
+from .gap import febio_point_gap, point_pressure, point_traction
 from .intersections import FacetIntersections
 from .points import ContactPoints, quad_facet_points, quad_facet_points_by_size, tri_facet_points
 from .potential import ContactPotential, from_febio_block
@@ -214,11 +214,26 @@ def inspect_contact(record, model):
             return NOT_SUPPORTED, f"surface {n!r} has facets other than quad4 and tri3"
     if record.get("kc") is None:
         return NOT_SUPPORTED, "no kc"
-    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
-        return NOT_SUPPORTED, "augmented Lagrangian"
     if int(float(record.get("check_intersections", 0))) != 0:
         return NOT_SUPPORTED, "check_intersections"
     note = "pairs found at every iterate; tangent in a matrix of its own"
+    # `laugon` is a hidden integer parameter of FEContactPotential, which
+    # has no Augment and no equations of its own (FEBio 4.13.0 and develop
+    # a2a2bda): a number leaves the interface a penalty form (1, AUGLAG's
+    # number, makes FEBio run one augmentation pass per time step, in which
+    # the potential reports itself converged: the same run, cp_patch_laugon).
+    # A word is an input error in FEBio ("invalid value"). PENALTY is read
+    # here as 0, as before (deviations.md); another word is refused with
+    # FEBio's message (Handoff AG, piece 4f).
+    laugon = str(record.get("laugon", "0")).strip()
+    try:
+        number = float(laugon)
+    except ValueError:
+        if laugon.upper() != "PENALTY":
+            return NOT_SUPPORTED, f"laugon: invalid value: {laugon} (FEBio reads a number here and stops)"
+        number = 0.0
+    if number != 0.0:
+        note += f"; laugon {laugon}: no effect, as in FEBio (the interface has no augmentation)"
     if smooth:
         note = (
             FEBIO_WARP_ONLY + ". The smooth form of the contact potential: no normal test, pairs excluded by "
@@ -636,16 +651,29 @@ class ContactPotentialInRun(Term):
             outputs=[pressure],
             device=self.device,
         )
+        traction = wp.zeros(n, dtype=wp.vec3d, **dev)
+        wp.launch(
+            point_traction,
+            dim=n,
+            inputs=[self.potential.f_pts, per_area, self._scale],
+            outputs=[traction],
+            device=self.device,
+        )
         gap, pressure, area = gap.numpy(), pressure.numpy(), s.cur_weight.numpy()
+        traction = traction.numpy()
         total = len(self._facet_point_count)
         per_facet = lambda a: np.bincount(self._point_facet, weights=a, minlength=total) / self._facet_point_count
         gap, pressure_facet = per_facet(gap), per_facet(pressure)
+        # FEPlotContactTraction: FEContactPotentialSurface::GetContactTraction,
+        # the mean of m_tc over the points of the facet.
+        traction_facet = np.stack([per_facet(traction[:, c]) for c in range(3)], axis=1)
         out = {}
         for body, (name, (start, count)) in enumerate(zip(self.surface_names, self.surface_facets)):
             mine = self.potential.points.body == body
             out[name] = {
                 "contact gap": gap[start : start + count],
                 "contact pressure": pressure_facet[start : start + count],
+                "contact traction": traction_facet[start : start + count],
                 "contact area": float(area[mine & (pressure > 0.0)].sum()),
             }
         return out

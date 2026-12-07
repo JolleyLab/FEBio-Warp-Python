@@ -27,8 +27,14 @@ only. The repository's mitral input defines eight such materials, for example
 What is implemented
 -------------------
 - f as a point function with linear interpolation, and extension "constant" or
-  "extrapolate". FEBio's other interpolation and extension modes, and
-  `type="math"` functions, are not implemented and raise.
+  "extrapolate". FEBio's other interpolation and extension modes are not
+  implemented and raise.
+- f as a `type="math"` function: an expression in one variable
+  (model/math_expression.py, MathFunction), made into a Warp function that
+  returns the value and the exact derivative (`nonlinear_spring_math`).
+  FEBio takes the derivative symbolically (FEMathFunction::derive); the two
+  agree to rounding. The expression is code, fixed when the model is built;
+  the scale is the one float parameter.
 - The three measures.
 - The spring force vector and 3x3 stiffness block of
   FENonlinearSpringMaterial::Force and ::Stiffness.
@@ -58,11 +64,14 @@ FEBio does not implement a strain energy for this material
 (FENonlinearSpringMaterial::StrainEnergy asserts), and none is provided here.
 """
 
+import ast
+import hashlib
 from functools import cache
 from typing import Any
 
 import warp as wp
 
+from ...model.math_expression import _CONSTANTS, MathFunction, constant_exponent
 from ..uniaxial import UniaxialModel
 
 MEASURES = ("elongation", "strain", "stretch")
@@ -147,6 +156,246 @@ def nonlinear_spring(n_points: int, measure: str = "elongation", extend: str = "
         source=SOURCE,
         febio_type="nonlinear spring",
         options=(("measure", measure), ("extend", extend), ("n_points", n_points)),
+    )
+
+
+def _math_node(node):
+    """A Warp function s -> (value, derivative) for one checked node of a
+    math expression (model/math_expression.py): the forward mode of
+    MathFunction.value_and_derivative, node by node, as closures."""
+    if isinstance(node, ast.Constant) or (isinstance(node, ast.Name) and node.id in _CONSTANTS):
+        c = float(node.value) if isinstance(node, ast.Constant) else float(_CONSTANTS[node.id])
+
+        @wp.func
+        def constant(s: Any):
+            return s.dtype(c), s.dtype(0.0)
+
+        return constant
+    if isinstance(node, ast.Name):
+
+        @wp.func
+        def variable(s: Any):
+            return s, s.dtype(1.0)
+
+        return variable
+    if isinstance(node, ast.UnaryOp):
+        a = _math_node(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return a
+
+        @wp.func
+        def negate(s: Any):
+            v, d = a(s)
+            return -v, -d
+
+        return negate
+    if isinstance(node, ast.BinOp):
+        return _math_binary(type(node.op), _math_node(node.left), _math_node(node.right), constant_exponent(node))
+    return _math_call(node.func.id, _math_node(node.args[0]))
+
+
+def _math_binary(op, a, b, exponent_is_constant):
+    if op is ast.Add:
+
+        @wp.func
+        def add(s: Any):
+            va, da = a(s)
+            vb, db = b(s)
+            return va + vb, da + db
+
+        return add
+    if op is ast.Sub:
+
+        @wp.func
+        def sub(s: Any):
+            va, da = a(s)
+            vb, db = b(s)
+            return va - vb, da - db
+
+        return sub
+    if op is ast.Mult:
+
+        @wp.func
+        def mul(s: Any):
+            va, da = a(s)
+            vb, db = b(s)
+            return va * vb, da * vb + va * db
+
+        return mul
+    if op is ast.Div:
+
+        @wp.func
+        def div(s: Any):
+            va, da = a(s)
+            vb, db = b(s)
+            return va / vb, (da * vb - va * db) / (vb * vb)
+
+        return div
+    if exponent_is_constant:
+        # d(a^n) = n a^(n - 1) da: defined for a negative base and an
+        # integer n, as C's pow is.
+
+        @wp.func
+        def power_constant(s: Any):
+            va, da = a(s)
+            n, unused = b(s)
+            return wp.pow(va, n), n * wp.pow(va, n - s.dtype(1.0)) * da
+
+        return power_constant
+
+    @wp.func
+    def power(s: Any):
+        va, da = a(s)
+        vb, db = b(s)
+        value = wp.pow(va, vb)
+        return value, value * (db * wp.log(va) + vb * da / va)
+
+    return power
+
+
+def _math_call(name, a):
+    one = 1.0
+    if name == "exp":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            e = wp.exp(v)
+            return e, e * d
+
+    elif name == "ln":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.log(v), d / v
+
+    elif name == "log":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.log10(v), d / (v * wp.log(s.dtype(10.0)))
+
+    elif name == "sqrt":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            r = wp.sqrt(v)
+            return r, d * s.dtype(0.5) / r
+
+    elif name == "abs":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            sign = wp.where(v > s.dtype(0.0), s.dtype(one), wp.where(v < s.dtype(0.0), -s.dtype(one), s.dtype(0.0)))
+            return wp.abs(v), sign * d
+
+    elif name == "sin":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.sin(v), wp.cos(v) * d
+
+    elif name == "cos":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.cos(v), -wp.sin(v) * d
+
+    elif name == "tan":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            c = wp.cos(v)
+            return wp.tan(v), d / (c * c)
+
+    elif name == "asin":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.asin(v), d / wp.sqrt(s.dtype(one) - v * v)
+
+    elif name == "acos":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.acos(v), -d / wp.sqrt(s.dtype(one) - v * v)
+
+    elif name == "atan":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.atan(v), d / (s.dtype(one) + v * v)
+
+    elif name == "sinh":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.sinh(v), wp.cosh(v) * d
+
+    elif name == "cosh":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            return wp.cosh(v), wp.sinh(v) * d
+
+    elif name == "tanh":
+
+        @wp.func
+        def f(s: Any):
+            v, d = a(s)
+            t = wp.tanh(v)
+            return t, (s.dtype(one) - t * t) * d
+
+    else:  # MathFunction checks the names first
+        raise ValueError(f"function {name!r} is not read")
+    return f
+
+
+@cache
+def nonlinear_spring_math(expression: str, measure: str = "elongation") -> UniaxialModel:
+    """The FEBio nonlinear spring with a force function of type "math".
+
+        F = scale * f(s),  dF/ds = scale * f'(s)
+
+    with f the expression (model/math_expression.py, MathFunction) and f'
+    its exact derivative, evaluated together in one Warp function. The one
+    float parameter is the scale; the expression is fixed when the model is
+    built, so springs with the same expression and measure share a kernel.
+    A gradient with respect to the scale is available from the tape, and
+    the tape differentiates f and f' as code.
+    """
+    if measure not in MEASURES:
+        raise ValueError(f"measure must be one of {MEASURES}, got {measure!r}")
+    function = MathFunction(expression)
+    f = _math_node(function.tree)
+
+    @wp.func
+    def update(s: Any, p: Any, committed: Any):
+        value, slope = f(s)
+        return p[0] * value, p[0] * slope, committed
+
+    digest = hashlib.sha1(expression.encode()).hexdigest()[:10]
+    return UniaxialModel(
+        name=f"nonlinear_spring_math_{measure}_{digest}",
+        param_names=("scale",),
+        state_names=("unused",),
+        update=update,
+        initial_state=(0.0,),
+        source=SOURCE + ", FECore/FEFunction1D.cpp (FEMathFunction)",
+        febio_type="nonlinear spring",
+        options=(("measure", measure), ("force", "math"), ("math", expression)),
     )
 
 

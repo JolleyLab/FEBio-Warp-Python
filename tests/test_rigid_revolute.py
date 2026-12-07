@@ -77,13 +77,11 @@ the body, while StiffnessMatrix carries the stiffness to it. Without that,
 `cp_strip_joined_block` leaves FEBio in the second time step, the first with
 contact (5.2e-4 of the largest displacement; one iteration apart in four
 time steps). And FEBio's symmetric matrix formats keep one triangle of the
-joint's matrix, which is not symmetric: the upper with the skyline solver
-(the pinned build of `bk_rigid_lid_joint`, tests/test_rigid_moved.py, and of
-tests/test_rigid_lock.py), the lower with MKL Pardiso
-(CompactSymmMatrix::Assemble), the solver of FEBio develop's references.
-This code follows the skyline's (constraints/rigid_lock.py); the joined
-block is therefore stored with a non-symmetric matrix, as the clip input
-has.
+joint's matrix, which is not symmetric: the lower with MKL Pardiso
+(CompactSymmMatrix::Assemble), which this code follows
+(constraints/rigid_lock.py), the upper with the skyline solver. The joined
+block is stored with a non-symmetric matrix, as the clip input has, where
+the question does not arise.
 
 Stage b. While the reversed pressure carries the strips through their
 flat state (times 0.0115 to 0.0175) the logged values move apart from

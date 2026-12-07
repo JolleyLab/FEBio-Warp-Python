@@ -57,7 +57,7 @@ from ..constraints import (
     slide_line,
 )
 from ..constraints import prestrain as prestrain_constraint
-from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns
+from ..constraints.rigid_parts import RigidRevoluteJoint, body_nodes, rigid_locks, rigid_unknowns, step_ties
 from ..contact import (
     edge_sliding,
     edge_to_surface,
@@ -88,7 +88,7 @@ from ..elements.line_builders import (
     truss_coverage,
     truss_mode_report,
 )
-from ..loads import body_force, mass_damping, nodal_load, pressure
+from ..loads import body_force, mass_damping, nodal_load, pressure, traction
 from ..loads.body_load import parts_of
 from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
@@ -97,6 +97,7 @@ from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
 from ..solvers.linear.warp_linear import check_available, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
+from . import initial
 from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
@@ -446,13 +447,11 @@ def rigid_body_rows(model) -> list:
     """Coverage rows for what a rigid body with unknowns
     (constraints/rigid_system.py) is not built for in time: refused.
 
-    Static and dynamic steps in one run. FEBio's rigid solver updates the
-    velocities and accelerations of a body in every step, static ones
-    included (FERigidSolverNew::UpdateRigidBodies has no test of the
-    analysis type), so a dynamic step that follows a static one starts with
-    them, and a static step after a dynamic one changes them. The nodes
-    have FEBio's rule for a static step after a dynamic one
-    (analysis/dynamics.py, `static_predictor`); the bodies do not yet.
+    Static and dynamic steps in one run are built since December 6, 2026
+    (Handoff AG, 4b): FEBio's rigid solver updates the velocities and
+    accelerations of a body by Newmark in every step, static ones included
+    (FERigidSolverNew::UpdateRigidBodies), with the static step's own beta
+    and gamma, and the rigid system does the same.
 
     alpha_f below 1. FEBio assembles the residual of a rigid node with the
     arm interpolated between the last state and the current one
@@ -463,19 +462,7 @@ def rigid_body_rows(model) -> list:
         return []
     rows = []
     integration = [TimeIntegration.from_control(s.control) for s in model.steps]
-    dynamic = [ti is not None for ti in integration]
     for name in unknowns:
-        if any(dynamic) and not all(dynamic):
-            rows.append(
-                (
-                    "analysis",
-                    "DYNAMIC",
-                    NOT_SUPPORTED,
-                    f"rigid body {name}",
-                    "static and dynamic steps in one run with a rigid body that has open components: the "
-                    "velocities FEBio gives a rigid body in a static step are not built",
-                )
-            )
         for step, ti in zip(model.steps, integration):
             if ti is not None and ti.alpha_f != 1.0:
                 rows.append(
@@ -498,7 +485,7 @@ def part_nodal_mass(model, block, fields) -> tuple:
     from ..constraints.rigid_parts import _quadrature
 
     density = float(model.material(model.domain_of(block.name).material).params.get("density", 1.0))
-    _, H, w = _quadrature(block, model.mesh.nodes)
+    _, H, w = _quadrature(block, model.mesh.nodes, model)
     nodal = np.zeros(len(model.mesh.nodes))
     np.add.at(nodal, block.connectivity, density * np.einsum("eq,qn->en", w, H))
     nodes = np.unique(block.connectivity)
@@ -522,10 +509,18 @@ def contact_support(record, model):
         on_body = _surface_on_a_body_with_unknowns(record, model)
         if on_body:
             return NOT_SUPPORTED, on_body
+    if known is not None and known[0] == IMPLEMENTED:
+        # Nodes that a "rigid" condition of a step ties to such a body are
+        # dependent entries in that step only, which no interface was
+        # compared with FEBio on (the contact potential drops its force on
+        # the nodes of a body, and would have to by step).
+        on_body = _surface_on_a_body_with_unknowns(record, model, tied_in_a_step=True)
+        if on_body:
+            return NOT_SUPPORTED, on_body
     return known
 
 
-def _surface_on_a_body_with_unknowns(record, model) -> str:
+def _surface_on_a_body_with_unknowns(record, model, tied_in_a_step: bool = False) -> str:
     """The reason a contact interface is refused for a rigid body with
     unknowns, or "". The nodes of such a body are dependent entries
     (assembly/reduction.py), and the stiffness a contact term keeps in a
@@ -539,6 +534,12 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
     names = model.mesh.surface_pair(record.attrs.get("surface_pair")) or ()
     names = [*names, record.attrs.get("surface")]
     bodies = body_nodes(model, list(unknowns))
+    if tied_in_a_step:
+        # Instead: the nodes a "rigid" condition of a step ties to the body.
+        bodies = {}
+        for tie in step_ties(model):
+            if tie.material in unknowns:
+                bodies[tie.material] = np.union1d(bodies.get(tie.material, np.zeros(0, np.int32)), tie.nodes)
     for name in names:
         surface = model.mesh.surfaces.get(name) if name else None
         if surface is None or not surface.facets:
@@ -546,9 +547,26 @@ def _surface_on_a_body_with_unknowns(record, model) -> str:
         nodes = np.unique(np.concatenate(surface.facets))
         for body, of_body in bodies.items():
             if np.isin(nodes, of_body).any():
+                if tied_in_a_step:
+                    return (
+                        f'surface {name!r} has nodes that a "rigid" condition of a step ties to rigid body '
+                        f"{body!r}, which has unknowns: contact on such nodes is not built"
+                    )
                 return (
                     f"surface {name!r} is on rigid body {body!r}, which has unknowns: this interface is not yet "
                     "compared with FEBio on such a body"
+                )
+    edge = record.get("edgelist") if tied_in_a_step else None
+    if edge is not None:
+        try:
+            nodes = np.unique(np.ravel(model.mesh.edge(str(edge))))
+        except (KeyError, ValueError):
+            nodes = np.zeros(0, np.int32)
+        for body, of_body in bodies.items():
+            if np.isin(nodes, of_body).any():
+                return (
+                    f'edge {str(edge)!r} has nodes that a "rigid" condition of a step ties to rigid body '
+                    f"{body!r}, which has unknowns: contact on such nodes is not built"
                 )
     return ""
 
@@ -570,6 +588,12 @@ def constraint_support(record, model):
     for module in modules:
         known = module.inspect_constraint(record, model)
         if known is not None:
+            if known[0] == IMPLEMENTED and record.get("edgelist") is not None:
+                # Edge contact: the nodes a "rigid" condition of a step ties to
+                # a body with unknowns are refused, as for contact_support.
+                on_body = _surface_on_a_body_with_unknowns(record, model, tied_in_a_step=True)
+                if on_body:
+                    return NOT_SUPPORTED, on_body
             return known
     return None
 
@@ -598,6 +622,7 @@ def inspect_model(model, beams: str = "febio"):
         dynamic_support=dynamic_support,
         contact_support=contact_support,
         constraint_support=constraint_support,
+        initial_support=initial.inspect_condition,
         several_steps=True,
         tied_rigid_nodes=True,
         rigid_body_unknowns=True,
@@ -820,6 +845,7 @@ def with_augmentation(term, dom):
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.
 LOADS = {
     pressure.TYPE: pressure,
+    traction.TYPE: traction,
     nodal_load.TYPE: nodal_load,
     nodal_load.FORCE_TYPE: nodal_load,
     mass_damping.TYPE: mass_damping,
@@ -845,6 +871,8 @@ def select_load(record, model, fields, directors, device, domains=None):
         return body_force.BodyForce(record, model, fields, domains, device)
     if record.type in (nodal_load.TYPE, nodal_load.FORCE_TYPE):
         return nodal_load.NodalLoad(record, model, fields, directors, device)
+    if record.type == traction.TYPE:
+        return traction.TractionLoad(record, model, fields, directors, device)
     return pressure.PressureLoad(record, model, fields, directors, device)
 
 
@@ -1182,7 +1210,7 @@ def build_system(
             terms[-1].steps = steps
             continue
         if record.type == sticky.TYPE:
-            terms.append(sticky.Sticky(record, model, fields, device))
+            terms.append(sticky.term(record, model, fields, device))
             terms[-1].steps = steps
             continue
         if record.type == tied.TYPE:
@@ -1298,6 +1326,11 @@ def build_system(
             if isinstance(term, (ContactPotentialInRun, edge_to_surface.EdgeToSurfacePotential)):
                 term.rigid_node_entries = rigid_bodies.node_entry
         terms.append(rigid_bodies)
+        # The reaction of the bodies is taken at every residual where a load
+        # reads it, and where the output asks for it (`rigid force`, Fx ...).
+        from ..output.rigid_data import needs_reaction
+
+        rigid_bodies._uses_reaction = rigid_bodies._uses_reaction or needs_reaction(model)
         # The `rigid lock` connectors between them (constraints/rigid_lock.py),
         # after the rigid system, which takes the reaction of the bodies first.
         # Its bodies have unknowns, which the coverage report refuses where
@@ -1421,8 +1454,52 @@ def build_system(
     return system
 
 
-def collect(system: System, state: State, iterations: int = 0) -> StateResult:
-    """Copy one state to the host in the form the writers use."""
+def _surface_owners(system: System) -> dict:
+    """Surface name -> the contact term whose surface FEBio's outputs find
+    under that name, or None where that surface is not a contact surface.
+
+    FEBio makes a surface for every feature that names one, in the order it
+    reads them: the Boundary, Loads and Contact sections of the model, then
+    those of each step (a surface load before a contact interface, as the
+    sections come in a FEBio 4 file), and FEMesh::FindSurface returns the
+    first of a name. A contact interface is matched to its term by its name
+    (or its surface pair where it has none), the first term of that name.
+    Names no record gives are left to the term that has them."""
+    cached = getattr(system, "_owners_of_surfaces", None)
+    if cached is not None:
+        return cached
+    model = system.model
+    claims = []
+    for section in [(model.boundary, model.loads, model.contact)] + [
+        (s.boundary, s.loads, s.contact) for s in model.steps
+    ]:
+        boundary, loads, contact = section
+        for r in list(boundary) + list(loads):
+            if r.attrs.get("surface"):
+                claims.append((r.attrs["surface"], None))
+        for r in contact:
+            for name in model.mesh.surface_pair(r.attrs.get("surface_pair")) or ():
+                claims.append((name, r.name or r.attrs.get("surface_pair", "")))
+    by_name = {}
+    contact_terms = [t for t in system.all_terms if getattr(t, "element_type", "") == "contact"]
+    for term in contact_terms:
+        by_name.setdefault(getattr(term, "name", None), term)
+    owners = {}
+    for surface, interface in claims:
+        if surface not in owners:
+            owners[surface] = None if interface is None else by_name.get(interface)
+    for term in contact_terms:
+        for name in getattr(term, "surface_names", ()) or ():
+            owners.setdefault(name, term)
+    system._owners_of_surfaces = owners
+    return owners
+
+
+def collect(system: System, state: State, iterations: int = 0, initial: bool = False) -> StateResult:
+    """Copy one state to the host in the form the writers use.
+
+    ``initial`` marks the state at time zero, which FEBio writes before the
+    first step activates its own interfaces."""
     fields = system.fields
     u = state.u.numpy()
     out = StateResult(
@@ -1479,6 +1556,27 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
         system._static_damping_residual(state, damping)
         reaction[prescribed] += damping.numpy()[prescribed]
     out.reaction_force = reaction[fields.entries_of("displacement")]
+    wants_rigid = getattr(system, "_wants_rigid_outputs", None)
+    if wants_rigid is None:
+        from ..output import rigid_data
+
+        wants_rigid = system._wants_rigid_outputs = bool(rigid.rigid_materials(system.model)) and rigid_data.wanted(
+            system.model
+        )
+    if wants_rigid:
+        # FEBio's rigid body and connector data (output/rigid_data.py). The
+        # reaction of a body the input moves counts what is assembled on its
+        # nodes: the internal forces above and the contact interfaces FEBio
+        # assembles through FEResidualVector, not a contact potential, which
+        # skips rigid nodes (contact/in_run.py, add_force_off_rigid_nodes).
+        from ..output import rigid_data
+
+        assembled = wp.clone(internal)
+        for term in system.terms:
+            potential = isinstance(term, (ContactPotentialInRun, edge_to_surface.EdgeToSurfacePotential))
+            if getattr(term, "element_type", "") == "contact" and not potential:
+                term.residual(state, None, assembled)
+        rigid_data.collect(system, state, out, assembled.numpy())
     if state.v is not None:
         out.velocity = state.v.numpy()[fields.entries_of("displacement")]
         out.acceleration = state.a.numpy()[fields.entries_of("displacement")]
@@ -1491,13 +1589,25 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
     if (shell >= 0).any():
         out.shell_displacement = np.zeros((len(shell), 3))
         out.shell_displacement[shell >= 0] = u[shell[shell >= 0]]
+    # The surface a name stands for in FEBio's outputs is the first one of
+    # that name the model made (FEMesh::FindSurface, which the plot file and
+    # the face data records use; `_surface_owners`). Where it is not a
+    # contact surface, or its interface does not act at this state, the
+    # surface has no values (Save returns false), even if a later interface
+    # on a surface of the same name acts (seen in FEBio develop a2a2bdac on
+    # the mini clip).
+    owner = _surface_owners(system)
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
             # FEBio's surface outputs of the interface, by surface name,
             # evaluated at this state.
-            if hasattr(term, "surface_data"):
+            # An interface of a step, the first included, has no values in
+            # the state at time zero: FEBio writes that state before the
+            # step activates it (ou_clip_a, FEBio develop a2a2bda).
+            if hasattr(term, "surface_data") and not (initial and getattr(term, "steps", None) is not None):
                 for name, values in term.surface_data(state).items():
-                    out.surface.setdefault(name, {}).update(values)
+                    if owner.get(name, term) is term:  # see _surface_owners
+                        out.surface.setdefault(name, {}).update(values)
             out.contact[term.name] = term.results()
             continue
         if isinstance(term, rigid.FixedRigidPart):
@@ -1509,6 +1619,14 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
             # se_patch_to_target.
             block = system.model.mesh.block(term.name)
             out.relative_volume[term.name] = np.ones(block.count)
+            # Its material points are never updated (FERigidSolidDomain::
+            # Update and FERigidShellDomain::Update do nothing): F stays the
+            # identity and the position the reference one, which
+            # FEDomain::CreateMaterialPointData sets to the shape functions
+            # at the point times the reference nodes. The mean of that over
+            # FEBio's rules of these elements is the mean of the nodes.
+            out.deformation_gradient[term.name] = np.tile(np.eye(3).ravel(), (block.count, 1))
+            out.element_position[term.name] = system.model.mesh.nodes[block.connectivity].mean(axis=1)
             if system.model.domain_of(block.name).kind == "ShellDomain":
                 try:
                     out.shell_thickness[term.name] = shell_thickness(system.model, block)
@@ -1583,6 +1701,42 @@ def collect(system: System, state: State, iterations: int = 0) -> StateResult:
                 axis=1,
             )
             out.principal_strain[term.name] = point_mean(principal)
+        if hasattr(term, "deformation_gradient"):
+            # FEBio's log variables Fxx ... Fzz and x, y, z of element_data
+            # (FELogElemDeformationGradientXX ..., FELogElemPosX ...): the
+            # mean over the points of m_F and m_rt, at the configuration the
+            # domain was evaluated at, alpha_f x + (1 - alpha_f) x_n.
+            out.deformation_gradient[term.name] = point_mean(term.deformation_gradient(state)).reshape(-1, 9)
+            out.element_position[term.name] = point_mean(term.point_values(state.domain_u, reference=True))
+            # FEBio's plot variables "velocity" and "acceleration"
+            # (FEPlotElementVelocity, FEPlotElementAcceleration): the mean
+            # over the points of m_v and m_a. UpdateElementStress sets them
+            # in a dynamic step only, to alpha_f v + (1 - alpha_f) v_n and
+            # alpha_m a + (1 - alpha_m) a_n; a static step leaves what the
+            # last dynamic one set, or the zero of FEElasticMaterialPoint::Init
+            # (and so at time zero: `run`). The three-field solid sets them
+            # in every analysis type (Term.static_velocity_update), so in a
+            # static step after a dynamic one it has the nodal values of
+            # FEBio's predictor.
+            if state.v_material is not None and getattr(term, "static_velocity_update", False):
+                v, a = state.v, state.a
+            elif state.v_material is not None:
+                v, a = state.v_material, state.a_material
+            elif state.v is not None and state.a_mass is not None:
+                v, a = state.domain_v, state.a_mass
+            else:
+                v = a = None
+            for kept, values in ((out.element_velocity, v), (out.element_acceleration, a)):
+                kept[term.name] = np.zeros((term.count, 3)) if values is None else point_mean(term.point_values(values))
+        if getattr(term, "febio_type", None) == "linear-truss":
+            # Fxx ... Fzz and x, y, z of element_data on a linear truss:
+            # FELinearTrussDomain::Update sets m_rt, the point between the
+            # ends at alpha_f x + (1 - alpha_f) x_n (one integration point,
+            # the middle), and never m_F, which stays the identity of
+            # FEElasticMaterialPoint::Init.
+            ends = term.X.numpy() + state.domain_u.numpy()[term.emap.numpy()]
+            out.element_position[term.name] = ends.mean(axis=1)
+            out.deformation_gradient[term.name] = np.tile(np.eye(3).ravel(), (term.count, 1))
         if getattr(term, "energy_kind", None) is not None:
             # FEBio's log variables sed and devsed (the mean over the
             # points of the strain energy density and of its deviatoric
@@ -1655,6 +1809,11 @@ def enter_step(system: System, state: State) -> State:
     if system.time_integration is not None and state.v is None:
         zeros = lambda: wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         state = State(state.time, state.u, v=zeros(), a=zeros(), a_mass=zeros(), dt=0.0, step=state.step)
+        # A rigid body with unknowns does have a velocity: FEBio updates
+        # its bodies by Newmark in a static step too (Handoff AG, 4b).
+        for term in system.all_terms:
+            if hasattr(term, "enter_dynamic"):
+                term.enter_dynamic(state)
     return state
 
 
@@ -1796,6 +1955,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # And the offsets of the step's `relative` conditions, which
             # were taken where the step started.
             system.fields.set_offsets(index, resumed.offsets)
+            # And the places of the nodes a "rigid" condition of the step
+            # ties, which follow their body at the start state.
+            system.fields.tie(model, index, state.u.numpy(), index, time)
             if system.time_integration is not None and not system._blocks_placed:
                 # A system that has not run yet (the State came from a
                 # file): the mass goes through the block positions, which
@@ -1808,12 +1970,17 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 state = initial_state(system, linear_solver)
             else:
                 state = system.state()
+            # The initial velocities of the Initial section (FENodalIC::Activate).
+            initial.apply(system, state)
             states.append(state)
             # A system that has run before: a term with history returns to
             # how it was built (sticky contact would otherwise start with
             # the attachments the last run ended with).
             for term in system.all_terms:
                 term.set_restart_data(None, state)
+            # A "rigid" boundary condition of the first step takes its nodes
+            # in the reference state (FERigidNodeSet::Activate).
+            system.fields.tie(model, 0, state.u.numpy(), None)
             system.update(state)  # stresses of the reference state (zero)
             # After the update, which activates an interface with history.
             state.restart = restart_record(system, 0, 0, tend, None)
@@ -1826,7 +1993,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # case with plot_zero_state 0 and 1 (tests/test_output_levels.py).
             # FEBioModel::WriteData: a log record at CB_INIT for
             # OUTPUT_MAJOR_ITRS of the first step.
-            zero = collect(system, state)
+            zero = collect(system, state, initial=True)
             if plot_level != "PLOT_NEVER":
                 results.states.append(zero)
             if output_level not in ("OUTPUT_NEVER", "OUTPUT_FINAL", "OUTPUT_MUST_POINTS"):
@@ -1850,6 +2017,22 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 if name not in rigid_parts:
                     block = system.model.mesh.block(name)
                     results.states[-1].shell_thickness[name] = shell_thickness(system.model, block)
+            # The material points hold what FEDomain::CreateMaterialPointData
+            # and FEElasticMaterialPoint::Init gave them, since no update has
+            # run: F the identity, velocity and acceleration zero, and the
+            # position the shape functions at the point times the reference
+            # nodes, whose mean over FEBio's rules is the mean of the nodes.
+            # For a shell that is the mean of its nodes, not of the points
+            # through the thickness, which are half the thickness away when
+            # the nodes are on the front face. Seen in FEBio develop plot
+            # files and logs (tests/test_element_outputs.py).
+            for name in zero.deformation_gradient:
+                block = system.model.mesh.block(name)
+                zero.deformation_gradient[name] = np.tile(np.eye(3).ravel(), (block.count, 1))
+                zero.element_position[name] = system.model.mesh.nodes[block.connectivity].mean(axis=1)
+            for kept in (zero.element_velocity, zero.element_acceleration):
+                for name in kept:
+                    kept[name] = np.zeros_like(kept[name])
         else:
             say(f"step {step.id} starts at time {time:.6g}")
             state = enter_step(system, state)
@@ -1863,6 +2046,16 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             # displacement its components have now (FieldTable.activate).
             if any(p.relative for p in system.fields.steps[index].prescribed):
                 system.fields.activate(index, state.u.numpy())
+            # A "rigid" boundary condition of the step takes its nodes where
+            # they are, in the frame of the body as the step before left it,
+            # and those of a condition that ended with that step are free
+            # (FERigidNodeSet::Activate, Deactivate): for a body kept as
+            # geometry in the field table, for one with unknowns in the
+            # rigid system.
+            system.fields.tie(model, index, state.u.numpy(), index - 1, time)
+            for term in system.terms:
+                if hasattr(term, "tie_nodes"):
+                    term.tie_nodes(state)
         # Components a fixed condition of this step has just taken are
         # brought to zero in its first time step (FieldTable.set_step). A
         # step that is continued has had its first time step.
@@ -1897,8 +2090,14 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 note = slack_junction_note(system, state)
                 if not note and controller is not None and controller.retries > 0:
                     note = beam_retry_note(system)
+                failure = SolveError(f"{err}. {note}") if note else err
+                # The states converged so far, as FEBio's plot file of a
+                # failed run holds them (it writes each state as it
+                # converges): the command line writes them before it stops
+                # (docs/design/output.md, section 3.8).
+                failure.results = results
                 if note:
-                    raise SolveError(f"{err}. {note}") from err
+                    raise failure from err
                 raise
             if first_time_step:
                 first_time_step = False

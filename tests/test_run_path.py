@@ -7,6 +7,7 @@ needed to run these.
 
 import os
 import unittest
+import unittest.mock
 
 import numpy as np
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
@@ -244,3 +245,53 @@ class RunPath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
+class FailedRun(unittest.TestCase):
+    """A run that fails keeps the states converged before the failure, as
+    FEBio's plot file of a failed run holds them (docs/design/output.md,
+    section 3.8). The failure is made by a step solve that raises from the
+    fourth call on, retries included."""
+
+    def failing(self, after=3):
+        from febio_warp.analysis import steps
+        from febio_warp.assembly.system import SolveError
+
+        real = steps.solve_step
+        calls = []
+
+        def solve_step(*args, **kwargs):
+            calls.append(1)
+            if len(calls) > after:
+                raise SolveError("made to fail")
+            return real(*args, **kwargs)
+
+        return unittest.mock.patch.object(steps, "solve_step", solve_step)
+
+    def test_error_carries_the_converged_states(self):
+        from febio_warp.analysis.steps import run
+        from febio_warp.assembly.system import SolveError
+
+        with self.failing(), self.assertRaises(SolveError) as caught:
+            run(build(SINGLE, "hex8_neo_hookean"))
+        states = caught.exception.results.states
+        # The initial state and the three time steps before the failure.
+        np.testing.assert_allclose([s.time for s in states], [0.0, 0.1, 0.2, 0.3], atol=1e-12)
+
+    def test_command_line_writes_them_then_raises(self):
+        import shutil
+        import tempfile
+
+        from febio_warp.__main__ import main
+        from febio_warp.assembly.system import SolveError
+        from febio_warp.io.xplt import read_xplt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            feb = os.path.join(tmp, "hex8_neo_hookean.feb")
+            shutil.copy(os.path.join(SINGLE, "hex8_neo_hookean.feb"), feb)
+            with self.failing(), self.assertRaises(SolveError):
+                main(["run", feb, "--device", DEVICE])
+            plot = read_xplt(os.path.join(tmp, "hex8_neo_hookean.xplt"))
+            self.assertEqual(len(plot.states), 4)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "hex8_neo_hookean.log")))
