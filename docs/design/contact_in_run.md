@@ -410,7 +410,7 @@ FEBio's `edge-to-surface contact potential` (`FEEdgeToSurfaceContactPotential`, 
 
 **Gradients.** `kc` is a parameter of the system. Its adjoint gradient is approximate, 2 percent on this case: FEBio's law has the current lengths and areas as integration weights and does not differentiate them. The contact potential between surfaces has a smooth form with reference weights for exact gradients; this interface has FEBio's form only. A smooth form of it is a decision for MJ.
 
-**Not built.** `R0_min` above zero; `kc` on a load curve; FEBio's other edge interface, `edge-to-surface sliding contact`.
+**Not built.** `R0_min` above zero; `kc` on a load curve. FEBio's other edge interface, `edge-to-surface sliding contact`, is built in `contact/edge_to_surface_sliding.py` ([contact.md](contact.md), "Edge-to-surface sliding contact (FEBio's form)").
 
 ## 9b. Against a rigid surface that the input moves (December 4, 2026)
 
@@ -421,6 +421,10 @@ Found and compared on `cp_strip_moved_block` (references/small_problems, `genera
 ## 9c. On a rigid body with unknowns (December 4, 2026)
 
 Refused by the coverage report until then. FEBio assembles the force of a contact potential, and of the edge-to-surface potential, with `FEGlobalVector::Assemble(lm, fe)`, which skips the negative equation numbers of rigid nodes, so the force never reaches a body with unknowns; the stiffness does, through `FERigidSolver::RigidStiffnessSolid`. Followed: the two terms drop their force on the nodes of such a body (`add_force_off_rigid_nodes`, `contact/in_run.py`). Compared on `cp_strip_joined_block` (the block of 9b free, turned by a revolute joint): FEBio develop's iterations in all 20 time steps, the log within 1.5e-12 and 7.2e-12; and on stage a of the mini clip, where a contact potential acts on an arm. Without the drop the case leaves FEBio in the first time step with contact. Question 31 of [open_questions.md](open_questions.md) asks FEBio whether the drop is intended; [rigid_bodies.md](rigid_bodies.md), section 15.
+
+## 9d. `laugon` on the contact potential (Handoff AG, piece 4f, December 6, 2026)
+
+`laugon` is a hidden integer parameter of `FEContactPotential` (4.13.0 and develop `a2a2bda`). The interface has no `Augment` and no equations of its own, so a number leaves it a penalty form: with 1 FEBio runs one augmentation pass per time step, in which the potential reports itself converged, and the run is the penalty run (`cp_patch_laugon`, `bk_contact_potential_patch` with `laugon` 1: FEBio develop's 56 iterations, the same as without it; `tests/test_clip_adjacent.py`). Read the same way here, with a note in the coverage report. A word is an input error in FEBio ("invalid value"), and another word than `PENALTY` is refused here with that message; `PENALTY`, which the published mitral input has, is read as 0 (row 5b of [deviations.md](deviations.md)). Replaces the refusal of `AUGLAG` that stood until then.
 
 ## 10. Reserved
 

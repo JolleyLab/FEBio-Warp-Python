@@ -63,10 +63,11 @@ flowchart TB
 | `contact/sliding_elastic.py` | Added November 28. `SlidingElastic`: FEBio's `sliding-elastic` interface with the tension flag, penalty only and without friction, against a fixed rigid surface, as a term of a run. See [shape enforcement](shape_enforcement.md). |
 | `contact/anchored.py` | Added December 2. `AnchoredPoints`: points of a primary surface held to kept material points of a secondary surface by a penalty on the whole gap vector, the term of which FEBio's `sticky` and `tied-node-on-facet` are settings. See [The anchored-point term](#the-anchored-point-term) below. |
 | `contact/tied.py` | Added December 2. `TiedNodeOnFacet`: FEBio's `tied-node-on-facet` in its penalty form: every primary node with a projection (within `max_distance`) is tied when the interface is activated and never released; `special`, `offset_shells`, a penalty on a load curve. See [Tied contact](#tied-contact-node-on-facet-penalty-form) below. |
-| `contact/sticky.py` | Added November 29; since December 2 a setting of the anchored-point term. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
-| `contact/sliding_pair.py` | Added December 2. `SlidingElasticPair`: the same interface where the secondary surface can move: forces on both surfaces, FEBio's stiffness, two passes, `auto_penalty`, `offset`, `tension` 0 or 1. See [Sliding-elastic between two deformable bodies](#sliding-elastic-between-two-deformable-bodies) below. |
+| `contact/sticky.py` | Added November 29; since December 2 a setting of the anchored-point term. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. Since December 6 also `laugon` AUGLAG (`StickyAugmented`, [below](#sticky-contact-by-augmented-lagrangian)). |
+| `contact/sliding_pair.py` | Added December 2. `SlidingElasticPair`: the same interface where the secondary surface can move: forces on both surfaces, FEBio's stiffness, two passes, `auto_penalty`, `offset`, `tension` 0 or 1; quad4 and tri3 facets (tri3 added December 6). See [Sliding-elastic between two deformable bodies](#sliding-elastic-between-two-deformable-bodies) below. |
 | `contact/sliding_friction.py` | Added December 2. The stick and slip states of that interface: FEBio's friction (`fric_coeff`, `slip_tol`) and its stiffness with `knmult` 1. See [Friction](#friction) below. |
 | `contact/sticky.py` | Added November 29. `Sticky`: FEBio's `sticky` interface in its penalty form, as a term of a run: a node of the primary surface that crosses the secondary surface is attached to the point it meets and held there. Attach on crossing or within `snap_tol`, release above `max_traction`; `gap_offset`, `flip_secondary`, a penalty on a load curve; a tri3 or quad4 primary, also on a rigid body the input moves, and a quad4 secondary. See [Sticky contact](#sticky-contact-penalty-form) below. |
+| `contact/closest_point.py`, `contact/edge_to_surface_sliding.py` | Added December 5 (Handoff AE). FEBio's closest point projection on tri3 and quad4 facets, shared with the anchored-point term; `EdgeToSurfaceSliding`: FEBio's `edge-to-surface sliding contact`. See [Edge-to-surface sliding contact](#edge-to-surface-sliding-contact-febios-form) below. |
 | `contact/tied_elastic.py` | Added December 2. `TiedElastic`: FEBio's `tied-elastic` interface in its penalty form: the integration points of the primary surface are tied to the points of the secondary they project on at activation, at the separation they have then. See [Tied-elastic contact](#tied-elastic-contact) below. |
 | `tests/test_contact_potential.py` | Law continuity; force against finite differences of the energy and tangent action against finite differences of the force, in the blend region, in the stiff core, and with radius offsets; assembled symmetry; PSD projection; tape gradient in both weight modes; parameter adjoint against finite differences; exclusion rules; guards for coincident and overlapping points; pair classes; current weights; pair multiplicity; BSR against the matrix-free action; FEBio block translation; FEBio's contact diagnostic check; metrics. FP64. Run on CPU and on a GPU: `FEBIO_WARP_TEST_DEVICE=cuda:0` runs the same checks on a GPU, and one graph-capture test runs only there. |
 | `tests/test_contact_from_model.py`, `tests/test_contact_in_run.py`, `tests/test_contact_objectives.py`, `tests/test_contact_intersections.py`, `tests/test_sliding_elastic.py` | The tests of the files added November 28: a FEBio record to contact parameters, contact in a run against FEBio, the smooth measures, the intersection test, and the sliding-elastic interface. `tests/test_sticky.py`: the sticky interface against FEBio on seven small cases, its forces, stiffness and attachment state. `tests/test_tied.py`: the tied interface against FEBio on suite `co26` and six small cases. |
@@ -175,7 +176,7 @@ Added December 2, 2026 (Handoff K, K2-0): `contact/anchored.py`. Decision W3 of 
 
 ## Sticky contact (penalty form)
 
-Added November 29, 2026: `contact/sticky.py`, `tests/test_sticky.py`. FEBio's `sticky` interface in its penalty form: a node attaches when it crosses the secondary surface, or comes within `snap_tol` of it, and is released above `max_traction`. Release and `snap_tol` were added on November 30, with the boundary condition `rigid` that the suite's peel input needs ([constraints.md](constraints.md)). The published mitral clip repairs use it with both at zero ([valve_workflow.md](valve_workflow.md), sections 4 to 4.2). Its augmented Lagrangian form is refused by the coverage report with the reason.
+Added November 29, 2026: `contact/sticky.py`, `tests/test_sticky.py`. FEBio's `sticky` interface in its penalty form: a node attaches when it crosses the secondary surface, or comes within `snap_tol` of it, and is released above `max_traction`. Release and `snap_tol` were added on November 30, with the boundary condition `rigid` that the suite's peel input needs ([constraints.md](constraints.md)). The published mitral clip repairs use it with both at zero ([valve_workflow.md](valve_workflow.md), sections 4 to 4.2). Its augmented Lagrangian form is built since December 6 ([Sticky contact by augmented Lagrangian](#sticky-contact-by-augmented-lagrangian), below).
 
 **What FEBio does** (`FEBioMech/FEStickyInterface.cpp`, `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` at `e4df3f8`). Node on facet: the points are the nodes of the primary surface.
 
@@ -229,13 +230,32 @@ A missing `penalty` is 1, as in FEBio.
 
 That the time steps and iterations are FEBio's in every step means the releases happen at the same iterates. The test needs a checkout of the suite (`FEBIO_TEST_SUITE`) and is skipped without it; `st_block_released` and `st_block_reattached` cover release and `snap_tol` without one, with full Newton.
 
-**Known gaps: not compared with FEBio.** A time step that fails, or is cut back, and is tried again while nodes are attached: the attachments of the last converged state are restored, which is tested on the term alone, and no case makes FEBio rewind such a step. Release under BFGS is compared only on `co42`, which needs the suite checkout; the stored cases with release ask for full Newton. The special cases of the projection (a point that projects on no facet at its nearest node: the neighboring facets, an interior edge, the nearest node itself), as on a curved secondary, which the sticky cases do not reach: their secondaries are flat when the nodes attach. The interior edge is compared since December 2 through the tied interface, which shares the projection (`ti_ridge`); the other two are not. A tri3 primary on a deformable body (tri3 is compared on a rigid arm, a deformable primary with quad4). `co42`, `sh30` and `sh31` as published, which wait for rigid bodies with unknowns. Two corners where this code differs from FEBio by intent are row 8f of [deviations.md](deviations.md).
+**Known gaps: not compared with FEBio.** A time step that fails, or is cut back, and is tried again while nodes are attached, in the penalty form: the attachments of the last converged state are restored, which is tested on the term alone. (With AUGLAG one such step is compared, `sa_mc_clip_c`, below.) Release under BFGS is compared only on `co42`, which needs the suite checkout; the stored cases with release ask for full Newton. The special cases of the projection (a point that projects on no facet at its nearest node: the neighboring facets, an interior edge, the nearest node itself), as on a curved secondary, which the sticky cases do not reach: their secondaries are flat when the nodes attach. The interior edge is compared since December 2 through the tied interface, which shares the projection (`ti_ridge`); the other two are not. A tri3 primary on a deformable body (tri3 is compared on a rigid arm, a deformable primary with quad4). `co42`, `sh30` and `sh31` as published, which wait for rigid bodies with unknowns. Two corners where this code differs from FEBio by intent are row 8f of [deviations.md](deviations.md).
 
-**Not built.** Augmented Lagrangian; a tri3 secondary; a load curve on a setting other than the penalty (`max_traction`, `snap_tol`, `gap_offset`, `search_tolerance`, `flip_secondary`), refused with the reason since it would be read as a constant; a search structure for the nearest node (a loop over the secondary nodes on the device, for the primary nodes that are not attached, and only while the penalty is not zero).
+**Not built.** A tri3 secondary; a load curve on a setting other than the penalty (`max_traction`, `snap_tol`, `gap_offset`, `search_tolerance`, `flip_secondary`), refused with the reason since it would be read as a constant; a search structure for the nearest node (a loop over the secondary nodes on the device, for the primary nodes that are not attached, and only while the penalty is not zero).
 
 **Gradients: not planned** (decided November 30). The adjoint refuses a system with the term, with the reason, so that a gradient through such a model fails where it would otherwise be wrong: the attachments are kept for the state being solved, not per stored state, and the reverse sweep would need them per state.
 
 **For the FEBio team** ([deviations.md](deviations.md), section 5, questions 18 to 20): the offset normal that does not turn; a projection without a search radius; and the nearest node as the projection, which keeps facet coordinates (0, 0) with the node's position.
+
+## Sticky contact by augmented Lagrangian
+
+Added December 6, 2026 (Handoff AG, piece AG4e): `StickyAugmented` in `contact/sticky.py`, the multipliers in `contact/anchored.py`, `tests/test_sticky_auglag.py`, cases from `references/small_problems/generate_sticky_auglag.py`. FEBio's `sticky` with `laugon` AUGLAG (or 1).
+
+**What FEBio does** (`FEStickyInterface`, develop). Each primary node keeps a Lagrange multiplier Lm, a vector, zero at the start. The traction is t = Lm + penalty g in `LoadVector` (also under the cap) and in the release test of `Update`, which sets Lm back to zero with the gap when it releases a node; `StiffnessMatrix` is the penalty's alone. `Augment` is called after each converged iteration (FESolver::Augment; FEBio's solver runs augmentations only when an active interface has AUGLAG): L0 = |Lm| and L1 = |Lm + penalty g| over all primary nodes (g is zero for a free node), the change |L1 - L0| / L1 (zero when L1 is at most 1e-10) against `tolerance`, not converged before `minaug` augmentations and converged from `maxaug`; if not converged, Lm += penalty g at every node and the iteration goes on from a residual computed after an update of the model. The root mean square of |g| over the attached nodes is logged ("tied interface # n", "gap function") and not tested. Lm is not reset at the end of a time step; it is part of what FEBio serializes, so a time step that is tried again starts from the multipliers of the last converged state.
+
+**What is built.** All of the above: the multipliers per primary node on the device beside the attachments, kept on a converged step and restored with them (also in the restart record, key `multiplier`), read by the force, cap and release kernels only with AUGLAG, so the penalty form runs the same kernels on the same numbers as before (`tests/test_sticky.py` unchanged). The interface takes part in the augmentation loop through `Term.augment`; with PENALTY the term does not define it, so a model without AUGLAG runs no augmentation pass, as FEBio. A `laugon` other than PENALTY and AUGLAG (or 0 and 1) is refused, as FEBio's enum for this interface has no other value. Gradients: none, as for the penalty form (`adjoint_ready` False); the multiplier update is a fixed-point iteration on top of the solve, and a reverse sweep would hold the converged multipliers as data of each state.
+
+**Checked against FEBio develop** (`febio_dev/`, FEBio's choices; CPU and a Quadro RTX 8000): FEBio's total of iterations, every augmentation report of each interface in order (normal force change and gap norm, within 4.7e-7 of FEBio's 7 digits, reports of a failed step included; `febio_dev/sa_reports.json`, read from FEBio's logs), and the logged values.
+
+| Case | What it is | Iterations, augmentation passes | Values |
+| --- | --- | --- | --- |
+| `sa_block_on_slab` | `st_block_on_slab` with AUGLAG, `tolerance` 0.01 | 145, 58 | 8.3e-13 |
+| `sa_block_released` | `st_block_released` the same way: release and cap with the multiplier | 151, 57 | 8.3e-13 |
+| `sa_grasp_quad4` | `st_grasp_quad4` with `laugon` 1; many time steps end at `maxaug` | 446, 139 | 1.7e-12 |
+| `sa_mc_clip_c` | The mini clip through its third step, both grasps AUGLAG, `tolerance` 0.01; one time step cut and tried again | 1288 in the 82 time steps through 0.0288644, 297 reports per grasp | 1.9e-11 (CPU), 1.1e-9 (GPU) outside stage b |
+
+The mini clip is compared through time 0.0288644: at the next time step FEBio develop's own runs with 8 and 4 threads part (18 and 19 iterations), as do this code's runs on CPU and GPU; the strips are at the convergence floor there. With the published model's settings (`tolerance` 1e-6, `minaug` 2, `maxaug` 20) FEBio develop takes 23230 iterations in the third step and stops with an error, so the case uses 0.01.
 
 ## Tied contact, node on facet (penalty form)
 
@@ -316,7 +336,17 @@ So nearly every factorization of a sliding pair comes with an analysis under pla
 
 **Different from FEBio.** The candidates of a new projection (every facet, within the search radius on both sides of the point, where FEBio visits the leaves of an octree; the lower index wins a tie). Row 8c of [deviations.md](deviations.md) has it for the fixed target, and it holds here too.
 
-**Not built.** Augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4; `auto_penalty` on other materials. With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
+**`auto_penalty` on any material read here (Handoff AG, piece 4d, December 6, 2026).** FEBio's `AutoPenalty` takes the material's `Tangent` at F = I, inverts it as a 6 x 6 and contracts it with the facet normal (`_isotropic_modulus` has the details). Here the same is done with the tangent of any material this code reads (`_modulus_from_tangent`): `isotropic Lee-Sacks` with `c0` scaled by `tangent_scale`, since FEBio's `Tangent` applies the scale and so its penalty depends on it, and an uncoupled material with its deviatoric tangent plus k I x I (`FEUncoupledMaterial::Tangent` at J = 1, where the pressure is zero and U''(1) = k for every volumetric form). Refused: a material that is not read, one with history, one with axes given per element. Against FEBio develop `a2a2bda`, on the blocks of `sd_blocks_two_pass` (`tests/test_clip_adjacent.py`), on CPU and a Quadro RTX 8000:
+
+| Case | Material | Largest difference | Iterations |
+| --- | --- | --- | --- |
+| `ap_blocks_lee_sacks` | `isotropic Lee-Sacks` | 4.3e-12 | 139, FEBio's |
+| `ap_blocks_lee_sacks_scaled` | the same with `tangent_scale` 2 | 3.7e-12 | 403, FEBio's |
+| `ap_blocks_mooney` | `Mooney-Rivlin` (uncoupled, three-field) | 2.1e-12 | 143, FEBio's |
+
+**Tri3 facets** (December 6, 2026, Handoff AG, piece 4c; `tests/test_sliding_tri3.py`). Tri3 facets on the primary surface, the secondary surface or both, and surfaces of tri3 and quad4 facets mixed. A tri3 has FEBio's surface rule FE_TRI3G3 (three points at (1/6, 1/6), (2/3, 1/6), (1/6, 2/3), weight 1/6; `FEModelBuilder::BuildSurface` sets it, as the interface does not ask for nodal integration), FETri3's shape functions, and is met by a ray as `IntersectTri` meets it (the code of the fixed-target term); the force and the stiffness are FEBio's for any facet and needed nothing new. Compared with FEBio develop a2a2bdac (MKL Pardiso) on six cases of `generate_sliding_tri3.py`, the blocks above with the hex8 of one or both blocks cut into penta6 wedges, in stages from two wedges on one hex8 to both blocks with two passes under a symmetric solver: FEBio's iterations in every time step of every case (40, 102, 97, 131, 134, 111), the displacement within 2.5e-12 and the stress within 3.6e-12 of the largest value, on CPU and a Quadro RTX 8000. Quad4 is unchanged (`tests/test_sliding_pair.py`). Refused: friction and `knmult` 1 with tri3 facets (`contact/sliding_friction.py` has the quad4 rule only), and `auto_penalty` on a tri3 facet (built for hex8 only). Suite `dm17` (tri3 from tet4, `auto_penalty`) is not runnable: its damage material, its moving rigid shell part and `auto_penalty` on tet4 are not built.
+
+**Not built.** Augmented Lagrangian; `seg_up`; `node_reloc`; shell bottoms and `auto_penalty` on shells, which suite `co51` needs; facets other than quad4 and tri3; friction and `knmult` 1 with tri3 facets; `auto_penalty` on a material that is not read, has history or has axes per element, or on an element other than hex8 (so on no tri3 facet). With two passes FEBio adds to the plotted pressure of a point the pressure of the other surface where it projects; here each surface has the pressure of its own pass.
 
 **Gradients.** Refused (`adjoint_ready` False). FEBio's stiffness is not the derivative of the force, and the exact one is not built for this case; the facet of a point is an event, held as found, and the release in tension is a kink of the force. The penalty is a device array and would carry a gradient once the exact tangent exists.
 ## Tied-elastic contact
@@ -353,6 +383,181 @@ The third case shows what the stored triangle costs: the same input converges in
 **Not built.** Augmented Lagrangian; `auto_penalty`, which is built with `sliding-elastic` between two deformable bodies and is to be shared from there; facets other than quad4. **Not compared with FEBio:** the surface outputs (zeros for `contact gap` and `contact pressure`, by our reading of `FETiedElasticSurface`).
 
 **Gradients.** Refused (`adjoint_ready` False), as for sticky contact: the anchors are kept for the state being solved and the reverse sweep does not yet put them back per state. After activation nothing here is an event, and with `symmetric_stiffness` 0 the stiffness is the exact derivative of the force, so this interface is ready for the reverse sweep once the anchors are.
+
+## FEBio's closest point projection
+
+Handoff AE, December 5, 2026: `contact/closest_point.py`. FEBio's projection of a point on a surface of tri3 and quad4 facets and its search for the facet (`FEClosestPointProjection`), shared by the anchored interfaces (`sticky`, `tied`; `contact/anchored.py`, above) and FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`, below).
+
+Read at the pinned build `e4df3f8`: `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` (`project2tri`, `project2quad`, `ProjectToSurface`, `IsInsideElement`). FEBio develop at `efd9b7f` has the same projection; `FESurface.cpp` there adds one line in `Init` (a reference Jacobian), not in the projection.
+
+- **On one facet** (`FESurface::ProjectToSurface`). tri3: x is dropped onto the facet's plane and (r, s) are its coordinates there, with H = (1 - r - s, r, s) (`project2tri`; a starting (r, s) does not enter). quad4: Newton iterations for the nearest point of the bilinear patch, from a given (r, s), at most 51 increments, converged when the squared increment is below 1e-10; if they do not converge, FEBio's walk from the centroid toward x (`project2quad`).
+- **The search** (`FEClosestPointProjection::Project`, with `HandleSpecialCases(true)`, boundary projection off):
+  1. The nearest surface node, by a loop over all of them, strict `<` so the first of two equally near wins. In the form for a node of the model (`Project(int nodeIndex, ...)`), with a search radius above 0 only nodes within it (squared distance against the squared radius), and a surface node that is the node itself, or whose facets contain it, is skipped.
+  2. x is projected on each facet at that node, each from (0, 0) (`projectToPatch`, inactive facets skipped). Of those whose projection is inside within the tolerance (in facet coordinates: r, s >= -tol and r + s <= 1 + tol on a tri3, |r|, |s| <= 1 + tol on a quad4), the nearest projection wins.
+  3. If none (`ProjectSpecial`): the facets at the nodes of those facets, a projection counting only if it is nearer than the nearest node.
+  4. If none: the projection of x on an edge of a facet at the nearest node that has that node, is shared with another facet, and is met between its ends, then projected on that facet.
+  5. If none: unless the nearest node lies on a boundary edge of the surface, the first facet at that node, with q the node's position and (r, s) left at (0, 0): the centroid of a quad4, node 0 of a tri3.
+- **Checked against the source** (December 5): the search's projections on a quad4 start from (0, 0); `projectToPatch` skips facets that are not active (element deactivation), and nothing here deactivates facets.
+
+**What is built.** Handoff AE, section 3. `contact/closest_point.py` holds the projection for tri3 and quad4 facets (a facet as four node indices, -1 in the fourth for a tri3) and the search with its special cases, with the self-exclusion and search radius of the form for a node of the model. `contact/anchored.py` calls the search with neither; `sticky` and `tied` still refuse tri3 secondaries (decision E1). The nearest node is found by the loop over all surface nodes (decision E4). The 14 sticky and tied small cases give the same displacements bit for bit on CPU before and after the move.
+
+## Edge-to-surface sliding contact (FEBio's form)
+
+Handoff AE, December 5, 2026: `contact/edge_to_surface_sliding.py`, on the projection of the section above. FEBio's `edge-to-surface sliding contact` (`FEEdgeToSurfaceSlidingContact`): the nodes of an edge (a wire, a beam) pressed onto a surface of facets by a penalty on the normal gap. Form A of this contact, `edge-to-surface sliding` in `contact/edge_sliding.py`, is a FEBio-Warp interface of its own (Handoff AD); this section is FEBio's class, which every preset runs for FEBio's type (decision F1).
+
+### What FEBio does
+
+Read at the pinned build `e4df3f8`: `FEBioMech/FEEdgeToSurfaceSlidingContact.cpp/.h`, `FECore/FEClosestPointProjection.cpp`, `FECore/FESurface.cpp` (`project2tri`, `project2quad`, `ProjectToSurface`, `IsInsideElement`, `SurfaceNormal`, `CoBaseVectors`), `FECore/FEModel.cpp` (`Update`), `FECore/FEElementTraits.cpp` (`FE_LINE2NI`). FEBio develop at `efd9b7f` has the same interface, projection and edge files; `FESurface.cpp` there adds one line in `Init` (a reference Jacobian), not in the projection.
+
+**Data.** A surface constraint (`FESurfaceConstraint`, so a nonlinear constraint, read from `Constraints`). It holds an edge (`edgelist`, created as line2 with nodal integration, `FE_LINE2NI`: a point at each node, Gauss weight 1) and one surface. Per node of the edge (`FEE2SSlidingContactPoint`): the kept facet (a pointer), its facet coordinates (r, s), the facet normal there, the gap, and multipliers `m_Lm`, `m_Ln` that nothing changes from zero. Parameters and FEBio's defaults: `tolerance` 0.1, `penalty` 1, `minaug` 0, `maxaug` 0, `search_tol` 0.01, `seg_up` 0, `search_radius` 0.
+
+**When it is updated.** `FEModel::Update` updates the nonlinear constraints after the surface-pair interfaces, every active one. The solver calls it when a time step is prepared and in every update of an iteration, the line search included. An interface declared in a step is not updated before its step. Each update (`Update`): the half-length of every segment at the current positions (`m_edge.Update`, J = |x_1 - x_0| / 2), the surface's own point data (not used by this class), then the projection below. A node's facet may change in this update if it is the interface's first update, or `seg_up` is 0, or the iteration number is at most `seg_up`.
+
+**The projection of one edge node** (`ProjectSurface`):
+
+```mermaid
+flowchart TD
+    A["Edge node at x"] --> B{"Has a kept facet?"}
+    B -- yes --> C["Project x on the kept facet:<br/>new (r, s), q"]
+    C --> D{"Change allowed, and (r, s) outside<br/>the facet by more than search_tol?"}
+    D -- no --> G
+    D -- yes --> E
+    B -- "no, change allowed" --> E["Search the surface,<br/>(r, s) set to (0, 0) first"]
+    B -- "no, change not allowed" --> F
+    E --> H{"Facet found?"}
+    H -- yes --> G["normal n at (r, s);<br/>gap g = -n . (x - q)"]
+    H -- no --> F["Free: gap 0, no force"]
+```
+
+- **On a kept facet** (`FESurface::ProjectToSurface`). tri3: x is dropped onto the facet's plane and (r, s) are its coordinates there, with H = (1 - r - s, r, s) (`project2tri`; the kept (r, s) do not enter). quad4: Newton iterations for the nearest point of the bilinear patch, started from the kept (r, s), at most 51 increments, converged when the squared increment is below 1e-10; if they do not converge, FEBio's walk from the centroid toward x (`project2quad`). While a change is not allowed the node stays on its facet with coordinates outside it. A kept facet whose projection is outside, when a change is allowed, is searched for anew; a search that finds nothing frees the node.
+- **The search** is the form of `FEClosestPointProjection::Project` for a node of the model, with its special cases (section "FEBio's closest point projection" above): `search_tol` is the tolerance of the inside test, `search_radius` above 0 limits the nearest surface node, and a surface node that is the edge node, or whose facets contain it, is skipped.
+- **Reach.** With `search_radius` 0, as in the TPVR inputs, nearly every edge node gets a facet however far it is. A node far in front of the surface has a negative gap and carries nothing, but it is in the matrix profile.
+- **The normal** is that of the facet at (r, s) in the current configuration, normalize(y_r x y_s) (`SurfaceNormal`). The gap is positive behind the facet. Nothing turns the normal: the outside is the side the surface's facets face.
+- **No offsets.** No wire radius and no shell thickness. The surface is at its nodes. For FEBio's `elastic-shell` those are the front face.
+
+**The force** (`LoadVector`, `ContactNodalForce`). For every segment and each of its two nodes, if the node has a facet:
+
+    t  = max(0, penalty * g)                                  (m_Lm is 0)
+    W  = J w = half the current length of the segment         (w = 1)
+    on the edge node          + W t n
+    on node l of the facet    - W t H_l(r, s) n
+
+added to FEBio's residual (external minus internal). A node on two segments gets both halves, so its weight is the current length of wire that belongs to it. Only translations enter; a beam's rotations do not (the profile has them, `BuildMatrixProfile`, the stiffness does not).
+
+**The stiffness** (`StiffnessMatrix`, `ContactNodalStiffness`). Per segment and node with a facet, W times the node-on-facet matrix, on the three translations of the node and of the facet's nodes. With N = (n; -H_l n), T_a = (tau_a; -H_l tau_a), N_a = (0; -H_l,a n), tau_a the tangents (`CoBaseVectors`), M the metric tau_a . tau_b, K the curvature n . y,ab, A = M + g K:
+
+    D_1 = [A_22 (T_1 + g N_1) - A_12 (T_2 + g N_2)] / det A
+    D_2 = [A_11 (T_2 + g N_2) - A_12 (T_1 + g N_1)] / det A
+    Nb_1 = N_1 - K_12 D_2,   Nb_2 = N_2 - K_12 D_1
+
+    k = t [ g (M^-1)_ab Nb_a Nb_b  -  D_a N_a  -  N_a D_a  +  K_12 (D_1 D_2 + D_2 D_1) ]
+        + penalty * step(penalty * g) N N,          step(x) = 1 for x >= 0
+
+- It is symmetric.
+- On tri3 the curvature is zero, but the terms with D_a N_a remain, so a flat facet still has a geometric part. On quad4 only the twist K_12 enters, which is all a bilinear facet has.
+- The weight W is held: its change with the positions is not in the matrix. So FEBio's stiffness is at most the derivative of the force at fixed wire lengths.
+
+At g = 0 exactly the penalty part is present though the force is zero. For g < 0 the matrix is zero.
+
+**What it does not do.**
+
+- **No augmentation.** The class has no `Augment`; `tolerance`, `minaug` and `maxaug` are read and never used. Checked at the pin and at develop.
+- **Nothing at activation.** `Activate` is that of the base class. The first projection is the first update, made when the step's first time step is prepared (`FESolidSolver2::PrepStep`, `UpdateModel`), at the positions of the last converged state: the prescribed increments of the time step are not yet applied there; they go to the right-hand side as minus K times the increment, with this interface's stiffness in K (`m_Fd`).
+- **A failed time step.** FEBio writes the model before a time step and reads it back after a failure. The point data written (`FEE2SSlidingContactPoint::Serialize`) is the gap, the multipliers, the normal and (r, s). The kept facet is a pointer and is not written. So after a retry a node has the (r, s) of the last converged state and the facet of the failed attempt's last update; confirmed by case E7, and followed (decision E2).
+
+**Checked against the source, beyond the handoff's reading** (December 5):
+
+- Step 5 of the search keeps q at the node but (r, s) at (0, 0) of the facet it returns: the centroid of a quad4, node 0 of a tri3. The normal and the shares H_l of the force are then those of that point, not of the node; the gap is measured from the node. The same as the anchored term's port of this step.
+- After a search from a kept facet, q, (r, s) and the facet are those of the search; a search that fails frees the node, also when it had a facet.
+- The search's projections on a quad4 start from (0, 0); only the projection on a kept facet starts from the kept (r, s).
+- `projectToPatch` skips facets that are not active (element deactivation); nothing here deactivates facets.
+- The update when a time step is prepared is at the positions before the step's prescribed increments (`PrepStep` saves them in `ui` and calls `UpdateModel` without moving the nodes), not after them as the handoff's section 1.2 had it. This interface's stiffness at that update is in the matrix whose product with the prescribed increment goes to the first right-hand side. It matters when a node is at g = 0 exactly then (the penalty part is there, the force is not): case E1 sees it.
+
+### Checked against FEBio (stage E-B)
+
+December 5, 2026: `references/small_problems`, written by `generate_edge_contact_febio.py`; `tests/test_edge_to_surface_sliding.py`; FEBio 4.13.0 at `e4df3f8`, the pinned build with MKL Pardiso, symmetric storage, one thread (MJ, December 5: every reference with Pardiso; the skyline build gave the same references, displacements within 2.4e-16, reactions within 1e-14, the same iterations). In each case a truss segment is driven through one facet and back by prescribed displacement (down by 0.2 and back to 0.01 over 20 time steps of 0.05); the facet is the top face of one solid whose top nodes are free in z only, so the force shows in their displacement and in the reaction at the solid's held bottom nodes, which the interface does not touch. (At a prescribed component that the interface does touch, FEBio's reaction includes its force: FEResidualVector::Assemble adds it to m_Fr. The term does the same, `counts_in_reaction`; E9's prescribed tube shows it.) Penalty 100, the other settings of the TPVR inputs, full Newton, symmetric storage.
+
+| Case | What it isolates | Displacement (largest 0.2) | Reaction at a bottom node | Iterations |
+| --- | --- | --- | --- | --- |
+| `es_e1_segment_through_tri3` | A tri3 (tet4 top face): gap and its sign, force, the two half weights; one end reaches the facet exactly at a time step (g = 0) | 5.0e-14 | 4.5e-13 (largest 0.95) | FEBio's in all 20 (1 x 5, 3 x 6, 4, 3, 3, 3, 4, 1 x 4) |
+| `es_e2_segment_through_warped_quad4` | A warped quad4 (hex8 top face, corners 0.1 above and below), off its center: the twist K_12 | 4.3e-14 | 4.9e-13 (largest 0.57) | FEBio's in all 20 (1 x 5, 3, 4, 4, 4, 5, 4, 4, 4, 3, 3, 4, 1 x 4) |
+
+Two things the first comparison showed. The Newton loop moves K times the prescribed increment to the first right-hand side with each term's `apply_own_tangent`; without that method the term's stiffness was missing from the product, and the time step that starts with a node at g = 0 took 1 iteration where FEBio takes 3 (E1 at t = 0.3, off by 8e-3). And the first form of the cases drove the wire back to where it started, so that on the way out an end left the facet exactly at a time step, with a converged gap of -3e-17 here: whether the next time step starts with the penalty part decided its iterations (1 here, 4 in FEBio), with the same states. The curve now ends at 0.05, between time steps.
+
+**The stiffness against differences of the force, at held weights** (`TestStiffness`; CPU). Both wire nodes behind the facet, every component free, random displacements of 0.02, central differences with h = 1e-6. tri3: the term's matrix against differences of the term's own residual, 5e-10 relative. Warped quad4: against differences of the same force in NumPy with the closest point converged to round-off (FEBio's `project2quad` stops at a squared increment of 1e-10 and leaves it out, so its (r, s) is off by up to 1e-5, which differences with h = 1e-6 cannot take), 6.8e-8 relative; the term's force against that one, the same. FEBio's formula, transcribed, is the derivative to 1.2e-11 on such a facet; leaving K_12 out puts it 2e-2 from the differences, turning its sign 4e-2, and the test fails with K_12 set to zero. So FEBio's stiffness is the exact derivative of its force at fixed wire lengths, and what it leaves out is only the change of W.
+
+**Plates, sliding and the search radius** (stage E-C; `TestPlate`; December 6, CPU and a P100). E3, E4 and E5 are the cases of `generate_edge_sliding.py` (FEBio 4.13.0 at `e4df3f8` with MKL Pardiso, non-symmetric storage). E6 (`es_e6_segment_search_radius`, `generate_edge_contact_febio.py`) is E1 with `search_radius` 0.3: one end of the segment within it of a facet node, the other at least 0.54 from every node, which passes through the facet with no force.
+
+| Case | Displacement | Reactions | Iterations |
+| --- | --- | --- | --- |
+| `es_e3_beam_on_tri3_plate`, and `_dynamic` | 3.0e-12, 4.2e-12 (largest 0.11) | 1.8e-12, 2.7e-12 | FEBio's in all 10, all 20 |
+| `es_e4_beam_on_quad4_plate`, and `_dynamic` | 4.0e-12, 3.9e-12 (largest 0.12, 0.13) | 1.6e-12, 2.4e-12 | FEBio's in all 10, all 20 |
+| `es_e5_beam_slid_tol_0p3` | 1.4e-10 (largest 0.60) | 1.3e-8 (rim) | FEBio's in the first 19 of 20; the last, 19 here and 20 in FEBio |
+| `es_e5_beam_slid_tol_0p01` | 9.1e-11 | 8.5e-9 (rim) | FEBio's in the first 17; then 11, 8, 10 here and 19, 7, 10 in FEBio |
+| `es_e6_segment_search_radius` | 2.2e-13 (largest 0.2) | 7.0e-13 (largest 1.0) | FEBio's in all 20 |
+
+**E5 parts from FEBio at a tie on the ridge.** Where E5's tip passes over the ridge, the projection on both facets falls outside them and the search goes on to the edge the two share (`ProjectSpecial`): x is projected on the edge and that point on each facet, and the facet kept is the first whose squared distance is strictly smaller. Both facets contain the edge, so both give the same point, and the choice is made by rounding; their normals differ, so the iterate depends on it. At t = 0.9 with `search_tol` 0.01 the two distances are equal to the last bit in our run (0.02731329821059144, the same in a NumPy transcription without fused multiply-add) and the first facet of the node's star is kept, as FEBio's rule says for an exact tie. FEBio, at positions that differ from ours by 1e-12, takes the second: made to take the second (`<=` for one run), our run follows FEBio's norms to all printed digits in the first two iterations of that time step (residual 1.198060e-2, 5.385133e-3, line search 0.158720), and parts at the next such tie. The converged states agree (1e-8). On a GPU the atomic sums of the force round differently from run to run, the ties go either way, and E5's last time step takes 9 to 20 iterations; in one of 17 runs on a P100 it did not converge in 25 reformations. So E5 is compared to FEBio's digits and iterations up to the time step of the first tie, on both devices, and to the end by its states on CPU only. This is FEBio's model at a ridge, not something to work around: a node over the edge between facets that face apart has no unique facet.
+
+**A failed time step** (stage E-D; `TestRetries`; December 6, CPU and a P100). E7 (`es_e7_slide_with_retries`, `generate_edge_contact_febio.py`): E5's beam slid over a flat tri3 plate, the root's 0.6 along x from t = 0.5 to 0.6, `max_refs` 5 and FEBio's time stepper (`max_retries` 10, `opt_iter` 10, `dtmax` 0.05). FEBio: 30 time steps, 27 retries, 9 in the first time step and 18 in the slide, where the beam's nodes change facet in the attempts that fail. What FEBio does, read and now run: its dump holds each point's gap, multipliers, normal and (r, s) and not the facet, a pointer (`FEE2SSlidingContactPoint::Serialize`), so a retried time step starts from (r, s) of the last converged state on the facet of the failed attempt's last update (observation 2 of Handoff AE, confirmed). Both rules were measured on CPU against the same reference before decision E2 (December 6, MJ: keep the failed attempt's facet, as FEBio does; restore (r, s), gap and normal; no option for the other rule):
+
+| Rule after a failure | Follows FEBio's times and iterations to | Every record, to there | First retried iterate of the slide (t = 0.548), residual: here and FEBio |
+| --- | --- | --- | --- |
+| Facet and (r, s) restored (the interim rule, removed) | t = 0.504451, the first retry of the slide; then 0.517596 here, 0.521978 in FEBio | 2.7e-12 | 0.948 and 1.610 |
+| Facet of the failed attempt kept, (r, s) restored (FEBio; the term, `TestRetries`) | t = 0.546, two time steps further; then 0.569906 here, 0.567249 in FEBio | 3.6e-12 | 1.6125 and 1.6100 |
+
+With the facet kept the run parted from FEBio two time steps further on, for a reason that was not this interface's: in the first time step, before any node has a facet to keep, the retried iterates already differed from FEBio's by 1.6e-3 (first iterate of the retry at t = 0.045: 1.564159e-4 here, 1.566715e-4 in FEBio), with either rule. The state was the beam's: FEBio's dump does not hold the integration points of a `linear-beam` part, so they keep the rotation and the curvature of the failed attempt, and ours were restored ([beams.md](beams.md), section 9; [deviations.md](deviations.md), row 8l; `docs/notes/retry_state/`). With FEBio's rule there as well (`beam_retry="febio"`, the default since December 6), E7 is FEBio's run to the end: its 30 time steps at its times, 27 retries, its iterations in every time step, every record within 3.8e-12, on CPU and a P100 (`TestRetries.test_all_time_steps`). The two rows of the table were measured with the beam's points restored; `test_beam_points_restored` keeps the second. Whether FEBio means to keep a facet that the restored (r, s) need not belong to is question 35 of [open_questions.md](open_questions.md).
+
+**A surface's open end** (Handoff AF, AF2; `TestOpenEnd`; December 6, CPU and a P100 (`cuda:0`)). Four cases, FEBio 4.13.0 at `e4df3f8` with MKL Pardiso, non-symmetric storage: AD4's three in `generate_edge_sliding.py` and one in `generate_edge_contact_febio.py`. In each, FEBio's iterations match in every time step and every record is within 5.4e-12 of FEBio's.
+
+| Case | What it shows, in FEBio and here |
+| --- | --- |
+| `es_af2_beam_past_tube_end` | A beam pressed outward in a tri3 tube (z = 0 to 2), from z = 0.5 to 2.75. The node at z = 2.25, 0.25 past the open end, is still paired: its nearest surface node is on the end ring, and the search's step on interior edges finds a point on a facet there. In the last state it is the beam's only node in contact. The nodes at z = 2.5 and 2.75 are free |
+| `es_af2_beam_out_and_back` | The beam drawn out past the end and pushed back in: nodes are freed and paired again |
+| `es_af2_wire_behind_distant_facet` | A held wire 1 behind a tri3 plate, `search_radius` 0. Each of its four nodes over the plate is paired with the whole distance, 1, as its gap. The two past the plate's edge are free |
+| `es_af2_tip_off_flat_plate` | E5 with the plate flat. On E5's ridge, nodes tie between two facets that face apart, and rounding decides the tie (above). So E5 is compared only up to the tie and never reaches its tip leaving the plate. Here the tip slides off the plate's edge and is let go |
+
+Two things these show about FEBio's model. Both are recorded, not worked around:
+
+- **A node past an open end can be paired.** The beam's node 0.25 past the end is, through the search's step on interior edges (the inputs' text says so since AD4's correction). A wire at y = +0.1 in a tube of flat panels (a first form of these cases, not stored) shows the same through the diagonal of the end panel. In that form, FEBio's line search shrinks in the time step where the wire first presses, and FEBio stops at `max_refs` at t = 0.5. The term does the same, and its first iterate there matches FEBio's to all digits printed. At y = 0 the two nearest end-ring nodes are equally near, and the strict `<` of the nearest-node loop lets rounding choose.
+- **A large positive gap.** With `search_radius` 0, a node behind a facet is paired at any distance. This explains the 15.9 mm gap of the AD7 diagnosis.
+
+A first form of these cases showed a difference in the state at time zero. The term counted its force in the reaction there, but FEBio writes that state before any residual, so its reaction is zero. The term now counts in the reaction only once a time step has begun.
+
+**In a step** (stage E-E of Handoff AE, brought forward by Handoff AF, AF1.1). The type is one of `STEP_CONSTRAINTS`: an interface declared in a step is built with the steps in which it acts, does nothing at activation, and makes its first projection, a full search from no kept facet, at the first update of its step, the one of `PrepStep` at the positions the step before ended in. Cases E8 and E9 (`generate_edge_sliding.py`; FEBio 4.13.0 at `e4df3f8` with MKL Pardiso, non-symmetric storage; `TestInSteps`): a ring of beams crimped by prescribed displacement, then let out by a tri3 tube that moves out on a load curve; E8 with the tube's interface declared in step 2, E9 with it in the model and the vessel's quad4 lumen taking the ring by interfaces declared in steps 2 and 3. On CPU and on a P100 (`cuda:0`), December 6:
+
+| Case | Displacement | Reaction, tube (its nodes all prescribed) | Reaction, vessel | Iterations |
+| --- | --- | --- | --- | --- |
+| `es_e8_ring_released_in_tube` | 5.0e-13 (largest 0.1) | 2.1e-12 (largest 0.24) | | FEBio's in all 20 |
+| `es_e8_ring_released_in_tube_dynamic` | 5.0e-13 | 2.0e-12 (largest 0.26) | | FEBio's in all 30 |
+| `es_e9_ring_three_steps` | 2.9e-12 (largest 0.15) | 2.2e-12 (largest 0.23) | 5.9e-13 (largest 0.092) | FEBio's in all 25 |
+| `es_e9_ring_three_steps_dynamic` | 2.9e-12 | 2.2e-12 | 5.6e-13 (largest 0.097) | FEBio's in all 25 |
+
+The first comparison of E9 agreed in displacements and iterations, and not in the tube's reaction from t = 1.0 to 1.4, where the ring presses on it: FEBio's reaction at a prescribed component includes the interface's force (`FEResidualVector::Assemble`, `m_Fr[-I - 2] -= fe[i]`), and the term now counts there (`counts_in_reaction`).
+
+### What is built, and the decisions
+
+Handoff AE, section 3 and 6. The term `EdgeToSurfaceSliding` keeps per edge node the facet, (r, s), normal and gap, and the same at the last converged state; after a failed time step it restores (r, s), normal and gap and keeps the failed attempt's facet, as FEBio does (decision E2; case E7 above; question 35 of open_questions.md). Its restart record holds the facet too, which FEBio's dump does not: a run read back from a restart has no failed attempt to take a facet from. A free node keeps (r, s) = (0, 0), as FEBio resets them before each search. `seg_up` above 0 (December 6, 2026): each update asks whether facets may change, as FEBio's `Update` does, from the interface's first update and the Newton iteration of the time step (`State.newton_iteration`, FEBio's `m_niter`: 0 for the first residual and the line search of the first iteration, not reset by an augmentation); when they may not, a node is projected on the facet it has, inside it or not, and a node without one stays free. `es_beam_slid_seg_up_1` and `_3` (E5 at `search_tol` 0.01 with `seg_up` 1 and 3; their states differ from `seg_up` 0 by 0.8 percent) agree with FEBio to 2.6e-10 with its iterations up to the ridge tie that E5 already has. `fric_coeff` above 0, FEBio-Warp only (December 6, 2026): friction per edge node toward a committed anchor (`contact/edge_friction.py`; [beams.md](beams.md), 13.3; [deviations.md](deviations.md), row 14m); its gradients are refused. Refused: an edge other than line2, facets other than tri3 and quad4, edge or surface nodes on a rigid body with unknowns, forward sensitivities. `tolerance`, `minaug` and `maxaug` are reported as having no effect. The projection and the search are those of `contact/closest_point.py` (section above; decisions E1 and E4).
+
+### Gradients (stage E-G)
+
+Through the adjoint, at a State a run kept, with the pairing held as the run found it: the facet and (r, s) of each edge node are read from the State's record and given back to the term (`HISTORY_HELD` of `sensitivity/adjoint.py`), as for the anchored terms (decision S3 of sensitivity.md). The pairing is a selection, not differentiated. `penalty` is a parameter. Forward sensitivities refuse the term.
+
+FEBio's stiffness is not the derivative of its force: it holds the weights W (half the lengths of the segments at each edge node) and leaves out their change. Newton converges with it; the adjoint needs the derivative, so `linearize(state, history, exact=True)` adds that change (`_weight_stiffness`): with W_i = sum over the segments (a, b) at node i of |x_b - x_a| / 2, the force W_i t N_i gives the blocks t v_i (dW_i/dx)^T, v_i = N on the edge node and -H_k N on facet node k. Measured against central differences of the residual with W free, at random displacements with both wire nodes behind the facet: on the tri3 of E1, 5e-11 relative for the exact tangent and 0.36 for FEBio's; on the warped quad4 of E2, 7e-8 (against the force in NumPy with the closest point converged to round-off, as in the stiffness test).
+
+With both wire nodes driven, as in E1 and E2, W depends on prescribed components only and its change leaves the free block. The gradient checks therefore take E1 and E2 with only the lower wire node driven and the upper one free in z, which the truss presses on the facet. The gradient of the free wire node's z at t = 0.5 (both nodes pressing), with respect to `penalty`, the support's material and the wire's material and area, against central differences (`tests/test_edge_to_surface_sliding.py`, `TestGradients`):
+
+| Case | Differences of the equilibrium at the State (`check_equilibrium_gradients`) | Differences of the whole run (`check_parameter_gradients`) | Without the change of W |
+|---|---|---|---|
+| E1, tri3, upper node free | 2e-6 | not run | 1.3e-2 |
+| E2, warped quad4, upper node free | 1e-3 (driven wire, t = 0.65), the same for steps from 1e-2 to 1e-6 | 2e-5 | 5e-3 |
+| E1, tri3, upper node free, facet moved by a `normal displacement`: its `scale` | 2e-6 | 5e-11 | |
+| The same, dynamic (rhoi 0.5, alpha_f 2/3; wire density 5), through the sweep over steps (`run_gradient`) | | 6e-10 | |
+
+A parameter of a prescribed condition (the `scale` of a `normal displacement`, a crimp depth) reaches the free components through lambda . dR/du at the prescribed ones, which the adjoint takes from a reverse pass of the taped update and residual. The force kernel reads the gap, normal and weights that the update left in work arrays, which the tape does not follow back to u, so that pass gives nothing from this term (the adjoint gave 0 against 0.72 for the `scale` above). The term therefore records its own reverse step on the tape when it computes a residual (`_record_displacement_gradient`): u.grad -= K^T R.grad, with the exact K at the pairing held. Found by the review of E-G; a second review checked it in static and dynamic runs (Newmark, alpha_f 2/3, a static step followed by a dynamic one), and the tests hold the reverse step alone against differences of lambda . R in every component.
+
+The 1e-3 on E2 is FEBio's projection tolerance, not the gradient: the closest point on a quad4 stops when the squared increment of (r, s) is below 1e-10, and that increment is not applied (`closest_on_quad`). A solve again from the State with a parameter changed by a little moves the closest point by less than that, so (r, s) stays the State's, and the equilibrium found is that of a facet point held still, off the derivative by an amount linear in the step. Over the run, (r, s) moves far and is projected afresh in every update, and the differences agree with the adjoint (1e-6 with the wire driven, 2e-5 with a node free). The test uses the equilibrium differences on E1 and the run's on E2.
+
+E3 (a beam on a plate) was the planned case. Gradients through `linear-beam` are not built (`elements/beam_domain.py`, `adjoint_ready` False), so E1 and E2, truss segments, take its place. Not covered: the derivative where a parameter moves an edge node off its facet or across gap 0 (a selection, piecewise), the reference positions of the wire (`<part>.reference_position` is a parameter of the truss alone; the contact keeps the input's positions), and `solve_on_tape`, whose State has no restart record and is refused, as for the anchored terms.
 
 ## Friction
 
@@ -538,8 +743,8 @@ first two derivatives vanish at `R_out`.
   `wp.Mesh` closest-point queries) behind `ContactInterface`. Sticky contact
   and tied contact, node on facet, are built in their penalty forms, as terms
   of a run and settings of one anchored-point term (`contact/anchored.py`,
-  `contact/sticky.py`, `contact/tied.py`, sections above); their augmented
-  Lagrangian forms, a tri3 secondary, `node_reloc` and their gradients are
+  `contact/sticky.py`, `contact/tied.py`, sections above), sticky also by
+  augmented Lagrangian; tied's augmented Lagrangian, a tri3 secondary, `node_reloc` and their gradients are
   not, and neither is `tied-facet-on-facet` (`tied-elastic` is built in its penalty form, section above). One case of sliding contact is built since, as a term
   of a run and not behind this seam: FEBio's `sliding-elastic` with the
   tension flag, penalty only and without friction, against a fixed rigid

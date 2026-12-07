@@ -95,10 +95,27 @@ The `rigid revolute joint` (December 2026)
     rotation was read as a prescribed rotation of one body (that body placed
     at the angle); FEBio enforces it by a penalty, and so does this reading.
 
+Nodes tied to a body (`rigid`, FERigidNodeSet)
+    Declared in the model: the nodes are nodes of the body throughout
+    (`tied_nodes`, `body_nodes`). Declared in a step (December 2026,
+    Handoff AG 4a; `step_ties`, StepTie): the nodes follow the body while
+    that step runs, each from the place it has in the frame of the body
+    when the step starts (FERigidNodeSet::Activate: m_ra = r0 + R^T (x - r)),
+    and are free again when it ends, with the displacement they have
+    (Deactivate). For a body kept as geometry the field table prescribes
+    them in that step (`FieldTable.tied`, `FieldTable.tie`); for a body
+    with unknowns they are dependent entries in that step
+    (constraints/rigid_system.py, `tie_nodes`). Refused
+    (`step_tie_problem`): nodes that belong to a rigid body otherwise,
+    nodes that conditions of steps tie to two bodies or twice in one step,
+    nodes a prescribed condition holds in that step, and shell nodes, as
+    for a condition of the model.
+
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
     body (`merged_materials`; refused). Initial conditions, the other load types, connectors other
-    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a moving rigid shell part, and dropping the nodes of
+    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a rigid shell part that moves and shares
+    nodes with a deformable shell (a clamped director), and dropping the nodes of
     a rigid body from the field table.
 """
 
@@ -124,7 +141,7 @@ _COMPONENTS = ("Rx_dof", "Ry_dof", "Rz_dof", "Ru_dof", "Rv_dof", "Rw_dof")
 # The `dof` of a prescribed rigid condition -> index among the six components.
 _PRESCRIBED_DOF = {DISPLACEMENT: {"x": 0, "y": 1, "z": 2}, ROTATION: {"Ru": 3, "Rv": 4, "Rw": 5}}
 # Element types whose volume centroid is computed here.
-_CENTROID_TYPES = ("tet4", "hex8")
+_CENTROID_TYPES = ("tet4", "hex8", "tri3", "quad4")
 
 
 class RigidMotionError(ValueError):
@@ -163,7 +180,8 @@ def is_fixed_rigid_part(model, block_name: str) -> bool:
 def tied_node_records(model) -> list:
     """The boundary conditions of type "rigid" declared in the model
     (FERigidNodeSet): each makes the nodes of a node set nodes of the rigid
-    body `rb`, which they then follow like the nodes of its own parts."""
+    body `rb`, which they then follow like the nodes of its own parts. Those
+    declared in a step are in `step_tied_records`."""
     return [r for r in model.boundary if r.tag == "bc" and r.type == TIED]
 
 
@@ -184,9 +202,91 @@ def tied_nodes(model) -> dict:
     return out
 
 
+@dataclass
+class StepTie:
+    """A "rigid" boundary condition declared in an analysis step: the nodes
+    of a node set follow rigid body `material` while step `step` runs.
+
+    FEBio counterpart: FERigidNodeSet as a step component. Activate, when
+    the step starts, gives each node the body and keeps where the node is
+    then in the frame of the body, m_ra = r0 + R^T (x - r), with r0, r and R
+    the reference position, the position and the rotation of the body: a
+    node taken in a later step keeps the offset it has, not its reference
+    one. Deactivate, when the step ends, takes the body from the node, which
+    is free again with the displacement it has.
+    https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidNodeSet.cpp
+    """
+
+    material: str
+    step: int  # index of the analysis step that declares it
+    nodes: np.ndarray  # (n,) node indices, each once
+    name: str = ""
+
+
+def step_tied_records(model) -> list:
+    """(step index, record) for the boundary conditions of type "rigid" that
+    a step declares, in the order of the steps."""
+    return [(s, r) for s, step in enumerate(model.steps) for r in step.boundary if r.tag == "bc" and r.type == TIED]
+
+
+def step_ties(model) -> list:
+    """The StepTie of every "rigid" boundary condition declared in a step
+    whose body and node set are found (the coverage report names the
+    others, and what of these is not built: `step_tie_problem`)."""
+    out = []
+    for s, r in step_tied_records(model):
+        name = _body_name(model, r.get("rb"))
+        try:
+            nodes = model.mesh.node_set_indices(r.attrs.get("node_set", ""))
+        except KeyError:
+            continue
+        if name is not None:
+            out.append(StepTie(name, s, np.unique(np.asarray(nodes, dtype=np.int32)), r.name or ""))
+    return out
+
+
+def step_tie_problem(model, step: int, record) -> str:
+    """Why a "rigid" boundary condition declared in step `step` is not
+    built, or "". Built: nodes that belong to no rigid body otherwise, that
+    every step-declared condition ties to the same body, once per step, and
+    that no prescribed condition holds while they are tied."""
+    from ..model import activity as model_activity
+
+    body = _body_name(model, record.get("rb"))
+    try:
+        nodes = np.unique(np.asarray(model.mesh.node_set_indices(record.attrs.get("node_set", "")), dtype=np.int32))
+    except KeyError:
+        return ""
+    for material, of_body in rigid_part_nodes(model).items():
+        shared = int(np.isin(nodes, of_body).sum())
+        if shared:
+            return (
+                f"{shared} of its nodes are nodes of rigid body {material!r} already (FEBio gives them the body of "
+                "this condition and none when its step ends; not built)"
+            )
+    for s, other in step_tied_records(model):
+        if other is record:
+            continue
+        try:
+            theirs = model.mesh.node_set_indices(other.attrs.get("node_set", ""))
+        except KeyError:
+            continue
+        shared = int(np.isin(nodes, theirs).sum())
+        if shared and _body_name(model, other.get("rb")) != body:
+            return f"{shared} of its nodes are tied to another rigid body in step {model.steps[s].id}: not built"
+        if shared and s == step:
+            return f"{shared} of its nodes are tied twice in step {model.steps[s].id}: not built"
+    kind = model_activity.build_activity(model).kind[step][nodes, :3]
+    held = int((kind == model_activity.PRESCRIBED).any(axis=1).sum())
+    if held:
+        return f"{held} of its nodes are prescribed while the step runs: not built"
+    return ""
+
+
 def body_nodes(model, names) -> dict:
     """Material name -> indices of the nodes of each rigid body in `names`:
-    those of its parts and those tied to it."""
+    those of its parts and those tied to it by a condition of the model. The
+    nodes a condition declared in a step ties are in `step_ties`."""
     tied = tied_nodes(model)
     out = {}
     for name in names:
@@ -271,7 +371,7 @@ class RigidLoad:
     # Indices of the analysis steps in which the load acts; None for every
     # step (a load of the model).
     steps: tuple | None = None
-    kind: str = "LOAD"  # or "TARGET"
+    kind: str = "LOAD"  # or "FOLLOW" (a force) or "TARGET"
     relative: bool = False
     # The reaction taken at activation (FEBio's m_force0, m_value0): set by
     # the rigid system when the step of the load starts.
@@ -301,6 +401,11 @@ class RigidUnknown:
     # in the reference orientation (`mass_properties`).
     mass: float = 0.0
     inertia: np.ndarray = field(default_factory=lambda: np.zeros((3, 3)))
+    # `initial_rigid_velocity` and `initial_rigid_angular_velocity`
+    # (FERigidBodyVelocity, FERigidBodyAngularVelocity): the velocity of the
+    # center and the angular velocity at time zero, spatial frame.
+    velocity: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    angular_velocity: np.ndarray = field(default_factory=lambda: np.zeros(3))
 
     def rotations_known(self, step: int) -> bool:
         """True if a rotation component is prescribed in the step: then all
@@ -472,6 +577,10 @@ def _read_revolute(model, r) -> tuple:
     return joint, None
 
 
+# The rigid initial conditions FEBio registers (FEBioRigidSection).
+_INITIAL = {"initial_rigid_velocity": "velocity", "initial_rigid_angular_velocity": "angular_velocity"}
+
+
 def _read_load(model, r) -> tuple:
     """(RigidLoad, None) for a rigid load that is read, (None, body, reason)
     for one of a kind that is not built, (None, None, None) for one whose
@@ -484,8 +593,11 @@ def _read_load(model, r) -> tuple:
     # FEBio's enum: LOAD, FOLLOW, TARGET, by name or by number; LOAD if not given.
     given = str(r.get("load_type", "LOAD")).strip().upper()
     kind = {"0": "LOAD", "1": "FOLLOW", "2": "TARGET"}.get(given, given)
-    if kind not in ("LOAD", "TARGET"):
+    if kind not in ("LOAD", "FOLLOW", "TARGET"):
         return None, name, f"{r.type} {r.name or ''}: load_type {kind} is not built"
+    # FERigidBodyMoment::Init stops the run on a follower moment.
+    if kind == "FOLLOW" and r.type == "rigid_moment":
+        return None, name, f"{r.type} {r.name or ''}: Follower moments are not supported. (FEBio stops here)"
     # FEBio reads `relative` for LOAD only (FERigidBodyForce::Activate).
     relative = kind == "LOAD" and int(float(r.get("relative", 0))) != 0
     lc = value.attrs.get("lc")
@@ -554,47 +666,86 @@ def volume_centroid(model, material: str) -> np.ndarray:
 
     FEBio integrates the density over the elements (FERigidBody::UpdateCOM);
     with one density per body that is the volume centroid. tet4 exactly;
-    hex8 with the 2x2x2 Gauss rule, as FEBio's element.
+    hex8 with the 2x2x2 Gauss rule, as FEBio's element; tri3 and quad4
+    shells as FERigidShellDomain (`_shell_quadrature`).
     """
     volume, moment = 0.0, np.zeros(3)
     for b in model.mesh.blocks:
         if model.domain_of(b.name).material != material:
             continue
-        x = model.mesh.nodes[b.connectivity]
-        if b.febio_type == "tet4":
-            v = np.einsum("ei,ei->e", x[:, 1] - x[:, 0], np.cross(x[:, 2] - x[:, 0], x[:, 3] - x[:, 0])) / 6.0
-            volume += v.sum()
-            moment += (v[:, None] * x.mean(axis=1)).sum(axis=0)
-        elif b.febio_type == "hex8":
-            g = 1.0 / np.sqrt(3.0)
-            signs = np.array(
-                [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]],
-                dtype=np.float64,
-            )
-            for point in signs * g:
-                N = 0.125 * np.prod(1.0 + signs * point, axis=1)
-                dN = 0.125 * np.stack(
-                    [signs[:, a] * np.prod(np.delete(1.0 + signs * point, a, axis=1), axis=1) for a in range(3)], axis=1
-                )
-                J = np.einsum("na,eni->eia", dN, x)
-                w = np.linalg.det(J)
-                volume += w.sum()
-                moment += (w[:, None] * np.einsum("n,eni->ei", N, x)).sum(axis=0)
-        else:
+        try:
+            x, _, w = _quadrature(b, model.mesh.nodes, model)
+        except RigidMotionError:
             raise RigidMotionError(
                 f"rigid body {material!r} turns and has no center_of_mass; the centroid of a "
                 f"{b.febio_type} part is not computed here"
-            )
+            ) from None
+        volume += w.sum()
+        moment += np.einsum("eq,eqi->i", w, x)
     if volume <= 0.0:
         raise RigidMotionError(f"rigid body {material!r} has no volume")
     return moment / volume
 
 
-def _quadrature(block, X: np.ndarray):
+#: In-plane points and weights of FEBio's rules for a shell, with the two
+#: points through the thickness summed (their shape functions and the
+#: Jacobian of a rigid shell do not depend on the thickness coordinate):
+#: FE_SHELL_TRI3G6, three points of weight 1/6 at each of two levels, and
+#: FE_SHELL_QUAD4G8, 2 x 2 points of weight 1 at each of two levels.
+_SHELL_RULES = {
+    "tri3": (np.array([[1 / 6, 1 / 6], [2 / 3, 1 / 6], [1 / 6, 2 / 3]]), np.full(3, 2 / 6)),
+    "quad4": (np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) / np.sqrt(3.0), np.full(4, 2.0)),
+}
+
+
+def _shell_shape(kind: str, r: float, s: float) -> tuple:
+    """(H (n,), dH/dr (n,), dH/ds (n,)) of a tri3 or quad4 shell at (r, s), FEBio's node order."""
+    if kind == "tri3":
+        return np.array([1 - r - s, r, s]), np.array([-1.0, 1.0, 0.0]), np.array([-1.0, 0.0, 1.0])
+    a, b = np.array([-1.0, 1.0, 1.0, -1.0]), np.array([-1.0, -1.0, 1.0, 1.0])
+    return 0.25 * (1 + a * r) * (1 + b * s), 0.25 * a * (1 + b * s), 0.25 * b * (1 + a * r)
+
+
+def _shell_quadrature(block, X: np.ndarray, model):
+    """The integration of a rigid shell part, as FERigidShellDomain has it.
+
+    FERigidShellDomain::detJ0 is |dX/dr x dX/ds| times the thickness
+    interpolated at the point, with no factor 1/2 for the thickness
+    coordinate, and the rule's weights sum over two levels through the
+    thickness: the mass of a part is twice its area times its thickness
+    times the density. Followed as it is (docs/design/rigid_bodies.md,
+    section 16). The positions are those of the midsurface (CalculateCOM
+    and CalculateMOI interpolate the nodes, m_r0). A part with no thickness
+    in the input has none (m_h0 0) and no mass.
+    """
+    from ..compiled import shell_thickness
+
+    kind = block.febio_type
+    x = X[block.connectivity]
+    try:
+        h = shell_thickness(model, block)
+    except ValueError:
+        h = np.zeros(block.connectivity.shape)
+    points, weights = _SHELL_RULES[kind]
+    H, w = [], []
+    for (r, s), W in zip(points, weights, strict=True):
+        Hq, Hr, Hs = _shell_shape(kind, r, s)
+        J0 = np.linalg.norm(np.cross(np.einsum("n,eni->ei", Hr, x), np.einsum("n,eni->ei", Hs, x)), axis=1)
+        H.append(Hq)
+        w.append(W * J0 * (h @ Hq))
+    H = np.array(H)
+    return np.einsum("qn,eni->eqi", H, x), H, np.stack(w, axis=1)
+
+
+def _quadrature(block, X: np.ndarray, model=None):
     """(positions (e, q, 3), shape functions (q, n), weights (e, q)) of the
     integration points of a tet4 or hex8 part in the reference
     configuration, by the rules FEBio gives these elements by default:
-    one point for a tet4 (FE_TET4G1), 2 x 2 x 2 for a hex8 (FE_HEX8G8)."""
+    one point for a tet4 (FE_TET4G1), 2 x 2 x 2 for a hex8 (FE_HEX8G8). A
+    tri3 or quad4 part of a shell domain (`model` given) by
+    `_shell_quadrature`."""
+    if model is not None and model.domain_of(block.name).kind == "ShellDomain" and block.febio_type in _SHELL_RULES:
+        return _shell_quadrature(block, X, model)
     x = X[block.connectivity]
     if block.febio_type == "tet4":
         H = np.full((1, 4), 0.25)
@@ -649,7 +800,7 @@ def mass_properties(model, material: str, center: np.ndarray | None = None) -> t
     for b in model.mesh.blocks:
         if _block_material(model, b) != material:
             continue
-        x, H, w = _quadrature(b, model.mesh.nodes)
+        x, H, w = _quadrature(b, model.mesh.nodes, model)
         w = density * w
         mass += w.sum()
         moment += np.einsum("eq,eqi->i", w, x)
@@ -812,6 +963,16 @@ def _reading(model) -> tuple:
                 for name in (_body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))):
                     if name is not None:
                         problem(name, f"connector {r.type!r} is not built")
+            elif r.tag == "rigid_ic" and r.type in _INITIAL:
+                name = _body_name(model, r.get("rb"))
+                if name is None:
+                    continue
+                value = r.child("value")
+                vector = None if value is None else np.asarray(value.value, dtype=np.float64).ravel()
+                if vector is None or vector.shape != (3,):
+                    problem(name, f"{r.type} {r.name or ''}: value not read")
+                    continue
+                items.append(("initial", name, _INITIAL[r.type], vector))
             elif r.tag == "rigid_load" and r.type in _LOAD_DOF:
                 # A load on a component with no equation does nothing in
                 # FEBio, so a load that is read is no problem for a body
@@ -870,11 +1031,17 @@ def _reading(model) -> tuple:
                 opened[name][c] = f"open since {how.name!r} of step {step_id} ended"
 
     locks = []
+    initial = {name: {} for name in names}
     top = read(rigid_records(model))
     activate(top, 0)
     for kind, name, *rest in top:
         if kind == "load":
             loads[name].append(rest[0])
+        elif kind == "initial":
+            # FEModel::Activate, at the start of the run; a second one of
+            # the same kind replaces the first, as FEBio activates both in
+            # file order.
+            initial[name][rest[0]] = rest[1]
         elif kind == "lock":
             locks.append(rest[0])
     for s in range(len(ends)):
@@ -884,6 +1051,8 @@ def _reading(model) -> tuple:
             if kind == "load":
                 rest[0].steps = (s,)
                 loads[name].append(rest[0])
+            elif kind == "initial":
+                problem(name, f"an initial condition declared in step {model.steps[s].id} is not read")
             elif kind == "lock":
                 # A connector declared in a step acts in that step only
                 # (FEStepComponent: activated when the step starts,
@@ -928,6 +1097,8 @@ def _reading(model) -> tuple:
         if open_ or name in locked:
             unknown, reason = _unknown(model, name, plan, ends, loads[name])
             if unknown is not None:
+                unknown.velocity = initial[name].get("velocity", unknown.velocity)
+                unknown.angular_velocity = initial[name].get("angular_velocity", unknown.angular_velocity)
                 unknowns[name] = unknown
             elif reason:
                 problems[name] = reason
@@ -943,15 +1114,17 @@ def _reading(model) -> tuple:
                 + ": the body would move under the loads"
             )
             continue
+        if any(np.any(v != 0.0) for v in initial[name].values()):
+            # FEBio gives the body the velocity, which its Newmark update
+            # of a prescribed or fixed body starts from: the rigid velocity
+            # outputs, not the motion. Not built for a body kept as geometry.
+            problems[name] = "an initial velocity on a body the input fixes or moves is not read"
+            continue
         turns = any(how.kind != "fixed" for step in plan for how in step[3:])
         moves = any(how.kind != "fixed" for step in plan for how in step)
-        shells = [
-            b.name
-            for b in model.mesh.blocks
-            if model.domain_of(b.name).material == name and model.domain_of(b.name).kind == "ShellDomain"
-        ]
-        if moves and shells:
-            problems[name] = f"a rigid shell part that moves ({shells[0]}) is not read"
+        clamped = _clamped_shell_part(model, name)
+        if moves and clamped:
+            problems[name] = clamped
             continue
         center = None
         if turns:
@@ -984,6 +1157,30 @@ def _reading(model) -> tuple:
     return motions, problems, unknowns, locks
 
 
+def _clamped_shell_part(model, name: str) -> str:
+    """Why a rigid body that moves cannot be read for its shell parts, or "".
+
+    A node of a rigid shell part has no shell unknowns (FERigidShellDomain
+    adds the displacement only). Where it is also a node of a deformable
+    shell, FEBio clamps the director of that shell to the body; that is not
+    built here."""
+    rigid = set(rigid_materials(model))
+    deformable = set()
+    for b in model.mesh.blocks:
+        dom = model.domain_of(b.name)
+        if dom.kind == "ShellDomain" and dom.material not in rigid:
+            deformable.update(np.unique(b.connectivity).tolist())
+    for b in model.mesh.blocks:
+        dom = model.domain_of(b.name)
+        if dom.kind == "ShellDomain" and _block_material(model, b) == name:
+            if deformable.intersection(np.unique(b.connectivity).tolist()):
+                return (
+                    f"the rigid shell part {b.name!r} shares nodes with a deformable shell: the clamped "
+                    "director of those nodes is not built"
+                )
+    return ""
+
+
 def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
     """(RigidUnknown, None) for a body with open components that the rigid
     system can solve for, or (None, reason). An empty reason leaves the
@@ -997,13 +1194,9 @@ def _unknown(model, name: str, plan: list, ends: list, loads: list) -> tuple:
                 f"step {model.steps[s].id}: a rotation component is prescribed and another is open; FEBio stops "
                 'with "Rigid body rotations cannot mix prescribed and free components"'
             )
-    shells = [
-        b.name
-        for b in model.mesh.blocks
-        if _block_material(model, b) == name and model.domain_of(b.name).kind == "ShellDomain"
-    ]
-    if shells:
-        return None, f"a rigid shell part with open components ({shells[0]}) is not read"
+    clamped = _clamped_shell_part(model, name)
+    if clamped:
+        return None, clamped
     declared = model.material(name).value("center_of_mass")
     try:
         mass, center, inertia, _, _ = mass_properties(

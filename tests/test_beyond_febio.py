@@ -32,11 +32,13 @@ OTHER_FORMS = {
     ("contact", "febio-4.13"),
     ("damping_tangent", "febio-4.13"),
     ("damping_tangent", "consistent"),
+    ("damping_tangent", "exact"),
     ("slide_line_tangent", "febio-4.13"),
     ("nonlinear", "newton"),
     ("nonlinear", "reuse"),
     ("material_tangent", "exact"),
     ("solids", "warp.fem"),
+    ("beam_retry", "restored"),
 }
 #: Arguments of `build_system` that are neither a choice nor an addition.
 PLAIN_ARGUMENTS = {"model", "device"}

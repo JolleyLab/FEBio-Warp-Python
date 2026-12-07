@@ -57,6 +57,12 @@ Rules
     A master is not a dependent entry (FEBio: a parent may not be a child).
     The dependent components of an entry are marked DEPENDENT in the field
     table, so the mask of the system takes their rows and columns out.
+    An entry may follow its masters in some analysis steps and be free in
+    others (a node that a "rigid" boundary condition of a step ties to a
+    body): it is in the table throughout, and where it is free its owner
+    gives it own = 1 (`set_own`) and zero matrices, and leaves it out of
+    the DEPENDENT marks of that step. The carried blocks are laid out once,
+    for every step (`own_in_some_step`), and hold zeros where it is free.
 
 Gradients
     The three operations are kernels with inputs and outputs. The adjoint
@@ -174,6 +180,10 @@ class Reduction:
             entry in `dependent`.
         link_master: (l,) the master entry of each link.
         device: The Warp device.
+        own_in_some_step: (d, 3) or None. For a table whose `own` changes
+            from one analysis step to the next (`set_own`): 1 for the
+            components that are unknowns of their own in any step, so that
+            the carried blocks are laid out for every step. None: `own`.
 
     `T` and `A` are device arrays of one 3x3 matrix per link, zero when the
     Reduction is made; the owner writes them (`set_matrices`, or a kernel of
@@ -181,7 +191,7 @@ class Reduction:
     change.
     """
 
-    def __init__(self, n: int, dependent, own, link_dependent, link_master, device):
+    def __init__(self, n: int, dependent, own, link_dependent, link_master, device, own_in_some_step=None):
         dependent = np.asarray(dependent, dtype=np.int32)
         link_position = np.asarray(link_dependent, dtype=np.int32)
         link_master = np.asarray(link_master, dtype=np.int32)
@@ -196,6 +206,10 @@ class Reduction:
         self.links = len(link_master)
         self._dependent = dependent
         self._own = own
+        # What `lay_out` leaves out: targets on an entry that follows its
+        # masters in all three components, in every step.
+        ever = own if own_in_some_step is None else np.asarray(own_in_some_step, dtype=np.float64)
+        self._follows_fully = ~ever.reshape(len(dependent), 3).any(axis=1)
         self._link_position = link_position
         self._link_master = link_master
         self.dependent = wp.array(dependent, dtype=wp.int32, device=device)
@@ -218,6 +232,22 @@ class Reduction:
         A = np.transpose(T, (0, 2, 1)) if A is None else np.asarray(A, dtype=np.float64).reshape(self.links, 3, 3)
         self.T.assign(T)
         self.A.assign(A)
+
+    def set_own(self, own: np.ndarray) -> None:
+        """Change which components of the dependent entries are unknowns of
+        their own: an entry that follows its masters in one analysis step
+        and is free in another (a node that a "rigid" boundary condition of
+        a step ties to a body). The owner gives such an entry own = 1 and
+        zero matrices on its links while it is free, and marks it DEPENDENT
+        in the field table only in the steps in which it follows. Every
+        `own` must lie within the `own_in_some_step` the table was made
+        with, for which the carried blocks are laid out."""
+        own = np.asarray(own, dtype=np.float64).reshape(self.count, 3)
+        if (own.any(axis=1) & self._follows_fully).any():
+            raise ValueError("set_own: a component the table was not laid out for (own_in_some_step)")
+        self._own = own
+        self.own.assign(own)
+        self._transform = None  # its diagonal holds `own`
 
     # -- the three operations ------------------------------------------------
 
@@ -274,7 +304,7 @@ class Reduction:
         count[self._dependent] = per_dependent
         start[self._dependent] = first
         follows_fully = np.zeros(self.n, dtype=bool)
-        follows_fully[self._dependent] = ~self._own.any(axis=1)
+        follows_fully[self._dependent] = self._follows_fully
 
         def expand(blocks, entries):
             """Each block once per link of its entry: (block, link)."""

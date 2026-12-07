@@ -87,7 +87,9 @@ f64 = wp.float64
 vec3d = wp.vec3d
 mat33d = wp.mat33d
 
-#: The constraint type of an input. FEBio-Warp only.
+#: The constraint type of an input. FEBio-Warp only, and the only type this
+#: form answers to: FEBio's `edge-to-surface sliding contact` is FEBio's class
+#: under every preset (contact/edge_to_surface_sliding.py, decision F1).
 TYPE = "edge-to-surface sliding"
 _SETTINGS = ("penalty", "radius", "search_radius", "points_per_segment", "flip_secondary", "edgelist")
 _FACETS = ("quad4", "tri3")
@@ -312,6 +314,12 @@ class EdgeSliding(Term):
     """One `edge-to-surface sliding` constraint of a model."""
 
     internal = False
+    #: FEBio assembles the force of its sliding interfaces with
+    #: FEResidualVector::Assemble (FESlidingElasticInterface, and
+    #: FEEdgeToSurfaceSlidingContact), which also adds it to the reaction at a
+    #: prescribed component (m_Fr[-I - 2] -= fe): a prescribed facet node
+    #: reports the contact force on it.
+    counts_in_reaction = True
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
 
@@ -481,6 +489,21 @@ class EdgeSliding(Term):
             **dev,
         )
         return K
+
+    def apply_own_tangent(self, x: wp.array, y: wp.array, alpha: float = 1.0) -> None:
+        """y += alpha K x with the unconstrained tangent of the pairs that
+        press (System.apply_tangent adds it to that of the block buffer).
+        What the first right-hand side of a time step needs where a facet
+        node of a pair is prescribed, as that of a surface the input moves
+        into the edge: the prescribed increment times K goes to the
+        right-hand side, as FEBio moves it there, and `contact_matrix`
+        returns K with those columns zeroed. Without it the edge sees no
+        load from the surface's move in the first iteration."""
+        if self.pairs == 0:
+            return
+        K = self.contact_matrix(wp.ones(self.n, dtype=vec3d, device=self.device))
+        if K is not None:
+            warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 
     def results(self) -> dict:
         """Outputs at the last update, kept per state under the name of the

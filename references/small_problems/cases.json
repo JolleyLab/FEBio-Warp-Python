@@ -410,6 +410,35 @@
   ]
  },
  {
+  "case": "bm_cantilever_curves",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "line2",
+   "line3"
+  ]
+ },
+ {
+  "case": "bm_cantilever_curves_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "bm_static_after_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "dynamic",
+   "static after dynamic",
+   "steps"
+  ]
+ },
+ {
   "case": "bm_spun_arm",
   "tier": 2,
   "tags": [
@@ -928,6 +957,17 @@
   ]
  },
  {
+  "case": "bm_retry_one_element",
+  "tier": 1,
+  "tags": [
+   "linear-beam",
+   "line2",
+   "nodal_load",
+   "time_stepper",
+   "max_retries"
+  ]
+ },
+ {
   "case": "ch_truss_rest_length",
   "tier": 2,
   "tags": [
@@ -1243,6 +1283,17 @@
    "rhoi",
    "alpha_f",
    "tet4",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "ch_truss_chords_damped_rhoi05",
+  "tier": 2,
+  "tags": [
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
    "mass damping"
   ]
  },
@@ -1617,6 +1668,38 @@
   ]
  },
  {
+  "case": "mc_clip_chords",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "self-contact",
+   "linear truss",
+   "sticky",
+   "rigid revolute joint",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
+  "case": "mc_clip_valve_b",
+  "tier": 2,
+  "tags": [
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "mc_clip_d",
   "tier": 2,
   "tags": [
@@ -1631,6 +1714,404 @@
    "dynamic",
    "rigid_displacement",
    "multiple steps"
+  ]
+ },
+ {
+  "case": "ap_blocks_lee_sacks",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks"
+  ]
+ },
+ {
+  "case": "ap_blocks_lee_sacks_scaled",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "isotropic Lee-Sacks",
+   "tangent_scale"
+  ]
+ },
+ {
+  "case": "ap_blocks_mooney",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "auto_penalty",
+   "two_pass",
+   "Mooney-Rivlin",
+   "uncoupled"
+  ]
+ },
+ {
+  "case": "rb_spin_initial",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity"
+  ]
+ },
+ {
+  "case": "rb_spin_initial_from_zero",
+  "tier": 1,
+  "tags": [
+   "rigid body",
+   "dynamic",
+   "initial_rigid_velocity",
+   "initial_rigid_angular_velocity",
+   "initial accelerations"
+  ]
+ },
+ {
+  "case": "cp_patch_laugon",
+  "tier": 1,
+  "tags": [
+   "contact potential",
+   "laugon"
+  ]
+ },
+ {
+  "case": "rb_lid_static_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "TARGET",
+   "STATIC",
+   "DYNAMIC",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rb_lid_follow",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "unknowns",
+   "rigid_force FOLLOW",
+   "several steps"
+  ]
+ },
+ {
+  "case": "st_wedges_press",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_primary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_tri3_secondary",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6"
+  ]
+ },
+ {
+  "case": "st_blocks_two_pass",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass"
+  ]
+ },
+ {
+  "case": "st_blocks_mixed",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "two_pass",
+   "quad4"
+  ]
+ },
+ {
+  "case": "st_blocks_tension",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "deformable secondary",
+   "tri3",
+   "penta6",
+   "tension",
+   "offset"
+  ]
+ },
+ {
+  "case": "rn_grab_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_grab_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_release_moved",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps"
+  ]
+ },
+ {
+  "case": "rn_release_free",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns"
+  ]
+ },
+ {
+  "case": "rn_grab_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_grab_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_moved_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "rn_release_free_dynamic",
+  "tier": 2,
+  "tags": [
+   "rigid body",
+   "rigid node set",
+   "several steps",
+   "unknowns",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "sa_block_on_slab",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "deformable primary",
+   "solid secondary"
+  ]
+ },
+ {
+  "case": "sa_block_released",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "max_traction",
+   "snap_tol"
+  ]
+ },
+ {
+  "case": "sa_grasp_quad4",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "rigid body",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "sa_mc_clip_c",
+  "tier": 2,
+  "tags": [
+   "sticky",
+   "augmented Lagrangian",
+   "contact potential",
+   "rigid revolute joint",
+   "mass damping",
+   "elastic-shell",
+   "dynamic",
+   "rigid_displacement",
+   "multiple steps"
+  ]
+ },
+ {
+  "case": "ou_rigid_lock",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "rigid lock"
+  ]
+ },
+ {
+  "case": "ou_strip_moved_block",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "contact traction",
+   "contact potential",
+   "rigid_displacement",
+   "rigid_rotation"
+  ]
+ },
+ {
+  "case": "ou_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid_body_data",
+   "rigid outputs",
+   "rigid_connector_data",
+   "contact traction",
+   "contact potential",
+   "rigid revolute joint",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "rs_strip_moved_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid_displacement",
+   "rigid_rotation",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_shell",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential"
+  ]
+ },
+ {
+  "case": "rs_strip_joined_mixed",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "mixed rigid body"
+  ]
+ },
+ {
+  "case": "rs_clip_a",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_b",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "rs_clip_c",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky"
+  ]
+ },
+ {
+  "case": "rs_clip_d",
+  "tier": 2,
+  "tags": [
+   "rigid shell",
+   "rigid revolute joint",
+   "contact potential",
+   "dynamic",
+   "mass damping",
+   "sticky",
+   "rigid lock",
+   "rigid_force TARGET",
+   "rigid_moment TARGET"
   ]
  },
  {
@@ -1679,6 +2160,396 @@
    "node distance",
    "target",
    "load curve"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_pinned_linear",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "linear constraint",
+   "offset",
+   "load curve",
+   "prescribed shell displacement"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_pinned_distance",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "node distance",
+   "target",
+   "load curve",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_two_step_suture_ring_pinned_distance_tied",
+  "tier": 2,
+  "tags": [
+   "suture",
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "node distance",
+   "target",
+   "load curve",
+   "linear constraint",
+   "linear constraint set"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_static",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_dynamic",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative",
+   "dynamic",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_value",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative",
+   "load curve"
+  ]
+ },
+ {
+  "case": "sh_relative_hold_ring_top_level",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "elastic-shell",
+   "pressure",
+   "prescribed displacement",
+   "prescribed shell displacement",
+   "relative"
+  ]
+ },
+ {
+  "case": "es_e3_beam_on_tri3_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e3_beam_on_tri3_plate_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e4_beam_on_quad4_plate",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "quad4"
+  ]
+ },
+ {
+  "case": "es_e4_beam_on_quad4_plate_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "quad4",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e5_beam_slid_tol_0p3",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_e5_beam_slid_tol_0p01",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_1",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
+  ]
+ },
+ {
+  "case": "es_beam_slid_seg_up_3",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "load curve",
+   "seg_up"
+  ]
+ },
+ {
+  "case": "es_e8_ring_released_in_tube",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e8_ring_released_in_tube_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_e9_ring_three_steps",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "quad4",
+   "hex8"
+  ]
+ },
+ {
+  "case": "es_e9_ring_three_steps_dynamic",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "prescribed displacement",
+   "NodeData",
+   "several steps",
+   "constraint in a step",
+   "tri3",
+   "quad4",
+   "hex8",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "es_af2_beam_past_tube_end",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
+  "case": "es_af2_beam_out_and_back",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end",
+   "load curve"
+  ]
+ },
+ {
+  "case": "es_af2_wire_behind_distant_facet",
+  "tier": 2,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "elastic-shell",
+   "non-symmetric",
+   "tri3",
+   "open end"
+  ]
+ },
+ {
+  "case": "es_e1_segment_through_tri3",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e2_segment_through_warped_quad4",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "hex8",
+   "quad4"
+  ]
+ },
+ {
+  "case": "es_e6_segment_search_radius",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear truss",
+   "line2",
+   "prescribed displacement",
+   "tet4",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_af2_tip_off_flat_plate",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "tri3"
+  ]
+ },
+ {
+  "case": "es_e7_slide_with_retries",
+  "tier": 1,
+  "tags": [
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "tri3",
+   "time_stepper",
+   "max_retries"
+  ]
+ },
+ {
+  "case": "tv_small_deploy",
+  "tier": 3,
+  "tags": [
+   "several steps",
+   "dynamic",
+   "edge-to-surface sliding contact",
+   "linear-beam",
+   "line2",
+   "tri3",
+   "elastic-shell",
+   "normal displacement",
+   "relative",
+   "prescribed displacement",
+   "zero rotation",
+   "Holzapfel-Gasser-Ogden",
+   "pressure_model",
+   "mat_axis local",
+   "ElementData mat_axis",
+   "penta6",
+   "Broyden",
+   "PLOT_STEP_FINAL",
+   "OUTPUT_FINAL",
+   "load controller math"
   ]
  },
  {
@@ -4063,6 +4934,936 @@
    "Mooney-Rivlin",
    "three-field-shell",
    "pressure"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h10",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h10",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h05",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h05",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t01_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t03_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h10_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_tri3_shell_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "tri3",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_shell_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_eas_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-eas",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "sh_cap_quad4_ans_t10_h05_v45",
+  "tier": 2,
+  "tags": [
+   "quad4",
+   "elastic-shell-ans",
+   "isotropic elastic",
+   "patch",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_tri3_held",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_tri3_relax",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "cs_truss_cut",
+  "tier": 1,
+  "tags": [
+   "linear truss",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_truss_cut_step",
+  "tier": 1,
+  "tags": [
+   "linear truss",
+   "load curve on a parameter",
+   "STEP"
+  ]
+ },
+ {
+  "case": "cs_spring_cut",
+  "tier": 1,
+  "tags": [
+   "nonlinear spring",
+   "linear spring",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_linear_springs",
+  "tier": 1,
+  "tags": [
+   "tension-only linear spring",
+   "linear spring",
+   "load curve on a parameter"
+  ]
+ },
+ {
+  "case": "cs_spring_math",
+  "tier": 1,
+  "tags": [
+   "nonlinear spring",
+   "math",
+   "linear spring"
+  ]
+ },
+ {
+  "case": "bk_hgo_vessel_pressure_default",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "pressure_model"
+  ]
+ },
+ {
+  "case": "bk_hgo_vessel_pressure_omitted",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "pressure_model"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes_triple",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local"
+  ]
+ },
+ {
+  "case": "bk_penta6_hgo_local_axes",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local",
+   "penta6"
+  ]
+ },
+ {
+  "case": "bk_hgo_local_axes_record",
+  "tier": 2,
+  "tags": [
+   "Holzapfel-Gasser-Ogden",
+   "three-field-solid",
+   "mat_axis local",
+   "ElementData mat_axis"
+  ]
+ },
+ {
+  "case": "bk_levels_step_final_zero0",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
+ },
+ {
+  "case": "bk_levels_step_final_zero1",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
+ },
+ {
+  "case": "bk_levels_mixed",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data",
+   "time stepper"
+  ]
+ },
+ {
+  "case": "bk_levels_final",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_level",
+   "output_level",
+   "node_data"
+  ]
+ },
+ {
+  "case": "bk_traction_hex8",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load"
+  ]
+ },
+ {
+  "case": "bk_traction_tet4",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "tet4",
+   "tri3 facets"
+  ]
+ },
+ {
+  "case": "bk_traction_linear_patch",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "linear"
+  ]
+ },
+ {
+  "case": "sh_traction_bottom",
+  "tier": 2,
+  "tags": [
+   "traction",
+   "surface load",
+   "shell_bottom",
+   "tri3 shell"
+  ]
+ },
+ {
+  "case": "bk_pressure_map_hex8",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "SurfaceData",
+   "map"
+  ]
+ },
+ {
+  "case": "bk_pressure_map_patch",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "SurfaceData",
+   "map"
+  ]
+ },
+ {
+  "case": "bk_pressure_math_tet4",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "math",
+   "tet4"
+  ]
+ },
+ {
+  "case": "bk_pressure_math_untyped",
+  "tier": 2,
+  "tags": [
+   "pressure",
+   "math"
+  ]
+ },
+ {
+  "case": "bk_initial_velocity",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC"
+  ]
+ },
+ {
+  "case": "bk_initial_velocity_damped",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC",
+   "mass damping"
+  ]
+ },
+ {
+  "case": "sh_initial_shell_velocity",
+  "tier": 2,
+  "tags": [
+   "Initial",
+   "velocity",
+   "DYNAMIC",
+   "shell velocity",
+   "quad4 shell"
+  ]
+ },
+ {
+  "case": "oe_block_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_truss_chords_rhoi05",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "linear-truss",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_block_midpoint",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "midpoint",
+   "hex8"
+  ]
+ },
+ {
+  "case": "oe_shell_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "rhoi",
+   "alpha_f",
+   "static after dynamic",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "oe_three_field_dynamic_static",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "dynamic",
+   "static after dynamic",
+   "three-field-solid"
+  ]
+ },
+ {
+  "case": "oe_strip_rigid_block",
+  "tier": 2,
+  "tags": [
+   "element outputs",
+   "velocity",
+   "acceleration",
+   "Fxx",
+   "strain energy density",
+   "elastic-shell",
+   "rigid",
+   "contact potential"
   ]
  }
 ]

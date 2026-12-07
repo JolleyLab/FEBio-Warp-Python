@@ -460,17 +460,25 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
     dt0 = float(control.get("step_size", 0.1))
     tend = nsteps * dt0
     eps = tend * 1e-12
-    must_only = str(control.get("plot_level", "PLOT_MAJOR_ITRS")) == "PLOT_MUST_POINTS"
+    # The levels the coverage report reads (compiled.py, `_inspect_control`),
+    # followed as analysis/steps.py `run` follows them; one step here, so
+    # its end is the end of the run.
+    plot_level = str(control.get("plot_level", "PLOT_MAJOR_ITRS")).strip()
+    output_level = str(control.get("output_level", "OUTPUT_MAJOR_ITRS")).strip()
     stepper = control.child("time_stepper")
     controller = TimeStepController(stepper, model, dt0, tend) if stepper is not None else None
 
     state = cm.state()
-    results = Results()
+    results = Results(log_states=[])
     # The reference state: evaluate once so the stresses (zero) are defined.
     # FEBio writes the initial state at time 0 (seen in its output for the
     # reference inputs of this draft).
     evaluate(cm, state, tangent=False)
-    results.states.append(collect(cm, state))
+    initial = collect(cm, state)
+    if plot_level != "PLOT_NEVER":
+        results.states.append(initial)
+    if output_level not in ("OUTPUT_NEVER", "OUTPUT_FINAL", "OUTPUT_MUST_POINTS"):
+        results.log_states.append(initial)
 
     u = state.u.numpy()
     time, dt = 0.0, dt0
@@ -489,10 +497,21 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
         at_must = controller.at_must if controller is not None else True
         u, time = u_new, new_time
         say(f"converged at time {time:.6g} in {iterations} iterations")
-        if not must_only or at_must:
+        end = not tend - time > eps
+        must = controller is not None and at_must  # FEBio's isMustPoint needs a time controller
+        plot_out = {"PLOT_MUST_POINTS": must, "PLOT_STEP_FINAL": end, "PLOT_FINAL": end, "PLOT_NEVER": False}.get(
+            plot_level, True
+        )
+        log_out = {"OUTPUT_MUST_POINTS": must, "OUTPUT_FINAL": end, "OUTPUT_NEVER": False}.get(output_level, True)
+        results.iterations.append(iterations)
+        if plot_out or log_out:
             state = State(time, wp.array(u, dtype=wp.float64, device=cm.device))
             evaluate(cm, state, tangent=False)  # stresses at the converged state
-            results.states.append(collect(cm, state, iterations=iterations))
+            out = collect(cm, state, iterations=iterations)
+            if plot_out:
+                results.states.append(out)
+            if log_out:
+                results.log_states.append(out)
         if controller is not None:
             controller.retries = 0
             if time + eps < tend:

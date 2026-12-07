@@ -150,13 +150,19 @@ CHOICES = (
     Choice(
         area="mass damping tangent",
         argument="damping_tangent",
-        default="exact",
-        febio="exact",
+        default="febio",
+        febio="febio",
         febio_4_13="febio-4.13",
+        febio_warp="exact",
         values={
+            "febio": (
+                "FEBio's stiffness since its commit 95263fa (develop, December 1, 2026): C gamma / (beta dt) per "
+                "unit mass, times alpha_f on solid and shell domains and not on trusses "
+                "(FELinearTrussDomain::BodyForceStiffness), and added in a static step too"
+            ),
             "exact": (
-                "the derivative of the damping force, C gamma / (beta dt) per unit mass; FEBio's stiffness since "
-                "its commit 95263fa (develop, December 1, 2026)"
+                "the derivative of the damping force, C gamma / (beta dt) times alpha_f per unit mass on every "
+                "domain, and nothing in a static step; the tangent the adjoint always uses"
             ),
             "febio-4.13": (
                 "the stiffness of FEBio through 4.13.0, C / dt per unit mass, with the sign of each domain as "
@@ -165,9 +171,10 @@ CHOICES = (
             "consistent": "the stiffness of FEBio 4.13.0 with one sign for every domain",
         },
         why=(
-            "FEBio's value since its commit 95263fa, and one tangent for Newton and for the adjoint. The same "
-            "solution as with the stiffness of 4.13.0 in a quarter to a half of the iterations, and the "
-            "iterations of the FEBio that has the fix (docs/design/dynamics.md, decision D4)"
+            "FEBio's value, so that a run takes FEBio's iterations and time steps. It differs from the "
+            "derivative only where alpha_f < 1 on trusses and in a static step; there the derivative converges "
+            "faster (damped chords at rhoi 0.5: 65 iterations against FEBio's 412), so the preset of this code "
+            'takes "exact" (docs/design/dynamics.md, decision D4)'
         ),
     ),
     Choice(
@@ -272,6 +279,60 @@ CHOICES = (
         ),
     ),
     Choice(
+        area="beam points after a failed time step",
+        argument="beam_retry",
+        default="febio",
+        febio="febio",
+        changes_model=("restored",),
+        values={
+            "febio": (
+                "the integration points of a linear-beam part keep the rotation and the curvature a failed attempt "
+                "left, and the retried time step starts from them: FEBio does not write them to the dump it reads "
+                "back after a failure (FEElasticBeamMaterialPoint has no Serialize, at e4df3f8 and on develop at "
+                "a2a2bdac)"
+            ),
+            "restored": (
+                "they return to the last converged state, as the nodes do. The same displacements in the cases measured (bending in one plane); the nodal "
+                "rotations of a beam after a retry differ from FEBio's, which are off by what the failed attempt "
+                "left, and a time step FEBio cannot recover after a failure can converge"
+            ),
+        },
+        why=(
+            "FEBio's behavior is the default, so that a run with retries follows FEBio's iterates, times and "
+            "nodal rotations (E7 of the edge-to-surface sliding contact: all 31 states with it, 17 without). "
+            "It looks like an omission in FEBio and is kept as FEBio has it until FEBio changes "
+            "(docs/design/beams.md, 'A failed time step'; docs/design/deviations.md)"
+        ),
+    ),
+    Choice(
+        area="beam element",
+        argument="beams",
+        default="febio",
+        febio="febio",
+        febio_warp="invariant",
+        changes_model=("invariant",),
+        values={
+            "febio": (
+                "the beam parts as the input has them: FEBio's `linear-beam` element, and the `invariant-beam` "
+                "element of this code only where the input names that domain type"
+            ),
+            "invariant": (
+                "every line2 part with a beam material as the `invariant-beam` of this code (one section at the "
+                "middle of the element, strains of the relative rotation of its nodes, a state that is a function "
+                "of the nodal unknowns, so gradients pass through it). Not FEBio's element: the deployed shape "
+                "differs from FEBio's by the error of each element at the mesh density. A line3 part keeps "
+                "FEBio's element. A node may not turn through a whole turn"
+            ),
+        },
+        why=(
+            "FEBio's element is the default, so an input runs as FEBio runs it. The invariant beam is the frame "
+            "of the preset of this code (decision J1 of Handoff AJ, December 6, 2026): FEBio's beam keeps a point "
+            "rotation that depends on the iterates, by design, so no gradient passes through it "
+            "(docs/design/beams.md, sections 6 and 12), and its two-node element is too stiff in bending on a "
+            "coarse mesh"
+        ),
+    ),
+    Choice(
         area="hex8 and tet4 solids",
         argument="solids",
         default="dedicated",
@@ -355,7 +416,7 @@ def describe(chosen: dict | None = None) -> str:
     return "\n".join(lines)
 
 
-def summary(chosen: dict | None = None, preset: str | None = None) -> str:
+def summary(chosen: dict | None = None, preset: str | None = None, unused: tuple = ()) -> str:
     """What a run prints before it starts: which set of settings is in use,
     by name (the defaults, or a preset, with any single setting changed from
     it), what differs from FEBio, and first of all whether the model itself
@@ -366,6 +427,11 @@ def summary(chosen: dict | None = None, preset: str | None = None) -> str:
         preset: The preset the run was asked for, a key of PRESETS, if any.
             Without it the values are named as a preset where they are
             exactly one, and as the defaults with changes otherwise.
+        unused: The arguments of the areas the model has nothing of (a
+            `contact` with no contact potential in the input): a value there
+            that would change the model changes nothing, and gets no NOT
+            FEBIO'S MODEL line. It is still listed among the values that are
+            not FEBio's, since it is the value in use.
     """
     chosen = {**DEFAULTS, **(chosen or {})}
     named = {"the defaults": DEFAULTS, **{f"preset {name}": values for name, values in PRESETS.items()}}
@@ -386,6 +452,8 @@ def summary(chosen: dict | None = None, preset: str | None = None) -> str:
     if other:
         lines.append(f"Not FEBio's value in {len(other)} of {len(CHOICES)} areas: {', '.join(c.area for c in other)}.")
     for c, value in changes_model(chosen):
+        if c.argument in unused:
+            continue
         lines.append(
             f"NOT FEBIO'S MODEL: {c.area}, {c.argument}=\"{value}\". Results differ from FEBio's by more than the "
             f'path of the iteration. For FEBio\'s: {c.argument}="{c.febio}".'

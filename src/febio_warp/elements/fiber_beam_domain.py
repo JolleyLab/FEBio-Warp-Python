@@ -366,7 +366,7 @@ class FiberBeamDomain(BeamDomain):
             outputs=[self.vals],
             device=self.device,
         )
-        if state.v is not None and state.dt > 0.0:
+        if self._inertial(state) and state.dt > 0.0:
             ti = self.system.time_integration
             self._add_inertial_stiffness(state.v, state.a, 1.0 / (ti.beta * state.dt**2), state.dt * ti.gamma)
         return BlockTangent(self.n, self.rows, self.cols, self.vals)

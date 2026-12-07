@@ -59,6 +59,33 @@ ACROSS = 2  # elements from the annulus to the inner edge
 R_OUT, R_IN = 10.0, 6.0
 RISE = 1.0  # the inner edge above the outer
 START, END = 0, 3  # positions of S and E on the annulus
+TIED = 4  # position of T, tied to E in the pinned cases
+# The comment of the pinned cases, after the module docstring (kept out of it
+# so that the three first inputs, and their references, stay as they are).
+PINNED = """
+Three more cases hold the suture as the annuloplasty project writes it on the
+valve: S pinned, front and back face, and no shell dof (`sx`, `sy`, `sz`) the
+parent of a `linear constraint`. FEBio 4.13.0 does not carry such a parent on
+an `elastic-shell` (docs/design/open_questions.md, question 33): with the back
+face of E as a parent, FEBio stopped the linear form of this ring at t 0.7 and
+failed the node distance form in its first time step, where FEBio-Warp
+completed both (December 4, 2026; not stored). T is the annulus node next to
+E, past it, tied to E.
+    sh_two_step_suture_ring_pinned_linear         u = u_S + offset on the front
+                                face of E and T, the offset on the curve,
+                                and their back faces drawn by the same
+                                vector (`prescribed shell displacement`):
+                                with S pinned, the same constraint on both
+                                faces, written with front-face parents
+    sh_two_step_suture_ring_pinned_distance       the `node distance` between S
+                                and E, and E's front face following its back
+                                face (parent x, child sx)
+    sh_two_step_suture_ring_pinned_distance_tied  the same, and T's front face
+                                following E's back face, T's back face
+                                following E's by a Constraints-section
+                                `linear constraint` set with the node
+                                distance's penalty and tolerance
+"""
 FREE = range(-2, 6)  # positions of the free arc of the annulus, S and E included
 STOP = 3.0  # distance at which E stops short of S
 # 3 kPa: with the prescribed form, FEBio 4.13.0 diverges in step 2 at 6 and
@@ -100,10 +127,10 @@ def draw():
     return [c * (1.0 - STOP / length) for c in d], length
 
 
-def mesh_xml():
+def mesh_xml(start_pinned=False):
     rows = "\n".join(f'\t\t\t<node id="{i}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in nodes().items())
     elems = "\n".join(f'\t\t\t<elem id="{i}">{",".join(map(str, c))}</elem>' for i, c in elements().items())
-    free = {nid(i, 0) for i in FREE}
+    free = {nid(i, 0) for i in FREE if not (start_pinned and i == START)}
     pinned = [nid(i, 0) for i in range(AROUND) if nid(i, 0) not in free] + [nid(i, ACROSS) for i in range(AROUND)]
     return section(
         "Mesh",
@@ -112,6 +139,7 @@ def mesh_xml():
         nodeset("pinned", sorted(pinned)),
         nodeset("annulus", [nid(i, 0) for i in range(AROUND)]),
         nodeset("suture_end", [nid(END, 0)]),
+        *([nodeset("suture_back", [nid(END, 0), nid(TIED, 0)])] if start_pinned else []),
         surface("face", list(elements().values())),
     )
 
@@ -164,7 +192,57 @@ def suture(form):
             "\t\t\t<relative>1</relative>\n\t\t</constraint>",
         )
         return [], constraint
+    if form.startswith("pinned_"):
+        return pinned_suture(form)
     raise ValueError(form)
+
+
+def linear_row(name, parent_dof, parent, child_dof, child, offset=0.0):
+    """One `linear constraint` boundary condition: parent = offset + child."""
+    value = f'\t\t\t<offset lc="1">{offset:.17g}</offset>\n' if offset != 0.0 else "\t\t\t<offset>0</offset>\n"
+    return (
+        f'\t\t<bc name="{name}" type="linear constraint">\n'
+        f"\t\t\t<dof>{parent_dof}</dof>\n\t\t\t<node>{parent}</node>\n{value}"
+        f"\t\t\t<child_dof>\n\t\t\t\t<dof>{child_dof}</dof>\n\t\t\t\t<node>{child}</node>\n"
+        "\t\t\t\t<value>1</value>\n\t\t\t</child_dof>\n\t\t</bc>"
+    )
+
+
+def pinned_suture(form):
+    """The Boundary rows and the Constraints section of a form with S pinned
+    and no shell dof as a parent (the cases `sh_two_step_suture_ring_pinned_*`)."""
+    d, _ = draw()
+    s, e, t = nid(START, 0), nid(END, 0), nid(TIED, 0)
+    if form == "pinned_linear":
+        rows = [linear_row(f"suture_{n}_{axis}", axis, n, axis, s, value) for n in (e, t) for axis, value in zip("xyz", d)]
+        rows += [
+            f'\t\t<bc name="draw_s{axis}" node_set="suture_back" type="prescribed shell displacement">\n'
+            f"\t\t\t<dof>s{axis}</dof>\n"
+            f'\t\t\t<value lc="1">{value:.17g}</value>\n'
+            "\t\t\t<relative>0</relative>\n\t\t</bc>"
+            for axis, value in zip("xyz", d)
+        ]
+        return rows, ""
+    _, constraint = suture("distance")
+    rows = [linear_row(f"suture_{e}_{axis}", axis, e, f"s{axis}", e) for axis in "xyz"]
+    if form == "pinned_distance":
+        return rows, constraint
+    if form != "pinned_distance_tied":
+        raise ValueError(form)
+    rows += [linear_row(f"suture_{t}_{axis}", axis, t, f"s{axis}", e) for axis in "xyz"]
+    equations = "".join(
+        f'\t\t\t<linear_constraint>\n\t\t\t\t<node id="{t}" bc="s{axis}">1</node>\n'
+        f'\t\t\t\t<node id="{e}" bc="s{axis}">-1</node>\n\t\t\t</linear_constraint>\n'
+        for axis in "xyz"
+    )
+    tied = (
+        '\t\t<constraint name="tied_back" type="linear constraint">\n'
+        "\t\t\t<laugon>1</laugon>\n\t\t\t<tol>0.01</tol>\n"
+        f"\t\t\t<penalty>{NODE_DISTANCE_PENALTY:g}</penalty>\n\t\t\t<rhs>0</rhs>\n"
+        "\t\t\t<minaug>0</minaug>\n\t\t\t<maxaug>50</maxaug>\n"
+        f"{equations}\t\t</constraint>"
+    )
+    return rows, constraint.replace("\t\t</constraint>", "\t\t</constraint>\n" + tied, 1)
 
 
 def ring(form):
@@ -174,10 +252,12 @@ def ring(form):
     spin = "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n"
     s, e = nid(START, 0), nid(END, 0)
     return deck(
-        inspect.cleandoc(__doc__) + f"\n\nThis input: the form `{form}`.",
+        inspect.cleandoc(__doc__)
+        + ("\n\n" + inspect.cleandoc(PINNED) if form.startswith("pinned_") else "")
+        + f"\n\nThis input: the form `{form}`.",
         [
             section("Material", material_xml(1, "m", "lee_sacks")),
-            mesh_xml(),
+            mesh_xml(start_pinned=form.startswith("pinned_")),
             domain,
             data,
             section(
@@ -221,4 +301,19 @@ def cases() -> dict:
         "sh_two_step_suture_ring_prescribed": (ring("prescribed"), 2, [*tags, "prescribed displacement"]),
         "sh_two_step_suture_ring_linear": (ring("linear"), 2, [*tags, "linear constraint", "offset", "load curve"]),
         "sh_two_step_suture_ring_distance": (ring("distance"), 2, [*tags, "node distance", "target", "load curve"]),
+        "sh_two_step_suture_ring_pinned_linear": (
+            ring("pinned_linear"),
+            2,
+            [*tags, "linear constraint", "offset", "load curve", "prescribed shell displacement"],
+        ),
+        "sh_two_step_suture_ring_pinned_distance": (
+            ring("pinned_distance"),
+            2,
+            [*tags, "node distance", "target", "load curve", "linear constraint"],
+        ),
+        "sh_two_step_suture_ring_pinned_distance_tied": (
+            ring("pinned_distance_tied"),
+            2,
+            [*tags, "node distance", "target", "load curve", "linear constraint", "linear constraint set"],
+        ),
     }

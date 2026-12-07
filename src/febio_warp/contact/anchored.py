@@ -45,6 +45,10 @@ The anchors and the State
         state.restart.terms[term.name] == {"facet": (P,) int32, "where": (P, 2) float64}
 
     in the order of `primary_nodes` (Term.restart_data, set_restart_data).
+    With `augmented` (sticky by augmented Lagrangian) the term also keeps a
+    Lagrange multiplier per point, added to the traction (t = Lm + penalty
+    g) and kept and restored with the anchors, under the key "multiplier",
+    (P, 3) float64; the setting's `augment` changes it.
     That layout is the same for every setting and is what a reverse sweep
     would read to hold each state's anchors as the forward run found them
     (decision S3 of docs/design/sensitivity.md).
@@ -69,6 +73,7 @@ import warp.sparse
 
 from ..assembly.system import State, Term
 from ..materials.status import OK
+from .closest_point import position, quad_shape, quad_tangents, search, surface_tables
 from .in_run import _mask_rows_and_columns
 
 vec3d = wp.vec3d
@@ -83,117 +88,13 @@ ON_CROSSING = wp.constant(0)
 AT_ACTIVATION = wp.constant(1)
 
 
-# ---------------------------------------------------------------------------
-# geometry of a quad4 facet (FEBio's quad4: nodes at (-1,-1), (1,-1), (1,1), (-1,1))
-
-
-@wp.func
-def _shape(r: wp.float64, s: wp.float64):
-    one = wp.float64(1.0)
-    q = wp.float64(0.25)
-    return wp.vec4d(
-        q * (one - r) * (one - s), q * (one + r) * (one - s), q * (one + r) * (one + s), q * (one - r) * (one + s)
-    )
-
-
-@wp.func
-def _tangents(y0: vec3d, y1: vec3d, y2: vec3d, y3: vec3d, r: wp.float64, s: wp.float64):
-    """dy/dr and dy/ds of the bilinear patch."""
-    one = wp.float64(1.0)
-    q = wp.float64(0.25)
-    yr = q * (-(one - s) * y0 + (one - s) * y1 + (one + s) * y2 - (one + s) * y3)
-    ys = q * (-(one - r) * y0 - (one + r) * y1 + (one + r) * y2 + (one - r) * y3)
-    return yr, ys
-
-
-@wp.func
-def _closest_on_quad(y0: vec3d, y1: vec3d, y2: vec3d, y3: vec3d, x: vec3d, r0: wp.float64, s0: wp.float64):
-    """project2quad of FECore/FESurface.cpp: Newton iterations, from (r0, s0),
-    for the point of the bilinear patch nearest to x. Returns (1 if they
-    converged, r, s, the point at (r, s)).
-
-    FEBio writes the system with scalar products of the node positions; with
-    f = x - y(r, s) it is: residual R = -(f . y_r, f . y_s), matrix
-    A = [[-y_r . y_r, f . y_rs - y_r . y_s], [the same, -y_s . y_s]], and
-    the increment A^-1 R. At most 51 increments; converged when the squared
-    increment is below 1e-10, in which case it is not applied."""
-    r = r0
-    s = s0
-    yrs = wp.float64(0.25) * (y0 - y1 + y2 - y3)
-    converged = int(0)
-    count = int(0)
-    go = int(1)
-    q = y0
-    while go == 1:
-        H = _shape(r, s)
-        q = H[0] * y0 + H[1] * y1 + H[2] * y2 + H[3] * y3
-        yr, ys = _tangents(y0, y1, y2, y3, r, s)
-        f = x - q
-        R0 = -wp.dot(f, yr)
-        R1 = -wp.dot(f, ys)
-        A00 = -wp.dot(yr, yr)
-        A11 = -wp.dot(ys, ys)
-        A01 = wp.dot(f, yrs) - wp.dot(yr, ys)
-        D = A00 * A11 - A01 * A01
-        u0 = (A11 * R0 - A01 * R1) / D
-        u1 = (A00 * R1 - A01 * R0) / D
-        if u0 * u0 + u1 * u1 < wp.float64(1.0e-10):
-            converged = int(1)
-            go = int(0)
-        elif count <= 50:
-            r += u0
-            s += u1
-            count += 1
-        else:
-            go = int(0)
-    return converged, r, s, q
-
-
-@wp.func
-def _project_to_quad(y0: vec3d, y1: vec3d, y2: vec3d, y3: vec3d, x: vec3d):
-    """FESurface::ProjectToSurface for a quad4, from (0, 0): (q, r, s).
-
-    If the iterations for x do not converge, FEBio walks from the centroid of
-    the facet toward x, projecting points on the way, each from the
-    coordinates of the one before."""
-    zero = wp.float64(0.0)
-    converged, r, s, q = _closest_on_quad(y0, y1, y2, y3, x, zero, zero)
-    if converged == 0:
-        x0 = wp.float64(0.25) * (y0 + y1 + y2 + y3)
-        converged, r, s, q = _closest_on_quad(y0, y1, y2, y3, x0, zero, zero)
-        w = wp.float64(0.5)
-        level = int(1)
-        count = int(0)
-        go = int(1)
-        while go == 1:
-            xi = x0 * (wp.float64(1.0) - w) + x * w
-            converged, r, s, q = _closest_on_quad(y0, y1, y2, y3, xi, r, s)
-            if converged == 1:
-                level -= 1
-                if level == 0:
-                    x0 = xi
-                    w = wp.float64(1.0)
-                else:
-                    w = w * wp.float64(2.0)
-            else:
-                level += 1
-                w = w * wp.float64(0.5)
-            count += 1
-            if level < 0 or count > 20 or w <= wp.float64(0.1):
-                go = int(0)
-    return q, r, s
-
-
-@wp.func
-def _inside(r: wp.float64, s: wp.float64, tol: wp.float64):
-    """FESurface::IsInsideElement for a quad4."""
-    one = wp.float64(1.0)
-    return r >= -one - tol and r <= one + tol and s >= -one - tol and s <= one + tol
-
-
-@wp.func
-def _position(X: wp.array(dtype=vec3d), u: wp.array(dtype=vec3d), entry: int):
-    return X[entry] + u[entry]
+# The geometry of a quad4 facet and FEBio's search are shared with the other
+# interfaces that project on a surface (contact/closest_point.py). The
+# secondary facets of these settings are quad4 (tri3 secondaries are refused
+# by `sticky` and `tied` until they are compared with FEBio).
+_shape = quad_shape
+_tangents = quad_tangents
+_position = position
 
 
 @wp.kernel
@@ -216,8 +117,10 @@ def _attach(
     special: int,  # 1: the special cases of the projection (ProjectSpecial)
     chosen: int,  # ON_CROSSING or AT_ACTIVATION
     max_distance: wp.float64,  # AT_ACTIVATION: the largest distance to the projection, 0 for none
+    augmented: int,  # 1: the traction of the release test has the multiplier
     facet: wp.array(dtype=wp.int32),  # (P,) the kept facet, -1 while not attached
     where: wp.array(dtype=wp.vec2d),  # (P,) the kept facet coordinates
+    multiplier: wp.array(dtype=vec3d),  # (P,) Lagrange multiplier (augmented Lagrangian), zero for none
 ):
     """The choice and the release of the anchor of every primary point.
 
@@ -242,110 +145,32 @@ def _attach(
             gap = x - (H[0] * y0 + H[1] * y1 + H[2] * y2 + H[3] * y3)
             yr, ys = _tangents(y0, y1, y2, y3, where[i][0], where[i][1])
             nu = normal_sign * wp.normalize(wp.cross(yr, ys))
-            if penalty * wp.dot(nu, gap) > max_traction:
+            if augmented == 1:
+                # tc = Lm + gap eps; a released node loses its multiplier.
+                if wp.dot(nu, multiplier[i] + penalty * gap) > max_traction:
+                    facet[i] = -1
+                    multiplier[i] = vec3d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0))
+            elif penalty * wp.dot(nu, gap) > max_traction:
                 facet[i] = -1
         return
-    # The nearest secondary node (FENNQuery::Find); the lowest index wins a tie.
-    nearest = int(-1)
-    nearest_d2 = wp.float64(0.0)
-    for k in range(nodes.shape[0]):
-        d = _position(X, u, nodes[k]) - x
-        d2 = wp.dot(d, d)
-        if nearest < 0 or d2 < nearest_d2:
-            nearest = k
-            nearest_d2 = d2
-    if nearest < 0:
-        return
-    rm = _position(X, u, nodes[nearest])
-    best = int(-1)
-    best_d2 = wp.float64(0.0)
-    best_q = rm
-    best_r = wp.float64(0.0)
-    best_s = wp.float64(0.0)
-    # projectToPatch: the facets at the nearest node.
-    for a in range(star_start[nearest], star_start[nearest + 1]):
-        f = star_facet[a]
-        c = facets[f]
-        q, r, s = _project_to_quad(
-            _position(X, u, nodes[c[0]]),
-            _position(X, u, nodes[c[1]]),
-            _position(X, u, nodes[c[2]]),
-            _position(X, u, nodes[c[3]]),
-            x,
-        )
-        if _inside(r, s, tol):
-            d2 = wp.dot(q - x, q - x)
-            if best < 0 or d2 < best_d2:
-                best = f
-                best_d2 = d2
-                best_q = q
-                best_r = r
-                best_s = s
-    if best < 0 and special == 1:
-        # ProjectSpecial. First the facets at the nodes of those facets; a
-        # projection counts only if it is nearer than the nearest node.
-        best_d2 = nearest_d2
-        for a in range(star_start[nearest], star_start[nearest + 1]):
-            for j in range(4):
-                mj = facets[star_facet[a]][j]
-                for b in range(star_start[mj], star_start[mj + 1]):
-                    f = star_facet[b]
-                    c = facets[f]
-                    q, r, s = _project_to_quad(
-                        _position(X, u, nodes[c[0]]),
-                        _position(X, u, nodes[c[1]]),
-                        _position(X, u, nodes[c[2]]),
-                        _position(X, u, nodes[c[3]]),
-                        x,
-                    )
-                    if _inside(r, s, tol):
-                        d2 = wp.dot(q - x, q - x)
-                        if d2 < best_d2:
-                            best = f
-                            best_d2 = d2
-                            best_q = q
-                            best_r = r
-                            best_s = s
-    if best < 0 and special == 1:
-        # Then an interior edge at the nearest node: the projection of x on
-        # the edge (Project2Edge), projected on the facet.
-        for a in range(star_start[nearest], star_start[nearest + 1]):
-            f = star_facet[a]
-            c = facets[f]
-            for k in range(4):
-                n1 = c[k]
-                n2 = c[(k + 1) % 4]
-                if interior_edge[f][k] == 1 and (n1 == nearest or n2 == nearest):
-                    p0 = _position(X, u, nodes[n1])
-                    e = _position(X, u, nodes[n2]) - p0
-                    length2 = wp.dot(e, e)
-                    if length2 > wp.float64(0.0):
-                        along = wp.dot(e, x - p0) / length2
-                        if along >= wp.float64(0.0) and along <= wp.float64(1.0):
-                            q, r, s = _project_to_quad(
-                                _position(X, u, nodes[c[0]]),
-                                _position(X, u, nodes[c[1]]),
-                                _position(X, u, nodes[c[2]]),
-                                _position(X, u, nodes[c[3]]),
-                                p0 + along * e,
-                            )
-                            if _inside(r, s, tol):
-                                d2 = wp.dot(q - x, q - x)
-                                if d2 < best_d2:
-                                    best = f
-                                    best_d2 = d2
-                                    best_q = q
-                                    best_r = r
-                                    best_s = s
-    if best < 0 and special == 1:
-        # Last, the nearest node itself, unless it is on the boundary of the
-        # surface. FEBio returns the first facet at the node and leaves the
-        # facet coordinates at zero.
-        if on_boundary[nearest] == 0 and star_start[nearest + 1] > star_start[nearest]:
-            best = star_facet[star_start[nearest]]
-            best_q = rm
-            best_r = wp.float64(0.0)
-            best_s = wp.float64(0.0)
+    # FEClosestPointProjection::Project(x, q, r): the nearest secondary node
+    # (FENNQuery::Find; the lowest index wins a tie), the facets at it, and
+    # with `special` FEBio's special cases.
+    best, best_q, best_r, best_s = search(
+        X,
+        u,
+        x,
+        -1,
+        wp.float64(0.0),
+        nodes,
+        facets,
+        star_start,
+        star_facet,
+        interior_edge,
+        on_boundary,
+        tol,
+        special,
+    )
     if best < 0:
         return
     if chosen == AT_ACTIVATION:
@@ -406,6 +231,8 @@ def _add_forces(
     factor: wp.array(dtype=wp.float64),
     normal_sign: wp.float64,
     max_traction: wp.float64,
+    augmented: int,  # 1: t = Lm + penalty g (augmented Lagrangian)
+    multiplier: wp.array(dtype=vec3d),
     residual: wp.array(dtype=vec3d),
     traction: wp.array(dtype=vec3d),
 ):
@@ -436,6 +263,8 @@ def _add_forces(
         )
         gap = gap - shell_offset[i] * wp.normalize(wp.cross(sr, ss))
     t = (penalty[0] * factor[0]) * gap
+    if augmented == 1:
+        t = multiplier[i] + t
     if max_traction > wp.float64(0.0):
         yr, ys = _tangents(
             _position(X, u, nodes[c[0]]),
@@ -452,6 +281,27 @@ def _add_forces(
     wp.atomic_sub(residual, primary[i], area[i] * t)
     for k in range(4):
         wp.atomic_add(residual, nodes[c[k]], (area[i] * H[k]) * t)
+
+
+@wp.kernel
+def _gaps(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    active: wp.array(dtype=wp.int32),
+    primary: wp.array(dtype=wp.int32),
+    offset: wp.array(dtype=vec3d),
+    nodes: wp.array(dtype=wp.int32),
+    facets: wp.array(dtype=wp.vec4i),
+    facet: wp.array(dtype=wp.int32),
+    where: wp.array(dtype=wp.vec2d),
+    gap: wp.array(dtype=vec3d),
+):
+    """The gap vector x - q(r, s) of every attached node, at its row of
+    the primary nodes (the rows of free nodes are left as they are)."""
+    i = active[wp.tid()]
+    c = facets[facet[i]]
+    H = _shape(where[i][0], where[i][1])
+    gap[i] = _gap(X, u, _position(X, u, primary[i]) + offset[i], nodes, c, H)
 
 
 @wp.kernel
@@ -563,34 +413,6 @@ def nodal_areas_and_normals(X: np.ndarray, facets: list) -> tuple:
     return nodes, area, np.divide(normal, length, out=np.zeros_like(normal), where=length > 0)
 
 
-def _secondary_tables(facets: np.ndarray, count: int) -> tuple:
-    """For the quad4 facets `facets` (F, 4) over `count` surface nodes: the
-    facets at each node in facet order (offsets, indices), which edges are
-    shared with another facet (F, 4), and which nodes lie on an edge that is not."""
-    at_node = [[] for _ in range(count)]
-    for f, c in enumerate(facets):
-        for n in c:
-            at_node[n].append(f)
-    start = np.zeros(count + 1, dtype=np.int32)
-    start[1:] = np.cumsum([len(a) for a in at_node])
-    star = np.array([f for a in at_node for f in a], dtype=np.int32)
-    uses: dict = {}
-    for c in facets:
-        for k in range(4):
-            edge = tuple(sorted((int(c[k]), int(c[(k + 1) % 4]))))
-            uses[edge] = uses.get(edge, 0) + 1
-    interior = np.zeros((len(facets), 4), dtype=np.int32)
-    boundary = np.zeros(count, dtype=np.int32)
-    for f, c in enumerate(facets):
-        for k in range(4):
-            a, b = int(c[k]), int(c[(k + 1) % 4])
-            if uses[tuple(sorted((a, b)))] > 1:
-                interior[f, k] = 1
-            else:
-                boundary[[a, b]] = 1
-    return start, star, interior, boundary
-
-
 class AnchoredPoints(Term):
     """Points of a primary surface held to anchors on a secondary surface.
 
@@ -616,6 +438,9 @@ class AnchoredPoints(Term):
         shell_offset: Per primary node (in the order of `primary_nodes`), a
             distance from the anchor at which the node is held, along the
             current normal of its facet, or None.
+        augmented: Whether the traction carries a Lagrange multiplier per
+            node, t = Lm + penalty g (`laugon` AUGLAG of a sticky
+            interface; the multipliers are set by the setting's `augment`).
     """
 
     internal = False
@@ -643,6 +468,7 @@ class AnchoredPoints(Term):
         max_traction=0.0,
         max_distance=0.0,
         shell_offset=None,
+        augmented=False,
     ):
         self.name = name
         self.model = model
@@ -665,7 +491,7 @@ class AnchoredPoints(Term):
         local = np.full(len(model.mesh.nodes), -1, dtype=np.int32)
         local[s_nodes] = np.arange(len(s_nodes), dtype=np.int32)
         s_facets = local[np.array(secondary.facets, dtype=np.int32)]
-        start, star, interior, boundary = _secondary_tables(s_facets, len(s_nodes))
+        start, star, interior, boundary = surface_tables(s_facets, len(s_nodes))
         self.secondary_nodes = s_nodes
         on = dict(device=device)
         self.X = wp.array(X, dtype=vec3d, **on)
@@ -702,6 +528,11 @@ class AnchoredPoints(Term):
         self.facet = wp.full(self.count, -1, dtype=wp.int32, **on)
         self.where = wp.zeros(self.count, dtype=wp.vec2d, **on)
         self._kept = (wp.clone(self.facet), wp.clone(self.where))
+        # The Lagrange multipliers per primary node (zero, and not read,
+        # without `augmented`), and those of the last converged state.
+        self.augmented = 1 if augmented else 0
+        self.multiplier = wp.zeros(self.count, dtype=vec3d, **on)
+        self._kept_multiplier = wp.clone(self.multiplier)
         self._time = None  # the time of the step being solved
         self.attached = 0
         self._active_host = np.zeros(0, dtype=np.int32)
@@ -715,6 +546,7 @@ class AnchoredPoints(Term):
     def _restore(self) -> None:
         wp.copy(self.facet, self._kept[0])
         wp.copy(self.where, self._kept[1])
+        wp.copy(self.multiplier, self._kept_multiplier)
         self._set_active()
 
     def _set_active(self) -> None:
@@ -763,8 +595,9 @@ class AnchoredPoints(Term):
                 self.special,
                 self.chosen,
                 self.max_distance,
+                self.augmented,
             ],
-            outputs=[self.facet, self.where],
+            outputs=[self.facet, self.where, self.multiplier],
             device=self.device,
         )
         self._set_active()
@@ -814,6 +647,7 @@ class AnchoredPoints(Term):
         """Keep the attachments of a converged step."""
         wp.copy(self._kept[0], self.facet)
         wp.copy(self._kept[1], self.where)
+        wp.copy(self._kept_multiplier, self.multiplier)
 
     def rollback(self) -> None:
         self._restore()
@@ -823,8 +657,12 @@ class AnchoredPoints(Term):
         that attached stays attached (FEBio: FEStickySurface::Serialize,
         FETiedInterface::Serialize). The keys and the order of the rows are
         the same for every setting (module docstring, "The anchors and the
-        State")."""
-        return {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+        State"); with `augmented` the multipliers are added as
+        "multiplier", (P, 3)."""
+        data = {"facet": self._kept[0].numpy().copy(), "where": self._kept[1].numpy().copy()}
+        if self.augmented:
+            data["multiplier"] = self._kept_multiplier.numpy().copy()
+        return data
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
         """The attachments of the converged `state`, as kept and as current.
@@ -835,11 +673,16 @@ class AnchoredPoints(Term):
             # The interface does not act at `state` (it is declared in a
             # later step): nothing attached and not yet activated.
             self._kept[0].fill_(-1)
+            self._kept_multiplier.zero_()
             self._restore()
             self._time = None
             return
         self._kept[0].assign(data["facet"])
         self._kept[1].assign(data["where"])
+        if "multiplier" in data:
+            self._kept_multiplier.assign(data["multiplier"])
+        else:
+            self._kept_multiplier.zero_()
         self._restore()
         self._time = state.time
 
@@ -863,10 +706,37 @@ class AnchoredPoints(Term):
                 *self._law(),
                 self.normal_sign,
                 self.max_traction,
+                self.augmented,
+                self.multiplier,
             ],
             outputs=[out, self.traction],
             device=self.device,
         )
+
+    def gaps(self, state: State) -> np.ndarray:
+        """(P, 3) on the host: per primary node the gap vector x - q(r, s)
+        at `state`, zero for a node that is not attached (FEBio keeps the
+        gap of a free node at zero: FEStickySurface::Data)."""
+        gap = wp.zeros(self.count, dtype=vec3d, device=self.device)
+        if self.attached:
+            wp.launch(
+                _gaps,
+                dim=self.attached,
+                inputs=[
+                    self.X,
+                    state.u,
+                    self._active,
+                    self.primary,
+                    self.offset,
+                    self.nodes,
+                    self.facets,
+                    self.facet,
+                    self.where,
+                ],
+                outputs=[gap],
+                device=self.device,
+            )
+        return gap.numpy()
 
     def linearize(self, state: State, history: Any, exact: bool = False):
         return None  # see contact_matrix; FEBio's stiffness is the exact one
@@ -928,10 +798,27 @@ class AnchoredPoints(Term):
         (FEContactSurface::GetContactArea returns 0). The same is given for
         a tied interface, by our reading of FETiedContactSurface, which
         overrides the traction only; not compared with a plot file of FEBio."""
-        return {
-            name: {"contact gap": np.zeros(count), "contact pressure": np.zeros(count), "contact area": 0.0}
+        out = {
+            name: {
+                "contact gap": np.zeros(count),
+                "contact pressure": np.zeros(count),
+                "contact area": 0.0,
+                "contact traction": np.zeros((count, 3)),
+            }
             for name, count in zip(self.surface_names, self._facet_counts)
         }
+        # FEPlotContactTraction: FEStickySurface::GetContactTraction (and
+        # FETiedContactSurface's), the mean over the nodes of a primary
+        # facet of the nodal traction, zero at a node that is not attached.
+        # The secondary surface holds none (zeros).
+        traction = self.traction.numpy() * (self.facet.numpy() >= 0)[:, None]
+        place = np.full(len(self.model.mesh.nodes), -1, dtype=np.int64)
+        place[self.primary_nodes] = np.arange(len(self.primary_nodes))
+        facets = self.model.mesh.surfaces[self.surface_names[0]].facets
+        out[self.surface_names[0]]["contact traction"] = np.array(
+            [traction[place[np.asarray(f)]].mean(axis=0) for f in facets]
+        ).reshape(-1, 3)
+        return out
 
     def results(self) -> dict:
         """At the last residual: the number of attached nodes, the nodes of

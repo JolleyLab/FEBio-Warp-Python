@@ -447,13 +447,15 @@ def _read_mesh_data(item) -> Record:
     example shell thickness), they are stored as one (n, k) array in `value`.
     Otherwise the element is carried generically.
 
-    The rows of a NodeData may carry any tag. FEBio reads them by their "lid"
-    attribute and does not look at the tag (FEBioMeshDataSection4::ParseNodeData);
-    FEBio Studio writes <node lid="i">.
+    The rows of a NodeData or a SurfaceData may carry any tag. FEBio reads
+    them by their "lid" attribute and does not look at the tag
+    (FEBioMeshDataSection4::ParseNodeData, ParseSurfaceData); FEBio Studio
+    writes <node lid="i"> and <face lid="i">. A SurfaceData row holds one
+    value for the whole facet or one per facet node.
     """
     kids = list(item)
-    row_tag = {"ElementData": "e", "SurfaceData": "f"}.get(item.tag)
-    if item.tag == "NodeData" and kids:
+    row_tag = {"ElementData": "e"}.get(item.tag)
+    if item.tag in ("NodeData", "SurfaceData") and kids:
         row_tag = kids[0].tag
     if (
         row_tag
@@ -611,8 +613,8 @@ def _element(rec: Record, tag=None):
 
 def _mesh_data_element(rec: Record):
     if isinstance(rec.value, np.ndarray) and rec.value.ndim == 2:
-        # NodeData rows are written as FEBio Studio writes them.
-        row_tag = {"ElementData": "e", "NodeData": "node", "SurfaceData": "f"}[rec.tag]
+        # NodeData and SurfaceData rows are written as FEBio Studio writes them.
+        row_tag = {"ElementData": "e", "NodeData": "node", "SurfaceData": "face"}[rec.tag]
         e = ET.Element(rec.tag, rec.attrs)
         for i, row in enumerate(rec.value):
             ET.SubElement(e, row_tag, {"lid": str(i + 1)}).text = _format_value(row)

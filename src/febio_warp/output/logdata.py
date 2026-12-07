@@ -54,12 +54,19 @@ Same as FEBio
     same name is the force vector). An element without the quantity (a
     spring asked for a stress) gets 0, as in FEBio.
 
+When
+    FEBioModel::WriteData, with the output level of the step that runs:
+    OUTPUT_MAJOR_ITRS, a record at time zero (if it is the first step's
+    level) and one per converged time step; OUTPUT_MUST_POINTS, one at each
+    must point of the time stepper; OUTPUT_FINAL, one when the whole run
+    ends (if it is the last step's level); OUTPUT_NEVER, none. The run
+    selects the states (`Results.log_states`, analysis/steps.py).
+
 Different, and why
     FEBio writes a record when a step converges; here the records are
-    written after the run, from the results, one per state kept (so for the
-    states of the plot file). `output_level` other than OUTPUT_MAJOR_ITRS
-    and `output_stride` other than 1 are not followed; the coverage report
-    says so.
+    written after the run, from the states the run selected for the log.
+    `output_level` OUTPUT_MINOR_ITRS and `output_stride` other than 1 are
+    not followed; the coverage report says so.
 
     The log file holds the data records only, not FEBio's log of the
     solution.
@@ -72,8 +79,10 @@ Different, and why
 Not written
     A record with a name that is not in the tables below, or whose items
     cannot be resolved, is left out whole and the coverage report lists it
-    as "not written". `rigid_body_data`, `rigid_connector_data`,
-    `domain_data` and `model_data` are not written.
+    as "not written"; so is an element_data record that asks for `Fxx` ...
+    `Fzz` or `x`, `y`, `z` of a beam or a spring, which FEBio has and
+    which are built for solid, shell and linear-truss parts only (docs/design/output.md,
+    section 3.9). `domain_data` and `model_data` are not written.
 
 Uses only the standard library and NumPy.
 """
@@ -157,10 +166,13 @@ def _nodal(field_name: str, component: int):
 #: where the state does not have the quantity (a velocity in a static step).
 NODE_DATA = {}
 for _k, _axis in enumerate("xyz"):
-    # FELogNodeXPos, FELogNodeXDisp, FELogNodeXVel, FELogNodeForceX.
+    # FELogNodeXPos, FELogNodeXDisp, FELogNodeXVel, FELogNodeXAcc,
+    # FELogNodeForceX. The acceleration is FENode::m_at: zero in a static
+    # step, and the predictor's value in a static step after a dynamic one.
     NODE_DATA[_axis] = lambda model, state, k=_k: model.mesh.nodes[:, k] + state.displacement[:, k]
     NODE_DATA[f"u{_axis}"] = _nodal("displacement", _k)
     NODE_DATA[f"v{_axis}"] = _nodal("velocity", _k)
+    NODE_DATA[f"a{_axis}"] = _nodal("acceleration", _k)
     NODE_DATA[f"R{_axis}"] = _nodal("reaction_force", _k)
 
 
@@ -192,8 +204,19 @@ def _effective_stress(state):
     return out
 
 
+def _jacobian(state):
+    # FELogElemJacobian: the mean of m_J over the points. A linear truss
+    # never sets it (FELinearTrussDomain::Update), so it keeps the 1 of
+    # FEElasticMaterialPoint::Init; the plot's "relative volume" has no
+    # truss domain (FEPlotRelativeVolume::Save), so the 1 is the log's only.
+    out = dict(state.relative_volume)
+    for name, F in state.deformation_gradient.items():
+        out.setdefault(name, np.ones(len(F)))
+    return out
+
+
 ELEMENT_DATA = {
-    "J": _by_part("relative_volume", None),
+    "J": _jacobian,
     "effective stress": _effective_stress,
     # FELogElemStrainEnergyDensity and FELogElemDevStrainEnergyDensity: the
     # mean over the integration points of the strain energy density, and of
@@ -220,6 +243,26 @@ for _k in range(3):
     # integration points of the principal value at each point.
     ELEMENT_DATA[f"s{_k + 1}"] = _by_part("principal_stress", _k)
     ELEMENT_DATA[f"E{_k + 1}"] = _by_part("principal_strain", _k)
+    # FELogElemPosX ...: the mean over the integration points of their
+    # current position m_rt (at alpha_f x + (1 - alpha_f) x_n in a dynamic
+    # step with alpha_f below 1; the reference position on a rigid part).
+    ELEMENT_DATA["xyz"[_k]] = _by_part("element_position", _k)
+for _k, _c in enumerate(f"{i}{j}" for i in "xyz" for j in "xyz"):
+    # FELogElemDeformationGradientXX ...: the mean over the integration
+    # points of the component of m_F, which in a dynamic step with alpha_f
+    # below 1 is alpha_f F_t + (1 - alpha_f) F_p; the identity on a rigid
+    # part.
+    ELEMENT_DATA[f"F{_c}"] = _by_part("deformation_gradient", _k)
+
+#: element_data names produced for solid and shell parts (deformable or
+#: rigid) and for linear-truss parts. On a linear truss FEBio's
+#: FELinearTrussDomain::Update sets m_rt (the point between the ends at
+#: alpha_f x + (1 - alpha_f) x_n) and never m_F, which keeps the identity of
+#: FEElasticMaterialPoint::Init: followed. FEBio has a value for a beam or a
+#: spring too, which is not built: a record that asks for one there is not
+#: written.
+SOLID_AND_SHELL_ONLY = frozenset(["x", "y", "z"] + [f"F{i}{j}" for i in "xyz" for j in "xyz"])
+_LINE_ELEMENTS = ("line2", "line3")
 
 #: face_data: names kept per facet in `state.surface[surface name]`
 #: (FELogContactGap, FELogContactPressure).
@@ -228,7 +271,19 @@ FACE_DATA = ("contact gap", "contact pressure")
 #: (FELogContactArea).
 SURFACE_DATA = ("contact area",)
 
-KINDS = ("node_data", "element_data", "face_data", "surface_data")
+#: face_data `contact_traction` (FELogContactTraction), with a component
+#: `.x`, `.y`, `.z` or `.norm`: FEContactSurface::GetSurfaceTraction, the
+#: stress of the solid element under the facet projected to its nodes, times
+#: the normal, at the facet's points, averaged. It is zero for a facet of a
+#: shell part or of a rigid part (no solid element, or one without stress),
+#: which is what is built. Without a component FEBio's FELogComponentData
+#: has no component to give (Init fails) and the column is 0 (seen in FEBio
+#: develop a2a2bdac). FEBio's plot variable `contact traction` is another
+#: quantity (output/registry.py).
+CONTACT_TRACTION = ("contact_traction", "contact_traction.x", "contact_traction.y", "contact_traction.z",
+                    "contact_traction.norm")  # fmt: skip
+
+KINDS = ("node_data", "element_data", "face_data", "surface_data", "rigid_body_data", "rigid_connector_data")
 
 
 # ---------------------------------------------------------------------------
@@ -308,6 +363,9 @@ def log_records(model) -> list:
             if child.tag not in KINDS:
                 rec.problem = f"{child.tag} is not written"
                 continue
+            if child.tag in ("rigid_body_data", "rigid_connector_data"):
+                rec.problem = _rigid_record(model, child, rec, names)
+                continue
             if child.tag == "node_data":
                 unknown = [n for n in names if n not in NODE_DATA]
                 node_set = child.attrs.get("node_set")
@@ -338,8 +396,19 @@ def log_records(model) -> list:
                     continue
                 rec.items = np.asarray(ids, dtype=np.int64)
                 rec.where = [elements[int(i)] for i in ids]
+                lines = {
+                    b.name for b in model.mesh.blocks if b.febio_type in _LINE_ELEMENTS and not _linear_truss(model, b)
+                }
+                blocks = {b.name for b in model.mesh.blocks}
+                beyond = {owner for owner, _ in rec.where if owner in lines or owner not in blocks}
+                if beyond and not unknown:
+                    unknown = [
+                        f"{n} on {', '.join(sorted(beyond))} (a beam or spring)"
+                        for n in names
+                        if n in SOLID_AND_SHELL_ONLY
+                    ]
             else:
-                table = FACE_DATA if child.tag == "face_data" else SURFACE_DATA
+                table = FACE_DATA + CONTACT_TRACTION if child.tag == "face_data" else SURFACE_DATA
                 unknown = [n for n in names if n not in table]
                 rec.surface = child.attrs.get("surface")
                 if rec.surface not in model.mesh.surfaces:
@@ -354,6 +423,13 @@ def log_records(model) -> list:
                     rec.where = rec.items - 1
                     if len(rec.items) and (rec.where.min() < 0 or rec.where.max() >= count):
                         rec.problem = "facet number out of range"
+                    elif any(n in CONTACT_TRACTION for n in names):
+                        solid = _solid_under(model, rec.surface)
+                        if solid:
+                            rec.problem = (
+                                f"contact_traction on a facet of the solid part {solid!r}: the stress of the "
+                                "element projected to the facet (FEContactSurface::GetSurfaceTraction) is not built"
+                            )
                 elif rec.surface in contact_surfaces:
                     rec.items = np.array([contact_surfaces.index(rec.surface) + 1])
             if not names:
@@ -361,6 +437,86 @@ def log_records(model) -> list:
             elif unknown and not rec.problem:
                 rec.problem = "no producer for " + ", ".join(unknown)
     return out
+
+
+def _solid_under(model, surface: str) -> str | None:
+    """The name of a part that is neither a shell nor rigid and has a facet
+    of the surface on it, or None: FEBio's log `contact_traction` reads the
+    stress of such a part."""
+    from ..constraints.rigid_parts import _block_material, rigid_materials
+
+    facets = model.mesh.surfaces[surface].facets
+    nodes = set(np.unique(np.concatenate(facets)).tolist()) if len(facets) else set()
+    rigid = set(rigid_materials(model))
+    for block in model.mesh.blocks:
+        try:
+            kind = model.domain_of(block.name).kind
+        except KeyError:
+            continue
+        if kind == "ShellDomain" or _block_material(model, block) in rigid:
+            continue
+        if (
+            block.connectivity.ndim == 2
+            and block.connectivity.shape[1] >= 4
+            and nodes & set(block.connectivity.ravel().tolist())
+        ):
+            return block.name
+    return None
+
+
+def _rigid_record(model, child, rec: LogRecord, names: list) -> str:
+    """Resolve a `rigid_body_data` or `rigid_connector_data` record; the
+    problem, or "".
+
+    rigid_body_data: the items are material IDs (ObjectDataRecord::Evaluate
+    finds the rigid body of material item - 1); without items, every rigid
+    material (SelectAllItems). rigid_connector_data: the items are places
+    among FEBio's nonlinear constraints, from 1 (NLConstraintDataRecord);
+    without items, all of them. Here the nonlinear constraints are the rigid
+    connectors, those of the model then those of each step, which is FEBio's
+    order where the model has no other: a model with a Constraints section
+    is refused for this record, its numbers would not be FEBio's.
+    """
+    from ..constraints.rigid_parts import rigid_materials
+    from . import rigid_data
+
+    picked = _text_numbers(child)
+    if child.tag == "rigid_body_data":
+        unknown = [n for n in names if n not in rigid_data.RIGID_BODY_DATA]
+        by_id = {int(m.id): m.name for m in model.materials}
+        rigid = set(rigid_materials(model))
+        ids = picked if len(picked) else np.array([int(m.id) for m in model.materials if m.name in rigid], np.int64)
+        if not len(ids):
+            # FEBio writes the record with no rows; here it is left out.
+            return "the model has no rigid material"
+        if any(int(i) not in by_id or by_id[int(i)] not in rigid for i in ids):
+            return "an item is not the ID of a rigid material"
+        rec.items = np.asarray(ids, dtype=np.int64)
+        rec.where = [by_id[int(i)] for i in ids]
+    else:
+        unknown = [n for n in names if n not in rigid_data.RIGID_CONNECTOR_DATA]
+        if any(s.tag == "Constraints" for s in model.other_sections) or any(
+            r.tag == "Constraints" for s in model.steps for r in s.other
+        ):
+            return "a model with a Constraints section: FEBio numbers those among the connectors"
+        count = len(rigid_data.connector_records(model))
+        ids = picked if len(picked) else np.arange(1, count + 1)
+        if len(ids) and (ids.min() < 1 or ids.max() > count):
+            return "connector number out of range"
+        rec.items = np.asarray(ids, dtype=np.int64)
+        rec.where = rec.items - 1
+    if not names:
+        return "no data names"
+    return "no producer for " + ", ".join(unknown) if unknown else ""
+
+
+def _linear_truss(model, block) -> bool:
+    from ..elements.line_builders import is_truss
+
+    try:
+        return is_truss(block, model.domain_of(block.name))
+    except KeyError:
+        return False
 
 
 def _element_set(model, name, elements):
@@ -405,9 +561,25 @@ def record_values(model, record: LogRecord, state) -> np.ndarray:
                 if owner in by_owner:
                     out[i, j] = by_owner[owner][k]
         elif record.kind == "face_data":
+            if name in CONTACT_TRACTION:
+                continue  # zero on shell and rigid facets (CONTACT_TRACTION)
             kept = state.surface.get(record.surface, {})
             if name in kept:
                 out[:, j] = np.asarray(kept[name])[record.where]
+        elif record.kind == "rigid_body_data":
+            from .rigid_data import RIGID_BODY_DATA
+
+            rigid = getattr(state, "rigid", {}) or {}
+            for i, material in enumerate(record.where):
+                if material in rigid:
+                    out[i, j] = RIGID_BODY_DATA[name](rigid[material])
+        elif record.kind == "rigid_connector_data":
+            from .rigid_data import RIGID_CONNECTOR_DATA
+
+            connectors = getattr(state, "connectors", []) or []
+            for i, k in enumerate(record.where):
+                if k < len(connectors):
+                    out[i, j] = RIGID_CONNECTOR_DATA[name](connectors[k])
         else:
             out[:, j] = state.surface.get(record.surface, {}).get(name, 0.0)
     return out
@@ -524,7 +696,7 @@ def write_logfile(model, results, path, overwrite: bool = False) -> list:
     records = [r for r in log_records(model) if not r.problem]
     log = [f"{results.software}{LOG_HEAD}\n"]
     files = {r.number: [] for r in records if r.file}
-    for state in results.states:
+    for state in getattr(results, "logged", results.states):
         step, time = int(getattr(state, "time_step", 0)), _number(float(state.time), 9)
         for record in records:
             text = record_text(record, record_values(model, record, state))

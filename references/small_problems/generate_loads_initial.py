@@ -1,0 +1,302 @@
+"""A traction, a pressure that varies over the surface, and initial velocities, written by generate.py.
+
+Handoff AG, piece AG5. FEBio's surface load "traction" (FETractionLoad), a
+"pressure" given as a SurfaceData map or as a math expression of position
+and time (FEPressureLoad with FEMappedValue or FEMathValue), and the initial
+conditions "velocity" and "shell velocity" (FEInitialVelocity,
+FEInitialShellVelocity). Started with one or two elements, then a small
+patch. Neo-Hookean throughout (E 1, v 0.3, density 1).
+
+Cases
+    bk_traction_hex8              one hex8, face x = 0 held, traction
+                                  (1, 0.5, 0) with scale 0.3 on face x = 1,
+                                  ramped over ten static steps
+    bk_traction_tet4              six tet4, bottom held, traction
+                                  (0.3, 0.1, 0.2) with scale 0.5 on the two
+                                  tri3 facets of the top
+    bk_traction_linear_patch      a distorted 2 x 2 x 2 hex8 block, bottom
+                                  held, traction on the four top facets with
+                                  linear = 1 (the reference area)
+    sh_traction_bottom            the curved tri3 sheet of sh_tri3_pressure,
+                                  a traction on the back face (shell_bottom)
+    bk_pressure_map_hex8          one hex8, bottom held, a pressure map with
+                                  a value per node of the top facet
+    bk_pressure_map_patch         2 x 2 x 1 hex8, bottom held, a pressure
+                                  map with one value per top facet
+    bk_pressure_math_tet4         the six tet4, a pressure of X, Y and t
+                                  (type="math")
+    bk_pressure_math_untyped      2 x 2 x 1 hex8, a pressure of X and Y given
+                                  as text without a type (FEBio reads math)
+    bk_initial_velocity           a column of two hex8, bottom held, the top
+                                  nodes started at (0.5, 0, 0.1), dynamic
+    bk_initial_velocity_damped    the same with mass damping C = 2
+    sh_initial_shell_velocity     a flat 3 x 3 quad4 shell, one edge clamped,
+                                  the other nodes started with a velocity
+                                  and a different shell velocity, dynamic
+"""
+
+from generate import (
+    S_VARS,
+    Grid,
+    Sheet,
+    control,
+    deck,
+    load_curve,
+    material_xml,
+    nodeset,
+    output,
+    section,
+    surface,
+    tet4_pressure_block,
+    tri3_shell_pressure,
+)
+
+HERE = "From references/small_problems/generate_loads_initial.py."
+FIX = "\t\t\t<x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof>"
+
+
+def _fix(name, node_set):
+    return f'\t\t<bc name="{name}" node_set="{node_set}" type="zero displacement">\n{FIX}\n\t\t</bc>'
+
+
+def _traction(name, surf, traction, scale, linear=0, bottom=0):
+    return (
+        f'\t\t<surface_load name="{name}" surface="{surf}" type="traction">\n'
+        f'\t\t\t<scale lc="1">{scale}</scale>\n'
+        f"\t\t\t<traction>{traction}</traction>\n"
+        f"\t\t\t<shell_bottom>{bottom}</shell_bottom>\n"
+        f"\t\t\t<linear>{linear}</linear>\n\t\t</surface_load>"
+    )
+
+
+def _pressure(name, surf, value, kind=None):
+    kind_attr = f' type="{kind}"' if kind else ""
+    return (
+        f'\t\t<surface_load name="{name}" surface="{surf}" type="pressure">\n'
+        f'\t\t\t<pressure lc="1"{kind_attr}>{value}</pressure>\n'
+        "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+        "\t\t\t<linear>0</linear>\n\t\t</surface_load>"
+    )
+
+
+def _block(doc, grid, surf_axis, loads, mesh_data=None, fixed=(2, 0)):
+    """A hex8 block held on one face, loaded on another, ten static steps."""
+    return deck(
+        f"{doc}\n\n{HERE}",
+        [
+            control(steps=10, dt=0.1),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("held", grid.face_nodes(*fixed)),
+                surface("loaded", grid.face_quads(*surf_axis)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section("MeshData", mesh_data) if mesh_data else "",
+            section("Boundary", _fix("hold", "held")),
+            section("Loads", loads),
+            section("LoadData", load_curve(1, [(0, 0), (1, 1)])),
+            output('<node_data data="ux;uy;uz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+def _tet4(doc, loads):
+    """The tet4 block of bk_tet4_pressure with other loads on its top."""
+    text = tet4_pressure_block()
+    start = text.index("\t<Loads>")
+    end = text.index("\t</Loads>") + len("\t</Loads>")
+    text = text[:start] + section("Loads", loads) + text[end:]
+    comment_end = text.index("\n\nGenerated by")
+    comment_start = text.index("<!--\n") + len("<!--\n")
+    return text[:comment_start] + f"{doc}\n\n{HERE}" + text[comment_end:]
+
+
+def traction_hex8():
+    return _block(
+        "One neo-Hookean hex8, face x = 0 held, a traction (1, 0.5, 0) with scale 0.3 on the face\n"
+        "x = 1 ramped over ten static steps. FETractionLoad has no stiffness, and the load follows\n"
+        "the area of the current facet (linear = 0).",
+        Grid((1, 1, 1), (1, 1, 1)),
+        (0, 1),
+        _traction("pull", "loaded", "1,0.5,0", 0.3),
+        fixed=(0, 0),
+    )
+
+
+def traction_tet4():
+    return _tet4(
+        "Six neo-Hookean tet4 (the distorted cube of bk_tet4_pressure), bottom held, a traction\n"
+        "(0.3, 0.1, 0.2) with scale 0.5 on the two tri3 facets of the top, ramped over ten static\n"
+        "steps (linear = 0).",
+        _traction("pull", "top", "0.3,0.1,0.2", 0.5),
+    )
+
+
+def _distort(x, y, z):
+    return (x + 0.05 * y * z, y + 0.04 * x * x, z + 0.06 * x * y - 0.03 * y)
+
+
+def traction_linear_patch():
+    return _block(
+        "A distorted 2 x 2 x 2 hex8 block, bottom held, a traction (0.15, 0.05, 0.1) with scale 1\n"
+        "on the four facets of the top, on the reference area (linear = 1).",
+        Grid((2, 2, 2), (1, 1, 1), mapping=_distort),
+        (2, 1),
+        _traction("pull", "loaded", "0.15,0.05,0.1", 1, linear=1),
+    )
+
+
+def traction_shell_bottom():
+    text = tri3_shell_pressure(bottom=True)
+    start = text.index("\t<Loads>")
+    end = text.index("\t</Loads>") + len("\t</Loads>")
+    text = text[:start] + section("Loads", _traction("pull", "loaded", "0.2,0,1", 1e-3, bottom=1)) + text[end:]
+    comment_start = text.index("<!--\n") + len("<!--\n")
+    comment_end = text.index("\n\nGenerated by")
+    doc = (
+        "The curved tri3 sheet of sh_tri3_pressure (3 x 3 cells cut in two, neo-Hookean, thickness\n"
+        "0.1, edge x = 0 clamped on both faces), a traction (0.2, 0, 1) with scale 1e-3 on the back\n"
+        "face (shell_bottom = 1, where FEBio reverses the traction), ramped over ten static steps."
+    )
+    return text[:comment_start] + f"{doc}\n\n{HERE}" + text[comment_end:]
+
+
+def pressure_map_hex8():
+    rows = '\t\t\t<face lid="1">0.05,0.1,0.15,0.08</face>'
+    return _block(
+        "One neo-Hookean hex8, bottom held, a follower pressure on the top facet from a SurfaceData\n"
+        "map with one value per facet node (0.05, 0.1, 0.15, 0.08), interpolated to the points by\n"
+        "the facet's shape functions (FESurfaceMap, FMT_MULT), ramped over ten static steps.",
+        Grid((1, 1, 1), (1, 1, 1)),
+        (2, 1),
+        _pressure("press", "loaded", "pmap", "map"),
+        f'\t\t<SurfaceData name="pmap" data_type="scalar" surface="loaded">\n{rows}\n\t\t</SurfaceData>',
+    )
+
+
+def pressure_map_patch():
+    values = (0.04, 0.08, 0.06, 0.1)
+    rows = "\n".join(f'\t\t\t<face lid="{i + 1}">{v:g}</face>' for i, v in enumerate(values))
+    return _block(
+        "A 2 x 2 x 1 hex8 block, bottom held, a follower pressure on the four top facets from a\n"
+        "SurfaceData map with one value per facet (0.04, 0.08, 0.06, 0.1), ramped over ten static\n"
+        "steps.",
+        Grid((2, 2, 1), (1, 1, 0.5)),
+        (2, 1),
+        _pressure("press", "loaded", "pmap", "map"),
+        f'\t\t<SurfaceData name="pmap" data_type="scalar" surface="loaded">\n{rows}\n\t\t</SurfaceData>',
+    )
+
+
+def pressure_math_tet4():
+    return _tet4(
+        "Six neo-Hookean tet4 (the distorted cube of bk_tet4_pressure), bottom held, a follower\n"
+        "pressure on the two tri3 facets of the top given as a math expression of the reference\n"
+        "position of the point and of the time, 0.05*(1+X)*(1-0.3*Y)+0.02*t, times a ramp.",
+        _pressure("press", "top", "0.05*(1+X)*(1-0.3*Y)+0.02*t", "math"),
+    )
+
+
+def pressure_math_untyped():
+    return _block(
+        "A 2 x 2 x 1 hex8 block, bottom held, a follower pressure on the four top facets given as\n"
+        "text without a type, 0.02+0.1*X*Y, which FEBio reads as a math expression of the\n"
+        "reference position, ramped over ten static steps.",
+        Grid((2, 2, 1), (1, 1, 0.5)),
+        (2, 1),
+        _pressure("press", "loaded", "0.02+0.1*X*Y"),
+    )
+
+
+def initial_velocity(damped=False):
+    grid = Grid((1, 1, 2), (1, 1, 2))
+    doc = (
+        "A column of two neo-Hookean hex8 (1 x 1 x 2), bottom held, the four top nodes started\n"
+        "with the velocity (0.5, 0, 0.1) by an initial condition, twenty dynamic steps of 0.05."
+    )
+    loads = ""
+    if damped:
+        doc += "\nMass damping C = 2 on the part, which acts on the velocity from the first time step."
+        loads = section(
+            "Loads", '\t\t<body_load elem_set="Part1" type="mass damping">\n\t\t\t<C>2</C>\n\t\t</body_load>'
+        )
+    return deck(
+        f"{doc}\n\n{HERE}",
+        [
+            control("DYNAMIC", steps=20, dt=0.05),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section(
+                "Mesh",
+                grid.nodes_xml("Object1"),
+                grid.elems_xml("Part1"),
+                nodeset("bottom", grid.face_nodes(2, 0)),
+                nodeset("top", grid.face_nodes(2, 1)),
+            ),
+            section("MeshDomains", '\t\t<SolidDomain name="Part1" mat="m"/>'),
+            section(
+                "Initial",
+                '\t\t<ic name="start" node_set="top" type="velocity">\n\t\t\t<value>0.5,0,0.1</value>\n\t\t</ic>',
+            ),
+            section("Boundary", _fix("hold", "bottom")),
+            loads,
+            output('<node_data data="ux;uy;uz;vx;vy;vz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+def initial_shell_velocity():
+    sheet = Sheet((3, 3), lambda u, v: (u, v, 0.0))
+    clamped = sheet.edge(lambda i, j: i == 0)
+    free = sheet.edge(lambda i, j: i != 0)
+    return deck(
+        "A flat unit square of 3 x 3 neo-Hookean quad4 elastic shells, thickness 0.1, the edge\n"
+        "x = 0 clamped on both faces. The other nodes start with the velocity (0, 0, 0.3) and the\n"
+        "shell velocity (0, 0, 0.2) (the back face slower, so the thickness changes at first),\n"
+        f"twenty dynamic steps of 0.05.\n\n{HERE}",
+        [
+            control("DYNAMIC", steps=20, dt=0.05),
+            section("Material", material_xml(1, "m", "neo_hookean")),
+            section("Mesh", sheet.mesh_xml("Part1"), nodeset("clamped", clamped), nodeset("free", free)),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Part1" mat="m" type="elastic-shell">\n'
+                "\t\t\t<shell_thickness>0.1</shell_thickness>\n\t\t</ShellDomain>",
+            ),
+            section(
+                "Initial",
+                '\t\t<ic name="front" node_set="free" type="velocity">\n\t\t\t<value>0,0,0.3</value>\n\t\t</ic>',
+                '\t\t<ic name="back" node_set="free" type="shell velocity">\n\t\t\t<value>0,0,0.2</value>\n\t\t</ic>',
+            ),
+            section(
+                "Boundary",
+                _fix("clamp_front", "clamped"),
+                '\t\t<bc name="clamp_back" node_set="clamped" type="zero shell displacement">\n'
+                "\t\t\t<sx_dof>1</sx_dof><sy_dof>1</sy_dof><sz_dof>1</sz_dof>\n\t\t</bc>",
+            ),
+            output('<node_data data="ux;uy;uz;vx;vy;vz" delim=","/>', f'<element_data data="{S_VARS}" delim=","/>'),
+        ],
+    )
+
+
+def cases() -> dict:
+    """{case name: (input text, tier, tags)}, as generate.py holds its own."""
+    traction = ["traction", "surface load"]
+    pmap = ["pressure", "SurfaceData", "map"]
+    math = ["pressure", "math"]
+    initial = ["Initial", "velocity", "DYNAMIC"]
+    return {
+        "bk_traction_hex8": (traction_hex8(), 2, traction),
+        "bk_traction_tet4": (traction_tet4(), 2, [*traction, "tet4", "tri3 facets"]),
+        "bk_traction_linear_patch": (traction_linear_patch(), 2, [*traction, "linear"]),
+        "sh_traction_bottom": (traction_shell_bottom(), 2, [*traction, "shell_bottom", "tri3 shell"]),
+        "bk_pressure_map_hex8": (pressure_map_hex8(), 2, pmap),
+        "bk_pressure_map_patch": (pressure_map_patch(), 2, pmap),
+        "bk_pressure_math_tet4": (pressure_math_tet4(), 2, [*math, "tet4"]),
+        "bk_pressure_math_untyped": (pressure_math_untyped(), 2, math),
+        "bk_initial_velocity": (initial_velocity(), 2, initial),
+        "bk_initial_velocity_damped": (initial_velocity(damped=True), 2, [*initial, "mass damping"]),
+        "sh_initial_shell_velocity": (initial_shell_velocity(), 2, [*initial, "shell velocity", "quad4 shell"]),
+    }

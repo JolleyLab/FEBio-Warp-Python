@@ -11,8 +11,15 @@ No device code: plain tests.
 import math
 import unittest
 
+import numpy as np
+
 from febio_warp.model import LoadController, Record
-from febio_warp.model.math_expression import MathExpressionError, compile_time_function
+from febio_warp.model.math_expression import (
+    MathExpressionError,
+    compile_point_function,
+    compile_time_function,
+    point_function_names,
+)
 
 
 def controller(text, var=None):
@@ -71,6 +78,32 @@ class ExpressionTests(unittest.TestCase):
     def test_var_entries_are_refused(self):
         with self.assertRaises(MathExpressionError):
             controller("a*t", var="fem.material[0].E").value(1.0)
+
+
+class PointFunctionTests(unittest.TestCase):
+    """A parameter given as math (FEMathValue): X, Y, Z and t."""
+
+    def test_the_expression_of_suite_problem_mi36(self):
+        f = compile_point_function("1.4142*(0.7071 - X*X - (Z-0.5)*(Z-0.5))")
+        X = np.array([0.0, 0.5, 1.0])
+        Z = np.array([0.5, 0.0, 1.0])
+        np.testing.assert_allclose(f(X, 0.0, Z, 0.0), 1.4142 * (0.7071 - X * X - (Z - 0.5) ** 2), rtol=1e-15)
+
+    def test_time_and_functions_on_arrays(self):
+        f = compile_point_function("sin(pi*X)*exp(-t) + Y^2 + abs(Z)")
+        X, Y, Z = np.array([0.25, 0.5]), np.array([1.0, 2.0]), np.array([-1.0, 3.0])
+        expected = np.sin(np.pi * X) * np.exp(-0.5) + Y**2 + abs(Z)
+        np.testing.assert_allclose(f(X, Y, Z, 0.5), expected, rtol=1e-15)
+        self.assertEqual(f(X, Y, Z, 0.5).shape, (2,))
+        self.assertEqual(compile_point_function("2")(X, Y, Z, 0.0).tolist(), [2.0, 2.0])
+        self.assertEqual(point_function_names("X + t*Z"), {"X", "Z", "t"})
+
+    def test_other_names_are_refused(self):
+        for text in ("x*2", "pmap*X", "__import__('os')"):
+            with self.subTest(text), self.assertRaises(MathExpressionError):
+                compile_point_function(text)
+        with self.assertRaises(MathExpressionError):
+            compile_time_function("X*t")
 
 
 class CoverageTests(unittest.TestCase):

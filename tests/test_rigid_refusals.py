@@ -194,17 +194,56 @@ class RefusalTests(unittest.TestCase):
         self.assertTrue(inspect_model(model).runnable)
 
     def test_other_entries_of_the_rigid_section(self):
-        """A rigid load or an initial condition acts on a body in ways that
-        are not built: every rigid body of the model is refused."""
+        """A rigid load whose entries are not read acts on a body in ways
+        that are not known: every rigid body of the model is refused. An
+        initial condition is read for a body with unknowns (Handoff AG,
+        piece 4h); one without a value, one declared in a step, and a
+        velocity on a body kept as geometry are refused for that body."""
         base = load("bk_rigid_lid_joint")
-        for tag, kind in (("rigid_load", "rigid_force"), ("rigid_ic", "initial_rigid_angular_velocity")):
-            model = copy.deepcopy(base)
-            rigid_section(model).children.append(
-                Record(tag, {"name": "more", "type": kind}, None, [Record("rb", {}, "lid")])
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(
+            Record("rigid_load", {"name": "more", "type": "rigid_force"}, None, [Record("rb", {}, "lid")])
+        )
+        _, problems = self.refused(model, "lid", "Rigid entry <rigid_load> is not read")
+        self.assertIn("<rigid_load>", problems["base"])
+        self.assertFalse(inspect_model(model).runnable)
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(
+            Record(
+                "rigid_ic", {"name": "more", "type": "initial_rigid_angular_velocity"}, None, [Record("rb", {}, "lid")]
             )
-            _, problems = self.refused(model, "lid", f"Rigid entry <{tag}> is not read")
-            self.assertIn(f"<{tag}>", problems["base"])
-            self.assertFalse(inspect_model(model).runnable)
+        )
+        self.refused(model, "lid", "initial_rigid_angular_velocity more: value not read")
+        self.assertFalse(inspect_model(model).runnable)
+        # The same initial condition with a value, on a body kept as geometry.
+        model = load("bk_rigid_lid_moved")
+        model.other_sections.append(
+            Record(
+                "Rigid",
+                {},
+                None,
+                [
+                    Record(
+                        "rigid_ic",
+                        {"name": "spin", "type": "initial_rigid_angular_velocity"},
+                        None,
+                        [Record("rb", {}, "lid"), Record("value", {}, np.array([0.0, 0.0, 1.0]))],
+                    )
+                ],
+            )
+        )
+        self.refused(model, "lid", "an initial velocity on a body the input fixes or moves is not read")
+        # Declared in a step.
+        model = load("bk_rigid_lid_moved")
+        rigid_section(model, 2).children.append(
+            Record(
+                "rigid_ic",
+                {"name": "spin", "type": "initial_rigid_velocity"},
+                None,
+                [Record("rb", {}, "lid"), Record("value", {}, np.array([1.0, 0.0, 0.0]))],
+            )
+        )
+        self.refused(model, "lid", "an initial condition declared in step")
         # The same in the Rigid section of a step.
         model = load("bk_rigid_lid_moved")
         rigid_section(model, 2).children.append(
@@ -213,17 +252,30 @@ class RefusalTests(unittest.TestCase):
         self.refused(model, "lid", "Rigid entry <rigid_load> is not read")
 
     def test_a_rigid_shell_part_that_moves(self):
-        """`se_patch_to_target` has a fixed rigid shell surface, which is
-        read. Moved, it is refused: the director of a rigid shell node is
-        not turned here."""
+        """`se_patch_to_target` has a fixed rigid shell surface. Moved, it is
+        read since December 6, 2026 (Handoff AG3: a rigid shell node has no
+        shell unknowns, as in FEBio; tests/test_rigid_shells.py). A rigid
+        shell part that shares a node with a deformable shell is refused: FEBio
+        clamps the director there, which is not built."""
         base = load("se_patch_to_target")
-        for kind, dof in ((rigid_parts.DISPLACEMENT, "z"), (rigid_parts.ROTATION, "Rw")):
-            model = copy.deepcopy(base)
-            rigid_section(model).children.append(prescribed("push", kind, "target", dof))
-            self.refused(model, "target", "a rigid shell part that moves")
-            report = inspect_model(model)
-            self.assertFalse(report.runnable)
-            self.assertIn("a rigid shell part that moves", report.table())
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.DISPLACEMENT, "target", "z"))
+        motions, problems = rigid_parts.rigid_motions(model)
+        self.assertIn("target", motions)
+        self.assertNotIn("target", problems)
+        # Turned, it needs a center: this surface has no thickness in the
+        # input, so no volume (FEBio gives it zero mass and puts its center
+        # at the origin), and no center_of_mass.
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.ROTATION, "target", "Rw"))
+        self.refused(model, "target", "has no volume")
+        model = copy.deepcopy(base)
+        rigid_section(model).children.append(prescribed("push", rigid_parts.DISPLACEMENT, "target", "z"))
+        deformable = next(b for b in model.mesh.blocks if model.domain_of(b.name).material != "target")
+        target = next(b for b in model.mesh.blocks if model.domain_of(b.name).material == "target")
+        target.connectivity[0, 0] = deformable.connectivity[0, 0]
+        self.refused(model, "target", "shares nodes with a deformable shell")
+        self.assertFalse(inspect_model(model).runnable)
 
 
 # A unit cube cut into five tetrahedra (four at corners, of volume 1/6, and

@@ -86,7 +86,9 @@ class OneStep(unittest.TestCase):
         # Each stored input: the prescribed list and the kinds agree, and
         # the system's mask on the device is the table's.
         for path in sorted(SMALL_MESHES.glob("*.feb")) + sorted(
-            p for p in SMALL_PROBLEMS.glob("sh_*.feb") if "two_step" not in p.name
+            p
+            for p in SMALL_PROBLEMS.glob("sh_*.feb")
+            if "two_step" not in p.name and "relative_hold" not in p.name  # several steps
         ):
             with self.subTest(path.name):
                 model = read_feb(path)

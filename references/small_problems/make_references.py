@@ -54,6 +54,7 @@ KEEP_FILES = (
     "bk_surface_reaction_force",
     "bm_cantilever_3d",
     "bm_spun_arm",
+    "bm_retry_one_element",
     # The strain energy outputs of shells (generate_shell_energy.py).
     "en_biaxial_tri3_isotropic_elastic",
     "en_biaxial_tri3_neo_hookean",
@@ -66,6 +67,24 @@ KEEP_FILES = (
     "en_pressure_tri3",
     "en_pressure_quad4",
     "en_patch_mooney_rivlin",
+    # The outputs of the clip (generate_clip_outputs.py).
+    "ou_rigid_lock",
+    "ou_strip_moved_block",
+    "ou_clip_a",
+    # The plot and output levels (generate_tpvr_readers.py).
+    "bk_levels_step_final_zero0",
+    "bk_levels_step_final_zero1",
+    "bk_levels_mixed",
+    "bk_levels_final",
+    # The element and nodal outputs of the material points (generate_element_outputs.py).
+    "oe_block_rhoi05",
+    "oe_truss_chords_rhoi05",
+    "oe_block_midpoint",
+    "oe_shell_dynamic_static",
+    "oe_three_field_dynamic_static",
+    "oe_strip_rigid_block",
+    # The small TPVR deployment (generate_tpvr_deploy.py): PLOT_STEP_FINAL and two node_data files.
+    "tv_small_deploy",
 )
 
 RECORD = re.compile(
@@ -163,9 +182,9 @@ def main() -> None:
         (out / f"{deck.stem}.json").write_text(
             json.dumps(ref, separators=(",", ":")) + "\n"
         )
-        print(
-            f"{deck.stem}: {len(ref['records'])} records, {len(ref['records'][0]['times'])} states"
-        )
+        # A case whose records all go to data files (file=) has none in the log.
+        states = len(ref["records"][0]["times"]) if ref["records"] else "its data files'"
+        print(f"{deck.stem}: {len(ref['records'])} records, {states} states")
 
 
 if __name__ == "__main__":

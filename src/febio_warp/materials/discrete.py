@@ -21,8 +21,13 @@ an issue with status "not yet supported"; nothing is dropped silently.
 
 Defaults are FEBio's (FETrussMaterial.cpp, FESpringMaterial.h,
 FENonlinearSpring.cpp): truss v = 0.5 and density = 1; linear spring E = 1;
-tension-only linear spring E = 0 and slack_length = 0; nonlinear spring
-scale = 1 and measure = elongation.
+tension-only linear spring E = 0 (which FEBio's range E > 0 refuses) and
+slack_length = 0; nonlinear spring scale = 1 and measure = elongation. The
+force of a nonlinear spring is a point function or a `math` expression.
+
+A load curve (`lc`) is read on the parameters CURVE_PARAMETERS lists and
+refused on the others; the resolvers leave it to the builders
+(elements/line_builders.py), which look the curve up in the model.
 """
 
 from __future__ import annotations
@@ -31,20 +36,51 @@ import itertools
 
 import numpy as np
 
+from ..model.math_expression import MathExpressionError, MathFunction
 from .febio import IMPLEMENTED, NOT_SUPPORTED, MaterialIssue
 from .models.linear_spring import LINEAR_SPRING, SMOOTH_TENSION_ONLY_LINEAR_SPRING, TENSION_ONLY_LINEAR_SPRING
 from .models.linear_truss import LINEAR_TRUSS, SMOOTH_TENSION_ONLY_LINEAR_TRUSS, TENSION_ONLY_LINEAR_TRUSS
 from .models.nitinol import NITINOL_SUPERELASTIC_TWO_MODULI, NITINOL_SUPERELASTIC_UNIAXIAL, asymmetry_from_alpha
-from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring
+from .models.nonlinear_spring import EXTENSIONS, MEASURES, nonlinear_spring, nonlinear_spring_math
 from .models.ogden import C_NAMES, M_NAMES
 from .models.ogden_truss import OGDEN_TRUSS, SMOOTH_TENSION_ONLY_OGDEN_TRUSS, TENSION_ONLY_OGDEN_TRUSS
 
+#: The parameters of each two-node material that may follow a load curve
+#: (`lc`), by FEBio type. FEBio allows a curve on any of its float
+#: parameters; these are the ones a chord is cut, restored or switched on
+#: with: the modulus of a truss and of a linear spring, and the scale of a
+#: nonlinear spring. The value is the input's times the curve's at the time
+#: of each time step (elements/line2.py, ParameterCurves).
+CURVE_PARAMETERS = {
+    "linear truss": ("E",),
+    "tension-only linear truss": ("E",),
+    "smooth tension-only linear truss": ("E",),
+    "linear spring": ("E",),
+    "tension-only linear spring": ("E",),
+    "smooth tension-only linear spring": ("E",),
+    "nonlinear spring": ("scale",),
+}
+#: The parameters FEBio requires to be positive whose scaled value it checks
+#: at every time step: E of its two linear springs, a plain double in FEBio
+#: (FESpringMaterial.cpp, FE_RANGE_GREATER(0)). A truss's E is an
+#: FEParamDouble, whose range FEBio checks on the input's value without the
+#: curve (FEParamDoubleValidator), so a curve may bring it to zero.
+CHECKED_EVERY_STEP = {"linear spring": ("E",), "tension-only linear spring": ("E",)}
+
+
+def parameter_curves(record) -> dict:
+    """{parameter name: load controller id} of the parameters of a two-node
+    material record that have an `lc`, for those in CURVE_PARAMETERS."""
+    allowed = CURVE_PARAMETERS.get(record.attrs.get("type"), ())
+    return {c.tag: int(c.attrs["lc"]) for c in record.children if c.tag in allowed and "lc" in c.attrs}
+
 
 def _unknown_children(record, known, febio_type, issues):
+    allowed = CURVE_PARAMETERS.get(febio_type, ())
     for c in record.children:
         if c.tag not in known:
             issues.append(MaterialIssue("material parameter", f"{febio_type}.{c.tag}", NOT_SUPPORTED, "not read"))
-        elif "lc" in c.attrs:
+        elif "lc" in c.attrs and c.tag not in allowed:
             issues.append(
                 MaterialIssue("material parameter", f"{febio_type}.{c.tag}", NOT_SUPPORTED, "load curve on a parameter")
             )
@@ -229,6 +265,12 @@ def resolve_superelastic_law(record, issues, febio_type, also=(), two_moduli=Fal
     return law, [values[name] for name in law.param_names], density, issues
 
 
+def _positive_E(E, febio_type, issues):
+    # FESpringMaterial.cpp: E with FE_RANGE_GREATER(0.0).
+    if not E > 0.0:
+        issues.append(MaterialIssue("material parameter", f"{febio_type}.E", NOT_SUPPORTED, "E must be positive"))
+
+
 def resolve_discrete_material(record):
     """One <discrete_material> -> (law, parameter values, issues)."""
     febio_type = record.attrs.get("type")
@@ -237,10 +279,17 @@ def resolve_discrete_material(record):
     if febio_type == "linear spring":
         _unknown_children(record, ("E",), febio_type, issues)
         law, values = LINEAR_SPRING, [float(record.get("E", 1.0))]
+        _positive_E(values[0], febio_type, issues)
     elif febio_type == "tension-only linear spring":
         _unknown_children(record, ("E", "slack_length"), febio_type, issues)
         law = TENSION_ONLY_LINEAR_SPRING
         values = [float(record.get("E", 0.0)), float(record.get("slack_length", 0.0))]
+        # FEBio's ranges: E > 0 (its default, 0, is refused) and slack_length >= 0.
+        _positive_E(values[0], febio_type, issues)
+        if not values[1] >= 0.0:
+            issues.append(
+                MaterialIssue("material parameter", f"{febio_type}.slack_length", NOT_SUPPORTED, "must not be negative")
+            )
     elif febio_type == "smooth tension-only linear spring":
         # Not a FEBio type (materials/models/linear_spring.py).
         names = ("E", "slack_length", "smoothing_length")
@@ -259,7 +308,29 @@ def resolve_discrete_material(record):
         force = record.child("force")
         if measure not in MEASURES:
             issues.append(MaterialIssue("material parameter", "nonlinear spring.measure", NOT_SUPPORTED, measure))
-        if force is None or force.attrs.get("type") != "point":
+        if force is not None and force.attrs.get("type") == "math":
+            # FEMathFunction: an expression in one variable, its derivative
+            # taken symbolically (model/math_expression.py).
+            expression = force.get("math")
+            try:
+                if expression is None:
+                    raise MathExpressionError("no <math> expression")
+                MathFunction(str(expression))
+            except MathExpressionError as err:
+                issues.append(
+                    MaterialIssue("material parameter", "nonlinear spring.force.math", NOT_SUPPORTED, str(err))
+                )
+            for c in force.children:
+                if c.tag != "math":
+                    issues.append(
+                        MaterialIssue(
+                            "material parameter", f"nonlinear spring.force.{c.tag}", NOT_SUPPORTED, "not read"
+                        )
+                    )
+            if not _failed(issues):
+                law = nonlinear_spring_math(str(expression), measure)
+                values = [float(record.get("scale", 1.0))]
+        elif force is None or force.attrs.get("type") != "point":
             kind = None if force is None else force.attrs.get("type")
             issues.append(
                 MaterialIssue("material parameter", "nonlinear spring.force", NOT_SUPPORTED, f"function type {kind!r}")

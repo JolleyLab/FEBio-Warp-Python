@@ -21,6 +21,19 @@ the displacement of every node and the stress of every element at all 21
 states against FEBio 4.13.0's log, the iteration counts, and what each form
 holds in step 2.
 
+Three more cases hold the suture as the annuloplasty project writes it on
+the valve: S pinned, and no shell dof the parent of a `linear constraint`,
+which FEBio 4.13.0 does not carry (docs/design/open_questions.md, question
+33). T is the annulus node past E, tied to E:
+
+    pinned_linear         front faces of E and T follow S with the offset,
+                          their back faces drawn by the same vector
+    pinned_distance       the node distance, E's front face following its
+                          back face
+    pinned_distance_tied  the same, T's front face following E's back face
+                          and T's back face following E's by a linear
+                          constraint set (penalty)
+
 Observed on December 4, 2026, on CPU: 3.2e-12 of the largest value at most,
 and FEBio's iteration count in every time step but one (the prescribed form,
 6 against 5 in one time step of step 1, at the threshold of dtol).
@@ -53,6 +66,9 @@ STOP = 3.0  # their distance after step 1
 # the multiplier: observed 2e-5 of the distance).
 WRITTEN = 1e-12
 AUGMENTED = 1e-3
+# T's back face against E's, by the penalty of the linear constraint set with
+# augmentation (tol 0.01 on the multipliers): observed 3.4e-4 of E's motion.
+TIED_BACK = 1e-3
 
 
 def load(form):
@@ -65,7 +81,15 @@ def load(form):
 
 # FEBio 4.13.0's iterations in each step, from its log of the run that made
 # the reference (the reference stores the states, not the counts).
-FEBIO_ITERATIONS = {"prescribed": (57, 65), "linear": (55, 62), "distance": (91, 72)}
+FEBIO_ITERATIONS = {
+    "prescribed": (57, 65),
+    "linear": (55, 62),
+    "distance": (91, 72),
+    "pinned_linear": (50, 52),
+    "pinned_distance": (108, 59),
+    "pinned_distance_tied": (166, 54),
+}
+T = 5  # node ID of the node tied to E in the pinned cases
 
 
 class _Ring:
@@ -153,6 +177,73 @@ class NodeDistanceTests(_Ring, unittest.TestCase):
             d = np.linalg.norm(self.position(k, E) - self.position(k, S))
             self.assertAlmostEqual(float(d), STOP, delta=AUGMENTED)
         self.assertGreater(np.linalg.norm(self.position(20, E) - self.position(STEP_1, E)), 0.5)
+
+
+class _Pinned(_Ring):
+    def shell_position(self, k, node):
+        i = self.model.mesh.node_index([node])[0]
+        return self.model.mesh.nodes[i] + self.results.states[k].shell_displacement[i]
+
+    def test_no_shell_dof_is_a_parent(self):
+        parents = {r.get("dof") for r in self.model.boundary if r.type == "linear constraint"}
+        self.assertTrue(parents)
+        self.assertFalse(parents & {"sx", "sy", "sz"})
+
+    def test_start_node_stays(self):
+        for k in range(21):
+            np.testing.assert_array_equal(self.u[k][self.items.index(S)], 0.0)
+
+
+class PinnedLinearTests(_Pinned, unittest.TestCase):
+    form = "pinned_linear"
+    iterations = FEBIO_ITERATIONS["pinned_linear"]
+
+    def test_both_faces_of_end_and_tied_nodes_follow_the_draw(self):
+        """With S pinned, u = u_S + offset on the front face is the draw, as
+        the back face's prescribed displacement is: E and T move by the same
+        vector on both faces, held in step 2."""
+        mesh = self.model.mesh
+        d = mesh.nodes[mesh.node_index([S])[0]] - mesh.nodes[mesh.node_index([E])[0]]
+        d *= 1.0 - STOP / np.linalg.norm(d)
+        for k in range(21):
+            scale = min(k / STEP_1, 1.0)
+            for node in (E, T):
+                i = mesh.node_index([node])[0]
+                state = self.results.states[k]
+                np.testing.assert_allclose(state.displacement[i], scale * d, rtol=0, atol=WRITTEN * 10)
+                np.testing.assert_allclose(state.shell_displacement[i], scale * d, rtol=0, atol=WRITTEN * 10)
+
+
+class PinnedDistanceTests(_Pinned, unittest.TestCase):
+    form = "pinned_distance"
+    iterations = FEBIO_ITERATIONS["pinned_distance"]
+
+    def test_distance_is_held_and_end_node_moves_as_one(self):
+        for k in range(STEP_1, 21):
+            d = np.linalg.norm(self.position(k, E) - self.position(k, S))
+            self.assertAlmostEqual(float(d), STOP, delta=AUGMENTED)
+        i = self.model.mesh.node_index([E])[0]
+        for state in self.results.states:
+            np.testing.assert_allclose(state.displacement[i], state.shell_displacement[i], rtol=0, atol=WRITTEN)
+
+
+class PinnedDistanceTiedTests(_Pinned, unittest.TestCase):
+    form = "pinned_distance_tied"
+    iterations = FEBIO_ITERATIONS["pinned_distance_tied"]
+
+    def test_tied_node_follows_the_end_node(self):
+        """T's front face is written from E's back face; T's back face is
+        held to E's by a penalty with augmentation (tolerance 0.01 on the
+        multipliers): within TIED_BACK of E's motion."""
+        mesh = self.model.mesh
+        e, t = mesh.node_index([E])[0], mesh.node_index([T])[0]
+        for k in range(STEP_1, 21):
+            d = np.linalg.norm(self.position(k, E) - self.position(k, S))
+            self.assertAlmostEqual(float(d), STOP, delta=AUGMENTED)
+        for state in self.results.states:
+            np.testing.assert_allclose(state.displacement[t], state.shell_displacement[e], rtol=0, atol=WRITTEN)
+            gap = abs(state.shell_displacement[t] - state.shell_displacement[e]).max()
+            self.assertLessEqual(gap, TIED_BACK * max(abs(state.shell_displacement[e]).max(), 1.0))
 
 
 if __name__ == "__main__":

@@ -416,7 +416,9 @@ class TrussInputRefusalTests(unittest.TestCase):
                 self.refused(model, f"{law}.smoothing_strain", "must not be negative")
 
     def test_a_load_curve_on_a_parameter(self):
-        for law, name in (("linear truss", "E"), ("smooth tension-only linear truss", "smoothing_strain")):
+        # A curve on E is read (tests/test_chord_switches.py); on the other
+        # parameters of these materials it is refused.
+        for law, name in (("linear truss", "density"), ("smooth tension-only linear truss", "smoothing_strain")):
             with self.subTest(law=law):
                 model = network(law)
                 model.material("chord").params.child(name).attrs["lc"] = "1"
@@ -453,8 +455,8 @@ class TrussInputRefusalTests(unittest.TestCase):
         record.set("smoothing_length", -0.01)
         self.refused(model, "smooth tension-only linear spring.smoothing_length", "must not be negative")
         model, record = spring_model()
-        record.child("E").attrs["lc"] = "1"
-        self.refused(model, "smooth tension-only linear spring.E", "load curve on a parameter")
+        record.child("slack_length").attrs["lc"] = "1"
+        self.refused(model, "smooth tension-only linear spring.slack_length", "load curve on a parameter")
 
 
 if __name__ == "__main__":

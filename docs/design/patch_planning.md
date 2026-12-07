@@ -1,6 +1,6 @@
 # Patch planning: a flat template on a 3D suture line, posed in FEBio-Warp
 
-Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pull request 136; v0.3: X2's two patch cases run against FEBio, section 6, and the pin of section 4 written with a front-face parent). Nothing here is built and nothing is settled. Step X0 of Handoff X: bring the physics of the patch planner (`JolleyLab/slicerheart_patch_flattening`, `physics_ml/`) into FEBio-Warp so the planner can pose its problems here and drop its own membrane (`warp_membrane.py`). All mechanics go into FEBio-Warp; the planner only poses the problem (MJ, December 4, 2026).
+Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pull request 136; v0.3: X2's two patch cases run against FEBio, section 6, and the pin of section 4 written with a front-face parent; v0.4: FEBio's four shells on a pressurised cap, under P2 in section 5). Nothing here is built and nothing is settled. Step X0 of Handoff X: bring the physics of the patch planner (`JolleyLab/slicerheart_patch_flattening`, `physics_ml/`) into FEBio-Warp so the planner can pose its problems here and drop its own membrane (`warp_membrane.py`). All mechanics go into FEBio-Warp; the planner only poses the problem (MJ, December 4, 2026).
 
 **Direction (MJ, December 4, 2026).** Follow FEBio's formulations, input names and outputs; build for Warp; make differentiation a first concern. So every gap and every step below says what gradient it has or would need: which arrays are parameters, whether the terms involved are `adjoint_ready`, and what is held as geometry. Decision P1 is weighed with the gradient with respect to the template first.
 
@@ -17,7 +17,7 @@ Design note, December 4, 2026 (v0.2: the offset rows brought up to date with pul
 - **What FEBio-Warp has.** tri3 and quad4 `elastic-shell`, follower pressure on tri3 facets, the coupled materials a patch would use (all runnable on tri3 by `inspect`), `prestrain elastic` with one `F0` per element (now also accepted on tri3 shells by `inspect`), a linear constraint by elimination and a Constraints-section linear constraint set, and an adjoint through one equilibrium with respect to every parameter array.
 - **What it lacks.** A reference that is not the mesh as written (the template), uncoupled materials on shells, gradients with respect to anything that is geometry (node coordinates, `F0`, shell thickness), and the adjoint of the elimination. A strain energy measure was missing until December 4, 2026 (FEBio's `element strain energy` and `sed`, section X5).
 - **The prestrain route (P1 b) looks like the shorter way, and especially for gradients.** The planner's own `inflate` already treats the template as a rest metric over unknown 3D positions, which is what `prestrain elastic` with `F0` = the gradient of the template-to-surface map does. With the mesh on the planned 3D surface the rim is already on the suture line, so a pin on the midsurface needs no offset (section 4), darts are shared nodes, and the gradient with respect to the template is the existing adjoint plus `F0` as a parameter array and a small per-element kernel. The sewing route needs the reserved shape gradient and an adjoint for its constraints. This is a reading of the code, not a result: X3 decides.
-- **Steps.** X0 this note; X1 the tri3 and quad4 shell against closed forms and FEBio; X2 the two patch cases (a midsurface pin that moves the rim, a seam whose sides start apart) on the offset that thread S built in its step S3 (decision P5, on `main` since pull request 136; needed by the sewing route, not by the prestrain route); X3 the two routes compared; X4 materials on shells; X5 the gradient design. Each step is its own pull request, small cases only, CPU and one GPU.
+- **Steps.** X0 this note; X1 the tri3 and quad4 shell against closed forms and FEBio; X2 the two patch cases (a midsurface pin that moves the rim, a seam whose sides start apart) on the offset that thread S built in its step S3 (decision P5, on `main` since pull request 136; needed by the sewing route, not by the prestrain route); X3 the two routes compared (stages 1 and 2 of the prestrain route done, then parked by MJ on December 4, 2026; restart plan in section 6, X3); X4 materials on shells; X5 the gradient design (parked until X3 reaches the cap). Each step is its own pull request, small cases only, CPU and one GPU.
 
 ## 2. How the steps depend on each other
 
@@ -99,7 +99,7 @@ Readings.
 | # | Decision | Options | Interim rule | For |
 | --- | --- | --- | --- | --- |
 | P1 | How the flat template becomes the reference | (a) **Sew**: mesh the template flat, drive the rim to the suture line, then pressure. Needs X2 and a way past the buckling seen from flat. (b) **Prestrain**: mesh the planned 3D surface and give each element F0 = the gradient of the template-to-surface map (`prestrain elastic`, one matrix per element). No sewing step, darts are shared nodes, the template enters as F0 | Try (b) first on small cases because its pieces exist; keep (a) as the check. Choose after X3. A proposal from reading the code, not a result | MJ |
-| P2 | Triangle element for a patch | (a) tri3 `elastic-shell` as FEBio has it. (b) quad4, with a quad remesh in the planner. (c) A triangle membrane with hinge bending, which FEBio does not have (a starred item, with its row in beyond_febio.md and deviations.md, section 2) | Measure in X1, then decide. No new element before that | MJ, Steve |
+| P2 | Triangle element for a patch | (a) tri3 `elastic-shell` as FEBio has it. (b) quad4, with a quad remesh in the planner. (c) A triangle membrane with hinge bending, which FEBio does not have (a starred item, with its row in beyond_febio.md and deviations.md, section 2) | **Decided (MJ, December 4, 2026): (a), tri3 `elastic-shell`, mesh edge about 0.5 mm.** On the pressurised cap ("P2 measured", below): tri3 and quad4 `elastic-shell` agree within 1.2 percent on the refined mesh, so (b) without EAS or ANS buys nothing and costs a quad remesh; tri3 is within 2.9 percent of EAS at 10 to 30 mmHg and v = 0.3, inside X1's rim-condition spread; its adjoint exists. Reopened if (i) X3 finds compression or wrinkling (at 0 mmHg, or a template with excess material), or (ii) a nearly incompressible patch material is wanted, in which case tri3 `three-field-shell` needs this comparison (X4). The gap at 1 mmHg and EAS as the odd one out at v = 0.45 are recorded, not decisive | MJ, Steve |
 | P3 | Level 1 flatten | Stays in the planner as a geometric method (no load, no FEBio counterpart), or moves | Stays | MJ |
 | P4 | Planner's minimum Python once it depends on FEBio-Warp | 3.11 for the physics extra only, or for the package. Check the Python of the current 3D Slicer release first | Physics extra only | MJ |
 | P5 | Who builds the nonzero `offset` of the `linear constraint` boundary condition | (a) Thread S, in its step S3 (a suture on a ring needs it too). (b) This thread, in X2 | **Decided (MJ, December 4, 2026): (a). Done:** pull request 136, with FEBio's reading in [constraints.md](constraints.md), section 10. What X2 needed from it is in section 6, X2 | MJ |
@@ -117,9 +117,122 @@ The gradient wanted is dJ/dT, with T the template's 2D node coordinates and J th
 | The path | A dynamic or staged run from flat, through the buckling. The reverse sweep over steps exists, but the sewing constraint must be adjoint-ready (section 4: none is today), and a gradient through a buckled path is sensitive to which branch the run took | One static solve from the 3D mesh; the gradient is at that converged state and does not depend on how it was reached |
 | Other parameters | Material parameters, pressure, as now | The same, and `ramp` |
 | What it misses | Nothing of the planner's formulation | F0 is one matrix through the thickness, so the bending moment of a flat sheet bent to the surface is left out: the stress-free state is the curved surface with the template's metric, where the planner's hinge has rest angle zero. A per-point F0 that varies through the thickness would put it back: the wedge kernel of tri3 shells is the one that has per-point geometry for the prestrain constraints (`use_point_geometry`), but whether that path is reachable from a shell part is not checked |
-| FEBio counterpart | A FEBio input | A FEBio input, if FEBio runs `prestrain elastic` on `elastic-shell`: to be run in FEBio in X3 |
+| FEBio counterpart | A FEBio input | A FEBio input: FEBio 4.13.0 runs `prestrain elastic` on `elastic-shell` with F0 as a map over a shell part (X3, stage 2) |
 
 Reading: (b) asks for one array to become a parameter and one small kernel; (a) asks for the shape gradient across every shell term, an adjoint for the sewing constraint, and a path that is hard to differentiate. Whether (b) gives the planner's answer closely enough, given the bending it leaves out, is what X3 measures.
+
+### P2 measured: FEBio's four shells on a pressurised cap (FEBio only, December 4, 2026)
+
+Step 2 of the order MJ set for P2 today (energy outputs, this comparison, P2, then EAS or ANS in FEBio-Warp only if P2 picks quad4 or the valve work wants it). FEBio only: nothing is built in FEBio-Warp.
+
+**The case** (`references/small_problems/generate_patch_shell_compare.py`, `sh_cap_*`; 48 inputs, all run, all stored). A spherical cap of base radius 10 mm and rise 2.5 mm (sphere radius 21.25 mm): a quarter of X1's O-grid disk lifted onto the sphere, with symmetry on the two cut edges as in X1's Hencky case. `isotropic elastic`, E = 5 MPa (a patch-like modulus chosen for this comparison, not fitted to a tissue), v = 0.3 and, on a second set, 0.45; thickness 0.1, 0.3 and 1.0 mm; mesh edge about 1.0 mm (coarse: 183 nodes, 160 quad4 or 320 tri3 on the quarter) and 0.5 mm (refined: 652 nodes, 608 quad4 or 1216 tri3), quad4 and tri3 on the same nodes. The rim is pinned on the midsurface with front-face parents (x = -sx, section 4). A follower pressure on the front face, ramped from 0 to 30 mmHg (4.0 kPa) in steps of 1 mmHg under FEBio's time stepper (dtmax 1, at most five cuts of a failing step), logged at 1, 10 and 30 mmHg. The cells are wound so that the normal points into the cap; FEBio's `pressure` pushes against the normal, so it inflates the dome. A planner whose normals point out of the dome has to flip the sign or the winding. Formulations: tri3 `elastic-shell`, quad4 `elastic-shell`, quad4 `elastic-shell-eas`, quad4 `elastic-shell-ans`. FEBio 4.13.0 at `e4df3f8` (the pinned build), one thread per run.
+
+The whole cap was run first (2497 nodes refined); its refined inputs and references are over the repository's 500 KB limit for a file, so the quarter is what is stored. Every quantity of the quarter is within 0.23 percent of the whole cap's (median 0.02 percent), so every reading below holds for both; the whole cap is not stored.
+
+**What is read.** The apex displacement (front face), the largest midsurface displacement ((u + w) / 2, from FEBio's log of the shell degrees of freedom `sx`, `sy`, `sz`), the largest principal and the largest effective Cauchy stress over the elements (FEBio's element average, through the thickness too), and the rim force N = t sigma_mm: the mean over the elements that touch the rim of the stress along the meridian, times the reference thickness. The rim reaction as a force is not available: FEBio logs zero reaction at every node of the pin (all its degrees of freedom are parents or children of a `linear constraint`, X2; held in the test), and its total vertical part is p pi a^2 / 4 on the quarter for every formulation, by statics. N is what differs, and stands in for it. The spread is (largest - smallest) over the four formulations at one mesh, in percent of the refined EAS value. The refined EAS value is a scale, not a reference: no formulation is taken as the truth (at v = 0.45 and t = 1, EAS is the odd one out). `patch_shell_compare.json` holds every number; `uv run references/small_problems/generate_patch_shell_compare.py --print` prints these tables from it, those of v = 0.45 included.
+
+**The spreads at every thickness and pressure, for both Poisson's ratios** (percent; displacement: the larger of the two displacement spreads; stress and rim force: the largest of the three):
+
+| t (mm) | mmHg | displacement, v 0.3, h 1 / 0.5 | stress and rim force, v 0.3, h 1 / 0.5 | displacement, v 0.45, h 1 / 0.5 | stress and rim force, v 0.45, h 1 / 0.5 |
+| --- | --- | --- | --- | --- | --- |
+| 0.1 | 1 | 16.6 / 7.7 | 4.6 / 2.4 | 17.1 / 8.7 | 8.7 / 5.4 |
+| 0.1 | 10 | 3.2 / 1.1 | 1.2 / 0.5 | 3.4 / 1.4 | 1.4 / 0.4 |
+| 0.1 | 30 | 1.1 / 0.4 | 0.8 / 0.3 | 1.2 / 0.5 | 0.5 / 0.2 |
+| 0.3 | 1 | 18.3 / 7.0 | 2.9 / 1.3 | 25.9 / 18.4 | 6.1 / 2.6 |
+| 0.3 | 10 | 7.5 / 2.9 | 2.0 / 0.7 | 11.0 / 7.4 | 4.6 / 1.6 |
+| 0.3 | 30 | 3.1 / 1.2 | 1.0 / 0.5 | 4.5 / 2.9 | 1.5 / 1.2 |
+| 1 | 1 | 4.5 / 2.9 | 1.8 / 1.4 | 5.3 / 5.3 | 7.4 / 7.1 |
+| 1 | 10 | 4.0 / 2.6 | 1.7 / 1.3 | 5.1 / 5.1 | 7.1 / 6.9 |
+| 1 | 30 | 3.3 / 2.1 | 1.6 / 1.2 | 4.7 / 4.7 | 6.7 / 6.4 |
+
+**Each thickness at v = 0.3** (displacements in mm, stresses in kPa, N in N/m; columns are formulation and mesh edge in mm):
+
+**t = 0.1 mm, v = 0.3.**
+
+| mmHg | quantity | tri3 1 | tri3 0.5 | quad4 1 | quad4 0.5 | EAS 1 | EAS 0.5 | ANS 1 | ANS 0.5 | spread, h 1 (%) | spread, h 0.5 (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | apex \|u\| (mm) | 0.05525 | 0.05046 | 0.05352 | 0.05004 | 0.04843 | 0.04829 | 0.04863 | 0.04842 | 14.1 | 4.5 |
+| 1 | largest midsurface \|u\| (mm) | 0.05635 | 0.05192 | 0.05542 | 0.05143 | 0.04835 | 0.04821 | 0.04856 | 0.04834 | 16.6 | 7.7 |
+| 1 | largest principal stress (kPa) | 14.88 | 14.53 | 14.81 | 14.51 | 14.22 | 14.19 | 14.23 | 14.2 | 4.6 | 2.4 |
+| 1 | largest effective stress (kPa) | 14.82 | 14.51 | 14.78 | 14.48 | 14.26 | 14.25 | 14.26 | 14.25 | 3.9 | 1.8 |
+| 1 | rim force N (N/m) | 1.291 | 1.3 | 1.291 | 1.3 | 1.33 | 1.32 | 1.331 | 1.319 | 3.0 | 1.5 |
+| 10 | apex \|u\| (mm) | 0.491 | 0.4808 | 0.4877 | 0.4798 | 0.4759 | 0.4755 | 0.4763 | 0.4757 | 3.2 | 1.1 |
+| 10 | largest midsurface \|u\| (mm) | 0.4902 | 0.48 | 0.4869 | 0.479 | 0.475 | 0.4747 | 0.4755 | 0.4749 | 3.2 | 1.1 |
+| 10 | largest principal stress (kPa) | 135.4 | 134.9 | 135.3 | 134.9 | 134.7 | 134.7 | 134.6 | 134.7 | 0.6 | 0.2 |
+| 10 | largest effective stress (kPa) | 135.9 | 135.5 | 135.9 | 135.5 | 135.3 | 135.4 | 135.3 | 135.3 | 0.5 | 0.1 |
+| 10 | rim force N (N/m) | 10.97 | 10.92 | 10.96 | 10.91 | 11.09 | 10.96 | 11.1 | 10.96 | 1.2 | 0.5 |
+| 30 | apex \|u\| (mm) | 1.146 | 1.137 | 1.143 | 1.136 | 1.133 | 1.133 | 1.133 | 1.133 | 1.1 | 0.4 |
+| 30 | largest midsurface \|u\| (mm) | 1.144 | 1.135 | 1.141 | 1.134 | 1.131 | 1.131 | 1.131 | 1.131 | 1.1 | 0.4 |
+| 30 | largest principal stress (kPa) | 363 | 363 | 363.2 | 363.1 | 362.9 | 363 | 362.7 | 363 | 0.1 | 0.0 |
+| 30 | largest effective stress (kPa) | 364.6 | 364.9 | 365.1 | 365.1 | 364.8 | 365 | 364.6 | 364.9 | 0.2 | 0.0 |
+| 30 | rim force N (N/m) | 26.83 | 26.47 | 26.79 | 26.45 | 26.99 | 26.52 | 27.01 | 26.53 | 0.8 | 0.3 |
+
+**t = 0.3 mm, v = 0.3.**
+
+| mmHg | quantity | tri3 1 | tri3 0.5 | quad4 1 | quad4 0.5 | EAS 1 | EAS 0.5 | ANS 1 | ANS 0.5 | spread, h 1 (%) | spread, h 0.5 (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | apex \|u\| (mm) | 0.01941 | 0.01754 | 0.0188 | 0.01732 | 0.01642 | 0.01639 | 0.0167 | 0.01664 | 18.3 | 7.0 |
+| 1 | largest midsurface \|u\| (mm) | 0.01958 | 0.01827 | 0.01925 | 0.01813 | 0.01746 | 0.01732 | 0.01761 | 0.01752 | 12.2 | 5.5 |
+| 1 | largest principal stress (kPa) | 5.066 | 4.972 | 5.047 | 4.961 | 4.945 | 4.937 | 4.942 | 4.931 | 2.5 | 0.8 |
+| 1 | largest effective stress (kPa) | 5.038 | 4.953 | 5.024 | 4.943 | 4.898 | 4.893 | 4.906 | 4.9 | 2.9 | 1.2 |
+| 1 | rim force N (N/m) | 1.297 | 1.302 | 1.297 | 1.302 | 1.33 | 1.318 | 1.326 | 1.314 | 2.5 | 1.3 |
+| 10 | apex \|u\| (mm) | 0.187 | 0.1788 | 0.1843 | 0.1779 | 0.174 | 0.1738 | 0.1753 | 0.1749 | 7.5 | 2.9 |
+| 10 | largest midsurface \|u\| (mm) | 0.1862 | 0.1779 | 0.1834 | 0.177 | 0.1732 | 0.173 | 0.1744 | 0.1741 | 7.5 | 2.9 |
+| 10 | largest principal stress (kPa) | 48.05 | 47.42 | 47.85 | 47.36 | 47.11 | 47.1 | 47.16 | 47.16 | 2.0 | 0.7 |
+| 10 | largest effective stress (kPa) | 48.64 | 48.07 | 48.49 | 48.02 | 47.77 | 47.77 | 47.82 | 47.82 | 1.8 | 0.6 |
+| 10 | rim force N (N/m) | 12.11 | 12.09 | 12.1 | 12.09 | 12.29 | 12.17 | 12.28 | 12.15 | 1.6 | 0.7 |
+| 30 | apex \|u\| (mm) | 0.4988 | 0.4892 | 0.4956 | 0.4883 | 0.4839 | 0.4837 | 0.4853 | 0.4848 | 3.1 | 1.2 |
+| 30 | largest midsurface \|u\| (mm) | 0.4963 | 0.4868 | 0.4931 | 0.4858 | 0.4815 | 0.4812 | 0.4828 | 0.4824 | 3.1 | 1.2 |
+| 30 | largest principal stress (kPa) | 135 | 134.4 | 134.8 | 134.4 | 134.2 | 134.2 | 134.1 | 134.2 | 0.6 | 0.2 |
+| 30 | largest effective stress (kPa) | 136.8 | 136.4 | 136.8 | 136.4 | 136.1 | 136.2 | 136.1 | 136.2 | 0.5 | 0.2 |
+| 30 | rim force N (N/m) | 32.56 | 32.35 | 32.53 | 32.33 | 32.87 | 32.48 | 32.84 | 32.44 | 1.0 | 0.5 |
+
+**t = 1 mm, v = 0.3.**
+
+| mmHg | quantity | tri3 1 | tri3 0.5 | quad4 1 | quad4 0.5 | EAS 1 | EAS 0.5 | ANS 1 | ANS 0.5 | spread, h 1 (%) | spread, h 0.5 (%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | apex \|u\| (mm) | 0.007019 | 0.006905 | 0.006982 | 0.006892 | 0.006721 | 0.00671 | 0.006861 | 0.006851 | 4.4 | 2.9 |
+| 1 | largest midsurface \|u\| (mm) | 0.006919 | 0.006806 | 0.006883 | 0.006793 | 0.006622 | 0.006612 | 0.006762 | 0.006752 | 4.5 | 2.9 |
+| 1 | largest principal stress (kPa) | 1.536 | 1.53 | 1.535 | 1.53 | 1.524 | 1.523 | 1.528 | 1.527 | 0.8 | 0.5 |
+| 1 | largest effective stress (kPa) | 1.607 | 1.6 | 1.606 | 1.6 | 1.591 | 1.59 | 1.598 | 1.597 | 1.0 | 0.7 |
+| 1 | rim force N (N/m) | 1.219 | 1.211 | 1.218 | 1.211 | 1.24 | 1.227 | 1.226 | 1.213 | 1.8 | 1.4 |
+| 10 | apex \|u\| (mm) | 0.06784 | 0.06683 | 0.06752 | 0.06672 | 0.06524 | 0.06515 | 0.06644 | 0.06636 | 4.0 | 2.6 |
+| 10 | largest midsurface \|u\| (mm) | 0.06686 | 0.06586 | 0.06654 | 0.06575 | 0.06427 | 0.06419 | 0.06547 | 0.06539 | 4.0 | 2.6 |
+| 10 | largest principal stress (kPa) | 15.08 | 15.02 | 15.07 | 15.02 | 14.98 | 14.97 | 15 | 15 | 0.7 | 0.4 |
+| 10 | largest effective stress (kPa) | 15.78 | 15.73 | 15.78 | 15.72 | 15.65 | 15.64 | 15.7 | 15.7 | 0.9 | 0.6 |
+| 10 | rim force N (N/m) | 11.94 | 11.86 | 11.93 | 11.85 | 12.13 | 12.01 | 12 | 11.87 | 1.7 | 1.3 |
+| 30 | apex \|u\| (mm) | 0.1905 | 0.1881 | 0.1897 | 0.1878 | 0.1845 | 0.1843 | 0.1872 | 0.187 | 3.3 | 2.1 |
+| 30 | largest midsurface \|u\| (mm) | 0.1877 | 0.1853 | 0.1869 | 0.185 | 0.1817 | 0.1815 | 0.1843 | 0.1842 | 3.3 | 2.1 |
+| 30 | largest principal stress (kPa) | 43.64 | 43.52 | 43.63 | 43.52 | 43.45 | 43.42 | 43.47 | 43.46 | 0.5 | 0.2 |
+| 30 | largest effective stress (kPa) | 45.75 | 45.62 | 45.75 | 45.62 | 45.46 | 45.44 | 45.56 | 45.56 | 0.6 | 0.4 |
+| 30 | rim force N (N/m) | 34.36 | 34.1 | 34.33 | 34.09 | 34.87 | 34.5 | 34.53 | 34.15 | 1.6 | 1.2 |
+
+**Iterations and FEBio's time per run** (total equilibrium iterations over the 30 time steps; FEBio's elapsed time, with eight runs at a time on the 28-core workstation, so the times compare runs with each other, not with an idle machine). No run cut a step, so no case needed a finer step.
+
+| case | t = 0.1, h 1 | t = 0.1, h 0.5 | t = 0.3, h 1 | t = 0.3, h 0.5 | t = 1, h 1 | t = 1, h 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| tri3, v = 0.3 | 98; 0.8 s | 99; 5.4 s | 90; 0.8 s | 90; 5.0 s | 90; 0.8 s | 90; 5.0 s |
+| quad4, v = 0.3 | 98; 0.8 s | 99; 5.6 s | 90; 0.8 s | 90; 5.1 s | 90; 0.8 s | 90; 5.1 s |
+| EAS, v = 0.3 | 101; 5.9 s | 101; 24.8 s | 93; 5.5 s | 92; 22.8 s | 90; 5.2 s | 90; 22.2 s |
+| ANS, v = 0.3 | 104; 3.9 s | 101; 16.7 s | 90; 3.4 s | 90; 15.0 s | 90; 3.3 s | 90; 15.0 s |
+
+| case | t = 0.1, h 1 | t = 0.1, h 0.5 | t = 0.3, h 1 | t = 0.3, h 0.5 | t = 1, h 1 | t = 1, h 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| tri3, v = 0.45 | 103; 0.9 s | 103; 5.8 s | 90; 0.8 s | 90; 5.1 s | 90; 0.8 s | 90; 5.1 s |
+| quad4, v = 0.45 | 103; 0.9 s | 103; 5.8 s | 90; 0.8 s | 90; 5.1 s | 90; 0.8 s | 90; 5.0 s |
+| EAS, v = 0.45 | 121; 7.0 s | 119; 29.1 s | 94; 5.5 s | 95; 23.4 s | 90; 5.3 s | 90; 22.2 s |
+| ANS, v = 0.45 | 109; 4.1 s | 105; 17.6 s | 90; 3.4 s | 90; 15.0 s | 90; 3.4 s | 90; 14.9 s |
+
+**Reading.**
+
+- **At 10 and 30 mmHg and v = 0.3 the four formulations agree within X1's edge-condition spread (2 to 6 percent)** on the refined mesh at every thickness: within 2.9 percent for displacements and 1.3 percent for stresses and rim force at v = 0.3, and within 1.2 percent for everything at 30 mmHg for t = 0.1 and 0.3. The coarse mesh is within it too, except the displacement at t = 0.3 and 10 mmHg (7.5 percent). At v = 0.45 this does not hold everywhere: on the refined mesh the displacement spread is 7.4 percent at t = 0.3 and 10 mmHg, and at t = 1 about 5 percent in displacement (4.7 to 5.3) and about 7 percent in rim force (6.4 to 7.1), EAS being the odd one out (below).
+- **At 1 mmHg they do not, for displacements at t = 0.1 and 0.3**: 7.7 and 7.0 percent on the refined mesh, 17 and 18 percent on the coarse one. Stresses and the rim force stay within 2.4 percent (refined) and 4.6 percent (coarse). At this pressure the cap is near its unloaded shape and bending carries a larger share, and `elastic-shell` (tri3 and quad4 alike) is mesh-sensitive where bending matters, the cause not established (it deflects more than EAS and ANS and comes down on refinement, where X1's bending locking gave too small a deflection): its displacements move by up to 10.7 percent (tri3) and 8.5 percent (quad4) from h 1 to h 0.5, where those of EAS and ANS move by less than 1 percent. At 30 mmHg the cap acts as a membrane and the mesh hardly matters for any of them.
+- **t = 1 at v = 0.3 is not an exception**: 2.1 to 2.9 percent (refined) for displacements at every pressure, inside the edge-condition spread. The expected separation at t = 1 appears only at v = 0.45 (below).
+- **tri3 against quad4 `elastic-shell`.** Within 1.2 percent of each other on the refined mesh in every quantity at v = 0.3, and within 3.3 percent on the coarse one (the apex at t = 0.3 and 1 mmHg). The triangle is not worse than the quad of the same domain here; both are farther from EAS and ANS than from each other.
+- **v = 0.45.** The spreads grow: at t = 0.3 the displacement spread is 18 percent at 1 mmHg and 7.4 percent at 10 mmHg on the refined mesh. At t = 1 one formulation separates: EAS gives the smallest displacement (the others are 4.3 to 5.4 percent above it) and the largest rim force (the others are 6.3 to 7.3 percent below it), at every pressure and on both meshes, while tri3, quad4 and ANS agree within 1 percent. At v = 0.3 and t = 1 EAS is also the stiffest, by less (the others 1.5 to 4.5 percent above it in displacement, 1.0 to 1.8 percent below it in rim force). Why EAS is the stiffer one on this cap is not established here. On X1's plates the two-face factor (1 - 2v) / (1 - v)^2 made `elastic-shell` and ANS the stiffer ones in bending (ANS measured in pull request 144; `elements.md`, E8), so the difference on the cap is not that factor alone.
+- **Cost.** On these small systems the element work dominates: EAS takes 6.7 to 8.1 times the time of quad4 `elastic-shell` on the coarse mesh and 4.3 to 5.0 times on the refined one, ANS 4.3 to 4.7 and 2.9 to 3.0 times. (On the whole cap, where the skyline solve dominated, the ratios were 2.2 to 2.6 and 1.3 to 1.4 for EAS.) Iterations are 90 (three per time step) at t = 0.3 and 1, and 98 to 121 at t = 0.1, the most for EAS at v = 0.45.
+
+**For P2.** On this patch-like case and at the pressures a patch carries (10 to 30 mmHg) the choice of FEBio shell matters less than the rim condition did in X1: at v = 0.3, tri3 `elastic-shell`, option (a), is within 3 percent of EAS on the refined mesh. At v = 0.45 the refined spreads reach 7.4 percent (displacement, t = 0.3, 10 mmHg) and, at t = 1, about 5 percent in displacement and 7 percent in rim force. It differs where bending carries the load (low pressure, thin), where the coarse mesh gives up to 18 percent more displacement than refined EAS; on the 0.5 mm mesh, up to 7.7 percent. Whether 1 mmHg matters for the planner, and whether a nearly incompressible patch material (v near 0.5) is wanted, are the questions this leaves for P2. Not measured: a non-spherical surface, a rim that moves (the sewing route), materials other than `isotropic elastic`, and FEBio-Warp (which runs tri3 and quad4 `elastic-shell` and agrees with FEBio on them in X1, and builds neither EAS nor ANS). Tests: `tests/test_patch_shell_compare.py` (quick tier, area `elements`, no FEBio-Warp runs) recomputes every number of the table from the stored references and holds the readings above on it.
 
 ## 6. Steps
 
@@ -209,12 +322,26 @@ Neither case needed a parent that another condition prescribes, or a constraint 
 Geometries: a developable strip on a cylinder (membrane strain zero expected) and the sphere cap of the planner's tests. The `cap` fixture's normals point against the dome (Handoff R, item 5): fix the sign in the case, not in the planner.
 
 - **Prestrain route.** A helper that takes the 3D mesh and the template coordinates and returns F0 per element (in-plane gradient, unit stretch along the normal). Written as a Warp kernel in double precision from the start, so X5 can put it on the tape unchanged; a NumPy copy for the test. Solve with the rim pinned on the midsurface (section 4), at 0 and at 30 mmHg. Run the same input in FEBio first, to learn whether FEBio runs `prestrain elastic` on `elastic-shell`; read what `ramp` does to the first iterations. FEBio's prestrain constraint is not needed and is refused on shells here.
+- **Prestrain route, stages 1 and 2 (run December 4, 2026).** Stage 1, the helper: `materials/template_prestrain.py` gives F0 = [s1 s2 n] [t1 t2 e3]^-1 per tri3, the template laid in the x-y plane of the stress-free state, so F0 is the deformation gradient from the template to the surface, a rotation where the surface's triangle is the template's moved rigidly; its rotation part matters only to a child with material axes, which then take them in the template's frame. It refuses a degenerate triangle or a template turned the other way (det F0 < 0). A float64 Warp kernel with the points as inputs and F0 as the output of `wp.launch`, a NumPy copy, and `element_data_xml` to write F0 as FEBio's "mat3" map. Its gradient: a closed form in t and x, dF0 = -F0 dT T^-1 in the template, held against central differences to 1e-7 relative on two elements; smooth while neither triangle degenerates, and large as the template's triangle gets small. The normal column is the facet normal, which differs from a shell's nodal directors on a curved mesh. **Use it with `ramp` constant at 1:** FEBio's Fp = (1 - ramp) I + ramp F0 mixes I with the rotation in F0 = R U, so mid-ramp Fp carries a stretch of its own (cos(theta / 2) at ramp = 1/2 for a pure rotation by theta, singular at 180 degrees). If a ramped path is wanted, the alternative is the rotation-free V = F0 R^T (the same F0 F0^T, a closed-form, differentiable 2 x 2 square root, fibers then in the surface's frame); not built. `check_triangles` runs for NumPy inputs only, not on the Warp-array path a gradient takes; that a fibered child takes its axes in the template's frame is read from FEBio's formula and not yet tested. Tests (`tests/test_template_prestrain.py`, area `materials`): the identity, a uniform stretch, a rigid rotation (F0 = R U), a shear, a template moved in its plane on a bent pair, the refusals, the gradient.
+
+  Stage 2, one tri3 `elastic-shell` element in FEBio 4.13.0 (the pinned build): **FEBio runs `prestrain elastic` on `elastic-shell`**, with F0 as a map over a shell part (`<F0 type="map">`, a "mat3" `<ElementData elem_set>`), and nothing in `FEElasticShellDomain` treats it apart: the shell's F at each point is multiplied by Fp in the global frame as on a solid. Two inputs (`generate_template_prestrain.py`): `tp_tri3_held`, the element tipped out of the x-y plane and held on both faces with `ramp` 0 to 1, gives neo-Hookean's stress at Fp = (1 - ramp) I + ramp F0 to FEBio's twelve logged digits (FEBio runs it with no equations, one iteration per time step); `tp_tri3_relax`, the element free in its plane, takes its template's shape at ramp = 1, front and back faces alike, with no stress at any state (3 iterations per time step; FEBio warns "No force acting on the system", which is expected here). `tp_tri3_held` ramps F0, so it checks FEBio's formula, not a physical loading path. FEBio-Warp against FEBio: 4.5e-13 of the displacement (0.15), 4.7e-14 of the stress (0.094), the same iterations in every time step, on CPU and on `cuda:1`.
+
+- **Parked (MJ, December 4, 2026).** X3 stops after stages 1 and 2 of the prestrain route, which land as their own pull request; no stage 3 now. The restart plan, stopping at the first disagreement:
+  - **Decide first: which surface F0 measures.** The mesh nodes are the shell's front face, so F0 takes the front face's metric, and a pin on the midsurface (section 4) holds the rim h/2 inside the planned surface: a template error of about h / 2R (1.5 percent at h = 0.3 mm, R = 10 mm). Either shift the meshed surface out by h/2 along the directors, or accept it and record it.
+  - **3a, a fold.** Two tri3 folded by 20 degrees on their shared edge, the template their exact unfolding, `ramp` 1, only rigid motions held: u = 0 and no stress (the first case where nodal directors differ from facet normals). The same fold with the template scaled by 0.95, both faces held: neo-Hookean at each element's F0. The same fold with `ramp` on a curve: record the mid-ramp stress (the trap above). A gradient check with respect to the template's nodes.
+  - **3b, a cylindrical strip.** R = 10 mm, a 90 degree arc, 2 mm wide, mesh edge 0.5 mm (about 250 tri3), structured, nodes on the cylinder, the template the chord-length unfolding, free: zero displacement and stress.
+  - **3c, the strip under pressure.** The same strip at 30 mmHg, symmetry at the ends of the arc, held axially: hoop stress about pR/h, FEBio against FEBio-Warp.
+  - **Then the cap** at 0 and 30 mmHg with a template that has excess material; the rim held in both the elimination form and the penalty form (X5 needs the penalty, since the elimination has no adjoint, section 6, X2); and dJ/dT by central differences.
+  - **The bending left out** by an F0 constant through the thickness (section 5, P1): estimated well under 1 percent on the shape with a pinned rim; to be measured against the sewing route, and stresses at the surfaces near the rim to be qualified.
+  - **The other steps meanwhile.** X5 is parked until X3 reaches the cap. Of X4, what remains (tri3 on `three-field-shell` against FEBio) is wanted only if a nearly incompressible patch material is. E8 (the EAS and ANS shell build, in the shell thread) is not needed, since P2 chose tri3.
 - **Sewing route.** The same cases from the flat mesh, by a damped dynamic step as the lab's valve inputs do, and by pressure first then sewing. Needs X2, or the augmented set with `rhs`. If a start from a given shape is needed, propose it as a supported feature (it is not FEBio's); do not lean on `equilibrate` outside its docstring.
 - Compare the two routes with each other, with FEBio on the same inputs, and with the planner's `inflate`, in mm rms. Report iterations and time against the planner's L-BFGS.
 
 Gradient: on the prestrain route, one adjoint check with respect to material parameters and pressure at the converged state, which the code already supports, and a central-difference check of dJ/dT through F0 written into the input (two solves per direction), as the target for X5.
 
 ### X4. Materials on shells
+
+What remains (tri3 on `three-field-shell` against FEBio) is wanted only if a nearly incompressible patch material is (MJ, December 4, 2026; section 6, X3).
 
 1. Read what FEBio's `elastic-shell` does with an uncoupled material (the guess is that it evaluates the full stress, deviatoric plus pressure, without the three-field average; to confirm in `FEElasticShellDomain`). If FEBio runs them, build the same and remove the refusal; if not, leave it.
 2. A single tri3 element and a small patch against FEBio for the materials a patch would use: `isotropic Lee-Sacks`, `HGO unconstrained` with per-element axes, `Fung-ortho-compressible`, `Ogden unconstrained`.
@@ -223,7 +350,7 @@ Gradient: material parameters through the existing adjoint; one check against ce
 
 ### X5. Gradients with respect to the template (design only; Fable)
 
-Depends on P1. Write the design as an addition to [sensitivity.md](sensitivity.md) and stop for MJ before building.
+Parked until X3 reaches the cap (MJ, December 4, 2026). Depends on P1. Write the design as an addition to [sensitivity.md](sensitivity.md) and stop for MJ before building.
 
 - Prestrain route: F0 from geometry to a parameter array; the kernel from T to F0 on the tape; the axes of a fiber material carried with it.
 - Sewing route: the reserved shape gradient, and the adjoint of the constraint used.

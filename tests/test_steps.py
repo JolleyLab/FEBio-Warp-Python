@@ -316,9 +316,17 @@ class AgainstFebio(unittest.TestCase):
         iterations = [s.iterations for s in results.states[1:]]
         self.assertLessEqual(abs(sum(iterations[:5]) - 48), 2 * SHORT_RUN_COUNT)
         self.assertLessEqual(abs(sum(iterations[5:]) - 318), LONG_RUN_COUNT)
-        # With the default tangent of the damping the static step has none
-        # of it, and takes fewer iterations to the same state.
-        default = run(build_system(model, device=DEVICE))
+        # The default, FEBio develop's stiffness ("febio"), adds
+        # C gamma / (beta dt) in the static step: FEBio at a2a2bda takes
+        # 17, 12, 9, 8, 8 there and 157 in the dynamic step (run once; not a
+        # stored reference), and so does this code.
+        febio = run(build_system(model, device=DEVICE))
+        counts = [s.iterations for s in febio.states[1:]]
+        self.assertLessEqual(abs(sum(counts[:5]) - 54), 2 * SHORT_RUN_COUNT)
+        self.assertLessEqual(abs(sum(counts[5:]) - 157), LONG_RUN_COUNT)
+        # The derivative ("exact") has none of it in the static step, and
+        # takes fewer iterations to the same state.
+        default = run(build_system(model, device=DEVICE, damping_tangent="exact"))
         # (33 against 48 observed: far outside the allowance on a count.)
         self.assertLess(sum(s.iterations for s in default.states[1:6]), 48 - 10)
         # Two iteration paths to the same state: within the convergence

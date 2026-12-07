@@ -52,6 +52,26 @@ class StateResult:
                         part name -> (E,) integral of the strain energy
                         density over the reference volume of each element:
                         FEBio's plot variable "element strain energy"
+    deformation_gradient
+                        part name -> (E, 9) mean over the integration
+                        points of F, row by row (xx, xy, xz, yx, ..., zz):
+                        FEBio's log variables Fxx ... Fzz. At alpha_f below
+                        1 the F of alpha_f x + (1 - alpha_f) x_n, as FEBio
+                        stores it; the identity for a rigid part
+    element_position    part name -> (E, 3) mean over the integration
+                        points of their current position: FEBio's log
+                        variables x, y, z of element_data (at alpha_f, as
+                        F); for a rigid part the reference position, which
+                        FEBio never updates there
+    element_velocity, element_acceleration
+                        part name -> (E, 3) mean over the integration
+                        points of the velocity and acceleration of the
+                        material point: FEBio's plot variables "velocity"
+                        and "acceleration" (alpha_f v + (1 - alpha_f) v_n
+                        and alpha_m a + (1 - alpha_m) a_n; zero in a static
+                        step, and what the last dynamic step left in a
+                        static step after one). Solid and shell parts that
+                        are not rigid
     shell_thickness     shell part name -> (E, 4) current thickness at the
                         nodes of each element, the length of the current
                         director: FEBio's plot variable "shell thickness"
@@ -90,6 +110,10 @@ class StateResult:
     strain_energy_density: dict = field(default_factory=dict)
     dev_strain_energy_density: dict = field(default_factory=dict)
     element_strain_energy: dict = field(default_factory=dict)
+    deformation_gradient: dict = field(default_factory=dict)
+    element_position: dict = field(default_factory=dict)
+    element_velocity: dict = field(default_factory=dict)
+    element_acceleration: dict = field(default_factory=dict)
     iterations: int = 0
     #: Time steps completed in the analysis step when the state was reached
     #: (FEBio's FEAnalysis::m_ntimesteps, the "Step" of a log data record);
@@ -110,12 +134,37 @@ class StateResult:
     discrete: dict = field(default_factory=dict)
     contact: dict = field(default_factory=dict)
     surface: dict = field(default_factory=dict)
+    #: Rigid bodies by material name: {"position": (3,), "quaternion": (4,),
+    #: ...} (output/rigid_data.py, BODY_KEYS); FEBio's FERigidBody data.
+    rigid: dict = field(default_factory=dict)
+    #: Rigid connectors in FEBio's order of nonlinear constraints: [{"force",
+    #: "moment", "translation", "rotation"}] (output/rigid_data.py).
+    connectors: list = field(default_factory=list)
 
 
 @dataclass
 class Results:
+    """The states of a run.
+
+    states      the states of the plot file, as the plot level of each step
+                selects them (analysis/steps.py, `run`)
+    log_states  the states the log data is written for, as the output level
+                of each step selects them; None where they are the plotted
+                states (output/logdata.py, `write_logfile`)
+    iterations  the Newton iterations of every converged time step, in
+                order, whatever the levels write: what a count of time
+                steps or iterations against FEBio reads
+    """
+
     states: list = field(default_factory=list)
     software: str = "FEBio-Warp"
+    log_states: list | None = None
+    iterations: list = field(default_factory=list)
+
+    @property
+    def logged(self) -> list:
+        """The states the log data is written for."""
+        return self.states if self.log_states is None else self.log_states
 
     @property
     def times(self):
