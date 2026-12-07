@@ -191,8 +191,26 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
         return rows + fiber_beam_coverage(material, dynamic)
     rows.append(("material", material.type, IMPLEMENTED, f"material {material.name}", ""))
     for c in material.params.children:
-        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)) or c.attrs.get("lc"):
+        lc = c.attrs.get("lc")
+        if c.tag not in beam_domain.PARAMETERS or not isinstance(c.value, (int, float)):
             rows.append(("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", ""))
+        elif lc and not any(curve.id == int(lc) for curve in model.load_controllers):
+            rows.append(
+                ("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc} not found")
+            )
+        elif lc and (c.tag == "density" or (dynamic and c.tag in ("A", "I1", "I2"))):
+            # The mass is a constant of the system (beam_domain.SectionCurves).
+            rows.append(
+                (
+                    "material parameter",
+                    c.tag,
+                    NOT_SUPPORTED,
+                    f"material {material.name}",
+                    "on a load curve: the mass would follow it",
+                )
+            )
+        elif lc:
+            rows.append(("material parameter", c.tag, IMPLEMENTED, f"material {material.name}", f"on load curve {lc}"))
         elif c.tag == "density" and not dynamic:
             rows.append(("material parameter", c.tag, NO_EFFECT, f"material {material.name}", "static analysis"))
         else:
@@ -675,7 +693,7 @@ def select_domain(
         defaults = dict.fromkeys(beam_domain.PARAMETERS, 0.0) | {"density": 1.0}
         params = [float(material.params.get(name, defaults[name])) for name in beam_domain.PARAMETERS]
         if is_invariant_beam(block, dom, beams):
-            return invariant_beam_domain.InvariantBeamDomain(
+            beam = invariant_beam_domain.InvariantBeamDomain(
                 block.name,
                 model.mesh.nodes[block.connectivity],
                 fields.entries_of("displacement", block.connectivity),
@@ -684,16 +702,26 @@ def select_domain(
                 fields.count,
                 device,
             )
-        return beam_domain.BeamDomain(
-            block.name,
-            block.febio_type,
-            model.mesh.nodes[block.connectivity],
-            fields.entries_of("displacement", block.connectivity),
-            fields.entries_of("rotation", block.connectivity),
-            params,
-            fields.count,
-            device,
+        else:
+            beam = beam_domain.BeamDomain(
+                block.name,
+                block.febio_type,
+                model.mesh.nodes[block.connectivity],
+                fields.entries_of("displacement", block.connectivity),
+                fields.entries_of("rotation", block.connectivity),
+                params,
+                fields.count,
+                device,
+            )
+        # FEBio's load curves on the section (beam_domain.SectionCurves).
+        beam.set_curves(
+            {
+                beam_domain.PARAMETERS.index(c.tag): model.load_controller(int(c.attrs["lc"]))
+                for c in material.params.children
+                if c.tag in beam_domain.PARAMETERS and c.attrs.get("lc")
+            }
         )
+        return beam
     if is_truss(block, dom):
         return build_truss_domain(model, block, fields, device, trusses, truss_smoothing_strain)
     three_field = is_three_field(model, block, dom)

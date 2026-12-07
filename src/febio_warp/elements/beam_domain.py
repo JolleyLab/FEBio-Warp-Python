@@ -136,6 +136,56 @@ MAX_NODES = 3
 _GAUSS = 1.0 / np.sqrt(3.0)
 
 
+@wp.kernel
+def _section_in_use(params: wp.array(dtype=f64), factors: wp.array(dtype=f64), live: wp.array(dtype=f64)):
+    i = wp.tid()
+    live[i] = params[i] * factors[i]
+
+
+class SectionCurves:
+    """FEBio's load curve on a parameter of the section (`<E lc="1">`).
+
+    FESolver::InitStep calls FEModel::EvaluateLoadParameters before every
+    time step: a parameter with a load curve is set to the value of the
+    input times the curve at the time being solved, and the material reads
+    it in every evaluation after that. The section of FEElasticBeamMaterial
+    is total (N = E A Gamma), so a step in E acts on the whole strain at
+    once. Here the values of the input stay the parameter array, with its
+    gradient, and `live` is that array times the curve values, formed by a
+    kernel in `update` (on the tape of a reverse pass, so a gradient reaches
+    the values of the input). Without curves `live` is the array itself.
+
+    A curve on the density is refused, and on A, I1 or I2 in a dynamic
+    analysis: the mass is a constant of the system (analysis/steps.py,
+    `beam_coverage`).
+    """
+
+    def set_curves(self, curves: dict) -> None:
+        """curves: index in `PARAMETERS` -> load controller."""
+        self.curves = dict(curves)
+        if self.curves:
+            grad = getattr(self.params, "requires_grad", False)
+            self.live = wp.zeros(len(PARAMETERS), dtype=f64, device=self.device, requires_grad=grad)
+            self._factors = wp.ones(len(PARAMETERS), dtype=f64, device=self.device)
+        else:
+            self.live = self.params
+
+    def section_at(self, time: float) -> None:
+        if not self.curves:
+            return
+        factors = np.ones(len(PARAMETERS))
+        for i, curve in self.curves.items():
+            factors[i] = curve.value(time)
+        self._factors.assign(factors)
+        wp.launch(
+            _section_in_use,
+            dim=len(PARAMETERS),
+            inputs=[self.params, self._factors],
+            outputs=[self.live],
+            device=self.device,
+        )
+
+
 def shape_functions(nodes: int) -> tuple:
     """(H, Hr): values and derivatives with respect to r of the shape
     functions at the two Gauss points, (2, nodes) each. line3 in FEBio's
@@ -532,7 +582,7 @@ def _all_finite(t: wp.array2d(dtype=vec3d), m: wp.array2d(dtype=vec3d), bad: wp.
         wp.atomic_add(bad, 0, 1)
 
 
-class BeamDomain(Term):
+class BeamDomain(SectionCurves, Term):
     """FEBio "linear-beam" on line2 or line3 elements.
 
     Args:
@@ -588,6 +638,7 @@ class BeamDomain(Term):
         )
         self.params = wp.array(np.asarray(params, dtype=np.float64), dtype=f64, **dev)
         self.density = float(params[0])
+        self.live, self.curves = self.params, {}  # the section in use (SectionCurves)
         identity = np.tile(np.eye(3), (E, POINTS, 1, 1))
         zeros3 = lambda: wp.zeros((E, POINTS), dtype=vec3d, **dev)
         # History of the points. `R` and `k` are those of the last update;
@@ -671,10 +722,11 @@ class BeamDomain(Term):
         )
 
     def update(self, state: State) -> int:
+        self.section_at(state.time)
         wp.launch(
             _update_points,
             dim=self.count,
-            inputs=[self.nodes, self.emap, self.Hr, self.L0, self.Q, self.X, state.u, self.params, self.R, self.k],
+            inputs=[self.nodes, self.emap, self.Hr, self.L0, self.Q, self.X, state.u, self.live, self.R, self.k],
             outputs=[self.G0, self.Gamma, self.Kappa, self.t, self.m],
             device=self.device,
         )
@@ -697,7 +749,7 @@ class BeamDomain(Term):
             wp.launch(
                 _inertial_residual,
                 dim=self.count,
-                inputs=[self.nodes, self.emap, self.H, self.L0, self.Q, self.params, self.R, state.v, state.a],
+                inputs=[self.nodes, self.emap, self.H, self.L0, self.Q, self.live, self.R, state.v, state.a],
                 outputs=[out],
                 device=self.device,
             )
@@ -726,7 +778,7 @@ class BeamDomain(Term):
                 self.H,
                 self.L0,
                 self.Q,
-                self.params,
+                self.live,
                 self.R,
                 self.Rp,
                 self.Ri,
@@ -751,7 +803,7 @@ class BeamDomain(Term):
         wp.launch(
             _stiffness,
             dim=self.count,
-            inputs=[self.nodes, self.H, self.Hr, self.L0, self.Q, self.params, self.R, self.G0, self.t, self.m],
+            inputs=[self.nodes, self.H, self.Hr, self.L0, self.Q, self.live, self.R, self.G0, self.t, self.m],
             outputs=[self.vals],
             device=self.device,
         )

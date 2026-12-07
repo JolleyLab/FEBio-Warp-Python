@@ -410,6 +410,25 @@
   ]
  },
  {
+  "case": "bm_cantilever_curves",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "line2",
+   "line3"
+  ]
+ },
+ {
+  "case": "bm_cantilever_curves_dynamic",
+  "tier": 2,
+  "tags": [
+   "linear-beam",
+   "parameter load curve",
+   "dynamic"
+  ]
+ },
+ {
   "case": "bm_spun_arm",
   "tier": 2,
   "tags": [

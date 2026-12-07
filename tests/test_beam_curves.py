@@ -1,0 +1,203 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Load curves on the constants of a beam's section (beam_domain.SectionCurves).
+
+FEBio sets a parameter with a load curve to the value of the input times
+the curve at the time being solved, before every time step
+(FESolver::InitStep, FEModel::EvaluateLoadParameters), and
+FEElasticBeamMaterial reads it in every evaluation after that. The section
+is total (N = E A Gamma), so a step in E acts on the whole strain at once.
+
+Against FEBio: `bm_cantilever_curves` and `bm_cantilever_curves_dynamic` of
+references/small_problems (the two cantilevers of bm_cantilever_3d, line2
+and line3, every constant of the section on a curve of its own, E stepping
+from 1 to 0.75 at t = 0.5; in the dynamic case A, I1 and I2 are constant).
+FEBio 4.13.0 at e4df3f8 built with MKL (the stiffness is not symmetric).
+Measured on December 6, 2026, on CPU: 3e-12 (static) and 2e-12 (dynamic) of
+the largest displacement, in FEBio's 41 and 44 iterations.
+
+Our beam (`invariant-beam`) reads the section through the same mixin: a
+constant curve value v on E gives what E v gives, and the gradient with
+respect to the section through a curve against central differences of
+whole runs. FEBio has no such element to compare with.
+"""
+
+import hashlib
+import json
+import pathlib
+import unittest
+
+import numpy as np
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.coverage import NOT_SUPPORTED
+from febio_warp.io import read_feb, read_feb_string
+from febio_warp.sensitivity.adjoint import parameter_gradient
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
+# FEBio 4.13.0's equilibrium iterations, from its log of the run that made the reference.
+FEBIO_ITERATIONS = {"bm_cantilever_curves": 41, "bm_cantilever_curves_dynamic": 44}
+
+
+def load(case):
+    ref = json.loads((CASES / "febio" / f"{case}.json").read_text())
+    deck = CASES / ref["input"]
+    assert hashlib.sha256(deck.read_bytes()).hexdigest() == ref["input_sha256"]
+    return ref, read_feb(deck)
+
+
+class FebioAgreement(unittest.TestCase):
+    def check(self, case):
+        ref, model = load(case)
+        report = inspect_model(model)
+        self.assertTrue(report.runnable, report.table())
+        results = run(build_system(model, device=DEVICE))
+        logged = np.array(ref["records"][0]["values"])
+        mine = np.stack([s.displacement for s in results.states])
+        self.assertEqual(mine.shape, logged.shape)
+        np.testing.assert_allclose(mine, logged, rtol=0, atol=1e-10 * abs(logged).max())
+        self.assertEqual(sum(s.iterations for s in results.states), FEBIO_ITERATIONS[case])
+        return mine
+
+    def test_static(self):
+        u = self.check("bm_cantilever_curves")
+        # The step of E between t = 0.5 and 0.6: the tip of the line2 part gives way.
+        tip = np.linalg.norm(u[:, 4], axis=1)
+        steps = np.diff(tip)
+        self.assertGreater(steps[5], 2.0 * steps[4])
+
+    def test_dynamic(self):
+        self.check("bm_cantilever_curves_dynamic")
+
+
+class Coverage(unittest.TestCase):
+    def status(self, model, name):
+        return [e.status for e in inspect_model(model).entries if e.febio_name == name]
+
+    def test_curves_on_the_mass_are_refused(self):
+        """The mass is a constant of the system: no curve on the density, nor
+        on A, I1 or I2 in a dynamic analysis."""
+        _, model = load("bm_cantilever_curves")
+        model.materials[0].params.child("density").attrs["lc"] = "2"
+        self.assertIn(NOT_SUPPORTED, self.status(model, "density"))
+        _, model = load("bm_cantilever_curves")
+        model.steps[0].control.set("analysis", "DYNAMIC")
+        for name in ("A", "I1", "I2"):
+            self.assertIn(NOT_SUPPORTED, self.status(model, name), name)
+        for name in ("E", "G", "A1", "A2"):
+            self.assertNotIn(NOT_SUPPORTED, self.status(model, name), name)
+
+    def test_a_missing_curve_is_refused(self):
+        _, model = load("bm_cantilever_curves")
+        model.materials[0].params.child("E").attrs["lc"] = "99"
+        self.assertFalse(inspect_model(model).runnable)
+
+
+def cantilever(e_curve: str) -> str:
+    """Eight line2 elements along x, clamped at x = 0, a tip force and moment
+    on a ramp; E on curve 2, given by its points."""
+    nodes = "\n".join(f'\t\t\t<node id="{i + 1}">{0.25 * i:g},0,0</node>' for i in range(9))
+    elems = "\n".join(f'\t\t\t<elem id="{i + 1}">{i + 1},{i + 2}</elem>' for i in range(8))
+    load = lambda name, dof, value: (
+        f'\t\t<nodal_load name="{name}" node_set="tip" type="nodal_load">'
+        f'<relative>0</relative><dof>{dof}</dof><scale lc="1">{value}</scale></nodal_load>'
+    )
+    return f"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<febio_spec version="4.0">
+	<Module type="solid"/>
+	<Control>
+		<analysis>STATIC</analysis>
+		<time_steps>10</time_steps>
+		<step_size>0.1</step_size>
+		<solver type="solid">
+			<symmetric_stiffness>non-symmetric</symmetric_stiffness>
+			<max_refs>25</max_refs>
+			<dtol>1e-12</dtol>
+			<etol>0</etol>
+			<rtol>0</rtol>
+			<qn_method type="BFGS"><max_ups>0</max_ups></qn_method>
+		</solver>
+	</Control>
+	<Material>
+		<material id="1" name="wire" type="linear-beam">
+			<density>1</density><E lc="2">10</E><G>4</G><A>1</A><A1>0.8</A1><A2>0.7</A2><I1>0.05</I1><I2>0.08</I2>
+		</material>
+	</Material>
+	<Mesh>
+		<Nodes name="Wire">
+{nodes}
+		</Nodes>
+		<Elements type="line2" name="Wire">
+{elems}
+		</Elements>
+		<NodeSet name="root">1</NodeSet>
+		<NodeSet name="tip">9</NodeSet>
+	</Mesh>
+	<MeshDomains>
+		<BeamDomain name="Wire" mat="wire" type="invariant-beam"/>
+	</MeshDomains>
+	<Boundary>
+		<bc name="hold" node_set="root" type="zero displacement"><x_dof>1</x_dof><y_dof>1</y_dof><z_dof>1</z_dof></bc>
+		<bc name="clamp" node_set="root" type="zero rotation"><u_dof>1</u_dof><v_dof>1</v_dof><w_dof>1</w_dof></bc>
+	</Boundary>
+	<Loads>
+{load("fy", "y", 0.05)}
+{load("fz", "z", -0.08)}
+{load("mx", "u", 0.04)}
+	</Loads>
+	<LoadData>
+		<load_controller id="1" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
+			<points><pt>0,0</pt><pt>1,1</pt></points></load_controller>
+		<load_controller id="2" type="loadcurve"><interpolate>LINEAR</interpolate><extend>CONSTANT</extend>
+			<points>{e_curve}</points></load_controller>
+	</LoadData>
+</febio_spec>
+"""
+
+
+STEP = "<pt>0,1</pt><pt>0.5,1</pt><pt>0.51,0.75</pt><pt>1,0.75</pt>"
+
+
+class OurBeam(unittest.TestCase):
+    def test_a_constant_curve_scales_the_value(self):
+        """E 10 on a curve of constant value 0.75 gives what E 7.5 gives."""
+        curved = run(build_system(read_feb_string(cantilever("<pt>0,0.75</pt><pt>1,0.75</pt>")), device=DEVICE))
+        plain = read_feb_string(cantilever("<pt>0,1</pt><pt>1,1</pt>").replace('<E lc="2">10</E>', "<E>7.5</E>"))
+        scaled = run(build_system(plain, device=DEVICE))
+        a, b = curved.states[-1].displacement, scaled.states[-1].displacement
+        self.assertGreater(abs(b).max(), 0.05)
+        np.testing.assert_allclose(a, b, rtol=0, atol=1e-12 * abs(b).max())
+
+    def test_gradient_through_a_curve(self):
+        """J = W . u at the end, after the step of E: the gradient with
+        respect to every constant of the section against central differences
+        of whole runs (relative step 1e-5). The section is elastic, so the
+        last state depends on the curve values at the last time only."""
+        system = build_system(read_feb_string(cantilever(STEP)), device=DEVICE)
+        _, states = run(system, keep_states=True)
+        weights = np.random.default_rng(1).standard_normal((system.n, 3))
+        gradients, _ = parameter_gradient(system, states[-1], weights)
+        key = next(k for k in system.parameters() if k.endswith(".section"))
+        found = np.asarray(gradients[key]).reshape(-1)
+        array = system.parameters()[key]
+        base = array.numpy().copy()
+        expected = np.zeros(len(base))
+        for i in range(1, len(base)):  # the density does not act in a static run
+            h = 1e-5 * abs(base[i])
+            values = []
+            for sign in (1.0, -1.0):
+                moved = base.copy()
+                moved[i] += sign * h
+                array.assign(moved)
+                _, s = run(system, keep_states=True)
+                values.append(float((weights * s[-1].u.numpy()).sum()))
+            array.assign(base)
+            expected[i] = (values[0] - values[1]) / (2.0 * h)
+        scale = abs(expected).max()
+        self.assertGreater(scale, 0.0)
+        np.testing.assert_allclose(found, expected, rtol=0, atol=1e-6 * scale)
+
+
+if __name__ == "__main__":
+    unittest.main()
