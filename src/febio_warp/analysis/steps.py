@@ -722,15 +722,18 @@ def select_domain(
     conn = block.connectivity
     nodes = model.mesh.nodes
     if three_field and dom.kind == "SolidDomain":
-        return three_field_domain.ThreeFieldDomain(
-            block.name,
-            bound,
-            nodes[conn],
-            fields.entries_of("displacement", conn),
-            fields.count,
-            model,
-            device,
-            element=block.febio_type,
+        return with_augmentation(
+            three_field_domain.ThreeFieldDomain(
+                block.name,
+                bound,
+                nodes[conn],
+                fields.entries_of("displacement", conn),
+                fields.count,
+                model,
+                device,
+                element=block.febio_type,
+            ),
+            dom,
         )
     if dom.kind == "SolidDomain":
         if block.febio_type == "penta6":
@@ -791,10 +794,27 @@ def select_domain(
     element = "penta6" if block.febio_type == "tri3" else "hex8"
     if three_field:
         # "three-field-shell" (FE3FieldElasticShellDomain), static steps only.
-        return three_field_domain.ThreeFieldDomain(
-            block.name, bound, X, emap, fields.count, model, device, element=element, shell=True
+        return with_augmentation(
+            three_field_domain.ThreeFieldDomain(
+                block.name, bound, X, emap, fields.count, model, device, element=element, shell=True
+            ),
+            dom,
         )
     return BrickDomain(block.name, febio_type, bound, X, emap, fields.count, model, device, element=element)
+
+
+def with_augmentation(term, dom):
+    """A three-field domain with the augmented Lagrangian of its domain
+    record (`laugon`, `atol`, `minaug`, `maxaug`; FEBio's defaults where
+    not given)."""
+    get = dom.params.get
+    term.set_augmentation(
+        int(float(get("laugon", 0))) != 0,
+        float(get("atol", 0.01)),
+        int(float(get("minaug", 0))),
+        int(float(get("maxaug", 0))),
+    )
+    return term
 
 
 # Loads this run path can build: FEBio type -> module with inspect_load and a Term.

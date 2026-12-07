@@ -364,16 +364,16 @@ def inspect(
             )
         for c in dom.params.children:
             if three_field and c.tag in ("laugon", "atol", "minaug", "maxaug"):
-                # The settings of the augmented Lagrangian. Off (laugon 0,
-                # FEBio's default) they have no effect; on, the run path has
-                # no augmentation loop.
+                # The settings of the augmented Lagrangian
+                # (elements/three_field_domain.py). Off (laugon 0, FEBio's
+                # default) the other three have no effect.
                 on = int(float(dom.params.get("laugon", 0))) != 0
                 rep.add(
                     "domain setting",
                     c.tag,
-                    NOT_SUPPORTED if on else NO_EFFECT,
+                    IMPLEMENTED if on or c.tag == "laugon" else NO_EFFECT,
                     where,
-                    "augmented Lagrangian (no augmentation loop in the run path)" if on else "laugon is 0",
+                    "augmented Lagrangian of the element pressure" if on else "laugon is 0",
                 )
             elif dom.kind == "ShellDomain" and c.tag == "shell_thickness":
                 rep.add("domain setting", c.tag, IMPLEMENTED, where)

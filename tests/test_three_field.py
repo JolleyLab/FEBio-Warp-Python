@@ -4,7 +4,7 @@
 (elements/three_field_domain.py).
 
 FEBio counterpart: FE3FieldElasticSolidDomain, in the penalty form (`laugon`
-0, FEBio's default). One dilatation eJ = v / V and one pressure ep = U'(eJ)
+0, FEBio's default) and with the augmented Lagrangian (`laugon` 1). One dilatation eJ = v / V and one pressure ep = U'(eJ)
 per element; the stress at a point is the deviatoric stress of the material
 there plus ep.
 
@@ -13,7 +13,9 @@ the mean stress at its points; the tangent, with the dilatational part,
 against central differences of the residual on hex8 and penta6; what the
 coverage report says; gradients. Against FEBio on `bk_three_field_penalty`
 (hex8, a prescribed stretch with the sides free) and `bk_three_field_wedges`
-(penta6, under a nodal force and a body force) of references/small_problems.
+(penta6, under a nodal force and a body force) of references/small_problems,
+and `bk_hgo_three_field` (hex8 with the augmented Lagrangian): its run, its
+multipliers over a retried step, and its refused gradient.
 """
 
 import hashlib
@@ -27,7 +29,6 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device f
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
 from febio_warp.assembly.system import State
-from febio_warp.coverage import CoverageError
 from febio_warp.elements.three_field_domain import ThreeFieldDomain
 from febio_warp.io import read_feb
 from febio_warp.solvers.linear.warp_linear import dense
@@ -146,10 +147,15 @@ class TangentTests(unittest.TestCase):
         """The material, geometric and dilatational parts together are the
         exact derivative of the internal force (decision E5 of the note).
         Without the dilatational part the difference is of the order of the
-        bulk modulus, which the last line holds."""
-        for shape in SHAPES:
-            with self.subTest(shape):
+        bulk modulus, which the last line holds. Also with a multiplier
+        Lk of the augmented Lagrangian."""
+        for shape, Lk in [(shape, Lk) for shape in SHAPES for Lk in (0.0, 30.0)]:
+            with self.subTest(shape, Lk=Lk):
                 one = OneElement(shape)
+                # A multiplier of the augmented Lagrangian: its part of the
+                # pressure, Lk / eJ, and of the stiffness, -Lk / eJ^2.
+                one.term.set_augmentation(Lk != 0.0)
+                one.term.Lk.assign([Lk])
                 n = one.count
                 u = 0.03 * np.random.default_rng(1).normal(size=(n, 3))
                 one.system.tangent(one.at(u), exact=True)
@@ -177,14 +183,14 @@ class CoverageTests(unittest.TestCase):
                 self.assertTrue(report.runnable, msg=report.table())
                 self.assertIn(f"three-field-solid, {shape}", [e.febio_name for e in report.entries])
 
-    def test_augmented_lagrangian_is_refused(self):
-        """`bk_hgo_three_field` has `laugon` 1 on its domain: the run path
-        has no augmentation loop, and says so."""
+    def test_augmented_lagrangian_is_supported(self):
+        """`bk_hgo_three_field` has `laugon` 1 on its domain, with `atol`,
+        `minaug` and `maxaug`: all four are reported as built."""
         report = inspect_model(load("bk_hgo_three_field")[1])
-        self.assertFalse(report.runnable)
-        self.assertIn("laugon", [e.febio_name for e in report.missing()])
-        with self.assertRaises(CoverageError):
-            build_system(load("bk_hgo_three_field")[1], device=DEVICE)
+        self.assertTrue(report.runnable, msg=report.table())
+        names = [e.febio_name for e in report.entries]
+        for setting in ("laugon", "atol", "minaug", "maxaug"):
+            self.assertIn(setting, names)
 
 
 class MaterialPointInputTests(unittest.TestCase):
@@ -252,6 +258,23 @@ class FebioAgreementTests(unittest.TestCase):
         self.close(stress.reshape(logged.shape[0], logged.shape[1], -1)[..., :6], logged[..., :6], 1e-8)
         self.assertLessEqual(abs(sum(s.iterations for s in results.states) - 47), 1)
 
+    def test_augmented_lagrangian(self):
+        """`bk_hgo_three_field`: the block stretched with the sides free and
+        `laugon` 1, `atol` 0.01. Displacement, reaction force and stress at
+        every state (measured 2e-12 on CPU), and FEBio's 64 iterations: two
+        augmentations in each of the ten steps (FEBio 4.13.0 at e4df3f8,
+        Pardiso; the stored record is of the skyline build at 552138d). The
+        multipliers pull every element's volume back towards its
+        reference."""
+        results, records = self.run_case("bk_hgo_three_field")
+        self.close(np.stack([s.displacement for s in results.states]), records["ux"][..., :3], 1e-8)
+        R = np.stack([s.reaction_force for s in results.states])[..., 0]
+        self.close(R, records["ux"][..., 3], 1e-8)
+        stress = np.stack([s.stress["Part1"] for s in results.states])
+        logged = records["sx"]
+        self.close(stress.reshape(logged.shape[0], logged.shape[1], -1)[..., :6], logged[..., :6], 1e-8)
+        self.assertEqual(sum(s.iterations for s in results.states), 64)
+
     def test_penta6_block_under_a_nodal_force_and_a_body_force(self):
         """Displacement and stress at every state, every node above the
         base free."""
@@ -259,6 +282,57 @@ class FebioAgreementTests(unittest.TestCase):
         self.close(np.stack([s.displacement for s in results.states]), records["ux"], 1e-8)
         stress = np.stack([s.stress["Part1"] for s in results.states])
         self.close(stress.reshape(records["sx"].shape), records["sx"], 1e-8)
+
+
+class AugmentationTests(unittest.TestCase):
+    def test_augment_rollback_and_restart(self):
+        """Augmentations of a compressed hex8 at one state, `atol` 0.01 and
+        `maxaug` 2: the first takes Lk from 0 to k ln(eJ) and is not
+        converged; the second doubles it, a change of the norm of 1/2, and
+        is not converged either; the third is, by `maxaug`, and leaves Lk.
+        The pressure is then Lk / eJ + U'(eJ). A rollback, and the start of
+        a time step, restore the committed Lk; a restart record carries it."""
+        one = OneElement("hex8")
+        term = one.term
+        term.set_augmentation(True, atol=0.01, minaug=0, maxaug=2)
+        X = one.X
+        u = np.zeros((one.system.n, 3))
+        u[one.entries] = -0.05 * (X - X.mean(axis=0))
+        state = State(0.0, wp.array(u, dtype=wp.vec3d, device=DEVICE))
+        one.system.update(state)
+        lnJ = np.log(term.eJ.numpy()[0])
+        self.assertLess(lnJ, -0.1)
+        self.assertFalse(term.augment(state, 0))
+        np.testing.assert_allclose(term.Lk.numpy(), [BULK * lnJ], rtol=1e-14)
+        self.assertFalse(term.augment(state, 1))
+        np.testing.assert_allclose(term.Lk.numpy(), [2 * BULK * lnJ], rtol=1e-14)
+        self.assertTrue(term.augment(state, 2))
+        np.testing.assert_allclose(term.Lk.numpy(), [2 * BULK * lnJ], rtol=1e-14)
+        one.system.update(state)
+        np.testing.assert_allclose(term.ep.numpy(), [2 * BULK * lnJ / np.exp(lnJ) + pressure(np.exp(lnJ))], rtol=1e-12)
+        term.commit(None)
+        term.Lk.assign([5.0])
+        term.rollback()
+        np.testing.assert_allclose(term.Lk.numpy(), [2 * BULK * lnJ], rtol=1e-14)
+        term.Lk.assign([5.0])
+        term.begin_time_step()  # a retry after a failure of any kind
+        np.testing.assert_allclose(term.Lk.numpy(), [2 * BULK * lnJ], rtol=1e-14)
+        data = term.restart_data()
+        term.set_restart_data(None, state)
+        self.assertEqual(float(term.Lk.numpy()[0]), 0.0)
+        term.set_restart_data(data, state)
+        np.testing.assert_allclose(term.Lk.numpy(), [2 * BULK * lnJ], rtol=1e-14)
+
+    def test_gradient_is_refused(self):
+        """The multipliers depend on every augmentation before, which the
+        sweep does not follow."""
+        from febio_warp.sensitivity.adjoint import adjoint_solve
+
+        _, model = load("bk_hgo_three_field")
+        system = build_system(model, device=DEVICE)
+        state = State(0.0, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+        with self.assertRaisesRegex(NotImplementedError, "augmented Lagrangian"):
+            adjoint_solve(system, state, np.zeros((system.n, 3)))
 
 
 class GradientTests(unittest.TestCase):

@@ -145,7 +145,7 @@ the two plates and Hencky's membrane pinned on the midsurface on FEBio's `elasti
 not build: their references measure the two formulations against the closed forms. FEBio stops
 `sh_cf_hencky_mid_quad4_eas_t01_h10` in its first step with a negative Jacobian, so it has no reference
 (`tests/test_shell_eas_ans.py`; docs/design/elements.md, section 5, "EAS and ANS shells");
-FEBio's three-field solid in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
+FEBio's three-field solid with the augmented Lagrangian, `bk_hgo_three_field`, and in its penalty form, `bk_three_field_penalty` (8 hex8 of uncoupled
 Holzapfel-Gasser-Ogden stretched with the sides free; `bk_hgo_three_field` without `laugon`) and
 `bk_three_field_wedges` (16 penta6 of the same material under a nodal force and a body force)
 (`tests/test_three_field.py`, same build; docs/design/elements.md, section 6);
@@ -226,7 +226,6 @@ rewrites those inputs with an indented comment, which changes their hashes and
 nothing else; restore them (`git checkout -- inputs`) and keep only the new
 input. The newer functions pass their docstring through `inspect.cleandoc` and
 give the same file under both. The others wait on the features they need:
-`bk_hgo_three_field` on the augmented Lagrangian of the three-field element (its domain has `laugon` 1),
 `bk_ring_in_tube` on the contact stiffness in the first right-hand side of a time step in which a prescribed surface moves
 (it is compared through t = 1.5, `tests/test_prescribed_deformation.py`, which also runs the
 `mp_` inputs through the run path), `bk_modulus_load_curve` on its comparison being written.
