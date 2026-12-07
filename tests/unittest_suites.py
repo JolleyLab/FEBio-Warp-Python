@@ -184,6 +184,7 @@ DOMAINS = {
     ),
     "analysis": (
         "test_alpha_f.py",
+        "test_truss_damping_tangent.py",
         "test_dynamics.py",
         "test_dynamics_units.py",
         "test_static_after_dynamic.py",

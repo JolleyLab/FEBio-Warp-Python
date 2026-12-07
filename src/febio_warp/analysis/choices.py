@@ -150,13 +150,19 @@ CHOICES = (
     Choice(
         area="mass damping tangent",
         argument="damping_tangent",
-        default="exact",
-        febio="exact",
+        default="febio",
+        febio="febio",
         febio_4_13="febio-4.13",
+        febio_warp="exact",
         values={
+            "febio": (
+                "FEBio's stiffness since its commit 95263fa (develop, December 1, 2026): C gamma / (beta dt) per "
+                "unit mass, times alpha_f on solid and shell domains and not on trusses "
+                "(FELinearTrussDomain::BodyForceStiffness), and added in a static step too"
+            ),
             "exact": (
-                "the derivative of the damping force, C gamma / (beta dt) per unit mass; FEBio's stiffness since "
-                "its commit 95263fa (develop, December 1, 2026)"
+                "the derivative of the damping force, C gamma / (beta dt) times alpha_f per unit mass on every "
+                "domain, and nothing in a static step; the tangent the adjoint always uses"
             ),
             "febio-4.13": (
                 "the stiffness of FEBio through 4.13.0, C / dt per unit mass, with the sign of each domain as "
@@ -165,9 +171,10 @@ CHOICES = (
             "consistent": "the stiffness of FEBio 4.13.0 with one sign for every domain",
         },
         why=(
-            "FEBio's value since its commit 95263fa, and one tangent for Newton and for the adjoint. The same "
-            "solution as with the stiffness of 4.13.0 in a quarter to a half of the iterations, and the "
-            "iterations of the FEBio that has the fix (docs/design/dynamics.md, decision D4)"
+            "FEBio's value, so that a run takes FEBio's iterations and time steps. It differs from the "
+            "derivative only where alpha_f < 1 on trusses and in a static step; there the derivative converges "
+            "faster (damped chords at rhoi 0.5: 65 iterations against FEBio's 412), so the preset of this code "
+            'takes "exact" (docs/design/dynamics.md, decision D4)'
         ),
     ),
     Choice(
