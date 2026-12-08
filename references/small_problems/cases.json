@@ -2115,6 +2115,66 @@
   ]
  },
  {
+  "case": "se_al_patch_to_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "maxaug"
+  ]
+ },
+ {
+  "case": "se_al_patch_to_quad_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "quad4 target"
+  ]
+ },
+ {
+  "case": "se_al_smooth_shells",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "smooth_aug"
+  ]
+ },
+ {
+  "case": "se_al_dome_gaptol",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "gaptol"
+  ]
+ },
+ {
+  "case": "se_al_two_steps",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "multiple steps"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

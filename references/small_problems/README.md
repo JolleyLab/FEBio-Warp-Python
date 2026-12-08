@@ -1,6 +1,6 @@
 # Small FEBio inputs and their FEBio references
 
-Five hundred and fifty-eight small FEBio 4.0 input files for features the FEBio test suite
+Five hundred and sixty-three small FEBio 4.0 input files for features the FEBio test suite
 covers thinly for the valve and device applications, with the FEBio results
 for each. Each input mirrors or extends a suite problem. All geometry is
 generated; nothing here is patient data. See
@@ -45,6 +45,8 @@ skyline ones by 1e-13 to 2.6e-8. Skyline references of other cases stay. The sev
 build on December 4, 2026, when `generate.py` began to take its comments from the docstrings without
 their indentation (the same on every Python version); only the comment of each input changed, and
 every logged value of the remade references is the same.
+
+Five inputs added December 7, 2026 for shape enforcement by augmented Lagrangian (handoff AM, part AM2), written by `generate_sliding_auglag.py` as `se_patch_to_target` with `laugon` 1, with references of the build with MKL Pardiso at `e4df3f8` (made on the GPU workstation, MKL 2024.2.2 from Intel's wheels; that build gives the stored references `sd_blocks_tension`, `sd_blocks_two_pass`, `te_blocks` and `tv_small_deploy_short` exactly) and FEBio's augmentation reports and iterations in `febio/se_al_reports.json` (`python generate_sliding_auglag.py <logs>`): `se_al_patch_to_target` and `se_al_patch_to_quad_target` (`smooth_aug` 0, `tolerance` 0.1; the first two time steps end at `maxaug`), `se_al_smooth_shells` (`smooth_aug` 1 on shells: the penalty run), `se_al_dome_gaptol` (a dome target the whole patch can reach, `tolerance` 0 and `gaptol` 0.02) and `se_al_two_steps` (the penalty interface in step 1, an augmented one declared in step 2) (`tests/test_sliding_elastic_auglag.py`; docs/design/shape_enforcement.md, sections 3 and 7). `shell_patch_to_rigid_target` of `generate.py` takes `height` for the dome; the other inputs it writes are unchanged.
 
 FEBio's four shell formulations on a pressurised cap (December 4, 2026, the pinned build), written by
 `generate_patch_shell_compare.py`, for decision P2 of docs/design/patch_planning.md: a spherical cap
