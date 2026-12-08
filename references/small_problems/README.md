@@ -267,3 +267,5 @@ build with MKL (Pardiso) at `e4df3f8`, one thread, as the other beam references;
 stored with it, for the nodal rotation. FEBio does not put the beam's integration points back after a
 failed time step, which this case shows and `tests/test_beam_retries.py` holds
 (docs/design/beams.md, section 9, "A failed time step").
+
+Five dynamic inputs of `generate_sliding_auglag_dynamic.py`, added December 8, 2026 (handoff AM, part AM5): `se_dyn_cantilever` (the penalty form), `se_al_dyn_cantilever`, `se_al_dyn_late`, `se_al_dyn_patch_maxaug2` and `se_al_dyn_cantilever_long`. They use FINESSE's solver settings with a fixed time step. The references come from the build with MKL Pardiso at `e4df3f8`, and FEBio's reports and iterations are in `febio/se_al_dyn_reports.json` (`python generate_sliding_auglag_dynamic.py <logs>`). `se_al_dyn_cantilever_long` has no reference: FEBio fails at 0.0024, a time the reports file records (`tests/test_sliding_elastic_auglag.py`; docs/design/shape_enforcement.md, section 7).

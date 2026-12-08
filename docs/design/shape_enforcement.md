@@ -139,7 +139,7 @@ Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.c
 
 ## 7. Verification
 
-FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all generated geometry. The `se_al_` references come from the build with MKL 2024.2 Pardiso (section 3), with FEBio's augmentation reports in `febio/se_al_reports.json`; measured on CPU and an RTX 6000 Ada (`tests/test_sliding_elastic_auglag.py`).
+FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all generated geometry. The `se_al_` references come from the build with MKL 2024.2 Pardiso (section 3), with FEBio's augmentation reports in `febio/se_al_reports.json`; measured on CPU and an RTX 6000 Ada (`tests/test_sliding_elastic_auglag.py`). Dynamic runs: [below](#in-a-dynamic-run-december-8-2026).
 
 | Case | What it exercises | Agreement with FEBio |
 | --- | --- | --- |
@@ -157,6 +157,35 @@ FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all genera
 | `FINESSE_HLHS.feb`, project 137 | A published patient input, end to end | Section 1. Not stored in the repository: patient-derived |
 
 The suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map.
+
+### In a dynamic run (December 8, 2026)
+
+The FINESSE inputs are dynamic, so the augmented Lagrangian was checked in dynamic runs with FINESSE's solver settings (`dtol` 1e-7, `etol` 1e-12, a fixed time step of 5e-5, no auto-stepper) on Lee-Sacks shells pulled to a tri3 target with `tension` 1, `tolerance` 0.1 and `smooth_aug` 0. The inputs are written by `generate_sliding_auglag_dynamic.py`, with references from the build with MKL Pardiso at `e4df3f8` and FEBio's reports in `febio/se_al_dyn_reports.json`. They were measured on CPU and on a Quadro RTX 8000 with the same numbers (`tests/test_sliding_elastic_auglag.py`, `DynamicAgainstFEBio`).
+
+| Case | What it exercises | Agreement with FEBio |
+| --- | --- | --- |
+| `se_dyn_cantilever` | The penalty form: two shells pinned at one edge and pulled to the target, 100 steps | Logged values within 1.4e-9 (displacement), 3.3e-9 (contact), 2.7e-8 (strain) |
+| `se_al_dyn_cantilever` | The same with `laugon` 1, 40 steps; augmentation in every time step | Each of FEBio's 121 reports: `D multiplier` within 4.6e-7, `maximum gap` within 2.9e-7. Logged values within 2.6e-8 |
+| `se_al_dyn_late` | A penalty of zero for half the run and then ramped, a wide target | Each of FEBio's 132 reports within 4.4e-7. Logged values within 1.2e-8 |
+| `se_al_dyn_patch_maxaug2` | A 6 by 6 patch pinned on its edges to a bump target, `maxaug` 2, so time steps end at `maxaug` | Each of FEBio's 39 reports within 4.4e-7. Logged values within 2.6e-8 |
+| `se_al_dyn_cantilever_long` | `se_al_dyn_cantilever` run to 0.005 | FEBio stops with a negative Jacobian at its attempt at 0.0024. This code fails at the same time step, after the same 158 reports, each within 4.6e-7. No reference is stored, since `make_references.py` writes none for a failed run. The time and the reports are in the reports file |
+
+Two things that first made the codes differ, and the cases built to avoid them:
+
+- **A target that ends close to the shells' edge.** When the target overhangs the shells by less than a step's motion, the facets each code finds near the edge differ (decision F3). The cases use a target that overhangs by the shell size.
+- **An iterate with a negative Jacobian in FEBio.** FEBio's iteration can pass through an iterate with a negative Jacobian and recover. With the exact tangent here the iterates differ (decision F2), so FEBio's then cut time step is not reproduced. The cases are gentle enough that FEBio has no such iterate.
+
+**With the auto-stepper.** The runs can't be compared report by report. The step sizes follow the iteration counts, which differ (decision F2).
+
+**Augmentation in every time step of a dynamic run can be unstable.** This happens in FEBio as well as here, at the same time (`se_al_dyn_cantilever_long`).
+
+**On the FINESSE valves (handoff AM, part AM5; not stored: patient-derived).** These are findings only. FINESSE needs manual adjustment of each input, so the valves are not a benchmark of the method.
+
+- With `laugon` 1 and `smooth_aug` 1, the run is the penalty run, as on `se_al_smooth_shells`.
+- With `laugon` 1 and `smooth_aug` 0, the runs diverge after the penalty switches on, in FEBio as here.
+- With `gaptol`, a run can't proceed: the gap tolerance can't be met while the penalty curve is zero.
+
+The penalty form runs all three valves (section 5) and stays the form for FINESSE. The augmented Lagrangian stays as FEBio's feature, verified on the cases above.
 
 ### FEBio with the corrected slide-line stiffness
 

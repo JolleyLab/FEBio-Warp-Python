@@ -2198,6 +2198,67 @@
   ]
  },
  {
+  "case": "se_dyn_cantilever",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "dynamic"
+  ]
+ },
+ {
+  "case": "se_al_dyn_cantilever",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "dynamic",
+   "augmented Lagrangian"
+  ]
+ },
+ {
+  "case": "se_al_dyn_cantilever_long",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "dynamic",
+   "augmented Lagrangian",
+   "failure"
+  ]
+ },
+ {
+  "case": "se_al_dyn_late",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "dynamic",
+   "augmented Lagrangian"
+  ]
+ },
+ {
+  "case": "se_al_dyn_patch_maxaug2",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "dynamic",
+   "augmented Lagrangian",
+   "maxaug"
+  ]
+ },
+ {
   "case": "sl_al_fixed_curve",
   "tier": 2,
   "tags": [

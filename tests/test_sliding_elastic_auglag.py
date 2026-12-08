@@ -18,6 +18,12 @@ thread (`febio/`; the augmentation reports in `febio/se_al_reports.json`):
     se_al_two_steps             a penalty interface in step 1, an augmented
                                 one declared in step 2
 
+Dynamic runs with FINESSE's solver settings and a fixed time step
+(generate_sliding_auglag_dynamic.py; reports in `febio/se_al_dyn_reports.json`;
+DynamicAgainstFEBio): se_dyn_cantilever (the penalty form), se_al_dyn_cantilever,
+se_al_dyn_late (a penalty of zero, then ramped), se_al_dyn_patch_maxaug2, and
+se_al_dyn_cantilever_long, where FEBio and this code fail at the same time step.
+
 Compared: every augmentation report of FEBio, in order (`D multiplier` and
 `maximum gap`, which FEBio prints to 7 digits); every logged value at every
 time, within a fraction of the largest value of its record (TOLERANCE). Not
@@ -213,6 +219,93 @@ class AgainstFEBio(unittest.TestCase):
         self.assertAlmostEqual(results.states[-1].time, 2.0)
         # Step 2 starts from the penalty state with multipliers zero: the first report has D multiplier 1.
         self.assertEqual(term.augment_log[0][1], 1.0)
+
+
+#: The dynamic inputs (generate_sliding_auglag_dynamic.py) and the tolerance
+#: on their logged values, about three times the largest measured
+#: (DynamicAgainstFEBio).
+DYNAMIC = {
+    "se_dyn_cantilever": 1e-7,
+    "se_al_dyn_cantilever": 1e-7,
+    "se_al_dyn_late": 1e-7,
+    "se_al_dyn_patch_maxaug2": 1e-7,
+}
+
+
+def febio_dynamic_reports(case):
+    return json.loads((CASES / "febio" / "se_al_dyn_reports.json").read_text())[case]
+
+
+class DynamicAgainstFEBio(unittest.TestCase):
+    """The same in a DYNAMIC analysis with the solver settings of the public
+    FINESSE inputs, a fixed time step and dtol 1e-7 (generate_sliding_auglag_dynamic.py).
+
+    Measured December 8, 2026, CPU and a Quadro RTX 8000 (the same to the
+    digits shown): the reports' largest relative difference (D multiplier,
+    maximum gap) and the logged values' (displacement, contact, strain):
+
+        se_dyn_cantilever          (penalty)          1.4e-9, 3.3e-9, 2.7e-8
+        se_al_dyn_cantilever       4.6e-7, 2.9e-7     2.2e-8, 1.1e-8, 2.6e-8
+        se_al_dyn_late             4.4e-7, 4.1e-7     1.2e-8, 4.3e-9, 1.2e-8
+        se_al_dyn_patch_maxaug2    2.9e-7, 4.4e-7     1.1e-8, 1.1e-8, 2.6e-8
+        se_al_dyn_cantilever_long  4.6e-7, 3.0e-7     (FEBio stops at the same time)
+
+    Every augmented input fails in FEBio a little later than it ends here
+    (shape_enforcement.md, section 7); se_al_dyn_cantilever_long runs on to
+    the failure, which this code reaches at the same time step.
+    """
+
+    def compare_dynamic(self, case):
+        ref, model = load(case)
+        system = build_system(model, device=DEVICE)
+        results = run(system)
+        terms = augmented_terms(system)
+        if terms:
+            theirs = febio_dynamic_reports(case)["reports"]
+            mine = [[e[1], e[2]] for e in terms[0].augment_log]
+            self.assertEqual(len(mine), len(theirs))
+            np.testing.assert_allclose(mine, theirs, rtol=REPORTS, atol=REPORTS_FLOOR)
+        AgainstFEBio.compare_values(self, model, ref, results, DYNAMIC[case])
+        return terms
+
+    def test_penalty_form(self):
+        self.compare_dynamic("se_dyn_cantilever")
+
+    def test_cantilever(self):
+        self.compare_dynamic("se_al_dyn_cantilever")
+
+    def test_penalty_zero_then_ramped(self):
+        self.compare_dynamic("se_al_dyn_late")
+
+    def test_patch_at_maxaug_2(self):
+        (term,) = self.compare_dynamic("se_al_dyn_patch_maxaug2")
+        # No time step makes more than maxaug + 1 passes.
+        self.assertLessEqual(max(e[0] for e in term.augment_log), 2)
+
+    def test_fails_where_febio_fails(self):
+        """FEBio stops at its attempt at t = 0.0024 with a negative Jacobian
+        (a fixed step: no retry); here the same attempt fails, after the same
+        reports, and the last converged state keeps its multipliers."""
+        from febio_warp.assembly.system import SolveError
+
+        theirs = febio_dynamic_reports("se_al_dyn_cantilever_long")
+        _, model = load_input("se_al_dyn_cantilever_long")
+        system = build_system(model, device=DEVICE)
+        term = augmented_terms(system)[0]
+        with self.assertRaises(SolveError) as caught:
+            run(system)
+        last = caught.exception.results.states[-1].time
+        dt = float(model.steps[0].control.get("step_size"))
+        self.assertAlmostEqual(last + dt, theirs["failed_at"], places=12)
+        mine = [[e[1], e[2]] for e in term.augment_log]
+        self.assertEqual(len(mine), len(theirs["reports"]))
+        np.testing.assert_allclose(mine, theirs["reports"], rtol=REPORTS, atol=REPORTS_FLOOR)
+        self.assertTrue(term.restart_data()["multiplier"].any())
+
+
+def load_input(case):
+    """An input with no reference (FEBio did not end normally)."""
+    return None, read_feb(CASES / "inputs" / f"{case}.feb")
 
 
 class Multipliers(unittest.TestCase):

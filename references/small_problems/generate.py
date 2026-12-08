@@ -4350,6 +4350,10 @@ def main() -> None:
     from generate_sliding_auglag import cases as sliding_auglag_cases
 
     cases.update(sliding_auglag_cases())
+    # The same in a dynamic run (generate_sliding_auglag_dynamic.py).
+    from generate_sliding_auglag_dynamic import cases as sliding_auglag_dynamic_cases
+
+    cases.update(sliding_auglag_dynamic_cases())
     # The slide-line by augmented Lagrangian, handoff AM3 (generate_slide_line_auglag.py).
     from generate_slide_line_auglag import cases as slide_line_auglag_cases
 
