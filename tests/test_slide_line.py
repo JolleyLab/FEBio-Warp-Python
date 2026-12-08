@@ -18,7 +18,8 @@ DRAFT (shape enforcement, November 2026). What is covered:
                 counts when its stiffness is used
     gradient    the adjoint gradient of an output with respect to the
                 penalty against central differences
-    coverage    the report; AUGLAG and seg_up are refused
+    coverage    the report; seg_up and a laugon other than PENALTY and AUGLAG are
+                refused (AUGLAG: tests/test_slide_line_auglag.py)
 
 Measured, CPU and CUDA: with the stiffness of FEBio 4.13.0
 (tangent "febio-4.13") the displacement agrees to 4e-12 and the iteration
@@ -323,7 +324,8 @@ class CoverageTests(unittest.TestCase):
     def test_refused(self):
         _, model = load("sl_fixed_curve")
         for tag, value, text in (
-            ("laugon", "AUGLAG", "augmented Lagrangian"),
+            # AUGLAG is read since December 2026 (tests/test_slide_line_auglag.py).
+            ("laugon", "2", "laugon '2'"),
             ("seg_up", 2, "seg_up"),
             ("secondary", "absent", "secondary edge"),
         ):

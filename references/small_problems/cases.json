@@ -2175,6 +2175,26 @@
   ]
  },
  {
+  "case": "sl_al_fixed_curve",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "augmented Lagrangian",
+   "Edge",
+   "elastic-shell"
+  ]
+ },
+ {
+  "case": "sl_al_moving_curve",
+  "tier": 2,
+  "tags": [
+   "slide-line",
+   "augmented Lagrangian",
+   "Edge",
+   "elastic-shell"
+  ]
+ },
+ {
   "case": "sh_two_step_idle_map",
   "tier": 2,
   "tags": [

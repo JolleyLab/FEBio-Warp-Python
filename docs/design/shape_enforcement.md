@@ -83,6 +83,7 @@ Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.c
 | Update | `Lm <- Lm + eps gap`, only on a pass that has not converged |
 | Log | `slide line # n`, then `normal force` and `gap function` |
 | No | Tension flag, smoothed form, skip on zero tolerances |
+| Default of `tolerance` | None: the constructor does not initialize `m_atol` (it sets `m_naugmin`, `m_naugmax`, `m_gtol` and `m_nsegup`), so an input without it reads an undefined value. Here an augmented slide-line without `tolerance` is refused |
 
 **The solver** (`FESolver::Augment`, `FENewtonSolver::DoAugmentations`): every active interface, nonlinear constraint and domain is asked, without short-circuit; the reformation count is reset; if one has not converged the model is updated, the residual computed anew, and the stiffness reformed only with `max_ups` 0 or `reform_augment`.
 
@@ -108,7 +109,7 @@ Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.c
 | Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or the name of a scalar map on the same nodes in the same order. General math expressions are refused |
 | Edges as segments | `model/model.py` (`Mesh.edge`) | line2 only |
 | Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped. `RigidGeometryPart` (`FixedRigidPart` is its earlier name, kept) holds the part's place in the term list and adds no force, stiffness or mass |
-| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent, which is FEBio's since its commit `e71ed38`, or the stiffness of FEBio 4.13.0 (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio-4.13"` for that of 4.13.0; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve |
+| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent, which is FEBio's since its commit `e71ed38`, or the stiffness of FEBio 4.13.0 (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio-4.13"` for that of 4.13.0; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve. Since December 8, 2026 also `laugon` AUGLAG or 1 (`SlideLineAugmented`, handoff AM, part AM3): `augment` as FEBio's (section 3), the update only on a pass that has not converged, the multipliers kept, restored and in the restart record; refused without `tolerance`, which FEBio's constructor leaves unset |
 | `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision. Since December 7, 2026 also `laugon` AUGLAG or 1 (`SlidingElasticAugmented`, handoff AM, part AM2): a multiplier per integration point, `augment` as FEBio's (section 3), the release beyond `search_radius`, the multipliers kept, restored on a failed time step and in the restart record; `smooth_aug` 1 on shells read as FEBio runs it (every multiplier zero), refused on a primary of solids. The interface may be declared in a later step. The adjoint refuses the augmented term by name (section 8) |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py` | Strain as a kernel on the State; gap and pressure per facet |
 
@@ -144,6 +145,7 @@ FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all genera
 | --- | --- | --- |
 | `sh_annulus_map` | Boundary nodes following per-node maps | Displacement 6e-13, stress 1.5e-12, FEBio's iteration counts |
 | `sl_fixed_curve`, `sl_moving_curve` | Slide line to a fixed and to a deformable line | With the stiffness of FEBio 4.13.0 (`"febio-4.13"`): 4e-12 and FEBio's iteration counts (105, 111). With the exact tangent: 1.5e-9, 47 iterations |
+| `sl_al_fixed_curve`, `sl_al_moving_curve` | The slide line by augmented Lagrangian, `tolerance` 0.01, against FEBio at `e71ed38` with MKL Pardiso (`febio_dev/`) | Every one of FEBio's 96 and 75 reports (`normal force`, `gap function`) within 4.6e-7; displacement and stress within 4.1e-12; 330 and 284 iterations against FEBio's 331 and 285, one time step of each differing by one where the residual is at round-off beside `min_residual`, as on `sl_smooth_step`. The smallest gap reached is 9.2e-3 and 7.2e-3 mm, where the direction of the force is well defined; neither case approaches zero gap. Suite `co61` (augmented, a rigid body) was not run: the suite is not on the workstation |
 | `sl_smooth_step` | A penalty on a `SMOOTH STEP` curve | 1e-10 at every step, FEBio's iteration counts |
 | `se_patch_to_target`, `_flipped` | Shape enforcement on a tri3 target, either orientation | Displacement 8e-11, stress 4e-10, gap 7e-13; strain components 1.2e-11, principal strains 8e-10 |
 | `se_patch_to_quad_target` | The same on bilinear quad4 facets | Displacement 1e-10 |
@@ -185,7 +187,7 @@ On the first, second and fourth case FEBio at `e71ed38` takes the iterations of 
 
 - Friction, shell bottoms; `smooth_aug` 1 on a primary of solid elements. Two passes, `auto_penalty`, an offset and `tension` 0 are built since December 2, 2026 for a secondary surface that can move, in a term of its own with FEBio's stiffness (`contact/sliding_pair.py`; [contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)); the term of this note keeps the fixed rigid target, with its exact tangent, unchanged.
 - tri3 primary facets.
-- Three-node edges; `seg_up`; augmented Lagrangian for the slide line (the multiplier is in the force and the tangent; the run path has no augmentation loop).
+- Three-node edges; `seg_up`.
 - Rigid bodies that move, rigid loads and joints.
 - General math expressions for prescribed values.
 

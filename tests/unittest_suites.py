@@ -144,6 +144,7 @@ DOMAINS = {
         "test_relative_hold.py",
         "test_patch_constraints.py",
         "test_slide_line.py",
+        "test_slide_line_auglag.py",
         "test_rigid_wall.py",
         "test_rigid_cylinder.py",
         "test_reduction.py",
