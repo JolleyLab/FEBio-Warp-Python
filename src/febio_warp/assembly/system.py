@@ -374,6 +374,29 @@ class Term:
         one, also after one has answered false, and so does the loop."""
         return True
 
+    def nodal_force(self, state: State, history: Any = None) -> np.ndarray:
+        """The force the term applies at the nodes at `state`: (n, 3) host
+        array by entry of the field table, in the residual's sign (external
+        - internal), so for an enforcement term the force it applies to the
+        body it enforces on.
+
+        The default is the term's residual into zeros after `update` at
+        `state`, with `history` passed to `residual` (None for a term that
+        keeps none). It changes the term's own data as an update at `state`
+        does, and nothing else. A term whose last residual differs from what
+        an evaluation now would give overrides it: an augmented term after
+        its last augmentation, whose equilibrium is with the multipliers
+        from before it (contact/sliding_elastic.py).
+
+        Summed over the nodes of a contact surface this is FEBio's plot
+        variable `contact force` of the surface (m_Ft of
+        FESlidingElasticInterface::LoadVector). FEBio has no nodal variable
+        of it."""
+        out = wp.zeros(len(state.u), dtype=wp.vec3d, device=state.u.device)
+        self.update(state)
+        self.residual(state, history, out)
+        return out.numpy().astype(np.float64)
+
     def commit(self, trial_history: Any) -> None:
         """Accept trial history on a converged step. Nothing for most
         terms; a solid domain whose material has history makes the trial

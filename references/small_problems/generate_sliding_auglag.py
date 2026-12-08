@@ -26,6 +26,13 @@ FESlidingElasticInterface::Augment adds a multiplier per integration point:
                                 at the end of its step, and step 2 starts
                                 from its state with multipliers zero
                                 (docs/design/shape_enforcement.md, section 3)
+
+And for the outputs (handoff AM, part AM4), the plot file of each form with
+FEBio's contact variables in it (`contact force`, `contact pressure`,
+`contact traction`, `contact gap`), kept beside the reference:
+
+    se_plot_patch_to_target     se_patch_to_target (penalty)
+    se_al_plot_patch_to_target  se_al_patch_to_target
 """
 
 from __future__ import annotations
@@ -94,6 +101,17 @@ def _two_steps(text: str) -> str:
     return text.replace(control, "").replace(contact, "").replace("\t<Output>", steps + "\t<Output>")
 
 
+#: The plot variables the two output cases add.
+PLOT_VARIABLES = ("contact force", "contact pressure", "contact traction", "contact gap")
+
+
+def _plot(text: str) -> str:
+    """`text` with PLOT_VARIABLES added to its plot file."""
+    anchor = '\t\t\t<var type="reaction forces"/>\n'
+    assert text.count(anchor) == 1
+    return text.replace(anchor, anchor + "".join(f'\t\t\t<var type="{v}"/>\n' for v in PLOT_VARIABLES))
+
+
 def cases() -> dict:
     """{case name: (input text, tier, tags)}, as generate.py holds its own."""
     from generate import shell_patch_to_rigid_target
@@ -122,6 +140,14 @@ def cases() -> dict:
                      "se_patch_to_target in two steps: the penalty interface declared in step 1, an augmented one "
                      "(laugon 1, smooth_aug 0) declared in step 2 (generate_sliding_auglag.py)."),
             2, tags + ["multiple steps"]),
+        "se_plot_patch_to_target": (
+            _comment(_plot(shell_patch_to_rigid_target()),
+                     "se_patch_to_target with FEBio's contact plot variables (generate_sliding_auglag.py)."),
+            2, ["sliding-elastic", "tension", "rigid body", "elastic-shell", "plot file"]),
+        "se_al_plot_patch_to_target": (
+            _comment(_plot(_auglag(shell_patch_to_rigid_target())),
+                     "se_al_patch_to_target with FEBio's contact plot variables (generate_sliding_auglag.py)."),
+            2, tags + ["plot file"]),
     }  # fmt: skip
 
 

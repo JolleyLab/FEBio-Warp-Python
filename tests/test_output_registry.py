@@ -48,6 +48,8 @@ NOT_IN_THE_FOLD_CASE = (
     "element strain energy",
     # The mini clip's (ou_clip_a).
     "contact traction",
+    # The sliding-elastic patch's (se_plot_patch_to_target).
+    "contact force",
     "rigid position",
     "rigid velocity",
     "rigid acceleration",
@@ -83,7 +85,8 @@ class RegistryTests(unittest.TestCase):
         # `element strain energy`, the mini clip for the rigid body
         # variables and `contact traction`, and a hex8 in a dynamic step for
         # the element `velocity`, `acceleration` and `strain energy density`
-        # (FEBio develop's files).
+        # (FEBio develop's files), and the sliding-elastic patch for
+        # `contact force`.
         seen = set()
         for febio in (
             self.febio,
@@ -95,6 +98,7 @@ class RegistryTests(unittest.TestCase):
             # The rigid body variables and `contact traction` (FEBio develop).
             read_xplt(CASES / "febio_dev" / "ou_clip_a.xplt"),
             read_xplt(CASES / "febio_dev" / "oe_block_rhoi05.xplt"),
+            read_xplt(CASES / "febio" / "se_plot_patch_to_target.xplt"),
         ):
             for category, items in febio.dictionary.items():
                 for item in items:

@@ -2175,6 +2175,29 @@
   ]
  },
  {
+  "case": "se_plot_patch_to_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "rigid body",
+   "elastic-shell",
+   "plot file"
+  ]
+ },
+ {
+  "case": "se_al_plot_patch_to_target",
+  "tier": 2,
+  "tags": [
+   "sliding-elastic",
+   "tension",
+   "augmented Lagrangian",
+   "rigid body",
+   "elastic-shell",
+   "plot file"
+  ]
+ },
+ {
   "case": "sl_al_fixed_curve",
   "tier": 2,
   "tags": [

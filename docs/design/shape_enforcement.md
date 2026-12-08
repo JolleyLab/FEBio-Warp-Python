@@ -70,7 +70,7 @@ Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.c
 | After the pass | `ProjectSurface(..., true)` (segment update forced), then stick or slip is frozen until the next first iteration |
 | Release | FEBio's gap is positive into the target. A point with `g` > `search_radius` is released and its multiplier set to 0, with `tension` 1 too; on the open side the limit is the search radius of the closest-point projection, which finds no facet, so the point gives no traction and is released (`search_radius` 1.0 by default) |
 | Log | `sliding interface # n`, then `D multiplier` and `maximum gap`, current against required (`***` when the tolerance is 0) |
-| Outputs | `contact pressure` is `Ln`, the multiplier included. `contact force` is one vector per surface, the net force summed in `LoadVector` (`m_Ft`), not a nodal field |
+| Outputs | `contact pressure` is `Ln`, the multiplier included. `contact force` is one vector per surface, the net force summed in `LoadVector` (`m_Ft`), not a nodal field. Built December 8 (part AM4), with `contact traction` and `Term.nodal_force`: [output.md](output.md), section 3.10 |
 
 **`slide-line`** (`FESlideLineConstraint::Augment`, `ProjectPoints`)
 
@@ -153,6 +153,7 @@ FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all genera
 | `se_al_smooth_shells` | `smooth_aug` 1 on shells | FEBio's 10 reports (`D multiplier` 0); displacement equal to the penalty run of `se_patch_to_target` to the last digit, as in FEBio |
 | `se_al_dome_gaptol` | `tolerance` 0, `gaptol` 0.02 on a dome target that meets the pinned edges, so the whole patch can reach it: six passes in the first time step, one in each after | FEBio's 15 reports within 3.6e-7; logged values within 6.3e-9 |
 | `se_al_two_steps` | The penalty interface in step 1, an augmented one declared in step 2 (section 3) | FEBio's 20 reports within 3.8e-7; displacement and stress within 2.5e-9 in both steps. FEBio's `face_data` of step 2 holds the step-1 interface's last values (section 3); this code writes zeros for that surface in step 2, as for any interface that does not act. Compared in step 1 only. Not changed here |
+| `se_plot_patch_to_target`, `se_al_plot_patch_to_target` | `se_patch_to_target` and `se_al_patch_to_target` with `contact force`, `contact pressure`, `contact traction` and `contact gap` in the plot file, which is kept with the reference (part AM4) | At every state: the penalty form to single precision, the augmented within 3e-7 of the largest value; FEBio's `contact force` on the target is minus that on the patch, and zero at time zero. `Term.nodal_force` summed over the patch equals `contact force` to 1e-12; after the last augmentation it is the force with the multipliers from before it ([output.md](output.md), section 3.10; `tests/test_sliding_elastic_outputs.py`) |
 | `FINESSE_HLHS.feb`, project 137 | A published patient input, end to end | Section 1. Not stored in the repository: patient-derived |
 
 The suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map.

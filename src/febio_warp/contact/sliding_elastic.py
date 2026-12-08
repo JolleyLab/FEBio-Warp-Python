@@ -517,15 +517,20 @@ def _add_forces(
     residual: wp.array(dtype=vec3d),
     gap: wp.array(dtype=wp.float64),
     pressure: wp.array(dtype=wp.float64),
+    area: wp.array(dtype=vec3d),
 ):
     """residual += f_k at the four nodes of each primary facet. The gap is
     taken again here from the positions, with the facet held, so a tape
-    through this kernel sees how the force follows the solution."""
+    through this kernel sees how the force follows the solution. Kept for
+    the outputs: the gap, the pressure pn and the area vector w J nu of the
+    point (zero where the point has no projection), so that the point's
+    traction is -pn nu and its force -pn w J nu."""
     f, j = wp.tid()
     p = 4 * f + j
     k = hit[p]
     gap[p] = wp.float64(0.0)
     pressure[p] = wp.float64(0.0)
+    area[p] = vec3d()
     if k < 0:
         return
     r, _g1, _g2, A = _point(X, u, facets[f], H[j], Gr[j], Gs[j], sign)
@@ -533,6 +538,7 @@ def _add_forces(
     g, _m = _gap(X, targets[k], where[p], r, nu)
     pn = multiplier[p] + penalty[0] * factor[0] * g
     gap[p] = g
+    area[p] = weight[j] * A
     if tension == 0 and pn <= wp.float64(0.0):
         return
     pressure[p] = pn
@@ -705,6 +711,7 @@ class SlidingElastic(Term):
         self.where = wp.zeros(4 * self.count, dtype=wp.vec2d, device=device)
         self.gap = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         self.pressure = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
+        self.area = wp.zeros(4 * self.count, dtype=wp.vec3d, device=device)
         self.multiplier = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         penalty = record.child("penalty")
         lc = penalty.attrs.get("lc")
@@ -750,7 +757,7 @@ class SlidingElastic(Term):
             _add_forces,
             dim=(self.count, 4),
             inputs=[self.X, state.u, *self._shape(), self.weight, self.sign, *self._law()],
-            outputs=[out, self.gap, self.pressure],
+            outputs=[out, self.gap, self.pressure, self.area],
             device=self.device,
         )
 
@@ -771,21 +778,56 @@ class SlidingElastic(Term):
     # -- beyond Term ---------------------------------------------------------
 
     def surface_data(self, state: State | None = None) -> dict:
-        """FEBio's surface outputs by surface name: the gap and the pressure
-        of `results` on the primary surface, and zeros on the secondary,
-        which is what FEBio writes for it in a single pass (seen in a FEBio
-        4.13.0 plot file of se_patch_to_target).
+        """FEBio's surface outputs by surface name, as FEBio writes them in a
+        single pass (seen in FEBio plot files of se_patch_to_target, 4.13.0
+        and e4df3f8):
 
-        With `state`, the gap and the pressure are evaluated at it first.
-        They are written by `residual`, which has not run for the state at
-        time zero; FEBio has the gap of the undeformed model there."""
+            contact gap,       per facet, the means of `results`; zeros on
+            contact pressure   the secondary
+            contact traction   per facet, the mean over the points of
+                               m_tr = -nu Ln (FESlidingElasticSurface::
+                               GetContactTraction; UpdateContactPressures
+                               sets m_tr so in the slip branch, which is
+                               the only one without friction); zeros on the
+                               secondary
+            contact force      one vector per surface, m_Ft, which
+                               LoadVector sums over the points with pn not
+                               zero: on the primary the sum of -pn w J nu,
+                               the force the residual adds at the primary
+                               nodes; on the secondary minus that, the sum
+                               of the forces FEBio adds at its nodes (the
+                               shape functions of the secondary facet sum
+                               to one). Not FEBio's other interfaces: their
+                               m_Ft is theirs.
+
+        With `state`, the values are evaluated at it first. They are written
+        by `residual`, which has not run for the state at time zero; FEBio
+        has the gap of the undeformed model there, and zero pressure,
+        traction and force (the load curve of the penalty is zero there in
+        these inputs, and FEBio's m_Ft is zero until LoadVector runs)."""
         if state is not None:
             self.residual(state, None, wp.zeros(self.n, dtype=wp.vec3d, device=self.device))
         mine = self.results()
+        pressure = self.pressure.numpy()
+        area = self.area.numpy()
+        length = np.linalg.norm(area, axis=1)
+        nu = np.divide(area, length[:, None], out=np.zeros_like(area), where=length[:, None] > 0)
+        traction = (-pressure[:, None] * nu).reshape(self.count, 4, 3).mean(axis=1)
+        force = -(pressure[:, None] * area).sum(axis=0)
         zeros = np.zeros(self._secondary_facets)
         return {
-            self.surface_names[0]: {k: mine[k] for k in ("contact gap", "contact pressure")},
-            self.surface_names[1]: {"contact gap": zeros, "contact pressure": zeros.copy()},
+            self.surface_names[0]: {
+                "contact gap": mine["contact gap"],
+                "contact pressure": mine["contact pressure"],
+                "contact traction": traction,
+                "contact force": force,
+            },
+            self.surface_names[1]: {
+                "contact gap": zeros,
+                "contact pressure": zeros.copy(),
+                "contact traction": np.zeros((self._secondary_facets, 3)),
+                "contact force": -force,
+            },
         }
 
     def results(self) -> dict:
@@ -837,6 +879,8 @@ class SlidingElasticAugmented(SlidingElastic):
         self.smooth = int(float(record.get("smooth_aug", 0))) != 0
         #: The multipliers of the last converged state.
         self._kept_multiplier = wp.clone(self.multiplier)
+        #: The multipliers of the last residual, before the last augmentation.
+        self._pass_multiplier = wp.clone(self.multiplier)
         #: What each augmentation found: (naug, lnorm, maxgap, converged),
         #: the two numbers FEBio logs as `D multiplier` and `maximum gap`.
         #: A skipped augmentation (both tolerances zero) adds nothing.
@@ -885,6 +929,7 @@ class SlidingElasticAugmented(SlidingElastic):
         if naug >= self.maxaug:
             converged = True
         # The update is made on every pass, also the one that has converged.
+        wp.copy(self._pass_multiplier, self.multiplier)
         self.multiplier.assign(lm)
         self._augmented_since_update = True
         self.augment_log.append((naug, lnorm, maxgap, converged))
@@ -908,8 +953,28 @@ class SlidingElasticAugmented(SlidingElastic):
         to Lm + eps g in every update and which the last augmentation of a
         time step does not change. So the values are those of the last
         residual, with the multipliers from before that augmentation, and
-        are not evaluated again with the new ones."""
+        are not evaluated again with the new ones. The same holds for the
+        traction (m_tr, set with m_Ln) and the contact force (m_Ft, summed
+        by the last LoadVector)."""
         return super().surface_data(None if self._augmented_since_update else state)
+
+    def nodal_force(self, state: State, history: Any = None) -> np.ndarray:
+        """`Term.nodal_force`, except after an augmentation: the force of
+        the last residual, with the multipliers from before the
+        augmentation, which is the force in equilibrium at the converged
+        iterate and the one FEBio sums into `contact force`. Evaluated with
+        the new multipliers it would include the next pass's update. The
+        multipliers are left as the augmentation set them."""
+        if not self._augmented_since_update:
+            return super().nodal_force(state, history)
+        now = wp.clone(self.multiplier)
+        wp.copy(self.multiplier, self._pass_multiplier)
+        out = wp.zeros(len(state.u), dtype=wp.vec3d, device=self.device)
+        try:
+            self.residual(state, history, out)
+        finally:
+            wp.copy(self.multiplier, now)
+        return out.numpy().astype(np.float64)
 
     def begin_time_step(self) -> None:
         """A time step (or a new attempt at one) starts from the multipliers
