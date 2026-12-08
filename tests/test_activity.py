@@ -336,16 +336,24 @@ class CoverageReportPerStep(unittest.TestCase):
         model.boundary = [fixed("hold", "Bottom"), prescribed("pull", "Top", "z")]
         self.assertEqual(coverage_rows(model, build_activity(model)), [])
 
-    def test_sliding_elastic_declared_in_a_later_step_is_refused(self):
+    def test_sliding_elastic_declared_in_a_later_step(self):
         """FESlidingElasticInterface::Activate projects its surfaces when the
-        interface is activated; that is built for a start at time zero only.
-        In step 1, or at the top level, the interface is accepted."""
+        interface is activated (it calls Update). The term against a fixed
+        rigid target projects in every update and is accepted in a later
+        step since December 7, 2026 (compared with FEBio:
+        tests/test_sliding_elastic_auglag.py, se_al_two_steps); the term
+        between two surfaces that move is still refused there. In step 1, or
+        at the top level, either is accepted."""
         source = read_feb(ROOT / "references" / "small_problems" / "inputs" / "se_patch_to_target.feb")
         self.assertTrue(inspect_model(source).runnable)
         interface = next(r for r in source.contact if r.type == "sliding-elastic")
 
-        def with_interface_in(index):
+        def with_interface_in(index, moving=False):
             model = copy.deepcopy(source)
+            if moving:
+                # The leaflet against itself: read by contact/sliding_pair.py.
+                pair = next(r for r in model.mesh.other if r.tag == "SurfacePair")
+                pair.set("secondary", str(pair.get("primary")))
             model.contact = [r for r in model.contact if r.type != "sliding-elastic"]
             second = copy.deepcopy(model.steps[0])
             second.id = model.steps[0].id + 1
@@ -353,14 +361,16 @@ class CoverageReportPerStep(unittest.TestCase):
             model.steps[index].contact = [copy.deepcopy(interface)]
             return model
 
-        report = inspect_model(with_interface_in(1))
+        self.assertTrue(inspect_model(with_interface_in(1)).runnable)
+        report = inspect_model(with_interface_in(1, moving=True))
         self.assertEqual(
             [(e.category, e.febio_name, e.where) for e in report.missing()],
             [("contact", "sliding-elastic", f"step 2: {interface.name}")],
         )
         self.assertIn("declared in a step after the first", report.missing()[0].note)
         with self.assertRaises(CoverageError):
-            build_system(with_interface_in(1), device=DEVICE)
+            build_system(with_interface_in(1, moving=True), device=DEVICE)
+        self.assertTrue(inspect_model(with_interface_in(0, moving=True)).runnable)
         self.assertTrue(inspect_model(with_interface_in(0)).runnable)
         # A contact potential of a later step is built (tests/test_steps.py).
         two = read_feb(ROOT / "references" / "small_problems" / "inputs" / "bk_two_step_contact.feb")

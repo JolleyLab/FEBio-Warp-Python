@@ -2522,7 +2522,7 @@ def slide_line_moving_curve():
     return _slide_line_patch(docstring(slide_line_moving_curve, _slide_line_patch), target_fixed=False)
 
 
-def shell_patch_to_rigid_target(flip=0, facets="tri3"):
+def shell_patch_to_rigid_target(flip=0, facets="tri3", height=None):
     """A Lee-Sacks shell patch drawn onto a fixed rigid surface by sliding-elastic contact.
 
     The 10 mm patch of `sh_lee_sacks_pressure`, 6x6 quad4 shells, static,
@@ -2541,9 +2541,13 @@ def shell_patch_to_rigid_target(flip=0, facets="tri3"):
     sheet = Sheet((n, n), lambda u, v: (10 * u, 10 * v, 0.0))
     edge = sheet.edge(lambda i, j: i in (0, n) or j in (0, n))
 
-    def height(x, y):
+    def bump(x, y):
         a, b = (x - 5.0) / 5.0, (y - 5.0) / 5.0
         return 0.5 + 0.9 * math.exp(-1.5 * (a * a + b * b)) + 0.15 * a - 0.1 * a * b
+
+    # `height` replaces the surface (generate_sliding_auglag.py: a target the
+    # whole patch can reach); by default the bump above.
+    height = height or bump
 
     first = (n + 1) ** 2 + 1
     tid = lambda i, j: first + i + (m + 1) * j  # noqa: E731
@@ -4342,6 +4346,18 @@ def main() -> None:
     from generate_sticky_auglag import cases as sticky_auglag_cases
 
     cases.update(sticky_auglag_cases())
+    # Shape enforcement by augmented Lagrangian, handoff AM2 (generate_sliding_auglag.py).
+    from generate_sliding_auglag import cases as sliding_auglag_cases
+
+    cases.update(sliding_auglag_cases())
+    # The same in a dynamic run (generate_sliding_auglag_dynamic.py).
+    from generate_sliding_auglag_dynamic import cases as sliding_auglag_dynamic_cases
+
+    cases.update(sliding_auglag_dynamic_cases())
+    # The slide-line by augmented Lagrangian, handoff AM3 (generate_slide_line_auglag.py).
+    from generate_slide_line_auglag import cases as slide_line_auglag_cases
+
+    cases.update(slide_line_auglag_cases())
     # A dynamic step in which nothing moves and no load acts (generate_idle_dynamic.py).
     from generate_idle_dynamic import cases as idle_dynamic_cases
 

@@ -62,10 +62,35 @@ Different, and why
     they form a matrix of their own (`contact_matrix`) which the system adds
     to the structural matrix; the structural pattern stays fixed.
 
+Augmented Lagrangian (`laugon` AUGLAG or 1; `SlideLineAugmented`, handoff AM, part AM3)
+    FESlideLineConstraint::Augment, read at e4df3f8 and the same at e71ed38
+    and develop 101d2b0 (docs/design/shape_enforcement.md, section 3). The
+    multiplier Lm of each primary node, zero at the start, is in the force
+    and the exact tangent above. After a converged iteration, with g the
+    gaps of that iterate and eps the penalty at this time:
+
+      norms        normL0 = |Lm|, normL1 = |Lm + eps g| (with square roots);
+                   lnorm = |normL1 - normL0| / normL1 (the absolute
+                   difference for normL1 = 0). normg1 the root mean square
+                   of g over the nodes with g > 0; gnorm = |normg1 -
+                   normg0|, the change since the last pass (normg0 is 0 at
+                   the first pass of a time step)
+      convergence  not converged if tolerance > 0 and lnorm > tolerance, or
+                   if gaptol > 0 and gnorm > gaptol, or while naug < minaug;
+                   converged once naug >= maxaug
+      update       Lm <- Lm + eps g, only on a pass that has not converged
+      release      a node without a projection loses its multiplier (FEBio
+                   asserts that a projection exists; here it does whenever
+                   the secondary line has a segment of non-zero length)
+      history      the multipliers of the last converged time step are kept,
+                   restored when a time step is tried again, and in the
+                   restart record
+
+    FEBio's constructor leaves `tolerance` unset (m_atol is not
+    initialized), so an augmented slide-line without it is refused.
+
 Not implemented
-    AUGLAG (the multiplier array is here and enters the force and the exact
-    tangent, but the run path has no augmentation loop); seg_up other than
-    0; three-node segments; activation by step.
+    seg_up other than 0; three-node segments; activation by step.
 """
 
 from __future__ import annotations
@@ -89,6 +114,8 @@ _SETTINGS = ("laugon", "tolerance", "penalty", "gaptol", "minaug", "maxaug", "se
 # Below this distance the direction of the gap is not defined. FEBio's
 # vec3d::unit leaves a zero vector as it is, so the force is zero there too.
 _TINY = wp.constant(wp.float64(1.0e-300))
+#: `laugon` as FEBio reads it for this constraint (an enum, PENALTY and AUGLAG: the word or its number).
+_LAUGON = {"PENALTY": False, "0": False, "AUGLAG": True, "1": True}
 
 
 def inspect_constraint(record, model):
@@ -104,13 +131,27 @@ def inspect_constraint(record, model):
                 return NOT_SUPPORTED, f"{side} edge {record.get(side)!r} has no segments"
         except (KeyError, ValueError) as err:
             return NOT_SUPPORTED, f"{side} edge: {err}"
-    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
-        return NOT_SUPPORTED, "augmented Lagrangian (no augmentation loop in the run path)"
+    laugon = str(record.get("laugon", "PENALTY")).strip().upper()
+    if laugon not in _LAUGON:
+        return NOT_SUPPORTED, f"laugon {laugon!r} (PENALTY or AUGLAG)"
+    if _LAUGON[laugon] and record.child("tolerance") is None:
+        # FESlideLineConstraint's constructor does not initialize m_atol.
+        return NOT_SUPPORTED, "augmented Lagrangian without `tolerance` (FEBio has no default for it)"
     if int(float(record.get("seg_up", 0))) != 0:
         return NOT_SUPPORTED, "seg_up other than 0"
     if record.child("penalty") is None:
         return NOT_SUPPORTED, "no penalty"
+    if _LAUGON[laugon]:
+        return IMPLEMENTED, (
+            "augmented Lagrangian: a multiplier per primary node, augmented after each converged iteration "
+            "(FESlideLineConstraint::Augment); tangent in a matrix of its own"
+        )
     return IMPLEMENTED, "penalty; tangent in a matrix of its own"
+
+
+def augmented(record) -> bool:
+    """Whether the constraint is enforced by augmented Lagrangian (`laugon` AUGLAG or 1)."""
+    return _LAUGON.get(str(record.get("laugon", "PENALTY")).strip().upper(), False)
 
 
 @wp.func
@@ -434,3 +475,112 @@ class SlideLine(Term):
         gap = self.gap.numpy()
         eps = float(self.penalty.numpy()[0] * self.factor.numpy()[0])
         return {"nodes": self.nodes, "gap": gap, "force": self.multiplier.numpy() + eps * gap}
+
+
+@wp.kernel
+def _release(segment: wp.array(dtype=wp.int32), multiplier: wp.array(dtype=wp.float64)):
+    """ProjectPoints: a node that has left contact (no projection) loses its multiplier."""
+    i = wp.tid()
+    if segment[i] < 0:
+        multiplier[i] = wp.float64(0.0)
+
+
+class SlideLineAugmented(SlideLine):
+    """One "slide-line" constraint with `laugon` AUGLAG (or 1).
+
+    The force and the tangent are those of `SlideLine`, which carry the
+    multiplier. `augment` is FESlideLineConstraint::Augment; see the module
+    docstring ("Augmented Lagrangian").
+
+    Args:
+        record: The <constraint type="slide-line"> Record.
+        model: The Model.
+        fields: The field table.
+        device: The Warp device.
+    """
+
+    #: Gradients with multipliers are not built (handoff AM, part AM6).
+    adjoint_ready = False
+    adjoint_refusal = (
+        "augmented Lagrangian enforcement: gradients with multipliers are not designed yet "
+        "(docs/design/shape_enforcement.md, section 8)"
+    )
+
+    def __init__(self, record, model, fields, device):
+        super().__init__(record, model, fields, device)
+        self.tolerance = float(record.get("tolerance"))
+        self.gaptol = float(record.get("gaptol", 0.0))
+        self.minaug = int(float(record.get("minaug", 0)))
+        self.maxaug = int(float(record.get("maxaug", 10)))
+        self._kept_multiplier = wp.clone(self.multiplier)
+        self._normg0 = 0.0
+        #: What each augmentation found: (naug, lnorm, gnorm, converged),
+        #: FEBio's `normal force` and `gap function`.
+        self.augment_log = []
+
+    def update(self, state: State) -> int:
+        status = super().update(state)
+        wp.launch(_release, dim=self.count, inputs=[self.segment], outputs=[self.multiplier], device=self.device)
+        return status
+
+    def augment(self, state: State, naug: int) -> bool:
+        """FESlideLineConstraint::Augment at the converged iterate `state`,
+        with the gaps of the last residual."""
+        eps = float(self.penalty.numpy()[0]) * float(self.factor.numpy()[0])
+        Lm = self.multiplier.numpy()
+        g = self.gap.numpy() * (self.segment.numpy() >= 0)
+        Ln = Lm + eps * g
+        normL0 = float(np.sqrt(np.sum(Lm * Lm)))
+        normL1 = float(np.sqrt(np.sum(Ln * Ln)))
+        positive = g > 0
+        normg1 = float(np.sqrt(np.sum(g[positive] ** 2) / max(int(positive.sum()), 1)))
+        if naug == 0:
+            self._normg0 = 0.0
+        lnorm = abs(normL1 - normL0) / normL1 if normL1 != 0.0 else abs(normL1 - normL0)
+        gnorm = abs(normg1 - self._normg0)
+        converged = True
+        if self.tolerance > 0.0 and lnorm > self.tolerance:
+            converged = False
+        if self.gaptol > 0.0 and gnorm > self.gaptol:
+            converged = False
+        if self.minaug > naug:
+            converged = False
+        if self.maxaug <= naug:
+            converged = True
+        if not converged:
+            self.multiplier.assign(Ln)
+        self._normg0 = normg1
+        self.augment_log.append((naug, lnorm, gnorm, converged))
+        return converged
+
+    def report(self, entry, constraint: int = 1) -> str:
+        """FEBio's log lines of one entry of `augment_log`."""
+        _naug, lnorm, gnorm, _converged = entry
+        tol = f"{self.tolerance:15e}" if self.tolerance > 0 else "       ***"
+        gtol = f"{self.gaptol:15e}" if self.gaptol > 0 else "       ***"
+        return (
+            f" slide line # {constraint}\n"
+            "                        CURRENT        REQUIRED\n"
+            f"    normal force : {lnorm:15e}{tol}\n"
+            f"    gap function : {gnorm:15e}{gtol}\n"
+        )
+
+    def begin_time_step(self) -> None:
+        wp.copy(self.multiplier, self._kept_multiplier)
+
+    def commit(self, trial_history: Any) -> None:
+        wp.copy(self._kept_multiplier, self.multiplier)
+
+    def rollback(self) -> None:
+        wp.copy(self.multiplier, self._kept_multiplier)
+
+    def restart_data(self) -> dict | None:
+        """The multipliers of the last converged state, one per primary node."""
+        return {"multiplier": self._kept_multiplier.numpy().copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        if data is None or "multiplier" not in data:
+            self._kept_multiplier.zero_()
+        else:
+            self._kept_multiplier.assign(data["multiplier"])
+        wp.copy(self.multiplier, self._kept_multiplier)

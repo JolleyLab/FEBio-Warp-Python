@@ -51,6 +51,57 @@ Read from the source at `e4df3f8` (4.13.0).
 | `SMOOTH STEP` load curve | A quintic step between two points | `PointCurve.cpp` |
 | Strain outputs | `Lagrange strain` and the log variables Ex..Exz: mean over the integration points; E1..E3: mean of each principal value, by a closed form | `FEBioMechPlot.cpp`, `FEBioMechData.cpp`, `mat3d.cpp` |
 
+### The augmented Lagrangian of the two terms (handoff AM, part AM1)
+
+Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.cpp`, `FEContactSurface.cpp` and `FENewtonSolver.cpp` are the same at develop `101d2b0`; `FESlideLineConstraint.cpp` differs there in its stiffness only, not in `Augment`. The FEBio runs below are of the pinned commit built with MKL 2024.2 Pardiso, one thread, on the GPU workstation; that build reproduces the stored MKL references `sd_blocks_tension`, `sd_blocks_two_pass`, `te_blocks` and `tv_small_deploy_short` exactly (every logged number and every iteration count).
+
+**`sliding-elastic`** (`Augment`, `ContactTraction`, `ProjectSurface`, `ReleaseContactPoint`; `FEContactSurface::GetGPSurfaceTraction`)
+
+| Point | FEBio |
+| --- | --- |
+| Multiplier | `m_Lmd`, a scalar per integration point, 0 at the start; `m_Lmt` (the vector form) matters only with friction. Both are serialized, so a failed time step restores them |
+| Force | Normal traction `Ln = Lmd + eps g`, `eps` = `penalty` times the point's auto-penalty factor times the penalty scale factor. With `tension` 1 there is no bracket and no release on the sign of `Ln` |
+| Skip | `tolerance` <= 0 and `gaptol` <= 0: the pass returns converged at once and logs "Augmentation skipped since tolerance is zero." |
+| Update, `smooth_aug` 0 | `Lmd <- Lmd + eps g` at every active point, on every pass, the pass that then reports converged included |
+| Update, `smooth_aug` 1 | `Lmd <- -(t . nu)` with `t` from the stress of the solid element under the facet, projected to its nodes and back. For a facet whose element is not a solid (a shell) the tractions are zero, so every multiplier is set to 0 at every pass |
+| Secondary surface | The same update runs over the secondary surface's points. For a fixed rigid target with one pass their gap is 0 and their multipliers stay 0 |
+| Norms | `normL0`, `normL1`: sums of squares of the multipliers before and after the update, with no square root; `lnorm = abs((normL1 - normL0) / normL1)`, or the absolute difference when `normL1` is 0. `maxgap`: the largest `abs(g)` over the active points |
+| Convergence | Not converged if `gaptol` > 0 and `maxgap` > `gaptol`, or if `tolerance` > 0 and `lnorm` > `tolerance`, or while `naug` < `minaug`; converged once `naug` >= `maxaug` (so a time step makes at most `maxaug` + 1 passes) |
+| After the pass | `ProjectSurface(..., true)` (segment update forced), then stick or slip is frozen until the next first iteration |
+| Release | FEBio's gap is positive into the target. A point with `g` > `search_radius` is released and its multiplier set to 0, with `tension` 1 too; on the open side the limit is the search radius of the closest-point projection, which finds no facet, so the point gives no traction and is released (`search_radius` 1.0 by default) |
+| Log | `sliding interface # n`, then `D multiplier` and `maximum gap`, current against required (`***` when the tolerance is 0) |
+| Outputs | `contact pressure` is `Ln`, the multiplier included. `contact force` is one vector per surface, the net force summed in `LoadVector` (`m_Ft`), not a nodal field. Built December 8 (part AM4), with `contact traction` and `Term.nodal_force`: [output.md](output.md), section 3.10 |
+
+**`slide-line`** (`FESlideLineConstraint::Augment`, `ProjectPoints`)
+
+| Point | FEBio |
+| --- | --- |
+| Multiplier | `Lm`, a scalar per node of the primary line, 0 at the start, set to 0 (with the gap) when the node loses its projection. Serialized |
+| Force | `tn = Lm + eps gap` along the unit vector to the closest point; the gap is the distance, never negative. At develop the stiffness takes the penalty limit at exactly zero gap, where the direction of a multiplier is not defined |
+| Norms | `lnorm` from the square roots of the sums of squares, the "after" value being the trial `Lm + eps gap`. `gnorm` is the change of the root mean square gap since the last pass, the mean taken over nodes with a gap above 0 (`m_normg0` is 0 at the first pass of a time step) |
+| Convergence | As for sliding-elastic with `tolerance`, `gaptol` (on `gnorm`), `minaug`, `maxaug` |
+| Update | `Lm <- Lm + eps gap`, only on a pass that has not converged |
+| Log | `slide line # n`, then `normal force` and `gap function` |
+| No | Tension flag, smoothed form, skip on zero tolerances |
+| Default of `tolerance` | None: the constructor does not initialize `m_atol` (it sets `m_naugmin`, `m_naugmax`, `m_gtol` and `m_nsegup`), so an input without it reads an undefined value. Here an augmented slide-line without `tolerance` is refused |
+
+**The solver** (`FESolver::Augment`, `FENewtonSolver::DoAugmentations`): every active interface, nonlinear constraint and domain is asked, without short-circuit; the reformation count is reset; if one has not converged the model is updated, the residual computed anew, and the stiffness reformed only with `max_ups` 0 or `reform_augment`.
+
+**FEBio runs** on variants of `se_patch_to_target` (the input as stored: penalty 30 on a ramp, `tolerance` 0.1, `gaptol` 0, `maxaug` 10, `smooth_aug` 1):
+
+| Variant | Iterations | Augmentations per time step | Leaflet `abs(gap)` at the end, per facet: median, largest (mm) | Pressure, median |
+| --- | --- | --- | --- | --- |
+| As stored (penalty) | 67 | none | 0.296, 0.671 | -8.87 |
+| `laugon` 1, `smooth_aug` 1 | 67 | 1 in each, `D multiplier` 0 | 0.296, 0.671 (displacement identical to the penalty run, to the last digit) | -8.87 |
+| `laugon` 1, `smooth_aug` 0 | 412 | 11, 11, 8, 5, 4, 4, 3, 2, 3, 2 (the first two time steps end at `maxaug`) | 0.185, 0.590 | -126.8 |
+| Two steps: the penalty interface declared in step 1, an augmented one (`smooth_aug` 0) on the same surfaces declared in step 2 (two time steps of 0.5) | 67 + 162 | none, then 11 and 9 | see below | |
+| As above, with the penalty interface in the model section instead | 67 + 167 | none, then 11 and 9 | | |
+
+- **`smooth_aug` 1 on shells is the penalty run.** Confirmed: each pass reports `D multiplier` 0 and converges; the results equal those of the penalty input.
+- **An interface declared in step 2 is accepted.** The interface declared in step 1 stops acting at the end of its step: at the first converged state of step 2 the augmented interface, with multiplier 0 and the same penalty, reports the `maximum gap` with which step 1 ended (0.7703) and its first pass reports `D multiplier` 1 (from multipliers that were all 0). So step 2 starts from the penalty state with zero multipliers. Declared in the model section instead, the penalty interface stays on in step 2 beside the augmented one (the penalty is doubled; first `maximum gap` 0.7718). The end state of step 2 of the first form is within 0.006 mm of the single-step augmented run.
+- **FEBio's log reads the first interface on the surface.** In the step-local form the `face_data` record on `leaflet` writes the gap and pressure of the step-1 interface, frozen at its last values, through step 2. A comparison of step 2 must use the augmentation reports and the displacements, or a plot file.
+- **`maximum gap` on this case does not fall.** It is held by integration points next to the pinned edges, which cannot reach the target (0.77 to 0.83 mm throughout), while the median falls from 0.30 to 0.19 mm. A case for `gaptol` needs a target the whole patch can reach.
+
 ## 4. What is built
 
 | Piece | File | Notes |
@@ -58,8 +109,8 @@ Read from the source at `e4df3f8` (4.13.0).
 | Per-node prescribed values | `constraints/prescribed.py`, `discretization/fields.py` | A number, or the name of a scalar map on the same nodes in the same order. General math expressions are refused |
 | Edges as segments | `model/model.py` (`Mesh.edge`) | line2 only |
 | Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | Nodes kept and fixed, not dropped. `RigidGeometryPart` (`FixedRigidPart` is its earlier name, kept) holds the part's place in the term list and adds no force, stiffness or mass |
-| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent, which is FEBio's since its commit `e71ed38`, or the stiffness of FEBio 4.13.0 (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio-4.13"` for that of 4.13.0; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve |
-| `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision |
+| `slide-line` | `constraints/slide_line.py` | Penalty; exact tangent, which is FEBio's since its commit `e71ed38`, or the stiffness of FEBio 4.13.0 (`SlideLine.tangent`, set by the choice `slide_line_tangent` of `build_system`: `"exact"` by default, `"febio-4.13"` for that of 4.13.0; [deviations.md](deviations.md), table of defaults); penalty as a value times its load curve. Since December 8, 2026 also `laugon` AUGLAG or 1 (`SlideLineAugmented`, handoff AM, part AM3): `augment` as FEBio's (section 3), the update only on a pass that has not converged, the multipliers kept, restored and in the restart record; refused without `tolerance`, which FEBio's constructor leaves unset |
+| `sliding-elastic` | `contact/sliding_elastic.py` | Penalty, one pass, no friction, `tension` 1, quad4 primary, tri3 or quad4 secondary on a fixed rigid body. Candidate facets from a `wp.Mesh` hierarchy of the target, each tested in double precision. Since December 7, 2026 also `laugon` AUGLAG or 1 (`SlidingElasticAugmented`, handoff AM, part AM2): a multiplier per integration point, `augment` as FEBio's (section 3), the release beyond `search_radius`, the multipliers kept, restored on a failed time step and in the restart record; `smooth_aug` 1 on shells read as FEBio runs it (every multiplier zero), refused on a primary of solids. The interface may be declared in a later step. The adjoint refuses the augmented term by name (section 8) |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py` | Strain as a kernel on the State; gap and pressure per facet |
 
 ## 5. Initial explorations
@@ -79,7 +130,7 @@ Read from the source at `e4df3f8` (4.13.0).
 | ID | Decision | Options | Proposed | For |
 | --- | --- | --- | --- | --- |
 | F1 | Slide-line tangent. FEBio's stiffness `eps w c c^T (I - t t^T)` is the derivative only inside a segment of a fixed line with no multiplier | (a) FEBio's. (b) The exact Hessian of the constraint energy | (b) by default, (a) as a setting; and whether FEBio would take the exact form. Built so (`slide_line_tangent`). **Settled, December 2, 2026:** FEBio has the linearization of the force since its commit `e71ed38` (Steve Maas, issue 70), so (b) is FEBio's value; (a) stays as `"febio-4.13"` ([below](#febio-with-the-corrected-slide-line-stiffness)) | Steve |
-| F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case). Built as (b), with no setting for (a); still open | Steve, Jeff |
+| F2 | Sliding-elastic tangent | (a) Transcribe FEBio's slip-branch stiffness. (b) The exact derivative of FEBio's force with the facet held | (b). Converged results agree; iteration counts do not (45 against 55 on the reference case). With the augmented Lagrangian (December 7, 2026) the gap in iterations is larger: 197 against FEBio's 412 on `se_al_patch_to_target`, 45 against 67 on `se_al_smooth_shells`; the augmentation reports agree pass by pass (section 7). Built as (b), with no setting for (a); still open | Steve, Jeff |
 | F3 | The search window. FEBio takes candidates from an octree within the search radius | A facet counts if its ray parameter lies within the search radius on both sides | To confirm against FEBio's intent; it is this draft's reading | Steve |
 | F4 | A fixed rigid body | (a) Geometry only. (b) Wait for rigid bodies (decision B1 of [constraints.md](constraints.md)) | (a) now; (b) is not needed by any FINESSE input. Built as (a); still open | Steve |
 | F5 | Jumps at a change of facet (section 8) | (a) As FEBio. (b) A smoothed projection for optimization, as the smooth contact tier does for the potential | (a) for results compared with FEBio; (b) to explore before gradients on valve-size runs are relied on | Jeff, Warp team |
@@ -88,18 +139,53 @@ Read from the source at `e4df3f8` (4.13.0).
 
 ## 7. Verification
 
-FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all generated geometry.
+FEBio 4.13.0 at `e4df3f8`. References in `references/small_problems`, all generated geometry. The `se_al_` references come from the build with MKL 2024.2 Pardiso (section 3), with FEBio's augmentation reports in `febio/se_al_reports.json`; measured on CPU and an RTX 6000 Ada (`tests/test_sliding_elastic_auglag.py`). Dynamic runs: [below](#in-a-dynamic-run-december-8-2026).
 
 | Case | What it exercises | Agreement with FEBio |
 | --- | --- | --- |
 | `sh_annulus_map` | Boundary nodes following per-node maps | Displacement 6e-13, stress 1.5e-12, FEBio's iteration counts |
 | `sl_fixed_curve`, `sl_moving_curve` | Slide line to a fixed and to a deformable line | With the stiffness of FEBio 4.13.0 (`"febio-4.13"`): 4e-12 and FEBio's iteration counts (105, 111). With the exact tangent: 1.5e-9, 47 iterations |
+| `sl_al_fixed_curve`, `sl_al_moving_curve` | The slide line by augmented Lagrangian, `tolerance` 0.01, against FEBio at `e71ed38` with MKL Pardiso (`febio_dev/`) | Every one of FEBio's 96 and 75 reports (`normal force`, `gap function`) within 4.6e-7; displacement and stress within 4.1e-12; 330 and 284 iterations against FEBio's 331 and 285, one time step of each differing by one where the residual is at round-off beside `min_residual`, as on `sl_smooth_step`. The smallest gap reached is 9.2e-3 and 7.2e-3 mm, where the direction of the force is well defined; neither case approaches zero gap. Suite `co61` (augmented, a rigid body) was not run: the suite is not on the workstation |
 | `sl_smooth_step` | A penalty on a `SMOOTH STEP` curve | 1e-10 at every step, FEBio's iteration counts |
 | `se_patch_to_target`, `_flipped` | Shape enforcement on a tri3 target, either orientation | Displacement 8e-11, stress 4e-10, gap 7e-13; strain components 1.2e-11, principal strains 8e-10 |
 | `se_patch_to_quad_target` | The same on bilinear quad4 facets | Displacement 1e-10 |
+| `se_al_patch_to_target`, `se_al_patch_to_quad_target` | The augmented Lagrangian, `smooth_aug` 0, `tolerance` 0.1; the first two time steps end at `maxaug` | Every one of FEBio's 53 augmentation reports, in order: `D multiplier` within 2.9e-6 and 4.3e-7 of FEBio's (relative), `maximum gap` within 7e-8. Logged values within 3e-7 (tri3) and 2.9e-6 (quad4) of the largest of each record. Iterations 197 and 201 against FEBio's 412 and 414 (decision F2). Pressure and gap are those of the last residual of a time step, before its last augmentation, as FEBio's `m_Ln` |
+| `se_al_smooth_shells` | `smooth_aug` 1 on shells | FEBio's 10 reports (`D multiplier` 0); displacement equal to the penalty run of `se_patch_to_target` to the last digit, as in FEBio |
+| `se_al_dome_gaptol` | `tolerance` 0, `gaptol` 0.02 on a dome target that meets the pinned edges, so the whole patch can reach it: six passes in the first time step, one in each after | FEBio's 15 reports within 3.6e-7; logged values within 6.3e-9 |
+| `se_al_two_steps` | The penalty interface in step 1, an augmented one declared in step 2 (section 3) | FEBio's 20 reports within 3.8e-7; displacement and stress within 2.5e-9 in both steps. FEBio's `face_data` of step 2 holds the step-1 interface's last values (section 3); this code writes zeros for that surface in step 2, as for any interface that does not act. Compared in step 1 only. Not changed here |
+| `se_plot_patch_to_target`, `se_al_plot_patch_to_target` | `se_patch_to_target` and `se_al_patch_to_target` with `contact force`, `contact pressure`, `contact traction` and `contact gap` in the plot file, which is kept with the reference (part AM4) | At every state: the penalty form to single precision, the augmented within 3e-7 of the largest value; FEBio's `contact force` on the target is minus that on the patch, and zero at time zero. `Term.nodal_force` summed over the patch equals `contact force` to 1e-12; after the last augmentation it is the force with the multipliers from before it ([output.md](output.md), section 3.10; `tests/test_sliding_elastic_outputs.py`) |
 | `FINESSE_HLHS.feb`, project 137 | A published patient input, end to end | Section 1. Not stored in the repository: patient-derived |
 
 The suite has no problem with `slide-line`, with the tension flag, or with a prescribed value from a nodal map.
+
+### In a dynamic run (December 8, 2026)
+
+The FINESSE inputs are dynamic, so the augmented Lagrangian was checked in dynamic runs with FINESSE's solver settings (`dtol` 1e-7, `etol` 1e-12, a fixed time step of 5e-5, no auto-stepper) on Lee-Sacks shells pulled to a tri3 target with `tension` 1, `tolerance` 0.1 and `smooth_aug` 0. The inputs are written by `generate_sliding_auglag_dynamic.py`, with references from the build with MKL Pardiso at `e4df3f8` and FEBio's reports in `febio/se_al_dyn_reports.json`. They were measured on CPU and on a Quadro RTX 8000 with the same numbers (`tests/test_sliding_elastic_auglag.py`, `DynamicAgainstFEBio`).
+
+| Case | What it exercises | Agreement with FEBio |
+| --- | --- | --- |
+| `se_dyn_cantilever` | The penalty form: two shells pinned at one edge and pulled to the target, 100 steps | Logged values within 1.4e-9 (displacement), 3.3e-9 (contact), 2.7e-8 (strain) |
+| `se_al_dyn_cantilever` | The same with `laugon` 1, 40 steps; augmentation in every time step | Each of FEBio's 121 reports: `D multiplier` within 4.6e-7, `maximum gap` within 2.9e-7. Logged values within 2.6e-8 |
+| `se_al_dyn_late` | A penalty of zero for half the run and then ramped, a wide target | Each of FEBio's 132 reports within 4.4e-7. Logged values within 1.2e-8 |
+| `se_al_dyn_patch_maxaug2` | A 6 by 6 patch pinned on its edges to a bump target, `maxaug` 2, so time steps end at `maxaug` | Each of FEBio's 39 reports within 4.4e-7. Logged values within 2.6e-8 |
+| `se_al_dyn_cantilever_long` | `se_al_dyn_cantilever` run to 0.005 | FEBio stops with a negative Jacobian at its attempt at 0.0024. This code fails at the same time step, after the same 158 reports, each within 4.6e-7. No reference is stored, since `make_references.py` writes none for a failed run. The time and the reports are in the reports file |
+
+Two things that first made the codes differ, and the cases built to avoid them:
+
+- **A target that ends close to the shells' edge.** When the target overhangs the shells by less than a step's motion, the facets each code finds near the edge differ (decision F3). The cases use a target that overhangs by the shell size.
+- **An iterate with a negative Jacobian in FEBio.** FEBio's iteration can pass through an iterate with a negative Jacobian and recover. With the exact tangent here the iterates differ (decision F2), so FEBio's then cut time step is not reproduced. The cases are gentle enough that FEBio has no such iterate.
+
+**With the auto-stepper.** The runs can't be compared report by report. The step sizes follow the iteration counts, which differ (decision F2).
+
+**Augmentation in every time step of a dynamic run can be unstable.** This happens in FEBio as well as here, at the same time (`se_al_dyn_cantilever_long`).
+
+**On the FINESSE valves (handoff AM, part AM5; not stored: patient-derived).** These are findings only. FINESSE needs manual adjustment of each input, so the valves are not a benchmark of the method.
+
+- With `laugon` 1 and `smooth_aug` 1, the run is the penalty run, as on `se_al_smooth_shells`.
+- With `laugon` 1 and `smooth_aug` 0, the runs diverge after the penalty switches on, in FEBio as here.
+- With `gaptol`, a run can't proceed: the gap tolerance can't be met while the penalty curve is zero.
+
+The penalty form runs all three valves (section 5) and stays the form for FINESSE. The augmented Lagrangian stays as FEBio's feature, verified on the cases above.
 
 ### FEBio with the corrected slide-line stiffness
 
@@ -124,13 +210,14 @@ On the first, second and fourth case FEBio at `e71ed38` takes the iterations of 
 | Strain as an objective | `BrickDomain.lagrange_strain(state)` on a tape |
 | The jump at a change of facet | A point keeps its facet while the ray meets it within `search_tol`, on the plane of that facet extended, and then takes another. The gap changes by a small step there. With a tri3 target the normal also jumps between facets. FEBio does the same. On the public HLHS input the forward run converges at `dtol` 1e-3 and stops converging partway at 1e-7. This limits how tightly a gradient on such a run can be checked, and is the reason for decision F5 |
 | Through a whole valve run | The HLHS input as published, FEBio's contact form, the input's own tolerances; output: the mean first principal Lagrange strain at the end. Forward run 35 s; one reverse sweep 22 s for the derivative with respect to all 159 parameters (4 material, 151 nodal forces, the pressure, 3 penalties). Against central differences of whole runs: the pressure to 0.4 percent, the nodal forces together to 1.1 percent. For a penalty the output carries jitter of about 1e-4 from changes of facet, as large as its whole change for steps up to 5 percent, so a difference quotient is only steady at steps of 10 to 20 percent; there the adjoint is about 10 percent lower. So the sweep gives the trend with respect to a penalty and is not confirmed more tightly than that |
+| The augmented Lagrangian | Refused by the adjoint by name (`adjoint_ready` False on `SlidingElasticAugmented`) until the design of gradients with multipliers (handoff AM, part AM6) is reviewed: what is wanted differs between an objective that does not read the enforcement force and one that is the force |
 | Not yet | The nodal map as a design variable; gradients with respect to the target geometry; a gradient through the capped runs |
 
 ## 9. Reserved
 
-- Friction, augmented Lagrangian, shell bottoms. Two passes, `auto_penalty`, an offset and `tension` 0 are built since December 2, 2026 for a secondary surface that can move, in a term of its own with FEBio's stiffness (`contact/sliding_pair.py`; [contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)); the term of this note keeps the fixed rigid target, with its exact tangent, unchanged.
+- Friction, shell bottoms; `smooth_aug` 1 on a primary of solid elements. Two passes, `auto_penalty`, an offset and `tension` 0 are built since December 2, 2026 for a secondary surface that can move, in a term of its own with FEBio's stiffness (`contact/sliding_pair.py`; [contact.md](contact.md#sliding-elastic-between-two-deformable-bodies)); the term of this note keeps the fixed rigid target, with its exact tangent, unchanged.
 - tri3 primary facets.
-- Three-node edges; `seg_up`; augmented Lagrangian for the slide line (the multiplier is in the force and the tangent; the run path has no augmentation loop).
+- Three-node edges; `seg_up`.
 - Rigid bodies that move, rigid loads and joints.
 - General math expressions for prescribed values.
 

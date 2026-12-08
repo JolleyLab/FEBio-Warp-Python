@@ -336,7 +336,8 @@ class CoverageTests(unittest.TestCase):
             ("tension", 0, "tension = 0"),
             ("fric_coeff", 0.1, "fric_coeff"),
             ("two_pass", 1, "two_pass"),
-            ("laugon", "AUGLAG", "augmented Lagrangian"),
+            # AUGLAG is read since December 2026 (tests/test_sliding_elastic_auglag.py).
+            ("laugon", "2", "laugon '2'"),
         ):
             _, model = load()
             contact(model).set(tag, value)

@@ -52,6 +52,9 @@ KEEP_FILES = (
     "ch_truss_chords",
     "ch_spring_zero_lengths",
     "bk_surface_reaction_force",
+    # The contact outputs of sliding-elastic in both forms (generate_sliding_auglag.py).
+    "se_plot_patch_to_target",
+    "se_al_plot_patch_to_target",
     "bm_cantilever_3d",
     "bm_spun_arm",
     "bm_retry_one_element",

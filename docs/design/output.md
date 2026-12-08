@@ -7,7 +7,7 @@ Template for discussion, November 29, 2026 (v0.3). v0.3 has a first registry in 
 ## 1. Summary
 
 - **One table says what is written.** `output/registry.py` maps FEBio's plot variable name to its dictionary section, type, storage format and producer. The plot file writer, the VTKHDF writer and the coverage report read it.
-- **Twenty plot variables were written when this note was revised, 27 on December 4, 2026, and 41 on December 6**: the four beam variables, `rotation`, `nodal acceleration` and `element strain energy` came on December 4, the ten rigid body variables and `contact traction` (section 3.7) and the element `velocity`, `acceleration` and `strain energy density` (section 3.9) on December 6. The twenty: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
+- **Twenty plot variables were written when this note was revised, 27 on December 4, 2026, 41 on December 6 and 42 on December 8**: the four beam variables, `rotation`, `nodal acceleration` and `element strain energy` came on December 4, the ten rigid body variables and `contact traction` (section 3.7) and the element `velocity`, `acceleration` and `strain energy density` (section 3.9) on December 6, `contact force` (section 3.10) on December 8. The twenty: the eight the open mitral closure input requests, `reaction forces`, ten more that a user of FEBio Studio would add to a valve model, and `surface reaction force` for the device path (since November 30, 2026). Section 3 lists them. A variable the results hold no data for is not listed in a file.
 - **Log data is written as FEBio writes it** (`output/logdata.py`): `node_data`, `element_data`, `face_data`, `surface_data`, `rigid_body_data` and `rigid_connector_data`, to the files the records name or to the log file. The command line `run` writes them beside the plot file, which it did not do before (section 3.3).
 - **The closure input reports no output as "not written"**, and its written files agree with FEBio's within about 1 percent in the published measures (section 6).
 - **Outputs follow FEBio's definitions**, also where they surprise: the gap of a contact potential is not the smallest distance (section 3.2), and the element log names `Ux`, `Uy`, `Uz` are stretches, not displacements (section 3.3).
@@ -204,7 +204,7 @@ December 6, 2026, Handoff AG, piece AG1. Read from FEBio develop at `a2a2bda` (`
 | `rigid force`, `rigid torque` | plot, domain, region | The reaction on the body (`m_Fr`, `m_Mr`); for a body the input moves, minus the forces assembled on its nodes, and the moment about its center | yes |
 | `rigid_body_data` | log | The 40 names `x` ... `EulerZ` of the bodies of the material IDs given (all rigid materials without items) | yes |
 | `rigid_connector_data` | log | The 12 names `RCFx` ... `RCthz`; the items are places among FEBio's nonlinear constraints | yes; refused for a model with a Constraints section, whose numbers would not be FEBio's |
-| `contact traction` | plot, surface | The traction of the interface at the facet's points, averaged | yes for `contact potential`, `sticky`, frictionless `sliding-elastic`; `tied-elastic` written, not compared; `sliding-elastic` with friction not written |
+| `contact traction` | plot, surface | The traction of the interface at the facet's points, averaged | yes for `contact potential`, `sticky`, frictionless `sliding-elastic` (between two moving surfaces, and since December 8 against a fixed target in both forms, section 3.10); `tied-elastic` written, not compared; `sliding-elastic` with friction not written |
 | `contact_traction` | log, face | Not the plot variable: the stress of the solid element under the facet times the normal (`FEContactSurface::GetSurfaceTraction`), so zero on a shell or rigid facet | zero on those, as FEBio; refused on a facet of a solid part |
 
 What FEBio does that is followed:
@@ -269,6 +269,22 @@ The three-field block's static step converges linearly in both codes (FEBio's da
 
 Gradients. F and the positions at the points are kernels on the State with their inputs and outputs declared, as the strain is, so an objective can be built on them on a tape; the velocity and acceleration at the points are the same interpolation kernel on `State.domain_v` and `State.a_mass`. No gradient test covers them yet. The run path takes their means for output only, on the device.
 
+### 3.10 Contact force, and the nodal force of a term
+
+December 8, 2026 (handoff AM, part AM4). Read in FEBio at `e4df3f8`: `FEPlotContactForce`, `FEPlotContactPressure`, `FEPlotContactTraction` (`FEBioMech/FEBioMechPlot.cpp`) and `FESlidingElasticSurface::GetContactForce`, `GetContactTraction`, `FESlidingElasticInterface::LoadVector` and `UpdateContactPressures`.
+
+| Name | Kind | What it is | Built for |
+| --- | --- | --- | --- |
+| `contact force` | plot, surface, region (`PLT_VEC3F`, `FMT_REGION`) | One vector per surface of an active interface, `GetContactForce`. For `sliding-elastic` `m_Ft`, which `LoadVector` zeroes and then sums: on the primary surface the force at its nodes, the sum over the points with `pn` not zero of `t J w`; on the secondary the force at its nodes, minus that in one pass. Not a nodal field; FEBio writes no nodal contact force | `sliding-elastic` against a fixed target, penalty and augmented (`contact/sliding_elastic.py`). Other interfaces do not give it yet, so the variable has no data on their surfaces |
+| `contact pressure` | plot, surface, item | The mean over the facet's points of `m_Ln`, which `UpdateContactPressures` sets to `Lm + eps g` (the multiplier in it) in every update | as before; with the multiplier since December 7 |
+| `contact traction` | plot, surface, item | The mean over the facet's points of `m_tr`, set with `m_Ln`: `-nu Ln` in the slip branch, the only one without friction | as the row of section 3.7 |
+
+After the last augmentation of a time step FEBio does not update again: the three variables hold the values of the last residual, with the multipliers from before the augmentation (`m_Ft` from the last `LoadVector`, `m_Ln` and `m_tr` from the last update). `SlidingElasticAugmented.surface_data` keeps those. At time zero FEBio writes zero force, pressure and traction (`m_Ft` is zero until `LoadVector` runs, and the penalty's load curve is zero there in these inputs), and the gap of the undeformed model.
+
+**The nodal force of a term.** `Term.nodal_force(state)` (assembly/system.py) gives the force a term applies at the nodes, by entry of the field table, in the residual's sign: by default the term's residual into zeros after an update at `state`. A term whose last residual differs from an evaluation now overrides it: `SlidingElasticAugmented` after an augmentation gives the force of the last residual, with the multipliers from before it, which is the force in equilibrium at the converged iterate. Its sum over the primary surface is `contact force`, to round-off. It is what the private package's `recover.enforcement_force` computes through the residual; FEBio has no such output.
+
+Compared with FEBio's plot files of `se_plot_patch_to_target` (penalty) and `se_al_plot_patch_to_target` (augmented), the two inputs of section 7 of [shape_enforcement.md](shape_enforcement.md) with the four contact variables, from the build with MKL Pardiso at `e4df3f8`, at every state. The penalty form agrees to single precision (largest difference 2e-8 of the largest value, the contact force the same single-precision numbers); the augmented form within 3e-7, the agreement of the run itself (the iterates differ, decision F2 of shape_enforcement.md). `tests/test_sliding_elastic_outputs.py`, CPU and CUDA.
+
 ## 4. How it is built
 
 | Topic | Proposed in v0.2 | Built |
@@ -312,6 +328,7 @@ All four are open. "Built as" is what the code does while they are.
 | Plot and output levels per step | FEBio's plot files, logs and data files of the four `bk_levels_*` cases | State and record times equal; values 1e-9 (log), single precision (plot) | `test_output_levels.py` |
 | VTKHDF | Read back with `vtkHDFReader` | Equal to the results | `test_valve_outputs.py` |
 | Rigid body and connector data, `contact traction` | FEBio develop's files of `ou_rigid_lock`, `ou_strip_moved_block`, `ou_clip_a` | Log 6e-7 of a column's largest value or better; plot single precision (section 3.7) | `test_clip_outputs.py` |
+| `contact force`, `contact pressure`, `contact traction`, `contact gap` of `sliding-elastic` against a fixed target, penalty and augmented; the sum of `Term.nodal_force` | FEBio's plot files of `se_plot_patch_to_target` and `se_al_plot_patch_to_target` (MKL Pardiso, `e4df3f8`) | Penalty: single precision (2e-8 of the largest value). Augmented: 3e-7. The sum of the nodal force equals `contact force` to 1e-12 | `test_sliding_elastic_outputs.py` |
 | `Fxx` to `Fzz`, `x`, `y`, `z` of element_data; `ax`, `ay`, `az`; `velocity`, `acceleration`, `strain energy density` | FEBio develop's logs and plot files of the five `oe_` cases, and its plot files of suite `dy10` and `dy14` | Section 3.9 | `test_element_outputs.py` |
 
 All on CPU and on CUDA. `vo_fold_with_chords` is a new small case: the folded shell strip of `sh_self_contact_fold` with three springs in two discrete sets and the Output section of the closure input. Its reference is FEBio 4.13.0 (source build at `e4df3f8`, no MKL): the log records, the plot file and the data files. Tolerances are those of single precision (plot) and of two Newton solutions converged separately (log), not of round-off.
@@ -335,7 +352,7 @@ With FEBio's form of the contact potential (`contact="febio"`, now `"febio-4.13"
 
 ## 7. Open and reserved
 
-- **More names.** Not written, and each needs a value the terms do not hold yet: `contact force`; `contact traction` of `sliding-elastic` with friction; `discrete element strain energy`; the other stress and strain measures of the log (`Sx`, `Pxx`, `hx`); `fiber stretch`. (`ax`, `ay`, `az`, `strain energy density`, `sed` and `Fxx` to `Fzz` are written since; section 3.9.) A name that is not written is reported by `inspect`, and the run proceeds.
+- **More names.** Not written, and each needs a value the terms do not hold yet: `contact force` of interfaces other than `sliding-elastic` against a fixed target (section 3.10; between two moving surfaces it needs the sum of both passes); `contact traction` of `sliding-elastic` with friction; `discrete element strain energy`; the other stress and strain measures of the log (`Sx`, `Pxx`, `hx`); `fiber stretch`. (`ax`, `ay`, `az`, `strain energy density`, `sed` and `Fxx` to `Fzz` are written since; section 3.9.) A name that is not written is reported by `inspect`, and the run proceeds.
 - **A file has not been opened in FEBio Studio** (section 3.5).
 - **`Lagrange strain` of solids through `warp.fem`** (`solids="warp.fem"`). On the default route a tet4 part has it since December 2, 2026 (against the closed form of one deformation gradient per element, `tests/test_tet4_dedicated.py`; not against a FEBio plot file).
 - **Streaming** results to the writer (O3).

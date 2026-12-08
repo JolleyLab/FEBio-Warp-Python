@@ -410,6 +410,14 @@ register(
 # FEContactSurface::GetContactArea. For a contact potential, the current
 # area of the points with a nonzero traction.
 register(PlotVariable("contact area", "FEPlotContactArea", "surface", PLT_FLOAT, FMT_REGION, _surface("contact area")))
+# FEPlotContactForce(PLT_VEC3F, FMT_REGION): one vector per contact surface,
+# FEContactSurface::GetContactForce. For `sliding-elastic` m_Ft, the sum of
+# the forces LoadVector assembles at the surface's nodes
+# (contact/sliding_elastic.py); the nodal forces themselves are
+# `Term.nodal_force`, which FEBio does not write.
+register(
+    PlotVariable("contact force", "FEPlotContactForce", "surface", PLT_VEC3F, FMT_REGION, _surface("contact force"))
+)
 # The other spring variables (FEPlotDiscreteElement*, FMT_ITEM, discrete
 # domains only). Lengths are between the node positions; the percent
 # elongation is the fraction (L - L0) / L0; the signed force is F . e.

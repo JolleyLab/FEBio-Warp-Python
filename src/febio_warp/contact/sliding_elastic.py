@@ -76,11 +76,51 @@ Different, and why
     the same double precision test; `search = "all"` tries every facet
     instead and chooses the same one.
 
+Augmented Lagrangian (`laugon` AUGLAG or 1; `SlidingElasticAugmented`, handoff AM, part AM2)
+    FESlidingElasticInterface::Augment, frictionless, one pass, `tension` 1,
+    read at e4df3f8 (docs/design/shape_enforcement.md, section 3, "The
+    augmented Lagrangian of the two terms"). Each integration point has a
+    multiplier Lm, zero at the start, in the traction above (the kernels
+    have carried it from the start; the tangent's `pn dA` is its geometric
+    part, so the tangent stays the exact derivative). After a converged
+    iteration, with g the gaps of that iterate and eps the penalty at this
+    time:
+
+      skip         `tolerance` <= 0 and `gaptol` <= 0: converged, nothing
+                   changes
+      update       smooth_aug 0: Lm <- Lm + eps g at every point, on every
+                   pass, also the one that reports converged. smooth_aug 1
+                   on a primary of shells: Lm <- 0 (FEBio's traction from
+                   the stress of the solid under a facet is zero for a
+                   facet that has none, FEContactSurface::GetGPSurfaceTraction)
+      norms        normL0, normL1: sums of squares of Lm before and after,
+                   no square root; lnorm = |(normL1 - normL0) / normL1|
+                   (the absolute difference for normL1 = 0); maxgap the
+                   largest |g|
+      convergence  not converged if gaptol > 0 and maxgap > gaptol, or if
+                   tolerance > 0 and lnorm > tolerance, or while naug <
+                   minaug; converged once naug >= maxaug
+      release      in every update (ProjectSurface): a point with no
+                   projection, or with g > search_radius (FEBio's gap is
+                   positive into the target), loses its projection and its
+                   multiplier. The penalty form does not apply the second
+                   test (it is not part of what the penalty term was
+                   compared on)
+      history      the multipliers of the last converged time step are
+                   kept, restored when a time step is tried again
+                   (FEBio serializes m_Lmd), and in the restart record
+
+    FEBio projects the surface again after the pass with the segment update
+    forced; here every update projects, so the next one does the same.
+    smooth_aug 1 on a primary facet of a solid element is refused: it needs
+    FEBio's projection of the stress to the nodes, and no input here needs it.
+
 Not implemented
     For a fixed rigid target: tri3 primary facets; two passes; auto_penalty;
     offset; `tension` 0, which the kernels carry but no FEBio reference here
     has checked (contact/sliding_pair.py has these for a secondary surface
-    that can move). For either: friction; AUGLAG; shell bottoms; seg_up.
+    that can move). For either: friction; shell bottoms; seg_up. AUGLAG with
+    `tension` 0 or smooth_aug 1 on solids.
 """
 
 from __future__ import annotations
@@ -122,10 +162,38 @@ _FIXED_SETTINGS = {
     "tension": 1,
 }
 _READ = ("penalty", "search_tol", "search_radius", "flip_primary", "flip_secondary")
-# No effect in the case read here: augmentation settings with PENALTY, the
-# friction regularization without friction, and FEBio's choice of stiffness.
+# No effect in the case read here: augmentation settings with PENALTY (read
+# with AUGLAG), the friction regularization without friction, and FEBio's
+# choice of stiffness.
 _NO_EFFECT = ("tolerance", "gaptol", "minaug", "maxaug", "smooth_aug", "knmult", "update_penalty", "slip_tol",
               "symmetric_stiffness")  # fmt: skip
+#: `laugon` as FEBio reads it (an enum: the word or its number), and whether
+#: it is the augmented Lagrangian. FEBio's other values are refused.
+_LAUGON = {"PENALTY": False, "0": False, "AUGLAG": True, "1": True}
+#: Element types whose facets are faces of a solid (FEBio finds the element
+#: under a surface facet; GetGPSurfaceTraction reads its stress only then).
+_SOLID_TYPES = {"hex8", "hex20", "hex27", "tet4", "tet5", "tet10", "tet15", "tet20", "penta6", "penta15", "pyra5",
+                "pyra13"}  # fmt: skip
+
+
+def augmented(record) -> bool:
+    """Whether the interface is enforced by augmented Lagrangian (`laugon` AUGLAG or 1)."""
+    return _LAUGON.get(str(record.get("laugon", "PENALTY")).strip().upper(), False)
+
+
+def _on_solids(facets, model) -> bool:
+    """Whether any of `facets` (node index arrays) is a face of a solid element."""
+    owners = {}
+    for block in model.mesh.blocks:
+        if block.febio_type in _SOLID_TYPES:
+            for e, row in enumerate(block.connectivity):
+                for i in row:
+                    owners.setdefault(int(i), set()).add((block.name, e))
+    for facet in facets:
+        common = set.intersection(*(owners.get(int(i), set()) for i in facet))
+        if common:
+            return True
+    return False
 
 
 def _surface_pair(record, model):
@@ -152,8 +220,13 @@ def inspect_contact(record, model):
         return NOT_SUPPORTED, "primary facets other than quad4"
     if any(t not in ("tri3", "quad4") for t in secondary.facet_types):
         return NOT_SUPPORTED, "secondary facets other than tri3 and quad4"
-    if str(record.get("laugon", "PENALTY")).upper() not in ("PENALTY", "0"):
-        return NOT_SUPPORTED, "augmented Lagrangian"
+    laugon = str(record.get("laugon", "PENALTY")).strip().upper()
+    if laugon not in _LAUGON:
+        return NOT_SUPPORTED, f"laugon {laugon!r} (PENALTY or AUGLAG)"
+    auglag = _LAUGON[laugon]
+    smooth = auglag and int(float(record.get("smooth_aug", 0))) != 0
+    if smooth and _on_solids(primary.facets, model):
+        return NOT_SUPPORTED, "smooth_aug 1 on a primary surface of solid elements"
     for c in record.children:
         if c.tag in _FIXED_SETTINGS:
             if float(c.value) != _FIXED_SETTINGS[c.tag]:
@@ -162,17 +235,30 @@ def inspect_contact(record, model):
             return NOT_SUPPORTED, f"setting {c.tag!r}"
     if record.child("penalty") is None:
         return NOT_SUPPORTED, "no penalty"
-    return IMPLEMENTED, ("penalty with tension against a fixed rigid surface; exact tangent, not FEBio's stiffness")
+    if not auglag:
+        return IMPLEMENTED, ("penalty with tension against a fixed rigid surface; exact tangent, not FEBio's stiffness")
+    form = (
+        "smooth_aug 1 on shells: FEBio sets every multiplier to zero at each augmentation, so the run is the "
+        "penalty run"
+        if smooth
+        else "smooth_aug 0: a multiplier per integration point, augmented after each converged iteration"
+    )
+    return IMPLEMENTED, (
+        f"augmented Lagrangian with tension against a fixed rigid surface ({form}; "
+        "FESlidingElasticInterface::Augment); exact tangent, not FEBio's stiffness"
+    )
 
 
 def term(record, model, fields, device):
     """The term that reads a sliding-elastic record: `SlidingElastic` for a
-    secondary surface on a fixed rigid body, and
-    `sliding_pair.SlidingElasticPair` for one that can move."""
+    secondary surface on a fixed rigid body (`SlidingElasticAugmented` with
+    `laugon` AUGLAG), and `sliding_pair.SlidingElasticPair` for one that can
+    move."""
     from . import sliding_pair
 
     if sliding_pair.secondary_is_fixed_rigid(record, model):
-        return SlidingElastic(record, model, fields, device)
+        cls = SlidingElasticAugmented if augmented(record) else SlidingElastic
+        return cls(record, model, fields, device)
     return sliding_pair.SlidingElasticPair(record, model, fields, device)
 
 
@@ -431,15 +517,20 @@ def _add_forces(
     residual: wp.array(dtype=vec3d),
     gap: wp.array(dtype=wp.float64),
     pressure: wp.array(dtype=wp.float64),
+    area: wp.array(dtype=vec3d),
 ):
     """residual += f_k at the four nodes of each primary facet. The gap is
     taken again here from the positions, with the facet held, so a tape
-    through this kernel sees how the force follows the solution."""
+    through this kernel sees how the force follows the solution. Kept for
+    the outputs: the gap, the pressure pn and the area vector w J nu of the
+    point (zero where the point has no projection), so that the point's
+    traction is -pn nu and its force -pn w J nu."""
     f, j = wp.tid()
     p = 4 * f + j
     k = hit[p]
     gap[p] = wp.float64(0.0)
     pressure[p] = wp.float64(0.0)
+    area[p] = vec3d()
     if k < 0:
         return
     r, _g1, _g2, A = _point(X, u, facets[f], H[j], Gr[j], Gs[j], sign)
@@ -447,12 +538,44 @@ def _add_forces(
     g, _m = _gap(X, targets[k], where[p], r, nu)
     pn = multiplier[p] + penalty[0] * factor[0] * g
     gap[p] = g
+    area[p] = weight[j] * A
     if tension == 0 and pn <= wp.float64(0.0):
         return
     pressure[p] = pn
     force = -(weight[j] * pn) * A  # t J w, with t = -pn nu and A = nu J
     for a in range(4):
         wp.atomic_add(residual, facets[f][a], H[j][a] * force)
+
+
+@wp.kernel
+def _release(
+    X: wp.array(dtype=vec3d),
+    u: wp.array(dtype=vec3d),
+    facets: wp.array(dtype=wp.vec4i),
+    H: wp.array(dtype=wp.vec4d),
+    Gr: wp.array(dtype=wp.vec4d),
+    Gs: wp.array(dtype=wp.vec4d),
+    sign: wp.float64,
+    targets: wp.array(dtype=wp.vec4i),
+    radius: wp.float64,
+    where: wp.array(dtype=wp.vec2d),
+    hit: wp.array(dtype=wp.int32),
+    multiplier: wp.array(dtype=wp.float64),
+):
+    """The release of ProjectSurface with `tension` 1 (augmented form): a
+    point with no projection, or whose gap exceeds the search radius, loses
+    its projection and its multiplier (ReleaseContactPoint). Selection only."""
+    f, j = wp.tid()
+    p = 4 * f + j
+    k = hit[p]
+    if k < 0:
+        multiplier[p] = wp.float64(0.0)
+        return
+    r, _g1, _g2, A = _point(X, u, facets[f], H[j], Gr[j], Gs[j], sign)
+    g, _m = _gap(X, targets[k], where[p], r, wp.normalize(A))
+    if g > radius:
+        hit[p] = -1
+        multiplier[p] = wp.float64(0.0)
 
 
 @wp.kernel
@@ -588,6 +711,7 @@ class SlidingElastic(Term):
         self.where = wp.zeros(4 * self.count, dtype=wp.vec2d, device=device)
         self.gap = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         self.pressure = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
+        self.area = wp.zeros(4 * self.count, dtype=wp.vec3d, device=device)
         self.multiplier = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         penalty = record.child("penalty")
         lc = penalty.attrs.get("lc")
@@ -633,7 +757,7 @@ class SlidingElastic(Term):
             _add_forces,
             dim=(self.count, 4),
             inputs=[self.X, state.u, *self._shape(), self.weight, self.sign, *self._law()],
-            outputs=[out, self.gap, self.pressure],
+            outputs=[out, self.gap, self.pressure, self.area],
             device=self.device,
         )
 
@@ -654,21 +778,56 @@ class SlidingElastic(Term):
     # -- beyond Term ---------------------------------------------------------
 
     def surface_data(self, state: State | None = None) -> dict:
-        """FEBio's surface outputs by surface name: the gap and the pressure
-        of `results` on the primary surface, and zeros on the secondary,
-        which is what FEBio writes for it in a single pass (seen in a FEBio
-        4.13.0 plot file of se_patch_to_target).
+        """FEBio's surface outputs by surface name, as FEBio writes them in a
+        single pass (seen in FEBio plot files of se_patch_to_target, 4.13.0
+        and e4df3f8):
 
-        With `state`, the gap and the pressure are evaluated at it first.
-        They are written by `residual`, which has not run for the state at
-        time zero; FEBio has the gap of the undeformed model there."""
+            contact gap,       per facet, the means of `results`; zeros on
+            contact pressure   the secondary
+            contact traction   per facet, the mean over the points of
+                               m_tr = -nu Ln (FESlidingElasticSurface::
+                               GetContactTraction; UpdateContactPressures
+                               sets m_tr so in the slip branch, which is
+                               the only one without friction); zeros on the
+                               secondary
+            contact force      one vector per surface, m_Ft, which
+                               LoadVector sums over the points with pn not
+                               zero: on the primary the sum of -pn w J nu,
+                               the force the residual adds at the primary
+                               nodes; on the secondary minus that, the sum
+                               of the forces FEBio adds at its nodes (the
+                               shape functions of the secondary facet sum
+                               to one). Not FEBio's other interfaces: their
+                               m_Ft is theirs.
+
+        With `state`, the values are evaluated at it first. They are written
+        by `residual`, which has not run for the state at time zero; FEBio
+        has the gap of the undeformed model there, and zero pressure,
+        traction and force (the load curve of the penalty is zero there in
+        these inputs, and FEBio's m_Ft is zero until LoadVector runs)."""
         if state is not None:
             self.residual(state, None, wp.zeros(self.n, dtype=wp.vec3d, device=self.device))
         mine = self.results()
+        pressure = self.pressure.numpy()
+        area = self.area.numpy()
+        length = np.linalg.norm(area, axis=1)
+        nu = np.divide(area, length[:, None], out=np.zeros_like(area), where=length[:, None] > 0)
+        traction = (-pressure[:, None] * nu).reshape(self.count, 4, 3).mean(axis=1)
+        force = -(pressure[:, None] * area).sum(axis=0)
         zeros = np.zeros(self._secondary_facets)
         return {
-            self.surface_names[0]: {k: mine[k] for k in ("contact gap", "contact pressure")},
-            self.surface_names[1]: {"contact gap": zeros, "contact pressure": zeros.copy()},
+            self.surface_names[0]: {
+                "contact gap": mine["contact gap"],
+                "contact pressure": mine["contact pressure"],
+                "contact traction": traction,
+                "contact force": force,
+            },
+            self.surface_names[1]: {
+                "contact gap": zeros,
+                "contact pressure": zeros.copy(),
+                "contact traction": np.zeros((self._secondary_facets, 3)),
+                "contact force": -force,
+            },
         }
 
     def results(self) -> dict:
@@ -682,3 +841,162 @@ class SlidingElastic(Term):
             "contact pressure": pressure.mean(axis=1),
             "active points": int((self.hit.numpy() >= 0).sum()),
         }
+
+
+class SlidingElasticAugmented(SlidingElastic):
+    """One "sliding-elastic" interface with tension against a fixed rigid
+    surface, with `laugon` AUGLAG (or 1).
+
+    The traction is t = -(Lm + eps g) nu with Lm the multiplier of the
+    integration point; force and tangent are those of `SlidingElastic`,
+    which carry Lm. `augment` is FESlidingElasticInterface::Augment; the
+    release and the history are in the module docstring ("Augmented
+    Lagrangian").
+
+    Args:
+        record: The <contact type="sliding-elastic"> Record.
+        model: The Model, for the surface pair and the load curve.
+        fields: The field table.
+        device: The Warp device.
+    """
+
+    #: Gradients with multipliers are not built (handoff AM, part AM6: the
+    #: derivative wanted depends on the objective and is designed first).
+    adjoint_ready = False
+    adjoint_refusal = (
+        "augmented Lagrangian enforcement: gradients with multipliers are not designed yet "
+        "(docs/design/shape_enforcement.md, section 8)"
+    )
+
+    def __init__(self, record, model, fields, device):
+        super().__init__(record, model, fields, device)
+        # FEBio's defaults (the constructor of FESlidingElasticInterface).
+        self.tolerance = float(record.get("tolerance", 0.1))
+        self.gaptol = float(record.get("gaptol", 0.0))
+        self.minaug = int(float(record.get("minaug", 0)))
+        self.maxaug = int(float(record.get("maxaug", 10)))
+        #: smooth_aug 1 (on shells only; `inspect_contact` refuses it on solids).
+        self.smooth = int(float(record.get("smooth_aug", 0))) != 0
+        #: The multipliers of the last converged state.
+        self._kept_multiplier = wp.clone(self.multiplier)
+        #: The multipliers of the last residual, before the last augmentation.
+        self._pass_multiplier = wp.clone(self.multiplier)
+        #: What each augmentation found: (naug, lnorm, maxgap, converged),
+        #: the two numbers FEBio logs as `D multiplier` and `maximum gap`.
+        #: A skipped augmentation (both tolerances zero) adds nothing.
+        self.augment_log = []
+        # Whether an augmentation has been made since the last update: the
+        # gap and pressure of the last residual are then FEBio's outputs.
+        self._augmented_since_update = False
+
+    # -- Term ----------------------------------------------------------------
+
+    def update(self, state: State) -> int:
+        """The projection of `SlidingElastic.update`, then FEBio's release."""
+        self._augmented_since_update = False
+        status = super().update(state)
+        wp.launch(
+            _release,
+            dim=(self.count, 4),
+            inputs=[self.X, state.u, *self._shape(), self.sign, self.targets, self.search_radius, self.where],
+            outputs=[self.hit, self.multiplier],
+            device=self.device,
+        )
+        return status
+
+    def augment(self, state: State, naug: int) -> bool:
+        """FESlidingElasticInterface::Augment at the converged iterate
+        `state`, with the gaps of the last residual (zero at a point without
+        a projection). See the module docstring."""
+        if self.tolerance <= 0.0 and self.gaptol <= 0.0:
+            # "Augmentation skipped since tolerance is zero."
+            return True
+        eps = float(self.penalty.numpy()[0]) * float(self.factor.numpy()[0])
+        Lm = self.multiplier.numpy()
+        g = self.gap.numpy()
+        lm = np.zeros_like(Lm) if self.smooth else Lm + eps * g
+        normL0 = float(np.sum(Lm * Lm))
+        normL1 = float(np.sum(lm * lm))
+        maxgap = float(np.max(np.abs(g))) if len(g) else 0.0
+        lnorm = abs((normL1 - normL0) / normL1) if normL1 != 0.0 else abs(normL1 - normL0)
+        converged = True
+        if self.gaptol > 0.0 and maxgap > self.gaptol:
+            converged = False
+        if self.tolerance > 0.0 and lnorm > self.tolerance:
+            converged = False
+        if naug < self.minaug:
+            converged = False
+        if naug >= self.maxaug:
+            converged = True
+        # The update is made on every pass, also the one that has converged.
+        wp.copy(self._pass_multiplier, self.multiplier)
+        self.multiplier.assign(lm)
+        self._augmented_since_update = True
+        self.augment_log.append((naug, lnorm, maxgap, converged))
+        return converged
+
+    def report(self, entry, interface: int = 1) -> str:
+        """FEBio's log lines of one entry of `augment_log`."""
+        _naug, lnorm, maxgap, _converged = entry
+        tol = f"{self.tolerance:15e}" if self.tolerance > 0 else "       ***"
+        gtol = f"{self.gaptol:15e}" if self.gaptol > 0 else "       ***"
+        return (
+            f" sliding interface # {interface}\n"
+            "                        CURRENT        REQUIRED\n"
+            f"    D multiplier : {lnorm:15e}{tol}\n"
+            f"    maximum gap  : {maxgap:15e}{gtol}\n"
+        )
+
+    def surface_data(self, state: State | None = None) -> dict:
+        """As `SlidingElastic.surface_data`, except after an augmentation:
+        FEBio's `contact pressure` is m_Ln, which UpdateContactPressures sets
+        to Lm + eps g in every update and which the last augmentation of a
+        time step does not change. So the values are those of the last
+        residual, with the multipliers from before that augmentation, and
+        are not evaluated again with the new ones. The same holds for the
+        traction (m_tr, set with m_Ln) and the contact force (m_Ft, summed
+        by the last LoadVector)."""
+        return super().surface_data(None if self._augmented_since_update else state)
+
+    def nodal_force(self, state: State, history: Any = None) -> np.ndarray:
+        """`Term.nodal_force`, except after an augmentation: the force of
+        the last residual, with the multipliers from before the
+        augmentation, which is the force in equilibrium at the converged
+        iterate and the one FEBio sums into `contact force`. Evaluated with
+        the new multipliers it would include the next pass's update. The
+        multipliers are left as the augmentation set them."""
+        if not self._augmented_since_update:
+            return super().nodal_force(state, history)
+        now = wp.clone(self.multiplier)
+        wp.copy(self.multiplier, self._pass_multiplier)
+        out = wp.zeros(len(state.u), dtype=wp.vec3d, device=self.device)
+        try:
+            self.residual(state, history, out)
+        finally:
+            wp.copy(self.multiplier, now)
+        return out.numpy().astype(np.float64)
+
+    def begin_time_step(self) -> None:
+        """A time step (or a new attempt at one) starts from the multipliers
+        of the last converged state."""
+        wp.copy(self.multiplier, self._kept_multiplier)
+
+    def commit(self, trial_history: Any) -> None:
+        wp.copy(self._kept_multiplier, self.multiplier)
+
+    def rollback(self) -> None:
+        wp.copy(self.multiplier, self._kept_multiplier)
+
+    def restart_data(self) -> dict | None:
+        """The multipliers of the last converged state, one per integration
+        point (4 per primary facet, in the order of the facets)."""
+        return {"multiplier": self._kept_multiplier.numpy().copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        """The multipliers of the converged `state`; zero for an interface
+        that does not act there (declared in a later step)."""
+        if data is None or "multiplier" not in data:
+            self._kept_multiplier.zero_()
+        else:
+            self._kept_multiplier.assign(data["multiplier"])
+        wp.copy(self.multiplier, self._kept_multiplier)

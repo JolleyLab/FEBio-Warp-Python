@@ -89,6 +89,15 @@ DOF_NAMES = ("x", "y", "z", "sx", "sy", "sz")
 ACTIVATED_AT_TIME_ZERO_ONLY = ("sliding-elastic",)
 
 
+def _fixed_rigid_target(record, model) -> bool:
+    """Whether a sliding-elastic record is read by the term against a fixed
+    rigid target (contact/sliding_elastic.py), which may be declared in a
+    later step."""
+    from .contact.sliding_pair import secondary_is_fixed_rigid
+
+    return record.type == "sliding-elastic" and secondary_is_fixed_rigid(record, model)
+
+
 def _open_components(unknown, model) -> str:
     """The open components of a body with unknowns, step by step, in words."""
     names = ("x", "y", "z", "Ru", "Rv", "Rw")
@@ -596,11 +605,19 @@ def inspect(
         for r in step.contact:
             known = contact_support(r, model) if contact_support is not None else None
             status, note = known if known is not None else (NOT_SUPPORTED, "")
-            if status == IMPLEMENTED and r.type in ACTIVATED_AT_TIME_ZERO_ONLY and step is not model.steps[0]:
+            if (
+                status == IMPLEMENTED
+                and r.type in ACTIVATED_AT_TIME_ZERO_ONLY
+                and step is not model.steps[0]
+                and not _fixed_rigid_target(r, model)
+            ):
                 # FESlidingElasticInterface::Activate projects its surfaces
-                # when the interface is activated. Here that is done for the
-                # undeformed state only, and a later start was not compared
-                # with FEBio (docs/design/steps.md, section 9).
+                # when the interface is activated (it calls Update). The term
+                # against a fixed rigid target projects in every update, the
+                # first of its step included, and was compared with FEBio
+                # declared in step 2 (se_al_two_steps, December 2026); the
+                # term between two surfaces that move was not
+                # (docs/design/steps.md, section 9).
                 status = NOT_SUPPORTED
                 note = (
                     "declared in a step after the first: what FEBio does when it activates this interface in a "

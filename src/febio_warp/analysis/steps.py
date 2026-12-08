@@ -1270,7 +1270,8 @@ def build_system(
                 if r.type == rigid_cylinder.TYPE:
                     terms.append(rigid_cylinder.RigidCylinder(r, model, fields, device))
                 if r.type == slide_line.TYPE:
-                    terms.append(slide_line.SlideLine(r, model, fields, device))
+                    cls = slide_line.SlideLineAugmented if slide_line.augmented(r) else slide_line.SlideLine
+                    terms.append(cls(r, model, fields, device))
                     terms[-1].tangent = slide_line_tangent
                     if slide_line_tangent != FEBIO["slide_line_tangent"]:
                         report.add(
