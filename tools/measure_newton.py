@@ -6,9 +6,16 @@
 
     NONLINEAR       "input", "newton" or "reuse" (analysis/choices.py)
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py
-    --contact       "smooth" (the default of this tool) or "febio" (the
-                    default of a run: the interfaces as the input has them)
-    --febio         FEBio's value in every other area as well
+    --preset NAME   the settings of a preset of analysis/choices.py
+                    ("febio", "febio_4_13" or "febio_warp", as `--preset` of
+                    a run), with NONLINEAR and any flag below given
+                    explicitly overriding it. Without --preset or --febio,
+                    each area takes the default of a run, except contact
+    --contact       "smooth" (the default of this tool without --preset) or
+                    "febio" (the default of a run: the interfaces as the
+                    input has them)
+    --febio         FEBio's value in every area but contact (which stays
+                    --contact); `--preset febio` includes contact
     --solids        "dedicated" (the default of a run: hex8 and tet4 on the
                     kernels of the brick domain) or "warp.fem"
     --material-tangent   "febio" (the default of a run: a material's
@@ -20,7 +27,10 @@
                     (max_ups and the other settings of qn_method go there)
     --timing        also measure where the time goes; each reading waits for
                     the device, so the wall time of such a run is not the one
-                    to quote
+                    to quote. seconds_output is the copy of each converged
+                    state to the host and its outputs (steps.collect: the
+                    contact area, the intersection check and the other
+                    results of a state)
     --deterministic Warp's deterministic mode (run to run) for every kernel,
                     with --max-records atomic writes allowed per thread (8:
                     a contact point writes to the nodes of its facet in a
@@ -32,9 +42,11 @@
     --log           the converged, failed and reformed lines of the run, with
                     the time, on standard error
 
-Prints one line of JSON: wall time, steps, iterations, residual evaluations,
-reformations, cuDSS analyses, and with --timing the seconds in assembly,
-factorization, back substitution, analysis and the quasi-Newton updates.
+Prints one line of JSON: the preset and the choices the system was built
+with, wall time, steps, iterations, residual evaluations, reformations,
+cuDSS analyses, and with --timing the seconds in assembly, factorization,
+back substitution, analysis, the quasi-Newton updates and the output of
+each state.
 It is what the measurement tables of docs/design/linear_solve.md were made
 with. The cuDSS methods need nvmath-python and CuPy, which are not in the
 project environment (see solvers/linear/cudss.py).
@@ -55,9 +67,11 @@ def main(argv=None):
     parser.add_argument("device")
     parser.add_argument("nonlinear")
     parser.add_argument("linear_solver")
-    parser.add_argument("--contact", default="smooth")
+    parser.add_argument("--contact", default=None)
     parser.add_argument("--solids", default=None)
-    parser.add_argument("--febio", action="store_true")
+    preset = parser.add_mutually_exclusive_group()
+    preset.add_argument("--preset", default=None, choices=["febio", "febio_4_13", "febio_warp"])
+    preset.add_argument("--febio", action="store_true")
     parser.add_argument("--material-tangent", default=None)
     parser.add_argument("--stop", type=float, default=None)
     parser.add_argument("--solver", action="append", default=[], metavar="NAME=VALUE")
@@ -75,7 +89,8 @@ def main(argv=None):
         wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
         wp.config.deterministic_max_records = args.max_records
 
-    from febio_warp.analysis.choices import FEBIO
+    from febio_warp.analysis import steps
+    from febio_warp.analysis.choices import FEBIO, PRESETS
     from febio_warp.analysis.steps import build_system, check_linear_solver, run
     from febio_warp.assembly.system import SolveError
     from febio_warp.io import read_feb
@@ -103,8 +118,14 @@ def main(argv=None):
         qn = solver.child("qn_method")
         target = qn if name in ("max_ups", "max_buffer_size", "cycle_buffer", "cmax") and qn is not None else solver
         target.set(name, number)
-    chosen = dict(FEBIO) if args.febio else {}
-    chosen.update(contact=args.contact, nonlinear=args.nonlinear)
+    if args.preset is not None:
+        chosen = dict(PRESETS[args.preset])
+        if args.contact is not None:
+            chosen.update(contact=args.contact)
+    else:
+        chosen = dict(FEBIO) if args.febio else {}
+        chosen.update(contact=args.contact or "smooth")
+    chosen.update(nonlinear=args.nonlinear)
     if args.material_tangent is not None:
         chosen.update(material_tangent=args.material_tangent)
     if args.solids is not None:
@@ -117,6 +138,25 @@ def main(argv=None):
     newton.reset_stats()
     warp_linear.reset_stats()
     newton.TIMING = args.timing
+    output_seconds = [0.0]
+    if args.timing:
+        # The output of each converged state, timed from here by wrapping
+        # steps.collect for this run (no library change), with a device wait
+        # on both sides as newton.TIMING does.
+        collect = steps.collect
+
+        def timed_collect(system, *a, **k):
+            if system.device.is_cuda:
+                wp.synchronize_device(system.device)
+            t = time.perf_counter()
+            try:
+                return collect(system, *a, **k)
+            finally:
+                if system.device.is_cuda:
+                    wp.synchronize_device(system.device)
+                output_seconds[0] += time.perf_counter() - t
+
+        steps.collect = timed_collect
     failed = [0]
 
     def log(*message):
@@ -134,6 +174,9 @@ def main(argv=None):
         # A run that stops is a result too: a step that fails at the smallest
         # step size, or a kernel Warp's deterministic mode refuses.
         stopped = f"{type(err).__name__}: {str(err)[:200]}"
+    finally:
+        if args.timing:
+            steps.collect = collect
     if system.device.is_cuda:
         wp.synchronize_device(system.device)
     wall = time.perf_counter() - start
@@ -145,7 +188,9 @@ def main(argv=None):
         material_tangent=system.choices["material_tangent"],
         solids=system.choices["solids"],
         linear_solver=args.linear_solver,
-        contact=args.contact,
+        contact=system.choices["contact"],
+        preset=args.preset,
+        choices=dict(system.choices),
         tangent_scale_applied=tangent_scale,
         solver_settings=args.solver,
         timing=args.timing,
@@ -194,6 +239,7 @@ def main(argv=None):
             out[key] = round(newton.STATS[key], 2)
         out["seconds_factor"] = round(warp_linear.STATS["seconds_factor"], 2)
         out["seconds_back_solve"] = round(warp_linear.STATS["seconds_back_solve"], 2)
+        out["seconds_output"] = round(output_seconds[0], 2)
     print(json.dumps(out), flush=True)
 
 

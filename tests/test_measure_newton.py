@@ -6,8 +6,8 @@ The tool is what the measurement tables of docs/design/linear_solve.md were
 made with, on inputs too large for a test. Here it runs the truss chords of
 references/small_problems on the test device with the host sparse solve, so
 that its options and its counters are exercised: the two strategies, the
-material tangent, a solver setting changed, the timing counters and the
-saved file. The numbers of the large runs are not tested.
+material tangent, a solver setting changed, a preset, the timing counters
+and the saved file. The numbers of the large runs are not tested.
 """
 
 import contextlib
@@ -88,14 +88,31 @@ class MeasureNewton(unittest.TestCase):
                 "seconds_update",
                 "seconds_factor",
                 "seconds_back_solve",
+                "seconds_output",
             ):
                 # Present; their size is not asserted (a small input rounds to zero).
                 self.assertGreaterEqual(out[key], 0.0, key)
             data = np.load(saved)
             self.assertEqual(len(data["iterations"]), 4)  # the initial state and three steps
             self.assertAlmostEqual(float(np.linalg.norm(data["displacement"])), out["displacement_norm"], places=12)
+        from febio_warp.analysis import steps
+
+        self.assertEqual(steps.collect.__name__, "collect")  # the tool's wrapper is removed after the run
         # Without --timing the counters are not kept, and not printed.
         self.assertNotIn("seconds_assembly", measure("newton", "sparse", "--stop", "0.1"))
+
+    def test_a_preset_and_what_overrides_it(self):
+        """--preset builds the system with every value of the preset, which
+        the output lists; NONLINEAR and a flag given explicitly override it."""
+        from febio_warp.analysis.choices import FEBIO_WARP
+
+        out = measure("newton", "sparse", "--preset", "febio_warp", "--stop", "0.1")
+        self.assertEqual(out["preset"], "febio_warp")
+        self.assertEqual(out["choices"], {**FEBIO_WARP, "nonlinear": "newton"})
+        out = measure("input", "sparse", "--preset", "febio_warp", "--material-tangent", "febio", "--stop", "0.1")
+        self.assertEqual(out["choices"], {**FEBIO_WARP, "material_tangent": "febio"})
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            measure("input", "sparse", "--preset", "febio_warp", "--febio")
 
 
 if __name__ == "__main__":
