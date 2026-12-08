@@ -51,6 +51,56 @@ Read from the source at `e4df3f8` (4.13.0).
 | `SMOOTH STEP` load curve | A quintic step between two points | `PointCurve.cpp` |
 | Strain outputs | `Lagrange strain` and the log variables Ex..Exz: mean over the integration points; E1..E3: mean of each principal value, by a closed form | `FEBioMechPlot.cpp`, `FEBioMechData.cpp`, `mat3d.cpp` |
 
+### The augmented Lagrangian of the two terms (handoff AM, part AM1)
+
+Read December 7, 2026 from the source at `e4df3f8`. `FESlidingElasticInterface.cpp`, `FEContactSurface.cpp` and `FENewtonSolver.cpp` are the same at develop `101d2b0`; `FESlideLineConstraint.cpp` differs there in its stiffness only, not in `Augment`. The FEBio runs below are of the pinned commit built with MKL 2024.2 Pardiso, one thread, on the GPU workstation; that build reproduces the stored MKL references `sd_blocks_tension`, `sd_blocks_two_pass`, `te_blocks` and `tv_small_deploy_short` exactly (every logged number and every iteration count).
+
+**`sliding-elastic`** (`Augment`, `ContactTraction`, `ProjectSurface`, `ReleaseContactPoint`; `FEContactSurface::GetGPSurfaceTraction`)
+
+| Point | FEBio |
+| --- | --- |
+| Multiplier | `m_Lmd`, a scalar per integration point, 0 at the start; `m_Lmt` (the vector form) matters only with friction. Both are serialized, so a failed time step restores them |
+| Force | Normal traction `Ln = Lmd + eps g`, `eps` = `penalty` times the point's auto-penalty factor times the penalty scale factor. With `tension` 1 there is no bracket and no release on the sign of `Ln` |
+| Skip | `tolerance` <= 0 and `gaptol` <= 0: the pass returns converged at once and logs "Augmentation skipped since tolerance is zero." |
+| Update, `smooth_aug` 0 | `Lmd <- Lmd + eps g` at every active point, on every pass, the pass that then reports converged included |
+| Update, `smooth_aug` 1 | `Lmd <- -(t . nu)` with `t` from the stress of the solid element under the facet, projected to its nodes and back. For a facet whose element is not a solid (a shell) the tractions are zero, so every multiplier is set to 0 at every pass |
+| Secondary surface | The same update runs over the secondary surface's points. For a fixed rigid target with one pass their gap is 0 and their multipliers stay 0 |
+| Norms | `normL0`, `normL1`: sums of squares of the multipliers before and after the update, with no square root; `lnorm = abs((normL1 - normL0) / normL1)`, or the absolute difference when `normL1` is 0. `maxgap`: the largest `abs(g)` over the active points |
+| Convergence | Not converged if `gaptol` > 0 and `maxgap` > `gaptol`, or if `tolerance` > 0 and `lnorm` > `tolerance`, or while `naug` < `minaug`; converged once `naug` >= `maxaug` (so a time step makes at most `maxaug` + 1 passes) |
+| After the pass | `ProjectSurface(..., true)` (segment update forced), then stick or slip is frozen until the next first iteration |
+| Release | FEBio's gap is positive into the target. A point with `g` > `search_radius` is released and its multiplier set to 0, with `tension` 1 too; on the open side the limit is the search radius of the closest-point projection, which finds no facet, so the point gives no traction and is released (`search_radius` 1.0 by default) |
+| Log | `sliding interface # n`, then `D multiplier` and `maximum gap`, current against required (`***` when the tolerance is 0) |
+| Outputs | `contact pressure` is `Ln`, the multiplier included. `contact force` is one vector per surface, the net force summed in `LoadVector` (`m_Ft`), not a nodal field |
+
+**`slide-line`** (`FESlideLineConstraint::Augment`, `ProjectPoints`)
+
+| Point | FEBio |
+| --- | --- |
+| Multiplier | `Lm`, a scalar per node of the primary line, 0 at the start, set to 0 (with the gap) when the node loses its projection. Serialized |
+| Force | `tn = Lm + eps gap` along the unit vector to the closest point; the gap is the distance, never negative. At develop the stiffness takes the penalty limit at exactly zero gap, where the direction of a multiplier is not defined |
+| Norms | `lnorm` from the square roots of the sums of squares, the "after" value being the trial `Lm + eps gap`. `gnorm` is the change of the root mean square gap since the last pass, the mean taken over nodes with a gap above 0 (`m_normg0` is 0 at the first pass of a time step) |
+| Convergence | As for sliding-elastic with `tolerance`, `gaptol` (on `gnorm`), `minaug`, `maxaug` |
+| Update | `Lm <- Lm + eps gap`, only on a pass that has not converged |
+| Log | `slide line # n`, then `normal force` and `gap function` |
+| No | Tension flag, smoothed form, skip on zero tolerances |
+
+**The solver** (`FESolver::Augment`, `FENewtonSolver::DoAugmentations`): every active interface, nonlinear constraint and domain is asked, without short-circuit; the reformation count is reset; if one has not converged the model is updated, the residual computed anew, and the stiffness reformed only with `max_ups` 0 or `reform_augment`.
+
+**FEBio runs** on variants of `se_patch_to_target` (the input as stored: penalty 30 on a ramp, `tolerance` 0.1, `gaptol` 0, `maxaug` 10, `smooth_aug` 1):
+
+| Variant | Iterations | Augmentations per time step | Leaflet `abs(gap)` at the end, per facet: median, largest (mm) | Pressure, median |
+| --- | --- | --- | --- | --- |
+| As stored (penalty) | 67 | none | 0.296, 0.671 | -8.87 |
+| `laugon` 1, `smooth_aug` 1 | 67 | 1 in each, `D multiplier` 0 | 0.296, 0.671 (displacement identical to the penalty run, to the last digit) | -8.87 |
+| `laugon` 1, `smooth_aug` 0 | 412 | 11, 11, 8, 5, 4, 4, 3, 2, 3, 2 (the first two time steps end at `maxaug`) | 0.185, 0.590 | -126.8 |
+| Two steps: the penalty interface declared in step 1, an augmented one (`smooth_aug` 0) on the same surfaces declared in step 2 (two time steps of 0.5) | 67 + 95 | none, then 11 and 9 | see below | |
+| As above, with the penalty interface in the model section instead | 67 + 100 | none, then 11 and 9 | | |
+
+- **`smooth_aug` 1 on shells is the penalty run.** Confirmed: each pass reports `D multiplier` 0 and converges; the results equal those of the penalty input.
+- **An interface declared in step 2 is accepted.** The interface declared in step 1 stops acting at the end of its step: at the first converged state of step 2 the augmented interface, with multiplier 0 and the same penalty, reports the `maximum gap` with which step 1 ended (0.7703) and its first pass reports `D multiplier` 1 (from multipliers that were all 0). So step 2 starts from the penalty state with zero multipliers. Declared in the model section instead, the penalty interface stays on in step 2 beside the augmented one (the penalty is doubled; first `maximum gap` 0.7718). The end state of step 2 of the first form is within 0.006 mm of the single-step augmented run.
+- **FEBio's log reads the first interface on the surface.** In the step-local form the `face_data` record on `leaflet` writes the gap and pressure of the step-1 interface, frozen at its last values, through step 2. A comparison of step 2 must use the augmentation reports and the displacements, or a plot file.
+- **`maximum gap` on this case does not fall.** It is held by integration points next to the pinned edges, which cannot reach the target (0.77 to 0.83 mm throughout), while the median falls from 0.30 to 0.19 mm. A case for `gaptol` needs a target the whole patch can reach.
+
 ## 4. What is built
 
 | Piece | File | Notes |
