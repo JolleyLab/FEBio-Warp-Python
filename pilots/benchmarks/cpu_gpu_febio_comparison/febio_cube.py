@@ -43,8 +43,14 @@ def write_feb(
     single_solve=True,
     linear_solver="cg",
     solver_params=None,
+    material="isotropic elastic",
+    plot_output=False,
 ):
-    """Write the model; returns (node coordinates, boundary mask)."""
+    """Write the model; returns (node coordinates, boundary mask).
+
+    plot_output: write the displacement to the plot file (.xplt, single precision)
+    instead of a node_data log file, which FEBio's CUDA backend (December 2026
+    build) crashes on."""
     m = n + 1
     h = SIDE_MM / n
     i, j, k = np.meshgrid(np.arange(m), np.arange(m), np.arange(m), indexing="ij")
@@ -79,7 +85,7 @@ def write_feb(
     w("\t\t<analysis>STATIC</analysis>")
     w("\t\t<time_steps>1</time_steps>")
     w("\t\t<step_size>1</step_size>")
-    w("\t\t<plot_level>PLOT_NEVER</plot_level>")
+    w(f"\t\t<plot_level>{'PLOT_FINAL' if plot_output else 'PLOT_NEVER'}</plot_level>")
     w("\t\t<output_level>OUTPUT_FINAL</output_level>")
     w('\t\t<solver type="solid">')
     w("\t\t\t<symmetric_stiffness>symmetric</symmetric_stiffness>")
@@ -117,7 +123,10 @@ def write_feb(
     w("\t\t</solver>")
     w("\t</Control>")
     w("\t<Material>")
-    w('\t\t<material id="1" name="cube" type="isotropic elastic">')
+    # "neo-Hookean" (for FEBio's CUDA backend, which lacks "isotropic elastic"):
+    # at the undeformed state its tangent is the same small-strain elasticity
+    # matrix (same E and v), so the single solve is the same linear system.
+    w(f'\t\t<material id="1" name="cube" type="{material}">')
     w("\t\t\t<density>1</density>")
     w("\t\t\t<E>1</E>")
     w("\t\t\t<v>0.3</v>")
@@ -169,9 +178,14 @@ def write_feb(
     w("\t\t</load_controller>")
     w("\t</LoadData>")
     w("\t<Output>")
-    w("\t\t<logfile>")
-    w(f'\t\t\t<node_data data="ux;uy;uz" delim="," file="{Path(path).stem}_u.txt"/>')
-    w("\t\t</logfile>")
+    if plot_output:
+        w('\t\t<plotfile type="febio">')
+        w('\t\t\t<var type="displacement"/>')
+        w("\t\t</plotfile>")
+    else:
+        w("\t\t<logfile>")
+        w(f'\t\t\t<node_data data="ux;uy;uz" delim="," file="{Path(path).stem}_u.txt"/>')
+        w("\t\t</logfile>")
     w("\t</Output>")
     w("</febio_spec>")
     Path(path).write_text("\n".join(out) + "\n", encoding="ISO-8859-1", newline="\n")
@@ -217,6 +231,43 @@ def parse_log(text):
     return out
 
 
+def read_xplt_displacements(path, count):
+    """Nodal "displacement" of the last state of an uncompressed FEBio plot file.
+
+    Chunks are (uint32 id, uint32 size, payload); tags from FEBioPlotFile.h, as in
+    src/febio_warp/io/xplt.py on main. Values are single precision."""
+    import struct
+
+    buf = Path(path).read_bytes()
+
+    def chunks(a, b):
+        while a + 8 <= b:
+            cid, size = struct.unpack_from("<II", buf, a)
+            yield cid, a + 8, a + 8 + size
+            a += 8 + size
+
+    def find(a, b, cid):
+        return [(s, e) for c, s, e in chunks(a, b) if c == cid]
+
+    top = (4, len(buf))
+    root = find(*top, 0x01000000)[0]
+    nodal = find(*find(*root, 0x01020000)[0], 0x01023000)[0]
+    names = []
+    for item in find(*nodal, 0x01020001):
+        s, e = find(*item, 0x01020004)[0]
+        names.append(buf[s:e].split(b"\0", 1)[0].decode("latin-1"))
+    var_id = names.index("displacement") + 1
+    state = find(*top, 0x02000000)[-1]
+    node_data = find(*find(*state, 0x02020000)[0], 0x02020300)[0]
+    for var in find(*node_data, 0x02020001):
+        s, e = find(*var, 0x02020002)[0]
+        if struct.unpack_from("<i", buf, s)[0] == var_id:
+            data = find(*var, 0x02020003)[0]
+            s, e = next(chunks(*data))[1:]
+            return np.frombuffer(buf[s:e], dtype="<f4").astype(np.float64).reshape(count, 3)
+    raise ValueError("no displacement in the last state of " + str(path))
+
+
 def read_displacements(path, count):
     """Last block of the node_data log file: rows 'id,ux,uy,uz'."""
     rows = [l for l in Path(path).read_text().splitlines() if l and l[0].isdigit()]
@@ -236,22 +287,57 @@ def run(
     single_solve=True,
     linear_solver="cg",
     solver_params=None,
+    febio=None,
+    febio_args=(),
+    material="isotropic elastic",
+    gpu_monitor=False,
+    plot_output=False,
 ):
     workdir.mkdir(parents=True, exist_ok=True)
     feb = workdir / f"cube_{n}.feb"
     X, boundary = write_feb(
-        feb, n, cg_tol, max_iter, qn, single_solve, linear_solver, solver_params
+        feb,
+        n,
+        cg_tol,
+        max_iter,
+        qn,
+        single_solve,
+        linear_solver,
+        solver_params,
+        material,
+        plot_output,
     )
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
+    monitor = None
+    if gpu_monitor:
+        # Peak device memory, sampled by nvidia-smi every 50 ms.
+        baseline = int(
+            subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+            ).stdout.split()[0]
+        )
+        monitor = subprocess.Popen(
+            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits", "-lms", "50"],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
     start = time.perf_counter()
     proc = subprocess.run(
-        [FEBIO, "-i", feb.name, "-silent", "-noconfig"],
+        [febio or FEBIO, *febio_args, "-i", feb.name, "-silent", "-noconfig"],
         cwd=workdir,
         env=env,
         capture_output=True,
         text=True,
     )
     wall = time.perf_counter() - start
+    gpu_peak = None
+    if monitor is not None:
+        monitor.terminate()
+        samples = [int(v) for v in monitor.communicate()[0].split() if v.isdigit()]
+        gpu_peak = dict(baseline_mib=baseline, peak_mib=max(samples or [baseline]))
+        gpu_peak["peak_above_baseline_mib"] = gpu_peak["peak_mib"] - baseline
     log = (
         (workdir / f"cube_{n}.log").read_text(errors="replace")
         if (workdir / f"cube_{n}.log").exists()
@@ -266,13 +352,22 @@ def run(
         single_solve=single_solve,
         linear_solver=linear_solver,
         solver_params=solver_params,
+        material=material,
+        gpu_memory=gpu_peak,
+        febio=febio or FEBIO,
+        febio_args=list(febio_args),
         wall_s=wall,
         returncode=proc.returncode,
     )
     row.update(parse_log(log))
     u_file = workdir / f"cube_{n}_u.txt"
-    if u_file.exists():
+    x_file = workdir / f"cube_{n}.xplt"
+    u = None
+    if plot_output and x_file.exists() and row.get("normal_termination"):
+        u = read_xplt_displacements(x_file, len(X))
+    elif not plot_output and u_file.exists():
         u = read_displacements(u_file, len(X))
+    if u is not None:
         exact = X * np.array(STRAIN)
         row["max_error_mm"] = float(np.max(np.abs(u - exact)))
         row["max_displacement_mm"] = float(np.max(np.abs(exact)))
@@ -313,6 +408,29 @@ if __name__ == "__main__":
         action="store_true",
         help="normal Newton convergence checks instead of one linear solve",
     )
+    p.add_argument("--febio", default=None, help="path of febio4.exe (default: FEBIO above)")
+    p.add_argument(
+        "--febio-arg",
+        action="append",
+        default=[],
+        help="extra febio4 command-line argument, repeatable (e.g. -backend=cuda)",
+    )
+    p.add_argument(
+        "--material",
+        default="isotropic elastic",
+        help='FEBio material type: "isotropic elastic" or "neo-Hookean"',
+    )
+    p.add_argument(
+        "--plot-output",
+        action="store_true",
+        help="read the displacement from the .xplt plot file instead of a node_data log "
+        "(needed with -backend=cuda)",
+    )
+    p.add_argument(
+        "--gpu-monitor",
+        action="store_true",
+        help="record the peak GPU memory of each run (nvidia-smi)",
+    )
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--workdir", default="outputs/febio")
     p.add_argument("--output", default="outputs/fem_solid/febio.json")
@@ -330,6 +448,11 @@ if __name__ == "__main__":
                 not a.newton,
                 a.linear_solver,
                 dict(kv.split("=", 1) for kv in a.solver_param),
+                a.febio,
+                a.febio_arg,
+                a.material,
+                a.gpu_monitor,
+                a.plot_output,
             )
             for _ in range(a.repeats)
         ]

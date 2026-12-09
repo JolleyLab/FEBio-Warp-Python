@@ -93,6 +93,10 @@ def dss_check(err, what):
 
 
 DSS_SINGLE_PRECISION = 65536
+#: Cap on the correction steps of the mixed configurations (None: until the FP64
+#: residual meets 1e-10; 1: one single-precision solve, as FEBio's precision=single).
+MAX_STEPS = None
+MIRROR_GENERAL = False  # --cudss-general: gpu mirror as GENERAL (LU), full matrix
 
 
 def upper_csr_one_based(off, col, val, nblocks):
@@ -229,6 +233,8 @@ def cpu_run(config, M, residual):
         r0_sq = float(b @ b)
         steps = 0
         while float(r @ r) > fc.TOL_SQ * r0_sq:
+            if MAX_STEPS and steps >= MAX_STEPS:
+                break
             if steps >= 30:
                 raise RuntimeError("correction steps did not converge")
             start = time.perf_counter()
@@ -301,6 +307,123 @@ def cudss_handle_with_threads():
 
 MTLAYER = _mtlayer()
 MTLAYER_MIN_EQUATIONS = 50000
+
+
+def gpu_mirror_run(config, G, use_mtlayer=False):
+    """gpu_cudss_mirror[_mixed]: FEBio's own system (every DOF an equation,
+    prescribed couplings stored as zeros; febio_compare.full_pattern_system) solved
+    by cuDSS, symmetric indefinite, upper triangle. The system is assembled on the
+    host with Numba (FEBio-Warp's GPU assembly makes the reduced system only);
+    assembly is a small part of the total. The FP64 residual is evaluated on the GPU
+    as in gpu_run."""
+    import cupy
+    import cupyx.scipy.sparse as csp
+    from nvmath.sparse import advanced as adv
+
+    def sync():
+        wp.synchronize()
+        cupy.cuda.Device().synchronize()
+        return time.perf_counter()
+
+    t = {}
+    mixed = config.endswith("_mixed")
+    dtype = np.float32 if mixed else np.float64
+    M = G.M
+    t0 = sync()
+    off, col, val, b_full = fc.full_pattern_system(M, dtype)
+    t["assembly"] = sync() - t0
+    start = sync()
+    nn = len(M["X"])
+    N = 3 * nn
+    C = sp.bsr_matrix((val, col, off), shape=(N, N)).tocoo()
+    keep = np.ones_like(C.row, dtype=bool) if MIRROR_GENERAL else C.col >= C.row
+    U = sp.csr_matrix((C.data[keep], (C.row[keep], C.col[keep])), shape=(N, N))
+    U.sort_indices()
+    A = csp.csr_matrix(
+        (cupy.asarray(U.data), cupy.asarray(U.indices), cupy.asarray(U.indptr)),
+        shape=(N, N),
+    )
+    del C, U, keep, val
+    free_idx = cupy.asarray((3 * M["free_nodes"][:, None] + np.arange(3)).ravel())
+    r = wp.zeros(M["nfree"], dtype=wp.vec3d)
+    x = wp.zeros(M["nfree"], dtype=wp.vec3d)  # FP64 solution (free nodes)
+    rc = cupy.asarray(r).reshape(-1)
+    xc = cupy.asarray(x).reshape(-1)
+    if mixed:
+        G.residual(x, r)
+        bc = cupy.zeros(N, dtype=cupy.float32)
+        bc[free_idx] = rc.astype(cupy.float32)
+    else:
+        bc = cupy.asarray(b_full)
+    t["conversion_excluded"] = sync() - start
+    use_mtlayer = use_mtlayer and N >= MTLAYER_MIN_EQUATIONS
+    threaded_lib, threaded_handle = (
+        cudss_handle_with_threads() if use_mtlayer else (None, None)
+    )
+    options = adv.DirectSolverOptions(
+        sparse_system_type=adv.DirectSolverMatrixType.GENERAL
+        if MIRROR_GENERAL
+        else adv.DirectSolverMatrixType.SYMMETRIC,
+        sparse_system_view=adv.DirectSolverMatrixViewType.FULL
+        if MIRROR_GENERAL
+        else adv.DirectSolverMatrixViewType.UPPER,
+        handle=threaded_handle.value if threaded_handle is not None else None,
+    )
+    with adv.DirectSolver(A, bc, options=options, execution=adv.ExecutionCUDA()) as solver:
+        start = sync()
+        solver.plan()
+        t["analysis"] = sync() - start
+        est = solver.plan_info.memory_estimates
+        memory_estimates = {
+            k: int(est[k])
+            for k in ("permanent_device_memory", "peak_device_memory", "peak_host_memory")
+        }
+        start = sync()
+        solver.factorize()
+        t["factorization"] = sync() - start
+        t["solve"] = t["residual"] = 0.0
+        if not mixed:
+            start = sync()
+            xc[:] = solver.solve()[free_idx]
+            t["solve"] = sync() - start
+            start = sync()
+            G.residual(x, r)
+            t["residual"] = sync() - start
+            steps = 1
+            b_norm = float(cupy.linalg.norm(bc))
+        else:
+            b_norm = r0 = fc.fsm.norm(r)
+            steps = 0
+            while fc.fsm.norm(r) > 1e-10 * r0:
+                if MAX_STEPS and steps >= MAX_STEPS:
+                    break
+                if steps >= 30:
+                    raise RuntimeError("correction steps did not converge")
+                start = sync()
+                if steps > 0:
+                    bc[:] = 0
+                    bc[free_idx] = rc.astype(cupy.float32)
+                    solver.reset_operands(b=bc)
+                xc += solver.solve()[free_idx].astype(cupy.float64)
+                t["solve"] += sync() - start
+                steps += 1
+                start = sync()
+                G.residual(x, r)
+                t["residual"] += sync() - start
+    info = dict(
+        steps=steps,
+        equations=N,
+        relative_residual=fc.fsm.norm(r) / b_norm,
+        max_error_m=float(np.max(np.abs(x.numpy() - M["exact"]))),
+        cudss_threading_layer=bool(use_mtlayer),
+        cudss_matrix="general/full" if MIRROR_GENERAL else "symmetric/upper",
+        cudss_memory_estimates=memory_estimates,
+    )
+    del A, bc, xc, rc, solver
+    if threaded_handle is not None:
+        threaded_lib.cudssDestroy(threaded_handle)
+    cupy.get_default_memory_pool().free_all_blocks()
+    return t, info
 
 
 def gpu_run(config, G, hybrid, use_mtlayer=False):
@@ -394,6 +517,8 @@ def gpu_run(config, G, hybrid, use_mtlayer=False):
             b_norm = r0 = fc.fsm.norm(r)
             steps = 0
             while fc.fsm.norm(r) > 1e-10 * r0:
+                if MAX_STEPS and steps >= MAX_STEPS:
+                    break
                 if steps >= 30:
                     raise RuntimeError("correction steps did not converge")
                 start = sync()
@@ -442,9 +567,24 @@ def main():
         action="store_true",
         help="use cuDSS's threading layer for host-side reordering",
     )
+    p.add_argument(
+        "--mixed-steps",
+        type=int,
+        default=None,
+        help="cap the correction steps of *_mixed configs (1 = one FP32 solve, as FEBio)",
+    )
+    p.add_argument(
+        "--cudss-general",
+        action="store_true",
+        help="gpu_cudss_mirror*: cuDSS GENERAL (LU) on the full matrix instead of "
+        "SYMMETRIC on the upper triangle",
+    )
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--output", default="outputs/fem_solid/febio_compare_direct.json")
     a = p.parse_args()
+    global MAX_STEPS, MIRROR_GENERAL
+    MAX_STEPS = a.mixed_steps
+    MIRROR_GENERAL = a.cudss_general
     import numba
 
     numba.set_num_threads(a.threads)
@@ -467,7 +607,10 @@ def main():
                     else:
                         with wp.ScopedDevice("cuda:0"):
                             G = G or fc.GpuMesh(M)
-                            runs.append(gpu_run(config, G, a.hybrid, a.cudss_mtlayer))
+                            if config.startswith("gpu_cudss_mirror"):
+                                runs.append(gpu_mirror_run(config, G, a.cudss_mtlayer))
+                            else:
+                                runs.append(gpu_run(config, G, a.hybrid, a.cudss_mtlayer))
                     gc.collect()
             except Exception as exc:
                 row = dict(res=n, config=config, failed=repr(exc)[:400])
@@ -486,7 +629,8 @@ def main():
                 totals = [sum(t[k] for k in parts) for t in timed]
                 row["total_s"] = statistics.median(totals)
                 row["total_range_s"] = [min(totals), max(totals)]
-                if row["max_error_m"] > 1e-10:
+                row["mixed_steps_cap"] = MAX_STEPS
+                if row["max_error_m"] > 1e-10 and not MAX_STEPS:
                     row["failed"] = (
                         f"accuracy check failed: max error {row['max_error_m']:.2e} m"
                     )
