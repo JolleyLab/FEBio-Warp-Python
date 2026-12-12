@@ -69,10 +69,54 @@ wall time in s (linear solver time):
 
 All runs: 598 steps, 7,402 iterations, normal termination; displacement
 matches the stored reference to 0.06% of the largest. Plateau at 48–64
-threads; mkl_dss 3–7% faster than pardiso. The reported GPU runs
-(8.9–22.9 s) are 9–22x faster than 198.6 s, not 650–1,100x; FEBio-Warp's
-smooth contact takes 811 iterations against FEBio's 7,402, and no GPU run
-with `contact="febio-4.13"` exists.
+threads; mkl_dss 3–7% faster than pardiso.
+
+### Parametric_Mitral, December 12: FEBio and FEBio-Warp, CPU and GPU
+
+FEBio dev `a42d64dbd` (has Steve's contact fix `95d1998a`) on a whole EPYC
+9755 node, mkl_dss, 64 threads (`slurm/valve_cpu.sh`); FEBio-Warp main
+`975b445` on one H200 of spartacus-12, 14 host cores, cuDSS with a new
+analysis only when the pattern changes, Matt's "R0" (`slurm/valve_gpu.sh`,
+`slurm/valve_gpu_exact.sh`). Rows 6–7 are from Matt's reports.
+
+| # | Code, hardware | Contact law | Material tangent | Steps / iterations | Wall s |
+|---|---|---|---|---|---|
+| 1 | FEBio dev, EPYC 64 threads | FEBio, fixed | scaled x10 | 598 / 7,402 | 198.6 |
+| 2 | FEBio dev, EPYC 64 threads | FEBio, fixed | exact | 191 / 2,557 | 72.4 |
+| 3 | FEBio-Warp, H200 | FEBio, fixed | scaled x10 | 598 / 7,402 | 107.5 |
+| 4 | FEBio-Warp, H200 | FEBio, fixed | exact | 191 / 2,595 | 44.0 |
+| 5 | FEBio-Warp, H200 | smooth | exact | 130 / 811 | 14.1 |
+| 6 | FEBio-Warp, RTX PRO 6000 (Matt) | smooth | exact | 130 / 811 | 13.1 |
+| 7 | FEBio-Warp, P100 / RTX 8000 (Matt) | smooth | exact | 130 / 811 | 22.9 / 20.3 |
+
+- "FEBio, fixed": FEBio's contact potential after `95d1998a` (reference
+  weights); FEBio-Warp `contact="febio-dev"` (`--preset febio`). "Exact":
+  `tangent_scale` 1 on the Lee-Sacks leaflets (FEBio), `--material-tangent
+  exact` (FEBio-Warp); the published input has 10, which multiplies `c0` in
+  the tangent only (`FEIsotropicLeeSacks`).
+- With the same law and tangent the two codes take the same path: rows 1
+  and 3 identical (and 1,113 reformations each), rows 2 and 4 within 1.5%.
+  Rows 1–4 match the stored reference to 0.06% of the largest displacement;
+  rows 3–4 the chord forces to 0.5%.
+- Algorithm matched, the H200 is 1.6x (row 4/2) and 1.8x (row 3/1) faster
+  than 64 EPYC cores. Most of FEBio-Warp's speed is the smooth contact.
+- H200 smooth `cudss-lazy`: 10.1 s (median of 2; a first run, 28.3 s,
+  compiled kernels the warm-up had not).
+
+Other runs the same day:
+
+- FEBio, single-precision mkl_dss (FEBio `101d2b039`, `mkl_dss32` in
+  `valve_cpu.sh`), published input: 187.8 s, same counts (linear solver
+  84 s against 91 s).
+- FEBio with `w_tol` 0 and `R0_min` 0.75 (as near the smooth tier as FEBio's
+  parameters go): 548 / 13,720, 729.6 s; adding `tangent_scale` 1: 278 /
+  5,282, 383.4 s. Slower: more pairs, about 3 residual evaluations per
+  iteration, and the contact force loop is serial at `95d1998a` (its `omp`
+  pragma is commented out).
+- FEBio-Warp on the EPYC (`valve_warp_cpu.sh`, branch
+  `JeffWeissUT/mkl-host-solver`, "mkl", smooth): 130 / 811, 121 s with
+  `--timing`; MKL 19 s, assembly 48.5 s, residual 34.4 s, output 17.1 s,
+  Warp kernels on one thread.
 
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
@@ -80,8 +124,14 @@ written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 
 ## Open items (none started)
 
-- P2Prolapse pardiso rerun.
-- GPU mirror run of Parametric_Mitral with `contact="febio-4.13"`.
+- P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
+- FEBio mirror of the smooth tier and the R0 analysis rule (items in the
+  chat of December 12: pair rule of `R0_min`, points by facet size, a
+  margin on the pair list, the R_out step rule, analysis only on a new
+  pattern in `FENewtonSolver::ReformStiffness`); prototype here, Steve to
+  decide.
+- Threaded Warp CPU launches and real CPU atomics (a patched Warp) for a
+  FEBio-Warp CPU mirror.
 - MKL prototype: parallel material update, scatter, residual.
 - Issue 96 drafts 5 and 6; note to Steve.
 - Diagnostic with the official FEBio Linux binary.
