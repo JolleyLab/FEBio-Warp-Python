@@ -45,8 +45,20 @@ def write_feb(
     solver_params=None,
     material="isotropic elastic",
     plot_output=False,
+    steps=1,
+    stretch=None,
 ):
     """Write the model; returns (node coordinates, boundary mask).
+
+    stretch: instead of the affine boundary displacement, clamp the bottom face
+    (z = 0) and pull the top face to z = (1 + stretch) * 10 mm with its x and y
+    held, sides free: a nonuniform large deformation that Newton must iterate on
+    (with the affine boundary one linear solve per step is exact). No exact
+    solution; compare runs with each other.
+
+    steps: time steps of the static ramp (with --strain, a large-deformation
+    run; the exact solution stays affine, u = STRAIN * X, for any homogeneous
+    material, since the boundary displacement is affine).
 
     plot_output: write the displacement to the plot file (.xplt, single precision)
     instead of a node_data log file, which FEBio's CUDA backend (December 2026
@@ -83,8 +95,8 @@ def write_feb(
     w('\t<Module type="solid"/>')
     w("\t<Control>")
     w("\t\t<analysis>STATIC</analysis>")
-    w("\t\t<time_steps>1</time_steps>")
-    w("\t\t<step_size>1</step_size>")
+    w(f"\t\t<time_steps>{steps}</time_steps>")
+    w(f"\t\t<step_size>{1 / steps:.12g}</step_size>")
     w(f"\t\t<plot_level>{'PLOT_FINAL' if plot_output else 'PLOT_NEVER'}</plot_level>")
     w("\t\t<output_level>OUTPUT_FINAL</output_level>")
     w('\t\t<solver type="solid">')
@@ -152,16 +164,34 @@ def write_feb(
     w('\t\t<NodeSet name="boundary">')
     w("\t\t\t" + ",".join(map(str, bnodes)))
     w("\t\t</NodeSet>")
+    if stretch is not None:
+        for name, mask in (("bottom", kk == 0), ("top", kk == n)):
+            w(f'\t\t<NodeSet name="{name}">')
+            w("\t\t\t" + ",".join(map(str, np.nonzero(mask)[0] + 1)))
+            w("\t\t</NodeSet>")
     w("\t</Mesh>")
     w("\t<MeshDomains>")
     w('\t\t<SolidDomain name="cube" mat="cube"/>')
     w("\t</MeshDomains>")
     w("\t<Boundary>")
-    for dof, axis, s in (
-        ("x", "X", STRAIN[0]),
-        ("y", "Y", STRAIN[1]),
-        ("z", "Z", STRAIN[2]),
-    ):
+    if stretch is not None:
+        w('\t\t<bc name="bottom" node_set="bottom" type="zero displacement">')
+        w("\t\t\t<x_dof>1</x_dof>")
+        w("\t\t\t<y_dof>1</y_dof>")
+        w("\t\t\t<z_dof>1</z_dof>")
+        w("\t\t</bc>")
+        w('\t\t<bc name="top_xy" node_set="top" type="zero displacement">')
+        w("\t\t\t<x_dof>1</x_dof>")
+        w("\t\t\t<y_dof>1</y_dof>")
+        w("\t\t\t<z_dof>0</z_dof>")
+        w("\t\t</bc>")
+        w('\t\t<bc name="top_z" node_set="top" type="prescribed displacement">')
+        w("\t\t\t<dof>z</dof>")
+        w(f'\t\t\t<value lc="1">{stretch * SIDE_MM:.12g}</value>')
+        w("\t\t\t<relative>0</relative>")
+        w("\t\t</bc>")
+    affine = (("x", "X", STRAIN[0]), ("y", "Y", STRAIN[1]), ("z", "Z", STRAIN[2]))
+    for dof, axis, s in () if stretch is not None else affine:
         w(f'\t\t<bc name="u{dof}" node_set="boundary" type="prescribed displacement">')
         w(f"\t\t\t<dof>{dof}</dof>")
         w(f'\t\t\t<value lc="1" type="math">{s:g}*{axis}</value>')
@@ -227,6 +257,9 @@ def parse_log(text):
     m = re.findall(r"Total number of stiffness reformations\s*\.*\s*:\s*(\d+)", text)
     if m:
         out["reformations"] = int(m[-1])
+    m = re.findall(r"Number of time steps completed\s*\.*\s*:\s*(\d+)", text)
+    if m:
+        out["time_steps_completed"] = int(m[-1])
     out["normal_termination"] = "N O R M A L   T E R M I N A T I O N" in text
     return out
 
@@ -292,6 +325,8 @@ def run(
     material="isotropic elastic",
     gpu_monitor=False,
     plot_output=False,
+    steps=1,
+    stretch=None,
 ):
     workdir.mkdir(parents=True, exist_ok=True)
     feb = workdir / f"cube_{n}.feb"
@@ -306,6 +341,8 @@ def run(
         solver_params,
         material,
         plot_output,
+        steps,
+        stretch,
     )
     env = dict(os.environ, OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
     monitor = None
@@ -353,6 +390,9 @@ def run(
         linear_solver=linear_solver,
         solver_params=solver_params,
         material=material,
+        steps=steps,
+        strain=None if stretch is not None else list(STRAIN),
+        stretch=stretch,
         gpu_memory=gpu_peak,
         febio=febio or FEBIO,
         febio_args=list(febio_args),
@@ -367,6 +407,12 @@ def run(
         u = read_xplt_displacements(x_file, len(X))
     elif not plot_output and u_file.exists():
         u = read_displacements(u_file, len(X))
+    if u is not None and stretch is not None:
+        # no exact solution: keep the displacement for comparison between runs
+        np.save(workdir / f"cube_{n}_u_final.npy", u)
+        row["u_file"] = str(workdir / f"cube_{n}_u_final.npy")
+        row["max_displacement_mm"] = float(np.max(np.abs(u)))
+        u = None
     if u is not None:
         exact = X * np.array(STRAIN)
         row["max_error_mm"] = float(np.max(np.abs(u - exact)))
@@ -431,10 +477,30 @@ if __name__ == "__main__":
         action="store_true",
         help="record the peak GPU memory of each run (nvidia-smi)",
     )
+    p.add_argument(
+        "--steps", type=int, default=1, help="time steps of the static ramp (use with --newton)"
+    )
+    p.add_argument(
+        "--strain",
+        type=float,
+        nargs=3,
+        default=None,
+        help="affine strain of the boundary displacement, u = strain * X "
+        "(default 0.001 -0.0002 0.0003)",
+    )
+    p.add_argument(
+        "--stretch",
+        type=float,
+        default=None,
+        help="clamped stretch of the top face (e.g. 0.5): nonuniform large deformation, "
+        "no exact solution (use with --newton and --steps)",
+    )
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--workdir", default="outputs/febio")
     p.add_argument("--output", default="outputs/fem_solid/febio.json")
     a = p.parse_args()
+    if a.strain:
+        STRAIN = tuple(a.strain)
     rows = []
     for n in a.sizes:
         runs = [
@@ -453,6 +519,8 @@ if __name__ == "__main__":
                 a.material,
                 a.gpu_monitor,
                 a.plot_output,
+                a.steps,
+                a.stretch,
             )
             for _ in range(a.repeats)
         ]
