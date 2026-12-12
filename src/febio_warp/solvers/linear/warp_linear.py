@@ -47,7 +47,12 @@ import warp.optim.linear
 
 from ...assembly.system import SolveError
 
-METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
+METHODS = (
+    "auto", "cg", "bicgstab", "gmres", "direct", "sparse", "mkl", "mkl-sym",
+    "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy",
+)
+#: The multithreaded host methods (Intel MKL PARDISO, mkl_pardiso.py; PROTOTYPE).
+MKL_METHODS = ("mkl", "mkl-sym")
 
 #: How to install cuDSS, for the messages here and in cudss.py.
 INSTALL_CUDSS = (
@@ -143,6 +148,10 @@ def check_available(method: str, device=None) -> None:
         from . import cudss
 
         cudss.check_installed()
+    if method in MKL_METHODS:
+        from . import mkl_pardiso
+
+        mkl_pardiso.check_installed()
 
 
 def dense(A) -> np.ndarray:
@@ -276,6 +285,33 @@ class _HostFactors(Factors):
         return wp.array(np.ascontiguousarray(X.T).reshape(k, -1, 3), dtype=wp.vec3d, device=B.device)
 
 
+class _MklFactors(Factors):
+    """Factors held by the MKL PARDISO instance of the method
+    (mkl_pardiso.py), valid until its next factorization, like
+    _CudssFactors. The solve is on the host; b and x are copied."""
+
+    def __init__(self, A, method: str):
+        from . import mkl_pardiso
+
+        self.solver = mkl_pardiso.solver_for(symmetric=method == "mkl-sym")
+        self.generation = self.solver.factor(A)
+
+    def _check(self):
+        if self.solver.generation != self.generation:
+            raise RuntimeError("these MKL PARDISO factors have been replaced by a later factorization")
+
+    def _back_solve(self, b):
+        self._check()
+        x = self.solver.back_solve_host(b.numpy().reshape(1, -1))
+        return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
+
+    def _back_solve_many(self, B):
+        self._check()
+        k = B.shape[0]
+        X = self.solver.back_solve_host(B.numpy().reshape(k, -1))
+        return wp.array(X.reshape(k, -1, 3), dtype=wp.vec3d, device=B.device)
+
+
 class _KrylovFactors(Factors):
     """An iterative method has no factors: it keeps a copy of the matrix and
     its preconditioner and solves each right-hand side with them, as FEBio's
@@ -358,6 +394,8 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
     t = time.perf_counter()
     if method in ("direct", "sparse"):
         factors = _HostFactors(A, method)
+    elif method in MKL_METHODS:
+        factors = _MklFactors(A, method)
     elif method == "cudss":
         from . import cudss
 
@@ -397,6 +435,10 @@ def solve(A, b: wp.array, method: str = "auto", tol: float = 1e-13):
         if not np.isfinite(x).all():
             raise SolveError("the sparse direct solve returned a non-finite solution")
         return wp.array(x.reshape(n, 3), dtype=wp.vec3d, device=b.device), 1
+    if method in MKL_METHODS:
+        # MKL PARDISO on the host (mkl_pardiso.py), keeping the analysis
+        # while the pattern is unchanged.
+        return factor(A, method).back_solve(b), 1
     if method in ("cudss-padded", "cudss-reuse", "cudss-lazy"):
         # cuDSS on a pattern that only grows, optionally reusing factors
         # across solves, or on the lazy pattern (cudss_reuse.py, beside cudss.py).

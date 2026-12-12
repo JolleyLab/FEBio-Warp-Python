@@ -70,6 +70,7 @@ import warp as wp
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.history import has_history
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
+from ..parallel_cpu import element_launch
 from .brick8 import consistent_mass, element_tables, voigt
 
 vec3d = wp.vec3d
@@ -1122,12 +1123,16 @@ class BrickDomain(Term):
                 device=self.device,
             )
             grad = self._grad_end
-        wp.launch(
+        # PROTOTYPE: element-parallel on the CPU with FEBIO_WARP_CPU_THREADS
+        # (parallel_cpu.py); the writes of the kernel are local to the element.
+        element_launch(
             self._stiffness,
             dim=(self.count, self.nodes, self.nodes),
             inputs=[self.emap, self.sigma, c, grad, self.w, state.alpha_f],
             outputs=[self.rows, self.cols, self.vals],
             device=self.device,
+            count=self.count,
+            per={self.nodes * self.nodes: self.nodes * self.nodes},
         )
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 

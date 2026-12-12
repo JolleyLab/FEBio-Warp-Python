@@ -223,6 +223,12 @@ def main(argv=None):
                 **{f"stress_{k}": v for k, v in results.states[-1].stress.items()},
                 **{f"principal_{k}": v for k, v in results.states[-1].principal_strain.items()},
             )
+    if args.linear_solver in ("mkl", "mkl-sym"):
+        from febio_warp.solvers.linear import mkl_pardiso
+
+        out["analyses"] = mkl_pardiso.STATS["analyses"]
+        for k in ("seconds_analysis", "seconds_factorization", "seconds_solve"):
+            out[f"mkl_{k}"] = round(mkl_pardiso.STATS[k], 2)
     if cudss is not None:
         out["analyses"] = cudss.STATS["analyses"] + cudss_reuse.STATS["analyses"]
         out["seconds_analysis"] = round(cudss.STATS["seconds_analysis"] + cudss_reuse.STATS["seconds_analysis"], 2)
