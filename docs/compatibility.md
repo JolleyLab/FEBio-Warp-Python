@@ -30,8 +30,10 @@ before: the CUDA 13 libraries, which until then were the `gpu-cu13` extra. The C
 libraries, which were `gpu`, are now `gpu-cu12`. The versions did not change. An environment
 built before this date with `--extra gpu` keeps its CUDA 12 libraries until it is synced again.
 
-**`gpu-cu12`** has the same versions in their CUDA 12 packages. It is for an older driver, an
-older card, or a comparison with one. An environment takes one of the two extras
+**`gpu-cu12`** has the CUDA 12 packages of the same libraries. It is for an older driver, an
+older card, or a comparison with one. Its versions equal `gpu`'s unless a newer release fails on
+cards below compute capability 7.5; it then stays at the newest that passes there
+([Version policy](#version-policy)). An environment takes one of the two extras
 (`[tool.uv] conflicts` in `pyproject.toml`); the code is the same for both.
 
 **Cards below compute capability 7.5** (for example Pascal, such as the Tesla P100, `sm_60`).
@@ -81,11 +83,20 @@ everything they bring, in `uv.lock`.
 
 ## Version policy
 
-The repository follows the latest released versions of these libraries that work together.
+- `gpu` follows the latest released versions of these libraries that work together and pass the
+  tests.
+- `gpu-cu12` follows the newest released versions that also pass on a card of compute capability
+  6.0, the oldest the code has been run on. Its nvmath-python, cuDSS and CuPy pins equal `gpu`'s
+  unless a newer release fails there; then they stay at the release that passed, and the pull
+  request says why. Warp is the same version in every extra: Warp publishes a `+cu12` build of each
+  release.
+
 The pins are exact, because `solvers/linear/cudss.py` uses parts of nvmath-python that are not
-documented. They move in a pull request of their own, after the tests that
-[CONTRIBUTING](../CONTRIBUTING.md#writing-and-running-tests) asks for when the pinned versions of
-nvmath-python, CuPy or cuDSS change, with both extras. Warp's version is checked against the
+documented. They move in a pull request of their own, within two weeks of the weekly report
+naming a newer release, or with a comment on the report's issue saying why not. Before it merges,
+the tests that [CONTRIBUTING](../CONTRIBUTING.md#writing-and-running-tests) asks for when the
+pinned versions of nvmath-python, CuPy or cuDSS change run with both extras, `gpu-cu12` on a card
+below compute capability 7.5 where one is available. Warp's version is checked against the
 repository's use of it by the `warp-alignment` workflow ([WARP_ALIGNMENT](WARP_ALIGNMENT.md)).
 
 ## Environment variables

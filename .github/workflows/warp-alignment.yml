@@ -2,7 +2,7 @@ name: warp alignment
 
 # Keeps track of Warp without changing anything in this repository.
 #   settings:      compares the tooling here with the latest Warp release, and
-#                  the NVIDIA library pins of the gpu extra with their latest
+#                  the NVIDIA library pins of the gpu extras with their latest
 #                  releases, and keeps one issue up to date when something differs.
 #   compatibility: runs the tests against the newest Warp release and the
 #                  Warp nightly build. A failure here is a signal, not a gate.

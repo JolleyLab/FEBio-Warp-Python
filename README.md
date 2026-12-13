@@ -197,7 +197,7 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 | `pip install -e .` | NumPy only | The model and the FEBio file readers and writers (`febio_warp.model`, `febio_warp.io`), also inside 3D Slicer |
 | `pip install -e ".[warp]"`, `uv sync --extra warp` | Warp and SciPy | Compiling and running a model on the CPU |
 | `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 13 libraries; Linux and Windows) | Running a model on a GPU |
-| `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | As `gpu`, with the CUDA 12 libraries | An older driver or card, or a comparison with one; one of the two per environment |
+| `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | The CUDA 12 libraries, at the newest releases that also pass on older cards | An older driver or card, or a comparison with one; one of the two per environment |
 
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
 a GPU, SciPy's sparse LU on the CPU.
