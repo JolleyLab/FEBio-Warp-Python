@@ -1,4 +1,4 @@
-# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-12)
+# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-13)
 
 State of the work, so it can continue on another machine.
 
@@ -17,7 +17,11 @@ State of the work, so it can continue on another machine.
 ## Not in git (copy separately)
 
 - `files from Matt 121026/` (the collaborators' PDFs), `FEBio gpu*/` folders.
-- `febio_cuda_backend.zip`: FEBioCUDA is private; never commit or post it.
+- `febio_cuda_backend.zip`: FEBioCUDA is private; never commit or post it,
+  nor details of its code.
+- On the desktop: a clone of the plugin's repository at
+  `C:\Users\jeffw\FEBioCUDA`, and the changed and new files side by side in
+  `Documents\FEBioCUDA_prototype\`.
 - Claude Code transcript and memory:
   `%USERPROFILE%\.claude\projects\C--Users-jeffw-FEBio-Warp-Python\`.
   `claude --resume` finds it only if the repo is at the same path.
@@ -118,18 +122,51 @@ Other runs the same day:
   `--timing`; MKL 19 s, assembly 48.5 s, residual 34.4 s, output 17.1 s,
   Warp kernels on one thread.
 
+### Parametric_Mitral, December 13: FEBio GPU backend
+
+The FEBio GPU backend (private FEBioCUDA plugin, `-backend=cuda`, cuDSS) on
+the input of row 2 (`tangent_scale` 1), with some plot variables and the
+logfile block removed from the input (listed in the pull request below).
+
+| | FEBio CPU, EPYC 64 threads (row 2) | FEBio GPU backend, H200 (14 CPU cores) |
+|---|---|---|
+| Steps / iterations | 191 / 2,557 | 191 / 2,557 |
+| Step retries | 5 | 5 |
+| Wall time | 72.4 s | 34.1 s (mean of 33.9, 34.4) |
+| Linear solver | 27.0 s (MKL DSS) | 19.7 s (cuDSS) |
+| Model update | 23.2 s | 2.7 s |
+| Stiffness + residual | 13.3 s | 1.6 s |
+| Stiffness re-formation | 4.5 s | 5.4 s |
+
+- Displacements at all 192 plot states match row 2 within 1.3e-7 % of the
+  largest. cuDSS in single precision: 32.8 s. A100 (double): 39.4 s.
+- 2.1x faster than row 2 with the same algorithm, and faster than FEBio-Warp
+  on the same H200 (row 4, 44.0 s).
+- The input needed two additions to the plugin. They are in pull request #1
+  of the plugin's (private) repository, branch
+  `JeffWeissUT/cuda-truss-rewind`, for Steve to review; the details are
+  there, not here.
+- On SCI the plugin is built from the local branch `local-truss-prototype`
+  of `~/febio_bench/FEBioCUDA` (the same changes plus the Linux build fixes);
+  the plugin before them is `cbuild/lib/libFEBioCUDA_orig_475dad3.so`. The
+  job scripts are in `~/febio_bench/valves/slurm/` on SCI only
+  (`valve_gpu_truss.sh`, `retest.sh`, `compare_xplt.py`).
+
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 64 threads ends in error at t = 0.0162 of 0.02 after 1,193 s. Set aside.
 
-## Open items (none started)
+## Open items
 
+- Pull request #1 of the GPU plugin: Steve's review (changes can be made in
+  the desktop clone and pushed to the same branch).
 - P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
-- FEBio mirror of the smooth tier and the R0 analysis rule (items in the
-  chat of December 12: pair rule of `R0_min`, points by facet size, a
-  margin on the pair list, the R_out step rule, analysis only on a new
-  pattern in `FENewtonSolver::ReformStiffness`); prototype here, Steve to
-  decide.
+- FEBio mirror of the smooth tier and the R0 analysis rule (not started):
+  per-point-pair exclusion without the normal test, points by facet size,
+  a margin on the pair list, the R_out step rule, analysis only on a new
+  pattern in `FENewtonSolver::ReformStiffness`, threaded
+  `FEContactPotential::LoadVector`. The table for Steve is
+  `Documents\Smooth_contact_FEBio_steps.pdf` on the desktop.
 - Threaded Warp CPU launches and real CPU atomics (a patched Warp) for a
   FEBio-Warp CPU mirror.
 - MKL prototype: parallel material update, scatter, residual.
