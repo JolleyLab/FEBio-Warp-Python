@@ -20,7 +20,7 @@ models give a non-symmetric stiffness.
 
 The default method is "auto": the direct solve that suits the device of the
 matrix (`resolve`). On a CUDA device that is "cudss", which the "gpu" extra
-of the package installs ("gpu-cu13" for CUDA 13); on the CPU it is "direct". On a CUDA device without
+of the package installs ("gpu-cu12" for the CUDA 12 libraries); on the CPU it is "direct". On a CUDA device without
 cuDSS it is "direct" too, with a warning, once, that the solve is on one CPU
 core and what to install: such a run is correct and slow (a valve model
 that takes 2.5 minutes with cuDSS took 18). A method asked for by its name
@@ -52,8 +52,8 @@ METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cuds
 #: How to install cuDSS, for the messages here and in cudss.py.
 INSTALL_CUDSS = (
     'install the "gpu" extra of this package (pip install "febio_warp[gpu]", or uv sync --extra gpu; '
-    '"gpu-cu13" in place of "gpu" for the CUDA 13 libraries), '
-    'or the packages themselves: uv pip install "nvmath-python[cu12]==1.0.1" cupy-cuda12x'
+    '"gpu-cu12" in place of "gpu" for an older driver or card); '
+    "docs/compatibility.md has the requirements"
 )
 
 #: Counters of `factor` and `back_solve`, for measurements: how many of each,

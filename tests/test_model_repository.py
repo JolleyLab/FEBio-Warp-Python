@@ -62,7 +62,7 @@ from febio_warp.output.logdata import log_records, record_values
 wp.config.quiet = True
 
 REPOSITORY = os.environ.get("FEBIO_MODEL_REPOSITORY")
-#: cuDSS, from the `gpu` (or `gpu-cu13`) extra; found as in tests/test_cudss_reuse.py.
+#: cuDSS, from the `gpu` (or `gpu-cu12`) extra; found as in tests/test_cudss_reuse.py.
 HAVE_CUDSS = importlib.util.find_spec("nvmath") is not None and importlib.util.find_spec("cupy") is not None
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references" / "model_repository"
 PROJECT_153 = (
