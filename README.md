@@ -210,7 +210,7 @@ The page also lists the libraries, how their versions are chosen, and the enviro
 the code reads.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
-`.python-version`. Warp is pinned to 1.20.0; see the
+`.python-version`. Warp is pinned to 1.20.1; see the
 [Warp installation guide](https://nvidia.github.io/warp/v1.20/user_guide/installation.html).
 
 ## Acknowledgments

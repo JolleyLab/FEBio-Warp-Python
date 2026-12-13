@@ -47,7 +47,7 @@ syncing again (a sync restores PyPI's wheel):
 
 ```bash
 uv sync --extra dev --extra gpu-cu12
-uv pip install "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl"
+uv pip install "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.1/warp_lang-1.20.1%2Bcu12-py3-none-manylinux_2_28_x86_64.whl"
 uv run --no-sync -m febio_warp run examples/tpvr/small_deploy.toml
 ```
 

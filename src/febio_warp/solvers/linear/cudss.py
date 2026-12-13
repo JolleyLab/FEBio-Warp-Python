@@ -37,7 +37,7 @@ cuDSS returns NaN on an indefinite matrix without raising. A symmetric type
 would halve the work where it applies; that choice is left to decision L4.
 
 Not here yet: the transpose solve for the adjoint from the same factors
-(cuDSS 1.0 has it; nvmath-python 1.0.1 does not expose it), and any use of
+(cuDSS 1.0 has it; nvmath-python 1.1.0 does not expose it), and any use of
 the hybrid-memory or multi-GPU modes.
 """
 
@@ -54,7 +54,7 @@ from . import _cudss_backend
 #: and later) for solvers made from here on, in this module and in
 #: cudss_reuse.py. Off, cuDSS's default: a factorization and solve of the
 #: same matrix can then differ in the last digits from one call to the next.
-#: nvmath-python 1.0.1 has no option for it; it is set through its bindings
+#: nvmath-python (1.1.0) has no option for it; it is set through its bindings
 #: (_cudss_backend.py). The cuDSS documentation says the mode is set before
 #: the analysis and supports one right-hand side only
 #: (https://docs.nvidia.com/cuda/cudss/), so with it on `back_solve_many`
