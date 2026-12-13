@@ -22,20 +22,32 @@ _spec.loader.exec_module(tool)
 
 
 class LibraryPins(unittest.TestCase):
-    def test_the_gpu_extra_pins_each_library(self):
+    def test_each_gpu_extra_pins_each_library(self):
         pins = tool.pinned_libraries((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(set(pins), set(tool.NVIDIA_LIBRARIES))
+        expected = {(extra, name) for extra, names in tool.NVIDIA_LIBRARIES.items() for name in names}
+        self.assertEqual(set(pins), expected)
         for version in pins.values():
             self.assertRegex(version, r"^\d+(\.\d+)+$")
 
-    def test_only_a_newer_release_is_a_difference(self):
-        pins = {"nvmath-python": "1.0.1", "nvidia-cudss-cu13": "0.8.0.10", "cupy-cuda13x": "14.2.0"}
-        latest = {"nvmath-python": "1.1.0", "nvidia-cudss-cu13": "0.8.0.10", "cupy-cuda13x": None}
+    def test_only_a_newer_release_is_a_difference_per_extra(self):
+        # gpu-cu12 kept behind on nvmath-python: both extras are reported, each with its own pin.
+        pins = {
+            ("gpu", "nvmath-python"): "1.1.0",
+            ("gpu", "cupy-cuda13x"): "14.2.0",
+            ("gpu-cu12", "nvmath-python"): "1.0.1",
+            ("gpu-cu12", "nvidia-cudss-cu12"): "0.8.0.10",
+        }
+        latest = {"nvmath-python": "1.2.0", "cupy-cuda13x": "14.2.0", "nvidia-cudss-cu12": None}
         differences, notes = tool.compare_libraries(pins, latest)
-        self.assertEqual([row[0].split()[0] for row in differences], ["nvmath-python"])
-        self.assertEqual(differences[0][1:], ("==1.0.1", "1.1.0 is available"))
+        self.assertEqual(
+            differences,
+            [
+                ("nvmath-python in the `gpu` extra", "==1.1.0", "1.2.0 is available"),
+                ("nvmath-python in the `gpu-cu12` extra", "==1.0.1", "1.2.0 is available"),
+            ],
+        )
         self.assertEqual(len(notes), 1)
-        self.assertIn("cupy-cuda13x", notes[0])
+        self.assertIn("nvidia-cudss-cu12", notes[0])
 
 
 if __name__ == "__main__":
