@@ -32,7 +32,7 @@ flowchart LR
     H --> I
 ```
 
-- **Settings.** `tools/check_warp_alignment.py` compares the settings above with the latest Warp release. If Warp is ahead, it opens an issue titled "Warp alignment: differences found", or updates the one already open. Settings where this repository is ahead of the release are listed as notes, not differences.
+- **Settings.** `tools/check_warp_alignment.py` compares the settings above with the latest Warp release. If Warp is ahead, it opens an issue titled "Warp alignment: differences found", or updates the one already open. Settings where this repository is ahead of the release are listed as notes, not differences. The same report lists a newer release on PyPI of the NVIDIA libraries the `gpu` extra pins (nvmath-python, cuDSS, CuPy); it only reports them. Their pins move as [compatibility](compatibility.md#version-policy) says.
 - **Compatibility.** The unit tests run against the newest Warp release and against the Warp nightly build. A failure does not block anything. It is an early signal that a coming Warp release changes something this code relies on.
 
 To run the comparison locally:

@@ -3,7 +3,9 @@
 FEBio-Warp follows the conventions of Warp (https://github.com/NVIDIA/warp) for
 its Python version, linting and formatting. This script compares the settings
 here with those of the latest Warp release and prints a Markdown report. It
-changes nothing. A scheduled workflow (.github/workflows/warp-alignment.yml)
+also reports newer releases on PyPI of the NVIDIA libraries the "gpu" extra
+pins (nvmath-python, cuDSS, CuPy; docs/compatibility.md, "Version policy").
+It changes nothing. A scheduled workflow (.github/workflows/warp-alignment.yml)
 runs it and opens an issue when something differs, so that updates are made
 deliberately and in one pass. See docs/WARP_ALIGNMENT.md.
 
@@ -32,6 +34,14 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WARP_RAW_URL = "https://raw.githubusercontent.com/NVIDIA/warp/{ref}/{path}"
 WARP_PYPI_URL = "https://pypi.org/pypi/warp-lang/json"
+PYPI_URL = "https://pypi.org/pypi/{name}/json"
+
+#: The extra whose NVIDIA library pins are compared with their latest release
+#: on PyPI. "gpu-cu12" has the same versions in its CUDA 12 packages and moves
+#: with it.
+GPU_EXTRA = "gpu"
+#: The libraries of that extra that are reported, as named in its requirements.
+NVIDIA_LIBRARIES = ("nvmath-python", "nvidia-cudss-cu13", "cupy-cuda13x")
 
 #: Hooks whose pinned versions are compared: name in the report, repository URL.
 TRACKED_HOOKS = {
@@ -137,6 +147,43 @@ def read_warp(ref: str) -> Settings:
     )
 
 
+def pinned_libraries(pyproject_text: str) -> dict[str, str]:
+    """The exact versions the "gpu" extra pins for the NVIDIA libraries, by name."""
+    extra = tomllib.loads(pyproject_text).get("project", {}).get("optional-dependencies", {}).get(GPU_EXTRA, [])
+    pins = {}
+    for requirement in extra:
+        match = re.match(r"\s*([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s*==\s*([0-9][0-9A-Za-z.]*)", requirement)
+        if match and match.group(1).lower() in NVIDIA_LIBRARIES:
+            pins[match.group(1).lower()] = match.group(2)
+    return pins
+
+
+def latest_pypi_release(name: str) -> str:
+    """The version number of the latest release of a package on PyPI."""
+    return json.loads(fetch(PYPI_URL.format(name=name)))["info"]["version"]
+
+
+def compare_libraries(
+    pins: dict[str, str], latest: dict[str, str | None]
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Rows for the libraries with a newer release than the pin, and notes for those that could not be checked."""
+    differences: list[tuple[str, str, str]] = []
+    notes: list[str] = []
+    for name, pinned in pins.items():
+        newest = latest.get(name)
+        if newest is None:
+            notes.append(f"{name}: the latest release could not be read from PyPI.")
+        elif version_key(newest) > version_key(pinned):
+            differences.append(
+                (
+                    f"{name} in the `{GPU_EXTRA}` extra (and its CUDA 12 package in `gpu-cu12`)",
+                    f"=={pinned}",
+                    f"{newest} is available",
+                )
+            )
+    return differences, notes
+
+
 def pinned_warp_version(requirement: str | None) -> str | None:
     """Return the version from a requirement such as ``warp-lang==1.19.0`` or ``warp-lang>=1.19``."""
     if requirement is None:
@@ -213,7 +260,7 @@ def render(ours: Settings, warp: Settings, differences: list[tuple[str, str, str
     """Write the comparison as Markdown."""
     lines = [f"## Warp alignment: {ours.label} compared with {warp.label}", ""]
     if differences:
-        lines += ["| Setting | Here | Warp |", "| --- | --- | --- |"]
+        lines += ["| Setting | Here | Warp, or the latest release |", "| --- | --- | --- |"]
         lines += [f"| {name} | {here} | {there} |" for name, here, there in differences]
         lines += ["", "Nothing was changed. See `docs/WARP_ALIGNMENT.md` for how to apply an update."]
     else:
@@ -240,6 +287,16 @@ def main() -> int:
         warp = read_warp(args.ref or f"v{latest_release}")
 
     differences, notes = compare(ours, warp, latest_release)
+    pins = pinned_libraries((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    latest_libraries: dict[str, str | None] = {}
+    for name in pins:
+        try:
+            latest_libraries[name] = latest_pypi_release(name)
+        except OSError:  # urllib's errors; the report says the library was not checked
+            latest_libraries[name] = None
+    library_differences, library_notes = compare_libraries(pins, latest_libraries)
+    differences += library_differences
+    notes += library_notes
     report = render(ours, warp, differences, notes)
     print(report)
 
