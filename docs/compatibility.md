@@ -21,6 +21,10 @@ uv sync --extra dev --extra gpu
 | NVIDIA driver | R580 branch or newer | The same |
 | Operating system | Linux or Windows; on macOS the CUDA libraries are left out and runs are on the CPU | `pyproject.toml` |
 
+To see what an environment runs with (the cards and their compute capability, the driver,
+Warp's CUDA version, and the versions of Warp, cuDSS, nvmath-python and CuPy):
+`uv run -m febio_warp info`, or `info --json` for a run's record.
+
 **Change of December 13, 2026.** `uv sync --extra gpu` now installs different packages than
 before: the CUDA 13 libraries, which until then were the `gpu-cu13` extra. The CUDA 12
 libraries, which were `gpu`, are now `gpu-cu12`. The versions did not change. An environment
