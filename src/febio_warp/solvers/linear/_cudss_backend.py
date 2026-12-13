@@ -3,7 +3,7 @@ interface, in one place.
 
 cudss.py and cudss_reuse.py reach cuDSS through nvmath-python's
 `DirectSolver`. Two things they need are not in its documented interface
-(nvmath-python 1.0.1):
+(nvmath-python 1.0.1 and 1.1.0):
 
 - a solve with a right-hand side of another number of columns than the
   solver was made with. `DirectSolver` fixes the shape of the right-hand
@@ -16,7 +16,7 @@ cudss.py and cudss_reuse.py reach cuDSS through nvmath-python's
 
 Both use attributes of the `DirectSolver` object that nvmath-python keeps
 for itself: `handle`, `config_ptr`, `data_ptr` and `a_ptr`. They are internal
-to nvmath-python 1.0.1 and may change with any release, which is why the
+to nvmath-python (1.0.1 and 1.1.0 alike) and may change with any release, which is why the
 version is pinned exactly (pyproject.toml) and why this module is the only
 one that reads them or imports `nvmath.bindings.cudss`: a change there is a
 change in this file.
@@ -30,6 +30,9 @@ in one call to the accuracy of column-by-column solves
 from __future__ import annotations
 
 import numpy as np
+
+#: float64 in CUDA's cudaDataType enum (library_types.h: CUDA_R_64F = 1).
+CUDA_R_64F = 1
 
 
 def _bindings():
@@ -61,7 +64,10 @@ def solve_columns(solver, B):
         raise ValueError("solve_columns takes a column-major right-hand side")
     X = cp.empty_like(B, order="F")
     stream = cp.cuda.get_current_stream()
-    data_type = bindings.DataType.R_64F
+    # CUDA_R_64F of CUDA's cudaDataType (library_types.h), which cuDSS takes for
+    # the values. nvmath-python 1.0.1 named it bindings.DataType.R_64F; 1.1.0
+    # has no such enum in its cuDSS bindings, so the value itself is passed.
+    data_type = CUDA_R_64F
     layout = bindings.Layout.COL_MAJOR
     mb = bindings.matrix_create_dn(n, k, n, B.data.ptr, data_type, layout)
     try:
