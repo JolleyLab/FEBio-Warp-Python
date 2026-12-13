@@ -15,9 +15,10 @@ written against:
 
     pip install "febio_warp[gpu]"        (or: uv sync --extra gpu)
 
-"gpu" has the CUDA 12 libraries and "gpu-cu13" the CUDA 13 ones; nothing in
-this module depends on which (tests/test_cudss_reuse.py and the valve
-closure pass with either, December 2026).
+"gpu" has the CUDA 13 libraries and "gpu-cu12" the CUDA 12 ones, for an
+older driver or card (docs/compatibility.md); nothing in this module depends
+on which (tests/test_cudss_reuse.py and the valve closure pass with either,
+December 2026).
 
 Where they are installed, "auto", the default linear solver of a run, is
 this method on a CUDA device (warp_linear.resolve).

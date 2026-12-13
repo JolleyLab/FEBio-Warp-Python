@@ -256,6 +256,7 @@ DOMAINS = {
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_compare_with_reference.py",
+        "test_warp_alignment.py",
     ),
 }
 
@@ -265,6 +266,7 @@ CI = (
     "test_docs_links",
     "test_beyond_febio",
     "test_suites",
+    "test_warp_alignment",
     # model: reading and writing, and the choice of FEBio's value everywhere
     "test_io_model.FebReadWrite",
     "test_io_model.SingleElement.test_small_meshes_agree_with_febio",

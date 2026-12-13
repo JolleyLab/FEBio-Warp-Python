@@ -1,6 +1,7 @@
-"""Command line: inspect or run a FEBio input file.
+"""Command line: inspect or run a FEBio input file, or describe the environment.
 
     python -m febio_warp inspect model.feb
+    python -m febio_warp info [--json]
     python -m febio_warp run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
 
 `run` writes the plot file and, where the input has a <logfile>, its log
@@ -16,6 +17,11 @@ beside the plot file, and to a cell array of the VTKHDF file if one is written
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
 the report covers the loads and element types the run path can build.
+
+`info` prints what this environment runs with: the cards and their compute
+capability, the driver, Warp's CUDA version, and the versions of Warp, cuDSS,
+nvmath-python and CuPy (environment.py; docs/compatibility.md says what a card
+needs). With `--json` it prints the same as JSON, for a run's record.
 """
 
 import argparse
@@ -59,6 +65,8 @@ def unused_areas(model) -> tuple:
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="febio_warp")
     sub = parser.add_subparsers(dest="command", required=True)
+    info = sub.add_parser("info", help="the cards, the driver and the library versions of this environment")
+    info.add_argument("--json", action="store_true", help="print it as JSON")
     for name in ("inspect", "run"):
         p = sub.add_parser(name)
         p.add_argument("input", help="a FEBio input (.feb), or a run file (.toml: src/febio_warp/runfile.py)")
@@ -128,6 +136,17 @@ def main(argv=None):
             )
             preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
     args = parser.parse_args(argv)
+
+    if args.command == "info":
+        from .environment import describe, report
+
+        if args.json:
+            import json
+
+            print(json.dumps(describe(), indent=1))
+        else:
+            print(report())
+        return 0
 
     from .io import read_feb, write_vtkhdf, write_xplt
 

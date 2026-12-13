@@ -54,6 +54,24 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Verdict: runnable", text)
 
+    def test_info_reports_the_environment(self):
+        """`info` names Warp's version and the device the tests run on."""
+        code, text = call(["info"])
+        self.assertEqual(code, 0)
+        self.assertIn(f"warp:          warp-lang {wp.__version__}", text)
+        if DEVICE.startswith("cuda"):
+            self.assertIn(f"{DEVICE}:", text)
+
+    def test_info_as_json(self):
+        import json
+
+        code, text = call(["info", "--json"])
+        self.assertEqual(code, 0)
+        info = json.loads(text)
+        # The distribution's version carries a build tag (+cu12) that __version__ does not.
+        self.assertTrue(info["libraries"]["warp"].startswith(f"warp-lang {wp.__version__}"))
+        self.assertEqual(len(info["devices"]), wp.get_cuda_device_count())
+
     def test_inspect_reports_an_input_that_cannot_run(self):
         code, text = call(["inspect", NOT_RUNNABLE])
         self.assertEqual(code, 1)
