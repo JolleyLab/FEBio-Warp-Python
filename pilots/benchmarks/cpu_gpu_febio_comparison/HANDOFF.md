@@ -142,10 +142,14 @@ logfile block removed from the input (listed in the pull request below).
   largest. cuDSS in single precision: 32.8 s. A100 (double): 39.4 s.
 - 2.1x faster than row 2 with the same algorithm, and faster than FEBio-Warp
   on the same H200 (row 4, 44.0 s).
-- The input needed two additions to the plugin. They are in pull request #1
-  of the plugin's (private) repository, branch
-  `JeffWeissUT/cuda-truss-rewind`, for Steve to review; the details are
-  there, not here.
+- The input needed two additions to the plugin, both on branch
+  `JeffWeissUT/cuda-truss-rewind` of the plugin's (private) repository; the
+  details are there, not here. Pull request #1 of both was closed without
+  merging at Steve's request: the step-retry addition needs a different
+  design. The truss addition alone is pull request #2 (branch
+  `JeffWeissUT/cuda-linear-truss`, from main), where Steve will make design
+  changes. Until the retry support is reworked, this model only finishes
+  with the `cuda-truss-rewind` branch.
 - On SCI the plugin is built from the local branch `local-truss-prototype`
   of `~/febio_bench/FEBioCUDA` (the same changes plus the Linux build fixes);
   the plugin before them is `cbuild/lib/libFEBioCUDA_orig_475dad3.so`. The
@@ -158,8 +162,9 @@ written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 
 ## Open items
 
-- Pull request #1 of the GPU plugin: Steve's review (changes can be made in
-  the desktop clone and pushed to the same branch).
+- Pull request #2 of the GPU plugin (truss only): Steve's design changes.
+  Step retry on the GPU backend: Steve's redesign; rerun Parametric_Mitral
+  when both are in main.
 - P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
 - FEBio mirror of the smooth tier and the R0 analysis rule (not started):
   per-point-pair exclusion without the normal test, points by facet size,
