@@ -196,23 +196,18 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 | --- | --- | --- |
 | `pip install -e .` | NumPy only | The model and the FEBio file readers and writers (`febio_warp.model`, `febio_warp.io`), also inside 3D Slicer |
 | `pip install -e ".[warp]"`, `uv sync --extra warp` | Warp and SciPy | Compiling and running a model on the CPU |
-| `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 12 libraries; Linux and Windows) | Running a model on a GPU |
-| `pip install -e ".[gpu-cu13]"`, `uv sync --extra gpu-cu13` | As `gpu`, with the CUDA 13 libraries (NVIDIA driver 580 or later) | The same, where CUDA 13 is wanted; one of the two per environment |
+| `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 13 libraries; Linux and Windows) | Running a model on a GPU |
+| `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | As `gpu`, with the CUDA 12 libraries | An older driver or card, or a comparison with one; one of the two per environment |
 
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
 a GPU, SciPy's sparse LU on the CPU.
 
-The Warp wheel on PyPI is built with CUDA 13, which runs on GPUs of compute capability 7.5 and
-later. On an older GPU (a Pascal P100, sm_60) Warp stops with "Use a CUDA 12 build of Warp on this
-GPU". A run with `device = "auto"` then says so and runs on the CPU, which for the example takes a few minutes. To run on such a GPU, put
-Warp's CUDA 12 wheel of the same version in place of PyPI's after `uv sync`, and run without
-syncing again (a sync restores PyPI's wheel):
-
-```bash
-uv sync --extra dev --extra gpu
-uv pip install "warp-lang @ https://github.com/NVIDIA/warp/releases/download/v1.20.0/warp_lang-1.20.0%2Bcu12-py3-none-manylinux_2_28_x86_64.whl"
-uv run --no-sync -m febio_warp run examples/tpvr/small_deploy.toml
-```
+The `gpu` extra needs a GPU of compute capability 7.5 or newer and NVIDIA driver 580 or later, as
+Warp's wheel on PyPI does. Since December 13, 2026 it installs the CUDA 13 libraries (until then
+`gpu-cu13`); the CUDA 12 ones are `gpu-cu12`. For an older GPU, such as a P100, see
+[Compatibility and support](docs/compatibility.md): the CUDA 12 libraries with Warp's `+cu12` wheel.
+The page also lists the libraries, how their versions are chosen, and the environment variables
+the code reads.
 
 Python 3.11 or later; 3.12 is the tested version and the one uv selects from
 `.python-version`. Warp is pinned to 1.20.0; see the
