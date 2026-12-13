@@ -69,6 +69,7 @@ DOMAINS = {
     ),
     "beams": (
         "test_remesh_frame.py",
+        "test_crimp.py",
         "test_beam.py",
         "test_beam_contact.py",
         "test_beam_febio.py",
@@ -252,6 +253,7 @@ DOMAINS = {
         "test_runfile.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
+        "test_crimp.py",
         "test_gradient_sweep.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
