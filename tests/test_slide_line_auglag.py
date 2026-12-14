@@ -15,11 +15,20 @@ is that of e4df3f8), built with MKL 2024.2 Pardiso, one thread
 
 Compared: every augmentation report of FEBio, in order (`normal force` and
 `gap function`, 7 digits); the logged displacement and stress at every time;
-FEBio's iterations in every time step, within one. Each case has one time
+FEBio's iterations over the run, within two. Each case has one time
 step where FEBio takes one iteration more (t = 0.4 and t = 0.6): there the
 residual norm is at round-off beside `min_residual` (1e-19 to 1e-20 against
 1e-20), as for sl_smooth_step in the penalty form
-(docs/design/shape_enforcement.md, section 7).
+(docs/design/shape_enforcement.md, section 7). Here 35 of 96 and 19 of 75
+Newton passes end only through `min_residual` (found by running with
+`min_residual` 0), on residual norms of 5e-22 to 1e-20, and in each run up
+to five iterates land within a factor of 1.5 of 1e-20. On a GPU the order
+of the sums moves those norms by tens of percent from one run to the next,
+so a step can end an iteration sooner or later. Measured December 14, 2026,
+on two Quadro RTX 8000s, 84 runs of each case: 329 to 331 and 283 to 285
+(the CPU's 330 and 284, one either side), against FEBio's 331 and 285; an
+allowance of one failed 17% and 12% of them. Hence two, as in
+test_slide_line.py.
 
 Measured December 8, 2026, CPU and an RTX 6000 Ada: iterations 330 and 284
 against FEBio's 331 and 285; all 96 and 75 reports within 4.6e-7 of FEBio's;
@@ -100,7 +109,9 @@ class AgainstFEBio(unittest.TestCase):
         self.assertEqual(len(mine), len(theirs["reports"]))
         np.testing.assert_allclose(mine, theirs["reports"], rtol=REPORTS, atol=REPORTS_FLOOR)
         iterations = sum(s.iterations for s in results.states[1:])
-        self.assertLessEqual(abs(iterations - theirs["iterations"]), 1)
+        # One step where FEBio ends an iteration later, and one where a GPU
+        # run's round-off can (module docstring).
+        self.assertLessEqual(abs(iterations - theirs["iterations"]), 2)
         times = np.array([s.time for s in results.states])
         records = [r for r in log_records(model) if r.file is None and not r.problem]
         for r, logged in zip(records, ref["records"], strict=True):

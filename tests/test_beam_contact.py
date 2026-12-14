@@ -70,10 +70,20 @@ def wire_over_plate(
     penalty=50.0,
     plate_free=False,
     lift=0.0,
+    min_residual=0.0,
 ):
     """A wire along x at `height` above a fixed plate whose top is z = 0,
     clamped at x = 0 and pushed down at its tip. With `lift`, the plate is
-    moved up by that much instead (prescribed displacement on its nodes)."""
+    moved up by that much instead (prescribed displacement on its nodes).
+
+    min_residual is 0 by default here, not FEBio's 1e-20, so that every time
+    step stops on dtol and etol, whose norms are far above round-off and the
+    same from run to run, and not on the residual norm, which is at round-off
+    when it decides (about 6e-21 in the last step of OnAPlate): the order of
+    the sums on a GPU moves it across 1e-20 from one run to the next. A run
+    that stops one iteration sooner ends 1.2e-11 away in the weighted sum of
+    the gradient tests, which a difference of runs with h = 1e-5 I2 turns
+    into a gradient of 2e-4 where there is none."""
     nodes, n = [], ELEMENTS + 1
     for i in range(n):
         nodes.append((LENGTH * i / ELEMENTS, 0.0, height))
@@ -122,7 +132,7 @@ def wire_over_plate(
 <febio_spec version="4.0"><Module type="solid"/>
 <Control><analysis>STATIC</analysis><time_steps>{steps}</time_steps><step_size>{1.0 / steps!r}</step_size>
 <solver type="solid"><symmetric_stiffness>non-symmetric</symmetric_stiffness><max_refs>25</max_refs>
-<dtol>1e-9</dtol><etol>1e-14</etol><rtol>0</rtol><lstol>0.9</lstol>
+<dtol>1e-9</dtol><etol>1e-14</etol><rtol>0</rtol><lstol>0.9</lstol><min_residual>{min_residual!r}</min_residual>
 <qn_method type="BFGS"><max_ups>0</max_ups></qn_method></solver></Control>
 <Material>{wire}
 <material id="2" name="plate" type="neo-Hookean"><density>1</density><E>1000</E><v>0.3</v></material></Material>
@@ -389,8 +399,9 @@ class Sliding(unittest.TestCase):
         tangent of the pairs is the wire's load (apply_own_tangent), so the
         last time step, in contact from the one before, converges as Newton
         does: measured, 4 iterations, and 8 without that load; the test
-        allows 5."""
-        system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0))
+        allows 5. With FEBio's min_residual: a count of iterations, not a
+        difference of runs."""
+        system, results, states = solve(wire_over_plate(contact=SLIDING, force=0.0, lift=1.0, min_residual=1e-20))
         pairs = [s.contact["wire_on_plate"]["pairs"] for s in results.states]
         self.assertEqual(pairs[1], 0)
         self.assertGreater(pairs[-2], 0)
