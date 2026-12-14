@@ -1,4 +1,4 @@
-# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-13)
+# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-14)
 
 State of the work, so it can continue on another machine.
 
@@ -142,19 +142,27 @@ logfile block removed from the input (listed in the pull request below).
   largest. cuDSS in single precision: 32.8 s. A100 (double): 39.4 s.
 - 2.1x faster than row 2 with the same algorithm, and faster than FEBio-Warp
   on the same H200 (row 4, 44.0 s).
-- The input needed two additions to the plugin, both on branch
-  `JeffWeissUT/cuda-truss-rewind` of the plugin's (private) repository; the
-  details are there, not here. Pull request #1 of both was closed without
-  merging at Steve's request: the step-retry addition needs a different
-  design. The truss addition alone is pull request #2 (branch
-  `JeffWeissUT/cuda-linear-truss`, from main), where Steve will make design
-  changes. Until the retry support is reworked, this model only finishes
-  with the `cuda-truss-rewind` branch.
-- On SCI the plugin is built from the local branch `local-truss-prototype`
-  of `~/febio_bench/FEBioCUDA` (the same changes plus the Linux build fixes);
-  the plugin before them is `cbuild/lib/libFEBioCUDA_orig_475dad3.so`. The
-  job scripts are in `~/febio_bench/valves/slurm/` on SCI only
-  (`valve_gpu_truss.sh`, `retest.sh`, `compare_xplt.py`).
+- The input needed two additions to the plugin (private repository; the
+  details are there, not here): linear trusses and step retry. Pull request
+  #1 of both was closed without merging at Steve's request, because step
+  retry needs a different design. The truss alone (pull request #2) was
+  reworked by Steve and merged into main on December 14. Step retry is not
+  in main: until Steve's redesign, this model only finishes with the local
+  step-retry commit on top of main (desktop branch `JeffWeissUT/cuda-rewind`,
+  not pushed). The old GitHub branch `JeffWeissUT/cuda-truss-rewind` has the
+  earlier truss version and is out of date.
+- December 14 rerun with main (Steve's truss) plus the step-retry commit,
+  H200 on spartacus-12 (job 336795): small truss tests static and dynamic
+  identical to the CPU; Parametric_Mitral 191 / 2,557, 5 retries, same
+  result as the CPU (1.3e-7 %), 32.4 s (32.3, 32.5), now 2.2x faster than
+  row 2.
+- On SCI the plugin `cbuild/lib/libFEBioCUDA.so` is built from the local
+  branch `local-rewind-main` of `~/febio_bench/FEBioCUDA` (main, the Linux
+  build fixes and step retry). Earlier builds: `libFEBioCUDA_orig_475dad3.so`
+  (before the additions) and `libFEBioCUDA_truss_prototype.so` (Dec 13,
+  local commit on `local-truss-prototype`). Job scripts in
+  `~/febio_bench/valves/slurm/` on SCI only (`valve_gpu_main.sh`,
+  `valve_gpu_truss.sh`, `retest.sh`, `compare_xplt.py`).
 
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
@@ -162,9 +170,8 @@ written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 
 ## Open items
 
-- Pull request #2 of the GPU plugin (truss only): Steve's design changes.
-  Step retry on the GPU backend: Steve's redesign; rerun Parametric_Mitral
-  when both are in main.
+- Step retry on the GPU backend: Steve's redesign. Rerun Parametric_Mitral
+  with plain main when it is in.
 - P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
 - FEBio mirror of the smooth tier and the R0 analysis rule (not started):
   per-point-pair exclusion without the normal test, points by facet size,
