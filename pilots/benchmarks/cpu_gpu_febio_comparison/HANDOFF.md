@@ -148,8 +148,8 @@ logfile block removed from the input (listed in the pull request below).
   retry needs a different design. The truss alone (pull request #2) was
   reworked by Steve and merged into main on December 14. Step retry is not
   in main: until Steve's redesign, this model only finishes with the local
-  step-retry commit on top of main (desktop branch `JeffWeissUT/cuda-rewind`,
-  not pushed). The old GitHub branch `JeffWeissUT/cuda-truss-rewind` has the
+  step-retry commit on top of main (branch `JeffWeissUT/cuda-rewind`,
+  pushed to the plugin repository). The old GitHub branch `JeffWeissUT/cuda-truss-rewind` has the
   earlier truss version and is out of date.
 - December 14 rerun with main (Steve's truss) plus the step-retry commit,
   H200 on spartacus-12 (job 336795): small truss tests static and dynamic
