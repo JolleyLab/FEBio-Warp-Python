@@ -49,6 +49,81 @@ from ...assembly.system import SolveError
 
 METHODS = ("auto", "cg", "bicgstab", "gmres", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
 
+#: Linear solvers added by name from outside the package (`register`): name -> factory.
+_REGISTERED: dict = {}
+
+
+def register(name: str, factory) -> None:
+    """Add a linear solver by `name`, made by `factory`.
+
+    FEBio counterpart: a LinearSolver class registered with the kernel by
+    name (REGISTER_FECORE_CLASS with FELINEARSOLVER_ID, as NumCore.cpp
+    registers "pardiso" and "fgmres", and as a plugin registers its own),
+    then chosen by that name.
+
+    `factory(A, columns)` factors the BSR matrix A (3x3 blocks) and returns
+    a `Factors`: a subclass that implements `_back_solve(b)` and, where its
+    library takes a matrix right-hand side, `_back_solve_many(B)`. A solver
+    built on one of the cuDSS solvers of this package (cudss.py,
+    cudss_reuse.py) returns `CudssFactors(solver, A, columns)`, which checks
+    that the factors are still current and turns a numerical failure into
+    SolveError. `columns` is `factor`'s bound on the right-hand sides of one
+    call, which the factory may ignore. A numerical failure (a singular
+    matrix) raises SolveError, so that the time stepper can cut the step.
+    The factory is called for every matrix factored: the tangent, its
+    transpose (the adjoint, sensitivity/adjoint.py) and the mass matrix.
+
+    The name is then accepted by `factor`, `solve`, `check_available` (which
+    then checks nothing: the factory's own imports are the caller's), by
+    `run(linear_solver=...)`, the gradients (sensitivity/, through `factor` and
+    `solve`) and the Newton strategies,
+    which factor it once and back-solve (solvers/nonlinear/newton.py). It is
+    always solved that way: `solve` is `factor` then `back_solve`. "auto"
+    never resolves to it; `nonlinear="reuse"` refuses it (that strategy is
+    "cudss-reuse" whatever the linear solver); analysis/static.py, which
+    keeps its own list, does not take it. A run file or the command line
+    reaches it only in a process that has imported the module that registers
+    it.
+
+    Args:
+        name: the solver's name.
+        factory: callable (A, columns) -> Factors.
+
+    Raises:
+        ValueError: `name` is a name of `METHODS` or is already registered.
+        TypeError: `factory` is not callable.
+    """
+    if name in METHODS or name in _REGISTERED:
+        raise ValueError(f"linear solver {name!r} is already a method; registered: {sorted(_REGISTERED)}")
+    if not callable(factory):
+        raise TypeError("factory must be callable: factory(A, columns) -> Factors")
+    _REGISTERED[name] = factory
+
+
+def unregister(name: str) -> None:
+    """Remove a solver added by `register` (for tests); a name that is not
+    registered is ignored."""
+    _REGISTERED.pop(name, None)
+
+
+def methods() -> tuple:
+    """Every name a linear solver may be asked for by.
+
+    Returns:
+        `METHODS`, then the names added by `register`, in the order added.
+    """
+    return METHODS + tuple(_REGISTERED)
+
+
+def is_registered(method: str) -> bool:
+    """Whether `method` was added by `register`.
+
+    Returns:
+        True for a name added by `register` and not removed since.
+    """
+    return method in _REGISTERED
+
+
 #: How to install cuDSS, for the messages here and in cudss.py.
 INSTALL_CUDSS = (
     'install the "gpu" extra of this package (pip install "febio_warp[gpu]", or uv sync --extra gpu; '
@@ -131,8 +206,10 @@ def check_available(method: str, device=None) -> None:
 
     "auto" is checked as the method it stands for on `device`. Without a
     device it passes if either of its two methods is installed."""
-    if method not in METHODS:
-        raise ValueError(f"linear solver must be one of {METHODS}")
+    if method not in methods():
+        raise ValueError(f"linear solver must be one of {methods()}")
+    if method in _REGISTERED:
+        return
     if method == "auto":
         if device is None and cudss_installed():
             return
@@ -293,7 +370,7 @@ class _KrylovFactors(Factors):
         return x
 
 
-class _CudssFactors(Factors):
+class CudssFactors(Factors):
     """Factors held by one of the cuDSS solvers (cudss.py, cudss_reuse.py).
     A solver holds the factors of one matrix at a time, per device and size
     of system, so these are valid until the next factorization there; a
@@ -352,20 +429,24 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
     Raises SolveError if the factorization fails numerically (a singular
     matrix), so that the time stepper can cut the step.
     """
-    if method not in METHODS:
-        raise ValueError(f"linear solver must be one of {METHODS}")
+    if method not in methods():
+        raise ValueError(f"linear solver must be one of {methods()}")
     method = resolve(method, A.values.device)
     t = time.perf_counter()
-    if method in ("direct", "sparse"):
+    if method in _REGISTERED:
+        factors = _REGISTERED[method](A, columns)
+        if not isinstance(factors, Factors):
+            raise TypeError(f"the factory of linear solver {method!r} returned {type(factors).__name__}, not a Factors")
+    elif method in ("direct", "sparse"):
         factors = _HostFactors(A, method)
     elif method == "cudss":
         from . import cudss
 
-        factors = _CudssFactors(cudss.solver_for(A), A, columns)
+        factors = CudssFactors(cudss.solver_for(A), A, columns)
     elif method in ("cudss-padded", "cudss-reuse", "cudss-lazy"):
         from . import cudss_reuse
 
-        factors = _CudssFactors(cudss_reuse.solver_for(A, lazy=method == "cudss-lazy"), A, columns)
+        factors = CudssFactors(cudss_reuse.solver_for(A, lazy=method == "cudss-lazy"), A, columns)
     else:
         factors = _KrylovFactors(A, method, tol)
     if A.values.device.is_cuda:
@@ -378,9 +459,11 @@ def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Fac
 def solve(A, b: wp.array, method: str = "auto", tol: float = 1e-13):
     """Solve A x = b. Returns (x, iterations); x and b are vec3d arrays.
     "auto", the default, is the direct solve for the device of A (`resolve`)."""
-    if method not in METHODS:
-        raise ValueError(f"linear solver must be one of {METHODS}")
+    if method not in methods():
+        raise ValueError(f"linear solver must be one of {methods()}")
     method = resolve(method, A.values.device)
+    if method in _REGISTERED:
+        return factor(A, method).back_solve(b), 1
     n = b.shape[0]
     # A solve that fails numerically (a singular matrix, a non-finite result)
     # is a failed step: SolveError, so the time stepper can cut the step. A

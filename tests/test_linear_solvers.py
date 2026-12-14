@@ -10,6 +10,7 @@ DRAFT (linear solve template, November 2026). Runs against FEBio references
 are in test_run_path.py.
 """
 
+import pathlib
 import sys
 import unittest
 import warnings
@@ -21,8 +22,11 @@ import warp.sparse
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.assembly.system import SolveError
+from febio_warp.io import read_feb
 from febio_warp.solvers.linear import warp_linear
 from febio_warp.solvers.linear.warp_linear import SolverUnavailable, check_available, dense, factor, solve
+
+HEX_BLOCK = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_meshes" / "hex_block.feb"
 
 
 def without_scipy():
@@ -382,6 +386,101 @@ class FactorThenBackSolve(unittest.TestCase):
         A, _ = block_matrix()
         with self.assertRaises(ValueError):
             factor(A, "pardiso")
+
+
+class _CountingHostFactors(warp_linear.Factors):
+    """A user's own solver for the register tests: the sparse LU of SciPy,
+    counting the factorizations it makes."""
+
+    made = 0
+
+    def __init__(self, A, columns):
+        type(self).made += 1
+        self.lu = warp_linear.sparse_host_factor(A, "sparse")
+
+    def _back_solve(self, b):
+        x = self.lu.solve(b.numpy().reshape(-1))
+        return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
+
+
+class Register(unittest.TestCase):
+    """`register(name, factory)`: a linear solver added by name from outside
+    the package, as FEBio's kernel takes a LinearSolver class by name
+    (REGISTER_FECORE_CLASS), and chosen like a built-in one."""
+
+    NAME = "test-own-lu"
+
+    def setUp(self):
+        _CountingHostFactors.made = 0
+        warp_linear.register(self.NAME, _CountingHostFactors)
+        self.addCleanup(warp_linear.unregister, self.NAME)
+
+    def test_a_registered_solver_is_a_method(self):
+        self.assertIn(self.NAME, warp_linear.methods())
+        self.assertNotIn(self.NAME, warp_linear.METHODS)
+        check_available(self.NAME)
+        A, K = block_matrix(symmetric=False)
+        b = np.random.default_rng(5).normal(size=(A.nrow, 3))
+        expected = np.linalg.solve(K, b.reshape(-1)).reshape(-1, 3)
+        x, iterations = solve(A, wp.array(b, dtype=wp.vec3d, device=DEVICE), self.NAME)
+        np.testing.assert_allclose(x.numpy(), expected, rtol=0, atol=1e-9 * abs(expected).max())
+        self.assertEqual(iterations, 1)
+        factors = factor(A, self.NAME)
+        X = factors.back_solve_many(wp.array(np.stack([b, 2 * b]), dtype=wp.vec3d, device=DEVICE))
+        np.testing.assert_allclose(X.numpy()[1], 2 * expected, rtol=0, atol=2e-9 * abs(expected).max())
+        self.assertEqual(_CountingHostFactors.made, 2)
+
+    def test_names_are_refused_twice_and_unregister_forgets(self):
+        with self.assertRaises(ValueError):
+            warp_linear.register("cudss", _CountingHostFactors)
+        with self.assertRaises(ValueError):
+            warp_linear.register(self.NAME, _CountingHostFactors)
+        with self.assertRaises(TypeError):
+            warp_linear.register("test-not-callable", object())
+        warp_linear.unregister(self.NAME)
+        self.assertNotIn(self.NAME, warp_linear.methods())
+        with self.assertRaises(ValueError):
+            check_available(self.NAME)
+
+    def test_a_factory_must_return_factors(self):
+        warp_linear.register("test-returns-nothing", lambda A, columns: None)
+        self.addCleanup(warp_linear.unregister, "test-returns-nothing")
+        A, _ = block_matrix()
+        with self.assertRaises(TypeError):
+            factor(A, "test-returns-nothing")
+
+    def test_runs_and_a_gradient_with_a_registered_solver_are_those_of_the_solver_it_wraps(self):
+        """The hex block of references/small_meshes (bottom fixed, top moved
+        by a prescribed displacement): the registered SciPy LU against
+        "direct", the same LU, through full Newton (nonlinear="newton"), the
+        input's BFGS (nonlinear="input"), and an adjoint gradient, which
+        factors the transpose."""
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.sensitivity.adjoint import parameter_gradient
+
+        ends, gradients = {}, {}
+        for nonlinear in ("newton", "input"):
+            for method in ("direct", self.NAME):
+                system = build_system(read_feb(HEX_BLOCK), device=DEVICE, nonlinear=nonlinear)
+                _, states = run(system, keep_states=True, linear_solver=method)
+                ends[nonlinear, method] = u = states[-1].u.numpy()
+                if nonlinear == "newton":
+                    free = system.fields.free
+                    gradients[method], _ = parameter_gradient(system, states[-1], u * free, linear_solver=method)
+        self.assertGreater(_CountingHostFactors.made, 0)
+        for nonlinear in ("newton", "input"):
+            with self.subTest(nonlinear=nonlinear):
+                self.assertGreater(abs(ends[nonlinear, "direct"]).max(), 0.0)
+                np.testing.assert_allclose(ends[nonlinear, self.NAME], ends[nonlinear, "direct"], rtol=0, atol=1e-12)
+        for key, value in gradients["direct"].items():
+            with self.subTest(parameter=key):
+                np.testing.assert_allclose(gradients[self.NAME][key], value, rtol=1e-10, atol=1e-14)
+
+    def test_nonlinear_reuse_refuses_a_registered_solver(self):
+        from febio_warp.analysis.steps import check_linear_solver
+
+        with self.assertRaises(ValueError):
+            check_linear_solver(None, self.NAME, nonlinear="reuse")
 
 
 if __name__ == "__main__":

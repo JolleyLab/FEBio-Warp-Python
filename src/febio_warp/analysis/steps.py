@@ -95,7 +95,7 @@ from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult
-from ..solvers.linear.warp_linear import check_available, resolve
+from ..solvers.linear.warp_linear import check_available, is_registered, resolve
 from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
 from . import initial
 from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
@@ -1775,6 +1775,11 @@ def check_linear_solver(system: System | None, linear_solver: str, nonlinear: st
     `linear_solver` says (newton_strategy)."""
     if nonlinear is None:
         nonlinear = getattr(system, "nonlinear", DEFAULTS["nonlinear"])
+    if nonlinear == "reuse" and is_registered(linear_solver):
+        raise ValueError(
+            f'nonlinear="reuse" solves with "cudss-reuse" and cannot use the registered linear solver {linear_solver!r}; '
+            'choose nonlinear="newton" or "input" with it'
+        )
     check_available("cudss-reuse" if nonlinear == "reuse" else linear_solver, getattr(system, "device", None))
 
 
@@ -1792,6 +1797,7 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
         say is not None
         and getattr(system, "choices", {}).get("contact_pattern") == "neighbours"
         and used != "cudss-lazy"
+        and not is_registered(used)
     ):
         say(
             f'note: contact_pattern="neighbours" pays only with the linear solver "cudss-lazy"; with "{used}" '
@@ -1897,7 +1903,8 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
     when to factor, and with "cudss-reuse" it factors on the grow-only
     pattern and reuses nothing.
 
-    linear_solver: a method of solvers/linear/warp_linear.py. The default,
+    linear_solver: a method of solvers/linear/warp_linear.py, or a name added
+    there by `register` (a solver of one's own; not with nonlinear="reuse"). The default,
     "auto", is the direct solve that suits the system's device: "cudss"
     (NVIDIA cuDSS, on the device) on a CUDA device where the "gpu" extra is
     installed, and "direct" (the sparse LU of SciPy on the host) on the CPU.

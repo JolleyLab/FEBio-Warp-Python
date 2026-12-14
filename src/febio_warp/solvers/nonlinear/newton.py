@@ -63,7 +63,7 @@ from ...assembly.system import SolveError, State, System, Term
 from ...coverage import QN_METHODS
 from ...discretization.fields import PRESCRIBED, UPDATE_RULE
 from ...elements.beam_domain import compose_rotation_vectors
-from ..linear.warp_linear import factor, resolve, solve
+from ..linear.warp_linear import factor, is_registered, resolve, solve
 
 vec3d = wp.vec3d
 
@@ -602,18 +602,19 @@ class FullNewton(Strategy):
     #: operations as `solve`, counted and timed apart. The others go through
     #: `solve` in one call: an iterative method would copy its matrix to
     #: keep it, and "cudss-reuse" decides there whether older factors serve
-    #: as a preconditioner (cudss_reuse.py).
+    #: as a preconditioner (cudss_reuse.py). A solver added by
+    #: `warp_linear.register` is factored too.
     FACTORED = ("direct", "sparse", "cudss", "cudss-padded", "cudss-lazy")
 
     def _take(self, A) -> None:
         self.linear_solver = resolve(self.linear_solver, A.values.device)
-        if self.linear_solver in self.FACTORED:
+        if self.linear_solver in self.FACTORED or is_registered(self.linear_solver):
             self.factors = factor(A, self.linear_solver)
         else:
             self.A = A
 
     def solve(self, rhs):
-        if self.linear_solver in self.FACTORED:
+        if self.linear_solver in self.FACTORED or is_registered(self.linear_solver):
             return super().solve(rhs)
         with _Timer("seconds_linear", rhs.device):
             return solve(self.A, rhs, self.linear_solver)

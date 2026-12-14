@@ -201,10 +201,10 @@ def main(argv=None):
     if args.truss_smoothing_strain is not None:
         chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
     linear_solver = run_file.linear_solver if run_file is not None else "auto"
-    from .solvers.linear.warp_linear import METHODS
+    from .solvers.linear.warp_linear import methods
 
-    if linear_solver not in METHODS:
-        print(f"run file {run_file.path}: linear_solver {linear_solver!r} is not one of {METHODS}")
+    if linear_solver not in methods():
+        print(f"run file {run_file.path}: linear_solver {linear_solver!r} is not one of {methods()}")
         return 2
     try:
         device = args.device or (run_file.device if run_file is not None else None)

@@ -475,6 +475,19 @@ A reading of the Warp, Newton, nvmath-python and cuDSS sources, release notes an
 
 **The user permutation, tried.** On eight successive tangent patterns of the mitral closure (44,646 unknowns, 2.36 million nonzeros, each pattern a few hundred nonzeros from the one before), the permutation of the previous analysis was read through the bindings and given to the next as `CUDSS_DATA_USER_PERM`. It was accepted and the solves were right to 5e-15. It did not help by itself: the analysis took about 114 ms against 87 ms without it, the factorization 38 ms against 24 ms, with 4 percent more fill. cuDSS's notes pair the user permutation with a user partition tree, which is what keeps its parallel structure; a first attempt to read the tree of an analysis through the bindings returned an invalid-value status, and it was left there. So what nvmath-python 1.0.1 exposes is enough to try the route, and the part tried is not sufficient.
 
+### A solver of one's own
+
+`warp_linear.register(name, factory)` adds a linear solver by name from outside the package, as FEBio's kernel takes
+a `LinearSolver` class by name (`REGISTER_FECORE_CLASS` with `FELINEARSOLVER_ID`; NumCore.cpp registers "pardiso"
+and "fgmres" that way, and a plugin registers its own). `factory(A, columns)` factors the matrix and returns a
+`Factors` with `_back_solve` (and `_back_solve_many` where its library takes several right-hand sides). The name is
+then accepted by `factor`, `solve`, `check_available`, `run(linear_solver=...)` and the gradients, and the Newton
+strategies factor it once and back-solve. "auto" never resolves to it, `nonlinear="reuse"` refuses it, and a run
+file reaches it only in a process that has imported the module that registers it. The
+use: a direct solver, a precision or a reuse policy that a user wants to try on their own models, without a change
+to this package. `tests/test_linear_solvers.py`, `Register`, checks a registered SciPy
+LU against "direct" on a matrix and through a run of `references/small_meshes/hex_block.feb`.
+
 ## 7. Decision points
 
 | ID | Decision | Options | Proposed | For |
