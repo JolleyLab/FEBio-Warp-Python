@@ -19,14 +19,16 @@ FEBio's iterations over the run, within two. Each case has one time
 step where FEBio takes one iteration more (t = 0.4 and t = 0.6): there the
 residual norm is at round-off beside `min_residual` (1e-19 to 1e-20 against
 1e-20), as for sl_smooth_step in the penalty form
-(docs/design/shape_enforcement.md, section 7). Every time step here ends on
-`min_residual`, with a residual norm of 2e-21 to 8e-21, and in each run three
-or four iterates land within a factor of 1.5 of 1e-20. On a GPU the order
+(docs/design/shape_enforcement.md, section 7). Here 35 of 96 and 19 of 75
+Newton passes end only through `min_residual` (found by running with
+`min_residual` 0), on residual norms of 5e-22 to 1e-20, and in each run up
+to five iterates land within a factor of 1.5 of 1e-20. On a GPU the order
 of the sums moves those norms by tens of percent from one run to the next,
 so a step can end an iteration sooner or later. Measured December 14, 2026,
-on two Quadro RTX 8000s, 24 runs of each case: 283 to 285 and 329 to 331
-(the CPU's 284 and 330, one either side), against FEBio's 285 and 331.
-Hence two, as in test_slide_line.py.
+on two Quadro RTX 8000s, 84 runs of each case: 329 to 331 and 283 to 285
+(the CPU's 330 and 284, one either side), against FEBio's 331 and 285; an
+allowance of one failed 17% and 12% of them. Hence two, as in
+test_slide_line.py.
 
 Measured December 8, 2026, CPU and an RTX 6000 Ada: iterations 330 and 284
 against FEBio's 331 and 285; all 96 and 75 reports within 4.6e-7 of FEBio's;
