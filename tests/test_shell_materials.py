@@ -285,7 +285,9 @@ def deflection_output(system, states):
 
 
 class GradientTests(unittest.TestCase):
-    def check(self, case, tolerance, count=4, parameters=("Part1.material",)):
+    def check(self, case, tolerance, count=4, parameters=("Part1.material",), loose=(), zero=()):
+        """Every scalar of `parameters` to `tolerance`, except the indices in
+        `loose` (to 1e-4) and in `zero` (an adjoint of exactly zero)."""
         system = build_system(model_of(case), device=DEVICE)
         _, states = run(system, keep_states=True)
         rows = check_parameter_gradients(
@@ -293,8 +295,13 @@ class GradientTests(unittest.TestCase):
         )
         self.assertGreaterEqual(len(rows), count)
         for r in rows:
-            self.assertNotEqual(r.adjoint, 0.0, msg=f"{r.index}")
-            self.assertLess(r.relative_error, tolerance, msg=f"{case} {r.index}")
+            entry = r.index[-1]
+            if entry in zero:
+                self.assertEqual(r.adjoint, 0.0, msg=f"{case} {r.index}")
+                self.assertLess(abs(r.finite_difference), 1e-12, msg=f"{case} {r.index}")
+                continue
+            self.assertNotEqual(r.adjoint, 0.0, msg=f"{case} {r.index}")
+            self.assertLess(r.relative_error, 1e-4 if entry in loose else tolerance, msg=f"{case} {r.index}")
         return rows
 
     def test_lee_sacks_parameters_through_one_tri3(self):
@@ -302,6 +309,31 @@ class GradientTests(unittest.TestCase):
         shell solve against central differences. Measured on CPU: 1.6e-9
         relative or less."""
         self.check("sm_tri3_lee_sacks", 1e-7)
+
+    def test_hgo_parameters_through_one_tri3(self):
+        """c, k1, k2, kappa, gamma and k of HGO unconstrained, with the
+        element's own frame, through one tri3. Measured (December 15, 2026):
+        4.5e-8 relative or less on CPU, 5.0e-8 on a GPU."""
+        self.check("sm_tri3_hgo_unconstrained", 1e-6, count=6)
+
+    def test_fung_ortho_compressible_parameters_through_one_tri3(self):
+        """The eleven parameters of Fung-ortho-compressible (E1 ... E3,
+        G12 ... G31, v12 ... v31, c, k) through one tri3. Measured
+        (December 15, 2026): 1.3e-7 relative or less on CPU, 1.2e-7 on a
+        GPU."""
+        self.check("sm_tri3_fung_ortho_compressible", 1e-6, count=11)
+
+    def test_ogden_unconstrained_parameters_through_one_tri3(self):
+        """cp, c1 ... c6 and m1 ... m6 of Ogden unconstrained through one
+        tri3 (the order of materials/models/ogden.py). The input sets cp,
+        c1 ... c3 and m1 ... m3: those agree to 9.5e-9 relative or less on
+        CPU and 1.1e-8 on a GPU (December 15, 2026). The unused terms
+        follow FEBio's defaults, c = 0 and m = 1: the derivative in m4 ... m6
+        is zero, since each is multiplied by its c; the derivative in
+        c4 ... c6 is not, but at a value of zero the difference steps by
+        1e-8 only (`check_parameter_gradients`) and resolves it to 8.7e-6
+        on a GPU (3.6e-7 on CPU), with the same adjoint on both."""
+        self.check("sm_tri3_ogden_unconstrained", 1e-6, count=13, loose=(4, 5, 6), zero=(10, 11, 12))
 
     def test_hgo_parameters_on_the_sheet(self):
         """The six HGO parameters on the sheet with axes per element, under
