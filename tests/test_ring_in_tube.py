@@ -378,9 +378,7 @@ class SuperelasticRing(unittest.TestCase):
         names = self.beam.law.param_names
         self.assertGreater(np.asarray(gradients["Ring.law"])[0, names.index("s_MA_s")], 0.0)
 
-    @all_tier(
-        "differences of whole runs of the superelastic deployment; 92 s on CPU, 50 s on a P100 (on reslnjolleyweb01, warm)"
-    )
+    @all_tier("differences of whole runs of the superelastic deployment; 92 s on CPU, 50 s on a P100 (warm)")
     def test_the_gradient_through_the_history(self):
         d = self.deployed
         gradients = run_gradient(d.system, d.states, {-1: d.radius_weights()})

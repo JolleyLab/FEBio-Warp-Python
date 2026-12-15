@@ -192,7 +192,7 @@ class GradientTests(unittest.TestCase):
         self.assertLess(self.gradients_through_the_solve("soft contact area", quick=True), 1e-6)
 
     @all_tier(
-        "every material parameter, for the soft area, the contact energy and the contact force; 44 s on CPU, 30 s on a P100 (on reslnjolleyweb01, warm)"
+        "every material parameter, for the soft area, the contact energy and the contact force; 44 s on CPU, 30 s on a P100 (warm)"
     )
     def test_every_measure_through_a_solve_with_self_contact(self):
         for name in ("soft contact area", "contact energy", "contact force"):

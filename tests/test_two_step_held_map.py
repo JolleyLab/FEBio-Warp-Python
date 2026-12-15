@@ -8,7 +8,7 @@ loads the shell with the boundary held where step 1 left it. What is
 covered:
 
     febio       `sh_two_step_held_map` of references/small_problems against
-                FEBio 4.13.0 (commit e4df3f8, built on WS02 without MKL): the
+                FEBio 4.13.0 (commit e4df3f8, built without MKL): the
                 displacement of all 49 nodes and the stress of all 36
                 elements at every one of the 30 time steps of both steps
     held        the moved nodes are where the map puts them at every state

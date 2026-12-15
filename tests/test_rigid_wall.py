@@ -129,9 +129,7 @@ class SuiteTests(unittest.TestCase):
     def test_static_walls(self):
         self.compare(SUITE_QUICK)
 
-    @all_tier(
-        "a wall that moves and a ball that falls on a wall (dynamic); 59 s on CPU, 3 s on a P100 (on reslnjolleyweb01, warm)"
-    )
+    @all_tier("a wall that moves and a ball that falls on a wall (dynamic); 59 s on CPU, 3 s on a P100 (warm)")
     def test_moving_wall_and_dynamic_impact(self):
         self.compare(SUITE_FULL)
 

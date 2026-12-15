@@ -237,7 +237,7 @@ class DynamicAgreementTests(unittest.TestCase):
 
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class SpunArmOfTheSuiteTests(unittest.TestCase):
-    @all_tier("suite problem bt04, 3600 dynamic time steps; 26 s on CPU, 50 s on a P100 (on reslnjolleyweb01, warm)")
+    @all_tier("suite problem bt04, 3600 dynamic time steps; 26 s on CPU, 50 s on a P100 (warm)")
     def test_bt04_runs_its_3600_steps_near_febio_iteration_count(self):
         """Suite problem bt04: an arm of four line3 beams spun about its
         base through two steps, 3600 time steps in all.
