@@ -5804,6 +5804,57 @@
   ]
  },
  {
+  "case": "tp_fold_free",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_fold_scaled",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_fold_scaled_ramp",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_cyl_strip_free",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain"
+  ]
+ },
+ {
+  "case": "tp_cyl_strip_30mmHg",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure"
+  ]
+ },
+ {
   "case": "cs_truss_cut",
   "tier": 1,
   "tags": [
