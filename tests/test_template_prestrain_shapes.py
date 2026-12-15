@@ -21,6 +21,14 @@ Inputs from references/small_problems/generate_template_prestrain.py:
     tp_cyl_strip_30mmHg  3c: the strip at 30 mmHg, symmetry at the arc's
                          ends, held axially: hoop stress p r / h
 
+and the cap, case 1 (the line after 3a to 3c):
+
+    tp_cap_iso       the quarter cap (320 tri3, h = 0.3 mm), the rim pinned
+                     on the midsurface by elimination, on its template as
+                     close to isometric as a radial map allows, F0 on the
+                     front face: 0, 10 and 30 mmHg
+    tp_cap_iso_mid   the same with F0 on the midsurface (front face or midsurface)
+
 Against FEBio 4.13.0 at e4df3f8 with MKL Pardiso, one thread: every logged
 displacement and stress to 1e-10 of the largest value of the record
 (FEBio's log has twelve significant digits), with a floor for records that
@@ -62,6 +70,8 @@ FEBIO_ITERATIONS = {
     "tp_fold_scaled_ramp": 10,
     "tp_cyl_strip_free": 1,
     "tp_cyl_strip_30mmHg": 21,
+    "tp_cap_iso": 97,
+    "tp_cap_iso_mid": 97,
 }
 COUNT = 2
 
@@ -225,6 +235,114 @@ class StageThreeTests(unittest.TestCase):
             np.testing.assert_allclose(hoop.mean(), p * r_front / thickness, rtol=5e-4)
             np.testing.assert_allclose(hoop.mean() / (p * R / h), 1.0185, atol=1e-3)
             self.assertGreater(p * 0.5 * (r_front + r_back) / thickness / hoop.mean(), 1.014)
+
+
+class CapCaseOneTests(unittest.TestCase):
+    """The cap on its nearly isometric template, F0 on the front face and on
+    the midsurface: FEBio and this code, and the front face against the midsurface measured."""
+
+    #: At 0 mmHg, from FEBio's references: the rim's meridional force N (the
+    #: mean of t sigma_mm over the elements that touch the rim, N/mm), the
+    #: largest midsurface |u| (mm) and the area mean of trace(sigma) / 3
+    #: (MPa), to the nine digits written here.
+    AT_0_MMHG = {
+        "tp_cap_iso": (-0.00341820418, 0.46534215, -0.012328621),
+        "tp_cap_iso_mid": (-0.00252246567, 0.6812392, -0.009531764),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        g = generator()
+        cls.g = g
+        cls.X, cls.T, cls.rim, _, _, cls.R = g.cap_geometry()
+        X, T = cls.X, cls.T
+        rim = {n - 1 for n in cls.rim}
+        cls.rim_e = [e for e, t in enumerate(T) if rim.intersection(t)]
+        cls.area = 0.5 * np.linalg.norm(np.cross(X[T[:, 1]] - X[T[:, 0]], X[T[:, 2]] - X[T[:, 0]]), axis=1)
+        c = X[T].mean(axis=1)
+        r = np.hypot(c[:, 0], c[:, 1])
+        z = np.sqrt(cls.R**2 - r**2)
+        # The meridian's tangent at each centroid (outward and down) and the
+        # circle of latitude's.
+        cls.meridian = np.column_stack([z * c[:, 0] / r, z * c[:, 1] / r, -r]) / cls.R
+        cls.hoop = np.column_stack([-c[:, 1] / r, c[:, 0] / r, np.zeros(len(r))])
+
+    def quantities(self, u6, s):
+        """(N, largest midsurface |u|, mean stress, smallest hoop stress)."""
+        S = np.stack([s[:, [0, 3, 5]], s[:, [3, 1, 4]], s[:, [5, 4, 2]]], axis=1)
+        smm = np.einsum("ei,eij,ej->e", self.meridian, S, self.meridian)
+        shh = np.einsum("ei,eij,ej->e", self.hoop, S, self.hoop)
+        mid = np.linalg.norm((u6[:, :3] + u6[:, 3:]) / 2, axis=1)
+        mean = (self.area * s[:, :3].sum(axis=1) / 3).sum() / self.area.sum()
+        return np.array([self.g.CAP_THICKNESS * smm[self.rim_e].mean(), mid.max(), mean, shh.min()]), mid
+
+    def run_cap(self, case):
+        """Every logged state (0, 10 and 30 mmHg) to 1e-10 of the record's
+        largest value; FEBio's Newton iterations within 2."""
+        ref = reference(case)
+        results = solve(read_feb(CASES / "inputs" / f"{case}.feb"))
+        states = {round(s.time, 9): s for s in results.states}
+        disp, stress = ref["records"]
+        self.assertEqual(disp["data"], ["ux", "uy", "uz", "sx", "sy", "sz"])
+        self.assertEqual(stress["data"], ["sx", "sy", "sz", "sxy", "syz", "sxz"])
+        self.assertEqual(disp["times"], [1.0, 11.0, 31.0])
+        out = []
+        for k, time in enumerate(disp["times"]):
+            state = states[round(time, 9)]
+            u_ref, s_ref = np.array(disp["values"][k]), np.array(stress["values"][k])
+            u = np.hstack([state.displacement, state.shell_displacement])
+            s = np.asarray(state.stress["Part1"]).reshape(-1, 6)
+            with self.subTest(case=case, time=time):
+                np.testing.assert_allclose(u, u_ref, rtol=0, atol=1e-10 * abs(u_ref).max())
+                np.testing.assert_allclose(s, s_ref, rtol=0, atol=1e-10 * abs(s_ref).max())
+            out.append((u_ref, s_ref, u, s))
+        counts = sum(s.iterations for s in results.states[1:])
+        self.assertLessEqual(abs(counts - FEBIO_ITERATIONS[case]), COUNT, msg=f"{case}: {counts}")
+        return out
+
+    def test_cap_iso(self):
+        """Case 1, F0 on the front face: FEBio and this code agree at 0, 10
+        and 30 mmHg. The template stretches F0 by at most 2 percent in area;
+        the rim's midsurface stays put; at 0 mmHg the dome sinks by 0.47 mm
+        at the apex and the circles of latitude near the rim are in
+        compression (-0.158 MPa), which remains at 30 mmHg (-0.126 MPa)."""
+        g = self.g
+        k = g.cap_isometric_scale(self.R, np.arcsin(10.0 / self.R))
+        np.testing.assert_allclose(k, 0.990061100208, rtol=1e-11)
+        F0 = tp.template_prestrain_numpy(self.X, g.cap_template(self.X, self.R), self.T)
+        det = np.linalg.det(F0)
+        self.assertGreater(det.min(), 0.979)
+        self.assertLess(det.max(), 1.021)
+        states = self.run_cap("tp_cap_iso")
+        rim = [n - 1 for n in self.rim]
+        for u_ref, s_ref, u, s in states:
+            q_ref, mid = self.quantities(u_ref, s_ref)
+            q, _ = self.quantities(u, s)
+            np.testing.assert_allclose(q, q_ref, rtol=1e-9, atol=1e-12)
+            self.assertLess(mid[rim].max(), 1e-12)
+        zero, _, peak = (self.quantities(u_ref, s_ref)[0] for u_ref, s_ref, _, _ in states)
+        np.testing.assert_allclose(zero[:3], self.AT_0_MMHG["tp_cap_iso"], rtol=1e-8)
+        np.testing.assert_allclose([zero[3], peak[3]], [-0.15819218, -0.125907237], rtol=1e-7)
+
+    def test_cap_iso_midsurface(self):
+        """Case 1, F0 on the midsurface: FEBio and this code agree; and
+        at 0 mmHg the choice changes the rim force by 26 percent, the largest
+        midsurface displacement by 46 percent and the mean stress by 23
+        percent, far beyond the 1 percent of the plan, although F0 differs by
+        only 0.66 percent (about h / 2R) in length."""
+        g = self.g
+        tpl = g.cap_template(self.X, self.R)
+        front = tp.template_prestrain_numpy(self.X, tpl, self.T)
+        mid = tp.template_prestrain_numpy(g.cap_midsurface(self.X, self.T), tpl, self.T)
+        stretch = np.sqrt(np.linalg.det(mid) / np.linalg.det(front))
+        np.testing.assert_allclose(stretch.mean(), 1.0066, atol=1e-4)
+        states = self.run_cap("tp_cap_iso_mid")
+        u_ref, s_ref, u, s = states[0]
+        q_ref, _ = self.quantities(u_ref, s_ref)
+        np.testing.assert_allclose(self.quantities(u, s)[0], q_ref, rtol=1e-9, atol=1e-12)
+        np.testing.assert_allclose(q_ref[:3], self.AT_0_MMHG["tp_cap_iso_mid"], rtol=1e-8)
+        a, b = np.array(self.AT_0_MMHG["tp_cap_iso"]), np.array(self.AT_0_MMHG["tp_cap_iso_mid"])
+        np.testing.assert_allclose(abs(b - a) / abs(a), [0.262, 0.464, 0.227], atol=1e-3)
 
 
 if __name__ == "__main__":

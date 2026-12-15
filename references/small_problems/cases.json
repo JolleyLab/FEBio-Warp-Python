@@ -5855,6 +5855,30 @@
   ]
  },
  {
+  "case": "tp_cap_iso",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_iso_mid",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
   "case": "cs_truss_cut",
   "tier": 1,
   "tags": [

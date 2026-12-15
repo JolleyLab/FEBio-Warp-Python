@@ -34,12 +34,27 @@ restart plan), whether the route holds on a curved surface:
     tp_cyl_strip_30mmHg  3c: the same strip at 30 mmHg on its inner face,
                          symmetry at the ends of the arc, held axially: a
                          hoop stress of about p R / h
+
+The cap (X3, the line after 3a to 3c), forward cases only: the quarter cap of
+generate_patch_shell_compare.py (base radius 10 mm, rise 2.5 mm, mesh edge
+about 1 mm, 320 tri3), h = 0.3 mm, the rim pinned on the midsurface by
+elimination (section 4), `ramp` 1, at 0 mmHg and then up to 30 mmHg:
+
+    tp_cap_iso      case 1: the template as close to isometric as a radial
+                    map allows (a sphere has no isometric unfolding, so the
+                    cap is not stress-free at 0 mmHg); F0 measured on the
+                    front face, the mesh
+    tp_cap_iso_mid  case 1, front face or midsurface: the same with F0 on the
+                    midsurface, the nodes moved by half the director
 """
 
 import inspect
 
 import numpy as np
 from generate import S_VARS, control, deck, load_curve, nodeset, output, section
+from generate_patch_shell_compare import cap as cap_quads
+from generate_patch_shell_compare import cells, control_with_must_points
+from generate_shell_closed_forms import element_set, fixed, midsurface_pin
 
 from febio_warp.materials.template_prestrain import element_data_xml, template_prestrain_numpy
 
@@ -425,6 +440,203 @@ def _strip_text():
     )
 
 
+# --------------------------------------------------------------------------
+# The cap: the forward cases
+# --------------------------------------------------------------------------
+#: The cap of generate_patch_shell_compare.py: a quarter, base radius 10 mm,
+#: rise 2.5 mm, the coarse mesh (edge about 1 mm, 320 tri3).
+CAP_EDGE = 1.0
+CAP_THICKNESS = 0.3
+CAP_E = 5.0
+CAP_MMHG = 133.322e-6  # MPa per mmHg, as generate_patch_shell_compare.py
+CAP_PEAK = 30  # mmHg
+#: Times written to the log: 1 is the solve at 0 mmHg, then the pressure is
+#: the time less 1, in mmHg.
+CAP_REPORT = (1, 11, 31)
+
+
+def cap_geometry():
+    """The cap's nodes (n x 3), tri3 (zero-based), rim nodes and the nodes
+    of the two planes of symmetry (one-based), and the sphere's radius."""
+    import generate_patch_shell_compare as psc
+
+    nodes, quads = cap_quads(CAP_EDGE)
+    triangles = np.array(cells(quads, "tri3")) - 1
+    X = np.array(nodes)
+    r = np.hypot(X[:, 0], X[:, 1])
+    rim = [i + 1 for i in np.flatnonzero(r > psc.RADIUS - 1e-6)]
+    sym_x = [i + 1 for i in np.flatnonzero(abs(X[:, 0]) < 1e-9)]
+    sym_y = [i + 1 for i in np.flatnonzero(abs(X[:, 1]) < 1e-9)]
+    return X, triangles, rim, sym_x, sym_y, psc.SPHERE
+
+
+def cap_isometric_scale(sphere, rim_angle, order=64):
+    """k of the scaled geodesic polar map (cap_template): the value that
+    makes the area mean of the meridional and hoop log stretches of F0 zero,
+    log k = (1/2) <log(sin phi / phi)> over the cap's area (area element
+    proportional to sin phi d phi), by Gauss-Legendre quadrature."""
+    t, w = np.polynomial.legendre.leggauss(order)
+    phi = 0.5 * rim_angle * (t + 1)
+    w = 0.5 * rim_angle * w * np.sin(phi)
+    return float(np.exp(0.5 * np.sum(w * np.log(np.sin(phi) / phi)) / np.sum(w)))
+
+
+def cap_template(X, sphere, scale=1.0):
+    """The template of the cap, as close to isometric as a radial map allows.
+
+    A sphere has no isometric unfolding. The geodesic polar map (azimuthal
+    equidistant projection) keeps the meridians' lengths and shortens the
+    circles of latitude by sin(phi) / phi; scaled by k (cap_isometric_scale)
+    it spreads that error between the two directions, so F0 stretches the
+    meridians by 1 / k and the circles of latitude by sin(phi) / (phi k):
+    1.0100 and 0.9701 at the rim of this cap (phi = 28.07 degrees, k =
+    0.99006).
+    The template node of a cap node at polar angle phi and azimuth theta is
+    k R phi (sin theta, cos theta), times `scale` for a template with excess
+    material: x and y are swapped (a reflection), since the cap's tri3 are
+    wound with the normal into the cap, so that det F0 > 0.
+    """
+    r = np.hypot(X[:, 0], X[:, 1])
+    phi = np.arcsin(np.minimum(r / sphere, 1.0))
+    rim_angle = np.arcsin(r.max() / sphere)
+    k = cap_isometric_scale(sphere, rim_angle)
+    rho = scale * k * sphere * phi
+    with np.errstate(invalid="ignore", divide="ignore"):
+        u = np.where(r > 0, X[:, 1] / np.where(r > 0, r, 1), 0.0)
+        v = np.where(r > 0, X[:, 0] / np.where(r > 0, r, 1), 0.0)
+    return np.column_stack([rho * u, rho * v])
+
+
+def cap_midsurface(X, triangles, thickness=CAP_THICKNESS):
+    """The nodes moved to the midsurface: X - d / 2, d FEBio's nodal director
+    of length h (FEModel::InitShells; compiled.shell_directors), the average
+    of the corner normals, which point into the cap. The back face is X - d,
+    outside the dome, so the midsurface lies h / 2 outside the mesh."""
+    D = np.zeros_like(X)
+    count = np.zeros(len(X))
+    for tri in triangles:
+        r0 = X[tri]
+        for j in range(3):
+            a, b, c = r0[j], r0[(j + 1) % 3], r0[j - 1]
+            d = np.cross(b - a, c - a)
+            D[tri[j]] += d / np.linalg.norm(d) * thickness
+            count[tri[j]] += 1
+    return X - 0.5 * D / count[:, None]
+
+
+def cap_case(doc, *, scale=1.0, measure="front"):
+    """The input text of one cap case: F0 from the template (scaled by
+    `scale`) to the front face (`measure` "front", the mesh) or to the
+    midsurface ("mid"), the rim pinned by elimination."""
+    X, triangles, rim, sym_x, sym_y, sphere = cap_geometry()
+    template = cap_template(X, sphere, scale)
+    measured = X if measure == "front" else cap_midsurface(X, triangles)
+    F0 = template_prestrain_numpy(measured, template, triangles)
+    held = {n: "x" for n in sym_x}
+    for n in sym_y:
+        held[n] = held.get(n, "") + "y"
+    node_rows = "\n".join(
+        f'\t\t\t<node id="{i + 1}">{x:.17g},{y:.17g},{z:.17g}</node>' for i, (x, y, z) in enumerate(X)
+    )
+    elem_rows = "\n".join(
+        f'\t\t\t<elem id="{e + 1}">{",".join(str(a + 1) for a in t)}</elem>' for e, t in enumerate(triangles)
+    )
+    facets = "\n".join(
+        f'\t\t\t<tri3 id="{e + 1}">{",".join(str(a + 1) for a in t)}</tri3>' for e, t in enumerate(triangles)
+    )
+    steps = CAP_PEAK + 1
+    return deck(
+        doc,
+        [
+            control_with_must_points(steps, 1.0),
+            section("Material", _material(CAP_E, False)),
+            section(
+                "Mesh",
+                f'\t\t<Nodes name="Object1">\n{node_rows}\n\t\t</Nodes>',
+                f'\t\t<Elements type="tri3" name="Part1">\n{elem_rows}\n\t\t</Elements>',
+                nodeset("rim", rim),
+                nodeset("sym_x", sym_x),
+                nodeset("sym_y", sym_y),
+                nodeset("all", range(1, len(X) + 1)),
+                element_set("all_e", range(1, len(triangles) + 1)),
+                f'\t\t<Surface name="loaded">\n{facets}\n\t\t</Surface>',
+            ),
+            section(
+                "MeshDomains",
+                '\t\t<ShellDomain name="Part1" mat="m" type="elastic-shell">\n'
+                f"\t\t\t<shell_thickness>{CAP_THICKNESS:g}</shell_thickness>\n\t\t</ShellDomain>",
+            ),
+            section("MeshData", element_data_xml(F0, "F0_map", "Part1")),
+            section(
+                "Boundary",
+                fixed("sym_x_front", "sym_x", ["x"]),
+                fixed("sym_x_back", "sym_x", ["sx"]),
+                fixed("sym_y_front", "sym_y", ["y"]),
+                fixed("sym_y_back", "sym_y", ["sy"]),
+                *midsurface_pin(rim, held),
+            ),
+            section(
+                "Loads",
+                '\t\t<surface_load name="press" surface="loaded" type="pressure">\n'
+                f'\t\t\t<pressure lc="1">{CAP_MMHG:.17g}</pressure>\n'
+                "\t\t\t<symmetric_stiffness>1</symmetric_stiffness>\n"
+                "\t\t\t<shell_bottom>0</shell_bottom>\n\t\t</surface_load>",
+            ),
+            section(
+                "LoadData",
+                load_curve(1, [(0, 0), (1, 0), (steps, CAP_PEAK)]),
+                load_curve(2, [(t, 1) for t in (0, *CAP_REPORT)], interpolate="STEP"),
+            ),
+            section(
+                "Output",
+                "\t\t<logfile>\n"
+                '\t\t\t<node_data data="ux;uy;uz;sx;sy;sz" delim="," node_set="all"/>\n'
+                f'\t\t\t<element_data data="{S_VARS}" delim="," elem_set="all_e"/>\n'
+                "\t\t</logfile>",
+            ),
+        ],
+    )
+
+
+def _cap_text():
+    return (
+        "The quarter cap of generate_patch_shell_compare.py: base radius 10 mm,\n"
+        "rise 2.5 mm (sphere radius 21.25 mm), mesh edge about 1 mm, 183 nodes,\n"
+        "320 tri3 `elastic-shell` with their normals into the cap, thickness\n"
+        f"{CAP_THICKNESS:g} mm. Neo-Hookean (E = {CAP_E:g} MPa, v = 0.3) in \"prestrain elastic\",\n"
+        "`ramp` 1 throughout. Symmetry on x = 0 and y = 0 on both faces; the rim\n"
+        "pinned on the midsurface, x = -sx (y, z) by `linear constraint`\n"
+        "(elimination; patch_planning.md, section 4). Time 0 to 1: 0 mmHg, the\n"
+        "prestrain alone; then a follower pressure on the front face (the\n"
+        "inside of the dome) of (time - 1) mmHg, to 30 mmHg at time 31, in\n"
+        "steps of 1. Logged at times 1, 11 and 31 (0, 10 and 30 mmHg)."
+    )
+
+
+def cap_iso():
+    """The cap on its template as close to isometric as a radial map allows,
+    F0 measured on the front face (the mesh): case 1 of the cap.
+
+    {cap} The template is the geodesic polar map of the cap scaled by k
+    (cap_template): F0 stretches the meridians by 1 / k and shortens the
+    circles of latitude toward the rim, so the cap is not stress-free at
+    0 mmHg. F0 is measured on the front face, the mesh's nodes.
+    """
+    return cap_case(inspect.cleandoc(cap_iso.__doc__).format(cap=_cap_text()))
+
+
+def cap_iso_mid():
+    """tp_cap_iso with F0 measured on the midsurface, not the front face.
+
+    {cap} The template is that of tp_cap_iso; F0 is the gradient from it to
+    the midsurface, the mesh's nodes moved by half of FEBio's nodal director
+    (outward, h / 2 = 0.15 mm), so F0 is larger than tp_cap_iso's by about
+    h / 2R (0.7 percent) in the surface's plane. The mesh and every other
+    setting are those of tp_cap_iso.
+    """
+    return cap_case(inspect.cleandoc(cap_iso_mid.__doc__).format(cap=_cap_text()), measure="mid")
+
+
 def cases():
     tags = ["prestrain elastic", "elastic-shell", "tri3", "template prestrain"]
     return {
@@ -435,4 +647,6 @@ def cases():
         "tp_fold_scaled_ramp": (fold_scaled(ramp_curve=True), 1, tags),
         "tp_cyl_strip_free": (strip_free(), 1, tags),
         "tp_cyl_strip_30mmHg": (strip_pressure(), 1, [*tags, "pressure"]),
+        "tp_cap_iso": (cap_iso(), 1, [*tags, "pressure", "linear constraint"]),
+        "tp_cap_iso_mid": (cap_iso_mid(), 1, [*tags, "pressure", "linear constraint"]),
     }
