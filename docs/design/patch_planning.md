@@ -348,6 +348,8 @@ What remains (tri3 on `three-field-shell` against FEBio) is wanted only if a nea
 
 Gradient: material parameters through the existing adjoint; one check against central differences per material on the single element.
 
+**Item 2 done** (pull request 141, December 4, 2026; gradients completed December 15, 2026). The cases are `sm_tri3_<material>` and `sm_patch_<material>` of `generate_shell_materials.py`. All eight agree with FEBio 4.13.0 (`e4df3f8`) on the displacement of every node and the stress of every element at every state, to 4e-11 of the largest value or less, on CPU and on a GPU (`tests/test_shell_materials.py`, `CoupledOnTri3Tests`). The stored references come from the skyline build. A rerun with the MKL Pardiso build of the same commit agrees with them to 1.4e-12, with the same iteration counts as FEBio-Warp except HGO. On HGO, FEBio-Warp takes one iteration fewer in the first step on CPU on both cases, and the same count as FEBio on a GPU on the single element. Parameter gradients through one tri3 agree with central differences: Lee-Sacks to 1.6e-9, HGO to 5e-8, Fung-ortho-compressible to 1.3e-7, and Ogden to 1.1e-8 in the parameters the input sets (`GradientTests`). The three Ogden terms the input leaves at FEBio's c = 0 are checked to 1e-4 (3.6e-7 on CPU, 8.7e-6 on a GPU, with the same adjoint on both): a difference about a value of zero steps by 1e-8 only.
+
 ### X5. Gradients with respect to the template (design only; Fable)
 
 Parked until X3 reaches the cap (MJ, December 4, 2026). Depends on P1. Write the design as an addition to [sensitivity.md](sensitivity.md) and stop for MJ before building.
