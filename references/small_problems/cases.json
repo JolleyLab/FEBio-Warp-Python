@@ -5855,6 +5855,114 @@
   ]
  },
  {
+  "case": "tp_cap_iso",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_iso_mid",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_mid_iso",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_capdeep_iso",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_capdeep_mid_iso",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_mid_excess",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_mid_excess_penalty",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint set"
+  ]
+ },
+ {
+  "case": "tp_cap_mid_iso_h05",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
+  "case": "tp_cap_mid_excess_h05",
+  "tier": 1,
+  "tags": [
+   "prestrain elastic",
+   "elastic-shell",
+   "tri3",
+   "template prestrain",
+   "pressure",
+   "linear constraint"
+  ]
+ },
+ {
   "case": "cs_truss_cut",
   "tier": 1,
   "tags": [
