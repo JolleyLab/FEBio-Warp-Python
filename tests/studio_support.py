@@ -32,7 +32,7 @@ below, not a statement of how the FEBio team intends the module to be used.
   ``xpltFileReader::Load`` (``XPLTLib/xpltFileReader.cpp``, lines 75 and 117)
   the local ``FileStream fs(m_fp, false)`` is still alive when ``Close()``
   calls ``fclose`` on the same ``FILE``, and its destructor then calls
-  ``fflush`` on it (seen with valgrind on WS02: reads and writes inside the
+  ``fflush`` on it (seen with valgrind: reads and writes inside the
   freed block, all from that one call, on every file). Whether that ends the
   process depends on what the allocator did with the block. With NumPy
   imported first it ended it on all four FEBio files of
@@ -58,7 +58,7 @@ import numpy as np
 FBS_ENV = "FEBIO_WARP_FBS_MODULE"
 
 # The sources the module was built from when these tests were written and
-# last run (WS02, November 29, 2026). FEBio Studio's master branch builds
+# last run (November 29, 2026). FEBio Studio's master branch builds
 # against FEBio's master branch, not against the develop commit the FEBio
 # references of this repository are made with (tools/build_febio.sh).
 FEBIO_STUDIO_COMMIT = "68380947421350c9a7dcb592f282a882fcbad02b"  # master, 3.2.0, August 11, 2026

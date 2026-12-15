@@ -400,9 +400,7 @@ class SuiteProblems(unittest.TestCase):
         tolerance, since the path is the same."""
         self.febio_strategy(QUICK)
 
-    @all_tier(
-        "the other 35 problems FEBio ran with BFGS, with FEBio's strategy; 45 s on CPU, 44 s on a P100 (on reslnjolleyweb01, warm)"
-    )
+    @all_tier("the other 35 problems FEBio ran with BFGS, with FEBio's strategy; 45 s on CPU, 44 s on a P100 (warm)")
     def test_febio_strategy_on_every_bfgs_problem(self):
         self.febio_strategy([name for name in FEBIO_STRATEGY if name not in QUICK])
 

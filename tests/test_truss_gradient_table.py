@@ -289,7 +289,7 @@ class TrussGradientTableTests(unittest.TestCase):
         self.table(dynamic=True, every=False, tension=True, laws=("smooth tension-only Ogden truss",))
 
     @all_tier(
-        "the chord tension output for the six laws, static and dynamic, every scalar; 49 s on CPU, 101 s on a P100 (on reslnjolleyweb01, warm)"
+        "the chord tension output for the six laws, static and dynamic, every scalar; 49 s on CPU, 101 s on a P100 (warm)"
     )
     def test_chord_tension_every_scalar(self):
         self.table(dynamic=False, every=True, tension=True)

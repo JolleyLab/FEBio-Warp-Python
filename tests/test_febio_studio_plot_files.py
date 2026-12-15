@@ -230,7 +230,7 @@ class CompareFindsDamage(unittest.TestCase):
             with self.assertRaises(AssertionError) as caught:
                 assert_same_in_studio(self.GOOD, path, RTOL, ATOL)
             # FEBio Studio's reader takes the file, and what follows is not
-            # defined: on WS02 either Evaluate raises (std::bad_cast) or the
+            # defined: either Evaluate raises (std::bad_cast) or the
             # process ends. Both fail the check and name the file.
             self.assertRegex(str(caught.exception), r"reader did not finish on .*damaged\.xplt")
 

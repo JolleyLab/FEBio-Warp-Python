@@ -53,7 +53,7 @@ jobs:
         run: uv sync --locked --extra dev
       - name: Warp kernel cache key
         # Compiling kernels is most of this job when the cache is cold (the ci
-        # tier took 232 s from an empty cache on reslnjolleyweb01, and its tests
+        # tier took 232 s from an empty cache, and its tests
         # 25 s of a warm run, December 3, 2026), so the kernel cache is kept
         # between runs, as Newton does. Warp names CPU objects after the host's
         # instruction set (-march=native), which varies across hosted runners,

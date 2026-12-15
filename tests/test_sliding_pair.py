@@ -267,14 +267,14 @@ class FebioAgreementTests(unittest.TestCase):
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
     @all_tier(
-        "co07 of the suite: 1,980 nodes, 40 steps, two passes under a symmetric solver; 63 s on CPU, 15 s on a P100 (on reslnjolleyweb01, warm)"
+        "co07 of the suite: 1,980 nodes, 40 steps, two passes under a symmetric solver; 63 s on CPU, 15 s on a P100 (warm)"
     )
     def test_suite_co07(self):
         self.suite("co07")
 
     @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
     @all_tier(
-        "sh28 of the suite: quad4 shells against a rigid body the input moves, two passes; 51 s on CPU, 1 s on a P100 (on reslnjolleyweb01, warm)"
+        "sh28 of the suite: quad4 shells against a rigid body the input moves, two passes; 51 s on CPU, 1 s on a P100 (warm)"
     )
     def test_suite_sh28_shells_against_a_moved_rigid_body(self):
         """The secondary surface is on a rigid body that the input moves:

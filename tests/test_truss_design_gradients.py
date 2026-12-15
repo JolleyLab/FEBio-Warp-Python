@@ -460,7 +460,7 @@ class ClosureGradientTests(unittest.TestCase):
         self.assertGreater(adjoint["trunk tension"]["Chords.material"][0, 0], 0.0)
 
     @all_tier(
-        "the whole closure, 60 steps with self-contact, two or four runs per scalar; 217 s on CPU, 145 s on a P100 (on reslnjolleyweb01, warm)"
+        "the whole closure, 60 steps with self-contact, two or four runs per scalar; 217 s on CPU, 145 s on a P100 (warm)"
     )
     def test_trunk_tension_and_contact_area_through_the_closure(self):
         system = self.build()

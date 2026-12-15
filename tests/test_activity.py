@@ -8,7 +8,7 @@ The kinds of the components are checked against FEBio's rules written out by
 hand for small cases: FEFixedBC and FEPrescribedNodeSet (Activate, Deactivate)
 and the order of FEModel::Activate and FEAnalysis::Activate, read at FEBio
 commit e4df3f8. Three of the rules were also seen in FEBio 4.13.0 runs (built
-on WS02 from that commit) on variants of suite input ms03: a fixed condition
+from that commit) on variants of suite input ms03: a fixed condition
 that starts in step 2 returns its node to zero; a condition of step 1 is
 released in step 2; and a component fixed at the top level and prescribed in
 step 1 is open in step 2. No FEBio

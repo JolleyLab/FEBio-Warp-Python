@@ -14,7 +14,7 @@ DRAFT (several steps, November 2026).
         and the norm agrees to that tolerance (dtol 1e-3, over a free
         vibration that keeps what each time step leaves).
     Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built on
-    WS02 without MKL; references/small_problems, with the hash of each input)
+    without MKL; references/small_problems, with the hash of each input)
         sh_two_step_pressure  a Lee-Sacks shell patch: an edge released and a
                               nodal force declared in step 2
         bk_two_step_fix       one hex8: conditions that overlap, and a fixed
@@ -64,7 +64,7 @@ TWO_STEP = {"ms03": 1e-4, "ms05": 5e-4, "ms01": 5e-3, "ms02": 5e-3}
 # run to run (advice of the FEBio team, November 2026), so no two runs are
 # compared bitwise. Where the arithmetic is deterministic the check stays
 # sharp; an allowance is given only where movement is expected, sized from
-# what was measured (November 28 and 29, 2026, WS02: CPU, and a Quadro RTX
+# what was measured (November 28 and 29, 2026: CPU, and a Quadro RTX
 # 8000 where sums over elements are accumulated atomically).
 CUDA = DEVICE.startswith("cuda")
 # Against FEBio on a generated input, relative to the largest value

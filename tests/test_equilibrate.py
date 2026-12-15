@@ -40,7 +40,7 @@ CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_prob
 
 # `equilibrate` against a run from the start with the changed parameter,
 # relative to the largest displacement. Both are converged by Newton to
-# round-off on these cases (measured November 30, 2026, WS02, CPU: 3e-15 to
+# round-off on these cases (measured November 30, 2026, CPU: 3e-15 to
 # 3e-14 on the truss network, 5e-15 to 3e-14 on the fold); the tolerance
 # leaves room for a device.
 UNIQUE = 1e-9
