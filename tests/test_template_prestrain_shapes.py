@@ -29,6 +29,23 @@ and the cap, case 1 (the line after 3a to 3c):
                      front face: 0, 10 and 30 mmHg
     tp_cap_iso_mid   the same with F0 on the midsurface (front face or midsurface)
 
+and the cap on the midsurface convention decided after case 1 (the mesh
+placed so that the shell's midsurface is the planned surface, F0 from the
+template to the planned surface):
+
+    tp_cap_mid_iso             case 1
+    tp_capdeep_iso             case 1 on a deeper cap (rise / base 0.5), the
+                               mesh on the planned surface
+    tp_capdeep_mid_iso         the same on the midsurface convention
+    tp_cap_mid_excess          case 2: the template scaled by 1.02
+    tp_cap_mid_excess_penalty  case 3: case 2 with the rim by penalty
+    tp_cap_mid_iso_h05         case 4: case 1 on the 0.5 mm mesh
+    tp_cap_mid_excess_h05      case 4: case 2 on the 0.5 mm mesh
+
+(case 2 on the whole cap at 0.5 mm without planes of symmetry was run against
+FEBio too, but its input is over the repository's 500 KB for a file and is
+not stored; patch_planning.md, X3).
+
 Against FEBio 4.13.0 at e4df3f8 with MKL Pardiso, one thread: every logged
 displacement and stress to 1e-10 of the largest value of the record
 (FEBio's log has twelve significant digits), with a floor for records that
@@ -50,7 +67,7 @@ import sys
 import unittest
 
 import numpy as np
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401
 from test_template_prestrain import neo_hookean, reference
 
 from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -72,6 +89,13 @@ FEBIO_ITERATIONS = {
     "tp_cyl_strip_30mmHg": 21,
     "tp_cap_iso": 97,
     "tp_cap_iso_mid": 97,
+    "tp_cap_mid_iso": 97,
+    "tp_capdeep_iso": 100,
+    "tp_capdeep_mid_iso": 100,
+    "tp_cap_mid_excess": 109,
+    "tp_cap_mid_excess_penalty": 109,
+    "tp_cap_mid_iso_h05": 101,
+    "tp_cap_mid_excess_h05": 105,
 }
 COUNT = 2
 
@@ -343,6 +367,152 @@ class CapCaseOneTests(unittest.TestCase):
         np.testing.assert_allclose(q_ref[:3], self.AT_0_MMHG["tp_cap_iso_mid"], rtol=1e-8)
         a, b = np.array(self.AT_0_MMHG["tp_cap_iso"]), np.array(self.AT_0_MMHG["tp_cap_iso_mid"])
         np.testing.assert_allclose(abs(b - a) / abs(a), [0.262, 0.464, 0.227], atol=1e-3)
+
+
+class CapMidsurfaceTests(unittest.TestCase):
+    """The cap on the midsurface convention (MJ, December 15, 2026), cases 1
+    to 4, against FEBio, with the quantities of patch_planning.md (X3) held
+    to FEBio's references: at 0 mmHg in absolute terms (mm, N/mm), at 30
+    mmHg in relative ones."""
+
+    def geometry(self, case):
+        g = generator()
+        rise = g.CAP_DEEP_RISE if "deep" in case else g.CAP_RISE
+        return g.cap_geometry(rise, 0.5 if "h05" in case else 1.0, "full" in case)
+
+    def quantities(self, case, u6, s):
+        """{N, apex, umax, mean, hoop, pin} of one state: the rim's
+        meridional force h sigma_mm (mean over the rim elements, N/mm), the
+        apex's midsurface displacement along z (mm), the largest midsurface
+        |u| (mm), the area mean of trace(sigma) / 3 and the smallest hoop
+        stress (MPa), and the largest midsurface |u| on the rim (mm)."""
+        P, T, rim, _, _, R = self.geometry(case)
+        rim0 = [n - 1 for n in rim]
+        rim_e = [e for e, t in enumerate(T) if set(rim0).intersection(t)]
+        area = 0.5 * np.linalg.norm(np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), axis=1)
+        c = P[T].mean(axis=1)
+        r = np.hypot(c[:, 0], c[:, 1])
+        z = np.sqrt(R**2 - r**2)
+        meridian = np.column_stack([z * c[:, 0] / r, z * c[:, 1] / r, -r]) / R
+        hoop = np.column_stack([-c[:, 1] / r, c[:, 0] / r, np.zeros(len(r))])
+        S = np.stack([s[:, [0, 3, 5]], s[:, [3, 1, 4]], s[:, [5, 4, 2]]], axis=1)
+        mid = (u6[:, :3] + u6[:, 3:]) / 2
+        return {
+            "N": generator().CAP_THICKNESS * np.einsum("ei,eij,ej->e", meridian, S, meridian)[rim_e].mean(),
+            "apex": mid[np.argmin(np.hypot(P[:, 0], P[:, 1])), 2],
+            "umax": np.linalg.norm(mid, axis=1).max(),
+            "mean": (area * s[:, :3].sum(axis=1) / 3).sum() / area.sum(),
+            "hoop": np.einsum("ei,eij,ej->e", hoop, S, hoop).min(),
+            "pin": np.linalg.norm(mid[rim0], axis=1).max(),
+        }
+
+    def run_cap(self, case):
+        """Every logged record and state to 1e-10 of the record's largest
+        value (FEBio's twelve digits; seen: 5e-13 absolute), FEBio's
+        iterations within 2; {mmHg: (FEBio's quantities, this code's)} when
+        every node and element is logged."""
+        ref = reference(case)
+        results = solve(read_feb(CASES / "inputs" / f"{case}.feb"))
+        states = {round(s.time, 9): s for s in results.states}
+        mine = {}
+        for rec in ref["records"]:
+            items = np.array(rec["items"]) - 1
+            for k, time in enumerate(rec["times"]):
+                state = states[round(time, 9)]
+                values = np.array(rec["values"][k])
+                if rec["data"][0] == "ux":
+                    got = np.hstack([state.displacement, state.shell_displacement])[items, : values.shape[1]]
+                else:
+                    got = np.asarray(state.stress["Part1"]).reshape(-1, 6)[items]
+                with self.subTest(case=case, record=rec["data"][0], time=time):
+                    np.testing.assert_allclose(got, values, rtol=0, atol=1e-10 * abs(values).max())
+                mine[(rec["data"][0], time)] = (values, got)
+        counts = sum(s.iterations for s in results.states[1:])
+        self.assertLessEqual(abs(counts - FEBIO_ITERATIONS[case]), COUNT, msg=f"{case}: {counts}")
+        out = {}
+        for time in ref["records"][0]["times"]:
+            if ("ux", time) in mine and ("sx", time) in mine and mine[("ux", time)][0].shape[1] == 6:
+                (u_ref, u), (s_ref, s) = mine[("ux", time)], mine[("sx", time)]
+                if len(s_ref) == len(self.geometry(case)[1]):
+                    q_ref, q = self.quantities(case, u_ref, s_ref), self.quantities(case, u, s)
+                    for key in q_ref:
+                        np.testing.assert_allclose(q[key], q_ref[key], rtol=1e-9, atol=1e-12)
+                    out[round(time) - 1] = q_ref
+        return out
+
+    def assert_recorded(self, q, **expected):
+        """The quantities against the values written in patch_planning.md
+        (six digits)."""
+        for key, value in expected.items():
+            np.testing.assert_allclose(q[key], value, rtol=2e-5, err_msg=key)
+
+    def test_mid_iso(self):
+        """Case 1 on the midsurface convention: the shell's midsurface is the
+        planned surface (to round-off) and the rim stays on it; FEBio and this
+        code agree; against tp_cap_iso (the mesh on the planned surface) the
+        apex moves 0.0043 mm less at 0 mmHg and the rim force differs by
+        5e-6 N/mm, and at 30 mmHg the rim force, largest displacement and mean
+        stress differ by 0.7, 1.3 and 0.7 percent."""
+        g = generator()
+        P, T, *_ = self.geometry("tp_cap_mid_iso")
+        model = read_feb(CASES / "inputs" / "tp_cap_mid_iso.feb")
+        X = model.mesh.nodes
+        D = shell_directors(model)[: len(X)]
+        np.testing.assert_allclose(X - D / 2, P, rtol=0, atol=1e-14)
+        np.testing.assert_allclose(np.linalg.norm(X - P, axis=1), g.CAP_THICKNESS / 2, atol=1e-4)
+        mid = self.run_cap("tp_cap_mid_iso")
+        front = self.run_cap("tp_cap_iso")
+        self.assert_recorded(mid[0], N=-0.00342309, apex=-0.461086)
+        self.assert_recorded(mid[30], N=0.0289459, umax=0.332969, mean=0.0586965)
+        self.assertEqual(mid[0]["pin"], 0.0)
+        self.assertLess(abs(mid[0]["apex"] - front[0]["apex"]), 0.005)
+        self.assertLess(abs(mid[0]["N"] - front[0]["N"]), 1e-5)
+        for key, bound in (("N", 0.008), ("umax", 0.015), ("mean", 0.008)):
+            self.assertLess(abs(mid[30][key] / front[30][key] - 1), bound, msg=key)
+
+    def test_deep_cap(self):
+        """Case 1 on a cap of rise / base 0.5, the mesh on the planned
+        surface and on the midsurface convention: FEBio and this code agree;
+        the convention moves the apex by 0.022 mm at 0 mmHg and the rim force
+        by 2.0 percent at 30 mmHg. The deeper cap's template is further from
+        isometric (hoop stress to -0.57 MPa at 0 mmHg)."""
+        front = self.run_cap("tp_capdeep_iso")
+        mid = self.run_cap("tp_capdeep_mid_iso")
+        self.assert_recorded(front[0], N=-0.00812563, apex=-1.5639)
+        self.assert_recorded(mid[0], N=-0.008151, apex=-1.54157, hoop=-0.571657)
+        self.assert_recorded(front[30], N=0.0135898, umax=0.798819, mean=0.0127718)
+        self.assert_recorded(mid[30], N=0.0133239, umax=0.793667, mean=0.0122438)
+        self.assertLess(abs(mid[0]["apex"] - front[0]["apex"]), 0.025)
+
+    def test_excess_and_penalty_rim(self):
+        """Cases 2 and 3: the template scaled by 1.02; FEBio and this code
+        agree with the rim by elimination and by penalty; the two rims agree
+        within 3e-6 mm (the penalty's pin error) and 1e-5 relative at
+        30 mmHg; the hoop compression near the rim persists at 30 mmHg."""
+        elim = self.run_cap("tp_cap_mid_excess")
+        pen = self.run_cap("tp_cap_mid_excess_penalty")
+        self.assert_recorded(elim[0], N=-0.00606919, apex=0.0490646, hoop=-0.260438)
+        self.assert_recorded(elim[30], N=0.0207795, umax=0.724977, mean=0.0414509, hoop=-0.231308)
+        for p in (0, 10, 30):
+            self.assertEqual(elim[p]["pin"], 0.0)
+            self.assertGreater(pen[p]["pin"], 1e-6)
+            self.assertLess(pen[p]["pin"], 5e-6)
+            self.assertLess(abs(pen[p]["apex"] - elim[p]["apex"]), 5e-6)
+            self.assertLess(abs(pen[p]["N"] - elim[p]["N"]), 1e-7)
+        for key in ("N", "umax", "mean"):
+            self.assertLess(abs(pen[30][key] / elim[30][key] - 1), 1e-5, msg=key)
+
+    @comprehensive_tier("case 4, the 0.5 mm quarter cap of cases 1 and 2, about 6 s each on CPU")
+    def test_fine_mesh(self):
+        """Case 4: cases 1 and 2 on the 0.5 mm mesh agree with FEBio; against
+        the 1 mm mesh the state at 0 mmHg moves (the apex of case 2 changes
+        sign), and at 30 mmHg the rim force differs by 3 to 5 percent."""
+        iso = self.run_cap("tp_cap_mid_iso_h05")
+        excess = self.run_cap("tp_cap_mid_excess_h05")
+        self.assert_recorded(iso[0], N=-0.00353537, apex=-0.592523)
+        self.assert_recorded(iso[30], N=0.0281368, umax=0.326153, apex=0.261885)
+        self.assert_recorded(excess[0], N=-0.00608732, apex=-0.160862, hoop=-0.258502)
+        self.assert_recorded(excess[30], N=0.0197566, umax=0.692469, apex=0.668338, hoop=-0.229345)
 
 
 if __name__ == "__main__":
