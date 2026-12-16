@@ -15,6 +15,21 @@ directly. Five kernels, in four modules, were refused until December 16,
                                                        added by one atomic sum
                                                        each in another
 
+and two more were refused in their backward pass, on a tape on CUDA:
+
+    elements/three_field_domain.py  element_pass       owned gbar, summed in
+                                                       a local matrix, written
+                                                       once
+    contact/search.py               fill_pairs, and    off the tape: integer
+                                    count_pairs with   outputs, zero adjoint
+                                    the same loop
+
+Those two are a check at run time on CUDA, not when compiling; the gradient
+tests that tape them (test_three_field.py, test_shell_energy.py,
+test_shell_materials.py, test_tangent_coloring.py, test_forward_sensitivity.py,
+test_truss_design_gradients.py) cover them when run on a GPU with
+FEBIO_WARP_TEST_DETERMINISTIC=1.
+
 What is covered:
 
     compile     the modules of those kernels compile with the mode on, on the
