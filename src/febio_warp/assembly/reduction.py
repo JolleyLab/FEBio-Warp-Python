@@ -225,8 +225,6 @@ class Reduction:
         self.link_master = wp.array(link_master, dtype=wp.int32, device=device)
         self.T = wp.zeros(self.links, dtype=mat33d, device=device)
         self.A = wp.zeros(self.links, dtype=mat33d, device=device)
-        # One term per link, between the two kernels of an operation.
-        self._terms = wp.zeros(self.links, dtype=vec3d, device=device)
         # The carried blocks, laid out when the terms have placed theirs.
         self.carried = 0
         self.rows = self.cols = None
@@ -260,23 +258,24 @@ class Reduction:
 
     # -- the three operations ------------------------------------------------
 
+    def _add_through_links(self, source: wp.array, M: wp.array, v: wp.array, target: wp.array) -> None:
+        """v_t += M_k v_s for every link k from its source entry s to its
+        target entry t: the terms formed by one kernel, then added by one
+        atomic sum each (the comment above `_link_terms`).
+
+        The terms are a new array at each call, with a gradient when `v` has
+        one: on a tape (a residual taped for a gradient or a tangent) the
+        adjoint flows from v_t through the terms to v_s, and an array kept
+        from call to call would either lose it, without a gradient, or mix
+        the adjoints of two calls, with one."""
+        terms = wp.empty(self.links, dtype=vec3d, device=self.device, requires_grad=v.requires_grad)
+        wp.launch(_link_terms, dim=self.links, inputs=[source, M, v], outputs=[terms], device=self.device)
+        wp.launch(_add_link_terms, dim=self.links, inputs=[target, terms], outputs=[v], device=self.device)
+
     def carry_residual(self, R: wp.array) -> None:
         """R_m += A_im R_i. The values at the dependent entries are left in
         place; the mask of the system takes them out."""
-        wp.launch(
-            _link_terms,
-            dim=self.links,
-            inputs=[self.link_dependent, self.A, R],
-            outputs=[self._terms],
-            device=self.device,
-        )
-        wp.launch(
-            _add_link_terms,
-            dim=self.links,
-            inputs=[self.link_master, self._terms],
-            outputs=[R],
-            device=self.device,
-        )
+        self._add_through_links(self.link_dependent, self.A, R, self.link_master)
 
     def keep_own(self, x: wp.array) -> None:
         """x_i = own_i x_i at every dependent entry: zero on the components
@@ -290,20 +289,7 @@ class Reduction:
         + lift_i: the offset of a linear constraint, or the increment its
         parent has to make (FELinearConstraintManager::Update, PrepStep)."""
         self.keep_own(x)
-        wp.launch(
-            _link_terms,
-            dim=self.links,
-            inputs=[self.link_master, self.T, x],
-            outputs=[self._terms],
-            device=self.device,
-        )
-        wp.launch(
-            _add_link_terms,
-            dim=self.links,
-            inputs=[self.link_dependent, self._terms],
-            outputs=[x],
-            device=self.device,
-        )
+        self._add_through_links(self.link_master, self.T, x, self.link_dependent)
         if lift is not None:
             wp.launch(_add_at, dim=self.count, inputs=[self.dependent, lift], outputs=[x], device=self.device)
 

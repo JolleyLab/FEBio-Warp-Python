@@ -35,7 +35,8 @@ What is covered:
     compile     the modules of those kernels compile with the mode on, on the
                 device of the run (the refusal is made when the code is
                 generated, so CPU shows it too); comprehensive: every module
-                of the package
+                of the package that holds kernels when imported (not the
+                kernels factories make when a system is built)
     repeat      on a GPU, with the mode on, a small beam case, a small
                 sliding-elastic case and a case with rigid nodes (whose
                 residual and increment go through the reduction) run to the
@@ -106,7 +107,12 @@ class Compiles(unittest.TestCase):
                 compile_in_mode(importlib.import_module(name))
 
     @comprehensive_tier("every module of the package compiled once more, in the mode; minutes when not cached")
-    def test_every_module_of_the_package_compiles_in_the_mode(self):
+    def test_every_module_defined_at_import_compiles_in_the_mode(self):
+        """The modules of the package that hold kernels when imported. Not
+        the kernels a factory makes when a system is built (module="unique":
+        the material and three-field kernels, the brick factories, the fiber
+        and history updates); those are compiled in the mode by a run of the
+        tests with FEBIO_WARP_TEST_DETERMINISTIC=1."""
         for info in pkgutil.walk_packages(febio_warp.__path__, "febio_warp."):
             module = importlib.import_module(info.name)
             if not any(isinstance(v, wp.Kernel) for v in vars(module).values()):
