@@ -3,7 +3,10 @@
  "what": "Central differences of whole runs of tp_cyl_strip_30mmHg (references/small_problems/generate_template_prestrain.py) with respect to the template T, along the directions stored here: (J(T + h V) - J(T - h V)) / 2h, F0 written into the input from the perturbed template, by FEBio-Warp on CPU in float64. The target of the adjoint (docs/design/sensitivity.md, section 16; tests/test_template_gradient.py). Made by tools/template_gradient_targets.py.",
  "h": "h = move / max |V| for each direction, so that no template node moves by more than `move` (mm)",
  "move": 1e-05,
- "check_move": 0.0001,
+ "check_moves": [
+  0.0001,
+  1e-06
+ ],
  "states": {
   "30mmHg": 1.0
  },
@@ -4019,24 +4022,46 @@
    ]
   }
  },
- "targets_check_move": {
-  "30mmHg": {
-   "hoop": [
-    -0.0017287045358216346,
-    0.005557403735565458,
-    -0.00831380922511471,
-    0.00658228583665732,
-    -0.0001270950455136699,
-    -0.0021147585240441913
-   ],
-   "sum_u": [
-    -37.334330382349435,
-    64.12565928143158,
-    -48.48848055378767,
-    69.41012346321077,
-    -39.01842729099735,
-    -28.26532009312359
-   ]
+ "targets_check_moves": {
+  "0.0001": {
+   "30mmHg": {
+    "hoop": [
+     -0.0017287045358216346,
+     0.005557403735565458,
+     -0.00831380922511471,
+     0.00658228583665732,
+     -0.0001270950455136699,
+     -0.0021147585240441913
+    ],
+    "sum_u": [
+     -37.334330382349435,
+     64.12565928143158,
+     -48.48848055378767,
+     69.41012346321077,
+     -39.01842729099735,
+     -28.26532009312359
+    ]
+   }
+  },
+  "1e-06": {
+   "30mmHg": {
+    "hoop": [
+     -0.0017287057562498376,
+     0.005557404918363318,
+     -0.008313808299135417,
+     0.006582285917829722,
+     -0.00012709471047855914,
+     -0.002114755261573009
+    ],
+    "sum_u": [
+     -37.334331257268786,
+     64.12566231936216,
+     -48.48848083242774,
+     69.41012824699283,
+     -39.01842837408185,
+     -28.26532106101513
+    ]
+   }
   }
  }
 }

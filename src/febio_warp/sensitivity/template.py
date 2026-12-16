@@ -255,6 +255,10 @@ def attach_template(system: System, part: str, template, surface, rtol: float = 
     entry, so that the input, FEBio's with its F0 map, and the template
     describe one model. Then F0 is written from the template.
 
+    The child material must be isotropic (no material axes, refused
+    otherwise): the free directions (`rigid_directions`) and the checks
+    assume it. An isotropic child sees F0 only through F0 F0^T.
+
     Args:
         system: A system from `build_system`.
         part: The name of the shell part.
@@ -265,6 +269,17 @@ def attach_template(system: System, part: str, template, surface, rtol: float = 
         rtol: The agreement asked of the input's F0.
     """
     domain = _domain(system, part)
+    geometry = [f.name for f in domain.material.model.geometry]
+    if len(geometry) > 1:
+        # The child has fields of its own: material axes. They are read in
+        # the frame of F0's domain, the template's, so a rotation of the
+        # template in its plane turns the fibers with it and is no longer
+        # free; carrying the axes with the template is not built (X5).
+        raise NotImplementedError(
+            f"{part!r}: a template for a prestrain material whose child has material axes "
+            f"({', '.join(geometry[1:])}) is not built: the gradient assumes an isotropic child, for which "
+            "the template's rotation in its plane is free"
+        )
     triangles = part_triangles(system, part)
     check_triangles(surface, template, triangles)
     held = domain.prestrain_as_parameter().numpy().copy()

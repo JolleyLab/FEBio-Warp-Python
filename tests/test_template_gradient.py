@@ -43,6 +43,7 @@ import sys
 import unittest
 
 import numpy as np
+import test_template_prestrain_shapes as shapes
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 
@@ -304,7 +305,8 @@ class FParameterTests(unittest.TestCase):
 
     def test_parameter_names_and_refusals(self):
         """The part gets `<part>.prestrain` only when asked; a template and
-        a surface that do not give the input's F0 are refused."""
+        a surface that do not give the input's F0 are refused, and so is a
+        child with material axes."""
         case = "tp_fold_free"
         system, _ = solve(input_text(case))
         self.assertEqual(set(system.parameters()), {f"{PART}.material"})
@@ -321,6 +323,16 @@ class FParameterTests(unittest.TestCase):
         )
         attach_template(system, PART, template, surface)
         self.assertEqual(set(system.parameters()), {f"{PART}.material", f"{PART}.prestrain"})
+        # A child with material axes: the template's rotation would turn the
+        # fibers, and carrying them with the template is not built.
+        child = (
+            '<elastic type="coupled trans-iso Mooney-Rivlin"><c1>1</c1><c2>0</c2><c3>0.1</c3><c4>10</c4>'
+            '<c5>1</c5><lam_max>1.1</lam_max><k>10</k><fiber type="vector">1,0,0</fiber></elastic>'
+        )
+        fibered = re.sub(r'<elastic type="neo-Hookean">.*?</elastic>', child, input_text(case), count=1, flags=re.S)
+        system = build_system(read_feb_string(fibered), device=DEVICE)
+        with self.assertRaisesRegex(NotImplementedError, "material axes"):
+            attach_template(system, PART, template, surface)
 
 
 def _last(pair):
@@ -352,8 +364,10 @@ class TemplateParameterTests(unittest.TestCase):
         largest entry (seen: 1.4e-8, the spread of the stored
         differences themselves, 1.1e-8 between steps). The rigid directions give zero to
         round-off of the largest entry. With dJ/dF0 transposed before the
-        kernel from T to F0 (the break check) it misses by 3.4 to 4.2 percent of the
-        largest entry."""
+        kernel from T to F0 it misses by 3.4 to 4.2 percent of the
+        largest entry: a standing assertion that this check can fail. The break
+        check with F0 itself transposed in the copy kernel was done by hand
+        (docs/design/sensitivity.md, section 16)."""
         case = "tp_fold_free"
         system, states = solve(input_text(case))
         surface, template, _ = case_geometry(case)
@@ -412,52 +426,83 @@ def _dot(u: wp.array(dtype=wp.vec3d), w: wp.array(dtype=wp.vec3d), out: wp.array
 
 
 class StoredTargetTests(unittest.TestCase):
-    """Stages c and d: two smooth directions of each, and the rigid ones,
-    recomputed by the adjoint against the stored central differences."""
+    """Stages c and d: two directions of each, and the rigid ones,
+    recomputed by the adjoint against the stored central differences.
 
-    def check(self, case, at, tolerance, directions=(0, 1)):
+    The tolerance is relative to the output's largest directional
+    derivative among the stored directions, as stage b's is to the largest
+    entry: a direction along which the derivative is small (N along smooth1,
+    2.9e-4 against 0.36 along the scale) is held to the same absolute
+    accuracy as the others, not to a fraction of its own size."""
+
+    def check(self, case, at, tolerance, directions=(0, 1), targets="targets"):
         data = json.loads(TARGETS[case].read_text())
         system, states = solve(input_text(case))
         surface, template, _ = case_geometry(case)
         parameter = attach_template(system, PART, template, surface)
         state = state_at(states, data["states"][at])
         V = np.array(data["directions"])
-        stored = data["targets"][at]
+        stored = data["targets"][at] if targets == "targets" else data[targets][str(data["from_state_moves"][0])][at]
         rigid = rigid_directions(template)
         for name in data["outputs"]:
             dT = output_gradient(case, system, parameter, state, name)
+            largest = max(abs(x) for x in stored[name])
             for k in directions:
                 target = stored[name][k]
-                with self.subTest(case=case, state=at, output=name, direction=data["names"][k]):
-                    self.assertLess(abs(np.sum(dT * V[k]) - target), tolerance * abs(target))
+                with self.subTest(case=case, state=at, output=name, direction=data["names"][k], targets=targets):
+                    self.assertLess(abs(np.sum(dT * V[k]) - target), tolerance * largest)
             for v in rigid:
+                # Seen: 1e-14 of the largest directional derivative.
                 with self.subTest(case=case, state=at, output=name, direction="rigid"):
-                    self.assertLess(abs(np.sum(dT * v)), 1e-9 * abs(dT).max() * abs(v).max() * len(v))
+                    self.assertLess(abs(np.sum(dT * v)), 1e-11 * largest)
 
     def test_stage_c_strip(self):
         """tp_cyl_strip_30mmHg: the mean hoop stress and the sum of the
-        displacement magnitudes along two smooth directions, within 1e-5
-        relative of the stored differences."""
+        displacement magnitudes along two smooth directions, within 1e-5 of
+        the largest stored difference of each output (seen: 3e-8)."""
         self.check("tp_cyl_strip_30mmHg", "30mmHg", 1e-5)
 
     def test_stage_d_cap(self):
         """tp_cap_mid_excess_penalty at 30 mmHg: the apex displacement and
-        the rim force N along the uniform scale of T and one smooth
-        direction, within 1e-5 relative of the stored differences."""
-        self.check("tp_cap_mid_excess_penalty", "30mmHg", 1e-5)
+        the rim force N along the uniform scale of T and smooth1 and
+        smooth2, within 1e-5 of the largest stored difference of each output
+        (seen: 2e-9); and against the differences taken from the converged
+        state (`equilibrate`) within 1e-6 (seen: 5e-8)."""
+        self.check("tp_cap_mid_excess_penalty", "30mmHg", 1e-5, directions=(0, 1, 2))
+        self.check("tp_cap_mid_excess_penalty", "30mmHg", 1e-6, directions=(0, 1, 2), targets="targets_from_state")
 
     def test_stage_d_cap_at_0_mmHg(self):
-        """The same at 0 mmHg (the state at time 1), against 1e-4: a state
-        that depends on the mesh (X3, case 4)."""
+        """The same at 0 mmHg (the state at time 1). Differences of whole
+        runs there carry the noise of the first solve from the flat template
+        (about 1e-11 mm in the apex), up to 2.3e-5 relative and irregular in
+        the step: held against 1e-4 of the largest (seen: 6.2e-6). The differences from the
+        converged state are free of it: held against 1e-6 of the largest
+        (seen: 3e-9)."""
         self.check("tp_cap_mid_excess_penalty", "0mmHg", 1e-4)
+        self.check("tp_cap_mid_excess_penalty", "0mmHg", 1e-6, directions=(0, 1, 4), targets="targets_from_state")
 
-    def test_stress_measure_is_the_logged_stress(self):
-        """`stress_measure` is the weighted element stress the log writes,
-        to round-off."""
+    def test_stress_measure_is_the_element_stress(self):
+        """`stress_measure` is the weighted element stress of the run's
+        results, the values the log's `element_data` writes (to 1e-13); and
+        N from `cap_weights` is the rim force of
+        test_template_prestrain_shapes.py (CapMidsurfaceTests.quantities),
+        at 30 mmHg."""
         case = "tp_cyl_strip_30mmHg"
-        system, states = solve(input_text(case))
+        system = build_system(read_feb_string(input_text(case)), device=DEVICE)
+        results, states = run(system, keep_states=True)
+        logged = stress_tensors(results.states[-1].stress[PART])
         J = stress_measure(system, states[-1], PART, strip_weights())
-        np.testing.assert_allclose(J, outputs(case, system, states[-1])["hoop"], rtol=1e-13)
+        np.testing.assert_allclose(J, np.einsum("eij,eij->", strip_weights(), logged), rtol=1e-13)
+        case = "tp_cap_mid_excess_penalty"
+        system = build_system(read_feb_string(input_text(case)), device=DEVICE)
+        results, states = run(system, keep_states=True)
+        last = results.states[-1]
+        self.assertAlmostEqual(last.time, 31.0)
+        u6 = np.hstack([last.displacement, last.shell_displacement])
+        s6 = np.asarray(last.stress[PART]).reshape(-1, 6)
+        expected = shapes.CapMidsurfaceTests().quantities(case, u6, s6)["N"]
+        np.testing.assert_allclose(stress_measure(system, states[-1], PART, cap_weights()), expected, rtol=1e-13)
+        np.testing.assert_allclose(expected, 0.0207795, rtol=2e-5)
 
 
 if __name__ == "__main__":
