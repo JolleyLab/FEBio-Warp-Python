@@ -39,7 +39,7 @@ Same as FEBio
 Different, and why
     FEBio does this while it assembles each element matrix. Here the terms
     assemble on the node entries as they always do, and the system carries
-    the blocks and the residual afterwards, in three kernels. The terms do
+    the blocks and the residual afterwards, in three operations. The terms do
     not change, the work is only on the blocks that touch a dependent entry,
     and the matrix pattern stays fixed: the carried blocks have (row,
     column) pairs that are known once the terms have placed theirs.
@@ -80,16 +80,35 @@ vec3d = wp.vec3d
 mat33d = wp.mat33d
 
 
+# `carry_residual` and `spread` each sum one term per link into entries that
+# several links share (a master takes the terms of all its dependent entries,
+# a dependent entry those of all its masters), so each term is added by one
+# atomic sum. The terms are formed by one kernel and added by another: a
+# kernel that read the vector directly and summed into it atomically would be
+# refused by Warp's deterministic mode, which moves the atomic sums to the end
+# of the kernel (docs/design/linear_solve.md, "Repeatability from run to
+# run"). A master is never dependent, so the entries read are not those
+# summed into, and the terms are the same as when they were formed and added
+# in one kernel.
+
+
 @wp.kernel
-def _carry_residual(
-    link_dependent: wp.array(dtype=wp.int32),
-    link_master: wp.array(dtype=wp.int32),
-    A: wp.array(dtype=mat33d),
-    R: wp.array(dtype=vec3d),
+def _link_terms(
+    link_source: wp.array(dtype=wp.int32),
+    M: wp.array(dtype=mat33d),
+    v: wp.array(dtype=vec3d),
+    terms: wp.array(dtype=vec3d),
 ):
-    """R_m += A_im R_i for every link of a dependent entry i to a master m."""
+    """terms_k = M_k v_s, with s the source entry of link k."""
     k = wp.tid()
-    wp.atomic_add(R, link_master[k], A[k] * R[link_dependent[k]])
+    terms[k] = M[k] * v[link_source[k]]
+
+
+@wp.kernel
+def _add_link_terms(link_target: wp.array(dtype=wp.int32), terms: wp.array(dtype=vec3d), v: wp.array(dtype=vec3d)):
+    """v_t += terms_k, with t the target entry of link k: one atomic sum per link."""
+    k = wp.tid()
+    wp.atomic_add(v, link_target[k], terms[k])
 
 
 @wp.kernel
@@ -97,18 +116,6 @@ def _keep_own(dependent: wp.array(dtype=wp.int32), own: wp.array(dtype=vec3d), x
     """x_i = own_i x_i: the components of a dependent entry that follow masters start from zero."""
     k = wp.tid()
     x[dependent[k]] = wp.cw_mul(own[k], x[dependent[k]])
-
-
-@wp.kernel
-def _spread(
-    link_dependent: wp.array(dtype=wp.int32),
-    link_master: wp.array(dtype=wp.int32),
-    T: wp.array(dtype=mat33d),
-    x: wp.array(dtype=vec3d),
-):
-    """x_i += T_im x_m."""
-    k = wp.tid()
-    wp.atomic_add(x, link_dependent[k], T[k] * x[link_master[k]])
 
 
 @wp.kernel
@@ -218,6 +225,8 @@ class Reduction:
         self.link_master = wp.array(link_master, dtype=wp.int32, device=device)
         self.T = wp.zeros(self.links, dtype=mat33d, device=device)
         self.A = wp.zeros(self.links, dtype=mat33d, device=device)
+        # One term per link, between the two kernels of an operation.
+        self._terms = wp.zeros(self.links, dtype=vec3d, device=device)
         # The carried blocks, laid out when the terms have placed theirs.
         self.carried = 0
         self.rows = self.cols = None
@@ -255,9 +264,16 @@ class Reduction:
         """R_m += A_im R_i. The values at the dependent entries are left in
         place; the mask of the system takes them out."""
         wp.launch(
-            _carry_residual,
+            _link_terms,
             dim=self.links,
-            inputs=[self.link_dependent, self.link_master, self.A],
+            inputs=[self.link_dependent, self.A, R],
+            outputs=[self._terms],
+            device=self.device,
+        )
+        wp.launch(
+            _add_link_terms,
+            dim=self.links,
+            inputs=[self.link_master, self._terms],
             outputs=[R],
             device=self.device,
         )
@@ -275,9 +291,16 @@ class Reduction:
         parent has to make (FELinearConstraintManager::Update, PrepStep)."""
         self.keep_own(x)
         wp.launch(
-            _spread,
+            _link_terms,
             dim=self.links,
-            inputs=[self.link_dependent, self.link_master, self.T],
+            inputs=[self.link_master, self.T, x],
+            outputs=[self._terms],
+            device=self.device,
+        )
+        wp.launch(
+            _add_link_terms,
+            dim=self.links,
+            inputs=[self.link_dependent, self._terms],
             outputs=[x],
             device=self.device,
         )

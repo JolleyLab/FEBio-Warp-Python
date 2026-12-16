@@ -505,39 +505,53 @@ def _stiffness(
 ):
     """ElementStiffnessMatrix. Blocks of an element in the order
     ((2 nodes) i + j): rows and columns are the displacement entries of its
-    nodes, then their rotation entries."""
+    nodes, then their rotation entries.
+
+    The blocks at e (2 nodes)^2 are the element's own, so each is summed
+    over the integration points in local matrices and assigned once: Warp's
+    deterministic mode refuses an array that takes `+=` (an atomic sum) and
+    a direct write in one kernel (docs/design/linear_solve.md, "Repeatability
+    from run to run"). The terms of a block are summed in the order of the
+    points, as FEBio's ElementStiffnessMatrix adds them; the frame of a point
+    is computed again for each pair of nodes."""
     e = wp.tid()
     J = f64(0.5) * L0[e]
     width = 2 * nodes
     base = e * width * width
-    for i in range(width * width):
-        vals[base + i] = mat33d()
     one = wp.identity(n=3, dtype=f64)
-    for q in range(POINTS):
-        wJ = J
-        RQ = R[e, q] * Q[e]
-        D1 = wp.diag(vec3d(params[2] * params[4], params[2] * params[5], params[1] * params[3]))
-        D2 = wp.diag(vec3d(params[1] * params[6], params[1] * params[7], params[2] * (params[6] + params[7])))
-        c1 = RQ * D1 * wp.transpose(RQ)
-        c2 = RQ * D2 * wp.transpose(RQ)
-        S = wp.skew(G0[e, q])
-        St = wp.skew(t[e, q])
-        Sm = wp.skew(m[e, q])
-        P = wp.outer(t[e, q], G0[e, q]) - wp.dot(t[e, q], G0[e, q]) * one
-        for a in range(nodes):
-            Ga = Hr[q, a] / J
-            Ha = H[q, a]
-            for b in range(nodes):
+    for a in range(nodes):
+        for b in range(nodes):
+            Kuu = mat33d()
+            Kur = mat33d()
+            Kru = mat33d()
+            Krr = mat33d()
+            for q in range(POINTS):
+                wJ = J
+                RQ = R[e, q] * Q[e]
+                D1 = wp.diag(vec3d(params[2] * params[4], params[2] * params[5], params[1] * params[3]))
+                D2 = wp.diag(vec3d(params[1] * params[6], params[1] * params[7], params[2] * (params[6] + params[7])))
+                c1 = RQ * D1 * wp.transpose(RQ)
+                c2 = RQ * D2 * wp.transpose(RQ)
+                S = wp.skew(G0[e, q])
+                St = wp.skew(t[e, q])
+                Sm = wp.skew(m[e, q])
+                P = wp.outer(t[e, q], G0[e, q]) - wp.dot(t[e, q], G0[e, q]) * one
+                Ga = Hr[q, a] / J
+                Ha = H[q, a]
                 Gb = Hr[q, b] / J
                 Hb = H[q, b]
                 uu = (Ga * Gb) * c1
                 ur = (Ga * Hb) * (c1 * S) - (Ga * Hb) * St
                 ru = -(Ha * Gb) * (S * c1) + (Ha * Gb) * St
                 rr = -(Ha * Hb) * (S * c1 * S) + (Ga * Gb) * c2 + (Ha * Hb) * P - (Ga * Hb) * Sm
-                vals[base + a * width + b] += wJ * uu
-                vals[base + a * width + nodes + b] += wJ * ur
-                vals[base + (nodes + a) * width + b] += wJ * ru
-                vals[base + (nodes + a) * width + nodes + b] += wJ * rr
+                Kuu += wJ * uu
+                Kur += wJ * ur
+                Kru += wJ * ru
+                Krr += wJ * rr
+            vals[base + a * width + b] = Kuu
+            vals[base + a * width + nodes + b] = Kur
+            vals[base + (nodes + a) * width + b] = Kru
+            vals[base + (nodes + a) * width + nodes + b] = Krr
 
 
 @wp.func

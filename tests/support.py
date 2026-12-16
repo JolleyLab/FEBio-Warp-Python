@@ -1,9 +1,21 @@
 """Settings shared by the tests: the device they run on and the tier.
 
-Two environment variables, read once:
+Three environment variables, read once:
 
-    FEBIO_WARP_TEST_DEVICE   "cpu" (the default), "cuda:0", "cuda:1", ...
-    FEBIO_WARP_TEST_LEVEL    "quick" (the default), "comprehensive" or "all"
+    FEBIO_WARP_TEST_DEVICE          "cpu" (the default), "cuda:0", "cuda:1", ...
+    FEBIO_WARP_TEST_LEVEL           "quick" (the default), "comprehensive" or "all"
+    FEBIO_WARP_TEST_DETERMINISTIC   "1" to compile every kernel of the package in
+                                    Warp's deterministic mode (run to run); unset or
+                                    "0", the default, leaves the mode off
+
+The third is applied when this file is imported, which is before any kernel of
+the package is compiled: Warp takes a module's options when the module is first
+created, and every test module imports this file before it imports the package.
+It sets wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN and
+wp.config.deterministic_max_records = 8, the bound that the contact search's
+scatter to the nodes of a facet needs (docs/design/linear_solve.md, "Repeatability
+from run to run"), as tools/measure_newton.py --deterministic does. The mode acts
+on CUDA; on CPU, kernels run in one thread and it changes nothing that is summed.
 
 A test module that uses Warp imports DEVICE, setUpModule and tearDownModule
 from here. While the module's tests run, DEVICE is Warp's current device, so
@@ -41,6 +53,17 @@ if LEVEL == "full":
 if LEVEL not in LEVELS:
     raise ValueError(f"FEBIO_WARP_TEST_LEVEL must be one of {', '.join(map(repr, LEVELS))}, not {LEVEL!r}")
 RANK = LEVELS.index(LEVEL)
+
+_DETERMINISTIC = os.environ.get("FEBIO_WARP_TEST_DETERMINISTIC", "0")
+if _DETERMINISTIC not in ("0", "1"):
+    raise ValueError(f'FEBIO_WARP_TEST_DETERMINISTIC must be "0" or "1", not {_DETERMINISTIC!r}')
+DETERMINISTIC = _DETERMINISTIC == "1"
+
+if DETERMINISTIC:
+    import warp as wp  # the mode needs Warp; without it nothing could be compiled in it
+
+    wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
+    wp.config.deterministic_max_records = 8
 
 # The attribute that records a test's tier on the function or class, whatever the
 # tier of the run. tools/run_tests.py and tests/test_suites.py read it.
