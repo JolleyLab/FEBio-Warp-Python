@@ -41,7 +41,9 @@ def main(argv):
         for name in names:
             for k in (1, 2):
                 system = build_system(read_feb(INPUTS / f"{name}.feb"), device=support.DEVICE)
-                _, states = run(system, keep_states=True)
+                # On the host: cuDSS has a deterministic mode of its own
+                # (cudss.DETERMINISTIC), which this check leaves out.
+                _, states = run(system, linear_solver="direct", keep_states=True)
                 saved[f"{name}/{k}"] = np.array([s.u.numpy() for s in states])
     import febio_warp.elements.beam_domain as beam_domain
 

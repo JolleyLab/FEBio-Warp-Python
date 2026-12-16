@@ -128,7 +128,9 @@ class RepeatsToTheBit(unittest.TestCase):
     it is outside the rule that results are compared within tolerances. It
     holds only with the mode on; without it the atomic sums of the residual
     can be rounded in another order from one run to the next. The linear
-    solve of these cases is on the host (the default of `run`)."""
+    solve is on the host ("direct"): cuDSS, the default of a run on a GPU
+    with the `gpu` extra, has its own deterministic mode (cudss.DETERMINISTIC),
+    and without it the two runs differ in the last digits."""
 
     def test_two_runs_agree_bit_for_bit(self):
         with tempfile.TemporaryDirectory() as tmp:
