@@ -17,6 +17,11 @@ the three operations are checked on their own:
                 column matrices (as for a rigid node with alpha_f below 1)
     residual    the carried residual against L R
     product     `System.apply_tangent` against L K T x
+    tape        on a wp.Tape, the gradient of `carry_residual` is L^T w and
+                that of `spread` is T^T w at the entries that are not
+                dependent: the link terms carry the adjoint from the entries
+                summed into to the entries read (a residual taped for a
+                gradient or a tangent passes through `carry_residual`)
     run         a run of the block with the table, a term of the test
                 writing the dependent entries after every update: the
                 constraints hold, the carried residual is zero at the free
@@ -207,6 +212,45 @@ class OperationTests(unittest.TestCase):
         spread = wp.array(x, dtype=wp.vec3d, device=DEVICE)
         system.reduction.spread(spread)
         np.testing.assert_allclose(spread.numpy().ravel(), Tm @ x.ravel(), atol=EXACT)
+
+
+class TapeTests(unittest.TestCase):
+    """The two operations that sum over the links, recorded on a tape."""
+
+    def gradient(self, operation):
+        """The gradient of w . op(v) with respect to v, by the tape, with the
+        dense operators of `build`."""
+        system, Tm, Lm, (dependent, *_) = build()
+        rng = np.random.default_rng(3)
+        n = system.n
+        source = wp.array(rng.standard_normal((n, 3)), dtype=wp.vec3d, device=DEVICE, requires_grad=True)
+        v = wp.zeros(n, dtype=wp.vec3d, device=DEVICE, requires_grad=True)
+        w = rng.standard_normal((n, 3))
+        tape = wp.Tape()
+        with tape:
+            wp.copy(v, source)
+            operation(system.reduction, v)
+        tape.backward(grads={v: wp.array(w, dtype=wp.vec3d, device=DEVICE)})
+        return source.grad.numpy().ravel(), w.ravel(), Tm, Lm, dependent
+
+    def test_carry_residual(self):
+        found, w, _, Lm, _ = self.gradient(Reduction.carry_residual)
+        expected = Lm.T @ w
+        np.testing.assert_allclose(found, expected, atol=EXACT * abs(expected).max())
+        # The links are a visible part of it.
+        self.assertGreater(abs(expected - w).max(), 1e-2)
+
+    def test_spread_at_the_entries_that_are_not_dependent(self):
+        """At a dependent entry `keep_own` overwrites the value in place,
+        whose adjoint is not what this checks; the link terms reach the
+        masters."""
+        found, w, Tm, _, dependent = self.gradient(Reduction.spread)
+        expected = Tm.T @ w
+        keep = np.ones(len(w), dtype=bool)
+        for e in dependent:
+            keep[3 * e : 3 * e + 3] = False
+        np.testing.assert_allclose(found[keep], expected[keep], atol=EXACT * abs(expected).max())
+        self.assertGreater(abs(expected - w)[keep].max(), 1e-2)
 
 
 class _Follow(Term):

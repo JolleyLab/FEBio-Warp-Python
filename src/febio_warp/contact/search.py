@@ -642,12 +642,19 @@ class PairSearch:
         self.builds += 1
         self.grid.build(self.pts, self.search_radius)
         sel = self._selection_args()
+        # The two kernels that enumerate the pairs are kept off a tape: their
+        # outputs are integers, so their adjoint is zero, and it would sum
+        # into the adjoint of the points once per neighbor met in the hash
+        # grid, a number Warp's deterministic mode cannot bound, so the mode
+        # refuses that backward pass (docs/design/linear_solve.md,
+        # "Repeatability from run to run").
         wp.launch(
             count_pairs,
             dim=self.n_pts,
             inputs=sel,
             outputs=[self.counts],
             device=self.device,
+            record_tape=False,
         )
         wp.utils.array_scan(self.counts, self.offsets, inclusive=False)
         wp.launch(
@@ -663,6 +670,7 @@ class PairSearch:
             inputs=sel + [self.offsets],
             outputs=[self.pairs],
             device=self.device,
+            record_tape=False,
         )
         self.count_known = False
         if sync:

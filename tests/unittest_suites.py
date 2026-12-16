@@ -73,6 +73,7 @@ DOMAINS = {
     "beams": (
         "test_remesh_frame.py",
         "test_beam.py",
+        "test_deterministic_kernels.py",
         "test_beam_contact.py",
         "test_beam_febio.py",
         "test_beam_curves.py",
@@ -101,6 +102,7 @@ DOMAINS = {
         "test_chord_switches.py",
     ),
     "contact": (
+        "test_deterministic_kernels.py",
         "test_closest_point.py",
         "test_contact_element_pairs.py",
         "test_contact_febio_dev.py",
@@ -152,6 +154,7 @@ DOMAINS = {
         "test_rigid_wall.py",
         "test_rigid_cylinder.py",
         "test_reduction.py",
+        "test_deterministic_kernels.py",
         "test_prestrain.py",
     ),
     "rigid": (

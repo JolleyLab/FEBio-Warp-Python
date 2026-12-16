@@ -143,6 +143,8 @@ def _make_kernels(bound, nodes: int, points: int):
     NODES = nodes
     POINTS = points
     Cp = wp.constant(mat66d(_pressure_tangent()))
+    # gbar of one element, summed in the kernel and written once (element_pass).
+    GBAR = wp.types.matrix(shape=(NODES, 3), dtype=wp.float64)
 
     def element_pass(
         X: wp.array2d(dtype=vec3d),
@@ -160,13 +162,19 @@ def _make_kernels(bound, nodes: int, points: int):
     ):
         """eJ = v / V and ep = Lk h'(eJ) + U'(eJ) of one element, h = ln,
         and the derivative of its current volume with respect to its node
-        positions. Lk is 0 unless the augmented Lagrangian is on."""
+        positions. Lk is 0 unless the augmented Lagrangian is on.
+
+        gbar[e] is the element's own: it is summed over the integration
+        points in a local matrix, in the order of the points, and written
+        once. Summed in place in gbar, the backward pass both changes and
+        accumulates into the adjoint of gbar, which Warp's deterministic mode
+        refuses (docs/design/linear_solve.md, "Repeatability from run to
+        run")."""
         e = wp.tid()
         v = wp.float64(0.0)
         V = wp.float64(0.0)
         bad = int(0)
-        for a in range(NODES):
-            gbar[e, a] = vec3d()
+        G = GBAR()
         for q in range(POINTS):
             J0 = mat33d()
             Jt = mat33d()
@@ -181,9 +189,11 @@ def _make_kernels(bound, nodes: int, points: int):
                 V += detJ0 * gw[q]
                 JtiT = wp.transpose(wp.inverse(Jt))
                 for i in range(NODES):
-                    gbar[e, i] = gbar[e, i] + (detJt * gw[q]) * (JtiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2]))
+                    G[i] = G[i] + (detJt * gw[q]) * (JtiT * vec3d(dN[q, i, 0], dN[q, i, 1], dN[q, i, 2]))
             else:
                 bad = 1
+        for a in range(NODES):
+            gbar[e, a] = vec3d(G[a, 0], G[a, 1], G[a, 2])
         if bad == 1 or V <= wp.float64(0.0):
             status[e] = wp.static(NEGATIVE_JACOBIAN)
             eJ[e] = wp.float64(1.0)

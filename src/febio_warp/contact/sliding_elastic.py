@@ -600,37 +600,53 @@ def _stiffness(
     vals: wp.array(dtype=mat33d),
 ):
     """Sixteen blocks per primary facet, summed over its four integration
-    points: K_kl = -df_k/dx_l. See the module docstring."""
+    points: K_kl = -df_k/dx_l. See the module docstring.
+
+    The blocks at 16 f are the facet's own. For each column b they are
+    summed over the integration points in four local matrices, in the order
+    of the points, and assigned once: Warp's deterministic mode refuses an
+    array that takes `+=` (an atomic sum) and a direct write in one kernel
+    (docs/design/linear_solve.md, "Repeatability from run to run"). The
+    point, its gap and its pressure are computed again for each column."""
     f = wp.tid()
     facet = facets[f]
     for a in range(4):
         for b in range(4):
             rows[16 * f + 4 * a + b] = facet[a]
             cols[16 * f + 4 * a + b] = facet[b]
-            vals[16 * f + 4 * a + b] = mat33d(wp.float64(0.0))
     eps = penalty[0] * factor[0]
     identity = wp.identity(n=3, dtype=wp.float64)
-    for j in range(4):
-        k = hit[4 * f + j]
-        if k < 0:
-            continue
-        r, g1, g2, A = _point(X, u, facet, H[j], Gr[j], Gs[j], sign)
-        J = wp.length(A)
-        nu = A / J
-        g, m = _gap(X, targets[k], where[4 * f + j], r, nu)
-        pn = multiplier[4 * f + j] + eps * g
-        if tension == 0 and pn <= wp.float64(0.0):
-            continue
-        mnu = wp.dot(m, nu)
-        P = identity - wp.outer(nu, nu)
-        for b in range(4):
+    for b in range(4):
+        K0 = mat33d(wp.float64(0.0))
+        K1 = mat33d(wp.float64(0.0))
+        K2 = mat33d(wp.float64(0.0))
+        K3 = mat33d(wp.float64(0.0))
+        for j in range(4):
+            k = hit[4 * f + j]
+            if k < 0:
+                continue
+            r, g1, g2, A = _point(X, u, facet, H[j], Gr[j], Gs[j], sign)
+            J = wp.length(A)
+            nu = A / J
+            g, m = _gap(X, targets[k], where[4 * f + j], r, nu)
+            pn = multiplier[4 * f + j] + eps * g
+            if tension == 0 and pn <= wp.float64(0.0):
+                continue
+            mnu = wp.dot(m, nu)
+            P = identity - wp.outer(nu, nu)
             # dA/dx_b, and the gradient of the gap with respect to x_b.
             dA = sign * (Gs[j][b] * wp.skew(g1) - Gr[j][b] * wp.skew(g2))
             dg = (H[j][b] * m - (g / J) * (wp.transpose(dA) * (P * m))) / mnu
             # d(pn A)/dx_b = eps A dg^T + pn dA
             block = eps * wp.outer(A, dg) + pn * dA
-            for a in range(4):
-                vals[16 * f + 4 * a + b] += (weight[j] * H[j][a]) * block
+            K0 += (weight[j] * H[j][0]) * block
+            K1 += (weight[j] * H[j][1]) * block
+            K2 += (weight[j] * H[j][2]) * block
+            K3 += (weight[j] * H[j][3]) * block
+        vals[16 * f + 0 + b] = K0
+        vals[16 * f + 4 + b] = K1
+        vals[16 * f + 8 + b] = K2
+        vals[16 * f + 12 + b] = K3
 
 
 class SlidingElastic(Term):

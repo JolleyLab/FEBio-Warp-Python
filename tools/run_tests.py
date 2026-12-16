@@ -208,6 +208,7 @@ def main(argv=None):
                     "python": platform.python_version(),
                     "warp": warp_version,
                     "kernel_cache": os.environ.get("WARP_CACHE_PATH"),
+                    "deterministic": support.DETERMINISTIC,
                     "seconds": round(elapsed, 1),
                     "tests": result.records,
                 },

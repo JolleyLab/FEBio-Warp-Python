@@ -224,36 +224,44 @@ def _stiffness(
 ):
     """FEBio's ElementStiffnessMatrix (beam_domain._stiffness) with the
     tangent of the fiber section in place of E A, E I1 and E I2, and the
-    coupling of the axial force to the curvatures (the module docstring)."""
+    coupling of the axial force to the curvatures (the module docstring).
+
+    As in beam_domain._stiffness, each of the element's own blocks is summed
+    over the integration points in local matrices, in the order of the
+    points, and assigned once (Warp's deterministic mode)."""
     e = wp.tid()
     J = f64(0.5) * L0[e]
     width = 2 * nodes
     base = e * width * width
-    for i in range(width * width):
-        vals[base + i] = mat33d()
     one = wp.identity(n=3, dtype=f64)
     zero = f64(0.0)
-    for q in range(POINTS):
-        wJ = J
-        RQ = R[e, q] * Q[e]
-        RQt = wp.transpose(RQ)
-        d = D[e, q]
-        D1 = wp.diag(vec3d(params[2] * params[4], params[2] * params[5], d[0, 0]))
-        D2 = mat33d(d[1, 1], d[1, 2], zero, d[2, 1], d[2, 2], zero, zero, zero, params[2] * (params[6] + params[7]))
-        # dN/dKappa in the frame of the section: only the axial force.
-        D12 = mat33d(zero, zero, zero, zero, zero, zero, d[0, 1], d[0, 2], zero)
-        c1 = RQ * D1 * RQt
-        c2 = RQ * D2 * RQt
-        c12 = RQ * D12 * RQt
-        c21 = wp.transpose(c12)
-        S = wp.skew(G0[e, q])
-        St = wp.skew(t[e, q])
-        Sm = wp.skew(m[e, q])
-        P = wp.outer(t[e, q], G0[e, q]) - wp.dot(t[e, q], G0[e, q]) * one
-        for a in range(nodes):
-            Ga = Hr[q, a] / J
-            Ha = H[q, a]
-            for b in range(nodes):
+    for a in range(nodes):
+        for b in range(nodes):
+            Kuu = mat33d()
+            Kur = mat33d()
+            Kru = mat33d()
+            Krr = mat33d()
+            for q in range(POINTS):
+                wJ = J
+                RQ = R[e, q] * Q[e]
+                RQt = wp.transpose(RQ)
+                d = D[e, q]
+                D1 = wp.diag(vec3d(params[2] * params[4], params[2] * params[5], d[0, 0]))
+                D2 = mat33d(
+                    d[1, 1], d[1, 2], zero, d[2, 1], d[2, 2], zero, zero, zero, params[2] * (params[6] + params[7])
+                )
+                # dN/dKappa in the frame of the section: only the axial force.
+                D12 = mat33d(zero, zero, zero, zero, zero, zero, d[0, 1], d[0, 2], zero)
+                c1 = RQ * D1 * RQt
+                c2 = RQ * D2 * RQt
+                c12 = RQ * D12 * RQt
+                c21 = wp.transpose(c12)
+                S = wp.skew(G0[e, q])
+                St = wp.skew(t[e, q])
+                Sm = wp.skew(m[e, q])
+                P = wp.outer(t[e, q], G0[e, q]) - wp.dot(t[e, q], G0[e, q]) * one
+                Ga = Hr[q, a] / J
+                Ha = H[q, a]
                 Gb = Hr[q, b] / J
                 Hb = H[q, b]
                 uu = (Ga * Gb) * c1
@@ -261,10 +269,14 @@ def _stiffness(
                 ru = -(Ha * Gb) * (S * c1) + (Ha * Gb) * St + (Ga * Gb) * c21
                 rr = -(Ha * Hb) * (S * c1 * S) + (Ga * Gb) * c2 + (Ha * Hb) * P - (Ga * Hb) * Sm
                 rr += (Ga * Hb) * (c21 * S) - (Ha * Gb) * (S * c12)
-                vals[base + a * width + b] += wJ * uu
-                vals[base + a * width + nodes + b] += wJ * ur
-                vals[base + (nodes + a) * width + b] += wJ * ru
-                vals[base + (nodes + a) * width + nodes + b] += wJ * rr
+                Kuu += wJ * uu
+                Kur += wJ * ur
+                Kru += wJ * ru
+                Krr += wJ * rr
+            vals[base + a * width + b] = Kuu
+            vals[base + a * width + nodes + b] = Kur
+            vals[base + (nodes + a) * width + b] = Kru
+            vals[base + (nodes + a) * width + nodes + b] = Krr
 
 
 class FiberBeamDomain(BeamDomain):
