@@ -203,6 +203,7 @@ Listed to show which parameters must be device arrays. Built since: chord rest l
 | Valve | Pressure | The pressure array of the run path |
 | Device | Vessel wall parameters, which are often unknown for a patient | Material parameter arrays |
 | Device | Crimp depth | `scale` of `normal displacement` ([constraints.md](constraints.md)) |
+| Patch | The flat template, through the prestrain F0 of each element | `<part>.prestrain` and `sensitivity/template.py` (section 16) |
 
 ## 9. Reserved
 
@@ -577,3 +578,37 @@ The baseline's kappa is 0.333, so close to 1/3 that the fiber term is nearly iso
 
 **Against the published study.** Its ranking (Sobol indices; c, k1 and gamma lead for the 95th percentile of the first principal stress, c for the strains) is of other outputs: percentiles of stress and strain over the vessel, not the displacement of these two sets, and it varied kappa about a mean of 0.0833, where gamma and k2 act, not about the inputs' 0.333 (baseline) and 0.33 (patch). A ranking of displacements at the input's own constants is therefore not a check of it; it agrees in the sign of c and k1 (stiffer, less displacement) and in c being the strongest of the constants the study and this run both make act. Which files the study read its outputs from is not stated: a `node_data` log of these sets in FEBio 4.13.0 holds other nodes than the sets name, on inputs whose node ids do not run from 1 to N (question 37 of [open_questions.md](open_questions.md)); the outputs here are of the sets' own nodes.
 
+
+## 16. Gradients with respect to a patch's template (December 16, 2026)
+
+The patch planner's unknown is the flat template T that is cut and sewn to a 3D suture line ([patch_planning.md](patch_planning.md), section 6, X5). On the prestrain route the mesh is the planned surface and each tri3 `elastic-shell` element carries the prestrain gradient F0 that takes its template triangle to its surface triangle (`materials/template_prestrain.py`). FEBio reads F0 as an element map of `prestrain elastic` and has no gradient with respect to it or to the template; this is row A26 of [beyond_febio.md](beyond_febio.md).
+
+### Equations
+
+Per element, with S = [s1 s2 n] from the surface and T_e = [t1 t2 e3] from the template,
+
+    F0 = S T_e^-1,        dF0 = -F0 dT_e T_e^-1,
+
+and the material sees F Fp with Fp = (1 - ramp) I + ramp F0 (`materials/prestrain.py`). For an output J of a converged static state,
+
+    dJ/dF0 = (direct) dJ/dF0 + lambda . dR/dF0,      K^T lambda = dJ/du,
+    dJ/dT  = (dF0/dT)^T dJ/dF0,
+
+the last by the reverse pass of the kernel that makes F0. The surface S does not depend on T: on the midsurface convention (December 15) it is the planned surface, and the mesh placed h / 2 from it is fixed data.
+
+### As built
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| F0 as a parameter | `BrickDomain.prestrain_as_parameter()` | `<part>.prestrain`, (E,) mat33d, copied into the geometry row at every update by a kernel on the tape. Asked for in Python; refused for geometry per integration point (a prestrain constraint) |
+| The template as a parameter | `sensitivity/template.py`: `attach_template`, `TemplateParameter` | Holds T, the surface and the part's tri3 (from the term's connectivity), writes the term's F0 by the kernel of `materials/template_prestrain.py`, and checks on attaching that it gives the input's F0 map to round-off |
+| dJ/dT | `template_gradient(system, template, state, dJ_du, measures)` | One adjoint solve at `state`, the direct part of any stress measure, then the kernel's reverse pass |
+| A stress measure | `stress_measure`, `stress_measure_gradient` | J = sum_e mean_q A_e : sigma_eq, one weight tensor per element: the rim's meridional force (A_e = h m m^T / n_rim on the rim's elements) and the mean hoop stress are of this form. Its direct part, through F0 and the material constants, is taken by one reverse pass of the domain's update at that state, as `chord_tension_gradient` does for a truss |
+
+The state differentiated is the one asked for (the last, or the one at 0 mmHg): these cases are static, hyperelastic and without history, so the adjoint at a converged state is the gradient of the whole ramp to it (an assumption; the central differences of whole runs check it).
+
+Not built: FEBio's `element strain energy` as a measure. For `prestrain elastic` FEBio reports zero and this code writes what FEBio does, so the sum is zero; the child's energy at F Fp, which `materials/prestrain.py` defines, is past FEBio and would need its own name and a row, a decision for MJ and not a small kernel.
+
+### Checks
+
+Central differences of whole runs, on CPU in float64, with F0 written into the input from the perturbed template (`template_prestrain_numpy`, `element_data_xml`), so the differences do not go through the code they check. In each stage the template's two translations and its rotation in its plane are free: they change F0 by F0 R^T, which leaves F0 F0^T and so an isotropic child's stress unchanged.
