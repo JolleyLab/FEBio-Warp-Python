@@ -45,6 +45,7 @@ DOMAINS = {
         "test_prestrain.py",
         "test_template_prestrain.py",
         "test_template_prestrain_shapes.py",
+        "test_template_gradient.py",
         "test_viscoelastic.py",
         "test_tangent_scale.py",
         "test_superelastic_against_paper.py",
@@ -217,6 +218,7 @@ DOMAINS = {
         "test_truss_design_gradients.py",
         "test_truss_gradient_table.py",
         "test_equilibrate.py",
+        "test_template_gradient.py",
     ),
     "output": (
         "test_log_data.py",
