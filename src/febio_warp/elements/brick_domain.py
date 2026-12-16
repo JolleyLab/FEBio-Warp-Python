@@ -439,6 +439,37 @@ def use_point_geometry(domain) -> None:
     domain.geometry_by_point = 1
 
 
+_PRESTRAIN_COPY = {}
+
+
+def _prestrain_copy_kernel(gvec):
+    """The kernel that writes a per-element F0 (mat33d) into the first nine
+    numbers of each geometry row, row by row (the layout of the field
+    "prestrain", materials/prestrain.py), and keeps the rest of the row.
+    `rest` is read and `geom` written, so the launch can sit on a tape: the
+    gradient of `geom` passes to F0 (`BrickDomain.prestrain_as_parameter`)."""
+    key = gvec
+    if key in _PRESTRAIN_COPY:
+        return _PRESTRAIN_COPY[key]
+
+    def copy(
+        F0: wp.array(dtype=mat33d),  # (E,) the prestrain gradient per element
+        rest: wp.array(dtype=gvec),  # (E,) the geometry rows as bound
+        geom: wp.array(dtype=gvec),  # (E,) out
+    ):
+        e = wp.tid()
+        g = rest[e]
+        F = F0[e]
+        for i in range(3):
+            for j in range(3):
+                g[3 * i + j] = F[i, j]
+        geom[e] = g
+
+    kernel = wp.kernel(copy, module="unique")
+    _PRESTRAIN_COPY[key] = kernel
+    return kernel
+
+
 def _make_kernels(bound, nodes: int = 8, points: int = 8):
     """The three kernels of a brick domain for one material tree, one
     number of element nodes (8: hex8 and the quad4 shell; 6: penta6) and one
@@ -864,6 +895,9 @@ class BrickDomain(Term):
         #: row e Q + q (`use_point_geometry`), for a field that differs
         #: within an element: the prestrain a prestrain constraint updates.
         self.geometry_by_point = 0
+        #: F0 of a prestrain part as a parameter array, (E,) mat33d, or None
+        #: (`prestrain_as_parameter`).
+        self.prestrain = None
         # Parameters live in a device array, so they can follow a load curve
         # (one write per step) and carry gradients.
         self.params = wp.array(
@@ -942,7 +976,65 @@ class BrickDomain(Term):
     def use_point_geometry(self) -> None:
         """Give every integration point its own row of material geometry,
         each starting as the row of its element."""
+        if self.prestrain is not None:
+            raise NotImplementedError(
+                f"{self.name}: F0 is a parameter of this part (prestrain_as_parameter), one per element; a "
+                "prestrain held per integration point (a prestrain constraint) is not built with it"
+            )
         use_point_geometry(self)
+
+    def prestrain_as_parameter(self) -> wp.array:
+        """Make the F0 of this part's "prestrain elastic" material a
+        parameter array of the term, `prestrain`: (E,) mat33d, one per
+        element, starting as the input gives it (FEBio's `F0` map of
+        "prestrain gradient", or the identity). Returns the array.
+
+        F0 is geometry, the first nine numbers of each row of `geom`
+        (materials/prestrain.py). From this call on, every `update` first
+        copies the parameter array into those numbers by a kernel, so a tape
+        over the update carries dJ/dF0 as it carries the gradient of the
+        material constants, and the adjoint (sensitivity/adjoint.py) returns
+        it under "<part>.prestrain". Write F0 by assigning to the array (or
+        by a kernel whose output it is: sensitivity/template.py).
+
+        Not in FEBio, which has no gradient with respect to a prestrain
+        (docs/design/beyond_febio.md, A26). A part without the call is run
+        as before. Refused for a material without the field and for
+        geometry held per integration point (a prestrain constraint, which
+        writes a corrected F0 at each point).
+        """
+        if self.prestrain is not None:
+            return self.prestrain
+        from ..materials.prestrain import FIELD
+
+        if self.febio_type not in ("elastic-solid", "elastic-shell"):
+            # The three-field domain has an update of its own.
+            raise NotImplementedError(f"{self.name}: F0 as a parameter is built for {self.febio_type!r} parts")
+        fields = [f.name for f in self.material.model.geometry]
+        if not fields or fields[0] != FIELD:
+            raise ValueError(f"{self.name}: not a prestrain material ({self.material.febio_type!r})")
+        if self.geometry_by_point:
+            raise NotImplementedError(
+                f"{self.name}: F0 as a parameter is one per element; this part holds its prestrain per "
+                "integration point (a prestrain constraint)"
+            )
+        host = self.geom.numpy()
+        self.prestrain = wp.array(host[:, :9].reshape(-1, 3, 3), dtype=mat33d, requires_grad=True, device=self.device)
+        self._geom_rest = wp.array(host, dtype=self.geom.dtype, device=self.device)
+        self.geom = wp.array(host, dtype=self.geom.dtype, requires_grad=True, device=self.device)
+        self._copy_prestrain()
+        return self.prestrain
+
+    def _copy_prestrain(self) -> None:
+        if self.prestrain is None:
+            return
+        wp.launch(
+            _prestrain_copy_kernel(self.geom.dtype),
+            dim=self.count,
+            inputs=[self.prestrain, self._geom_rest],
+            outputs=[self.geom],
+            device=self.device,
+        )
 
     def _midpoint(self, state: State) -> bool:
         """Whether `state` is of a time step at alpha_f = 1/2, where FEBio
@@ -952,6 +1044,7 @@ class BrickDomain(Term):
     def update(self, state: State) -> int:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
+        self._copy_prestrain()
         if self.history:
             if self._midpoint(state):
                 # Reported by the coverage report (analysis/steps.py, midpoint_rows).
@@ -1132,6 +1225,8 @@ class BrickDomain(Term):
         return BlockTangent(self.n, self.rows, self.cols, self.vals)
 
     def parameters(self) -> dict:
+        if self.prestrain is not None:
+            return {"material": self.params, "prestrain": self.prestrain}
         return {"material": self.params}
 
     # -- beyond Term ---------------------------------------------------------

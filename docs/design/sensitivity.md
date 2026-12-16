@@ -612,3 +612,24 @@ Not built: FEBio's `element strain energy` as a measure. For `prestrain elastic`
 ### Checks
 
 Central differences of whole runs, on CPU in float64, with F0 written into the input from the perturbed template (`template_prestrain_numpy`, `element_data_xml`), so the differences do not go through the code they check. In each stage the template's two translations and its rotation in its plane are free: they change F0 by F0 R^T, which leaves F0 F0^T and so an isotropic child's stress unchanged.
+
+| Stage | Case | Outputs | Against (step) | Found | Tolerance |
+| --- | --- | --- | --- | --- | --- |
+| a | `tp_fold_scaled`: F0 not a rotation, every node held on both faces | The six stress components of each element | Differences in the 18 entries of F0 (h = 1e-6; the same with 1e-5) | 1.0e-10 of the largest entry of each output's row; the solution is held, so this is the direct part alone | 1e-7 relative |
+| b | `tp_fold_free` | Three fixed random combinations of the 24 stored displacement components | The stored du/dT of `tests/data/tp_fold_free_template_cd.json` (h = 1e-5), all eight template coordinates | 2.8e-9, 7.6e-9 and 1.4e-8 of the largest entry (3.98, 2.24, 1.79); the stored differences agree among their steps to 1.1e-8 | 1e-6 of the largest |
+| c | `tp_cyl_strip_30mmHg` | The mean hoop stress (0.135789 MPa); the sum of the displacement magnitudes (21.0504 mm) | Six smooth directions in T, largest node move 1e-5 mm (check 1e-4) | Hoop stress 7.0e-9 to 1.4e-6, the worst along the direction where it is smallest (1.3e-4, against 1.7e-3 to 8.3e-3 along the others) and where the two steps differ by as much; sum of magnitudes 4.3e-12 to 7.4e-10 | 1e-5 relative |
+| d | `tp_cap_mid_excess_penalty` at 30 mmHg | Apex displacement (0.706658 mm); rim force N (0.0207794 N/mm) | The uniform scale and four smooth directions, largest node move 2e-6 mm (check 4e-6) | Apex 2.0e-11 to 1.1e-9; N 2.1e-8 to 2.4e-6, the worst again where it is smallest (2.9e-4, against 1.9e-3 to 0.36) and the two steps differ by as much | 1e-5 relative |
+| d | The same at 0 mmHg (time 1) | Apex (0.0490619 mm); N (-0.00606922 N/mm) | The same | Apex 8.8e-10 to 6.2e-6; N 1.2e-8 to 5.4e-6, the worst along the scale, where the two steps differ by 2e-6 | Reported against 1e-4 |
+
+In every stage the rigid directions give, by the adjoint, at most 1e-14 of the largest directional derivative of the same output (round-off), and by the differences at most 4e-8 of it (their noise). With F0 transposed where it is copied into the geometry, every check of stages a to d fails (the break check). The differences are stored, with their directions and the check step, in `tests/data/tp_cyl_strip_30mmHg_template_cd.json` and `tests/data/tp_cap_mid_excess_penalty_template_cd.json`, made by `tools/template_gradient_targets.py`, which also prints this table; the tests recompute two directions of each, on CPU and on a GPU.
+
+**The signs of stage d.** Per unit of the template's scale (T = scale T_iso, at scale 1.02):
+
+| State | d(apex)/d(scale) | d(N)/d(scale) |
+| --- | --- | --- |
+| 30 mmHg | +19.61 mm | -0.3646 N/mm |
+| 0 mmHg | +21.56 mm | -0.1272 N/mm |
+
+More template lifts the apex and lowers the rim force, as cases 1 and 2 of December 15 show: their secants over the two percent from scale 1 to 1.02 are +25.5 mm for the apex at 0 mmHg (-0.461 to +0.049 mm) and -0.408 N/mm for N at 30 mmHg (0.02895 to 0.02078 N/mm), the same signs and sizes as the tangents at 1.02.
+
+**The cap's whole runs are fragile from the flat start.** Each run starts at 0 mmHg from the template's prestrain alone, a first solve of 19 Newton iterations; the steps after it take 3 each. With the template moved by 1e-4 mm along the uniform scale, or along some smooth directions, that first solve ends in a negative Jacobian or does not converge (and in a one-step input already at a scale of 1 + 2e-6), as FEBio's does from the flat start at a scale of 1.03 ([patch_planning.md](patch_planning.md), X3). So the cap's differences move no node by more than 4e-6 mm. The converged states themselves are smooth in T (the two steps agree as above). An optimisation of the template on the cap will need a loading path for the prestrain, or a start from the converged state of the template before (`equilibrate`); that is among the cap's open items (D4 of the handoff), not built here.
