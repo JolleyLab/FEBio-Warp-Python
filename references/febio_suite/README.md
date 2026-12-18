@@ -10,6 +10,8 @@ should be able to run as it grows. The suite itself is not copied into this repo
 | `coverage.json` | Output of `survey.py` at suite commit `986005f` |
 | `held_reference.py` | Runs FEBio on a suite input with one change that is not its subject, and stores FEBio's results: `co42` with the two free components of its rigid body held |
 | `co42_held.json` | Output of `held_reference.py`: times, iterations per step and displacements at six states, FEBio 4.13.0 (`tests/test_sticky.py`) |
+| `scoreboard_cpu.json` | `tools/suite_scoreboard.py --json` on the CPU at `main` `7898c08`, suite commit `986005f` (December 17, 2026): 374 solid-module inputs, 97 runnable; 83 `counts`, 4 `norm`, 3 `differs`, 7 `unstored`. The record that `--compare` checks a change to shared code against (CONTRIBUTING.md) |
+| `scoreboard_gpu.json` | The same on a Quadro RTX 8000 with cuDSS: as on the CPU but `sh05`, `norm` (126 iterations against FEBio's 125; a count moves with round-off on a GPU) |
 
 ```bash
 git clone https://github.com/febiosoftware/TestSuite
@@ -23,3 +25,16 @@ materials listed. Which suite inputs FEBio-Warp can run today is answered by its
 When a material model is added to FEBio-Warp, add its FEBio type string to
 `SUPPORTED_MATERIALS` in `survey.py` and re-run. See
 [docs/design/verification.md](../../docs/design/verification.md).
+
+The two scoreboards are rewritten when a change moves a row on purpose (a
+feature makes an input runnable, a refusal is added), in the same pull
+request, with the move named in it:
+
+```bash
+FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/suite_scoreboard.py --device cpu \
+    --compare references/febio_suite/scoreboard_cpu.json --json references/febio_suite/scoreboard_cpu.json
+```
+
+`--compare` exits with 1 when an input that was runnable is refused, or one
+whose norm agreed (`counts` or `norm`) no longer does; a move between
+`counts` and `norm` is listed and is not an error.
