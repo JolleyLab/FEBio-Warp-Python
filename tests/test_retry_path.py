@@ -21,12 +21,13 @@ every converged state that follows. A comparison of a term's
 `restart_data()` around the failure would not do: it returns the committed
 copy, whatever the working state holds.
 
-One input per term with history, from references/small_problems where one
-has the term, and from the generators of the term's own tests where none
+One input per term with history, and per prestrain constraint (not a
+term: System.augmentations), from references/small_problems where one has
+the term, and from the generators of the term's own tests where none
 does. A step without a time stepper gets one (five retries), so that a
 failure is retried. The attempt that fails is the first after the first
 time step that takes at least four iterations in a run without a fault (or
-three, or the most there are). In the quick tier each term has run A and
+three, or the most there are; the first, in an input of one time step). In the quick tier each term has run A and
 run B late by a non-finite residual (the four slowest terms in the
 comprehensive tier); the comprehensive tier adds every kind, after two
 iterations and late (the slide line's in the all tier).
@@ -155,6 +156,9 @@ TERMS = {
     "sticky": lambda: from_file("st_block_on_slab"),
     "sticky, augmented": lambda: from_file("sa_block_on_slab"),
     "tied-elastic": lambda: from_file("te_blocks"),
+    # Not terms: the prestrain constraints of System.augmentations.
+    "prestrain constraint": lambda: from_file("ps_gpa_block"),
+    "in-situ stretch constraint": lambda: from_file("ps_in_situ_constraint_block"),
     # A linear-beam wire on a plate: the beam restored, as above.
     "edge-to-surface sliding contact": lambda: from_file("es_af2_tip_off_flat_plate", beam_retry="restored"),
 }
@@ -213,10 +217,12 @@ def differences(a, b):
 
 def faulted(test, make, kinds, iterations):
     """Run A and the runs B of the system made by `make`; yields (label,
-    run A, run B) for each kind of `kinds` and each of `iterations`
+    run A, run B, whether B is the late one) for each kind of `kinds` and each of `iterations`
     ("two", "late")."""
     clean = attempts(outcome(make)[2])
     later = [(k, n) for k, n in enumerate(clean) if k > 0 and n is not None]
+    # An input of one time step: its first attempt.
+    later = later or [(k, n) for k, n in enumerate(clean) if n is not None]
     k = next((k for k, n in later if n >= 4), next((k for k, n in later if n >= 3), None))
     k = max(later, key=lambda kn: kn[1])[0] if k is None else k
     attempt, last = k + 1, clean[k] - 1
@@ -240,7 +246,7 @@ def faulted(test, make, kinds, iterations):
                 # place of max_residual is not reached.
                 continue
             test.assertTrue(fault.fired, msg=f"{kind} at iteration {iteration} of attempt {attempt}")
-            yield f"attempt {attempt}, {kind} after {iteration} iterations", a, b
+            yield f"attempt {attempt}, {kind} after {iteration} iterations", a, b, first == last
 
 
 class RetryPath(unittest.TestCase):
@@ -249,9 +255,15 @@ class RetryPath(unittest.TestCase):
     kinds, iterations = ("non-finite",), ("late",)
 
     def check(self, name):
-        for label, a, b in faulted(self, TERMS[name](), self.kinds, self.iterations):
+        for label, a, b, late in faulted(self, TERMS[name](), self.kinds, self.iterations):
             with self.subTest(term=name, fault=label):
-                self.assertEqual(differences(a, b), [], msg=f"{name}: {label}")
+                if name in HELD and late:
+                    # D2, held: the multipliers the failed attempt's
+                    # augmentations made are kept. (After two iterations
+                    # none has been made, and A and B agree.)
+                    self.assertNotEqual(differences(a, b), [], msg=f"{name}: {label}")
+                else:
+                    self.assertEqual(differences(a, b), [], msg=f"{name}: {label}")
 
 
 @comprehensive_tier("every kind of failure, after two iterations and late: about 3 minutes")
@@ -267,9 +279,10 @@ SLOW = ("slide line, augmented", "sticky, augmented", "invariant beam with fiber
 
 #: D2 of Handoff BG, held for a decision of MJ: the rigid lock and the
 #: revolute joint go on from the failed attempt's multipliers, so A and B
-#: differ. Returning them to the last converged state, as FEBio's dump does,
-#: changes three stored runs of this code on the preset (tests/
-#: test_rigid_revolute.py: OnThePreset, MiniClipWithChords, ValveSizedClip).
+#: differ, and the test holds that they do (as `FebioRetry`). Returning
+#: them to the last converged state, as FEBio's dump does, changes three
+#: stored runs of this code on the preset (tests/test_rigid_revolute.py:
+#: OnThePreset, MiniClipWithChords, ValveSizedClip).
 HELD = ("rigid lock, augmented", "revolute joint")
 
 
@@ -283,8 +296,6 @@ def _add_tests():
             quick = comprehensive_tier("5 to 30 s: the runs of this term")(quick)
         if name == "slide line, augmented":
             every = all_tier("about 90 s: eight runs B of the slide line")(every)
-        if name in HELD:
-            quick, every = unittest.expectedFailure(quick), unittest.expectedFailure(every)
         setattr(RetryPath, f"test_{slug}", quick)
         setattr(RetryPathEveryKind, f"test_{slug}", every)
 
@@ -323,7 +334,7 @@ class SameTimeRetry(unittest.TestCase):
     change of its own)."""
 
     def check(self, kinds):
-        for label, a, b in faulted(self, from_file("st_block_on_slab", same_time=True), kinds, ("two",)):
+        for label, a, b, _ in faulted(self, from_file("st_block_on_slab", same_time=True), kinds, ("two",)):
             with self.subTest(fault=label):
                 self.assertEqual(differences(a, b), [], msg=label)
 
@@ -369,12 +380,12 @@ class FebioRetry(unittest.TestCase):
 
     def test_linear_beam_points_with_beam_retry_febio(self):
         cases = faulted(self, from_file("bm_retry_one_element"), ("non-finite",), ("late",))
-        for label, a, b in cases:
+        for label, a, b, _ in cases:
             self.assertNotEqual(differences(a, b), [], msg=label)
 
     def test_rigid_lock_penalties_raised_by_auto_penalty(self):
         cases = faulted(self, from_file("rl_lock_auglag"), ("non-finite",), ("late",))
-        for label, a, b in cases:
+        for label, a, b, _ in cases:
             self.assertNotEqual(differences(a, b), [], msg=label)
 
 

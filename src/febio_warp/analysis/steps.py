@@ -1876,8 +1876,8 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
 
 
 def roll_back(system: System) -> None:
-    """Return every term that acts to the last converged state, after a time
-    step attempt that failed (docs/design/restart.md, section 10).
+    """Return every term that acts, and every prestrain constraint, to the
+    last converged state, after a time step attempt that failed (docs/design/restart.md, section 10).
 
     The one place a failed attempt is undone, reached by every failure that
     `solve_step` raises: the reformation limit, the step limit of a contact
@@ -1893,6 +1893,10 @@ def roll_back(system: System) -> None:
     restores: held for a decision (docs/design/restart.md, section 10, D2)."""
     for term in system.terms:
         term.rollback()
+    # And what is augmented that is not a term: a prestrain constraint
+    # (System.augmentations), whose corrections FEBio's dump holds.
+    for augmented in getattr(system, "augmentations", ()):
+        augmented.rollback()
 
 
 #: What a time step controller keeps from one time step to the next

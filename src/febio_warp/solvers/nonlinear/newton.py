@@ -1351,6 +1351,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         if ok:
             for term in system.terms:
                 term.commit(None)
+            # And what is augmented that is not a term (a prestrain
+            # constraint), for `roll_back` (analysis/steps.py).
+            for augmented in getattr(system, "augmentations", ()):
+                augmented.commit(None)
             strategy.end_step()
             if is_rotation is not None:
                 state.rotation_total = wp.zeros(n, dtype=vec3d, device=device)
