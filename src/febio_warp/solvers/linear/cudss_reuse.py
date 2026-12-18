@@ -379,6 +379,16 @@ class PaddedCudssSolver:
     def close(self) -> None:
         if self.solver is not None:
             self.solver.free()
+            self.solver = None
+        # As CudssSolver.close: the arrays of the pattern go with the
+        # analysis, and CuPy's pool gives their blocks back, since a solver
+        # dropped after a failure (cudss.discard) is closed in the middle of
+        # a run, where a valve-size pattern's arrays would otherwise stay
+        # in the pool while cuDSS and Warp allocate outside it.
+        self.blocks = self.factored_matrix = self.current = self.gather = self.structure = None
+        self.rhs = self.keys = None
+        with self.cp.cuda.Device(self.device.ordinal):
+            self.cp.get_default_memory_pool().free_all_blocks()
 
 
 class LazyCudssSolver(PaddedCudssSolver):

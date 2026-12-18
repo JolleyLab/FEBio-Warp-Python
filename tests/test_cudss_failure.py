@@ -22,6 +22,25 @@ solve fails is therefore dropped, and the next call makes a new one.
              the retry with a shorter time step: the same states, to 1e-10
              relative, as a run whose first attempt fails on request before
              it touches anything (`Fault`)
+    drops    on the matrices themselves: a failed `back_solve`,
+             `back_solve_many` and solve (`solve`, which is
+             `PaddedCudssSolver.solve(reuse=False)` for "cudss-padded")
+             leave no solver of that size in either cache, factors held
+             from before the failure are refused, and the regular matrix is
+             then solved as by the host solve
+    in Newton  an attempt that fails after its solves succeeded, where the
+             cuDSS wrapper sees no failure (cuDSS can return a finite, wrong
+             solution for a singular matrix; here the failure is made on
+             request, `Fault` in iteration 1): the retry makes a new
+             analysis (`solve_step`, warp_linear.drop_cudss_solvers), and
+             gives the states of the run whose first attempt fails before it
+             touches anything
+
+Measured with the matrices of `ch_truss_rest_length` (one 12 x 12 matrix,
+December 2026): the analysis's matching (cuDSS's default, AUTO) gives the rows
+of an exactly zero block row infinite scale factors, which the plan keeps; a
+row scaled by 1e-300 does not, and with the matching off the plan on the
+singular matrix serves the regular one.
 """
 
 import importlib.util
@@ -37,6 +56,7 @@ from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
 from febio_warp.model import Record
+from febio_warp.solvers.linear.warp_linear import factor, solve
 from febio_warp.solvers.nonlinear.newton import Fault
 
 wp.config.quiet = True
@@ -102,20 +122,33 @@ class AfterASingularModel(unittest.TestCase):
         forget_solvers()
 
 
+def junction_of(system):
+    return int(system.model.mesh.node_index([4])[0])
+
+
+def make_singular(A, junction):
+    """Zero every block in the junction's block row and column of A, in place:
+    the matrix of a junction whose chords are all slack (the constrained
+    matrix has no other coupling there, the anchors being fixed)."""
+    offsets = A.offsets.numpy()
+    columns = A.columns.numpy()
+    values = A.values.numpy()
+    nnz = int(offsets[A.nrow])
+    values[offsets[junction] : offsets[junction + 1]] = 0.0
+    values[:nnz][columns[:nnz] == junction] = 0.0
+    A.values.assign(values)
+
+
 def singular_first_matrix(system):
-    """The first matrix the system hands out is made singular: the blocks of
-    the junction's row are zeroed, as when every chord there is slack."""
-    junction = int(system.model.mesh.node_index([4])[0])
+    """The first matrix the system hands out is made singular (`make_singular`)."""
+    junction = junction_of(system)
     plain = system.constrained_matrix
     calls = []
 
     def constrained_matrix():
         A = plain()
         if not calls:
-            offsets = A.offsets.numpy()
-            values = A.values.numpy()
-            values[offsets[junction] : offsets[junction + 1]] = 0.0
-            A.values.assign(values)
+            make_singular(A, junction)
         calls.append(1)
         return A
 
@@ -139,6 +172,108 @@ class RetryAfterASingularAttempt(unittest.TestCase):
                 times = [s.time for s in results.states]
                 self.assertEqual(times, [s.time for s in expected.states])
                 self.assertLess(times[1], 0.1)  # the retry, at a shorter step than the first attempt
+                close(self, displacements(results), displacements(expected), method)
+        forget_solvers()
+
+
+def kept(n):
+    """Keys of the cuDSS solvers kept for systems of n block rows, in both caches."""
+    from febio_warp.solvers.linear import cudss, cudss_reuse
+
+    return [key for cache in (cudss._SOLVERS, cudss_reuse._SOLVERS) for key in cache if key[1] == n]
+
+
+@needs_cudss
+class FailedCallsDropTheSolver(unittest.TestCase):
+    def setUp(self):
+        import warp.sparse as wps
+
+        forget_solvers()
+        system = build_system(model(), device=DEVICE, trusses="tension-only")
+        state = system.state()
+        state.time = 0.1
+        system.update(state)
+        system.tangent(state)
+        self.regular = wps.bsr_copy(system.constrained_matrix())
+        self.singular = wps.bsr_copy(self.regular)
+        make_singular(self.singular, junction_of(system))
+        self.n = system.n
+        rng = np.random.default_rng(1)
+        self.b = wp.array(rng.standard_normal((self.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        self.B = wp.array(rng.standard_normal((2, self.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        self.host = factor(self.regular, "direct").back_solve(self.b).numpy()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def then_the_regular_matrix_solves(self, method):
+        close(self, factor(self.regular, method).back_solve(self.b).numpy(), self.host, method)
+
+    def test_a_failed_back_solve(self):
+        for method in ("cudss", "cudss-padded", "cudss-lazy"):
+            with self.subTest(method=method):
+                forget_solvers()
+                held = factor(self.singular, method)
+                self.assertEqual(len(kept(self.n)), 1)
+                with self.assertRaises(SolveError):
+                    held.back_solve(self.b)
+                self.assertEqual(kept(self.n), [])
+                with self.assertRaisesRegex(RuntimeError, "replaced"):
+                    held.back_solve(self.b)
+                self.then_the_regular_matrix_solves(method)
+
+    def test_a_failed_back_solve_many(self):
+        for method in ("cudss", "cudss-padded", "cudss-lazy"):
+            with self.subTest(method=method):
+                forget_solvers()
+                held = factor(self.singular, method)
+                with self.assertRaises(SolveError):
+                    held.back_solve_many(self.B)
+                self.assertEqual(kept(self.n), [])
+                with self.assertRaisesRegex(RuntimeError, "replaced"):
+                    held.back_solve_many(self.B)
+                self.then_the_regular_matrix_solves(method)
+
+    def test_a_failed_solve(self):
+        # "cudss-padded" is PaddedCudssSolver.solve(reuse=False).
+        for method in ("cudss", "cudss-padded", "cudss-lazy", "cudss-reuse"):
+            with self.subTest(method=method):
+                forget_solvers()
+                with self.assertRaises(SolveError):
+                    solve(self.singular, self.b, method)
+                self.assertEqual(kept(self.n), [])
+                x, _ = solve(self.regular, self.b, method)
+                close(self, x.numpy(), self.host, method)
+
+
+def analyses(method):
+    from febio_warp.solvers.linear import cudss, cudss_reuse
+
+    return (cudss if method == "cudss" else cudss_reuse).STATS["analyses"]
+
+
+@needs_cudss
+class AttemptThatFailsInNewton(unittest.TestCase):
+    def test_the_retry_plans_anew(self):
+        for method in METHODS:
+            with self.subTest(method=method):
+                forget_solvers()
+                plain = build_system(model(time_stepper=True), device=DEVICE, trusses="tension-only")
+                run(plain, linear_solver=method)
+                once = analyses(method)
+                forget_solvers()
+                system = build_system(model(time_stepper=True), device=DEVICE, trusses="tension-only")
+                # After the first solve of the first attempt, which cuDSS
+                # finished without an error.
+                system.fault = Fault(1, 1, "non-finite")
+                results = run(system, linear_solver=method)
+                self.assertTrue(system.fault.fired)
+                self.assertEqual(analyses(method), once + 1)
+                forget_solvers()
+                reference = build_system(model(time_stepper=True), device=DEVICE, trusses="tension-only")
+                reference.fault = Fault(1)
+                expected = run(reference, linear_solver=method)
+                self.assertEqual([s.time for s in results.states], [s.time for s in expected.states])
                 close(self, displacements(results), displacements(expected), method)
         forget_solvers()
 
