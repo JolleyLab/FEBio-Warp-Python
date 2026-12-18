@@ -94,14 +94,14 @@ def reforms_at_restart(system, step: int) -> bool:
     return False
 
 
-def uninterrupted(system, path):
+def uninterrupted(system, path, linear_solver: str = "auto"):
     """Run `system` to the end, write the State nearest the middle to `path`
     (None where the run has fewer than MIN_STEPS converged time steps), and
     return what `compare` needs of the run."""
     from febio_warp.analysis.steps import run
     from febio_warp.io.state_file import write_state
 
-    results, states = run(system, keep_states=True)
+    results, states = run(system, keep_states=True, linear_solver=linear_solver)
     out = {
         "steps": len(results.iterations),
         "iterations": [int(n) for n in results.iterations],
@@ -123,13 +123,13 @@ def uninterrupted(system, path):
     return out
 
 
-def continued(system, path):
+def continued(system, path, linear_solver: str = "auto"):
     """Read the State in `path` onto `system`, a system built anew, and run
     it to the end."""
     from febio_warp.analysis.steps import run
     from febio_warp.io.state_file import read_state
 
-    results, states = run(system, start=read_state(path, system), keep_states=True)
+    results, states = run(system, start=read_state(path, system), keep_states=True, linear_solver=linear_solver)
     # The States kept are those of the time steps after the start, which is
     # not among them.
     return {
@@ -199,16 +199,29 @@ def build(source: str, path: str, device: str):
 
 def child(phase: str, source: str, path: str, device: str, where: str) -> None:
     """One process of the sweep: the uninterrupted run (phase "full"), or the
-    continued one ("continued"). Writes its arrays and numbers to `where`."""
+    continued one ("continued"). Writes its arrays and numbers to `where`.
+
+    As the scoreboard does, the uninterrupted run tries the linear solver
+    "direct" and then "cg" (a suite input whose stiffness is singular until
+    its constraints act, bt01); the continued run uses the one that ran."""
     import warp as wp
+
+    from febio_warp.assembly.system import SolveError
 
     wp.config.quiet = True
     where = pathlib.Path(where)
-    system = build(source, path, device)
     if phase == "full":
-        out = uninterrupted(system, where / "state.npz")
+        for linear_solver in ("auto", "cg"):
+            try:
+                out = uninterrupted(build(source, path, device), where / "state.npz", linear_solver)
+                out["linear_solver"] = linear_solver
+                break
+            except SolveError:
+                if linear_solver == "cg":
+                    raise
     else:
-        out = continued(system, where / "state.npz")
+        linear_solver = json.loads((where / "full.json").read_text())["linear_solver"]
+        out = continued(build(source, path, device), where / "state.npz", linear_solver)
     u = out.pop("u")
     np.save(where / f"{phase}_u.npy", u)
     (where / f"{phase}.json").write_text(json.dumps(out))
@@ -240,6 +253,8 @@ def one(job, device: str, time_limit: int) -> dict:
                     row.update(result="skipped", why=f"{full['steps']} converged time steps")
                     break
                 row.update(middle=full["middle"], reforms=full["reforms"], dtol=full["dtol"])
+                if full["linear_solver"] != "auto":
+                    row["linear_solver"] = full["linear_solver"]
             else:
                 row.update(compare(full, data, device))
     row["seconds"] = round(time.time() - start, 1)
