@@ -1,4 +1,4 @@
-# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-14)
+# Handoff: CPU/GPU FEBio benchmarks and valve CPU baselines (2026-12-18)
 
 State of the work, so it can continue on another machine.
 
@@ -166,7 +166,8 @@ logfile block removed from the input (listed in the pull request below).
 
 ### Parametric_Mitral: Steve's potential-contact rework (reported by 2026-12-18)
 
-From Steve's emails to Jeff and Matt; not yet reproduced here.
+From Steve's emails to Jeff and Matt; reproduced on SCI on December 18
+(next section).
 
 - FEBio dev: potential contact reworked to behave much like FEBio-Warp's
   smooth tier. Input changes on top of the published Parametric_Mitral:
@@ -184,21 +185,57 @@ From Steve's emails to Jeff and Matt; not yet reproduced here.
 - Steve's timings, RTX 2080: FEBioCUDA 36 s; FEBio-Warp 57 s (without
   kernel compilation and startup); FEBio dev 98 s (8 OpenMP threads).
 
+### Parametric_Mitral, December 18: Steve's rework on SCI
+
+FEBio `cuda` branch `5a0c683a0` and FEBioCUDA main `3dfc5eb` (both
+December 17, no local commits), built in their own trees on SCI
+(`~/febio_bench/FEBio-1217`, `FEBioCUDA-1217`, install in
+`febio-install-1217`; `slurm/build_1217.sh`). The Dec 12–14 builds are
+untouched. Input: the published one with Steve's four changes.
+`slurm/valve_steve_cpu.sh` (whole EPYC 9755 node, mkl_dss, job 340612) and
+`slurm/valve_steve_gpu.sh` (H200 on spartacus-12, cuDSS double, job 340613);
+results in `~/febio_bench/valves/results/steve_cpu_spartacus-4_340612` and
+`steve_gpu_spartacus-12_340613`. All with the exact material tangent:
+
+| Code, hardware | Contact | cuDSS | Steps / iterations | Wall s |
+|---|---|---|---|---|
+| FEBio Dec 17, EPYC 64 threads | Steve's new potential | (MKL) | 121 / 827 | 26.6 (27.6, 25.6) |
+| FEBio Dec 17, EPYC 8 threads | Steve's new potential | (MKL) | 121 / 827 | 43.0 |
+| FEBio GPU backend Dec 17, H200 | Steve's new potential | plain | 121 / 827 | 15.8 (16.3, 15.4) |
+| FEBio-Warp, H200 (row 5) | smooth | plain (r0) | 130 / 811 | 14.1 |
+| FEBio-Warp, H200 (Dec 12) | smooth | lazy | 130 / 811 | 10.1 |
+| FEBio-Warp, H200 (row 4) | FEBio, fixed | plain (r0) | 191 / 2,595 | 44.0 |
+| FEBio dev, EPYC 64 threads (row 2) | FEBio, fixed | (MKL) | 191 / 2,557 | 72.4 |
+| FEBio GPU backend, H200 (Dec 14) | FEBio, fixed | plain | 191 / 2,557 | 32.4 |
+
+- Steve's 121 / 827 reproduced exactly on CPU and GPU; 6 retried steps in
+  every run, the GPU run with Steve's restarts. GPU vs CPU displacements
+  within 8e-9 % of the largest at every state; 8 vs 64 threads 1e-12 %.
+- FEBio CPU 64 threads: linear solver 11.3 s, model update 5.3 s
+  (23.2 s before), stiffness 3.8 s, residual 2.2 s. GPU backend: linear
+  solver 8.7 of 15.3 s, model update 0.9 s, stiffness 0.7 s, 143
+  reformations.
+- The rework made FEBio 2.7x faster on the CPU and 2.1x on the GPU. On the
+  H200 the GPU backend is nearly even with FEBio-Warp at the same cuDSS
+  setting (15.8 against 14.1 s); FEBio-Warp's lead is mostly lazy analysis
+  (10.1 s, 1.6x), which the GPU backend's linear-solver share suggests it
+  could gain too. GPU over 64 EPYC cores: 1.7x (2.2x before).
+- "Plain" cuDSS: new analysis on every contact-pattern change (Matt's "r0");
+  "lazy": `cudss-lazy`. The FEBio-Warp rows are from December 12, not rerun.
+
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 64 threads ends in error at t = 0.0162 of 0.02 after 1,193 s. Set aside.
 
 ## Open items
 
-- Reproduce Steve's rework on SCI with his modified input (`tangent_scale`
-  1, `w_tol` 0, `R0_min` 0.75, `integration_rule` 1): updated FEBio dev on
-  the EPYC (64 threads, mkl_dss) and FEBioCUDA with his contact changes and
-  restart implementation on the H200, without our step-retry commit; compare
-  with FEBio-Warp smooth (rows 4–5) and check his 121 / 827. Rebuild the
-  plugin from the plugin's main (or the branch Steve names), not
-  `local-rewind-main`.
-- Step retry on the GPU backend: Steve's initial restart implementation is
-  in (see above); once confirmed, `JeffWeissUT/cuda-rewind` can be retired.
+- Lazy cuDSS analysis in the FEBio GPU backend (FEBio-Warp's remaining
+  lead on Parametric_Mitral); suggest to Steve.
+- Rerun FEBio-Warp smooth on the H200 the same day as the FEBio runs, for a
+  like-for-like table.
+- Step retry on the GPU backend: Steve's restarts confirmed on
+  Parametric_Mitral (December 18); `JeffWeissUT/cuda-rewind` and
+  `local-rewind-main` on SCI can be retired.
 - P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
 - FEBio mirror of the smooth tier and the R0 analysis rule (Steve's rework
   covers part of it; check which of these remain):
