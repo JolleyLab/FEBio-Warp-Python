@@ -145,7 +145,7 @@ def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
     )
 
 
-def _check_history_passes(states: list, with_history: list, sweep: str = "run_gradient") -> None:
+def _check_history_passes(system: System, states: list, with_history: list, sweep: str = "run_gradient") -> None:
     """Refuse a list of States the history does not pass through.
 
     Shared by the reverse sweep (`run_gradient`, D9 of Handoff BG) and the
@@ -171,9 +171,24 @@ def _check_history_passes(states: list, with_history: list, sweep: str = "run_gr
       run, or a State read from a file, from which the sweep would start as
       from virgin material (NotImplementedError).
 
-    Reads device arrays only where the identity fails."""
+    Each is read the way it is keyed: `State.history` by the term's name,
+    as the domains write it (`BrickDomain.commit`, `PointHistory.commit`),
+    and the restart record by the term's key (`System.restart_keys`: the
+    name, with " #2" and on for a repeat, R7 of docs/design/restart.md).
+    Two terms with history of one name share one entry of `State.history`,
+    the last one's, so neither sweep can follow them and the check refuses
+    them (ValueError; `System.parameters` refuses such parts as well).
+
+    Reads device arrays and the keys only where the identity fails."""
     if not with_history or not states:
         return
+    names = [term.name for term in with_history]
+    for name in names:
+        if names.count(name) > 1:
+            raise ValueError(
+                f"{sweep}: two terms with history are named {name!r}, and a State keeps the history of a term by "
+                "its name (State.history), so it holds only one of them: give the parts names of their own"
+            )
     first = states[0]
     if first.step != 0 or first.time != 0.0:
         raise _across_a_restart(
@@ -189,8 +204,9 @@ def _check_history_passes(states: list, with_history: list, sweep: str = "run_gr
             if ended is not None and pair[0] is not ended[1]:
                 started = pair[0].numpy()
                 kept = [ended[1].numpy()]
+                key = system.restart_keys()[id(term)]
                 for s in states[last:k]:
-                    record = (s.restart.terms.get(name) or {}) if s.restart is not None else {}
+                    record = (s.restart.terms.get(key) or {}) if s.restart is not None else {}
                     if record.get("committed") is not None:
                         kept.append(record["committed"])
                 if any(np.array_equal(started, values) for values in kept):
@@ -260,7 +276,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         # missing. A state of a static step reads none.
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
-    _check_history_passes(states, with_history)
+    _check_history_passes(system, states, with_history)
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()

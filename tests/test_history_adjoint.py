@@ -426,5 +426,69 @@ class ForwardAcrossARestart(unittest.TestCase):
         np.testing.assert_array_equal(again, right)
 
 
+class HistoryKeys(unittest.TestCase):
+    """The check of both sweeps (`_check_history_passes`) reads the history
+    of a State and its restart record the way each is keyed: `State.history`
+    by the term's name, as the domains write it, and the record by the
+    term's key (`System.restart_keys`), which is the name with " #2" and on
+    for a repeat (R7 of docs/design/restart.md).
+
+    Before: the record was read by the name. Where the key is not the name,
+    the record of a State read from a file was not found, and a list with
+    it in place of the State it was written from was refused as one with a
+    State left out, not as one across a restart. And two parts with history
+    of one name share one entry of `State.history`, the last one's, so the
+    check compared one part's history with the other's record: the same
+    list was refused as one with a State left out."""
+
+    def file_in_place(self, system, states):
+        """The States of the run with the one before the middle read back
+        from a file, and the run continued from it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "state.npz"
+            write_state(path, states[MIDDLE - 2], system)
+            start = read_state(path, system)
+        _, continued = run(system, start=start, keep_states=True)
+        return [*states[: MIDDLE - 2], start, *continued]
+
+    def test_the_record_is_read_by_its_key(self):
+        """Every key made to differ from its name: the record, its file and
+        the check all read `restart_keys`, so the run is the same."""
+        keys = over_steps.System.restart_keys
+        with mock.patch.object(
+            over_steps.System, "restart_keys", lambda system: {i: f"{k} (key)" for i, k in keys(system).items()}
+        ):
+            problem = Problem("ve_block_relax")
+            states = problem.run()
+            self.assertIn(f"{problem.domain.name} (key)", states[MIDDLE].restart.terms)
+            listed = self.file_in_place(problem.system, states)
+            directions, _ = unit_directions(problem.system, entries=5)
+            for sweep in (
+                lambda: run_gradient(problem.system, listed, problem.seeds()),
+                lambda: run_sensitivity(problem.system, listed, directions[4:5]),
+            ):
+                with self.assertRaisesRegex(NotImplementedError, "span a restart"):
+                    sweep()
+
+    def test_two_parts_with_history_of_one_name(self):
+        text = (INPUTS / "ve_block_relax.feb").read_text()
+        text = text.replace(
+            '\t\t\t<elem id="7">', '\t\t</Elements>\n\t\t<Elements type="hex8" name="Part1">\n\t\t\t<elem id="7">'
+        )
+        text = text.replace('<SolidDomain name="Part1" mat="m"/>', '<SolidDomain name="Part1" mat="m"/>' * 2)
+        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_4_13)
+        parts = over_steps._history_terms(system)
+        self.assertEqual([t.name for t in parts], ["Part1", "Part1"])
+        _, states = run(system, keep_states=True)
+        self.assertEqual(list(states[MIDDLE].history), ["Part1"])  # one entry for the two
+        listed = self.file_in_place(system, states)
+        for sweep in (
+            lambda: run_gradient(system, listed, {-1: np.ones((system.n, 3))}),
+            lambda: run_sensitivity(system, listed, [{}]),
+        ):
+            with self.assertRaisesRegex(ValueError, "two terms with history are named 'Part1'"):
+                sweep()
+
+
 if __name__ == "__main__":
     unittest.main()

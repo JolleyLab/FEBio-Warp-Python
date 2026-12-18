@@ -831,7 +831,7 @@ def run_sensitivity(
     # sweep: a State that spans a restart or came from a file would start
     # the sweep, or its part after the restart, from virgin material (R12 of
     # docs/design/restart.md). Gradients across a restart are not built.
-    _check_history_passes(states, with_history, "run_sensitivity")
+    _check_history_passes(system, states, with_history, "run_sensitivity")
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)
