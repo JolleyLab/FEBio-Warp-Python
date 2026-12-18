@@ -203,6 +203,7 @@ DOMAINS = {
         "test_steps.py",
         "test_restart.py",
         "test_retry_path.py",
+        "test_run_handback.py",
         "test_equilibrate.py",
         "test_activity.py",
         "test_step_fields.py",

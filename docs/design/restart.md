@@ -4,6 +4,8 @@ First template for discussion, November 30, 2026 (v0.1). Nothing here is settled
 
 **v0.2, December 17, 2026.** [Section 10](#10-a-failed-time-step-and-its-retry): a failed time step attempt returns every term to the last converged state in one place, whatever failed; the prestrain constraints return to their corrections of the last converged state; a State inside a step where a term with history does not act keeps that term's history when it acts again later; a failure made on request for the tests. Sections 1 to 9 are as in v0.1.
 
+**v0.3, December 17, 2026.** [Section 11](#11-what-a-run-hands-back): every exit of a run hands back its last converged State, with a restart record made at every converged time step; the counts of each step; a callback with each converged State; no list of States without `keep_states`; the command line writes the last State of a run that stops as `<output stem>.failed.npz`.
+
 **Design and first implementation.** Sections 1 to 8 are the design, written before the code. [Section 9](#9-what-was-built-and-measured) says what was built from it and what was measured.
 
 **Scope.** Continuing a run from a converged state, as FEBio's restart does; and, as an addition FEBio does not have in this form, solving again from a converged state after a parameter of the system was changed. Out of scope: FEBio's binary dump file as a format, adding analysis steps at a restart, a restart from a state that did not converge.
@@ -269,9 +271,28 @@ Here a retry starts from what the failed attempt left, as in FEBio, and A and B 
 | D3 | The sliding pair and the anchored term see a retry only by a change of time | Struck: no failure of its own. `run` retries at the same time only with `cutback` 1 (the controller cuts the step to the end time before an attempt, and a retry shortens it); there the rollback of D1 returns both terms, and with it the same-time retry agrees for every kind on `st_block_on_slab` and `sd_blocks_friction`. Kept as the test `SameTimeRetry` |
 | D4 | The record of a State inside step 2 lacks a term acting in steps 1 and 3 | True, but no input can give a term such steps: a term acts in every step or in the one that declares it. With the steps set on the built system (`bk_constraints_in_step`, both constraints in steps 1 and 3), a run continued from inside step 2 was 2.4e-6 off in step 3; now the same to the last bit (`RestartBetweenActiveSteps`) |
 | Found in review | The prestrain constraints are not terms (`System.augmentations`) and had no rollback, so a retry went on from the corrections Fc a failed attempt had made | True: `ps_gpa_block` took 13 and 5 iterations after a late fault against 6 and 4 after an early one; `ps_in_situ_constraint_block` 86 and 10 against 14 and 10. FEBio's dump holds them (`FEPrestrainMaterialPoint::Serialize`: F0 and Fc). Fixed: the constraint keeps the corrections and the geometry they were written to when a time step converges (`commit`, called by Newton after the terms), and `roll_back` returns them. The seven inputs with a prestrain constraint are bit-identical to `main` |
-| D5 | With `PLOT_MUST_POINTS` the last converged State of a failed run may have no record | Struck for now: no State of a failed run reaches the caller (a failed run hands back its plotted Results only), so nothing can fail on it. It belongs with handing back the last State (BG2) |
+| D5 | With `PLOT_MUST_POINTS` the last converged State of a failed run may have no record | Struck in BG1, as no State of a failed run reached the caller then. True once one does: section 11 |
 
 ### A run without a failed time step
 
 Unchanged to the last bit on the CPU: every input of `references/small_problems` run to the end on `main` and on this change, iterations and every plotted displacement compared bitwise (the numbers are in the pull request). In such a run `roll_back` is not reached, the fault is None, and the record gains a term only where a term's steps skip a step.
 
+## 11. What a run hands back
+
+Added December 17, 2026 (v0.3; Handoff BG, part BG2). The measure: an interrupted or failed run leaves its plot file and a State to continue from, and nothing downstream reads a traceback or the log's text. What was built is described in [run_path.md](run_path.md), section 3, "What a run hands back" and "A time step at rest"; the test is `tests/test_run_handback.py`.
+
+### The suspected defects, as found
+
+| # | Suspicion | Found |
+| --- | --- | --- |
+| D5 | With `PLOT_MUST_POINTS` the restart record is made at must points only, so the last converged State of a failed run may have none | True once a failed run hands back its State: on `bk_two_step_contact` with must points, a failure just after the first time step (0.05, not a must point) could hand back no State newer than the one at time 0, the last with a record. Fixed: the record is made at every converged time step; the list `keep_states=True` returns holds the must points, as before (`OnState`) |
+| D6 | Every converged State is appended to a list whether or not `keep_states` is set | True: in a run of 25 time steps without `keep_states`, 24 States were alive at the last attempt. Now at most 2 (`NoStateList`) |
+| D10 | The command line catches a `SolveError` only | True: an interrupt, a termination signal or another error left no plot file, and none of them a State. Now each leaves the plot file, the log data and `<output stem>.failed.npz` (`CommandLine`, the command line run in a process of its own) |
+
+### Checks
+
+A run failed in its second step, one interrupted by the callback (`KeyboardInterrupt`), one interrupted inside a time step and one stopped by another error of the callback: the State handed back equals the same run's kept State to 1e-12 of the largest displacement, and a run started from it reaches the end and agrees with the run that did not stop (`HandBack`). The counts of each step against the log of a run with a retry (`Counts`). The device memory of `bk_mass_damping` (200 dynamic time steps of one hex8) on a Quadro RTX 8000: without `keep_states` 39 KiB above the start after 10 time steps and at the end; with them 47 KiB and 189 KiB (`NoStateList`, on a GPU).
+
+### A run that does not stop
+
+Unchanged to the last bit on the CPU: every input of `references/small_problems` run on `main` and on this change, iterations and every plotted displacement compared bitwise (the numbers are in the pull request). What such a run does more: the record at every converged time step with `PLOT_MUST_POINTS`, the counts, and a norm taken after an attempt has failed by `max_refs`.

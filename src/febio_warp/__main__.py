@@ -6,7 +6,11 @@
 
 `run` writes the plot file and, where the input has a <logfile>, its log
 data: a log file beside the plot file (the same name with .log) and the data
-files the records name, in that folder.
+files the records name, in that folder. A run that does not end normally (it
+fails, is interrupted, receives a termination signal, or meets any other
+error) writes the plot file and log data of the states so far and its last
+converged State beside them, `<output stem>.failed.npz` (io/state_file.py,
+`read_state`), says so in one line, and exits with the error.
 
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
@@ -60,6 +64,36 @@ def unused_areas(model) -> tuple:
     if not beam_parts:
         unused.append("beams")
     return tuple(unused)
+
+
+def write_partial(model, err, out, log_path) -> None:
+    """What a run that did not end normally had: the plot file and the log
+    data of its states, and its last converged State beside them as
+    `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
+    to continue the run. Said in one line. The error that stopped the run
+    goes on whatever happens here: a write that fails is said, not raised."""
+    from .io import write_xplt
+    from .io.state_file import write_state
+    from .output.logdata import write_logfile
+
+    written = []
+    results = getattr(err, "results", None)
+    state = getattr(err, "state", None)
+    try:
+        if results is not None and results.states:
+            write_xplt(model, results, out)
+            written.append(f"{out} with the {len(results.states)} states before it")
+        if results is not None and log_path is not None:
+            written += [str(path) for path in write_logfile(model, results, log_path, overwrite=True)]
+        if state is not None:
+            failed = Path(out).with_suffix(".failed.npz")
+            write_state(failed, state)
+            written.append(f"{failed} with the last converged State, at time {state.time:g}")
+    except Exception as failure:
+        # The error of the run is the one that goes on; this one is said.
+        written.append(f"nothing more: {failure!r}")
+    what = type(err).__name__
+    print(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
 
 
 def main(argv=None):
@@ -249,22 +283,29 @@ def main(argv=None):
     if write_log:
         for target in log_file_targets(model, log_path).values():
             target.parent.mkdir(parents=True, exist_ok=True)
-    from .assembly.system import SolveError
+    # A termination signal ends the run as an interrupt does, so that what
+    # the run had is written below (signal handlers are set in the main
+    # thread only).
+    import signal
+    import threading
 
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt(f"signal {signal.Signals(signum).name}")
+
+    on_main = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
         results = run(system, log=print, linear_solver=linear_solver)
-    except SolveError as err:
+    except BaseException as err:
         # FEBio writes each state as it converges, so a failed run leaves a
         # plot file of the states before the failure. Here they are written
-        # when the run stops, with the log data, before the error is raised.
-        partial = getattr(err, "results", None)
-        if partial is not None and partial.states:
-            write_xplt(model, partial, out)
-            print(f"the run failed: wrote {out} with the {len(partial.states)} states before the failure")
-            if write_log:
-                for written in write_logfile(model, partial, log_path, overwrite=True):
-                    print(f"wrote {written}")
+        # when the run stops, whatever stopped it, with the log data and the
+        # last converged State, before the error goes on.
+        write_partial(model, err, out, log_path if write_log else None)
         raise
+    finally:
+        if on_main:
+            signal.signal(signal.SIGTERM, previous)
     write_xplt(model, results, out)
     print(f"wrote {out}")
     if write_log:
