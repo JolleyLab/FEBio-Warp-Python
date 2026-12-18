@@ -164,16 +164,44 @@ logfile block removed from the input (listed in the pull request below).
   `~/febio_bench/valves/slurm/` on SCI only (`valve_gpu_main.sh`,
   `valve_gpu_truss.sh`, `retest.sh`, `compare_xplt.py`).
 
+### Parametric_Mitral: Steve's potential-contact rework (reported by 2026-12-18)
+
+From Steve's emails to Jeff and Matt; not yet reproduced here.
+
+- FEBio dev: potential contact reworked to behave much like FEBio-Warp's
+  smooth tier. Input changes on top of the published Parametric_Mitral:
+  `tangent_scale` 1; in the potential contact `w_tol` 0 (FEBio-Warp has no
+  such test), `R0_min` 0.75 (matches FEBio-Warp), `integration_rule` 1
+  (higher-order rule in place of FEBio-Warp's adaptive integration).
+  Result: 121 steps / 827 iterations, against 191 / 2,557 (row 2) before
+  the rework and 130 / 811 for FEBio-Warp smooth (row 5). The update is on
+  FEBio dev.
+- FEBioCUDA: the contact changes were committed to the plugin. Steve then
+  added an initial implementation of restarts (step retry) for selected
+  features on the CUDA backend, his design in place of our
+  `JeffWeissUT/cuda-rewind` commit. With it the model runs on the GPU
+  backend with convergence statistics identical to the CPU run.
+- Steve's timings, RTX 2080: FEBioCUDA 36 s; FEBio-Warp 57 s (without
+  kernel compilation and startup); FEBio dev 98 s (8 OpenMP threads).
+
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 64 threads ends in error at t = 0.0162 of 0.02 after 1,193 s. Set aside.
 
 ## Open items
 
-- Step retry on the GPU backend: Steve's redesign. Rerun Parametric_Mitral
-  with plain main when it is in.
+- Reproduce Steve's rework on SCI with his modified input (`tangent_scale`
+  1, `w_tol` 0, `R0_min` 0.75, `integration_rule` 1): updated FEBio dev on
+  the EPYC (64 threads, mkl_dss) and FEBioCUDA with his contact changes and
+  restart implementation on the H200, without our step-retry commit; compare
+  with FEBio-Warp smooth (rows 4–5) and check his 121 / 827. Rebuild the
+  plugin from the plugin's main (or the branch Steve names), not
+  `local-rewind-main`.
+- Step retry on the GPU backend: Steve's initial restart implementation is
+  in (see above); once confirmed, `JeffWeissUT/cuda-rewind` can be retired.
 - P2Prolapse pardiso rerun; P2Prolapse with `tangent_scale` 1.
-- FEBio mirror of the smooth tier and the R0 analysis rule (not started):
+- FEBio mirror of the smooth tier and the R0 analysis rule (Steve's rework
+  covers part of it; check which of these remain):
   per-point-pair exclusion without the normal test, points by facet size,
   a margin on the pair list, the R_out step rule, analysis only on a new
   pattern in `FENewtonSolver::ReformStiffness`, threaded
