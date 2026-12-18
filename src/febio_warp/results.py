@@ -143,6 +143,27 @@ class StateResult:
 
 
 @dataclass
+class StepCounts:
+    """The counts of one analysis step of a run (docs/design/run_path.md,
+    section 3).
+
+    step        the id of the step in the input
+    time_steps  the time steps that converged (FEBio's m_ntimesteps)
+    iterations  the Newton iterations of every attempt, failed ones too, as
+                FEBio's total of equilibrium iterations counts them
+                (FEAnalysis::Solve adds the solver's m_niter after each
+                attempt); one per iteration line of the log
+    retries     the attempts that failed and were tried again with a
+                smaller time step
+    """
+
+    step: int
+    time_steps: int = 0
+    iterations: int = 0
+    retries: int = 0
+
+
+@dataclass
 class Results:
     """The states of a run.
 
@@ -154,12 +175,14 @@ class Results:
     iterations  the Newton iterations of every converged time step, in
                 order, whatever the levels write: what a count of time
                 steps or iterations against FEBio reads
+    counts      a StepCounts per analysis step run, in order
     """
 
     states: list = field(default_factory=list)
     software: str = "FEBio-Warp"
     log_states: list | None = None
     iterations: list = field(default_factory=list)
+    counts: list = field(default_factory=list)
 
     @property
     def logged(self) -> list:

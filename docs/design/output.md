@@ -228,7 +228,7 @@ Not verified: the reaction of a moved body under sticky or sliding contact, and 
 
 ### 3.8 A run that fails
 
-FEBio writes each state to the plot file as it converges, so a failed run leaves the states before the failure. Here the states are collected in memory: on a `SolveError` the run attaches them to the error (`err.results`), and the command line writes the plot file and the log data from them, says how many states it wrote, and raises the error. Not written on a failure: the VTKHDF file and the axial force files. `tests/test_run_path.py`, `FailedRun`.
+FEBio writes each state to the plot file as it converges, so a failed run leaves the states before the failure. Here the states are collected in memory: on any exit that is not a normal end (a `SolveError`, an interrupt, a termination signal, any other error) the run attaches them to the exception (`err.results`) with the last converged State (`err.state`), and the command line writes the plot file and the log data from them and the State beside them as `<output stem>.failed.npz`, says in one line what it wrote, and raises the exception ([run_path.md](run_path.md), section 3, "What a run hands back"). Not written then: the VTKHDF file and the axial force files. `tests/test_run_path.py`, `FailedRun`; `tests/test_run_handback.py`, `CommandLine`.
 
 ### 3.9 Outputs of the material points: F, position, velocity, acceleration, strain energy density
 

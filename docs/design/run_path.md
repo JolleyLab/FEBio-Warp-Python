@@ -94,6 +94,26 @@ sequenceDiagram
 
 Added December 17, 2026 ([restart.md](restart.md), section 10). Every failure of an attempt is a `SolveError` from `solve_step`: the reformation limit, the step limit of a contact potential, a residual or solution that is not finite, `max_residual`, or one raised below Newton (a negative Jacobian, the line search). `run` catches it and calls `roll_back(system)`, which returns every acting term to its last converged state (`Term.rollback`), and the prestrain constraints of `System.augmentations` to their corrections of that state, and then retries with a smaller step or ends the run. That is the one place: Newton itself undoes nothing, and keeps the State it started from. A retried attempt also starts each term's time step anew (`Term.begin_time_step`). What FEBio's dump does not restore stays as the failed attempt left it, as in FEBio: the points of a `linear-beam` with `beam_retry="febio"`, and the facet of an edge node of the edge-to-surface sliding contact. The rigid lock and the revolute joint also keep the failed attempt's multipliers, which FEBio's dump restores: held for a decision ([restart.md](restart.md), section 10, D2). For tests, `system.fault` (`Fault` in solvers/nonlinear/newton.py) makes a chosen attempt fail at a chosen iteration by a chosen kind of error.
 
+### What a run hands back
+
+Added December 17, 2026 (Handoff BG, part BG2; [restart.md](restart.md), section 11). Nothing downstream has to read a traceback or the log's text:
+
+- **Counts.** `Results.counts` holds a `StepCounts` per analysis step run: the time steps that converged, the Newton iterations of every attempt (failed ones too, as FEBio's total counts them: `FEAnalysis::Solve` adds the solver's `m_niter` after each attempt; one per iteration line of the log) and the retried attempts.
+- **A callback.** `run(system, ..., on_state=f)` calls `f(state)` with each converged device State, the state at time zero included, once its restart record is made. The record is made at every converged time step, where FEBio writes its dump; with `PLOT_MUST_POINTS` the list that `keep_states=True` returns still holds the state at time zero and the must points.
+- **No list without `keep_states`.** The run holds the last converged State only, so the device memory of a run does not grow with its time steps.
+- **Every exit.** A `SolveError`, an interrupt (`KeyboardInterrupt`), an error of the callback or of the device: the exception goes on to the caller with `state` (the last converged State, with its record: `run(system, start=err.state)` continues from it), `converged_time`, `failed_time` (the attempt being solved, or None between time steps), `counts` and `results` (the states FEBio's plot file of a failed run holds). Nothing is caught and dropped. After an exception inside a time step the terms return to the last converged state, as after a failed attempt (`roll_back`).
+- **The command line.** On any exit that is not a normal end, `python -m febio_warp run` writes the plot file and the log data of the states so far, and the last converged State beside them as `<output stem>.failed.npz` (`write_state`; `read_state` reads it), says in one line what it wrote, and exits with the exception. A termination signal (SIGTERM) ends the run as an interrupt.
+
+### A time step at rest
+
+When a time step begins at rest (a dynamic step whose loads are held, after the motion has ended), the residual is round-off and so is every increment. The relative tests (`dtol`, `etol`, `rtol`) then compare round-off with round-off and are met only by chance; FEBio's absolute test, `min_residual`, is the one that ends such a time step (`tests/test_idle_dynamic_step.py`). Where the round-off of the residual is above `min_residual` (a large or stiff model), the time step uses every reformation and ends in "no convergence". The convergence tests are FEBio's and stay so. What this code adds is the cause in the error: when every attempt at a time step ended in `max_refs` with the first increment at most 1e-12 of the displacement the attempt started from, the message says the model was at rest. The recipe:
+
+1. End the step when the motion ends: fewer time steps, or a step that ends at the time the model comes to rest.
+2. Or set `min_residual` above the round-off of the residual (the log's `R` at the first iteration of such a time step), so that the absolute test ends it.
+3. Or ramp a load to the end of the step, so the step has motion to resolve.
+
+Measured on a cantilever of ten hex8 elements (E = 1e6), bent in a static step and held in a dynamic one (`tests/test_run_handback.py`, `AtRest`): the first increment is 8e-16 of the displacement on the CPU and 1e-15 on a GPU; in a step that moves and fails, 0.11.
+
 ## 4. Internals built for the device
 
 ### Unknowns by (node, variable)

@@ -94,9 +94,16 @@ from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
-from ..results import Results, StateResult
+from ..results import Results, StateResult, StepCounts
 from ..solvers.linear.warp_linear import check_available, is_registered, resolve
-from ..solvers.nonlinear.newton import QN_METHODS, FullNewton, NewtonSettings, solve_step, strategy_from_settings
+from ..solvers.nonlinear.newton import (
+    QN_METHODS,
+    STATS,
+    FullNewton,
+    NewtonSettings,
+    solve_step,
+    strategy_from_settings,
+)
 from . import initial
 from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
 from .choices import check as check_choice
@@ -887,6 +894,39 @@ def beam_retry_note(system) -> str:
         f"The points of the linear-beam part(s) {', '.join(names)} keep the rotation and the curvature a failed "
         "attempt left, as in FEBio, and a retry that starts from them may not converge where the first attempt "
         'nearly did. build_system(model, beam_retry="restored") returns them to the last converged state'
+    )
+
+
+#: A first increment at most this fraction of the displacement is round-off:
+#: the time step started at rest (`at_rest_note`).
+AT_REST = 1e-12
+
+
+def at_rest(err) -> bool:
+    """Whether a failed attempt ended in max_refs with its first increment at
+    round-off against the displacement it started from (solvers/nonlinear/
+    newton.py, the reformation limit, which records both norms)."""
+    increment = getattr(err, "first_increment", None)
+    norm = getattr(err, "displacement_norm", None)
+    return increment is not None and norm is not None and norm > 0 and increment <= AT_REST * norm
+
+
+def at_rest_note(attempts: list) -> str:
+    """What to add to the message of a time step that failed when every
+    attempt at it ended in max_refs at rest, or "". Not FEBio's message.
+
+    At rest the residual is round-off and so is every increment; the
+    relative tests (dtol, etol, rtol) compare round-off with round-off and
+    are met only by chance, and FEBio's absolute test, min_residual, is the
+    one that ends such a time step (tests/test_idle_dynamic_step.py). The
+    convergence tests are FEBio's, unchanged (docs/design/run_path.md,
+    section 3, "A time step at rest")."""
+    if not attempts or not all(attempts):
+        return ""
+    return (
+        "The model was at rest when the time step began: the first increment of every attempt was at round-off "
+        "against the displacement, and the relative convergence tests cannot be met there. End the step when the "
+        "motion ends, set a min_residual above the round-off of the residual, or ramp a load to the end of the step"
     )
 
 
@@ -1922,10 +1962,43 @@ def check_start(system: System, start: State) -> RestartRecord:
     return record
 
 
-def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool = False, start: State | None = None):
+def run(
+    system: System,
+    log=None,
+    linear_solver: str = "auto",
+    keep_states: bool = False,
+    start: State | None = None,
+    on_state=None,
+):
     """Run the model's steps in order. Returns Results (the states FEBio
-    would plot); with keep_states=True, also the list of converged device
-    States, each with the index of its step and a restart record.
+    would plot, and the counts of each step); with keep_states=True, also
+    the list of converged device States, each with the index of its step
+    and a restart record. With PLOT_MUST_POINTS that list holds the state
+    at time zero and the must points.
+
+    on_state: called with each converged device State, the state at time
+    zero included, once its restart record (`State.restart`) is made: at
+    every converged time step, where FEBio writes its dump. An exception it
+    raises ends the run as any other does (below). Without keep_states the
+    run holds the last converged State and no list of them.
+
+    Every exit that is not a normal end hands back what the run had
+    (docs/design/run_path.md, section 3, "What a run hands back"). The
+    exception, a SolveError or any other (an interrupt, an error of the
+    callback, a device out of memory), goes on to the caller with:
+
+        state           the last converged State, with its restart record:
+                        `run(system, start=err.state)` continues from it
+                        (None if nothing had converged)
+        converged_time  its time
+        failed_time     the time of the attempt that was being solved, or
+                        None where the exception came between time steps
+        counts          Results.counts so far
+        results         the Results so far: the states FEBio's plot file
+                        of a failed run would hold
+
+    Nothing is caught and dropped. After an exception inside a time step the
+    terms are returned to the last converged state, as after a failed one.
 
     FEBio counterpart: FEModel::Solve, which activates each step, solves it
     and deactivates it, and FEAnalysis::Solve for the time steps of one step.
@@ -1979,15 +2052,51 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             report.add(*row)
     asked_solver = linear_solver
     results = Results(log_states=[])
-    states = []
+    # The converged States, kept only when asked for (D6 of Handoff BG):
+    # without them the run holds the last one, `last`.
+    states = [] if keep_states else None
+    resumed = check_start(system, start) if start is not None else None
+    run_state = {"last": start, "attempt": None}
+    try:
+        _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
+    except BaseException as exc:
+        # Every exit that is not a normal end hands back the last converged
+        # State and what the run had, and the exception goes on.
+        last = run_state["last"]
+        exc.state = last
+        exc.converged_time = last.time if last is not None else None
+        exc.failed_time = run_state["attempt"]
+        exc.counts = results.counts
+        exc.results = results
+        raise
+    return (results, states) if keep_states else results
+
+
+def _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver):
+    """The loop over the steps of `run`; `run_state` holds the last converged
+    State and the time of the attempt being solved, for an exit that is not
+    a normal end."""
     state = None
     time = 0.0
-    resumed = check_start(system, start) if start is not None else None
+    linear_solver = asked_solver
+
+    def converged(state, kept):
+        """A converged State with its restart record: the last one, kept if
+        asked for, and handed to the callback."""
+        run_state["last"] = state
+        if kept and states is not None:
+            states.append(state)
+        if on_state is not None:
+            on_state(state)
+
     for index, step in enumerate(model.steps):
         if resumed is not None and index < start.step:
             continue  # solved before the start
         resume = resumed is not None and index == start.step
         system.set_step(index)
+        # The counts of this step, in the Results as they grow.
+        counts = StepCounts(step.id)
+        results.counts.append(counts)
         control = step.control
         settings = NewtonSettings.from_record(control.child("solver"))
         settings.line_search = getattr(system, "line_search", "febio")
@@ -2041,7 +2150,6 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                 state = system.state()
             # The initial velocities of the Initial section (FENodalIC::Activate).
             initial.apply(system, state)
-            states.append(state)
             # A system that has run before: a term with history returns to
             # how it was built (sticky contact would otherwise start with
             # the attachments the last run ended with).
@@ -2053,6 +2161,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             system.update(state)  # stresses of the reference state (zero)
             # After the update, which activates an interface with history.
             state.restart = restart_record(system, 0, 0, tend, None)
+            converged(state, True)
             # FEBioModel::WritePlot: the state at time zero is written when
             # the first step is activated (a run of several steps) or at
             # CB_INIT (one step), whatever the plot level other than
@@ -2146,31 +2255,52 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                     dt = controller.auto(resumed.iterations, time, dt)
         elif controller is not None:
             dt = controller.auto(0, time, dt)
+        # Whether each failed attempt at the time step being solved was at
+        # rest (`at_rest_note`).
+        rest = []
         while tend - time > eps:
             new_time = min(time + dt, tend)
+            run_state["attempt"] = new_time
+            before = STATS["iterations"]
             try:
                 new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say, strategy)
             except SolveError as err:
+                counts.iterations += STATS["iterations"] - before
                 # Whatever failed, the terms return to the last converged
                 # state here, before a retry or the end of the run.
                 roll_back(system)
+                rest.append(at_rest(err))
                 if controller is not None and controller.retries < controller.max_retries:
                     dt = controller.retry(dt)
+                    counts.retries += 1
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
                     continue
                 # Not FEBio's message: a likely cause this package can name.
-                note = slack_junction_note(system, state)
+                note = slack_junction_note(system, state) or at_rest_note(rest)
                 if not note and controller is not None and controller.retries > 0:
                     note = beam_retry_note(system)
                 failure = SolveError(f"{err}. {note}") if note else err
                 # The states converged so far, as FEBio's plot file of a
                 # failed run holds them (it writes each state as it
-                # converges): the command line writes them before it stops
-                # (docs/design/output.md, section 3.8).
-                failure.results = results
+                # converges), go with the error (`run`): the command line
+                # writes them before it stops (docs/design/output.md,
+                # section 3.8).
                 if note:
                     raise failure from err
                 raise
+            except BaseException as exc:
+                # Anything else inside the time step (an interrupt, a device
+                # out of memory): the terms return to the last converged
+                # state too, and the exception goes on.
+                counts.iterations += STATS["iterations"] - before
+                try:
+                    roll_back(system)
+                except Exception as inner:
+                    exc.add_note(f"The terms could not be returned to the last converged state: {inner!r}")
+                raise
+            counts.iterations += STATS["iterations"] - before
+            run_state["attempt"] = None
+            rest = []
             if first_time_step:
                 first_time_step = False
                 system.set_step(index)
@@ -2179,6 +2309,7 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             state, time = new_state, new_time
             say(f"converged at time {time:.6g} in {iterations} iterations")
             completed += 1
+            counts.time_steps += 1
             results.iterations.append(iterations)
             # Which states go to the plot file and to the log, by the levels
             # of this step (FEBioModel::WritePlot and WriteData). The step's
@@ -2208,15 +2339,16 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
                     results.states.append(out)
                 if log_out:
                     results.log_states.append(out)
-            if not must_only or at_must:
-                # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before
-                # the controller chooses the next step size.
-                state.restart = restart_record(system, completed, iterations, tend, controller)
-                states.append(state)
+            # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before the
+            # controller chooses the next step size. At every converged time
+            # step, so that the last converged State of a run that stops has
+            # one (D5 of Handoff BG); with PLOT_MUST_POINTS the kept list
+            # holds the must points, as before.
+            state.restart = restart_record(system, completed, iterations, tend, controller)
+            converged(state, not must_only or at_must)
             if controller is not None:
                 controller.retries = 0
                 if time + eps < tend:
                     # FEBio passes m_niter, the number of Newton iterations of
                     # the converged step (FEAnalysis.cpp, AutoTimeStep call).
                     dt = controller.auto(iterations, time, dt)
-    return (results, states) if keep_states else results

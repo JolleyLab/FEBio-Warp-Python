@@ -1136,13 +1136,25 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     if capped:
         cap_rows = wp.array(np.unique(np.concatenate([t.rotation_rows for t in capped])), dtype=wp.int32, device=device)
 
+    # The squared norm of the first iteration's increment, once it is known.
+    first_increment = []
+
     def reform(fail=False):
         # FENewtonSolver::ReformStiffness: at most max_refs in one time step.
         # `fail`: the limit reached on request (`Fault`).
         # The caller returns the terms to the last converged state, as after
         # any failure (analysis/steps.py, roll_back).
         if fail or strategy.nref >= settings.max_refs:
-            raise SolveError(f"no convergence at time {time:g} in {settings.max_refs} reformations")
+            err = SolveError(f"no convergence at time {time:g} in {settings.max_refs} reformations")
+            if first_increment:
+                # For the message of a time step at rest (analysis/steps.py,
+                # `at_rest_note`): the norm of the first iteration's increment
+                # and of the displacement the attempt started from. Taken
+                # here, after the attempt has failed; nothing of the
+                # iteration reads them.
+                err.first_increment = float(np.sqrt(first_increment[0]))
+                err.displacement_norm = float(np.sqrt(inner(u_start, u_start)))
+            raise err
         strategy.reform(system, state)
 
     def evaluate_residual():
@@ -1293,6 +1305,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         # the energy norm |ls (ui . R1)|.
         normR1, normu, normU = inner(R1, R1), inner(du, du), inner(Ui, Ui)
         normE1 = abs(inner(du, R1))
+        if not first_increment:
+            first_increment.append(normu)
         if not (np.isfinite(normR1) and np.isfinite(normu)) or faulted("non-finite", it):
             raise SolveError("non-finite residual or solution")
         ok = True
