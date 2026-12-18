@@ -1895,11 +1895,18 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
         # Plain numbers, so the record can go to a file as it is.
         plain = lambda value: value.item() if hasattr(value, "item") else value
         values = {name: plain(getattr(controller, name)) for name in CONTROLLER_STATE}
-    terms = {}
+    terms, keys = {}, system.restart_keys()
+
+    def keep(term, data):
+        # One entry per term: a key taken twice would lose a term's history.
+        if keys[id(term)] in terms:
+            raise ValueError(f"the restart record has the key {keys[id(term)]!r} twice")
+        terms[keys[id(term)]] = data
+
     for term in system.terms:
         data = term.restart_data()
         if data is not None:
-            terms[term.name] = data
+            keep(term, data)
     # And a term that does not act in this step but has acted before and
     # acts again later: its history is kept over the steps between, and a
     # run continued from here needs it. (An input gives a term every step or
@@ -1911,7 +1918,7 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
         if steps is not None and id(term) not in acting and min(steps) < system.step < max(steps):
             data = term.restart_data()
             if data is not None:
-                terms[term.name] = data
+                keep(term, data)
     return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
 
 
@@ -2138,8 +2145,9 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
         if resume:
             say(f"continuing step {step.id} from time {time:.6g}")
             # The history of the terms, as it was at the start state.
+            keys = system.restart_keys()
             for term in system.all_terms:
-                term.set_restart_data(resumed.terms.get(term.name), state)
+                term.set_restart_data(resumed.terms.get(keys[id(term)]), state)
             # And the offsets of the step's `relative` conditions, which
             # were taken where the step started.
             system.fields.set_offsets(index, resumed.offsets)

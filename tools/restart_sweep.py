@@ -1,0 +1,334 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Restart sweep: every input run, written at its middle State, continued in a new process, and compared.
+
+For every input of references/small_problems/inputs and every input of the
+FEBio test suite the scoreboard runs (references/febio_suite/
+scoreboard_cpu.json, rows with a result), with at least four converged
+time steps:
+
+1. the input is run to its end in one process, and the State nearest the
+   middle of its converged time steps is written (io/state_file.py);
+2. a second process builds the system from the input again, reads the State
+   and continues the run to the end;
+3. the two are compared (`compare`): the end state against the
+   uninterrupted run's, relative to its largest displacement, and the
+   iteration counts of the time steps after the State.
+
+What passes (docs/design/restart.md, section 13; Handoff BG, part BG4):
+
+    on the CPU, full Newton         1e-9, and the same counts
+    where the input's strategy      ten times the input's dtol; the counts
+    reforms at a restart            are not compared (`reforms_at_restart`)
+    on a GPU                        the input's dtol, and counts within one
+                                    until the time steps part
+
+The suite's inputs run with FEBio's value in every area (`FEBIO_4_13`), as
+the scoreboard runs them; those of references/small_problems with the
+defaults, as their tests do. The table is written with --json, beside the
+scoreboard:
+
+    FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/restart_sweep.py --device cpu \\
+        --json references/febio_suite/restart_sweep_cpu.json
+
+With --update FILE and --only, the inputs named are run again and their
+rows replaced in a stored table, each with the commit it was run at (the
+table's own commit is that of the sweep it was written by).
+
+The sweep is a tool run, not a test: each input takes two processes, and
+the whole sweep some tens of minutes with --workers 4. tests/
+test_restart_standing.py runs the same comparison over one input per term
+with history, in the quick tier.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SMALL = ROOT / "references" / "small_problems" / "inputs"
+SCOREBOARD = ROOT / "references" / "febio_suite" / "scoreboard_cpu.json"
+
+#: Fewer converged time steps than this: no middle to restart from.
+MIN_STEPS = 4
+#: On the CPU with full Newton, relative to the largest displacement.
+SAME = 1e-9
+#: Where the strategy reforms at a restart, times the input's dtol.
+REFORM_FACTOR = 10.0
+
+
+def middle(states) -> int:
+    """The index of the State nearest the middle of the converged time
+    steps of `states` (every converged State, the initial one first): one
+    with a time step before it and one after it."""
+    return max(1, min(len(states) - 2, (len(states) - 1) // 2))
+
+
+def dtol_after(model, step: int) -> float:
+    """The largest dtol of the steps from `step` on."""
+    from febio_warp.solvers.nonlinear.newton import NewtonSettings
+
+    return max(NewtonSettings.from_record(s.control.child("solver")).dtol for s in model.steps[step:])
+
+
+def reforms_at_restart(system, step: int) -> bool:
+    """Whether a run continued from a State of step `step` reforms where the
+    uninterrupted run does not: a step from it on keeps the factors and
+    updates of a quasi-Newton strategy from one time step to the next
+    (`reform_each_time_step` 0), which a continued run does not have (it
+    makes a new strategy, as FEBio makes its solver again at a restart)."""
+    from febio_warp.solvers.nonlinear.newton import NewtonSettings
+
+    if getattr(system, "nonlinear", "input") != "input":
+        return False
+    for s in system.model.steps[step:]:
+        settings = NewtonSettings.from_record(s.control.child("solver"))
+        if not settings.reform_each_time_step and settings.max_ups != 0:
+            return True
+    return False
+
+
+def uninterrupted(system, path, linear_solver: str = "auto"):
+    """Run `system` to the end, write the State nearest the middle to `path`
+    (None where the run has fewer than MIN_STEPS converged time steps), and
+    return what `compare` needs of the run."""
+    from febio_warp.analysis.steps import run
+    from febio_warp.io.state_file import write_state
+
+    results, states = run(system, keep_states=True, linear_solver=linear_solver)
+    out = {
+        "steps": len(results.iterations),
+        "iterations": [int(n) for n in results.iterations],
+        "times": [float(s.time) for s in states[len(states) - len(results.iterations) :]],
+        "u": states[-1].u.numpy(),
+        "scale": max(float(np.abs(s.u.numpy()).max()) for s in states),
+    }
+    if out["steps"] < MIN_STEPS:
+        out["middle"] = None
+        return out
+    k = middle(states)
+    write_state(path, states[k], system)
+    out.update(
+        middle=k,
+        middle_time=float(states[k].time),
+        reforms=reforms_at_restart(system, states[k].step),
+        dtol=dtol_after(system.model, states[k].step),
+    )
+    return out
+
+
+def continued(system, path, linear_solver: str = "auto"):
+    """Read the State in `path` onto `system`, a system built anew, and run
+    it to the end."""
+    from febio_warp.analysis.steps import run
+    from febio_warp.io.state_file import read_state
+
+    results, states = run(system, start=read_state(path, system), keep_states=True, linear_solver=linear_solver)
+    # The States kept are those of the time steps after the start, which is
+    # not among them.
+    return {
+        "iterations": [int(n) for n in results.iterations],
+        "times": [float(s.time) for s in states[len(states) - len(results.iterations) :]],
+        "u": states[-1].u.numpy(),
+    }
+
+
+def compare(full: dict, cont: dict, device: str) -> dict:
+    """The verdict on a continued run against the uninterrupted one: a dict
+    with "result" ("pass" or "fail"), "why" for a failure, the end
+    difference relative to the largest displacement, the tolerance, and the
+    counts compared."""
+    gpu = device.startswith("cuda")
+    if gpu:
+        tolerance, rule = full["dtol"], "gpu"
+    elif full["reforms"]:
+        tolerance, rule = REFORM_FACTOR * full["dtol"], "reforms"
+    else:
+        tolerance, rule = SAME, "same"
+    after = [(t, n) for t, n in zip(full["times"], full["iterations"]) if t > full["middle_time"] * (1 + 1e-12)]
+    steps = list(zip(cont["times"], cont["iterations"]))
+    scale = max(full["scale"], 1e-300)
+    difference = float(np.abs(cont["u"] - full["u"]).max()) / scale if cont["u"].shape == full["u"].shape else np.inf
+    verdict = {"rule": rule, "tolerance": tolerance, "difference": difference, "steps_after": len(after)}
+    verdict["steps_continued"] = len(steps)
+    why = []
+    end_full, end_cont = full["times"][-1], (cont["times"][-1] if cont["times"] else None)
+    if end_cont is None or abs(end_cont - end_full) > 1e-9 * max(abs(end_full), 1.0):
+        why.append(f"ends at time {end_cont} and not {end_full:g}")
+    if not difference <= tolerance:
+        why.append(f"end state {difference:.2g} of the largest displacement (tolerance {tolerance:g})")
+    if rule == "same":
+        if [n for _, n in steps] != [n for _, n in after] or len(steps) != len(after):
+            why.append(f"counts {[n for _, n in steps]} and not {[n for _, n in after]}")
+    elif rule == "gpu":
+        # Counts within one until the time steps part (an automatic time
+        # stepper takes another time step after a count that differs).
+        for (t1, n1), (t2, n2) in zip(steps, after):
+            if abs(t1 - t2) > 1e-9 * max(abs(t2), 1.0):
+                break
+            if abs(n1 - n2) > 1:
+                why.append(f"at time {t2:g} {n1} iterations and not {n2}")
+                break
+    counted = list(zip(steps, after))
+    verdict["counts_differing"] = sum(1 for (_, a), (_, b) in counted if a != b)
+    verdict["result"] = "fail" if why else "pass"
+    if why:
+        verdict["why"] = "; ".join(why)
+    return verdict
+
+
+# -- the sweep ---------------------------------------------------------------
+
+
+def build(source: str, path: str, device: str):
+    """The system of one input of the sweep: those of the suite with
+    FEBio's value in every area, as the scoreboard runs them."""
+    from febio_warp.analysis.choices import FEBIO_4_13
+    from febio_warp.analysis.steps import build_system
+    from febio_warp.io import read_feb
+
+    choices = FEBIO_4_13 if source == "suite" else {}
+    return build_system(read_feb(path), device=device, **choices)
+
+
+def child(phase: str, source: str, path: str, device: str, where: str) -> None:
+    """One process of the sweep: the uninterrupted run (phase "full"), or the
+    continued one ("continued"). Writes its arrays and numbers to `where`.
+
+    As the scoreboard does, the uninterrupted run tries the linear solver
+    "direct" and then "cg" (a suite input whose stiffness is singular until
+    its constraints act, bt01); the continued run uses the one that ran."""
+    import warp as wp
+
+    from febio_warp.assembly.system import SolveError
+
+    wp.config.quiet = True
+    where = pathlib.Path(where)
+    if phase == "full":
+        for linear_solver in ("auto", "cg"):
+            try:
+                out = uninterrupted(build(source, path, device), where / "state.npz", linear_solver)
+                out["linear_solver"] = linear_solver
+                break
+            except SolveError:
+                if linear_solver == "cg":
+                    raise
+    else:
+        linear_solver = json.loads((where / "full.json").read_text())["linear_solver"]
+        out = continued(build(source, path, device), where / "state.npz", linear_solver)
+    u = out.pop("u")
+    np.save(where / f"{phase}_u.npy", u)
+    (where / f"{phase}.json").write_text(json.dumps(out))
+
+
+def one(job, device: str, time_limit: int) -> dict:
+    """The row of one input: its two processes and the verdict."""
+    source, path = job
+    row = {"name": pathlib.Path(path).stem, "source": source}
+    start = time.time()
+    with tempfile.TemporaryDirectory() as where:
+        for phase in ("full", "continued"):
+            argv = [sys.executable, __file__, "--child", phase, source, path, device, where]
+            try:
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=time_limit, check=False)
+            except subprocess.TimeoutExpired:
+                row.update(result="skipped" if phase == "full" else "fail", why=f"{phase}: over {time_limit} s")
+                break
+            if done.returncode != 0:
+                last = (done.stderr.strip().splitlines() or ["?"])[-1][:200]
+                row.update(result="error" if phase == "full" else "fail", why=f"{phase}: {last}")
+                break
+            data = json.loads((pathlib.Path(where) / f"{phase}.json").read_text())
+            data["u"] = np.load(pathlib.Path(where) / f"{phase}_u.npy")
+            if phase == "full":
+                full = data
+                row["steps"] = full["steps"]
+                if full["middle"] is None:
+                    row.update(result="skipped", why=f"{full['steps']} converged time steps")
+                    break
+                row.update(middle=full["middle"], reforms=full["reforms"], dtol=full["dtol"])
+                if full["linear_solver"] != "auto":
+                    row["linear_solver"] = full["linear_solver"]
+            else:
+                row.update(compare(full, data, device))
+    row["seconds"] = round(time.time() - start, 1)
+    return row
+
+
+def jobs(suite: str | None, only: list | None) -> list:
+    out = [("small", str(p)) for p in sorted(SMALL.glob("*.feb"))]
+    if suite:
+        rows = json.loads(SCOREBOARD.read_text())["rows"]
+        ran = sorted(r["name"] for r in rows if "result" in r and r.get("steps", 0) >= MIN_STEPS)
+        out += [("suite", str(pathlib.Path(suite) / "Verify" / f"{name}.feb")) for name in ran]
+    if only:
+        out = [j for j in out if pathlib.Path(j[1]).stem in only]
+    return out
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--child":
+        child(*sys.argv[2:7])
+        return 0
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--device", default="cpu", help='"cpu" or "cuda:0"; several, comma separated, share the inputs')
+    p.add_argument("--suite", default=os.environ.get("FEBIO_TEST_SUITE"), help="the checkout (or FEBIO_TEST_SUITE)")
+    p.add_argument("--workers", type=int, default=4, help="inputs at once")
+    p.add_argument("--time-limit", type=int, default=300, help="seconds per process")
+    p.add_argument("--only", nargs="+", metavar="NAME", help="these inputs only")
+    p.add_argument("--json", help="write the table to this file")
+    p.add_argument(
+        "--update",
+        metavar="FILE",
+        help="a table written by --json earlier: run the inputs of --only again and replace their rows in it, "
+        "each marked with the commit it was run at",
+    )
+    a = p.parse_args()
+    if a.update and not a.only:
+        p.error("--update reruns the inputs of --only")
+    todo = jobs(a.suite, a.only)
+    devices = a.device.split(",")
+    rows = []
+    with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
+        futures = [pool.submit(one, j, devices[k % len(devices)], a.time_limit) for k, j in enumerate(todo)]
+        for future in concurrent.futures.as_completed(futures):
+            row = future.result()
+            rows.append(row)
+            print(f"{row['source']:5} {row['name']:40} {row['result']:7} {row.get('why', '')}", flush=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if a.update:
+        # The table as it was, with the rows run here in place of theirs.
+        record = json.loads(pathlib.Path(a.update).read_text())
+        for row in rows:
+            row["commit"] = head
+        again = {(r["source"], r["name"]) for r in rows}
+        rows = [r for r in record["rows"] if (r["source"], r["name"]) not in again] + rows
+    rows.sort(key=lambda r: (r["source"], r["name"]))
+    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "skipped")}
+    print("totals:", ", ".join(f"{v} {k}" for k, v in counts.items()))
+    for r in rows:
+        if r["result"] == "fail":
+            print(f"  fail  {r['source']}/{r['name']}: {r['why']}")
+    if a.update:
+        record.update(totals=counts, rows=rows)
+        pathlib.Path(a.update).write_text(json.dumps(record, indent=1) + "\n")
+    if a.json:
+        record = {"commit": head, "device": a.device, "totals": counts, "rows": rows}
+        pathlib.Path(a.json).write_text(json.dumps(record, indent=1) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

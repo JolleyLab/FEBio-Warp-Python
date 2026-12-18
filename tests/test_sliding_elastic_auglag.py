@@ -333,15 +333,19 @@ class Multipliers(unittest.TestCase):
         np.testing.assert_array_equal(term.multiplier.numpy(), lm)
         term.set_restart_data(None, self.state)
         self.assertFalse(term.multiplier.numpy().any())
-        term.set_restart_data({"multiplier": lm}, self.state)
+        record = term.restart_data()
+        term.set_restart_data({**record, "multiplier": lm}, self.state)
         np.testing.assert_array_equal(term.multiplier.numpy(), lm)
 
-    def test_penalty_form_has_none(self):
+    def test_penalty_form_keeps_the_projection_only(self):
+        # The penalty form has no multipliers, but its record keeps the
+        # projection of each point, as FEBio's dump does (restart.md,
+        # section 13, F1).
         _, model = load("se_patch_to_target")
         system = build_system(model, device=DEVICE)
         term = next(t for t in system.all_terms if isinstance(t, SlidingElastic))
         self.assertNotIsInstance(term, SlidingElasticAugmented)
-        self.assertIsNone(term.restart_data())
+        self.assertEqual(sorted(term.restart_data()), ["facet", "where"])
 
     def test_update_on_every_pass_and_the_norms(self):
         term = self.term

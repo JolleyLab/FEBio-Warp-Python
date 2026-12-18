@@ -116,9 +116,11 @@ def _shapes(shapes: dict | None) -> dict:
 def history_terms(system: System) -> list:
     """The terms of `system` that keep history, as [name, kind, {key: shape}]
     in the order of the system: the keys and shapes a State read onto the
-    term must hold (`Term.history_shapes`)."""
+    term must hold (`Term.history_shapes`). A term is named by its key in a
+    restart record (`System.restart_keys`)."""
+    keys = system.restart_keys()
     return [
-        [term.name, type(term).__name__, _shapes(term.history_shapes())]
+        [keys[id(term)], type(term).__name__, _shapes(term.history_shapes())]
         for term in system.all_terms
         if term.has_history()
     ]
@@ -133,14 +135,16 @@ def structure(system: System, record: RestartRecord | None = None) -> dict:
     terms of the system that keep history."""
     model, fields = system.model, system.fields
     if record is not None:
-        kinds = {term.name: type(term).__name__ for term in system.all_terms}
+        keys = system.restart_keys()
+        kinds = {keys[id(term)]: type(term).__name__ for term in system.all_terms}
         terms = [
             [name, kinds.get(name, "?"), {key: list(np.shape(v)) for key, v in data.items()}]
             for name, data in record.terms.items()
         ]
     else:
         terms = history_terms(system)
-    by_name = {term.name: term for term in system.all_terms}
+    keys = system.restart_keys()
+    by_name = {keys[id(term)]: term for term in system.all_terms}
     layouts = {name: _layout(by_name[name], model) for name, _, _ in terms if name in by_name}
     parts = {
         "nodes": {"count": int(len(model.mesh.node_ids)), "ids": _digest(model.mesh.node_ids)},
@@ -319,7 +323,8 @@ def _check_terms(path, system: System, step: int, terms: dict, kinds: dict | Non
     when a run from the State needs its history (`restart_record`); a term
     that first acts in a step after the State's starts afresh there.
     """
-    by_name = {term.name: term for term in system.all_terms}
+    keys = system.restart_keys()
+    by_name = {keys[id(term)]: term for term in system.all_terms}
     for name, data in terms.items():
         term = by_name.get(name)
         if term is None:
@@ -344,13 +349,13 @@ def _check_terms(path, system: System, step: int, terms: dict, kinds: dict | Non
                     f"and {list(now[key])} in the model"
                 )
     for term in system.all_terms:
-        if term.name in terms or not term.has_history():
+        if keys[id(term)] in terms or not term.has_history():
             continue
         steps = term.steps
         needed = steps is None or (min(steps) <= step <= max(steps))
         if needed:
             raise ValueError(
-                f"{path}: {term.name!r} keeps history and acts at the state's step ({step}) or before and after "
+                f"{path}: {keys[id(term)]!r} keeps history and acts at the state's step ({step}) or before and after "
                 "it, but the state has none of it"
             )
 
