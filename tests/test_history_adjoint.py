@@ -374,5 +374,57 @@ class AcrossARestart(unittest.TestCase):
         run_gradient(self.system, states, self.problem.seeds())
 
 
+class ForwardAcrossARestart(unittest.TestCase):
+    """R12 of docs/design/restart.md: the forward sweep (`run_sensitivity`)
+    over the same States as `AcrossARestart`, refused by the same check
+    (`_check_history_passes`) and with the same message.
+
+    Before the refusal (measured on the CPU, the column of t2 on
+    `ve_block_relax`, whose largest entry at the last state is 1.031e-4 from
+    the uninterrupted run, held to 1e-6 against a difference of runs in
+    `ForwardSweep`): a list with a State read from a file in place of the one
+    it was written from returned a column with largest entry 8.81e-5, off by
+    1.51e-5 (15 %), and a list starting at that State returned one of
+    7.07e-6, off by 1.05e-4; both without a word, the sweep going on from
+    the file's State as from virgin material. A list across a restart in
+    memory raised that a State was left out, which none was."""
+
+    def setUp(self):
+        self.problem = Problem("ve_block_relax")
+        self.system = self.problem.system
+        self.states = self.problem.run()
+        directions, _ = unit_directions(self.system)
+        self.t2 = directions[4:5]
+
+    def assert_refused(self, states):
+        with self.assertRaisesRegex(NotImplementedError, r"run_sensitivity(.|\n)*restart(.|\n)*keep_states=True") as c:
+            run_sensitivity(self.system, states, self.t2)
+        self.assertIn(repr(self.problem.domain.name), str(c.exception))
+
+    def test_states_that_span_a_restart(self):
+        _, continued = run(self.system, start=self.states[MIDDLE - 2], keep_states=True)
+        self.assert_refused([*self.states[: MIDDLE - 1], *continued])
+        self.assert_refused(continued)
+
+    def test_states_from_a_file(self):
+        for system in (self.system, None):
+            with self.subTest(fingerprint=system is not None), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "state.npz"
+                write_state(path, self.states[MIDDLE - 2], system)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    start = read_state(path, self.system)
+                _, continued = run(self.system, start=start, keep_states=True)
+                self.assert_refused([*self.states[: MIDDLE - 2], start, *continued])
+                self.assert_refused([start, *continued])
+
+    def test_an_uninterrupted_run_is_not_refused(self):
+        """And its column is that of a first run, to the last bit."""
+        right = run_sensitivity(self.system, self.states, self.t2)[-1]
+        again = run_sensitivity(self.system, self.problem.run(), self.t2)[-1]
+        self.assertGreater(abs(right).max(), 0.0)
+        np.testing.assert_array_equal(again, right)
+
+
 if __name__ == "__main__":
     unittest.main()

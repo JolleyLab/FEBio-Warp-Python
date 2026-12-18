@@ -135,18 +135,23 @@ def _history_terms(system: System) -> list:
     return [term for term in system.terms if getattr(term, "history", False)]
 
 
-def _across_a_restart(name: str, how: str) -> NotImplementedError:
+def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
     return NotImplementedError(
-        f"run_gradient: the States {how}, and {name!r} has history. A continued run "
+        f"{sweep}: the States {how}, and {name!r} has history. A continued run "
         "(run(system, start=state), from a kept State or one read from a file) restores the history by value, "
-        "so the reverse sweep cannot carry its derivative back across the restart. Gradients across a "
+        "so the sweep cannot carry its derivative across the restart. Gradients across a "
         "restart are not built (docs/design/restart.md). Run the model again from its start without "
         "interruption, run(system, keep_states=True), and pass every State that run keeps."
     )
 
 
-def _check_history_passes(states: list, with_history: list) -> None:
+def _check_history_passes(states: list, with_history: list, sweep: str = "run_gradient") -> None:
     """Refuse a list of States the history does not pass through.
+
+    Shared by the reverse sweep (`run_gradient`, D9 of Handoff BG) and the
+    forward sweep (`forward.run_sensitivity`, R12 of docs/design/restart.md),
+    which carry the history through the same States in the two directions;
+    `sweep` is the name the messages give.
 
     The sweep carries the derivative of the history from the State that
     ended with an array to the State that started from it, so the history
@@ -172,7 +177,7 @@ def _check_history_passes(states: list, with_history: list) -> None:
     first = states[0]
     if first.step != 0 or first.time != 0.0:
         raise _across_a_restart(
-            with_history[0].name, "do not start at time zero (a continued run, or a State read from a file)"
+            with_history[0].name, "do not start at time zero (a continued run, or a State read from a file)", sweep
         )
     for term in with_history:
         name, last = term.name, 0  # index of the State that last ended with history of the term
@@ -189,9 +194,9 @@ def _check_history_passes(states: list, with_history: list) -> None:
                     if record.get("committed") is not None:
                         kept.append(record["committed"])
                 if any(np.array_equal(started, values) for values in kept):
-                    raise _across_a_restart(name, f"span a restart (before state {k}, time {states[k].time:g})")
+                    raise _across_a_restart(name, f"span a restart (before state {k}, time {states[k].time:g})", sweep)
                 raise ValueError(
-                    f"run_gradient needs every converged state of the run, in order: the history of {name!r} "
+                    f"{sweep} needs every converged state of the run, in order: the history of {name!r} "
                     "does not pass from one state to the next"
                 )
             last = k
