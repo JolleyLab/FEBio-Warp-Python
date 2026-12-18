@@ -187,20 +187,34 @@ def outcome(make, fault=None):
 
 def differences(a, b):
     """Where runs `a` and `b` differ, on the CPU to the last bit: a list of
-    what differs, empty when they agree."""
+    what differs, empty when they agree.
+
+    On a device an iteration count can move by one from run to run where a
+    convergence test is met by a small margin, and with an automatic time
+    stepper the time steps after it are then other ones (as between two
+    runs without a fault; tests/test_restart.py). There the states are
+    compared to round-off until the first whose count differs by one; a
+    count that differs by more is a difference."""
     (ra, sa, _), (rb, sb, _) = a, b
+    if CUDA:
+        scale = max(*(float(np.abs(s.u.numpy()).max()) for s in sa), 1e-300)
+        for k, (x, y) in enumerate(zip(sa, sb)):
+            if abs(x.time - y.time) > 1e-12 * max(abs(y.time), 1.0):
+                return [f"state {k}: the time, {x.time:g} and {y.time:g}"]
+            if np.abs(x.u.numpy() - y.u.numpy()).max() > SAME * scale:
+                return [f"state {k} at time {x.time:g}: u"]
+            if k > 0 and abs(ra.iterations[k - 1] - rb.iterations[k - 1]) > 1:
+                return [f"state {k}: the iterations, {ra.iterations[k - 1]} and {rb.iterations[k - 1]}"]
+            if k > 0 and ra.iterations[k - 1] != rb.iterations[k - 1]:
+                break
+        return []
     if [s.time for s in sa] != [s.time for s in sb]:
         return ["the times of the converged states"]
-    if not CUDA and ra.iterations != rb.iterations:
+    if ra.iterations != rb.iterations:
         return [f"the iterations: {ra.iterations} and {rb.iterations}"]
-    scale = max(*(float(np.abs(s.u.numpy()).max()) for s in sa), 1e-300)
     out = []
     for k, (x, y) in enumerate(zip(sa, sb, strict=True)):
         where = f"state {k} at time {x.time:g}"
-        if CUDA:
-            if np.abs(x.u.numpy() - y.u.numpy()).max() > SAME * scale:
-                out.append(f"{where}: u")
-            continue
         if not np.array_equal(x.u.numpy(), y.u.numpy()):
             out.append(f"{where}: u")
         if sorted(x.restart.terms) != sorted(y.restart.terms):
