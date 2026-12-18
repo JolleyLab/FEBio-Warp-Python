@@ -166,6 +166,68 @@ class History(unittest.TestCase):
             read_state(path, system_of(feb))
 
 
+def reversed_surface(feb_text, name):
+    """The input with the facets of the surface `name` in the reverse order:
+    the same surface, the facets numbered otherwise."""
+    block = re.search(rf'(<Surface name="{name}">)(.*?)(</Surface>)', feb_text, flags=re.DOTALL)
+    facets = re.findall(r"\s*<\w+ id=\"\d+\">[\d,]+</\w+>", block.group(2))
+    bodies = [re.sub(r'id="\d+"', f'id="{k + 1}"', f) for k, f in enumerate(reversed(facets))]
+    changed = feb_text.replace(block.group(0), block.group(1) + "".join(bodies) + "\n\t\t" + block.group(3), 1)
+    assert changed != feb_text
+    return changed
+
+
+#: Tied elastic contact: its anchors are history from the first update on.
+TIED = "te_blocks"
+
+
+class Layout(unittest.TestCase):
+    """What a term's history is indexed by, and its keys (the review of
+    BG3): the order of a surface's facets, the shapes a term expects
+    before it is activated, and the keys of its arrays."""
+
+    def test_the_facets_of_a_sticky_surface_in_another_order(self):
+        """The anchors point at facets by number: with the facets of either
+        surface in the reverse order they point at other facets."""
+        feb = text(STICKY)
+        path, _ = last_state(feb, folder(self))
+        for name in ("block_top", "slab_bottom"):
+            with self.subTest(surface=name):
+                with self.assertRaisesRegex(ValueError, f"the surface '{name}' of 'hold' has other facets"):
+                    read_state(path, system_of(reversed_surface(feb, name)))
+
+    def test_tied_elastic_shapes_on_a_fresh_system(self):
+        """A tied interface keeps no arrays before its first update, so the
+        shapes of a file were not checked on a system that has not run."""
+        feb = text(TIED)
+        changed = feb.replace('<quad4 id="6">29,30,26,25</quad4>', "", 1)
+        self.assertNotEqual(changed, feb)
+        path, _ = last_state(feb, folder(self), fingerprint=False)
+        with self.assertRaisesRegex(ValueError, r"the history 'facet' of 'tie' has the shape \[\d+\] in the state"):
+            read_state(path, system_of(changed))
+
+    def test_a_history_key_the_file_lacks_or_renames(self):
+        """A key the file lacks would leave the term's array as built."""
+        feb = text(STICKY)
+        system, _, states = end_of(feb)
+        where = folder(self)
+        for change in ("lacks", "renames"):
+            with self.subTest(change):
+                state = states[-1]
+                kept = dict(state.restart.terms["hold"])
+                data = dict(kept)
+                values = data.pop("where")
+                if change == "renames":
+                    data["position"] = values
+                state.restart.terms["hold"] = data
+                try:
+                    path = write_state(where / f"{change}.npz", state, system)
+                finally:
+                    state.restart.terms["hold"] = kept
+                with self.assertRaisesRegex(ValueError, "'hold'.*'where'"):
+                    read_state(path, system_of(feb))
+
+
 class Fingerprint(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -207,9 +269,9 @@ class Fingerprint(unittest.TestCase):
         feb = text(STICKY)
         changed = feb.replace('<quad4 id="4">73,74,77,76</quad4>', "", 1)
         self.assertNotEqual(changed, feb)
-        self.refused(
-            changed, r"the history 'facet' of 'hold' has the shape \[\d+\] in the state and \[\d+\] in the model"
-        )
+        # Named by the layout of the term, which the fingerprint checks first;
+        # the shapes alone are checked in `History`.
+        self.refused(changed, "the surface 'block_top' of 'hold' has other facets")
 
     def test_a_dtol_differs(self):
         self.accepted(text(STICKY).replace("<dtol>", "<dtol>0.5e", 1).replace("0.5e1e-", "0.5e-", 1))
@@ -274,6 +336,29 @@ class Provenance(unittest.TestCase):
         self.assertTrue(facts["failed"])
         self.assertIn("commit", facts)
         self.assertFalse(read_provenance(write_state(where / "b.npz", states[-1], system))["failed"])
+
+    def test_the_commit_is_the_package_s_own(self):
+        """The commit of the checkout whose src/febio_warp is the package;
+        none for a package installed inside a checkout of another
+        repository (the review of BG3)."""
+        import subprocess
+
+        from febio_warp.io.state_file import _PACKAGE, _commit
+
+        root = pathlib.Path(__file__).resolve().parents[1]
+        if (root / "src" / "febio_warp").resolve() == _PACKAGE:
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False)
+            if head.returncode == 0:
+                self.assertEqual(_commit(_PACKAGE), head.stdout.strip())
+        other = folder(self)
+        installed = other / ".venv" / "lib" / "site-packages" / "febio_warp"
+        installed.mkdir(parents=True)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        (other / "a.txt").write_text("another project")
+        subprocess.run([*git, "-C", str(other), "add", "a.txt"], check=True)
+        subprocess.run([*git, "-C", str(other), "commit", "-q", "-m", "a"], check=True)
+        self.assertIsNone(_commit(installed.resolve()))
 
 
 def sticky_with_a_relative_step():

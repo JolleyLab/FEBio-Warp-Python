@@ -19,6 +19,7 @@ On a static case with a contact potential, a dynamic case with an automatic
 time stepper, a case with sticky contact and a case with beams.
 """
 
+import io
 import os
 import pathlib
 import re
@@ -28,15 +29,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import warp as wp
 from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
-from febio_warp.io import read_feb
+from febio_warp.io import read_feb, write_xplt
 from febio_warp.io.state_file import read_state
 from febio_warp.io.xplt import read_xplt
+from febio_warp.output.logdata import write_logfile
+from febio_warp.results import Results
 
 wp.config.quiet = True
 
@@ -132,6 +136,72 @@ class KilledAndRestarted(unittest.TestCase):
     @comprehensive_tier("three more cases of the kill and restart, each three processes")
     def test_beams(self):
         self.check("beams", (CASES / "bm_cantilever_3d.feb").read_text(), kill_after=5)
+
+
+class _Halfway:
+    """A file that takes half of what is written to it and is then stopped,
+    as a process killed in the middle of the write."""
+
+    def __init__(self, file):
+        self.file = file
+
+    def write(self, data):
+        self.file.write(data[: len(data) // 2])
+        self.file.flush()
+        raise KeyboardInterrupt
+
+    def __getattr__(self, name):
+        return getattr(self.file, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.file.close()
+
+
+class KilledInTheMiddleOfAWrite(unittest.TestCase):
+    """The plot file and log data a dump writes beside the State (the review
+    of BG3): a write stopped half way leaves the file as it was before. Both
+    the plain write of a file and the temporary file of io/atomic.py open it
+    through `io.open`, which is stopped here after half of the bytes; a kill
+    by a signal at that moment cannot be timed from a test."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = read_feb(CASES / "bk_two_step_fix.feb")
+        cls.results = run(build_system(cls.model, device=DEVICE))
+
+    def stopped(self, write, path):
+        real = io.open
+
+        def opening(file, mode="r", *args, **kwargs):
+            opened = real(file, mode, *args, **kwargs)
+            return _Halfway(opened) if "w" in mode else opened
+
+        with mock.patch("io.open", opening), self.assertRaises(KeyboardInterrupt):
+            write()
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")), [])
+
+    def test_the_plot_file(self):
+        where = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, where)
+        path = where / "run.xplt"
+        before = Results(states=self.results.states[:3])
+        write_xplt(self.model, before, path)
+        self.stopped(lambda: write_xplt(self.model, self.results, path), path)
+        self.assertEqual(len(read_xplt(str(path)).states), 3)
+
+    def test_the_log_data(self):
+        where = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, where)
+        path = where / "run.log"
+        before = Results(states=self.results.states[:3], log_states=self.results.log_states[:3])
+        written = write_logfile(self.model, before, path, overwrite=True)
+        texts = {p: p.read_text() for p in written}
+        self.stopped(lambda: write_logfile(self.model, self.results, path, overwrite=True), path)
+        for p, text in texts.items():
+            self.assertEqual(p.read_text(), text, p.name)
 
 
 if __name__ == "__main__":

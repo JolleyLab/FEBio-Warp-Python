@@ -423,6 +423,15 @@ class Term:
         term whose history begins only when it is activated says so itself."""
         return self.restart_data() is not None
 
+    def history_shapes(self) -> dict | None:
+        """The keys and shapes of the arrays `restart_data` gives, which a
+        State read onto the term must hold (io/state_file.py, `read_state`):
+        {key: shape}, or None for a term that keeps nothing. By default those
+        of `restart_data` now; a term whose history begins only when it is
+        activated gives them before that itself."""
+        data = self.restart_data()
+        return None if data is None else {key: tuple(np.shape(v)) for key, v in data.items()}
+
     def set_restart_data(self, data: dict | None, state: State) -> None:
         """Put back what `restart_data` gave, for a run that continues from
         the converged `state`. None for a term that did not act at `state`:
