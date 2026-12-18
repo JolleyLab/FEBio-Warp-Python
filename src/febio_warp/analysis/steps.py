@@ -1516,13 +1516,24 @@ def _surface_owners(system: System) -> dict:
     those of each step (a surface load before a contact interface, as the
     sections come in a FEBio 4 file), and FEMesh::FindSurface returns the
     first of a name. A contact interface is matched to its term by its name
-    (or its surface pair where it has none), the first term of that name.
-    Names no record gives are left to the term that has them."""
+    (or its surface pair where it has none): the k-th interface of a name to
+    the k-th contact term of that name, in the order both are made, or to
+    the first where there are fewer terms of the name than interfaces. Names
+    no record gives are left to the term that has them.
+
+    By name alone (the first term of the name for every interface), a second
+    interface of one name on a surface pair of its own gave its surfaces to
+    the first interface, which has no values on them, and they had none.
+    FEBio finds the values of a surface through the interface that made it.
+    Several interfaces of one name on one surface pair (one per step, as
+    FEBio Studio writes the mini clip) are matched as before: the surfaces
+    go to the first of them, the first claim of a surface name."""
     cached = getattr(system, "_owners_of_surfaces", None)
     if cached is not None:
         return cached
     model = system.model
     claims = []
+    seen = {}  # interface name -> how many interfaces of the name came before
     for section in [(model.boundary, model.loads, model.contact)] + [
         (s.boundary, s.loads, s.contact) for s in model.steps
     ]:
@@ -1531,16 +1542,24 @@ def _surface_owners(system: System) -> dict:
             if r.attrs.get("surface"):
                 claims.append((r.attrs["surface"], None))
         for r in contact:
+            interface = r.name or r.attrs.get("surface_pair", "")
+            k = seen.get(interface, 0)
+            seen[interface] = k + 1
             for name in model.mesh.surface_pair(r.attrs.get("surface_pair")) or ():
-                claims.append((name, r.name or r.attrs.get("surface_pair", "")))
+                claims.append((name, (interface, k)))
     by_name = {}
     contact_terms = [t for t in system.all_terms if getattr(t, "element_type", "") == "contact"]
     for term in contact_terms:
-        by_name.setdefault(getattr(term, "name", None), term)
+        by_name.setdefault(getattr(term, "name", None), []).append(term)
+
+    def term_of(interface, k):
+        terms = by_name.get(interface)
+        return None if not terms else terms[k] if k < len(terms) else terms[0]
+
     owners = {}
     for surface, interface in claims:
         if surface not in owners:
-            owners[surface] = None if interface is None else by_name.get(interface)
+            owners[surface] = None if interface is None else term_of(*interface)
     for term in contact_terms:
         for name in getattr(term, "surface_names", ()) or ():
             owners.setdefault(name, term)
@@ -1650,6 +1669,7 @@ def collect(system: System, state: State, iterations: int = 0, initial: bool = F
     # on a surface of the same name acts (seen in FEBio develop a2a2bdac on
     # the mini clip).
     owner = _surface_owners(system)
+    keys = system.restart_keys()
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
             # FEBio's surface outputs of the interface, by surface name,
@@ -1661,7 +1681,10 @@ def collect(system: System, state: State, iterations: int = 0, initial: bool = F
                 for name, values in term.surface_data(state).items():
                     if owner.get(name, term) is term:  # see _surface_owners
                         out.surface.setdefault(name, {}).update(values)
-            out.contact[term.name] = term.results()
+            # By restart key: the interface's name, numbered from the second
+            # of one name (System.restart_keys). By name alone, two
+            # interfaces of one name that act together kept one entry.
+            out.contact[keys[id(term)]] = term.results()
             continue
         if isinstance(term, rigid.FixedRigidPart):
             # A rigid part has no stress or strain in FEBio's plot file

@@ -42,9 +42,11 @@ The anchors and the State
     the state being solved and those of the last converged state; a kept
     State carries them as host arrays in its restart record,
 
-        state.restart.terms[term.name] == {"facet": (P,) int32, "where": (P, 2) float64}
+        state.restart.terms[key] == {"facet": (P,) int32, "where": (P, 2) float64}
 
-    in the order of `primary_nodes` (Term.restart_data, set_restart_data).
+    by the term's key of System.restart_keys (its name where no other
+    term has it), in the order of `primary_nodes` (Term.restart_data,
+    set_restart_data).
     With `augmented` (sticky by augmented Lagrangian) the term also keeps a
     Lagrange multiplier per point, added to the traction (t = Lm + penalty
     g) and kept and restored with the anchors, under the key "multiplier",

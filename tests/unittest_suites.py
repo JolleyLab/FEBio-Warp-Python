@@ -214,6 +214,7 @@ DOMAINS = {
         "test_idle_dynamic_step.py",
         "test_initial_conditions.py",
         "test_rigid_dynamics.py",
+        "test_name_keys.py",
     ),
     "sensitivity": (
         "test_finesse_gradients.py",

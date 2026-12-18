@@ -791,6 +791,13 @@ class System:
         sign = np.zeros(self.block_count)
         scaled = np.zeros(self.block_count)
         live = np.zeros(self.block_count)
+        # The blocks of each term with mass, by its restart key: a damping
+        # load names parts, and a part's key is its name (part names are
+        # unique, and the parts come first in `all_terms`). By name alone, a
+        # part named "rigid bodies" met the term of the rigid bodies, which
+        # has that name too and comes later, and the load acted on the rigid
+        # bodies in place of the part.
+        keys = self.restart_keys()
         slices = {}
         offset = 0
         for term in self.all_terms:
@@ -801,7 +808,7 @@ class System:
                 sign[offset:end] = term.body_force_stiffness_sign
                 scaled[offset:end] = 1.0 if term.body_force_stiffness_alpha_f else 0.0
                 live[offset:end] = 1.0 if term.static_velocity_update else 0.0
-                slices[term.name] = slice(offset, end)
+                slices[keys[id(term)]] = slice(offset, end)
             offset = end
         self.time_integration = time_integration
         self.mass = wp.array(mass, dtype=wp.float64, device=self.device, requires_grad=True)
@@ -1249,16 +1256,21 @@ class System:
         wp.launch(_mask_vector, dim=self.n, inputs=[x, self.free], device=self.device)
 
     def parameters(self) -> dict:
-        """All differentiable parameter arrays, keyed "term name.parameter set".
+        """All differentiable parameter arrays, keyed "term key.parameter set".
 
-        A term that holds several named groups gives full names itself (the
-        springs of a model: "discrete set name.material"); see
+        The term key is that of `restart_keys`: the term's name, and for the
+        second and later terms of one name the name with " #2", " #3" and so
+        on (three contact interfaces named "ContactPotential4" in an input of
+        FEBio Studio give "ContactPotential4.kc", "ContactPotential4 #2.kc",
+        ...). A term that holds several named groups gives full names itself
+        (the springs of a model: "discrete set name.material"); see
         `qualified_parameters` on the term."""
         out = {}
+        keys = self.restart_keys()
         for term in self.all_terms:
             qualified = getattr(term, "qualified_parameters", False)
             for key, array in term.parameters().items():
-                name = key if qualified else f"{term.name}.{key}"
+                name = key if qualified else f"{keys[id(term)]}.{key}"
                 if name in out:
                     raise ValueError(
                         f"two parameter arrays are named {name!r}; part and discrete set names must differ"

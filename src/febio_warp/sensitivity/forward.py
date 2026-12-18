@@ -339,10 +339,11 @@ class _Directions:
         # Which term holds each array (by the names of System.parameters),
         # which terms' mass follows their parameters, and the damping loads.
         self.owner, own_key = {}, {}
+        term_keys = system.restart_keys()
         for term in system.all_terms:
             qualified = getattr(term, "qualified_parameters", False)
             for key in term.parameters():
-                name = key if qualified else f"{term.name}.{key}"
+                name = key if qualified else f"{term_keys[id(term)]}.{key}"
                 self.owner[name], own_key[name] = term, key
         # For sharing: the entries each direction acts on, where its term
         # states them (Term.parameter_entries). A direction over one array
