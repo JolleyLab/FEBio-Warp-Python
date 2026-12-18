@@ -243,8 +243,7 @@ stiffness 3.8 → 0.73 s, residual 2.2 → 0.22 s, serialization 1.7 → 0.25 s
 | Solve | 841 | 0.52 | 0.6 |
 
 - A new analysis before every factorization (143 reformations + 6 retried
-  steps): 78 % of the linear solver. The plugin calls the analysis in
-  `PreProcess`, which FEBio runs on each matrix rebuild. FEBio-Warp on this
+  steps): 78 % of the linear solver. FEBio-Warp on this
   model: 87 analyses for 167 factorizations plain, 31 lazy (Matt's
   `av_valve_speed.pdf`).
 - cuDSS analysis kernels are about 2.7 s of the 6.6 s; the rest is host
