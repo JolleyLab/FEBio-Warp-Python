@@ -38,6 +38,7 @@ runs; static, dynamic and through cut time steps.
 import pathlib
 import tempfile
 import unittest
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -352,14 +353,19 @@ class AcrossARestart(unittest.TestCase):
         self.assert_refused([*self.states[: MIDDLE - 1], *continued])
 
     def test_states_from_a_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "state.npz"
-            write_state(path, self.states[MIDDLE - 2])
-            start = read_state(path, self.system)
-        _, continued = run(self.system, start=start, keep_states=True)
-        # In place of the State it was written from, and as the first State.
-        self.assert_refused([*self.states[: MIDDLE - 2], start, *continued])
-        self.assert_refused([start, *continued])
+        # A file with the structure of the system (state file version 2), and
+        # one without (read with the checks of version 1).
+        for system in (self.system, None):
+            with self.subTest(fingerprint=system is not None), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "state.npz"
+                write_state(path, self.states[MIDDLE - 2], system)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    start = read_state(path, self.system)
+                _, continued = run(self.system, start=start, keep_states=True)
+                # In place of the State it was written from, and as the first State.
+                self.assert_refused([*self.states[: MIDDLE - 2], start, *continued])
+                self.assert_refused([start, *continued])
 
     def test_an_uninterrupted_run_is_not_refused(self):
         """A second run of the same system is not a restart (the domain

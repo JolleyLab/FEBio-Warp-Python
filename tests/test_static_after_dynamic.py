@@ -208,7 +208,7 @@ class StateOfAStaticStep(unittest.TestCase):
         first = SMALL["sh_two_step_dynamic_static"][1]
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.npz")
-            write_state(path, states[first])
+            write_state(path, states[first], system)
             _, model = load("sh_two_step_dynamic_static")
             fresh = build_system(model, device=DEVICE, **FEBIO_4_13)
             start = read_state(path, fresh)

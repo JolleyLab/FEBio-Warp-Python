@@ -60,6 +60,19 @@ class Load(unittest.TestCase):
         self.assertEqual(run.control, {"dtol": 1e-4, "etol": 1e-4, "dtmax": 0.02})
         self.assertEqual(run.output, self.dir / "out" / "r.xplt")
 
+    def test_dump_and_restart(self):
+        """--dump and --restart as keys: a stride (true for 1), and a State
+        file relative to the run file."""
+        run = load(self.write(f'input = "{RETRY}"\ndump = true\nrestart = "out/r.dump.npz"\n'))
+        self.assertEqual((run.dump, run.restart), (1, self.dir / "out" / "r.dump.npz"))
+        self.assertEqual(load(self.write(f'input = "{RETRY}"\ndump = 5\n')).dump, 5)
+        self.assertIsNone(load(self.write(f'input = "{RETRY}"\ndump = false\n')).dump)
+        for text in (f'input = "{RETRY}"\ndump = 0\n', f'input = "{RETRY}"\ndump = "often"\n'):
+            with self.assertRaisesRegex(RunFileError, "dump must be"):
+                load(self.write(text))
+        with self.assertRaisesRegex(RunFileError, "restart must be a string"):
+            load(self.write(f'input = "{RETRY}"\nrestart = 3\n'))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)

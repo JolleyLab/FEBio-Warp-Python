@@ -94,6 +94,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..io.atomic import replace_file
+
 # Order of the six components of a symmetric tensor in the results
 # (FEBio's mat3ds order: xx, yy, zz, xy, yz, xz).
 _SYMMETRIC = ("x", "y", "z", "xy", "yz", "xz")
@@ -712,14 +714,13 @@ def write_logfile(model, results, path, overwrite: bool = False) -> list:
                 files[record.number].append(text)
             else:
                 log.append(text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(log))
+    # Whole or not at all: a run with --dump rewrites them while it runs.
+    replace_file(path, "".join(log))
     written = [path]
     for record in records:
         if record.file:
             target = targets[record.number]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text("".join(files[record.number]))
+            replace_file(target, "".join(files[record.number]))
             written.append(target)
     return written
 

@@ -3,6 +3,7 @@
     python -m febio_warp inspect model.feb
     python -m febio_warp info [--json]
     python -m febio_warp run model.feb [-o model.xplt] [--vtkhdf model.vtkhdf]
+                                       [--dump [STRIDE]] [--restart FILE]
 
 `run` writes the plot file and, where the input has a <logfile>, its log
 data: a log file beside the plot file (the same name with .log) and the data
@@ -11,6 +12,20 @@ fails, is interrupted, receives a termination signal, or meets any other
 error) writes the plot file and log data of the states so far and its last
 converged State beside them, `<output stem>.failed.npz` (io/state_file.py,
 `read_state`), says so in one line, and exits with the error.
+
+With `--dump`, `run` writes the last converged State to `<output stem>.dump.npz`
+after every converged time step, or every STRIDE of them, replacing it each
+time (whole or not at all: a run killed outright leaves the last one written),
+and with it the plot file and log data of the states so far. With `--restart
+FILE` it continues from the State in FILE (a dump, a `.failed.npz`, or a file
+of `write_state`) to the end of the model's steps; the plot file and log data
+of that run hold the states after the State, by default in
+`<input stem>.restarted.xplt` and `.log`, and the run says once where the
+states before it are. The State must fit the model (io/state_file.py,
+`structure`): the controls, load curves and material constants may differ,
+and steps may have been added after the State's. FEBio's `-dump` and `-r`,
+with this package's own file (docs/design/restart.md, section 12). A run file
+has the same as the keys `dump` and `restart` (runfile.py).
 
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
@@ -66,7 +81,20 @@ def unused_areas(model) -> tuple:
     return tuple(unused)
 
 
-def write_partial(model, err, out, log_path) -> None:
+def earlier_plot_file(state_file) -> Path | None:
+    """The plot file beside a state file that `--dump` or a run that stopped
+    wrote: `<stem>.xplt` for `<stem>.dump.npz` and `<stem>.failed.npz`, if it
+    is there."""
+    path = Path(state_file)
+    name = path.name.removesuffix(".npz")
+    for marker in (".dump", ".failed"):
+        if name.endswith(marker):
+            candidate = path.with_name(name.removesuffix(marker) + ".xplt")
+            return candidate if candidate.is_file() else None
+    return None
+
+
+def write_partial(model, err, out, log_path, system=None, source=None) -> None:
     """What a run that did not end normally had: the plot file and the log
     data of its states, and its last converged State beside them as
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
@@ -87,7 +115,7 @@ def write_partial(model, err, out, log_path) -> None:
             written += [str(path) for path in write_logfile(model, results, log_path, overwrite=True)]
         if state is not None:
             failed = Path(out).with_suffix(".failed.npz")
-            write_state(failed, state)
+            write_state(failed, state, system, source=source, failed=True)
             written.append(f"{failed} with the last converged State, at time {state.time:g}")
     except Exception as failure:
         # The error of the run is the one that goes on; this one is said.
@@ -138,6 +166,25 @@ def main(argv=None):
                 "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
             )
             p.add_argument("--device", default=None, help='a Warp device, or "auto" (the first GPU, else the CPU)')
+            p.add_argument(
+                "--dump",
+                nargs="?",
+                type=int,
+                const=1,
+                default=None,
+                metavar="STRIDE",
+                help="write the last converged State to <output stem>.dump.npz after every converged time step, or "
+                "every STRIDE of them, replacing it each time, and with it the plot file and log data of the states "
+                "so far; --restart continues from it (FEBio's -dump, in this package's own file)",
+            )
+            p.add_argument(
+                "--restart",
+                default=None,
+                metavar="FILE",
+                help="continue from the State in FILE (a .dump.npz or .failed.npz, or one written by write_state) "
+                "to the end; the plot file and log data then hold the states after it, by default in "
+                "<input stem>.restarted.xplt (FEBio's -r, from this package's own file)",
+            )
             # One option per area where this code has a form of its own
             # beside FEBio's (analysis/choices.py). That module does not
             # import Warp, so listing the choices stays cheap.
@@ -265,12 +312,31 @@ def main(argv=None):
     # it names in the same folder.
     from .output.logdata import is_foreign_log, log_file_targets, log_records, write_logfile
 
+    dump = args.dump if args.dump is not None else (run_file.dump if run_file is not None else None)
+    restart = args.restart or (str(run_file.restart) if run_file is not None and run_file.restart else None)
+    if dump is not None and dump < 1:
+        print(f"--dump {dump}: the stride is a whole number from 1")
+        return 2
+    # The input the system was built from, whose sha256 a state file holds.
+    source = run_file.input if run_file is not None else Path(args.input)
     if args.output:
         out = args.output
     elif run_file is not None:
         out = str(run_file.output or run_file.path.with_suffix(".xplt"))
     else:
         out = str(Path(args.input).with_suffix(".xplt"))
+    earlier = None
+    if restart is not None:
+        earlier = earlier_plot_file(restart)
+        if not args.output and not (run_file is not None and run_file.output):
+            # The plot file of the run before keeps its states.
+            out = str(Path(out).with_name(Path(out).stem + ".restarted.xplt"))
+        if earlier is not None and Path(out).resolve() == earlier.resolve():
+            print(
+                f"--restart: {out} holds the states before {restart} and would be written over; "
+                "give another plot file with -o"
+            )
+            return 2
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     log_path = Path(out).with_suffix(".log")
     write_log = any(not r.problem for r in log_records(model))
@@ -292,16 +358,56 @@ def main(argv=None):
     def interrupted(signum, frame):
         raise KeyboardInterrupt(f"signal {signal.Signals(signum).name}")
 
+    start = None
+    if restart is not None:
+        from .io.state_file import read_state
+
+        try:
+            start = read_state(restart, system)
+        except (OSError, ValueError) as err:
+            print(f"--restart: {err}")
+            return 2
+        said = (
+            f"continuing from {restart} at time {start.time:g} (step {model.steps[start.step].id}): the plot file "
+            f"and log data of this run hold the states after it"
+        )
+        print(said + (f"; the states before it are in {earlier}" if earlier is not None else ""))
+    from .results import Results
+
+    results = Results(log_states=[])
+    on_state = None
+    if dump is not None:
+        from .io.state_file import write_state
+
+        dump_path = Path(out).with_suffix(".dump.npz")
+        steps_done = [0]
+
+        def on_state(state):
+            """--dump: the State, and the plot file and log data so far,
+            after every `dump` converged time steps (not the state at time
+            zero). The State is written whole or not at all (write_state)."""
+            if state.time == 0.0 and state.restart.completed == 0:
+                return
+            steps_done[0] += 1
+            if steps_done[0] % dump:
+                return
+            write_state(dump_path, state, system, source=source)
+            if results.states:
+                write_xplt(model, results, out)
+            if write_log:
+                write_logfile(model, results, log_path, overwrite=True)
+            print(f"dump: wrote {dump_path} at time {state.time:g}")
+
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
-        results = run(system, log=print, linear_solver=linear_solver)
+        results = run(system, log=print, linear_solver=linear_solver, start=start, on_state=on_state, results=results)
     except BaseException as err:
         # FEBio writes each state as it converges, so a failed run leaves a
         # plot file of the states before the failure. Here they are written
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
-        write_partial(model, err, out, log_path if write_log else None)
+        write_partial(model, err, out, log_path if write_log else None, system, source)
         raise
     finally:
         if on_main:

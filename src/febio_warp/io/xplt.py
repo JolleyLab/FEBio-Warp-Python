@@ -43,6 +43,7 @@ from ..output.registry import (  # noqa: F401  (the constants are part of this m
     produced,
 )
 from ..results import Results
+from .atomic import replace_file
 
 SIGNATURE = 0x00464542
 PLT_VERSION = 0x0035
@@ -797,4 +798,5 @@ def write_xplt(model_or_plotfile, results_or_path, path=None) -> None:
             w.end()
         w.end()
         w.end()
-    Path(path).write_bytes(bytes(w.out))
+    # Whole or not at all: a run with --dump rewrites it while it runs (io/atomic.py).
+    replace_file(path, bytes(w.out))
