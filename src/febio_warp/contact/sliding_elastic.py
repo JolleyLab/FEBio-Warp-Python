@@ -725,6 +725,10 @@ class SlidingElastic(Term):
         self.hit = wp.full(4 * self.count, -1, dtype=wp.int32, device=device)
         # Facet coordinates of each projection: where a quad4 target is met.
         self.where = wp.zeros(4 * self.count, dtype=wp.vec2d, device=device)
+        # The projection of the last converged state, which a retried time
+        # step and a continued run start from (`commit`, `rollback`,
+        # `restart_data`).
+        self._kept_projection = (wp.clone(self.hit), wp.clone(self.where))
         self.gap = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         self.pressure = wp.zeros(4 * self.count, dtype=wp.float64, device=device)
         self.area = wp.zeros(4 * self.count, dtype=wp.vec3d, device=device)
@@ -764,6 +768,44 @@ class SlidingElastic(Term):
             device=self.device,
         )
         return OK
+
+    def commit(self, trial_history: Any) -> None:
+        """Keep the projection of a converged time step."""
+        wp.copy(self._kept_projection[0], self.hit)
+        wp.copy(self._kept_projection[1], self.where)
+
+    def rollback(self) -> None:
+        """A failed time step attempt: the projection of the last converged
+        state, which FEBio's retry reads back from its dump (below). Found
+        by the guard of the standing restart tests (Handoff BG, part BG4):
+        without it a retry searches from where the failed attempt left the
+        points, and takes other iterations."""
+        wp.copy(self.hit, self._kept_projection[0])
+        wp.copy(self.where, self._kept_projection[1])
+
+    def restart_data(self) -> dict | None:
+        """The projection of each integration point at the last converged
+        state: its facet of the target (-1 for none) and the facet
+        coordinates. `_project` starts its search there in the next time
+        step, so a run continued without them starts from no projection and
+        takes another path, ending 1.5e-4 of the largest displacement away on
+        `se_al_dome_gaptol`. FEBio's dump keeps both:
+        FESlidingElasticInterface::Serialize writes the facet coordinates
+        with each point's data (m_rs) and the target element by
+        SerializeElementPointers (m_pme). Found by the standing restart
+        tests (Handoff BG, part BG4)."""
+        return {"facet": self._kept_projection[0].numpy().copy(), "where": self._kept_projection[1].numpy().copy()}
+
+    def set_restart_data(self, data: dict | None, state: State) -> None:
+        """The projection of the converged `state`; none for an interface
+        that does not act there (declared in a later step)."""
+        if data is None:
+            self.hit.fill_(-1)
+            self.where.zero_()
+        else:
+            self.hit.assign(data["facet"])
+            self.where.assign(data["where"])
+        self.commit(None)
 
     def _law(self):
         return [self.targets, self.hit, self.where, self.penalty, self.factor, self.multiplier, self.tension]
@@ -998,20 +1040,25 @@ class SlidingElasticAugmented(SlidingElastic):
         wp.copy(self.multiplier, self._kept_multiplier)
 
     def commit(self, trial_history: Any) -> None:
+        super().commit(trial_history)
         wp.copy(self._kept_multiplier, self.multiplier)
 
     def rollback(self) -> None:
+        super().rollback()
         wp.copy(self.multiplier, self._kept_multiplier)
 
     def restart_data(self) -> dict | None:
-        """The multipliers of the last converged state, one per integration
-        point (4 per primary facet, in the order of the facets)."""
-        return {"multiplier": self._kept_multiplier.numpy().copy()}
+        """The projection (`SlidingElastic.restart_data`) and the multipliers
+        of the last converged state, one per integration point (4 per
+        primary facet, in the order of the facets)."""
+        return {**super().restart_data(), "multiplier": self._kept_multiplier.numpy().copy()}
 
     def set_restart_data(self, data: dict | None, state: State) -> None:
-        """The multipliers of the converged `state`; zero for an interface
-        that does not act there (declared in a later step)."""
-        if data is None or "multiplier" not in data:
+        """The projection and the multipliers of the converged `state`; none
+        and zero for an interface that does not act there (declared in a
+        later step)."""
+        super().set_restart_data(data, state)
+        if data is None:
             self._kept_multiplier.zero_()
         else:
             self._kept_multiplier.assign(data["multiplier"])

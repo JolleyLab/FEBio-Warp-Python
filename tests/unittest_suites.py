@@ -206,6 +206,7 @@ DOMAINS = {
         "test_run_handback.py",
         "test_state_file.py",
         "test_kill_restart.py",
+        "test_restart_standing.py",
         "test_equilibrate.py",
         "test_activity.py",
         "test_step_fields.py",

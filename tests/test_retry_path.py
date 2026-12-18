@@ -151,6 +151,7 @@ TERMS = {
     "linear constraint set, augmented": lambda: from_file("bk_linear_constraint_set"),
     "node distance, augmented": lambda: from_file("bk_node_distance"),
     "slide line, augmented": lambda: from_file("sl_al_moving_curve"),
+    "sliding-elastic": lambda: from_file("se_patch_to_target"),
     "sliding-elastic, augmented": lambda: from_file("se_al_dome_gaptol"),
     "sliding pair with friction": lambda: from_file("sd_blocks_friction"),
     "sticky": lambda: from_file("st_block_on_slab"),
