@@ -183,12 +183,15 @@ class TwoInterfacesOfOneName(unittest.TestCase):
         self.assertGreater(same.contact["potential #2"]["pairs"], 0)
         self.assertEqual(sorted(same.surface), sorted(named.surface))
         self.assertEqual(sorted(same.surface), ["primary", "primary2", "secondary", "secondary2"])
+        # The same values as with two names: to the last bit on the CPU; on a
+        # GPU two runs differ by round-off (sums whose order is not fixed).
+        close = lambda a, b: np.testing.assert_allclose(a, b, rtol=1e-12, atol=1e-14)
         for surface, values in named.surface.items():
             for name, value in values.items():
-                np.testing.assert_array_equal(same.surface[surface][name], value)
+                close(same.surface[surface][name], value)
         for key, values in named.contact.items():
             for name, value in values.items():
-                np.testing.assert_array_equal(same.contact[key.replace("potential 2", "potential #2")][name], value)
+                close(same.contact[key.replace("potential 2", "potential #2")][name], value)
 
 
 if __name__ == "__main__":
