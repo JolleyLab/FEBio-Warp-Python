@@ -2,6 +2,8 @@
 
 First template for discussion, November 30, 2026 (v0.1). Nothing here is settled.
 
+**v0.2, December 17, 2026.** [Section 10](#10-a-failed-time-step-and-its-retry): a failed time step attempt returns every term to the last converged state in one place, whatever failed; a State inside a step where a term with history does not act keeps that term's history when it acts again later; a failure made on request for the tests. Sections 1 to 9 are as in v0.1.
+
 **Design and first implementation.** Sections 1 to 8 are the design, written before the code. [Section 9](#9-what-was-built-and-measured) says what was built from it and what was measured.
 
 **Scope.** Continuing a run from a converged state, as FEBio's restart does; and, as an addition FEBio does not have in this form, solving again from a converged state after a parameter of the system was changed. Out of scope: FEBio's binary dump file as a format, adding analysis steps at a restart, a restart from a state that did not converge.
@@ -232,3 +234,42 @@ Both arrived on `main` while this note was in review, and each has something a s
 - Joining a static adjoint at a start state to a sweep over the continuation (section 5).
 - `equilibrate` does not retry with a smaller time step when a time step of the dynamic method fails.
 - Gradients through `sticky` remain refused (`adjoint_ready`); the restart record now holds the history that refusal names as missing, which is a first step toward lifting it.
+
+## 10. A failed time step and its retry
+
+Added December 17, 2026 (v0.2; Handoff BG, part BG1). The measure: a run that fails or retries a time step gives the same answer as one that did not. FEBio's retry starts from the last converged state (`FEAnalysis::Solve` reads back the shallow dump it wrote before the time step, `FEModel::Implementation::Serialize`), and so does this code's, except where FEBio's dump leaves a value out (below).
+
+### What was built
+
+| Piece | Where |
+| --- | --- |
+| One place where a failed attempt is undone: `roll_back(system)` calls `rollback` on every acting term, for every `SolveError` that `solve_step` raises (the reformation limit, the step limit of a contact potential, a residual or solution that is not finite, `max_residual`, and what is raised below Newton: a negative Jacobian, the line search), before a retry or the end of the run. Newton no longer rolls back at its `max_refs` raise | `run` in [analysis/steps.py](../../src/febio_warp/analysis/steps.py); `equilibrate` in [analysis/restart.py](../../src/febio_warp/analysis/restart.py) the same |
+| The restart record of a State also holds the history of a term that does not act in the State's step but acted before and acts again later | `restart_record`, [analysis/steps.py](../../src/febio_warp/analysis/steps.py) |
+| A failure made on request: `system.fault = Fault(attempt, iteration, kind)` makes that attempt of the run fail, before it touches anything (iteration None) or in the given Newton iteration, at the place and with the error of `max_refs`, `R_out`, a non-finite residual or `max_residual`. For tests only; not an input setting, not FEBio's, read by nothing of the mechanics | `Fault`, `NewtonSettings.fault`, [solvers/nonlinear/newton.py](../../src/febio_warp/solvers/nonlinear/newton.py) |
+
+### The test
+
+`tests/test_retry_path.py`. For one input per term with history (a viscoelastic solid, the three-field solid with augmentation, a truss with a law with history, the strain-invariant beam with fibers, the fiber beam section, the `linear-beam` restored, the rigid system, the rigid lock and the revolute joint with augmentation, the linear constraint set and node distance with augmentation, the slide line, sliding-elastic with augmentation, the sliding pair with friction, sticky with and without augmentation, tied-elastic, the edge-to-surface sliding contact), run A fails an attempt before it touches anything and runs B fail the same attempt after two iterations and in its last, by each kind of error; each then retries and runs to the end. On the CPU A and every B agree to the last bit: the same time steps, iterations, displacements and history of every term at every converged state, but for the rigid lock and the revolute joint (D2, held; their cases are expected failures until it is decided). Quick tier: run B late by a non-finite residual, for all but the four slowest terms; comprehensive tier: every kind, after two iterations and late; the slide line's every kind in the all tier.
+
+### What FEBio's dump leaves out, which this code follows
+
+Here a retry starts from what the failed attempt left, as in FEBio, and A and B differ (`FebioRetry` holds that they do):
+
+- the points of a `linear-beam` part with `beam_retry="febio"`, the default ([deviations.md](deviations.md), 8l);
+- the penalties of a rigid lock or a revolute joint that `auto_penalty` raised in the failed attempt (parameters, which a shallow dump leaves out: `FEParamContainer::Serialize`). With the multipliers and the penalties both restored, `rl_lock_auglag` and `bk_rigid_lid_joint` give A equal to B. Whether to depart from FEBio here is a decision for MJ; the tests run those two with `auto_penalty` off;
+- the facet of an edge node of the edge-to-surface sliding contact (decision E2 of Handoff AE). On `es_af2_tip_off_flat_plate` with the beam restored A and B agree whether the facet is kept or restored: the facet the failed attempt left is found again there.
+
+### The suspected defects, as found
+
+| # | Suspicion | Found |
+| --- | --- | --- |
+| D1 | Terms rolled back only on `max_refs` | True. At a retry the terms' own start of an attempt hid it (each returns to its last converged state in `begin_time_step` or at a new time), except at a retry at the same time (`cutback` 1), where sticky contact's run B differed for every kind but `max_refs`. And a run that ended on a failure left the terms as the failed attempt had: the sliding pair's facets (`FailedRun`). Fixed by `roll_back` |
+| D2 | The rigid lock has no rollback and no start-of-step restore | True: A and B differ for every kind, `max_refs` too (`bk_rigid_lid_joint` with `auto_penalty` off: the states after the retry are at other times, 0.5373 in place of 0.5333). FEBio's dump holds the multipliers `m_L` and `m_U` (`FERigidLock::Serialize`, `FERigidRevoluteJoint::Serialize`), so FEBio's retry starts from those of the last converged state; this code's note said FEBio kept them. **Held, a tripwire of Handoff BG**: restoring L and U in `begin_time_step` and `rollback` makes A equal B, and changes three stored runs of this code on the `febio_warp` preset, whose smooth contact rejects time steps by `R_out` and retries (`tests/test_rigid_revolute.py`: `OnThePreset`, `MiniClipWithChords`, `ValveSizedClip`; from the first time step, 9 iterations becoming 6). No FEBio comparison changes: the clip cases against FEBio that retry (`mc_clip_c_turned`, `rs_clip_c`) give the same result to the last bit either way. The fix is ready as a patch for MJ's decision |
+| D3 | The sliding pair and the anchored term see a retry only by a change of time | Struck: no failure of its own. `run` retries at the same time only with `cutback` 1 (the controller cuts the step to the end time before an attempt, and a retry shortens it); there the rollback of D1 returns both terms, and with it the same-time retry agrees for every kind on `st_block_on_slab` and `sd_blocks_friction`. Kept as the test `SameTimeRetry` |
+| D4 | The record of a State inside step 2 lacks a term acting in steps 1 and 3 | True, but no input can give a term such steps: a term acts in every step or in the one that declares it. With the steps set on the built system (`bk_constraints_in_step`, both constraints in steps 1 and 3), a run continued from inside step 2 was 2.4e-6 off in step 3; now the same to the last bit (`RestartBetweenActiveSteps`) |
+| D5 | With `PLOT_MUST_POINTS` the last converged State of a failed run may have no record | Struck for now: no State of a failed run reaches the caller (a failed run hands back its plotted Results only), so nothing can fail on it. It belongs with handing back the last State (BG2) |
+
+### A run without a failed time step
+
+Unchanged to the last bit on the CPU: every input of `references/small_problems` run to the end on `main` and on this change, iterations and every plotted displacement compared bitwise (the numbers are in the pull request). In such a run `roll_back` is not reached, the fault is None, and the record gains a term only where a term's steps skip a step.
+

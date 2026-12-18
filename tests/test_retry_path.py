@@ -1,0 +1,382 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""A retried time step starts from the last converged state, whatever failed
+(docs/design/restart.md, section 10; docs/design/run_path.md).
+
+A time step attempt is made to fail on request (solvers/nonlinear/newton.py,
+`Fault`), set on the system and not by editing a term, and the run then
+retries it and runs to the end:
+
+    run A   the attempt fails before it touches anything: no term has begun
+            the time step or been updated in it
+    run B   the same attempt fails after two iterations, and late (in the
+            last iteration the attempt made in a run without the fault), by
+            each kind of error in turn: the reformation limit (`max_refs`),
+            the step limit of a contact potential (`R_out`), a residual that
+            is not finite, and `max_residual`
+
+On the CPU, A and B agree to the last bit: the same time steps, the same
+iterations, the same displacements and the same history of every term at
+every converged state that follows. A comparison of a term's
+`restart_data()` around the failure would not do: it returns the committed
+copy, whatever the working state holds.
+
+One input per term with history, from references/small_problems where one
+has the term, and from the generators of the term's own tests where none
+does. A step without a time stepper gets one (five retries), so that a
+failure is retried. The attempt that fails is the first after the first
+time step that takes at least four iterations in a run without a fault (or
+three, or the most there are). In the quick tier each term has run A and
+run B late by a non-finite residual (the four slowest terms in the
+comprehensive tier); the comprehensive tier adds every kind, after two
+iterations and late (the slide line's in the all tier).
+
+Where FEBio's dump, which it reads back after a failed time step, leaves a
+value out, this code follows FEBio, and A and B differ (`FebioRetry`): the
+points of a `linear-beam` part with beam_retry="febio" (docs/design/
+deviations.md, 8l), and the penalties a rigid lock's auto_penalty raised in
+the failed attempt. The cases of the rigid lock and the revolute joint
+above run with auto_penalty off for that reason, and those of beams with
+beam_retry="restored".
+
+Also here: D1 and D4 of Handoff BG (`FailedRun`, `SameTimeRetry`,
+`RestartBetweenActiveSteps`).
+"""
+
+import copy
+import pathlib
+import re
+import unittest
+
+import numpy as np
+import warp as wp
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    all_tier,
+    comprehensive_tier,
+    setUpModule,
+    tearDownModule,
+)
+
+from febio_warp.analysis.choices import FEBIO_4_13
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import SolveError
+from febio_warp.io import read_feb, read_feb_string
+from febio_warp.model import Record
+from febio_warp.solvers.nonlinear.newton import FAULT_KINDS, Fault
+
+wp.config.quiet = True
+
+CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
+CUDA = DEVICE.startswith("cuda")
+#: On a device the sums over elements are taken in no fixed order, so A and
+#: B are compared to round-off there, relative to the largest displacement.
+SAME = 1e-9
+
+
+def with_time_stepper(model, same_time=False):
+    """A time stepper with five retries on every step that has none. With
+    `same_time`, every step's stepper retries with the same step size
+    (aggressiveness 1, cutback 1): the retry is at the time the failed
+    attempt was at."""
+    for step in model.steps:
+        stepper = step.control.child("time_stepper")
+        if stepper is None:
+            dt = float(step.control.get("step_size", 0.1))
+            stepper = Record("time_stepper", {"type": "default"})
+            stepper.set("max_retries", 5)
+            stepper.set("opt_iter", 10)
+            stepper.set("dtmin", dt / 100)
+            stepper.set("dtmax", dt)
+            step.control.children.append(stepper)
+        if same_time:
+            stepper.set("aggressiveness", 1)
+            stepper.set("cutback", 1.0)
+    return model
+
+
+def from_file(case, same_time=False, **choices):
+    model = with_time_stepper(read_feb(CASES / f"{case}.feb"), same_time)
+    return lambda: build_system(copy.deepcopy(model), device=DEVICE, **choices)
+
+
+def without_auto_penalty(case, penalty=None):
+    """The input with auto_penalty off (`FebioRetry` has it on). `penalty`:
+    the force and moment penalties in place of the input's, where those need
+    auto_penalty to converge in a few augmentations."""
+    text = (
+        (CASES / f"{case}.feb").read_text().replace("<auto_penalty>1</auto_penalty>", "<auto_penalty>0</auto_penalty>")
+    )
+    if penalty is not None:
+        text = re.sub(r"<(force|moment)_penalty>[^<]*<", rf"<\1_penalty>{penalty!r}<", text)
+    model = with_time_stepper(read_feb_string(text))
+    return lambda: build_system(copy.deepcopy(model), device=DEVICE)
+
+
+def from_text(text, **choices):
+    model = with_time_stepper(read_feb_string(text))
+    return lambda: build_system(copy.deepcopy(model), device=DEVICE, **{**FEBIO_4_13, **choices})
+
+
+def truss_with_history():
+    from test_truss_history import wire
+
+    return from_text(wire())
+
+
+def fiber_beam():
+    from test_fiber_beam import cantilever
+
+    return from_text(cantilever(1.6, steps=10), beam_retry="restored")
+
+
+def invariant_beam_with_fibers():
+    from test_invariant_beam_fibers import UP_AND_BACK, cantilever, turned
+
+    return from_text(cantilever(turned(1.6), UP_AND_BACK, steps=10))
+
+
+#: The term with history: what makes a fresh system that has it.
+TERMS = {
+    "viscoelastic solid": lambda: from_file("ve_block_creep"),
+    "three-field solid, augmented": lambda: from_file("bk_hgo_three_field"),
+    "truss with a law with history": truss_with_history,
+    "invariant beam with fibers": invariant_beam_with_fibers,
+    "fiber beam section": fiber_beam,
+    "linear-beam, restored": lambda: from_file("bm_retry_one_element", beam_retry="restored"),
+    "rigid system": lambda: from_file("bk_rigid_lid_released"),
+    "rigid lock, augmented": lambda: without_auto_penalty("rl_lock_auglag", 1e4),
+    "revolute joint": lambda: without_auto_penalty("bk_rigid_lid_joint"),
+    "linear constraint set, augmented": lambda: from_file("bk_linear_constraint_set"),
+    "node distance, augmented": lambda: from_file("bk_node_distance"),
+    "slide line, augmented": lambda: from_file("sl_al_moving_curve"),
+    "sliding-elastic, augmented": lambda: from_file("se_al_dome_gaptol"),
+    "sliding pair with friction": lambda: from_file("sd_blocks_friction"),
+    "sticky": lambda: from_file("st_block_on_slab"),
+    "sticky, augmented": lambda: from_file("sa_block_on_slab"),
+    "tied-elastic": lambda: from_file("te_blocks"),
+    # A linear-beam wire on a plate: the beam restored, as above.
+    "edge-to-surface sliding contact": lambda: from_file("es_af2_tip_off_flat_plate", beam_retry="restored"),
+}
+
+
+def attempts(lines):
+    """The Newton iterations of every time step attempt of a run, from its
+    log, in order: None for an attempt that failed."""
+    out = []
+    for line in lines:
+        if line.startswith("converged at time"):
+            out.append(int(re.search(r"in (\d+) iterations", line).group(1)))
+        elif line.startswith("step to time") and "failed" in line:
+            out.append(None)
+    return out
+
+
+def outcome(make, fault=None):
+    """Run a fresh system with `fault`; (Results, kept States, log lines)."""
+    system = make()
+    system.fault = fault
+    lines = []
+    results, states = run(system, log=lines.append, keep_states=True)
+    return results, states, lines
+
+
+def differences(a, b):
+    """Where runs `a` and `b` differ, on the CPU to the last bit: a list of
+    what differs, empty when they agree."""
+    (ra, sa, _), (rb, sb, _) = a, b
+    if [s.time for s in sa] != [s.time for s in sb]:
+        return ["the times of the converged states"]
+    if not CUDA and ra.iterations != rb.iterations:
+        return [f"the iterations: {ra.iterations} and {rb.iterations}"]
+    scale = max(*(float(np.abs(s.u.numpy()).max()) for s in sa), 1e-300)
+    out = []
+    for k, (x, y) in enumerate(zip(sa, sb, strict=True)):
+        where = f"state {k} at time {x.time:g}"
+        if CUDA:
+            if np.abs(x.u.numpy() - y.u.numpy()).max() > SAME * scale:
+                out.append(f"{where}: u")
+            continue
+        if not np.array_equal(x.u.numpy(), y.u.numpy()):
+            out.append(f"{where}: u")
+        if sorted(x.restart.terms) != sorted(y.restart.terms):
+            out.append(f"{where}: the terms of the restart record")
+            continue
+        for name, data in x.restart.terms.items():
+            for key, value in data.items():
+                if not np.array_equal(value, y.restart.terms[name][key]):
+                    out.append(f"{where}: {name} {key}")
+        if x.restart.controller != y.restart.controller:
+            out.append(f"{where}: the time step controller")
+    return out
+
+
+def faulted(test, make, kinds, iterations):
+    """Run A and the runs B of the system made by `make`; yields (label,
+    run A, run B) for each kind of `kinds` and each of `iterations`
+    ("two", "late")."""
+    clean = attempts(outcome(make)[2])
+    later = [(k, n) for k, n in enumerate(clean) if k > 0 and n is not None]
+    k = next((k for k, n in later if n >= 4), next((k for k, n in later if n >= 3), None))
+    k = max(later, key=lambda kn: kn[1])[0] if k is None else k
+    attempt, last = k + 1, clean[k] - 1
+    a = outcome(make, Fault(attempt))
+    test.assertIn(None, attempts(a[2]))
+    chosen = sorted({{"two": min(2, last), "late": last}[i] for i in iterations})
+    for kind in kinds:
+        for first in chosen:
+            iteration = first
+            fault = Fault(attempt, iteration, kind)
+            b = outcome(make, fault)
+            while not fault.fired and iteration > 0:
+                # max_residual is tested at an iterate that has not
+                # converged only: the one before.
+                iteration -= 1
+                fault = Fault(attempt, iteration, kind)
+                b = outcome(make, fault)
+            if not fault.fired and kind == "max_residual":
+                # Every iterate of the attempt converged (the truss with a
+                # law with history takes one iteration a time step): the
+                # place of max_residual is not reached.
+                continue
+            test.assertTrue(fault.fired, msg=f"{kind} at iteration {iteration} of attempt {attempt}")
+            yield f"attempt {attempt}, {kind} after {iteration} iterations", a, b
+
+
+class RetryPath(unittest.TestCase):
+    """Run A and run B late by a non-finite residual, for every term."""
+
+    kinds, iterations = ("non-finite",), ("late",)
+
+    def check(self, name):
+        for label, a, b in faulted(self, TERMS[name](), self.kinds, self.iterations):
+            with self.subTest(term=name, fault=label):
+                self.assertEqual(differences(a, b), [], msg=f"{name}: {label}")
+
+
+@comprehensive_tier("every kind of failure, after two iterations and late: about 3 minutes")
+class RetryPathEveryKind(RetryPath):
+    kinds, iterations = FAULT_KINDS, ("two", "late")
+
+
+#: Terms whose runs take over 5 s together in the quick tier's check: in
+#: the comprehensive tier only. The slide line's run of every kind (about
+#: 90 s) is in the all tier.
+SLOW = ("slide line, augmented", "sticky, augmented", "invariant beam with fibers", "sliding pair with friction")
+
+
+#: D2 of Handoff BG, held for a decision of MJ: the rigid lock and the
+#: revolute joint go on from the failed attempt's multipliers, so A and B
+#: differ. Returning them to the last converged state, as FEBio's dump does,
+#: changes three stored runs of this code on the preset (tests/
+#: test_rigid_revolute.py: OnThePreset, MiniClipWithChords, ValveSizedClip).
+HELD = ("rigid lock, augmented", "revolute joint")
+
+
+def _add_tests():
+    """One test per term, in each of the two classes."""
+    for name in TERMS:
+        slug = re.sub(r"\W+", "_", name).strip("_")
+        quick = lambda self, name=name: self.check(name)
+        every = lambda self, name=name: self.check(name)
+        if name in SLOW:
+            quick = comprehensive_tier("5 to 30 s: the runs of this term")(quick)
+        if name == "slide line, augmented":
+            every = all_tier("about 90 s: eight runs B of the slide line")(every)
+        if name in HELD:
+            quick, every = unittest.expectedFailure(quick), unittest.expectedFailure(every)
+        setattr(RetryPath, f"test_{slug}", quick)
+        setattr(RetryPathEveryKind, f"test_{slug}", every)
+
+
+_add_tests()
+
+
+class FailedRun(unittest.TestCase):
+    """D1 of Handoff BG: a time step that fails for good leaves every term
+    at the last converged state, whatever failed. Before, only a failure on
+    max_refs rolled the terms back; after the others, the terms held what
+    the failed attempt left: here the facets of the sliding pair."""
+
+    def test_every_kind_of_failure_rolls_the_terms_back(self):
+        model = read_feb(CASES / "sd_blocks_friction.feb")  # no time stepper: a failure ends the run
+        for kind in FAULT_KINDS:
+            with self.subTest(kind=kind):
+                system = build_system(copy.deepcopy(model), device=DEVICE)
+                # The fifth time step: seven iterations in a run without a fault.
+                system.fault = Fault(5, 4 if kind != "max_residual" else 3, kind)
+                with self.assertRaises(SolveError):
+                    run(system)
+                self.assertTrue(system.fault.fired)
+                (pair,) = [t for t in system.terms if t.restart_data() is not None]
+                for each in pair.passes:
+                    np.testing.assert_array_equal(each.hit.numpy(), each.kept[0].numpy())
+                    np.testing.assert_array_equal(each.where.numpy(), each.kept[1].numpy())
+
+
+class SameTimeRetry(unittest.TestCase):
+    """A retry at the time the failed attempt was at (cutback 1). The
+    sliding pair and the anchored term return to the last converged state
+    at a new time on their own; at the same time they rely on the rollback
+    after the failure (D1). Without it, sticky contact's run B differed for
+    every kind but max_refs (D3 of Handoff BG is this case, and needs no
+    change of its own)."""
+
+    def check(self, kinds):
+        for label, a, b in faulted(self, from_file("st_block_on_slab", same_time=True), kinds, ("two",)):
+            with self.subTest(fault=label):
+                self.assertEqual(differences(a, b), [], msg=label)
+
+    def test_sticky(self):
+        self.check(("non-finite",))
+
+    @comprehensive_tier("every kind of failure: about 5 s")
+    def test_sticky_every_kind(self):
+        self.check(FAULT_KINDS)
+
+
+class RestartBetweenActiveSteps(unittest.TestCase):
+    """D4 of Handoff BG: a term with history that acts in steps 1 and 3, a
+    run continued from a State inside step 2. The record of a State held
+    only the terms acting in its step, so the continued run lost the
+    history and was 2.4e-6 off in step 3. No input gives a term such steps
+    (a term acts in every step or in the one that declares it): they are set
+    here on the built system."""
+
+    def test_the_history_is_kept_over_the_step_between(self):
+        system = build_system(read_feb(CASES / "bk_constraints_in_step.feb"), device=DEVICE)
+        moved = [t for t in system.all_terms if t.steps is not None]
+        self.assertEqual(sorted(t.name for t in moved), ["drawn", "level"])
+        for term in moved:
+            term.steps = (0, 2)
+        full, states = run(system, keep_states=True)
+        k = next(i for i, s in enumerate(states) if s.step == 1 and s.restart.completed == 2)
+        self.assertEqual(sorted(states[k].restart.terms), ["drawn", "level"])
+        continued = run(system, start=states[k])
+        expected = full.states[k + 1 :]
+        self.assertEqual(len(continued.states), len(expected))
+        scale = max(float(np.abs(s.displacement).max()) for s in full.states)
+        for a, b in zip(continued.states, expected, strict=True):
+            if CUDA:
+                np.testing.assert_allclose(a.displacement, b.displacement, rtol=0, atol=SAME * scale)
+            else:
+                np.testing.assert_array_equal(a.displacement, b.displacement, err_msg=f"time {b.time:g}")
+
+
+class FebioRetry(unittest.TestCase):
+    """Where FEBio's dump leaves a value out, a retry here starts from what
+    the failed attempt left, as FEBio's does, and A and B differ."""
+
+    def test_linear_beam_points_with_beam_retry_febio(self):
+        cases = faulted(self, from_file("bm_retry_one_element"), ("non-finite",), ("late",))
+        for label, a, b in cases:
+            self.assertNotEqual(differences(a, b), [], msg=label)
+
+    def test_rigid_lock_penalties_raised_by_auto_penalty(self):
+        cases = faulted(self, from_file("rl_lock_auglag"), ("non-finite",), ("late",))
+        for label, a, b in cases:
+            self.assertNotEqual(differences(a, b), [], msg=label)
+
+
+if __name__ == "__main__":
+    unittest.main()

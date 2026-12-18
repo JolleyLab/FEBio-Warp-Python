@@ -35,7 +35,7 @@ import warp as wp
 
 from ..assembly.system import SolveError, State, System
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
-from .steps import check_linear_solver, chosen_linear_solver, newton_strategy
+from .steps import check_linear_solver, chosen_linear_solver, newton_strategy, roll_back
 
 vec3d = wp.vec3d
 
@@ -223,6 +223,9 @@ def equilibrate(
                 system.time_integration = None
                 start = State(state.time, state.u, step=state.step)
                 new, info["iterations"] = solve_step(system, start, state.time, settings, linear_solver, say, strategy)
+            except SolveError:
+                roll_back(system)
+                raise
             finally:
                 system.time_integration = time_integration
             new.dt, new.step = state.dt, state.step
@@ -240,7 +243,11 @@ def equilibrate(
             system, State(**{f.name: getattr(state, f.name) for f in dataclasses.fields(State)}), state
         ), info
     for _ in range(max_time_steps):
-        new, iterations = solve_step(system, new, new.time + dt, settings, linear_solver, say, strategy)
+        try:
+            new, iterations = solve_step(system, new, new.time + dt, settings, linear_solver, say, strategy)
+        except SolveError:
+            roll_back(system)
+            raise
         new.step = state.step
         info["iterations"] += iterations
         info["time_steps"] += 1

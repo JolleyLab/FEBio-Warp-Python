@@ -90,6 +90,10 @@ sequenceDiagram
     N->>N: norms, tests
 ```
 
+### A failed time step
+
+Added December 17, 2026 ([restart.md](restart.md), section 10). Every failure of an attempt is a `SolveError` from `solve_step`: the reformation limit, the step limit of a contact potential, a residual or solution that is not finite, `max_residual`, or one raised below Newton (a negative Jacobian, the line search). `run` catches it and calls `roll_back(system)`, which returns every acting term to its last converged state (`Term.rollback`), and then retries with a smaller step or ends the run. That is the one place: Newton itself undoes nothing, and keeps the State it started from. A retried attempt also starts each term's time step anew (`Term.begin_time_step`). What FEBio's dump does not restore stays as the failed attempt left it, as in FEBio: the points of a `linear-beam` with `beam_retry="febio"`, and the facet of an edge node of the edge-to-surface sliding contact. The rigid lock and the revolute joint also keep the failed attempt's multipliers, which FEBio's dump restores: held for a decision ([restart.md](restart.md), section 10, D2). For tests, `system.fault` (`Fault` in solvers/nonlinear/newton.py) makes a chosen attempt fail at a chosen iteration by a chosen kind of error.
+
 ## 4. Internals built for the device
 
 ### Unknowns by (node, variable)
@@ -347,7 +351,7 @@ Here:
 | --- | --- |
 | `Term.augment(state, naug) -> bool` | `assembly/system.py`. `state` is the converged iterate, with the term's data as its last `update` left it; `naug` the augmentations made before this one in the time step, from 0. True: the multipliers have converged. False: the term has replaced them, and the iteration goes on |
 | Who is asked | Every term that acts in the analysis step and defines the method (`system.terms` holds the acting terms), and what the system lists that is not a term (`System.augmentations`: the prestrain constraints). A term in penalty form that defines the method answers True |
-| What the term keeps | Its multipliers, as any history: those of the last converged time step, to which it returns in `begin_time_step` and `rollback`, taken in `commit`, and given to a restart by `restart_data` |
+| What the term keeps | Its multipliers, as any history: those of the last converged time step, to which it returns in `begin_time_step` and `rollback` (which `run` calls after any failed attempt, section 3), taken in `commit`, and given to a restart by `restart_data` |
 | The strategy | `Strategy.after_augmentation`, for Broyden's `PreSolveUpdate`; `reform_augment` is read from the solver record |
 | Gradients | Nothing of the loop enters a gradient. A term with multipliers has history the State does not carry and sets `adjoint_ready` False |
 
