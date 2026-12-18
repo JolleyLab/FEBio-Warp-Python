@@ -2,8 +2,8 @@
  "commit": "9086f93",
  "device": "cpu",
  "totals": {
-  "pass": 489,
-  "fail": 12,
+  "pass": 501,
+  "fail": 0,
   "error": 107,
   "skipped": 71
  },
@@ -1630,7 +1630,8 @@
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 8.5
+   "seconds": 8.5,
+   "commit": "0e1dede"
   },
   {
    "name": "es_beam_slid_seg_up_3",
@@ -1646,7 +1647,8 @@
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 8.6
+   "seconds": 8.4,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e1_segment_through_tri3",
@@ -1758,7 +1760,8 @@
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 7.7
+   "seconds": 8.1,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e5_beam_slid_tol_0p3",
@@ -1774,7 +1777,8 @@
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 8.0
+   "seconds": 8.2,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e6_segment_search_radius",
@@ -1897,13 +1901,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 2.427794503026975e-06,
+   "difference": 0.0,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 2.4e-06 of the largest displacement (tolerance 1e-09)",
-   "seconds": 8.3
+   "result": "pass",
+   "seconds": 8.7,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_a_turned",
@@ -1930,13 +1934,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 2.427794490752903e-06,
+   "difference": 0.0,
    "steps_after": 20,
    "steps_continued": 20,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 2.4e-06 of the largest displacement (tolerance 1e-09)",
-   "seconds": 11.2
+   "result": "pass",
+   "seconds": 11.1,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_b_turned",
@@ -1963,13 +1967,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 4.3870933691014274e-07,
+   "difference": 0.0,
    "steps_after": 30,
    "steps_continued": 30,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 4.4e-07 of the largest displacement (tolerance 1e-09)",
-   "seconds": 14.6
+   "result": "pass",
+   "seconds": 14.7,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_c_turned",
@@ -1994,9 +1998,15 @@
    "middle": 47,
    "reforms": false,
    "dtol": 0.001,
-   "result": "fail",
-   "why": "continued: febio_warp.assembly.system.SolveError: negative Jacobian in 'Strips'",
-   "seconds": 393.8
+   "rule": "same",
+   "tolerance": 1e-09,
+   "difference": 0.0,
+   "steps_after": 47,
+   "steps_continued": 47,
+   "counts_differing": 0,
+   "result": "pass",
+   "seconds": 399.0,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_d",
@@ -2007,13 +2017,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 9.943544352197565e-07,
+   "difference": 0.0,
    "steps_after": 41,
    "steps_continued": 41,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 9.9e-07 of the largest displacement (tolerance 1e-09)",
-   "seconds": 17.7
+   "result": "pass",
+   "seconds": 17.8,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_valve_b",
@@ -2024,13 +2034,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 3.5100694555184775e-05,
+   "difference": 0.0,
    "steps_after": 28,
-   "steps_continued": 31,
-   "counts_differing": 19,
-   "result": "fail",
-   "why": "end state 3.5e-05 of the largest displacement (tolerance 1e-09); counts [14, 22, 9, 30, 12, 9, 28, 29, 42, 23, 14, 26, 19, 17, 17, 17, 17, 22, 13, 16, 12, 8, 10, 9, 10, 9, 9, 9, 10, 10, 8] and not [14, 22, 9, 30, 12, 9, 20, 21, 12, 40, 46, 4, 20, 18, 17, 13, 16, 13, 9, 8, 9, 10, 10, 9, 9, 10, 10, 8]",
-   "seconds": 100.3
+   "steps_continued": 28,
+   "counts_differing": 0,
+   "result": "pass",
+   "seconds": 92.5,
+   "commit": "0e1dede"
   },
   {
    "name": "mp_arruda_boyce_general",
@@ -2825,13 +2835,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 2.427794503026975e-06,
+   "difference": 0.0,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 2.4e-06 of the largest displacement (tolerance 1e-09)",
-   "seconds": 8.6
+   "result": "pass",
+   "seconds": 8.5,
+   "commit": "0e1dede"
   },
   {
    "name": "ou_rigid_lock",
@@ -3330,13 +3340,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 1.9318845468344637e-05,
+   "difference": 0.0,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 1.9e-05 of the largest displacement (tolerance 1e-09)",
-   "seconds": 8.3
+   "result": "pass",
+   "seconds": 8.3,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_b",
@@ -3347,13 +3357,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 1.931876923414611e-05,
+   "difference": 0.0,
    "steps_after": 20,
    "steps_continued": 20,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 1.9e-05 of the largest displacement (tolerance 1e-09)",
-   "seconds": 10.8
+   "result": "pass",
+   "seconds": 12.6,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_c",
@@ -3364,13 +3374,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 3.622790130639737e-06,
+   "difference": 0.0,
    "steps_after": 31,
    "steps_continued": 31,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 3.6e-06 of the largest displacement (tolerance 1e-09)",
-   "seconds": 14.9
+   "result": "pass",
+   "seconds": 16.2,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_d",
@@ -3381,13 +3391,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 3.668869077464661e-06,
+   "difference": 0.0,
    "steps_after": 41,
    "steps_continued": 41,
    "counts_differing": 0,
-   "result": "fail",
-   "why": "end state 3.7e-06 of the largest displacement (tolerance 1e-09)",
-   "seconds": 17.4
+   "result": "pass",
+   "seconds": 18.3,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_strip_joined_mixed",
@@ -3494,13 +3504,13 @@
    "dtol": 0.001,
    "rule": "same",
    "tolerance": 1e-09,
-   "difference": 0.010289899195008046,
+   "difference": 0.0,
    "steps_after": 47,
-   "steps_continued": 48,
-   "counts_differing": 37,
-   "result": "fail",
-   "why": "end state 0.01 of the largest displacement (tolerance 1e-09); counts [18, 11, 38, 32, 29, 13, 37, 37, 36, 36, 21, 30, 27, 16, 21, 19, 19, 15, 15, 15, 15, 18, 16, 16, 12, 42, 31, 35, 18, 19, 17, 6, 45, 31, 31, 30, 21, 16, 18, 15, 20, 12, 89, 29, 21, 20, 32, 7] and not [18, 11, 33, 32, 33, 9, 37, 37, 36, 36, 19, 35, 24, 15, 21, 22, 19, 15, 12, 39, 24, 32, 26, 18, 25, 21, 17, 16, 17, 13, 45, 43, 31, 19, 38, 17, 18, 40, 8, 32, 24, 55, 20, 3, 41, 32, 8]",
-   "seconds": 45.1
+   "steps_continued": 47,
+   "counts_differing": 0,
+   "result": "pass",
+   "seconds": 53.1,
+   "commit": "0e1dede"
   },
   {
    "name": "sd_blocks_friction",
@@ -3683,7 +3693,8 @@
    "steps_continued": 5,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 7.8
+   "seconds": 8.1,
+   "commit": "0e1dede"
   },
   {
    "name": "se_al_patch_to_target",
@@ -3747,7 +3758,8 @@
    "steps_continued": 6,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 8.1
+   "seconds": 7.8,
+   "commit": "0e1dede"
   },
   {
    "name": "se_dyn_cantilever",

@@ -2,8 +2,8 @@
  "commit": "9086f93",
  "device": "cuda:1,cuda:0",
  "totals": {
-  "pass": 499,
-  "fail": 6,
+  "pass": 500,
+  "fail": 5,
   "error": 107,
   "skipped": 67
  },
@@ -1625,13 +1625,14 @@
    "dtol": 1e-07,
    "rule": "gpu",
    "tolerance": 1e-07,
-   "difference": 0.03389110182521364,
+   "difference": 0.0338911018248044,
    "steps_after": 10,
    "steps_continued": 10,
-   "counts_differing": 2,
+   "counts_differing": 3,
    "result": "fail",
    "why": "end state 0.034 of the largest displacement (tolerance 1e-07)",
-   "seconds": 10.2
+   "seconds": 10.4,
+   "commit": "0e1dede"
   },
   {
    "name": "es_beam_slid_seg_up_3",
@@ -1642,12 +1643,13 @@
    "dtol": 1e-07,
    "rule": "gpu",
    "tolerance": 1e-07,
-   "difference": 5.52947333069943e-16,
+   "difference": 9.222006453923537e-16,
    "steps_after": 10,
    "steps_continued": 10,
-   "counts_differing": 0,
+   "counts_differing": 1,
    "result": "pass",
-   "seconds": 9.8
+   "seconds": 9.9,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e1_segment_through_tri3",
@@ -1752,9 +1754,16 @@
    "middle": 10,
    "reforms": false,
    "dtol": 1e-07,
+   "rule": "gpu",
+   "tolerance": 1e-07,
+   "difference": 1.9362715186966543e-08,
+   "steps_after": 10,
+   "steps_continued": 10,
+   "counts_differing": 2,
    "result": "fail",
-   "why": "continued: febio_warp.assembly.system.SolveError: no convergence at time 1 in 25 reformations",
-   "seconds": 10.4
+   "why": "at time 0.9 10 iterations and not 6",
+   "seconds": 10.2,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e5_beam_slid_tol_0p3",
@@ -1763,15 +1772,17 @@
    "middle": 10,
    "reforms": false,
    "dtol": 1e-07,
+   "linear_solver": "cg",
    "rule": "gpu",
    "tolerance": 1e-07,
-   "difference": 1.3934285303357042e-10,
+   "difference": 2.6475682293773923e-09,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 1,
    "result": "fail",
-   "why": "at time 1 13 iterations and not 18",
-   "seconds": 10.0
+   "why": "at time 1 14 iterations and not 11",
+   "seconds": 19.1,
+   "commit": "0e1dede"
   },
   {
    "name": "es_e6_segment_search_radius",
@@ -1894,12 +1905,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 2.427794503026975e-06,
+   "difference": 2.602342525375599e-16,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 10.6
+   "seconds": 10.3,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_a_turned",
@@ -1926,12 +1938,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 2.427794490909044e-06,
+   "difference": 9.805626606011629e-14,
    "steps_after": 20,
    "steps_continued": 20,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 13.0
+   "seconds": 12.8,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_b_turned",
@@ -1958,12 +1971,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 4.387093365978617e-07,
+   "difference": 4.78310554719994e-14,
    "steps_after": 30,
    "steps_continued": 30,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 17.3
+   "seconds": 17.1,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_c_turned",
@@ -1988,9 +2002,15 @@
    "middle": 47,
    "reforms": false,
    "dtol": 0.001,
-   "result": "fail",
-   "why": "continued: febio_warp.assembly.system.SolveError: negative Jacobian in 'Strips'",
-   "seconds": 457.9
+   "rule": "gpu",
+   "tolerance": 0.001,
+   "difference": 5.371956459743779e-12,
+   "steps_after": 47,
+   "steps_continued": 47,
+   "counts_differing": 0,
+   "result": "pass",
+   "seconds": 462.9,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_d",
@@ -2001,28 +2021,30 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 9.94353803748398e-07,
+   "difference": 1.4630066664542222e-13,
    "steps_after": 41,
    "steps_continued": 41,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 21.2
+   "seconds": 19.6,
+   "commit": "0e1dede"
   },
   {
    "name": "mc_clip_valve_b",
    "source": "small",
-   "steps": 53,
-   "middle": 26,
+   "steps": 69,
+   "middle": 34,
    "reforms": false,
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 4.854317812776404e-05,
-   "steps_after": 27,
-   "steps_continued": 23,
-   "counts_differing": 14,
+   "difference": 3.709261833045729e-05,
+   "steps_after": 35,
+   "steps_continued": 29,
+   "counts_differing": 25,
    "result": "pass",
-   "seconds": 31.6
+   "seconds": 38.8,
+   "commit": "0e1dede"
   },
   {
    "name": "mp_arruda_boyce_general",
@@ -2817,12 +2839,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 2.427794503026975e-06,
+   "difference": 2.3909021951888317e-16,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 10.3
+   "seconds": 9.5,
+   "commit": "0e1dede"
   },
   {
    "name": "ou_rigid_lock",
@@ -3321,12 +3344,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 1.931884546792827e-05,
+   "difference": 2.9438899681736106e-16,
    "steps_after": 10,
    "steps_continued": 10,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 10.2
+   "seconds": 9.3,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_b",
@@ -3337,12 +3361,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 1.931876923414611e-05,
+   "difference": 7.760128406551935e-14,
    "steps_after": 20,
    "steps_continued": 20,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 13.0
+   "seconds": 11.9,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_c",
@@ -3353,12 +3378,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 3.62279013089997e-06,
+   "difference": 1.5613940455838904e-15,
    "steps_after": 31,
    "steps_continued": 31,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 18.1
+   "seconds": 16.8,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_clip_d",
@@ -3369,12 +3395,13 @@
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 3.668869075747119e-06,
+   "difference": 2.0037993296032863e-15,
    "steps_after": 41,
    "steps_continued": 41,
    "counts_differing": 0,
    "result": "pass",
-   "seconds": 21.2
+   "seconds": 19.4,
+   "commit": "0e1dede"
   },
   {
    "name": "rs_strip_joined_mixed",
@@ -3475,19 +3502,20 @@
   {
    "name": "sa_mc_clip_c",
    "source": "small",
-   "steps": 91,
-   "middle": 45,
+   "steps": 93,
+   "middle": 46,
    "reforms": false,
    "dtol": 0.001,
    "rule": "gpu",
    "tolerance": 0.001,
-   "difference": 0.010816688885523064,
-   "steps_after": 46,
-   "steps_continued": 48,
-   "counts_differing": 35,
+   "difference": 0.0013374501435702796,
+   "steps_after": 47,
+   "steps_continued": 46,
+   "counts_differing": 5,
    "result": "fail",
-   "why": "end state 0.011 of the largest displacement (tolerance 0.001); at time 0.0225 38 iterations and not 33",
-   "seconds": 54.0
+   "why": "end state 0.0013 of the largest displacement (tolerance 0.001)",
+   "seconds": 63.4,
+   "commit": "0e1dede"
   },
   {
    "name": "sd_blocks_friction",
@@ -3665,12 +3693,14 @@
    "dtol": 1e-07,
    "rule": "gpu",
    "tolerance": 1e-07,
-   "difference": 1.4568696901530702e-15,
+   "difference": 1.7519319058802732e-15,
    "steps_after": 5,
    "steps_continued": 5,
-   "counts_differing": 2,
-   "result": "pass",
-   "seconds": 9.4
+   "counts_differing": 3,
+   "result": "fail",
+   "why": "at time 0.9 9 iterations and not 11",
+   "seconds": 8.9,
+   "commit": "0e1dede"
   },
   {
    "name": "se_al_patch_to_target",
@@ -3729,13 +3759,13 @@
    "dtol": 1e-07,
    "rule": "gpu",
    "tolerance": 1e-07,
-   "difference": 1.959278851842978e-15,
+   "difference": 2.25269742385811e-15,
    "steps_after": 6,
    "steps_continued": 6,
    "counts_differing": 1,
-   "result": "fail",
-   "why": "at time 2 29 iterations and not 27",
-   "seconds": 9.6
+   "result": "pass",
+   "seconds": 8.7,
+   "commit": "0e1dede"
   },
   {
    "name": "se_dyn_cantilever",
