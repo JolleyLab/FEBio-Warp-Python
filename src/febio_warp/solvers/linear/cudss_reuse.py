@@ -135,7 +135,9 @@ def _scalar_pattern(cp, n, off, col):
 
 class PaddedCudssSolver:
     """One system size on one device: the union pattern, its analysis, the
-    current factors, and the matrix those factors belong to."""
+    current factors, and the matrix those factors belong to. A call that
+    fails (`factor`, `back_solve`, `back_solve_many`, `solve`) drops the
+    solver from the cache, as cudss.py does (cudss.discard)."""
 
     def __init__(self, n: int, device):
         cp, csp, nsa = _modules()
@@ -283,7 +285,7 @@ class PaddedCudssSolver:
         by this call or by `solve`. Returns their generation number."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
             t = time.perf_counter()
             self._load(A)
             STATS["seconds_load"] += time.perf_counter() - t
@@ -294,7 +296,7 @@ class PaddedCudssSolver:
         """x with A x = b for the A last factored (FEBio: BackSolve)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
             return self._finish(self._substitute(cp.asarray(b).reshape(-1)))
 
     def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
@@ -305,7 +307,7 @@ class PaddedCudssSolver:
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
             cudss.solve_columns(
                 self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
             )
@@ -315,7 +317,7 @@ class PaddedCudssSolver:
     def solve(self, A, b: wp.array, reuse: bool) -> wp.array:
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
             t = time.perf_counter()
             self._load(A)
             STATS["seconds_load"] += time.perf_counter() - t
@@ -425,6 +427,8 @@ class LazyCudssSolver(PaddedCudssSolver):
         self._finish_load()
 
 
+# A solver whose analysis, factorization or solve fails leaves the cache
+# (cudss.discard): the next call makes a new one.
 _SOLVERS: dict = {}
 
 
