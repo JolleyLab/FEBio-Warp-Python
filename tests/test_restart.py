@@ -146,7 +146,7 @@ class Continued(unittest.TestCase):
             self.assertEqual(len(kept), len(continued.states))
             with tempfile.TemporaryDirectory() as folder:
                 path = pathlib.Path(folder) / "state.npz"
-                write_state(path, states[k])
+                write_state(path, states[k], system)
                 fresh = build_system(copy.deepcopy(model), device=DEVICE, **choices)
                 again = run(fresh, start=read_state(path, fresh))
                 self.compare(full, again, k, f"from state {k}, through a file", adaptive)

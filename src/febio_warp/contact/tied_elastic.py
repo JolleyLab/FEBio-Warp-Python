@@ -515,6 +515,11 @@ class TiedElastic(Term):
 
     # -- anchors ---------------------------------------------------------------
 
+    def has_history(self) -> bool:
+        """The anchors are history once the interface is activated, which a
+        system that has not run yet is not (`restart_data` gives None)."""
+        return True
+
     def restart_data(self) -> dict | None:
         """The anchors: per integration point, the points of the first pass
         and then those of the second, the kept facet (-1 for none), its

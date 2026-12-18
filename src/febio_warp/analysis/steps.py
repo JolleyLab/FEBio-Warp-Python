@@ -1969,6 +1969,7 @@ def run(
     keep_states: bool = False,
     start: State | None = None,
     on_state=None,
+    results: Results | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -1981,6 +1982,10 @@ def run(
     every converged time step, where FEBio writes its dump. An exception it
     raises ends the run as any other does (below). Without keep_states the
     run holds the last converged State and no list of them.
+
+    results: an empty Results for the run to fill and return, for a caller
+    that reads the states so far while the run goes on (the command line's
+    --dump writes them at each dump); by default a new one.
 
     Every exit that is not a normal end hands back what the run had
     (docs/design/run_path.md, section 3, "What a run hands back"). The
@@ -2051,7 +2056,12 @@ def run(
         for row in rest_length_rows(system.all_terms):
             report.add(*row)
     asked_solver = linear_solver
-    results = Results(log_states=[])
+    if results is None:
+        results = Results(log_states=[])
+    elif results.states or results.iterations or results.counts or results.log_states:
+        raise ValueError("run: results must be empty; the run fills it")
+    else:
+        results.log_states = []
     # The converged States, kept only when asked for (D6 of Handoff BG):
     # without them the run holds the last one, `last`.
     states = [] if keep_states else None

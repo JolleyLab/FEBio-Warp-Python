@@ -4,7 +4,7 @@
 continue a run.
 
 TEMPLATE (restart draft, November 2026). Structure for discussion, not final.
-Design note: docs/design/restart.md.
+Design note: docs/design/restart.md (sections 9 and 12).
 
 FEBio counterpart
     The dump file (FEBioModel::DumpData, written with `-dump`; read with
@@ -18,11 +18,33 @@ Different, and why
     the input, builds the system and reads the State. FEBio's dump is not
     read or written; its layout follows FEBio's classes and is not, to our
     knowledge, documented apart from the source (decision RS6).
+
+Version 2 (December 2026, Handoff BG, part BG3)
+    The file knows the structure it was written for: `structure`, a sha256
+    over what a State must fit, with the parts it was taken from, so that
+    `read_state` refuses a State of another mesh by naming the first thing
+    that differs. In it: the number and order of the nodes, the variables
+    at each node (the field table), the element connectivity of every part,
+    and the names and kinds of the terms with history with the shapes of
+    their arrays. Not in it: controls, load curves, material constants and
+    the number of steps, so that a State can be continued with changed
+    controls, solved again after a parameter change (`equilibrate`), or read
+    onto the same model with steps added after its own. Also three facts of
+    provenance: the package version and commit, the input's sha256, and
+    whether the run that wrote it had ended in an error. Version 1 files are
+    read, without those checks.
 """
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
+import os
+import subprocess
+import tempfile
+import warnings
+from pathlib import Path
 
 import numpy as np
 import warp as wp
@@ -31,25 +53,136 @@ from ..assembly.system import RestartRecord, State, System
 
 vec3d = wp.vec3d
 
-#: Name and version of the state file. A reader refuses any other.
+#: Name and version of the state file. A reader refuses any other name, and
+#: a version it does not know.
 FORMAT = "febio-warp state"
-VERSION = 1
+VERSION = 2
+READ_VERSIONS = (1, 2)
+
+#: The arrays of a State, beside `u`.
+STATE_ARRAYS = ("v", "a", "a_mass", "rotation_total", "rotation_increment", "v_material", "a_material")
 
 
-def write_state(path, state: State) -> None:
+def _digest(array) -> str:
+    """The sha256 of an integer array, as int64 in C order."""
+    return hashlib.sha256(np.ascontiguousarray(np.asarray(array, dtype=np.int64)).tobytes()).hexdigest()
+
+
+def history_terms(system: System) -> list:
+    """The terms of `system` that keep history, as [name, kind, {key: shape}]
+    in the order of the system; the shapes of the arrays a term gives now
+    (none for a term whose history begins when it is activated)."""
+    rows = []
+    for term in system.all_terms:
+        if not term.has_history():
+            continue
+        data = term.restart_data() or {}
+        rows.append([term.name, type(term).__name__, {key: list(np.shape(v)) for key, v in data.items()}])
+    return rows
+
+
+def structure(system: System, record: RestartRecord | None = None) -> dict:
+    """What a State of `system` must fit (the module docstring), as a
+    dictionary of plain values, with its sha256 under "sha256".
+
+    The terms are those of the State's record when one is given (the terms
+    whose history the file holds, with the shapes of its arrays), else the
+    terms of the system that keep history."""
+    model, fields = system.model, system.fields
+    if record is not None:
+        kinds = {term.name: type(term).__name__ for term in system.all_terms}
+        terms = [
+            [name, kinds.get(name, "?"), {key: list(np.shape(v)) for key, v in data.items()}]
+            for name, data in record.terms.items()
+        ]
+    else:
+        terms = history_terms(system)
+    parts = {
+        "nodes": {"count": int(len(model.mesh.node_ids)), "ids": _digest(model.mesh.node_ids)},
+        "variables": {
+            "names": list(fields.variables),
+            "entries": int(fields.count),
+            "at nodes": _digest(fields.entry),
+        },
+        "parts": [
+            [block.name, block.febio_type, int(block.count), _digest(block.connectivity)] for block in model.mesh.blocks
+        ],
+        "terms": terms,
+    }
+    text = json.dumps(parts, sort_keys=True)
+    return {**parts, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+@functools.cache
+def _commit() -> str | None:
+    """The commit of the package's source, where it is a git checkout."""
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None if out.returncode == 0 else None
+
+
+def provenance(source=None, failed: bool = False) -> dict:
+    """The three facts of provenance a state file holds: the package version
+    and commit, the input's sha256 (of the file `source`, or None), and
+    whether the run that wrote it had ended in an error."""
+    from .. import __version__
+
+    digest = None
+    if source is not None:
+        with open(source, "rb") as file:
+            digest = hashlib.file_digest(file, "sha256").hexdigest()
+    return {"package": __version__, "commit": _commit(), "input_sha256": digest, "failed": bool(failed)}
+
+
+def state_path(path) -> Path:
+    """The name a State is written to: `path` as given, with ".npz" added
+    only when it has no suffix."""
+    path = Path(path)
+    return path if path.suffix else path.with_name(path.name + ".npz")
+
+
+def write_state(path, state: State, system: System | None = None, *, source=None, failed: bool = False) -> Path:
     """Write one State with its restart record to `path`, a NumPy .npz
-    archive of this package's own layout (not FEBio's dump file).
+    archive of this package's own layout (not FEBio's dump file), and
+    return the path written.
+
+    The name is used as given, with ".npz" added only when it has no suffix.
+    The file is written to a temporary name in the same folder and renamed,
+    so a write that is killed leaves the file that was there before, whole.
 
     The file holds the solution and what a run needs to continue from it,
     not the model: a later process reads the input, builds the system and
     calls `read_state`.
+
+    Args:
+        path: The file to write.
+        state: A converged State.
+        system: The system the State is of: its `structure` goes into the
+            file, for `read_state` to check. Without it the file has none,
+            and is read as a version 1 file is.
+        source: The input file the system was built from, whose sha256 goes
+            into the file; None if there is none.
+        failed: Whether the run that wrote it had ended in an error.
     """
+    path = state_path(path)
     arrays = {"u": state.u.numpy()}
-    for name in ("v", "a", "a_mass", "rotation_total", "rotation_increment", "v_material", "a_material"):
+    for name in STATE_ARRAYS:
         if getattr(state, name) is not None:
             arrays[name] = getattr(state, name).numpy()
     meta = {"format": FORMAT, "version": VERSION, "time": state.time, "dt": state.dt, "step": state.step}
+    meta["provenance"] = provenance(source, failed)
     record = state.restart
+    if system is not None:
+        meta["structure"] = structure(system, record)
     if record is not None:
         meta["restart"] = {
             "completed": record.completed,
@@ -66,24 +199,119 @@ def write_state(path, state: State) -> None:
         for k, (_, data) in enumerate(record.terms.items()):
             for key, values in data.items():
                 arrays[f"term{k}.{key}"] = np.asarray(values)
-    # allow_pickle stays off on both sides: numbers and one JSON string.
-    np.savez(path, meta=np.array(json.dumps(meta)), **arrays)
+    # A temporary file in the same folder, renamed over the target: the
+    # rename is atomic on one file system (os.replace), so a reader sees the
+    # old file or the new one, never a part of one.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            # allow_pickle stays off on both sides: numbers and one JSON string.
+            np.savez(file, meta=np.array(json.dumps(meta)), **arrays)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _first_difference(path, saved: dict, here: dict) -> str | None:
+    """The first part of `structure` in which a file and a system differ,
+    said for a reader, or None. The terms are checked apart (`_check_terms`)."""
+    if saved["nodes"] != here["nodes"]:
+        a, b = saved["nodes"]["count"], here["nodes"]["count"]
+        if a != b:
+            return f"{path}: the state is of a mesh of {a} nodes; the model has {b}"
+        return f"{path}: the state is of a mesh whose node ids or their order differ from the model's"
+    if saved["variables"] != here["variables"]:
+        a, b = saved["variables"], here["variables"]
+        if a["names"] != b["names"]:
+            return f"{path}: the state has the variables {a['names']} at the nodes; the model has {b['names']}"
+        return (
+            f"{path}: the variables at the nodes differ: {a['entries']} entries in the state and {b['entries']} "
+            "in the model (a step of the model brings a variable to a node the state does not have, "
+            "a beam's rotation or a shell's back face)"
+        )
+    names = lambda parts: [p[0] for p in parts]
+    if names(saved["parts"]) != names(here["parts"]):
+        return f"{path}: the state is of the parts {names(saved['parts'])}; the model has {names(here['parts'])}"
+    for a, b in zip(saved["parts"], here["parts"], strict=True):
+        if a != b:
+            if a[2] != b[2]:
+                return f"{path}: part {a[0]!r} has {a[2]} elements in the state and {b[2]} in the model"
+            if a[1] != b[1]:
+                return f"{path}: part {a[0]!r} is of {a[1]} in the state and of {b[1]} in the model"
+            return f"{path}: part {a[0]!r} has another connectivity in the state than in the model"
+    return None
+
+
+def _check_terms(path, system: System, step: int, terms: dict, kinds: dict | None) -> None:
+    """The terms with history of the file against those of the system.
+
+    Each term of the file is a term of the system, of the same kind, whose
+    arrays have the shapes the system's term gives now (where it gives any).
+    A term of the system with history that the file lacks is an error if it
+    acts both at or before the State's step and at or after it, which is
+    when a run from the State needs its history (`restart_record`); a term
+    that first acts in a step after the State's starts afresh there.
+    """
+    by_name = {term.name: term for term in system.all_terms}
+    for name, data in terms.items():
+        term = by_name.get(name)
+        if term is None:
+            raise ValueError(f"{path}: the state has history of {name!r}, which is not a term of the system")
+        if kinds is not None and kinds.get(name) not in (None, "?", type(term).__name__):
+            raise ValueError(f"{path}: {name!r} is a {kinds[name]} in the state and a {type(term).__name__} here")
+        now = term.restart_data()
+        if now is None:
+            continue
+        for key, values in data.items():
+            if key in now and np.shape(now[key]) != np.shape(values):
+                raise ValueError(
+                    f"{path}: the history {key!r} of {name!r} has the shape {list(np.shape(values))} in the state "
+                    f"and {list(np.shape(now[key]))} in the model"
+                )
+    for term in system.all_terms:
+        if term.name in terms or not term.has_history():
+            continue
+        steps = term.steps
+        needed = steps is None or (min(steps) <= step <= max(steps))
+        if needed:
+            raise ValueError(
+                f"{path}: {term.name!r} keeps history and acts at the state's step ({step}) or before and after "
+                "it, but the state has none of it"
+            )
 
 
 def read_state(path, system: System) -> State:
     """Read a State written by `write_state`, onto the device of `system`.
 
-    Raises ValueError if the file is not a state file of this version, or
-    does not fit the system (number of entries, step index, terms with
-    history).
+    Raises ValueError if the file is not a state file of a version this code
+    reads, or does not fit the system: its `structure` (the first thing that
+    differs is named), its step index, the terms with history and the shapes
+    of their arrays. A file of version 1 has no structure: it is read with a
+    warning that says so, and with every check but that of the structure.
     """
     with np.load(path, allow_pickle=False) as file:
         if "meta" not in file:
             raise ValueError(f"{path}: not a {FORMAT} file")
         meta = json.loads(str(file["meta"]))
-        if meta.get("format") != FORMAT or meta.get("version") != VERSION:
-            raise ValueError(f"{path}: not a {FORMAT} file of version {VERSION}")
+        if meta.get("format") != FORMAT or meta.get("version") not in READ_VERSIONS:
+            raise ValueError(f"{path}: not a {FORMAT} file of version {' or '.join(map(str, READ_VERSIONS))}")
         arrays = {name: file[name] for name in file.files if name != "meta"}
+    saved_structure = meta.get("structure")
+    if saved_structure is None:
+        warnings.warn(
+            f"{path}: a state file of version {meta['version']} without a structure fingerprint: "
+            "the mesh it was written for is not checked",
+            stacklevel=2,
+        )
+    else:
+        difference = _first_difference(path, saved_structure, structure(system))
+        if difference is not None:
+            raise ValueError(difference)
     if arrays["u"].shape != (system.n, 3):
         raise ValueError(f"{path}: the state has {arrays['u'].shape[0]} entries and the system {system.n}")
     if not 0 <= meta["step"] < len(system.model.steps):
@@ -104,14 +332,20 @@ def read_state(path, system: System) -> State:
     )
     saved = meta.get("restart")
     if saved is not None:
-        known = {term.name for term in system.all_terms}
         terms = {}
         for k, (name, keys) in enumerate(saved["terms"]):
-            if name not in known:
-                raise ValueError(f"{path}: the state has history of {name!r}, which is not a term of the system")
             terms[name] = {key: arrays[f"term{k}.{key}"] for key in keys}
+        kinds = None if saved_structure is None else {name: kind for name, kind, _ in saved_structure["terms"]}
+        _check_terms(path, system, state.step, terms, kinds)
         state.restart = RestartRecord(
             int(saved["completed"]), int(saved["iterations"]), float(saved["step_end"]), saved["controller"], terms
         )
         state.restart.offsets = {int(k): arrays[f"offset{k}"] for k in saved.get("offsets", [])}
     return state
+
+
+def read_provenance(path) -> dict | None:
+    """The provenance a state file holds (`provenance`), or None for a file
+    of version 1."""
+    with np.load(path, allow_pickle=False) as file:
+        return json.loads(str(file["meta"])).get("provenance")

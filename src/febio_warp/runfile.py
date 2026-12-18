@@ -11,6 +11,8 @@ A run file is TOML::
     linear_solver = "auto"
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
+    dump = 10  # write the State every 10 converged time steps (true: every one); --dump
+    restart = "out/baseline.dump.npz"  # continue from this State; --restart
 
     [choices]  # one area of the preset changed (analysis/choices.py)
     beams = "invariant"
@@ -26,7 +28,7 @@ A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is
 checked against the choices of this version, and there is no inheritance
 between run files. Options on the command line come after the file
-(`--device`, `-o`, a choice).
+(`--device`, `-o`, a choice, `--dump`, `--restart`).
 
 Inputs. A path is relative to the run file. `model_repository:` names a
 file of the FEBio model repository (https://repo.febio.org/modelRepo), as
@@ -63,6 +65,8 @@ KEYS = {
     "reference",
     "choices",
     "control",
+    "dump",
+    "restart",
 }
 CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid", "last_step"}
 
@@ -82,6 +86,9 @@ class RunFile:
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
+    #: --dump: the stride, or None; --restart: the State file, or None.
+    dump: int | None = None
+    restart: Path | None = None
 
 
 def repository_root() -> Path:
@@ -185,6 +192,17 @@ def load(path) -> RunFile:
         raise RunFileError(f"{path}: [control] last_step must be a whole number from 1")
     if control.get("fixed_grid") and "dtmax" in control:
         raise RunFileError(f"{path}: [control] dtmax has no effect with fixed_grid (no time stepper)")
+    dump = data.get("dump")
+    if dump is not None:
+        if dump is True:
+            dump = 1
+        elif dump is False:
+            dump = None
+        elif not isinstance(dump, int) or dump < 1:
+            raise RunFileError(f"{path}: dump must be true, false or a whole number from 1 (the stride)")
+    restart = data.get("restart")
+    if restart is not None and not isinstance(restart, str):
+        raise RunFileError(f"{path}: restart must be a string")
     base = path.parent
     output = data.get("output")
     reference = data.get("reference")
@@ -202,6 +220,8 @@ def load(path) -> RunFile:
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,
+        dump=dump,
+        restart=(base / restart).resolve() if restart else None,
     )
 
 

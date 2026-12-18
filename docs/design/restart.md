@@ -6,6 +6,8 @@ First template for discussion, November 30, 2026 (v0.1). Nothing here is settled
 
 **v0.3, December 17, 2026.** [Section 11](#11-what-a-run-hands-back): every exit of a run hands back its last converged State, with a restart record made at every converged time step; the counts of each step; a callback with each converged State; no list of States without `keep_states`; the command line writes the last State of a run that stops as `<output stem>.failed.npz`.
 
+**v0.4, December 17, 2026.** [Section 12](#12-the-state-file-and-restart-from-the-command-line): the state file of version 2 (written whole or not at all, a fingerprint of the structure it fits, provenance), `--dump` and `--restart` on the command line and in a run file, and steps added after a State's.
+
 **Design and first implementation.** Sections 1 to 8 are the design, written before the code. [Section 9](#9-what-was-built-and-measured) says what was built from it and what was measured.
 
 **Scope.** Continuing a run from a converged state, as FEBio's restart does; and, as an addition FEBio does not have in this form, solving again from a converged state after a parameter of the system was changed. Out of scope: FEBio's binary dump file as a format, adding analysis steps at a restart, a restart from a state that did not converge.
@@ -117,8 +119,8 @@ Section 9 has an example found on a small case.
 | RS5 | A dynamic end state after a parameter change | (a) Static if at rest by a measured tolerance, else the dynamic step goes on (`method="auto"`). (b) Always dynamic. (c) Always static | (a), with the measure returned so the caller sees which was taken and why | MJ |
 | RS6 | The file | (a) This package's own `.npz`. (b) FEBio's dump. (c) VTKHDF with the restart data as field data | (a) now. (b) needs FEBio's stream layout, which is not documented, and would be for exchanging a restart with FEBio; worth a question to Steve only if someone wants that | MJ, Steve |
 | RS7 | What a restart may change | (a) FEBio's list, through `system.model`. (b) Also parameter arrays, without `equilibrate` | (a) for `run(start=)`: it solves the next time step with whatever the system holds, so (b) is possible and is the caller's responsibility; the state it starts from is then not an equilibrium of the changed model, and the first time step takes the difference | MJ |
-| RS8 | Adding steps at a restart | (a) Not built. (b) Let a State of one system start a run of another with the same field table | (a) until an application asks | MJ |
-| RS9 | A command line option for a restart | (a) None yet. (b) `--dump` and `--restart` on the command line, as FEBio's `-dump` and `-r` | (a) until the file format is agreed (RS6) | MJ |
+| RS8 | Adding steps at a restart | (a) Not built. (b) Let a State of one system start a run of another with the same field table | (a) until an application asks. Built in v0.4 (section 12) with no mechanism of its own: a State is read onto the model with steps added after its own, the fingerprint permitting | MJ |
+| RS9 | A command line option for a restart | (a) None yet. (b) `--dump` and `--restart` on the command line, as FEBio's `-dump` and `-r` | (a) until the file format is agreed (RS6). Built as (b) in v0.4 (Handoff BG, section 12), with the file of RS6 (a) | MJ |
 
 ## 8. Verification
 
@@ -229,7 +231,7 @@ Both arrived on `main` while this note was in review, and each has something a s
 ### Not built, or not checked
 
 - A FEBio restart was not run; section 2 is a reading of the source. Question 22 of [deviations.md](deviations.md#5-questions-these-raise) asks.
-- Adding steps at a restart (RS8); a command line option (RS9); FEBio's dump as a format (RS6).
+- Adding steps at a restart (RS8); a command line option (RS9); FEBio's dump as a format (RS6). (RS8 and RS9 built in v0.4, section 12.)
 - The Newton strategy is not carried (RS3), so with `reform_each_time_step` 0 a continued BFGS or Broyden run does not repeat the run's iteration counts. With 1 it does (measured on the closure).
 - A static re-equilibration of the closed mitral valve (point 2): a step rule or a ramp of the parameter change for the static method, and a look at which directions are soft.
 - A rest test in terms of displacement (how far the state still is from where it will settle) in place of forces.
@@ -296,3 +298,38 @@ A run failed in its second step, one interrupted by the callback (`KeyboardInter
 ### A run that does not stop
 
 Unchanged to the last bit on the CPU: every input of `references/small_problems` run on `main` and on this change, iterations and every plotted displacement compared bitwise (the numbers are in the pull request). What such a run does more: the record at every converged time step with `PLOT_MUST_POINTS`, the counts, and a norm taken after an attempt has failed by `max_refs`.
+
+## 12. The state file, and restart from the command line
+
+Added December 17, 2026 (v0.4; Handoff BG, part BG3). The measure: a run killed outright and restarted matches the uninterrupted run; a State of another mesh is refused by name; a model with added steps is accepted.
+
+### What was built
+
+| Piece | Where |
+| --- | --- |
+| `write_state` writes to a temporary name in the same folder and renames it over the target (`os.replace`), so a write that is killed leaves the file there before, whole. The name is used as given, with `.npz` added only where it has no suffix, and the path written is returned | [io/state_file.py](../../src/febio_warp/io/state_file.py) |
+| File version 2, with `structure`: a sha256 over what a State must fit, and the parts it is taken from: the number and order of the nodes (their ids), the variables at each node (the field table: its variables, its entries, the entry of each variable at each node), the connectivity of every part, and the names and kinds of the terms with history with the shapes of their arrays. Not in it: controls, load curves, material constants, the number of steps. `read_state` names the first part that differs. Version 1 files are read, with a warning that they carry no fingerprint | `structure`, `read_state` |
+| The terms with history, checked on every read (D8): each term of the file is a term of the system of the same kind, with arrays of the shapes the system's term gives; a term of the system with history that the file lacks is an error where a run from the State needs it, that is, where the term acts at or before the State's step and at or after it (the rule of `restart_record`); a term that first acts after the State's step starts afresh there. `Term.has_history` says which terms keep history (the tied interface says so before it is activated) | `_check_terms`; [assembly/system.py](../../src/febio_warp/assembly/system.py) |
+| Provenance: the package version and commit, the input's sha256, whether the run that wrote the file had ended in an error (`read_provenance`) | `provenance` |
+| `--dump [STRIDE]`: the last converged State to `<output stem>.dump.npz` after every converged time step or every STRIDE of them, and with it the plot file and log data of the states so far. `--restart FILE`: continue from a State to the end; the plot file and log data of the continued run hold the states after it, by default in `<input stem>.restarted.xplt`, and the run says once where the earlier states are (the plot file beside the State file, if there); it refuses to write over that file. Both as keys of a run file (`dump`, `restart`) | [__main__.py](../../src/febio_warp/__main__.py), [runfile.py](../../src/febio_warp/runfile.py); `run(..., results=)` lets the command line write the states so far |
+| Added steps: no mechanism of its own. A State of a model is read onto the same model with steps added after its own, since the number of steps is not in the fingerprint; refused, with the reason, where a step brings a variable to a node | `read_state` |
+
+**The cost of `--dump` on a long run.** Each dump writes the State (on the open mitral closure, 1.9 MB) and rewrites the plot file of every state so far, so a dump at every time step of a run of n states writes of the order of n²/2 states of plot data; `--dump STRIDE` divides that by the stride, and the State lost to a kill is at most STRIDE time steps old.
+
+### The suspected defects, as found
+
+| # | Suspicion | Found |
+| --- | --- | --- |
+| D7 | `write_state` writes in place, and `np.savez` adds `.npz` to a name without it | True. A write killed after part of the archive left a file that `np.load` cannot read; `run.state` was written as `run.state.npz`, and nothing was returned. Fixed (`tests/test_state_file.py`, `Write`) |
+| D8 | `read_state` checks neither the shapes of a term's history arrays nor a term with history that the file lacks | True. On `st_block_on_slab` a State was read onto the model with one facet less on the sticky surface (fewer anchors), and a State written without the sticky interface was read onto the model with it, both without a word. Fixed (`History`) |
+
+### Checks
+
+- **Killed outright and restarted** (`tests/test_kill_restart.py`): `run --dump` in a child process sent SIGKILL after a chosen dump, then `run --restart <stem>.dump.npz`. On `bk_two_step_contact` (static, a contact potential), `bk_mass_damping` with an automatic time stepper (40 dynamic time steps), `st_block_on_slab` (sticky) and `bm_cantilever_3d` (beams): the plot file written at the last dump reads and ends at the dumped time; the continued run has the time steps of the uninterrupted run after the dump, with the same iteration counts on the CPU, and ends at its State to 1e-9 of the largest displacement (read from the restarted run's own last dump, in double precision).
+- **The fingerprint** (`Fingerprint`): refused with one element more (a ninth element of the block), with a variable more at a node (a beam element on two of the block's nodes, which gives them a rotation), with a history array of another shape (the facet less); accepted, and continued to the end, with another `dtol`, another load curve, and another Young's modulus. A version 1 file is read with one warning; a version 3 file is refused.
+- **Added steps** (`AddedSteps`): `bk_constraints_in_step` written at the end of step 2 of the same input without its third step, continued on the three-step model, against the uninterrupted three-step run: 1e-9 of the largest displacement, the same iterations on the CPU. The same with `st_block_snap_in_step` changed so that its second step brings both the sticky interface and a `relative` prescribed condition (the block moved on from where step 1 left it), written at the end of step 1 of the input without step 2. A beam element on two nodes of the three-step model is refused by the variables at the nodes.
+- **The open mitral closure** (project 134, `Dilation_Mitral.feb`, the smooth contact tier, full Newton, cuDSS, a Quadro RTX 8000). The run is 158 time steps and 1,607 iterations (145 s). Run with `--dump 10` and sent SIGKILL after its twelfth dump, at time 0.00699 (time step 120 of 158, 76 %): the dump is 1.9 MB, and the plot file written with it reads, with 121 states. `--restart` took the 38 time steps and 543 iterations of the uninterrupted run, each count the same, said once where the earlier states were, and ended 3.5e-5 mm from the uninterrupted run (largest displacement 16.2 mm, 2e-6 of it). That difference is not the file's, nor the command line's: two runs from the start agree to 9e-15 mm, and a run continued from the same State at time step 120 ends the same 3.5e-5 mm away whether on the system that ran or a fresh one, from memory or from a file, and on `main` before this change. Something of this model with the smooth contact tier is not carried by a restart (the pair list the smooth form keeps over iterates is a candidate; section 9 measured 1e-14 mm on this input with the settings of then). Left for the standing tests of restart across every term with history (Handoff BG, part BG4).
+
+### A run with no new option
+
+Unchanged to the last bit on the CPU (the numbers are in the pull request): without `--dump` and `--restart` nothing of a run reads the state file, and `run` changes only by the `results` argument, None by default.

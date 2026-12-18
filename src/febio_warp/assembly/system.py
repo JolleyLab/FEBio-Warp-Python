@@ -416,6 +416,13 @@ class Term:
         history is needed here."""
         return None
 
+    def has_history(self) -> bool:
+        """Whether the term keeps something from one converged state to the
+        next, so that a State it acts at must carry it (io/state_file.py,
+        `read_state`). By default, whether `restart_data` gives anything; a
+        term whose history begins only when it is activated says so itself."""
+        return self.restart_data() is not None
+
     def set_restart_data(self, data: dict | None, state: State) -> None:
         """Put back what `restart_data` gave, for a run that continues from
         the converged `state`. None for a term that did not act at `state`:
