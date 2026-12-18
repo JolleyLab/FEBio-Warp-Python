@@ -143,8 +143,16 @@ class NodalForce(unittest.TestCase):
     def test_penalty(self):
         term, last, total = self.check("se_plot_patch_to_target")
         self.assertNotIsInstance(term, SlidingElasticAugmented)
-        # The default: the residual into zeros after an update.
-        np.testing.assert_array_equal(Term.nodal_force(term, last), term.nodal_force(last))
+        # The default: the residual into zeros after an update. Two
+        # evaluations of the same residual, compared at 1e-12 of the largest
+        # entry and not bit for bit: the residual is summed into the nodes
+        # by atomic adds, whose order on a GPU changes from run to run, so an
+        # entry can move in its last bit (8 of 657 entries by 3.6e-15 of 15,
+        # in 1 run of 30 on a Quadro RTX 8000; Handoff BG5). The override
+        # that is not the default (the augmented test below) differs by more
+        # than 1e-3 of the largest entry.
+        default = Term.nodal_force(term, last)
+        np.testing.assert_allclose(term.nodal_force(last), default, rtol=0, atol=1e-12 * abs(default).max())
 
     def test_augmented_is_the_force_of_the_last_residual(self):
         """After the last augmentation the multipliers are the next pass's;

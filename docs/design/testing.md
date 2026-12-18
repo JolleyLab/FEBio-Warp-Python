@@ -4,6 +4,8 @@ First version, December 3, 2026. The tiers and the runner are built; the choice 
 
 Decided December 4, 2026: before a merge, the comprehensive tier runs for the areas the change reaches (`--domain`), on CPU and, for code that runs on the device, on a GPU, and the whole tier for shared code or when unsure; the pull request states what ran.
 
+Decided December 17, 2026 (Handoff BG5): a change to shared code (`assembly`, `analysis`, `solvers`, `io`, `output`) also runs the suite scoreboard on the CPU against the stored one before a merge (`tools/suite_scoreboard.py --compare references/febio_suite/scoreboard_cpu.json`), and the pull request says what it printed.
+
 **Why.** GitHub Actions ran the full tier on every pull request: 1,372 tests, 20 to 37 minutes cold on a hosted runner, most of it compiling Warp kernels. Actions should answer one question quickly, whether something is broken, and the deeper runs belong on the lab's machines, chosen by tier and by area.
 
 ## 1. At a glance

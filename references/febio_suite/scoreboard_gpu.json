@@ -1,0 +1,3773 @@
+{
+ "commit": "7898c08",
+ "suite_commit": "986005f",
+ "device": "cuda:1",
+ "device_name": "Quadro RTX 8000",
+ "module": "solid",
+ "norm_tolerance": 0.0001,
+ "rows": [
+  {
+   "name": "ar01",
+   "missing": [
+    "MeshAdaptor: hex_refine2d"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar02",
+   "missing": [
+    "MeshAdaptor: hex_refine2d"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar05",
+   "missing": [
+    "MeshAdaptor: MeshAdaptor"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar06",
+   "missing": [
+    "MeshAdaptor: erosion",
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar07",
+   "missing": [
+    "MeshAdaptor: erosion"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar08",
+   "missing": [
+    "MeshAdaptor: erosion",
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ar09",
+   "missing": [
+    "MeshAdaptor: erosion",
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "bf01",
+   "missing": [
+    "load: non-const"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "bt01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 20,
+   "norm": 2.185107638500229e-05,
+   "linear_solver": "cg",
+   "seconds": 1.5,
+   "febio": [
+    10,
+    20,
+    2.1851076382e-05
+   ],
+   "norm_error": 1.373978694869734e-10,
+   "result": "counts"
+  },
+  {
+   "name": "bt02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 40,
+   "norm": 8.100900138067667,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    40,
+    8.10090013807
+   ],
+   "norm_error": 2.879132553642615e-13,
+   "result": "counts"
+  },
+  {
+   "name": "bt03",
+   "missing": [],
+   "runnable": true,
+   "steps": 5,
+   "iterations": 20,
+   "norm": 8.733158804438485,
+   "linear_solver": "direct",
+   "seconds": 0.0,
+   "febio": [
+    5,
+    20,
+    8.73315880444
+   ],
+   "norm_error": 1.7350335862873106e-13,
+   "result": "counts"
+  },
+  {
+   "name": "bt04",
+   "missing": [],
+   "runnable": true,
+   "steps": 3600,
+   "iterations": 10337,
+   "norm": 6.631623195710818,
+   "linear_solver": "direct",
+   "seconds": 27.1,
+   "febio": [
+    3600,
+    10282,
+    4.26230151739
+   ],
+   "norm_error": 0.5558784775441369,
+   "result": "differs"
+  },
+  {
+   "name": "bt05",
+   "missing": [],
+   "runnable": true,
+   "steps": 100,
+   "iterations": 299,
+   "norm": 2.7407651569881715,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    100,
+    299,
+    2.74076515699
+   ],
+   "norm_error": 6.670820636674413e-13,
+   "result": "counts"
+  },
+  {
+   "name": "cf01",
+   "missing": [
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf02",
+   "missing": [
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf03",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf04",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf05",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf06",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf07",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf08",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf09",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cf10",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "cg01",
+   "missing": [
+    "solver: CG-solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co01",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co02",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co04",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co07",
+   "missing": [],
+   "runnable": true,
+   "steps": 40,
+   "iterations": 182,
+   "norm": 70.95664139941907,
+   "linear_solver": "direct",
+   "seconds": 22.7,
+   "febio": [
+    40,
+    182,
+    70.9566413994
+   ],
+   "norm_error": 2.6876930265702164e-13,
+   "result": "counts"
+  },
+  {
+   "name": "co08",
+   "missing": [],
+   "runnable": true,
+   "steps": 12,
+   "iterations": 105,
+   "norm": 1.7390108091521973e-08,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    12,
+    105,
+    1.73901080171e-08
+   ],
+   "norm_error": 4.279557800476567e-09,
+   "result": "counts"
+  },
+  {
+   "name": "co09",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co10",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 48,
+   "norm": 66.58024981697845,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    10,
+    48,
+    66.580249817
+   ],
+   "norm_error": 3.235742702597291e-13,
+   "result": "counts"
+  },
+  {
+   "name": "co11",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co12",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co13",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co15",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co16",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co17",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co18",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co19",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co20",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co21",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co22",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co26",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 4.916555055401286,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    30,
+    4.9165550554
+   ],
+   "norm_error": 2.615820096051276e-13,
+   "result": "counts"
+  },
+  {
+   "name": "co27",
+   "missing": [
+    "Rigid: rigid_displacement",
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co28",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co29",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co30",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co31",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co32",
+   "missing": [
+    "contact: sliding-elastic",
+    "material: Holmes-Mow"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co34",
+   "missing": [],
+   "runnable": true,
+   "steps": 20,
+   "iterations": 42,
+   "norm": 2.6088844879167494,
+   "linear_solver": "direct",
+   "seconds": 2.0,
+   "febio": [
+    20,
+    42,
+    2.60888448792
+   ],
+   "norm_error": 1.2460241268459488e-12,
+   "result": "counts"
+  },
+  {
+   "name": "co35",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co36",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co37",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co38",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co39",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co40",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co41",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 46,
+   "norm": 27.541291809052513,
+   "linear_solver": "direct",
+   "seconds": 1.8,
+   "febio": [
+    10,
+    46,
+    27.5412918091
+   ],
+   "norm_error": 1.7241591774267338e-12,
+   "result": "counts"
+  },
+  {
+   "name": "co42",
+   "missing": [],
+   "runnable": true,
+   "steps": 27,
+   "iterations": 241,
+   "norm": 46.978239154978134,
+   "linear_solver": "direct",
+   "seconds": 1.4,
+   "febio": [
+    27,
+    241,
+    46.978239155
+   ],
+   "norm_error": 4.653941989439447e-13,
+   "result": "counts"
+  },
+  {
+   "name": "co44",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co45",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co46",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co47",
+   "missing": [],
+   "runnable": true,
+   "steps": 51,
+   "iterations": 292,
+   "norm": 149.47401921966448,
+   "linear_solver": "direct",
+   "seconds": 10.4,
+   "febio": [
+    51,
+    292,
+    149.47401922
+   ],
+   "norm_error": 2.244659517264296e-12,
+   "result": "counts"
+  },
+  {
+   "name": "co48",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co50",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "contact: sliding-elastic",
+    "domain: rigid, hex8",
+    "domain: rigid, tet10",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co51",
+   "missing": [
+    "contact: sliding-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co52",
+   "missing": [
+    "contact: tied-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co53",
+   "missing": [
+    "contact: tied-elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co59",
+   "missing": [
+    "Constraints: tied-line"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co60",
+   "missing": [
+    "Constraints: tied-line"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "co61",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 71,
+   "norm": 1.4020224008183786,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    71,
+    1.40202241259
+   ],
+   "norm_error": 8.396172093736236e-09,
+   "result": "counts"
+  },
+  {
+   "name": "co62",
+   "missing": [],
+   "runnable": true,
+   "steps": 20,
+   "iterations": 85,
+   "norm": 1.2396156855529639,
+   "linear_solver": "direct",
+   "seconds": 0.4,
+   "febio": [
+    20,
+    85,
+    1.23961560006
+   ],
+   "norm_error": 6.896731842943526e-08,
+   "result": "counts"
+  },
+  {
+   "name": "di01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 1.9442324838723226,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    30,
+    1.94423248387
+   ],
+   "norm_error": 1.1946033135362045e-12,
+   "result": "counts"
+  },
+  {
+   "name": "di02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 3.9395616993603726,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    30,
+    3.93956169936
+   ],
+   "norm_error": 9.457672591464468e-14,
+   "result": "counts"
+  },
+  {
+   "name": "di03",
+   "missing": [],
+   "runnable": true,
+   "steps": 50,
+   "iterations": 213,
+   "norm": 31.727972715934925,
+   "linear_solver": "direct",
+   "seconds": 0.7,
+   "febio": [
+    50,
+    252,
+    31.7279727159
+   ],
+   "norm_error": 1.1008181483585529e-12,
+   "result": "norm"
+  },
+  {
+   "name": "di04",
+   "missing": [
+    "material parameter: nonlinear spring.force.interpolate"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "di05",
+   "missing": [
+    "discrete material: Hill"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm01",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm02",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm03",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm04",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm05",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm06",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm07",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm08",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm09",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm10",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm11",
+   "missing": [
+    "material: solid[1].elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm12",
+   "missing": [
+    "material: solid[1].uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm13",
+   "missing": [
+    "material: solid[1].uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm14",
+   "missing": [
+    "material: solid[1].uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm15",
+   "missing": [
+    "material: solid[1].uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm16",
+   "missing": [
+    "material: solid[1].uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dm17",
+   "missing": [
+    "contact: sliding-elastic",
+    "material: uncoupled elastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dy01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 10,
+   "norm": 1.4142135623730938,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    10,
+    1.41421356237
+   ],
+   "norm_error": 2.1876098226888914e-12,
+   "result": "counts"
+  },
+  {
+   "name": "dy02",
+   "missing": [],
+   "runnable": true,
+   "steps": 168,
+   "iterations": 491,
+   "norm": 0.4836254660899312,
+   "linear_solver": "direct",
+   "seconds": 1.8,
+   "febio": [
+    168,
+    491,
+    0.483625466089
+   ],
+   "norm_error": 1.925456013379131e-12,
+   "result": "counts"
+  },
+  {
+   "name": "dy03",
+   "missing": [],
+   "runnable": true,
+   "steps": 40,
+   "iterations": 167,
+   "norm": 4.015213060101349,
+   "linear_solver": "direct",
+   "seconds": 25.9,
+   "febio": [
+    40,
+    167,
+    4.01521306005
+   ],
+   "norm_error": 1.2788648170989863e-11,
+   "result": "counts"
+  },
+  {
+   "name": "dy04",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dy05",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 10,
+   "norm": 0.49999999999999956,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    10,
+    0.5
+   ],
+   "norm_error": 8.881784197001252e-16,
+   "result": "counts"
+  },
+  {
+   "name": "dy07",
+   "missing": [],
+   "runnable": true,
+   "steps": 100,
+   "iterations": 200,
+   "norm": 3.6004092678800683,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    100,
+    200,
+    3.60040926788
+   ],
+   "norm_error": 1.899499007710838e-14,
+   "result": "counts"
+  },
+  {
+   "name": "dy09",
+   "missing": [
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dy10",
+   "missing": [],
+   "runnable": true,
+   "steps": 80,
+   "iterations": 160,
+   "norm": 0.062264838975544,
+   "linear_solver": "direct",
+   "seconds": 0.6,
+   "febio": [
+    80,
+    160,
+    0.0622648389755
+   ],
+   "norm_error": 7.066512492225137e-13,
+   "result": "counts"
+  },
+  {
+   "name": "dy11",
+   "missing": [],
+   "runnable": true,
+   "steps": 80,
+   "iterations": 160,
+   "norm": 0.1875071015389398,
+   "linear_solver": "direct",
+   "seconds": 0.6,
+   "febio": [
+    80,
+    160,
+    0.187507101539
+   ],
+   "norm_error": 3.2106433845001656e-13,
+   "result": "counts"
+  },
+  {
+   "name": "dy12",
+   "missing": [
+    "material: Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dy13",
+   "missing": [],
+   "runnable": true,
+   "steps": 80,
+   "iterations": 160,
+   "norm": 0.06226498321415774,
+   "linear_solver": "direct",
+   "seconds": 0.6,
+   "febio": [
+    80,
+    160,
+    0.0622649832142
+   ],
+   "norm_error": 6.786778329229164e-13,
+   "result": "counts"
+  },
+  {
+   "name": "dy14",
+   "missing": [],
+   "runnable": true,
+   "steps": 80,
+   "iterations": 160,
+   "norm": 0.1875072400604807,
+   "linear_solver": "direct",
+   "seconds": 0.7,
+   "febio": [
+    80,
+    160,
+    0.187507240061
+   ],
+   "norm_error": 2.76952943043413e-12,
+   "result": "counts"
+  },
+  {
+   "name": "dy15",
+   "missing": [
+    "analysis: DYNAMIC"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "dy16",
+   "missing": [],
+   "runnable": true,
+   "steps": 100,
+   "iterations": 276,
+   "norm": 0.06389595553641096,
+   "linear_solver": "direct",
+   "seconds": 0.6,
+   "febio": [
+    100,
+    276,
+    0.0638959555364
+   ],
+   "norm_error": 1.7158288464639681e-13,
+   "result": "counts"
+  },
+  {
+   "name": "dy17",
+   "missing": [],
+   "runnable": true,
+   "steps": 1000,
+   "iterations": 3208,
+   "norm": 1.937070565628355,
+   "linear_solver": "direct",
+   "seconds": 10.3,
+   "febio": [
+    1000,
+    3208,
+    1.93707056563
+   ],
+   "norm_error": 8.492868081728898e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ex01",
+   "missing": [
+    "contact: sliding-elastic",
+    "solver setting: dyn_damping",
+    "solver setting: mass_lumping",
+    "solver: explicit-solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ex02",
+   "missing": [
+    "Initial: velocity",
+    "contact: sliding-node-on-facet",
+    "solver setting: dyn_damping",
+    "solver setting: mass_lumping",
+    "solver: explicit-solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi01",
+   "missing": [
+    "material parameter: trans iso Mooney-Rivlin.active_contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 55,
+   "norm": 0.8362230078887763,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    55,
+    0.836223007889
+   ],
+   "norm_error": 2.673914913247484e-13,
+   "result": "counts"
+  },
+  {
+   "name": "fi03",
+   "missing": [
+    "domain setting: atol",
+    "domain setting: laugon",
+    "domain setting: maxaug",
+    "domain setting: minaug",
+    "domain: SolidDomain three-field-solid, hex8",
+    "material: 2D trans iso Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi04",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 4.5326301664661885,
+   "linear_solver": "direct",
+   "seconds": 2.2,
+   "febio": [
+    10,
+    30,
+    4.53263016647
+   ],
+   "norm_error": 8.408304800877609e-13,
+   "result": "counts"
+  },
+  {
+   "name": "fi05",
+   "missing": [
+    "material: trans iso Veronda-Westmann"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi06",
+   "missing": [
+    "material parameter: trans iso Mooney-Rivlin.fiber type 'spherical'"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi07",
+   "missing": [
+    "material: trans iso Veronda-Westmann"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi08",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 4.532630166466188,
+   "linear_solver": "direct",
+   "seconds": 2.2,
+   "febio": [
+    10,
+    30,
+    4.53263016647
+   ],
+   "norm_error": 8.410264321921859e-13,
+   "result": "counts"
+  },
+  {
+   "name": "fi09",
+   "missing": [
+    "material: trans iso Veronda-Westmann"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi10",
+   "missing": [
+    "material parameter: trans iso Mooney-Rivlin.fiber type 'user'",
+    "mesh data: ElementData fiber"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi11",
+   "missing": [
+    "material: trans iso Veronda-Westmann",
+    "mesh data: ElementData fiber"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi12",
+   "missing": [
+    "material: EFD Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi13",
+   "missing": [
+    "material: EFD neo-Hookean"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi14",
+   "missing": [
+    "material: EFD Donnan equilibrium"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi15",
+   "missing": [
+    "material: EFD Veronda-Westmann"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "fi16",
+   "missing": [
+    "material: Mooney-Rivlin von Mises Fibers"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma01",
+   "missing": [],
+   "runnable": true,
+   "steps": 12,
+   "iterations": 101,
+   "norm": 7.731495072712695,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    12,
+    101,
+    7.73149507271
+   ],
+   "norm_error": 3.4865462351578865e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ma02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 7.502448603117344,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    30,
+    7.50244860312
+   ],
+   "norm_error": 3.540899503421208e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ma03",
+   "missing": [
+    "material: orthotropic elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma05",
+   "missing": [],
+   "runnable": true,
+   "steps": 25,
+   "iterations": 30,
+   "norm": 0.004003999995999672,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    25,
+    30,
+    0.004003999996
+   ],
+   "norm_error": 8.188380052126667e-14,
+   "result": "counts"
+  },
+  {
+   "name": "ma06",
+   "missing": [],
+   "runnable": true,
+   "steps": 14,
+   "iterations": 19,
+   "norm": 0.11034315207549156,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    14,
+    19,
+    0.110343152075
+   ],
+   "norm_error": 4.454750792497587e-12,
+   "result": "counts"
+  },
+  {
+   "name": "ma07",
+   "missing": [
+    "material: uncoupled viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma11",
+   "missing": [
+    "material: Holmes-Mow"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma12",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 51,
+   "norm": 7.885513317412306,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    10,
+    51,
+    7.88551331741
+   ],
+   "norm_error": 2.923983620002099e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ma13",
+   "missing": [
+    "material: TC nonlinear orthotropic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma14",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 60,
+   "norm": 9.165277541861824,
+   "linear_solver": "direct",
+   "seconds": 1.6,
+   "febio": [
+    10,
+    60,
+    9.16527754186
+   ],
+   "norm_error": 1.9904672452437597e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ma15",
+   "missing": [
+    "material: orthotropic elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma16",
+   "missing": [
+    "material: uncoupled viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma18",
+   "missing": [
+    "material: orthotropic CLE"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma19",
+   "missing": [
+    "material: cubic CLE"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma20",
+   "missing": [
+    "material: solid[1].prescribed isotropic active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma21",
+   "missing": [
+    "material: solid[1].uncoupled prescribed isotropic active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma22",
+   "missing": [
+    "material: solid[1].prescribed trans iso active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma23",
+   "missing": [
+    "material: solid[1].uncoupled prescribed trans iso active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma24",
+   "missing": [
+    "material: solid[1].prescribed uniaxial active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma25",
+   "missing": [
+    "material: solid[1].uncoupled prescribed uniaxial active contraction"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma26",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma27",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma28",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma29",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma30",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma31",
+   "missing": [
+    "material: uncoupled reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma32",
+   "missing": [
+    "material: porous neo-Hookean"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma34",
+   "missing": [
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_force",
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma35",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma36",
+   "missing": [
+    "material: hyperelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma37",
+   "missing": [
+    "material: uncoupled hyperelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma38",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma39",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma40",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma41",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma42",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma43",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma44",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma45",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma46",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma47",
+   "missing": [
+    "material: uncoupled Holmes-Mow"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma48",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 39,
+   "norm": 8.139774783034877,
+   "linear_solver": "direct",
+   "seconds": 0.4,
+   "febio": [
+    10,
+    39,
+    8.13977478303
+   ],
+   "norm_error": 5.99264231629922e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ma49",
+   "missing": [
+    "boundary condition: normal displacement",
+    "material: Shenoy"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma50",
+   "missing": [
+    "material: solid[0].Newtonian viscous solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma51",
+   "missing": [
+    "material: solid[0].Newtonian viscous solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma52",
+   "missing": [
+    "material: solid[0].Newtonian viscous solid uncoupled"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma53",
+   "missing": [
+    "material: solid[0].Newtonian viscous solid uncoupled"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma54",
+   "missing": [
+    "material: Arruda-Boyce unconstrained"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma55",
+   "missing": [
+    "material: solid[0].Arruda-Boyce unconstrained"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma56",
+   "missing": [
+    "domain setting: atol",
+    "domain setting: laugon",
+    "domain setting: maxaug",
+    "domain setting: minaug",
+    "domain: SolidDomain three-field-solid, hex8",
+    "material: solid[1].uncoupled fiber-entropy-chain"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma57",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma58",
+   "missing": [
+    "material: fiber-CDF"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma59",
+   "missing": [
+    "material: solid[0].St.Venant-Kirchhoff"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma60",
+   "missing": [
+    "material: solid[1].fiber-CDF-uncoupled"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma61",
+   "missing": [],
+   "runnable": true,
+   "steps": 26,
+   "iterations": 199,
+   "norm": 3.6082093196443887,
+   "linear_solver": "direct",
+   "seconds": 0.9,
+   "febio": [
+    26,
+    195,
+    3.60820423437
+   ],
+   "norm_error": 1.4093643425874744e-06,
+   "result": "norm"
+  },
+  {
+   "name": "ma62",
+   "missing": [
+    "material: solid[1].fiber-exp-linear"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma63",
+   "missing": [
+    "material: solid[1].uncoupled fiber-exp-linear"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma64",
+   "missing": [
+    "material: solid[1].fiber-exp-linear"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma65",
+   "missing": [
+    "material: solid[1].uncoupled fiber-exp-linear"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma66",
+   "missing": [
+    "material: viscoelastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma67",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma68",
+   "missing": [
+    "material: reactive viscoelastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma69",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma70",
+   "missing": [
+    "material: reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma71",
+   "missing": [
+    "material: solid[1].reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma72",
+   "missing": [
+    "material: solid[1].uncoupled reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma73",
+   "missing": [
+    "material: isotropic Hencky"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ma74",
+   "missing": [
+    "material: micro-material"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mg01",
+   "missing": [
+    "material: multigeneration"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mg02",
+   "missing": [
+    "load: normal_traction",
+    "material: multigeneration"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 52,
+   "norm": 1.8972202445888735,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    52,
+    1.89722024459
+   ],
+   "norm_error": 5.937277361427862e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 1.4184890515446673,
+   "linear_solver": "direct",
+   "seconds": 0.6,
+   "febio": [
+    10,
+    30,
+    1.41848905154
+   ],
+   "norm_error": 3.2903867607980216e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi03",
+   "missing": [],
+   "runnable": true,
+   "steps": 50,
+   "iterations": 125,
+   "norm": 1.1783901556022307,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    50,
+    125,
+    1.1783901556
+   ],
+   "norm_error": 1.892972450996997e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi04",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 31,
+   "norm": 0.7751728390239795,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    31,
+    0.775172839024
+   ],
+   "norm_error": 2.6496188877600092e-14,
+   "result": "counts"
+  },
+  {
+   "name": "mi05",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 50,
+   "norm": 1.6749160434509953,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    50,
+    1.67491604345
+   ],
+   "norm_error": 5.943139465238701e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi06",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 13.68936291678164,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    30,
+    13.6893629168
+   ],
+   "norm_error": 1.341218316997683e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi09",
+   "missing": [],
+   "runnable": true,
+   "steps": 12,
+   "iterations": 65,
+   "norm": 7.7590444743722395,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    12,
+    65,
+    7.75904447437
+   ],
+   "norm_error": 2.885790645304711e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi16",
+   "missing": [],
+   "runnable": true,
+   "steps": 16,
+   "iterations": 105,
+   "norm": 0.0004913068437445227,
+   "linear_solver": "direct",
+   "seconds": 3.0,
+   "febio": [
+    16,
+    105,
+    0.000491306843743
+   ],
+   "norm_error": 3.0991905576530792e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi19",
+   "missing": [],
+   "runnable": true,
+   "steps": 4,
+   "iterations": 11,
+   "norm": 721.1311751964031,
+   "linear_solver": "direct",
+   "seconds": 18.4,
+   "febio": [
+    4,
+    11,
+    721.131175196
+   ],
+   "norm_error": 5.590293977392957e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi24",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 37,
+   "norm": 10.559627673306766,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    10,
+    37,
+    10.5596276733
+   ],
+   "norm_error": 6.407558496009983e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi25",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 33,
+   "norm": 1.920282008355404,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    33,
+    1.92028200836
+   ],
+   "norm_error": 2.3934512000497693e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi26",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 40,
+   "norm": 2.021153128319433,
+   "linear_solver": "direct",
+   "seconds": 1.9,
+   "febio": [
+    10,
+    40,
+    2.02115312832
+   ],
+   "norm_error": 2.805833526576534e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi27",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 4.175861153038787,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    10,
+    30,
+    4.17586115304
+   ],
+   "norm_error": 2.9032659335621784e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi29",
+   "missing": [
+    "boundary condition: rigid",
+    "contact: sliding-facet-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi30",
+   "missing": [],
+   "runnable": true,
+   "steps": 25,
+   "iterations": 228,
+   "norm": 1881.6345298633573,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    25,
+    228,
+    1881.63452986
+   ],
+   "norm_error": 1.7842995748194346e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi31",
+   "missing": [],
+   "runnable": true,
+   "steps": 62,
+   "iterations": 744,
+   "norm": 201337.28175635575,
+   "linear_solver": "direct",
+   "seconds": 3.6,
+   "febio": [
+    61,
+    748,
+    201337.533276
+   ],
+   "norm_error": 1.249243696205389e-06,
+   "result": "norm"
+  },
+  {
+   "name": "mi32",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi33",
+   "missing": [
+    "material: remodeling solid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi35",
+   "missing": [
+    "solver setting: logSolve"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi36",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 20,
+   "norm": 0.1600081541938896,
+   "linear_solver": "direct",
+   "seconds": 1.4,
+   "febio": [
+    10,
+    20,
+    0.160008154194
+   ],
+   "norm_error": 6.898643683466438e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mi37",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 49,
+   "norm": 1.011219048753541,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    49,
+    1.01121904875
+   ],
+   "norm_error": 3.501879601379888e-12,
+   "result": "counts"
+  },
+  {
+   "name": "mi38",
+   "missing": [
+    "Constraints: fixed normal displacement"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi39",
+   "missing": [
+    "load: force"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi40",
+   "missing": [
+    "Constraints: fixed normal displacement",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi41",
+   "missing": [
+    "Constraints: fixed normal displacement",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi42",
+   "missing": [
+    "Constraints: fixed normal displacement",
+    "domain: SolidDomain (default), tet10",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi43",
+   "missing": [
+    "material: kinematic growth"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi44",
+   "missing": [
+    "material: kinematic growth"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi45",
+   "missing": [
+    "material: kinematic growth"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi46",
+   "missing": [
+    "material: kinematic growth"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi48",
+   "missing": [
+    "load: moving frame"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi49",
+   "missing": [
+    "load: moving frame"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi50",
+   "missing": [
+    "material: kinematic growth"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi52",
+   "missing": [
+    "contact: sliding-elastic",
+    "load: nodal_target_force"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mi53",
+   "missing": [
+    "material parameter: trans iso Mooney-Rivlin.fiber type 'map'",
+    "mesh data: ElementData surface-to-surface vector"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ms01",
+   "missing": [],
+   "runnable": true,
+   "steps": 60,
+   "iterations": 243,
+   "norm": 3.8833990424424156,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    60,
+    243,
+    3.88339904244
+   ],
+   "norm_error": 6.220955598903448e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ms02",
+   "missing": [],
+   "runnable": true,
+   "steps": 60,
+   "iterations": 244,
+   "norm": 4.585342842381844,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    60,
+    244,
+    4.58534284238
+   ],
+   "norm_error": 4.0212007317219797e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ms03",
+   "missing": [],
+   "runnable": true,
+   "steps": 60,
+   "iterations": 130,
+   "norm": 0.08473211005210392,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    60,
+    130,
+    0.0847321100521
+   ],
+   "norm_error": 4.61871675259512e-14,
+   "result": "counts"
+  },
+  {
+   "name": "ms04",
+   "missing": [],
+   "runnable": true,
+   "steps": 40,
+   "iterations": 205,
+   "norm": 3.8528075817057688,
+   "linear_solver": "direct",
+   "seconds": 1.7,
+   "febio": [
+    40,
+    205,
+    3.66019229729
+   ],
+   "norm_error": 0.052624361992778555,
+   "result": "differs"
+  },
+  {
+   "name": "ms05",
+   "missing": [],
+   "runnable": true,
+   "steps": 50,
+   "iterations": 214,
+   "norm": 5.332195469428831,
+   "linear_solver": "direct",
+   "seconds": 0.8,
+   "febio": [
+    50,
+    214,
+    5.33219546943
+   ],
+   "norm_error": 2.1920479228986545e-13,
+   "result": "counts"
+  },
+  {
+   "name": "mu02",
+   "missing": [
+    "material: muscle material"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "mu03",
+   "missing": [
+    "material: muscle material"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "nl01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 40,
+   "norm": 0.49049010175439184,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    40,
+    0.490490101754
+   ],
+   "norm_error": 7.989013746458409e-13,
+   "result": "counts"
+  },
+  {
+   "name": "oi01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 28,
+   "norm": 25.711389371880145,
+   "linear_solver": "direct",
+   "seconds": 166.1,
+   "result": "unstored"
+  },
+  {
+   "name": "oi03",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 28,
+   "norm": 25.711389373008064,
+   "linear_solver": "direct",
+   "seconds": 318.0,
+   "result": "unstored"
+  },
+  {
+   "name": "oi04",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 35,
+   "norm": 0.8274278318722903,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "result": "unstored"
+  },
+  {
+   "name": "oi05",
+   "missing": [
+    "material parameter: nonlinear spring.force.math"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "oi06",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 22,
+   "norm": 0.37514446623041736,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "result": "unstored"
+  },
+  {
+   "name": "oi08",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 31,
+   "norm": 6.624201553048106,
+   "linear_solver": "direct",
+   "seconds": 25.8,
+   "result": "unstored"
+  },
+  {
+   "name": "oi09",
+   "missing": [
+    "contact: sliding-elastic",
+    "material: uncoupled reactive viscoelastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "oi10",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 4.787007787144871,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "result": "unstored"
+  },
+  {
+   "name": "oi11",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 40,
+   "norm": 5.568761937260448,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "result": "unstored"
+  },
+  {
+   "name": "pd01",
+   "missing": [
+    "material: reactive plastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pd02",
+   "missing": [
+    "material: reactive plastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pd03",
+   "missing": [
+    "material: reactive plastic damage"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl01",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl02",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl03",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl04",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl05",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl06",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl07",
+   "missing": [
+    "domain: SolidDomain (default), hex20",
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl08",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl09",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl10",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl11",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl12",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl13",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl14",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "pl15",
+   "missing": [
+    "material: reactive plasticity"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ps01",
+   "missing": [],
+   "runnable": true,
+   "steps": 1,
+   "iterations": 5,
+   "norm": 0.12346407385423462,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    1,
+    5,
+    0.123464073854
+   ],
+   "norm_error": 1.9002927196161853e-12,
+   "result": "counts"
+  },
+  {
+   "name": "ps02",
+   "missing": [],
+   "runnable": true,
+   "steps": 1,
+   "iterations": 15,
+   "norm": 0.11948677359722394,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    1,
+    15,
+    0.119486773597
+   ],
+   "norm_error": 1.874231390748043e-12,
+   "result": "counts"
+  },
+  {
+   "name": "ps03",
+   "missing": [],
+   "runnable": true,
+   "steps": 1,
+   "iterations": 4,
+   "norm": 0.041254380097333565,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    1,
+    4,
+    0.0412543800973
+   ],
+   "norm_error": 8.135725160343861e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ps04",
+   "missing": [],
+   "runnable": true,
+   "steps": 1,
+   "iterations": 15,
+   "norm": 1.592099392160037e-07,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    1,
+    15,
+    1.59209939038e-07
+   ],
+   "norm_error": 1.1180439502913794e-09,
+   "result": "counts"
+  },
+  {
+   "name": "ri01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 30,
+   "norm": 0.9323978308196288,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    30,
+    0.93239783082
+   ],
+   "norm_error": 3.981761509549501e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ri02",
+   "missing": [
+    "Rigid: rigid joint",
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation",
+    "boundary condition: rigid",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri03",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 41,
+   "norm": 23.105177557937463,
+   "linear_solver": "direct",
+   "seconds": 8.5,
+   "febio": [
+    10,
+    41,
+    23.1051775579
+   ],
+   "norm_error": 1.6214273034288805e-12,
+   "result": "counts"
+  },
+  {
+   "name": "ri04",
+   "missing": [
+    "Rigid: rigid joint",
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation",
+    "boundary condition: rigid",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri05",
+   "missing": [
+    "Rigid: rigid joint",
+    "Rigid: rigid_fixed",
+    "boundary condition: rigid",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri06",
+   "missing": [
+    "Rigid: rigid joint",
+    "Rigid: rigid_displacement",
+    "Rigid: rigid_fixed",
+    "boundary condition: rigid",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri07",
+   "missing": [],
+   "runnable": true,
+   "steps": 8,
+   "iterations": 81,
+   "norm": 7.944413730488046,
+   "linear_solver": "direct",
+   "seconds": 1.2,
+   "febio": [
+    8,
+    81,
+    7.94441373049
+   ],
+   "norm_error": 2.4595805173653214e-13,
+   "result": "counts"
+  },
+  {
+   "name": "ri08",
+   "missing": [
+    "Rigid: rigid_cable",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri09",
+   "missing": [],
+   "runnable": true,
+   "steps": 200,
+   "iterations": 400,
+   "norm": 0.02807780263295638,
+   "linear_solver": "direct",
+   "seconds": 4.9,
+   "febio": [
+    200,
+    400,
+    0.0280778026331
+   ],
+   "norm_error": 5.114992738313988e-12,
+   "result": "counts"
+  },
+  {
+   "name": "ri10",
+   "missing": [
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation_vector",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "ri11",
+   "missing": [
+    "Rigid: rigid_euler_angles",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj01",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj02",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj03",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "Rigid: rigid_rotation",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj04",
+   "missing": [
+    "Rigid: initial_rigid_angular_velocity",
+    "Rigid: initial_rigid_velocity",
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj05",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj06",
+   "missing": [
+    "Rigid: rigid cylindrical joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj07",
+   "missing": [
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj08",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj09",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj10",
+   "missing": [
+    "Rigid: rigid spherical joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj11",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj12",
+   "missing": [
+    "Rigid: rigid damper",
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj13",
+   "missing": [
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj14",
+   "missing": [
+    "Rigid: rigid planar joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "domain: rigid, quad4",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj15",
+   "missing": [
+    "Rigid: rigid cylindrical joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj16",
+   "missing": [
+    "Rigid: rigid lock",
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, tet4",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "rj17",
+   "missing": [
+    "Rigid: rigid contractile force",
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid spring",
+    "Rigid: rigid_fixed",
+    "domain: rigid, hex8",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 20,
+   "norm": 23.71600540845541,
+   "linear_solver": "direct",
+   "seconds": 4.9,
+   "febio": [
+    10,
+    20,
+    23.7160054085
+   ],
+   "norm_error": 1.880169472665226e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh02",
+   "missing": [],
+   "runnable": true,
+   "steps": 14,
+   "iterations": 128,
+   "norm": 19.38357338157431,
+   "linear_solver": "direct",
+   "seconds": 1.0,
+   "febio": [
+    14,
+    128,
+    19.3835733816
+   ],
+   "norm_error": 1.3255154155154233e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh03",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 49,
+   "norm": 1.11267594075789,
+   "linear_solver": "direct",
+   "seconds": 0.5,
+   "febio": [
+    10,
+    49,
+    1.11267594076
+   ],
+   "norm_error": 1.8964100896810087e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh04",
+   "missing": [],
+   "runnable": true,
+   "steps": 20,
+   "iterations": 157,
+   "norm": 6.000276646730233,
+   "linear_solver": "direct",
+   "seconds": 1.4,
+   "febio": [
+    20,
+    157,
+    6.00027664673
+   ],
+   "norm_error": 3.8930025752801606e-14,
+   "result": "counts"
+  },
+  {
+   "name": "sh05",
+   "missing": [],
+   "runnable": true,
+   "steps": 18,
+   "iterations": 126,
+   "norm": 8.722132646555792,
+   "linear_solver": "direct",
+   "seconds": 4.3,
+   "febio": [
+    18,
+    125,
+    8.72213098228
+   ],
+   "norm_error": 1.9081068561289448e-07,
+   "result": "norm"
+  },
+  {
+   "name": "sh06",
+   "missing": [],
+   "runnable": true,
+   "steps": 13,
+   "iterations": 105,
+   "norm": 3.151956768893558,
+   "linear_solver": "direct",
+   "seconds": 0.9,
+   "febio": [
+    13,
+    105,
+    3.15195682392
+   ],
+   "norm_error": 1.7457866697909382e-08,
+   "result": "counts"
+  },
+  {
+   "name": "sh07",
+   "missing": [
+    "contact: sliding-node-on-facet"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh08",
+   "missing": [
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh09",
+   "missing": [
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh10",
+   "missing": [],
+   "runnable": true,
+   "steps": 11,
+   "iterations": 53,
+   "norm": 2.8016278271452197,
+   "linear_solver": "direct",
+   "seconds": 0.7,
+   "febio": [
+    11,
+    53,
+    2.80162782715
+   ],
+   "norm_error": 1.7062138691307845e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh11",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 40,
+   "norm": 0.11376975980387818,
+   "linear_solver": "direct",
+   "seconds": 5.5,
+   "febio": [
+    10,
+    40,
+    0.113769759804
+   ],
+   "norm_error": 1.0707522067978584e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh12",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh13",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh14",
+   "missing": [
+    "domain: ShellDomain (default), tri6"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh15",
+   "missing": [
+    "domain: ShellDomain (default), tri6"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh16",
+   "missing": [
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh17",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh18",
+   "missing": [
+    "contact: sliding-elastic",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh19",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh20",
+   "missing": [
+    "contact: sliding-elastic",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements",
+    "material: Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh21",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh22",
+   "missing": [
+    "contact: sliding-elastic",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh23",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh24",
+   "missing": [
+    "contact: sliding-elastic",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh25",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh26",
+   "missing": [
+    "contact: tied-elastic",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh27",
+   "missing": [
+    "contact: tied-elastic",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh28",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 32,
+   "norm": 7.48773038123802,
+   "linear_solver": "direct",
+   "seconds": 57.5,
+   "febio": [
+    10,
+    32,
+    7.48773038124
+   ],
+   "norm_error": 2.643991699369555e-13,
+   "result": "counts"
+  },
+  {
+   "name": "sh29",
+   "missing": [
+    "contact: sliding-elastic",
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh30",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh31",
+   "missing": [
+    "contact: sticky",
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh32",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 10,
+   "norm": 1.414213562373094,
+   "linear_solver": "direct",
+   "seconds": 0.2,
+   "febio": [
+    10,
+    10,
+    1.41421356237
+   ],
+   "norm_error": 2.1877668319347602e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh33",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh34",
+   "missing": [],
+   "runnable": true,
+   "steps": 200,
+   "iterations": 596,
+   "norm": 29.451482185149917,
+   "linear_solver": "direct",
+   "seconds": 7.9,
+   "febio": [
+    200,
+    596,
+    29.4514821852
+   ],
+   "norm_error": 1.700512198846761e-12,
+   "result": "counts"
+  },
+  {
+   "name": "sh35",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh36",
+   "missing": [
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh37",
+   "missing": [
+    "domain setting: atol",
+    "domain setting: laugon",
+    "domain setting: maxaug",
+    "domain setting: minaug",
+    "domain: ShellDomain three-field-shell, quad4",
+    "load controller: loadcurve, CONTROL POINTS, CONSTANT",
+    "material: solid[1].continuous fiber distribution uncoupled"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh38",
+   "missing": [
+    "boundary condition: rigid",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh39",
+   "missing": [
+    "boundary condition: rigid",
+    "domain: ShellDomain (default), quad8",
+    "material: solid[1].continuous fiber distribution"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh40",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 42,
+   "norm": 1.5559680800286455,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    42,
+    1.55596808003
+   ],
+   "norm_error": 8.705012059222808e-13,
+   "result": "counts"
+  },
+  {
+   "name": "sh41",
+   "missing": [
+    "domain: ShellDomain (default), quad8",
+    "material: trans iso Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh42",
+   "missing": [
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh43",
+   "missing": [
+    "boundary condition: rigid",
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh44",
+   "missing": [
+    "boundary condition: rigid"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh45",
+   "missing": [
+    "boundary condition: rigid",
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh46",
+   "missing": [
+    "Rigid: rigid joint",
+    "Rigid: rigid_fixed",
+    "boundary condition: rigid",
+    "domain: rigid, quad4",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh47",
+   "missing": [
+    "Rigid: rigid prismatic joint",
+    "Rigid: rigid revolute joint",
+    "Rigid: rigid_fixed",
+    "domain: rigid, quad4",
+    "material: rigid body"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh48",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh49",
+   "missing": [
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh50",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh51",
+   "missing": [
+    "domain: ShellDomain (default), quad8",
+    "domain: SolidDomain (default), hex20",
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh52",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 10,
+   "norm": 1.2831575232503414e-16,
+   "linear_solver": "direct",
+   "seconds": 0.1,
+   "febio": [
+    10,
+    10,
+    1.48941982408e-17
+   ],
+   "norm_error": 7.615150023553199,
+   "result": "differs"
+  },
+  {
+   "name": "sh53",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh54",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 31,
+   "norm": 0.019002485760808208,
+   "linear_solver": "direct",
+   "seconds": 0.3,
+   "febio": [
+    10,
+    31,
+    0.0190024857608
+   ],
+   "norm_error": 4.319809308977831e-13,
+   "result": "counts"
+  },
+  {
+   "name": "sh55",
+   "missing": [
+    "domain: ShellDomain (default), quad8",
+    "load: pressure"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh56",
+   "missing": [],
+   "runnable": true,
+   "steps": 15,
+   "iterations": 59,
+   "norm": 7.919009773413331,
+   "linear_solver": "direct",
+   "seconds": 8.3,
+   "febio": [
+    15,
+    59,
+    7.91900977341
+   ],
+   "norm_error": 4.2059161046359614e-13,
+   "result": "counts"
+  },
+  {
+   "name": "sh57",
+   "missing": [
+    "domain: ShellDomain (default), quad8",
+    "load: pressure"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh58",
+   "missing": [],
+   "runnable": true,
+   "steps": 105,
+   "iterations": 433,
+   "norm": 5.948731483592332,
+   "linear_solver": "direct",
+   "seconds": 5.3,
+   "febio": [
+    105,
+    435,
+    5.94880367901
+   ],
+   "norm_error": 1.2136123759278974e-05,
+   "result": "norm"
+  },
+  {
+   "name": "sh59",
+   "missing": [
+    "domain: ShellDomain (default), quad8"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh60",
+   "missing": [
+    "domain: shell attached to solid elements"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh61",
+   "missing": [
+    "load: nodal_force",
+    "material: orthotropic elastic"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh62",
+   "missing": [
+    "domain: ShellDomain elastic-shell-eas, quad4",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh63",
+   "missing": [
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh64",
+   "missing": [
+    "domain: ShellDomain elastic-shell, quad8",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh65",
+   "missing": [
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "sh66",
+   "missing": [
+    "domain: ShellDomain elastic-shell, tri6",
+    "load: bearing load"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "te01",
+   "missing": [
+    "material: Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "te02",
+   "missing": [
+    "domain setting: alpha",
+    "domain setting: iso_stab",
+    "domain: SolidDomain ut4-solid, tet4"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "te03",
+   "missing": [
+    "domain setting: alpha",
+    "domain setting: iso_stab",
+    "domain: SolidDomain ut4-solid, tet4"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "te04",
+   "missing": [
+    "domain setting: alpha",
+    "domain setting: iso_stab",
+    "domain: SolidDomain ut4-solid, tet4",
+    "material: Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "te05",
+   "missing": [
+    "domain setting: alpha",
+    "domain setting: iso_stab",
+    "domain: SolidDomain ut4-solid, tet4",
+    "material: Mooney-Rivlin"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "tu01",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 29,
+   "norm": 14.995844076937804,
+   "linear_solver": "direct",
+   "seconds": 1.2,
+   "febio": [
+    10,
+    29,
+    14.9958440769
+   ],
+   "norm_error": 2.520993554097504e-12,
+   "result": "counts"
+  },
+  {
+   "name": "tu02",
+   "missing": [],
+   "runnable": true,
+   "steps": 10,
+   "iterations": 80,
+   "norm": 17.792815157839094,
+   "linear_solver": "direct",
+   "seconds": 1.5,
+   "febio": [
+    10,
+    80,
+    17.7928151578
+   ],
+   "norm_error": 2.197182456784119e-12,
+   "result": "counts"
+  },
+  {
+   "name": "tu03",
+   "missing": [],
+   "runnable": true,
+   "steps": 11,
+   "iterations": 88,
+   "norm": 14.659670620132044,
+   "linear_solver": "direct",
+   "seconds": 1.1,
+   "febio": [
+    11,
+    88,
+    14.6596706201
+   ],
+   "norm_error": 2.185840450057979e-12,
+   "result": "counts"
+  },
+  {
+   "name": "vc01",
+   "missing": [
+    "Constraints: volume"
+   ],
+   "runnable": false
+  },
+  {
+   "name": "vc02",
+   "missing": [
+    "Constraints: volume"
+   ],
+   "runnable": false
+  }
+ ]
+}

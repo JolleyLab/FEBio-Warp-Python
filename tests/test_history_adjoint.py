@@ -36,6 +36,7 @@ runs; static, dynamic and through cut time steps.
 """
 
 import pathlib
+import tempfile
 import unittest
 from unittest import mock
 
@@ -45,6 +46,7 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb_string
+from febio_warp.io.state_file import read_state, write_state
 from febio_warp.sensitivity import forward, over_steps
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.forward import (
@@ -321,6 +323,49 @@ class ForwardSweep(unittest.TestCase):
         directions, _ = unit_directions(problem.system, entries=1)
         with self.assertRaisesRegex(ValueError, "history"):
             run_sensitivity(problem.system, [*states[:4], *states[5:]], directions)
+
+
+class AcrossARestart(unittest.TestCase):
+    """D9 of Handoff BG: the reverse sweep over States that span a restart,
+    or that came from a file, with a material that has history. A continued
+    run starts from history restored by value (`set_restart_data`), so the
+    sweep cannot carry the derivative back across the restart, and a State
+    read from a file holds no history at all. Gradients across a restart are
+    not built (docs/design/restart.md); the sweep refuses them and says what
+    to do. Before the refusal the first case raised that a state was missing,
+    which it was not, and the second returned a gradient that left out the
+    time steps before the restart."""
+
+    def setUp(self):
+        self.problem = Problem("ve_block_relax")
+        self.system = self.problem.system
+        self.states = self.problem.run()
+
+    def assert_refused(self, states):
+        with self.assertRaisesRegex(NotImplementedError, r"restart(.|\n)*keep_states=True") as caught:
+            run_gradient(self.system, states, self.problem.seeds())
+        self.assertIn(repr(self.problem.domain.name), str(caught.exception))
+
+    def test_states_that_span_a_restart(self):
+        _, continued = run(self.system, start=self.states[MIDDLE - 2], keep_states=True)
+        self.assertEqual(len(continued), len(self.states) - (MIDDLE - 1))
+        self.assert_refused([*self.states[: MIDDLE - 1], *continued])
+
+    def test_states_from_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "state.npz"
+            write_state(path, self.states[MIDDLE - 2])
+            start = read_state(path, self.system)
+        _, continued = run(self.system, start=start, keep_states=True)
+        # In place of the State it was written from, and as the first State.
+        self.assert_refused([*self.states[: MIDDLE - 2], start, *continued])
+        self.assert_refused([start, *continued])
+
+    def test_an_uninterrupted_run_is_not_refused(self):
+        """A second run of the same system is not a restart (the domain
+        returns to virgin material and the States hold new arrays)."""
+        states = self.problem.run()
+        run_gradient(self.system, states, self.problem.seeds())
 
 
 if __name__ == "__main__":

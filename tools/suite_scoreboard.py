@@ -209,11 +209,35 @@ def print_scoreboard(rows, others, ran, top):
     print("  counts: steps, iterations and norm are FEBio's.  norm: the norm agrees, on another path.")
 
 
+# The results in which the solution norm agrees with FEBio's stored one.
+AGREES = ("counts", "norm")
+
+
+def regression(was, now):
+    """Why the move of one row from `was` to `now` loses ground, or None.
+
+    Two moves are losses: an input that was runnable is refused by the
+    coverage report, and an input whose norm agreed ("counts" or "norm") no
+    longer agrees, or one that ran ("differs", "unstored") now fails. A move
+    between "counts" and "norm" is not: a count is a sum of decisions at
+    thresholds and moves by a few with round-off (sh58 on CUDA)."""
+    if was == "not runnable" or now == was:
+        return None
+    if now == "not runnable":
+        return "refused"
+    if was in AGREES and now not in AGREES:
+        return "no longer agrees"
+    if was in ("differs", "unstored") and now == "failed":
+        return "no longer runs"
+    return None
+
+
 def print_changes(rows, before):
-    """What moved since an earlier --json file."""
+    """What moved since an earlier --json file. Returns the rows that lost
+    ground (`regression`), as (name, was, now, why)."""
     old = {r["name"]: r for r in before["rows"]}
     print(f"\nchanges since {before.get('commit', '?')} on {before.get('device', '?')}:")
-    changed = 0
+    changed, lost = 0, []
     for r in rows:
         o = old.get(r["name"])
         if o is None:
@@ -226,8 +250,19 @@ def print_changes(rows, before):
             was, now = (("runnable" if x["runnable"] else "not runnable") for x in (o, r))
         if was != now:
             changed += 1
-            print(f"  {r['name']:7s} {was} -> {now}")
+            why = regression(was, now)
+            print(f"  {r['name']:7s} {was} -> {now}" + (f"   LOST: {why}" if why else ""))
+            if why:
+                lost.append((r["name"], was, now, why))
     print("  none" if not changed else f"  {changed} inputs")
+    return lost
+
+
+def device_name(device):
+    """The model of the device ("Quadro RTX 8000"), for the record; no host name."""
+    import warp as wp
+
+    return wp.get_device(device).name
 
 
 def main():
@@ -245,7 +280,11 @@ def main():
     p.add_argument("--time-limit", type=int, default=600, help="seconds per input")
     p.add_argument("--top", type=int, default=15, help="missing features to list")
     p.add_argument("--json", help="write the rows to this file")
-    p.add_argument("--compare", help="a file written by --json earlier: print what changed")
+    p.add_argument(
+        "--compare",
+        help="a file written by --json earlier: print what changed, and exit with 1 if an input that was "
+        "runnable is refused or one that agreed no longer agrees",
+    )
     a = p.parse_args()
 
     # Once, before any input: run_input tries "direct" and then "cg" and goes
@@ -274,18 +313,39 @@ def main():
                 run_input(row, by_name[row["name"]], stored, a.device, a.norm_tolerance, a.time_limit)
                 print(f"{row['name']}: {row['result']} ({row['seconds']} s)", file=sys.stderr, flush=True)
     print_scoreboard(rows, others, not a.no_run, a.top)
+    lost = []
     if a.compare:
         with open(a.compare) as f:
-            print_changes(rows, json.load(f))
+            lost = print_changes(rows, json.load(f))
     if a.json:
         import subprocess
 
         here = pathlib.Path(__file__).parent
-        commit = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=here, capture_output=True, text=True, check=False
-        ).stdout.strip()
+
+        def head(where):
+            return subprocess.run(
+                ["git", "rev-parse", "--short", "HEAD"], cwd=where, capture_output=True, text=True, check=False
+            ).stdout.strip()
+
+        record = {
+            "commit": head(here),
+            "suite_commit": head(a.suite),
+            "device": a.device,
+            "device_name": device_name(a.device),
+            "module": a.module,
+            "norm_tolerance": a.norm_tolerance,
+            "rows": rows,
+        }
         with open(a.json, "w") as f:
-            json.dump({"commit": commit, "device": a.device, "module": a.module, "rows": rows}, f, indent=1)
+            json.dump(record, f, indent=1)
+    if lost:
+        # After --json, so the run that lost ground is on disk to look at.
+        print(
+            f"\n{len(lost)} inputs lost ground against {a.compare}: " + ", ".join(n for n, *_ in lost),
+            file=sys.stderr,
+        )
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

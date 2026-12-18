@@ -112,6 +112,61 @@ class Changes(unittest.TestCase):
         self.assertIn("bb02    not runnable -> runnable", text)
 
 
+class LostGround(unittest.TestCase):
+    """--compare is a gate: the rows that lose ground are returned, and main
+    exits with 1 when there are any."""
+
+    def lost(self, rows, before):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return scoreboard.print_changes(rows, {"rows": before})
+
+    def test_each_move(self):
+        cases = {
+            ("counts", "norm"): None,  # a count moves with round-off (sh58 on CUDA)
+            ("norm", "counts"): None,
+            ("not runnable", "counts"): None,
+            ("differs", "counts"): None,
+            ("failed", "differs"): None,
+            ("counts", "differs"): "no longer agrees",
+            ("norm", "failed"): "no longer agrees",
+            ("counts", "not runnable"): "refused",
+            ("unstored", "not runnable"): "refused",
+            ("runnable", "not runnable"): "refused",
+            ("unstored", "failed"): "no longer runs",
+            ("differs", "failed"): "no longer runs",
+        }
+        for (was, now), why in cases.items():
+            self.assertEqual(scoreboard.regression(was, now), why, msg=f"{was} -> {now}")
+
+    def test_returns_the_rows_that_lost_ground(self):
+        before = [
+            {**ran("aa01"), "result": "counts"},
+            {**ran("bb02"), "result": "counts"},
+            {**ran("cc03"), "result": "unstored"},
+            {**ran("dd04"), "result": "counts"},
+        ]
+        now = [
+            {**ran("aa01"), "result": "norm"},
+            {"name": "bb02", "runnable": False, "missing": ["material: x"]},
+            {**ran("cc03"), "result": "unstored"},
+            {**ran("dd04"), "result": "differs"},
+        ]
+        lost = self.lost(now, before)
+        self.assertEqual(
+            lost,
+            [("bb02", "counts", "not runnable", "refused"), ("dd04", "counts", "differs", "no longer agrees")],
+        )
+
+    def test_a_coverage_only_run_loses_ground_only_by_a_refusal(self):
+        before = [{**ran("aa01"), "result": "counts"}, {**ran("bb02"), "result": "differs"}]
+        now = [{"name": "aa01", "runnable": True}, {"name": "bb02", "runnable": False}]
+        self.assertEqual(self.lost(now, before), [("bb02", "differs", "not runnable", "refused")])
+
+    def test_inputs_left_out_by_only_are_not_lost(self):
+        before = [{**ran("aa01"), "result": "counts"}, {**ran("bb02"), "result": "counts"}]
+        self.assertEqual(self.lost([{**ran("aa01"), "result": "counts"}], before), [])
+
+
 @unittest.skipUnless(SUITE, "set FEBIO_TEST_SUITE to a checkout of the FEBio test suite")
 class OnTheSuite(unittest.TestCase):
     def test_three_fast_inputs(self):
