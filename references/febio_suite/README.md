@@ -12,6 +12,8 @@ should be able to run as it grows. The suite itself is not copied into this repo
 | `co42_held.json` | Output of `held_reference.py`: times, iterations per step and displacements at six states, FEBio 4.13.0 (`tests/test_sticky.py`) |
 | `scoreboard_cpu.json` | `tools/suite_scoreboard.py --json` on the CPU at `main` `7898c08`, suite commit `986005f` (December 17, 2026): 374 solid-module inputs, 97 runnable; 83 `counts`, 4 `norm`, 3 `differs`, 7 `unstored`. The record that `--compare` checks a change to shared code against (CONTRIBUTING.md) |
 | `scoreboard_gpu.json` | The same on a Quadro RTX 8000 with cuDSS: as on the CPU but `sh05`, `norm` (126 iterations against FEBio's 125; a count moves with round-off on a GPU) |
+| `restart_sweep_cpu.json` | `tools/restart_sweep.py --json` on the CPU: every input of `references/small_problems` and every suite input the scoreboard runs, with at least four converged time steps, restarted at its middle State in a new process and compared with the uninterrupted run (docs/design/restart.md, section 13). A record, not a gate: its failures are findings |
+| `restart_sweep_gpu.json` | The same on two Quadro RTX 8000 with cuDSS |
 
 ```bash
 git clone https://github.com/febiosoftware/TestSuite

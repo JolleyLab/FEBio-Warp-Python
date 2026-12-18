@@ -8,6 +8,8 @@ First template for discussion, November 30, 2026 (v0.1). Nothing here is settled
 
 **v0.4, December 17, 2026.** [Section 12](#12-the-state-file-and-restart-from-the-command-line): the state file of version 2 (written whole or not at all, a fingerprint of the structure it fits, provenance), `--dump` and `--restart` on the command line and in a run file, and steps added after a State's.
 
+**v0.5, December 18, 2026.** [Section 13](#13-standing-tests-and-the-restart-sweep): a restart test for every term with history, a guard that keeps the list of the retry and restart tests whole, the restart sweep over every small input and suite problem, and its findings.
+
 **Design and first implementation.** Sections 1 to 8 are the design, written before the code. [Section 9](#9-what-was-built-and-measured) says what was built from it and what was measured.
 
 **Scope.** Continuing a run from a converged state, as FEBio's restart does; and, as an addition FEBio does not have in this form, solving again from a converged state after a parameter of the system was changed. Out of scope: FEBio's binary dump file as a format, adding analysis steps at a restart, a restart from a state that did not converge.
@@ -340,3 +342,43 @@ Added December 17, 2026 (v0.4; Handoff BG, part BG3). The measure: a run killed 
 ### A run with no new option
 
 Unchanged to the last bit on the CPU (the numbers are in the pull request): without `--dump` and `--restart` nothing of a run reads the state file, and `run` changes only by the `results` argument, None by default.
+
+## 13. Standing tests, and the restart sweep
+
+Added December 18, 2026 (v0.5; Handoff BG, part BG4). The measure: a term with history cannot be added without a test of its retry and of its restart, and every input that runs is restarted once, on the CPU and on a GPU, with every failure listed.
+
+### What was built
+
+| Piece | Where |
+| --- | --- |
+| A restart of one input per term with history and per prestrain constraint (the list of the retry test, `TERMS`): the input run to its end, the State nearest the middle of its converged time steps written to a file, the run continued from it in a new process, and compared. Pass: on the CPU, 1e-9 of the largest displacement and the same counts; where the input's strategy keeps its factors over time steps (`reform_each_time_step` 0, which a restart cannot keep), ten times its `dtol`; on a GPU, its `dtol`, and counts within one until the time steps part. One new process continues every term of a class. Quick tier, but the four slow terms of the retry test (comprehensive) | [tests/test_restart_standing.py](../../tests/test_restart_standing.py), `Restart`, `RestartSlow` |
+| The retry test of BG1 (section 10), kept in the quick tier for the same list, with the plain sliding-elastic interface added | [tests/test_retry_path.py](../../tests/test_retry_path.py) |
+| The guard: every subclass of `Term` that defines `commit` or `restart_data` is built by an input of `TERMS` (or by a subclass that keeps the same), else it fails and names the class | `Guard` |
+| The sweep: the same restart and comparison, each in two new processes, over every input of `references/small_problems` and every suite problem the scoreboard runs (its rows with a result), with at least four converged time steps; the suite's with FEBio's value in every area, as the scoreboard runs them, and the linear solver "cg" where the direct factor is singular (`bt01`), as the scoreboard does. Its tables, on the CPU and on a GPU, are stored beside the scoreboard | [tools/restart_sweep.py](../../tools/restart_sweep.py); `references/febio_suite/restart_sweep_cpu.json`, `restart_sweep_gpu.json` |
+
+### Findings
+
+| # | Found | Status |
+| --- | --- | --- |
+| F1 | The guard named the plain `sliding-elastic` interface, which keeps the projection of each integration point (its facet and facet coordinates) from one time step to the next and was in neither list. With an input for it (`se_patch_to_target`), the retry test failed on `main`: a retry searched from where the failed attempt left the points (11 time steps, the last in 3 iterations, not 4). And the restart test failed for the augmented form: 1.5e-4 of the largest displacement on `se_al_dome_gaptol`, a continued run searching from no projection. FEBio's dump keeps both (`FESlidingElasticInterface::Serialize`: `m_rs` with each point's data, the target element by `SerializeElementPointers`) | **Fixed** here: the projection is committed, rolled back and in the restart record (`contact/sliding_elastic.py`; a State file of the augmented form written before lacks its keys and is refused, section 12) |
+| R6 | The prestrain constraints (`prestrain`, `in-situ stretch`) are not terms (`System.augmentations`) and have no restart data: a continued run starts from the corrections of the input, not those of the State. `ps_gpa_block` in four time steps: 13, 5 and 4 iterations after the State, not 4, 4 and 4, and 1.5e-7 of the largest displacement at the end | Open: the record, the restore and the state file's checks take terms only, so the fix is not one term's restart calls. Held in the test as an expected failure |
+| R7 | The clip models: 12 of the CPU sweep's failures (`mc_clip_a` to `_d`, `mc_clip_chords`, `mc_clip_valve_b`, `ou_clip_a`, `rs_clip_a` to `_d`, `sa_mc_clip_c`), 4e-7 to 2e-5 of the largest displacement at the end, 1e-2 with an augmented sticky interface (`sa_mc_clip_c`), other counts on `mc_clip_valve_b` and `sa_mc_clip_c`, and a negative Jacobian after the restart on `mc_clip_chords`. Dynamic steps, rigid bodies with prescribed motions, a revolute joint, contact potentials, sticky contact from step 2, Broyden. On `mc_clip_c` the first continued time step already differs (5e-6, the same 4 iterations), and a restart on the same system that ran differs by the same amount as on a fresh one. At the restore every array of every term equals the uninterrupted run's at the State, but for those an update writes anew; forgetting the pair lists at the State in the uninterrupted run changes nothing; nor does updating the contact potential to the State at the restore; nor does restarting from copies of the State's arrays taken when it converged | Open: something of the run loop, not of a term, that a restart does not carry |
+| R8 | The open mitral closure (section 12): 3.5e-5 mm (2e-6) at the end after a restart at time step 120 of 158, the same counts; not the pair lists | Open; perhaps the cause of R7, untested |
+| R9 | On a GPU only, the edge-to-surface sliding contact: after a restart `es_beam_slid_seg_up_3` (in another sweep `_1`) ends 0.034 of the largest displacement away, `es_e5_beam_slid_tol_0p3` takes 13 iterations at time 1, not 8 (in another sweep 18), and `es_e5_beam_slid_tol_0p01` does not converge at time 1. Two runs of the first two from the start agree to 3e-14 and 4e-16; all pass exactly on the CPU | Open |
+| R10 | On a GPU the counts of `se_al_two_steps` differ by two between two runs from the start (`se_al_patch_to_quad_target` by one, and in one sweep by two after a restart): the sweep's rule of counts within one is tighter than a GPU run is. And where a count moves, an automatic time stepper steps elsewhere: two runs from the start of the slide line of the restart test (`sl_al_moving_curve` with a time stepper) differ by 1.7e-5 of the largest displacement on a GPU, against its `dtol` of 1e-7, while its restart in one process is exact (4e-15, the same counts); the test skips it on a GPU (`GPU_PARTS`) | The rule, for review |
+| R11 | 31 tests of the comprehensive tier fail on a GPU on `main`, in the order the tier runs them: cuDSS returns a non-finite solution (`test_truss_chordae` 4, `test_truss_design_gradients` 9, `test_truss_gradient_table` 18) | Open; on `main` since before Handoff BG |
+| R12 | Forward sensitivities (`run_sensitivity`, sensitivity/forward.py) do not check that the States they are given pass the history from one to the next, as `run_gradient` does since D9 (`_check_history_passes`): across a restart, or from a State read from a file, they go on as from virgin material | Open: the check of D9, for the forward sweep |
+
+### The sweeps
+
+At commit `9086f93`, two workers, each process with 2 threads; inputs: 586 of `references/small_problems`, 93 of the suite.
+
+| | pass | fail | not runnable, or the run fails | fewer than four time steps, or over 300 s | wall time |
+| --- | --- | --- | --- | --- | --- |
+| CPU (Xeon) | 489 | 12: the clip models (R7) | 107 | 71 | 70 min |
+| GPU (two Quadro RTX 8000, cuDSS) | 499 | 6: four of the edge-to-surface sliding contact (R9), `se_al_two_steps` (R10), `mc_clip_chords` and `sa_mc_clip_c` (R7) | 107 | 67 | 63 min |
+
+Every suite input the sweep runs passes, on both. The clip models other than those two pass on the GPU, whose tolerance is the input's `dtol`. Which inputs of the edge-to-surface sliding contact fail on the GPU changes from one sweep to the next (`es_beam_slid_seg_up_1` or `_3`, `es_e5_beam_slid_tol_0p01`, `_0p3`).
+
+Every input that is runnable and has at least four converged time steps was restarted; the others are listed in the tables with the reason (not yet runnable; fewer than four converged time steps; over 300 s).
+

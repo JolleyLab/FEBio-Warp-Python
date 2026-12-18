@@ -115,6 +115,8 @@ class _Restart:
         shutil.rmtree(cls.where, ignore_errors=True)
 
     def check(self, name):
+        if DEVICE.startswith("cuda") and name in GPU_PARTS:
+            self.skipTest(GPU_PARTS[name])
         full = self.full[name]
         self.assertIsNotNone(full["middle"], f"{name}: {full['steps']} converged time steps, no middle to restart from")
         data = json.loads((self.where / f"{_slug(name)}.json").read_text())
@@ -143,6 +145,17 @@ class RestartSlow(_Restart, unittest.TestCase):
 KNOWN = {
     "prestrain constraint": "R6",
     "in-situ stretch constraint": "R6",
+}
+
+
+#: Terms whose input, on a GPU, takes other time steps from one run to the
+#: next (a count moves by one, and the automatic time stepper then steps
+#: elsewhere), so that two runs from the start differ by more than the
+#: input's dtol, the GPU rule of the comparison (finding R10). The restart
+#: itself is exact there: continued in the same process, to 4e-15 with the
+#: same counts.
+GPU_PARTS = {
+    "slide line, augmented": "on a GPU two runs from the start differ by 1.7e-5 of the largest displacement (dtol 1e-7)",
 }
 
 
