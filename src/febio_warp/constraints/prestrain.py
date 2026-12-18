@@ -45,6 +45,10 @@ Here
     `PrestrainConstraint` is not a term of the system: it has no residual.
     `build_system` puts it in `System.augmentations`, and the Newton loop
     calls `augment` after a converged iteration (solvers/nonlinear/newton.py).
+    It keeps the corrections of the last converged time step (`commit`,
+    called by Newton when a time step converges) and returns to them after
+    a failed attempt (`rollback`, called by `roll_back` in
+    analysis/steps.py), as FEBio's retry reads them back from its dump.
 
     The corrected prestrain is written where the material reads it: the
     geometry field "prestrain" of the part, which this constraint makes one
@@ -262,6 +266,25 @@ class PrestrainConstraint:
                     "Fc": wp.array(np.tile(np.eye(3), (rows, 1, 1)), dtype=mat33d, device=device),
                 }
             )
+        # The corrections of the last converged state, and the geometry of
+        # each part they were written to, which a failed attempt returns to
+        # (`commit`, `rollback`).
+        self.commit()
+
+    def commit(self, trial_history=None) -> None:
+        """Keep the corrections of a converged time step."""
+        for part in self.parts:
+            part["kept"] = (wp.clone(part["Fc"]), wp.clone(part["domain"].geom))
+
+    def rollback(self) -> None:
+        """A failed time step attempt: the corrections of the last converged
+        state, in Fc and in the geometry of the part. FEBio's retry reads
+        them back from its dump (FEPrestrainMaterialPoint::Serialize writes
+        F0 and Fc)."""
+        for part in self.parts:
+            Fc, geom = part["kept"]
+            wp.copy(part["Fc"], Fc)
+            wp.copy(part["domain"].geom, geom)
 
     def correction(self, part: int = 0) -> np.ndarray:
         """The correction Fc of one part, (E, Q, 3, 3) on the host."""

@@ -1860,7 +1860,43 @@ def restart_record(system: System, completed: int, iterations: int, step_end: fl
         data = term.restart_data()
         if data is not None:
             terms[term.name] = data
+    # And a term that does not act in this step but has acted before and
+    # acts again later: its history is kept over the steps between, and a
+    # run continued from here needs it. (An input gives a term every step or
+    # the one step that declares it, so no input has such a term; the steps
+    # of a term can be set on the built system.)
+    acting = {id(term) for term in system.terms}
+    for term in system.all_terms:
+        steps = term.steps
+        if steps is not None and id(term) not in acting and min(steps) < system.step < max(steps):
+            data = term.restart_data()
+            if data is not None:
+                terms[term.name] = data
     return RestartRecord(completed, iterations, step_end, values, terms, system.fields.offsets(system.step))
+
+
+def roll_back(system: System) -> None:
+    """Return every term that acts, and every prestrain constraint, to the
+    last converged state, after a time step attempt that failed (docs/design/restart.md, section 10).
+
+    The one place a failed attempt is undone, reached by every failure that
+    `solve_step` raises: the reformation limit, the step limit of a contact
+    potential, a residual or solution that is not finite, max_residual, and
+    a failure below Newton (a negative Jacobian, the line search). FEBio
+    counterpart: the dump that FEAnalysis::Solve reads back after a failed
+    time step. A retried attempt also begins each term's time step anew
+    (`Term.begin_time_step`). What FEBio's dump leaves out stays as the
+    failed attempt left it, where this code follows FEBio: the points of a
+    `linear-beam` with beam_retry="febio", and the facet of an edge node of
+    the edge-to-surface sliding contact. The rigid lock and the revolute
+    joint keep the failed attempt's multipliers too, which FEBio's dump
+    restores: held for a decision (docs/design/restart.md, section 10, D2)."""
+    for term in system.terms:
+        term.rollback()
+    # And what is augmented that is not a term: a prestrain constraint
+    # (System.augmentations), whose corrections FEBio's dump holds.
+    for augmented in getattr(system, "augmentations", ()):
+        augmented.rollback()
 
 
 #: What a time step controller keeps from one time step to the next
@@ -1955,6 +1991,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
         control = step.control
         settings = NewtonSettings.from_record(control.child("solver"))
         settings.line_search = getattr(system, "line_search", "febio")
+        # A failure made on request, for the tests of the retry path
+        # (solvers/nonlinear/newton.py, Fault); None in a run.
+        settings.fault = getattr(system, "fault", None)
         # One strategy object per step, as FEBio has one solver per step: it
         # keeps factors, and its request for a reformation after a failed
         # time step, from one time step to the next, and starts afresh with
@@ -2112,6 +2151,9 @@ def run(system: System, log=None, linear_solver: str = "auto", keep_states: bool
             try:
                 new_state, iterations = solve_step(system, state, new_time, settings, linear_solver, say, strategy)
             except SolveError as err:
+                # Whatever failed, the terms return to the last converged
+                # state here, before a retry or the end of the run.
+                roll_back(system)
                 if controller is not None and controller.retries < controller.max_retries:
                     dt = controller.retry(dt)
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")

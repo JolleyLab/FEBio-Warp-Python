@@ -68,6 +68,60 @@ from ..linear.warp_linear import factor, is_registered, resolve, solve
 vec3d = wp.vec3d
 
 
+#: The kinds of failure a `Fault` makes, each raised where Newton raises it.
+FAULT_KINDS = ("max_refs", "R_out", "non-finite", "max_residual")
+
+
+@dataclass
+class Fault:
+    """A time step attempt made to fail on request, for the tests of the
+    retry path (docs/design/restart.md, section 10). Not an input setting
+    and not FEBio's; nothing of the mechanics reads it.
+
+    Set as `system.fault` before `run`, which hands it to Newton with the
+    settings of each step (`NewtonSettings.fault`).
+
+    Args:
+        attempt: Which call of `solve_step` fails, counted from 1 over the
+            run: every attempt counts, a retried one too.
+        iteration: The Newton iterations made in that attempt when it fails
+            (an augmentation that does not converge counts as one, as the
+            loop counts it); None to fail before the attempt touches
+            anything: no term has begun the time step or been updated.
+        kind: One of FAULT_KINDS: the error is raised at the place, and
+            with the message, of that rule: the reformation limit
+            (`max_refs`), the step limit of a contact potential (`R_out`),
+            a residual or solution that is not finite (`non-finite`), the
+            residual limit (`max_residual`). A fault at an iteration where
+            the attempt has converged, or where the place is not reached
+            (`max_residual` is tested only when the iterate has not
+            converged), does not fire: `fired` says whether it did.
+    """
+
+    attempt: int
+    iteration: int | None = None
+    kind: str = "max_refs"
+    #: Attempts seen so far, and whether the fault has fired.
+    attempts: int = 0
+    fired: bool = False
+
+    def __post_init__(self):
+        if self.kind not in FAULT_KINDS:
+            raise ValueError(f"Fault: kind {self.kind!r} is not one of {FAULT_KINDS}")
+
+    def arm(self) -> bool:
+        """Count an attempt; True when it is the one that fails."""
+        self.attempts += 1
+        return not self.fired and self.attempts == self.attempt
+
+    def fires(self, kind: str, iteration: int) -> bool:
+        """At the place of `kind` in iteration `iteration` of the armed attempt."""
+        if self.fired or kind != self.kind or iteration != self.iteration:
+            return False
+        self.fired = True
+        return True
+
+
 @dataclass
 class NewtonSettings:
     """Defaults from the FENewtonSolver and FESolidSolver2 constructors."""
@@ -97,6 +151,8 @@ class NewtonSettings:
     reform_augment: bool = False  # a reformation after every augmentation
     diverge_reform: bool = True
     max_residual: float = 0.0  # 0: not checked
+    # A failure made on request (`Fault`, tests of the retry path); None in a run.
+    fault: Fault | None = None
 
     @classmethod
     def from_record(cls, solver):
@@ -982,7 +1038,8 @@ def solve_step(
     step is solved by full Newton with `linear_solver`.
 
     Returns (state, iterations). Raises SolveError if the step fails; the
-    caller keeps `state0`, so nothing has to be undone.
+    caller keeps `state0`, and returns the terms to the last converged state
+    with `roll_back` (analysis/steps.py), whatever failed.
     """
     if strategy is None:
         strategy = FullNewton(linear_solver)
@@ -998,6 +1055,12 @@ def solve_step(
 
 def _solve_step(system: System, state0: State, time: float, settings: NewtonSettings, say, strategy: Strategy):
     device, n, fields = system.device, system.n, system.fields
+    # A failure made on request (`Fault`): None in a run.
+    fault = settings.fault if settings.fault is not None and settings.fault.arm() else None
+    if fault is not None and fault.iteration is None:
+        fault.fired = True
+        raise SolveError(f"a fault made on request ({fault.kind}) before the attempt at time {time:g}")
+    faulted = (lambda kind, it: fault.fires(kind, it)) if fault is not None else (lambda kind, it: False)
     inner = wp.utils.array_inner
     dynamic = system.time_integration is not None and state0.v is not None
     if dynamic:
@@ -1073,11 +1136,12 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     if capped:
         cap_rows = wp.array(np.unique(np.concatenate([t.rotation_rows for t in capped])), dtype=wp.int32, device=device)
 
-    def reform():
+    def reform(fail=False):
         # FENewtonSolver::ReformStiffness: at most max_refs in one time step.
-        if strategy.nref >= settings.max_refs:
-            for term in system.terms:
-                term.rollback()
+        # `fail`: the limit reached on request (`Fault`).
+        # The caller returns the terms to the last converged state, as after
+        # any failure (analysis/steps.py, roll_back).
+        if fail or strategy.nref >= settings.max_refs:
             raise SolveError(f"no convergence at time {time:g} in {settings.max_refs} reformations")
         strategy.reform(system, state)
 
@@ -1126,6 +1190,8 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     naug = 0
     while True:
         state.newton_iteration = it
+        if faulted("max_refs", it):
+            reform(fail=True)
         rhs = R  # the right-hand side of this iteration: FEBio's R0
         du, linear_iterations = strategy.solve(rhs)
         system.mask(du)
@@ -1159,6 +1225,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
             largest = float(np.sqrt(moved.numpy()[0]))
             if largest > max_move:
                 raise SolveError(f"a node moved {largest:.3g} in one iterate, more than R_out {max_move:g}")
+        if faulted("R_out", it):
+            raise SolveError(
+                f"a node moved farther than R_out in one iterate (a fault made on request at time {time:g})"
+            )
         if it == 0:
             normRi, normEi = inner(rhs, rhs), abs(inner(du, rhs))
             normEm = normEi
@@ -1223,7 +1293,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         # the energy norm |ls (ui . R1)|.
         normR1, normu, normU = inner(R1, R1), inner(du, du), inner(Ui, Ui)
         normE1 = abs(inner(du, R1))
-        if not (np.isfinite(normR1) and np.isfinite(normu)):
+        if not (np.isfinite(normR1) and np.isfinite(normu)) or faulted("non-finite", it):
             raise SolveError("non-finite residual or solution")
         ok = True
         if settings.rtol > 0 and normR1 > settings.rtol * normRi:
@@ -1281,6 +1351,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         if ok:
             for term in system.terms:
                 term.commit(None)
+            # And what is augmented that is not a term (a prestrain
+            # constraint), for `roll_back` (analysis/steps.py).
+            for augmented in getattr(system, "augmentations", ()):
+                augmented.commit(None)
             strategy.end_step()
             if is_rotation is not None:
                 state.rotation_total = wp.zeros(n, dtype=vec3d, device=device)
@@ -1292,7 +1366,9 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                     device=device,
                 )
             return state, it + 1
-        if strategy.febio_rules and settings.max_residual > 0 and normR1 >= settings.max_residual:
+        if (strategy.febio_rules and settings.max_residual > 0 and normR1 >= settings.max_residual) or faulted(
+            "max_residual", it
+        ):
             raise SolveError(f"the residual norm {normR1:.3e} exceeds max_residual {settings.max_residual:g}")
         # Not converged: an update of the strategy, or a reformation
         # (the end of the loop of Quasin, and QNUpdate).
