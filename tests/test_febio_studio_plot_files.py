@@ -69,9 +69,14 @@ SAMPLES = [
 QUICK = ("hex8_neo_hookean", "quad4_shell_neo_hookean", "two_material_pressure")
 
 # Small problems whose plot files hold more than displacement, stress and
-# strain (input in inputs/, FEBio's plot file in febio/). They run on FEBio's
-# path (--febio), since the stored file is FEBio's and the default contact
-# form here is not FEBio's.
+# strain (input in inputs/, FEBio's plot file in febio/). They run on the
+# path of the FEBio version that wrote the stored file, FEBio 4.13.0
+# (--preset febio_4_13), since the default contact form here is not FEBio's.
+# Not --febio: since December 3, 2026 that is FEBio develop's contact
+# potential, which ends 2e-3 of the largest displacement away from 4.13.0's
+# on vo_fold_with_chords (state 27 on), on CPU and GPU alike; with 4.13.0's
+# the displacement agrees to 6e-11 on CPU. This test failed every time on
+# either device from then until December 17, 2026 (Handoff BG5).
 SMALL_PROBLEMS = os.path.join(REFERENCES, "small_problems")
 OUTPUT_SAMPLES = [
     ("vo_fold_with_chords", "springs as discrete domains, a contact surface with gap and pressure, shell thickness"),
@@ -148,7 +153,7 @@ class WrittenFiles(unittest.TestCase):
         for name, covers in OUTPUT_SAMPLES:
             with self.subTest(name, covers=covers), tempfile.TemporaryDirectory() as tmp:
                 ours = os.path.join(tmp, name + ".xplt")
-                run_to_plot_file(os.path.join(SMALL_PROBLEMS, "inputs", name + ".feb"), ours, "--febio")
+                run_to_plot_file(os.path.join(SMALL_PROBLEMS, "inputs", name + ".feb"), ours, "--preset", "febio_4_13")
                 assert_loads_in_studio(ours)
                 reference = os.path.join(SMALL_PROBLEMS, "febio", name + ".xplt")
                 self.assertEqual(assert_same_in_studio(reference, ours, RTOL, ATOL), [])
