@@ -114,6 +114,28 @@ def without_auto_penalty(case, penalty=None):
     return lambda: build_system(copy.deepcopy(model), device=DEVICE)
 
 
+def two_joints():
+    """`bk_rigid_lid_joint` (auto_penalty off, as `without_auto_penalty`)
+    with a second revolute joint between the same two bodies about the same
+    axis, its origin moved along the axis and its rotation free: two terms
+    of one class, whose names are the same (the class's), and whose
+    multipliers differ (the moment is the first joint's)."""
+    text = (
+        (CASES / "bk_rigid_lid_joint.feb")
+        .read_text()
+        .replace("<auto_penalty>1</auto_penalty>", "<auto_penalty>0</auto_penalty>")
+    )
+    hinge = re.search(r'\s*<rigid_connector name="hinge".*?</rigid_connector>', text, flags=re.DOTALL).group(0)
+    second = (
+        hinge.replace('name="hinge"', 'name="hinge 2"')
+        .replace("<joint_origin>0.6,0.5,1.3</joint_origin>", "<joint_origin>0.2,0.5,1.3</joint_origin>")
+        .replace("<prescribed_rotation>1</prescribed_rotation>", "<prescribed_rotation>0</prescribed_rotation>")
+    )
+    assert second != hinge
+    model = with_time_stepper(read_feb_string(text.replace(hinge, hinge + second, 1)))
+    return lambda: build_system(copy.deepcopy(model), device=DEVICE)
+
+
 def from_text(text, **choices):
     model = with_time_stepper(read_feb_string(text))
     return lambda: build_system(copy.deepcopy(model), device=DEVICE, **{**FEBIO_4_13, **choices})
@@ -148,6 +170,7 @@ TERMS = {
     "rigid system": lambda: from_file("bk_rigid_lid_released"),
     "rigid lock, augmented": lambda: without_auto_penalty("rl_lock_auglag", 1e4),
     "revolute joint": lambda: without_auto_penalty("bk_rigid_lid_joint"),
+    "two revolute joints": two_joints,
     "linear constraint set, augmented": lambda: from_file("bk_linear_constraint_set"),
     "node distance, augmented": lambda: from_file("bk_node_distance"),
     "slide line, augmented": lambda: from_file("sl_al_moving_curve"),
@@ -298,7 +321,7 @@ SLOW = ("slide line, augmented", "sticky, augmented", "invariant beam with fiber
 #: them to the last converged state, as FEBio's dump does, changes three
 #: stored runs of this code on the preset (tests/test_rigid_revolute.py:
 #: OnThePreset, MiniClipWithChords, ValveSizedClip).
-HELD = ("rigid lock, augmented", "revolute joint")
+HELD = ("rigid lock, augmented", "revolute joint", "two revolute joints")
 
 
 def _add_tests():

@@ -128,8 +128,9 @@ def hold_history(system: System, state: State) -> None:
             "State without its restart record, which holds the anchors (the pairing of an edge-to-surface sliding contact): take the State from "
             "run(system, keep_states=True)"
         )
+    keys = system.restart_keys()
     for term in held:
-        term.set_restart_data(state.restart.terms.get(term.name), state)
+        term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
 def update_holding(system: System, state: State, record: State | None = None) -> None:

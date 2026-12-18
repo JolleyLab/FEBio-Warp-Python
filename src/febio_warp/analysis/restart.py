@@ -98,8 +98,9 @@ def rest_measures(system: System, state: State) -> dict:
 
 def _restore_terms(system: System, state: State) -> None:
     if state.restart is not None:
+        keys = system.restart_keys()
         for term in system.all_terms:
-            term.set_restart_data(state.restart.terms.get(term.name), state)
+            term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
 def _with_record(system: System, state: State, source: State) -> State:

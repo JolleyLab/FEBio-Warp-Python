@@ -221,6 +221,26 @@ class Guard(unittest.TestCase):
         )
 
 
+class Keys(unittest.TestCase):
+    """Each term has a key of its own in a restart record (finding R7 of
+    Handoff BG, part BG4: two revolute joints shared their class's name, and
+    the record gave both the last one's multipliers)."""
+
+    def test_two_joints_have_two_keys(self):
+        system = TERMS["two revolute joints"]()()
+        keys = [system.restart_keys()[id(t)] for t in system.all_terms]
+        self.assertEqual(len(set(keys)), len(keys))
+        self.assertIn("rigid revolute joint #2", keys)
+
+    def test_a_key_taken_twice_is_refused(self):
+        system = TERMS["two revolute joints"]()()
+        # A term before the joints with the key the second joint would take.
+        rigid = next(t for t in system.all_terms if t.name == "rigid bodies")
+        rigid.name = "rigid revolute joint #2"
+        with self.assertRaisesRegex(ValueError, "two terms have the restart key 'rigid revolute joint #2'"):
+            system.restart_keys()
+
+
 def _keeps_history_between(sub, cls):
     """Whether a class between `sub` and `cls` (`sub` included, `cls` not)
     defines `commit` or `restart_data` anew."""

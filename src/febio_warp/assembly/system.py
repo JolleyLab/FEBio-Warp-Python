@@ -739,6 +739,22 @@ class System:
         self.reduction = None
         self._rows_all = self._cols_all = None  # the block list with the carried blocks
 
+    def restart_keys(self) -> dict:
+        """The key of each term in a restart record, by the term's id: its
+        name, and for the second and later terms of one name (two rigid
+        revolute joints, whose name is that of their class) the name with
+        " #2", " #3" and so on, in the order of `all_terms`, which a system
+        built from the same input repeats. A record keyed by name alone gave
+        both joints the last one's multipliers (Handoff BG, part BG4, R7)."""
+        keys, count = {}, {}
+        for term in self.all_terms:
+            count[term.name] = count.get(term.name, 0) + 1
+            key = term.name if count[term.name] == 1 else f"{term.name} #{count[term.name]}"
+            if key in keys.values():
+                raise ValueError(f"two terms have the restart key {key!r}: rename one")
+            keys[id(term)] = key
+        return keys
+
     def set_reduction(self, reduction) -> None:
         """Give the system its dependent entries: unknowns that follow other
         unknowns (the nodes of a rigid body, the parent of a linear

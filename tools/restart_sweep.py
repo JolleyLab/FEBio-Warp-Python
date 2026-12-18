@@ -31,6 +31,10 @@ scoreboard:
     FEBIO_TEST_SUITE=/path/to/TestSuite uv run tools/restart_sweep.py --device cpu \\
         --json references/febio_suite/restart_sweep_cpu.json
 
+With --update FILE and --only, the inputs named are run again and their
+rows replaced in a stored table, each with the commit it was run at (the
+table's own commit is that of the sweep it was written by).
+
 The sweep is a tool run, not a test: each input takes two processes, and
 the whole sweep some tens of minutes with --workers 4. tests/
 test_restart_standing.py runs the same comparison over one input per term
@@ -283,7 +287,15 @@ def main():
     p.add_argument("--time-limit", type=int, default=300, help="seconds per process")
     p.add_argument("--only", nargs="+", metavar="NAME", help="these inputs only")
     p.add_argument("--json", help="write the table to this file")
+    p.add_argument(
+        "--update",
+        metavar="FILE",
+        help="a table written by --json earlier: run the inputs of --only again and replace their rows in it, "
+        "each marked with the commit it was run at",
+    )
     a = p.parse_args()
+    if a.update and not a.only:
+        p.error("--update reruns the inputs of --only")
     todo = jobs(a.suite, a.only)
     devices = a.device.split(",")
     rows = []
@@ -293,16 +305,26 @@ def main():
             row = future.result()
             rows.append(row)
             print(f"{row['source']:5} {row['name']:40} {row['result']:7} {row.get('why', '')}", flush=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if a.update:
+        # The table as it was, with the rows run here in place of theirs.
+        record = json.loads(pathlib.Path(a.update).read_text())
+        for row in rows:
+            row["commit"] = head
+        again = {(r["source"], r["name"]) for r in rows}
+        rows = [r for r in record["rows"] if (r["source"], r["name"]) not in again] + rows
     rows.sort(key=lambda r: (r["source"], r["name"]))
     counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "skipped")}
     print("totals:", ", ".join(f"{v} {k}" for k, v in counts.items()))
     for r in rows:
         if r["result"] == "fail":
             print(f"  fail  {r['source']}/{r['name']}: {r['why']}")
+    if a.update:
+        record.update(totals=counts, rows=rows)
+        pathlib.Path(a.update).write_text(json.dumps(record, indent=1) + "\n")
     if a.json:
-        head = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False
-        ).stdout.strip()
         record = {"commit": head, "device": a.device, "totals": counts, "rows": rows}
         pathlib.Path(a.json).write_text(json.dumps(record, indent=1) + "\n")
     return 0
