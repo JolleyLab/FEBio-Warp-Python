@@ -223,14 +223,53 @@ results in `~/febio_bench/valves/results/steve_cpu_spartacus-4_340612` and
 - "Plain" cuDSS: new analysis on every contact-pattern change (Matt's "r0");
   "lazy": `cudss-lazy`. The FEBio-Warp rows are from December 12, not rerun.
 
+### Parametric_Mitral, December 18: profile of the FEBio GPU backend
+
+Why the GPU is only 1.7x the 64-thread EPYC. `slurm/valve_steve_nsys.sh`
+(job 340618, H200): the same run with `slurm/cudss_phase_shim.c` preloaded
+(times each `cudssExecute` by phase, NVTX ranges; no change in run time:
+15.3 s), then under Nsight Systems 2024.5. Results and `pm.nsys-rep` in
+`~/febio_bench/valves/results/steve_nsys_spartacus-12_340618`.
+
+Section speedups, CPU 64 threads → GPU: linear solver 11.3 → 8.7 s (1.3x);
+reforming stiffness 2.0 → 3.1 s (0.65x); model update 5.3 → 0.95 s,
+stiffness 3.8 → 0.73 s, residual 2.2 → 0.22 s, serialization 1.7 → 0.25 s
+(5–10x). The element-loop parts are 13 % of the GPU run.
+
+| cuDSS phase | Calls | Total s | ms per call |
+|---|---|---|---|
+| Analysis | 149 | 6.64 | 44.6 |
+| Factorization | 149 | 0.76 | 5.1 |
+| Solve | 841 | 0.52 | 0.6 |
+
+- A new analysis before every factorization (143 reformations + 6 retried
+  steps): 78 % of the linear solver. The plugin calls the analysis in
+  `PreProcess`, which FEBio runs on each matrix rebuild. FEBio-Warp on this
+  model: 87 analyses for 167 factorizations plain, 31 lazy (Matt's
+  `av_valve_speed.pdf`).
+- cuDSS analysis kernels are about 2.7 s of the 6.6 s; the rest is host
+  work, most likely the reordering (not shown by the profile).
+- Factorization and solves together are 1.3 s: too little work for the
+  H200 at 30,462 unknowns. Total kernel time about 6 s of 15.3 s (GPU busy
+  ~40 %).
+- Reforming stiffness: about 15,300 `cudaMalloc`, 12,400 `cudaHostAlloc`,
+  35,000 synchronous `cudaMemcpy` in the run, about 100 allocations of each
+  kind per reformation; likely why that step is slower than on the CPU
+  (FEBio's sections are not marked in the profile, so an inference).
+- Estimate: lazy analysis at FEBio-Warp's 31 calls would save about 5.3 s,
+  about 10 s in all, 2.7x the 64-thread EPYC. MKL on the CPU likely pays a
+  reordering per reformation too and would gain from the same change.
+
 P2Prolapse (`mitral_p2prolapse.feb`; `<laugon>PENALTY</laugon>` must be
 written `0` for FEBio 4.13, see `docs/design/deviations.md`): mkl_dss at
 64 threads ends in error at t = 0.0162 of 0.02 after 1,193 s. Set aside.
 
 ## Open items
 
-- Lazy cuDSS analysis in the FEBio GPU backend (FEBio-Warp's remaining
-  lead on Parametric_Mitral); suggest to Steve.
+- For Steve, from the profile: lazy cuDSS analysis in the FEBio GPU
+  backend (new analysis only when the pattern changes, or only when a new
+  contact block has a nonzero value), reuse of device and pinned-host memory
+  across reformations, and fewer pattern changes (a margin on the pair list).
 - Rerun FEBio-Warp smooth on the H200 the same day as the FEBio runs, for a
   like-for-like table.
 - Step retry on the GPU backend: Steve's restarts confirmed on
