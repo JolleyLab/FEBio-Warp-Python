@@ -135,6 +135,68 @@ def _history_terms(system: System) -> list:
     return [term for term in system.terms if getattr(term, "history", False)]
 
 
+def _across_a_restart(name: str, how: str) -> NotImplementedError:
+    return NotImplementedError(
+        f"run_gradient: the States {how}, and {name!r} has history. A continued run "
+        "(run(system, start=state), from a kept State or one read from a file) restores the history by value, "
+        "so the reverse sweep cannot carry its derivative back across the restart. Gradients across a "
+        "restart are not built (docs/design/restart.md). Run the model again from its start without "
+        "interruption, run(system, keep_states=True), and pass every State that run keeps."
+    )
+
+
+def _check_history_passes(states: list, with_history: list) -> None:
+    """Refuse a list of States the history does not pass through.
+
+    The sweep carries the derivative of the history from the State that
+    ended with an array to the State that started from it, so the history
+    each State started from must be the very array the last State before it
+    that holds history of the term ended with (a State of a step in which
+    the term does not act holds none). Three ways it is not:
+
+    - a State was left out: the arrays differ, and the values the State
+      started from are none a State in between kept (ValueError);
+    - the States span a restart: a continued run (`run(system, start=...)`)
+      starts from history restored by value from the restart record
+      (`RestartRecord.terms`, `set_restart_data`), a new array with the
+      values the restart record of the State it continued from holds; a
+      State read from a file (`read_state`) holds no history of its own and
+      such a record (D9 of Handoff BG; NotImplementedError);
+    - the first State is not the state at time zero of step 0: a continued
+      run, or a State read from a file, from which the sweep would start as
+      from virgin material (NotImplementedError).
+
+    Reads device arrays only where the identity fails."""
+    if not with_history or not states:
+        return
+    first = states[0]
+    if first.step != 0 or first.time != 0.0:
+        raise _across_a_restart(
+            with_history[0].name, "do not start at time zero (a continued run, or a State read from a file)"
+        )
+    for term in with_history:
+        name, last = term.name, 0  # index of the State that last ended with history of the term
+        for k in range(1, len(states)):
+            pair = states[k].history.get(name)
+            if pair is None:
+                continue
+            ended = states[last].history.get(name)
+            if ended is not None and pair[0] is not ended[1]:
+                started = pair[0].numpy()
+                kept = [ended[1].numpy()]
+                for s in states[last:k]:
+                    record = (s.restart.terms.get(name) or {}) if s.restart is not None else {}
+                    if record.get("committed") is not None:
+                        kept.append(record["committed"])
+                if any(np.array_equal(started, values) for values in kept):
+                    raise _across_a_restart(name, f"span a restart (before state {k}, time {states[k].time:g})")
+                raise ValueError(
+                    f"run_gradient needs every converged state of the run, in order: the history of {name!r} "
+                    "does not pass from one state to the next"
+                )
+            last = k
+
+
 def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
     """dJ/dp for every parameter array of the system, through a dynamic run,
     through any run of a model whose materials have history, or through a
@@ -158,6 +220,13 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
 
     Returns:
         A dict keyed like `system.parameters()`.
+
+    Raises:
+        NotImplementedError: With a term that has history, for States that
+            span a restart or came from a file (`_check_history_passes`):
+            gradients across a restart are not built.
+        ValueError: For States that are not every converged State of the
+            run, in order.
     """
     with_history = _history_terms(system)
     relative = system.fields.relative_in_a_step()
@@ -186,15 +255,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         # missing. A state of a static step reads none.
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
-        for term in with_history:
-            # The history a state started from is the one the state before
-            # ended with: the same array.
-            ended, started = a.history.get(term.name), b.history.get(term.name)
-            if ended is not None and started is not None and started[0] is not ended[1]:
-                raise ValueError(
-                    f"run_gradient needs every converged state of the run, in order: the history of {term.name!r} "
-                    "does not pass from one state to the next"
-                )
+    _check_history_passes(states, with_history)
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
