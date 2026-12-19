@@ -419,11 +419,18 @@ class ForwardAcrossARestart(unittest.TestCase):
                 self.assert_refused([start, *continued])
 
     def test_an_uninterrupted_run_is_not_refused(self):
-        """And its column is that of a first run, to the last bit."""
+        """And its column is that of a first run, to 1e-12 of its largest
+        entry on the CPU and 1e-6 on a GPU."""
         right = run_sensitivity(self.system, self.states, self.t2)[-1]
         again = run_sensitivity(self.system, self.problem.run(), self.t2)[-1]
         self.assertGreater(abs(right).max(), 0.0)
-        np.testing.assert_array_equal(again, right)
+        # On a GPU two runs repeat to rounding only, and the difference of
+        # the residual in the forward sweep magnifies it: the columns of two
+        # runs repeat to about 2e-7 of their largest entry (measured on a
+        # Quadro RTX 8000: 1.9e-11 against 1.03e-4; see
+        # `ForwardSweep.test_the_jacobian_of_a_static_run_goes_through_the_steps`).
+        tolerance = 1e-12 if str(DEVICE) == "cpu" else 1e-6
+        np.testing.assert_allclose(again, right, rtol=0, atol=tolerance * abs(right).max())
 
 
 class HistoryKeys(unittest.TestCase):
