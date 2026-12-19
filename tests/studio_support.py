@@ -160,6 +160,14 @@ def _dump(fbs_dir, plot_path, out_path):
 # ending the child process. glibc only; ignored by other C libraries.
 _STOPGAP_ENV = {"GLIBC_TUNABLES": "glibc.malloc.tcache_count=65535"}
 
+# One OpenMP thread for the reader. The libraries built into fbs start
+# OpenMP threads that spin while they wait, so on a machine whose cores are
+# busy (the CPU and GPU rounds side by side, testing.md section 8) each load
+# crawled: one load of hex8_neo_hookean.xplt with 20 busy cores took 10.0 s
+# and 91.6 s of CPU time, and 0.9 s with one thread (0.27 s on an idle
+# machine). Reading a plot file has nothing to share between threads.
+_THREADS_ENV = {"OMP_NUM_THREADS": "1"}
+
 
 def studio_view(path) -> dict:
     """What FEBio Studio's reader sees in the plot file at ``path``.
@@ -187,7 +195,7 @@ def studio_view(path) -> dict:
             capture_output=True,
             text=True,
             check=False,
-            env={**os.environ, **_STOPGAP_ENV},
+            env={**os.environ, **_STOPGAP_ENV, **_THREADS_ENV},
         )
         if done.returncode != 0 or not os.path.exists(out):
             tail = (done.stderr or done.stdout).strip().splitlines()[-3:]
