@@ -190,6 +190,7 @@ DOMAINS = {
         "test_cudss_failure.py",
         "test_cudss_guard.py",
         "test_cudss_scaling.py",
+        "test_cudss_settings.py",
         "test_line_search.py",
         "test_quasi_newton.py",
         "test_tangent_coloring.py",

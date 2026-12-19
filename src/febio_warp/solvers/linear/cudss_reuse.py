@@ -59,7 +59,7 @@ import time
 import numpy as np
 import warp as wp
 
-from . import _cudss_backend, cudss
+from . import cudss
 from .cudss import CudssNumericalError, CudssUnavailable, _modules
 
 #: Relative residual at which the preconditioned Krylov solve stops.
@@ -104,7 +104,9 @@ STATS = {
     "krylov_refused": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
-#: or None for cuDSS's default; and the host threads it may use.
+#: or None for the one of cudss.SETTINGS (DEFAULT); and the host threads it
+#: may use. The matching is cudss.MATCHING, shared with cudss.py; every
+#: other setting is pinned by cudss.pin_settings.
 REORDERING = None
 HOST_THREADS = None
 #: Krylov iterations of a reused solve above which the next solve factors
@@ -225,13 +227,7 @@ class PaddedCudssSolver:
             multithreading_lib=_threading_layer(),
         )
         self.solver = nsa.DirectSolver(self.factored_matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
-        if cudss.DETERMINISTIC:
-            cudss.set_deterministic(self.solver)
-        if REORDERING is not None or HOST_THREADS is not None:
-            if REORDERING is not None:
-                self.solver.plan_config.reordering_algorithm = _cudss_backend.reordering_algorithm(REORDERING)
-            if HOST_THREADS is not None:
-                self.solver.plan_config.host_nthreads = HOST_THREADS
+        cudss.pin_settings(self.solver, REORDERING, HOST_THREADS)
         # The analysis itself is run by `_load`, once the values are in.
         self.planned = False
         self.factored = False

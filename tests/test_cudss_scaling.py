@@ -10,9 +10,8 @@ largest entry), and returns x = s y for (S M S) y = s b. With cuDSS's
 matching off, a pivot below an absolute threshold is perturbed, so without
 the scaling a regular matrix whose rows are small is solved wrong; with it,
 the rows' largest entries and the diagonal are brought near 1. Each case
-runs with cuDSS's default matching (AUTO) and with the matching off
-(`matching_off`, through nvmath-python's `plan_config`), where it fails
-without the scaling:
+runs with this package's matching (off, cudss.MATCHING), where it fails
+without the scaling; the first also with cuDSS's own (AUTO):
 
     scale       the thin shell's tangent times 1e-14, 1e-24 and 1e12: no
                 perturbed pivot, no failure or refinement, the host solution
@@ -28,7 +27,6 @@ without the scaling:
                 pattern) gives a new solver's solution
 """
 
-import contextlib
 import unittest
 
 import numpy as np
@@ -36,18 +34,16 @@ import test_cudss_failure as failure
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_cudss_failure import forget_solvers, needs_cudss
-from test_cudss_guard import DIRECT, block_rows, matching_off, scaled, shell_matrix, stats, with_values
+from test_cudss_guard import DIRECT, block_rows, matching, scaled, shell_matrix, stats, with_values
 
 from febio_warp.assembly.system import SolveError
 from febio_warp.solvers.linear.warp_linear import factor, solve
 
-MATCHINGS = ("default", "off")
+#: The matchings each case runs with: this package's (cudss.MATCHING, off).
+#: The tangent at several scales also runs with cuDSS's own (AUTO).
+MATCHINGS = ("NONE",)
 #: An unknown of the thin shell's tangent coupled to others.
 COUPLED = 318
-
-
-def matching(name):
-    return matching_off() if name == "off" else contextlib.nullcontext()
 
 
 def times(A, c):
@@ -78,9 +74,9 @@ class Scaling(unittest.TestCase):
         self.assertEqual(s["refined_solves"], 0, what)
         self.assertGreater(s["scalings"], 0, what)
 
-    def agrees(self, A, b, what, d=None, tolerance=1e-8):
+    def agrees(self, A, b, what, d=None, tolerance=1e-8, matchings=MATCHINGS):
         """Each cuDSS method against the host solve (SciPy's SuperLU), under
-        both matchings. For A = D M D, with M the thin shell's tangent, the
+        each of `matchings`. For A = D M D, with M the thin shell's tangent, the
         unknowns compared are D y, which is M^-1 D^-1 b: the host solves M
         itself (SuperLU on D M D with d from 1e-10 to 1e10 was 6e-5 off)."""
         if d is None:
@@ -90,7 +86,7 @@ class Scaling(unittest.TestCase):
             d3 = d.reshape(-1, 3)
             unscaled = wp.array(b.numpy() / d3, dtype=wp.vec3d, device=DEVICE)
             host = factor(self.A, "direct").back_solve(unscaled).numpy()
-        for name in MATCHINGS:
+        for name in matchings:
             for method in DIRECT:
                 with self.subTest(what=what, matching=name, method=method):
                     forget_solvers()
@@ -101,9 +97,11 @@ class Scaling(unittest.TestCase):
 
     def test_a_tangent_times_1e_minus_14_1e_minus_24_and_1e12(self):
         # Without the scaling, with the matching off: 573 of 630 pivots
-        # perturbed at 1e-14, every one at 1e-24 (measured).
+        # perturbed at 1e-14, every one at 1e-24 (measured). Also with cuDSS's
+        # own matching (AUTO), which scales the matrix again after this
+        # scaling: the one case kept for that path.
         for c in (1e-14, 1e-24, 1e12):
-            self.agrees(times(self.A, c), self.rhs(), f"times {c:g}")
+            self.agrees(times(self.A, c), self.rhs(), f"times {c:g}", matchings=("NONE", "AUTO"))
 
     def test_a_coupled_unknown_scaled_by_1e_minus_12_1e_minus_20_and_1e12(self):
         # Unknown 318 is coupled to its neighbours (a free node's unknown, not

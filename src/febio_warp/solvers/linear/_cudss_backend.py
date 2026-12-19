@@ -11,8 +11,11 @@ cudss.py and cudss_reuse.py reach cuDSS through nvmath-python's
   solve phase itself takes any number of columns on the factors at hand
   (cudssExecute with CUDSS_PHASE_SOLVE and dense matrices of k columns,
   https://docs.nvidia.com/cuda/cudss/), so `solve_columns` calls it directly;
-- a configuration parameter that nvmath-python has no option for, such as
-  cuDSS's deterministic mode (CUDSS_CONFIG_DETERMINISTIC_MODE).
+- configuration parameters by cuDSS's own names: those nvmath-python has
+  no option for, such as cuDSS's deterministic mode
+  (CUDSS_CONFIG_DETERMINISTIC_MODE), and every setting a solver is made with
+  (cudss.pin_settings), set and read back (`set_config`, `read_config`) in
+  the type cuDSS gives for each.
 
 Both use attributes of the `DirectSolver` object that nvmath-python keeps
 for itself: `handle`, `config_ptr`, `data_ptr` and `a_ptr`. They are internal
@@ -85,14 +88,16 @@ def solve_columns(solver, B):
     return X
 
 
-def set_config(solver, name: str, value: int) -> None:
+def set_config(solver, name: str, value) -> None:
     """Set cuDSS configuration parameter `name` (a name of
     `nvmath.bindings.cudss.ConfigParam`, such as "DETERMINISTIC_MODE") of an
-    nvmath-python `DirectSolver` to an int32 value. Parameters read by the
-    analysis must be set before `plan`."""
+    nvmath-python `DirectSolver`, in the type cuDSS gives for it
+    (`get_config_param_dtype`). Parameters read by the analysis must be set
+    before `plan`."""
     bindings = _bindings()
-    data = np.array([value], dtype=np.int32)
-    bindings.config_set(solver.config_ptr, bindings.ConfigParam[name], data.ctypes.data, data.nbytes)
+    param = bindings.ConfigParam[name]
+    data = np.array([value], dtype=np.dtype(bindings.get_config_param_dtype(param)))
+    bindings.config_set(solver.config_ptr, param, data.ctypes.data, data.nbytes)
 
 
 def get_config(solver, name: str) -> int:
@@ -106,7 +111,22 @@ def get_config(solver, name: str) -> int:
     return int(data[0])
 
 
-def reordering_algorithm(name: str):
-    """cuDSS's reordering algorithm `name`, a name of
-    `nvmath.bindings.cudss.ReorderingAlg`, for `DirectSolver.plan_config`."""
-    return _bindings().ReorderingAlg[name]
+def read_config(solver) -> dict:
+    """Every cuDSS configuration parameter of an nvmath-python `DirectSolver`
+    by its name in `nvmath.bindings.cudss.ConfigParam`, in the type cuDSS
+    gives for it; a list for a parameter of several values (DEVICE_INDICES).
+    For the read-back test of the pinned settings."""
+    bindings = _bindings()
+    out = {}
+    for name in [n for n in dir(bindings.ConfigParam) if n.isupper()]:
+        param = bindings.ConfigParam[name]
+        dtype = np.dtype(bindings.get_config_param_dtype(param))
+        # A buffer of the parameter's own size: cuDSS refuses a larger one
+        # for a single value (INVALID_VALUE, cuDSS 1.0.0); DEVICE_INDICES
+        # holds one value per device.
+        data = np.zeros(16 if name == "DEVICE_INDICES" else 1, dtype=dtype)
+        written = np.zeros(1, dtype=np.uint64)
+        bindings.config_get(solver.config_ptr, param, data.ctypes.data, data.nbytes, written.ctypes.data)
+        values = data[: max(int(written[0]) // dtype.itemsize, 1)].tolist()
+        out[name] = values[0] if len(values) == 1 else values
+    return out

@@ -4,7 +4,7 @@ December 4, 2026. Measured at `888a22b`. The settings were surveyed for the forw
 
 **Status, December 7, 2026.** A dated record, kept for its measurements. Three things to know before using it:
 
-- It was measured with cuDSS 0.8.0.10, the version pinned here, on one GPU model. It has not been repeated on a later cuDSS release or on another GPU.
+- It was measured with cuDSS 0.8.0.10, on one GPU model. Only the matching row has been repeated on a later release (cuDSS 1.0, below), on another GPU.
 - The symmetric type is not adopted and not built. It is measured below for Newton's matrix only. The exact tangent that the adjoint solves with is not symmetric under a follower pressure ([linear_solve.md](linear_solve.md), section 6), so the adjoint keeps the general type. For now Newton keeps it too, which leaves one path for both solves. That is our present reading, not a settled choice.
 - These are our measurements of a library we use, not statements about cuDSS in general. The cuDSS developers know it far better than we do; corrections are welcome.
 
@@ -15,6 +15,22 @@ On two mitral valve inputs run to the end on a Tesla P100:
 - **The symmetric matrix type** (`SYMMETRIC` with the `LOWER` view) was the only setting that beat the defaults by more than the run-to-run spread with an unchanged answer: factorization 17 to 27 % faster, whole runs 4 to 8 % faster.
 
 These are the first two phases of a survey; combinations, other inputs and confirming repeats were not run.
+
+## The matching on cuDSS 1.0 (December 19, 2026)
+
+cuDSS 1.0 made the matching (`AUTO`) its default, where 0.8 had it off; the row "Matching `AUTO`" of the table below was measured on 0.8 as a change from the defaults. Repeated on 1.0 as the step that pins every setting and turns the matching off ([linear_solve.md](linear_solve.md), "Every cuDSS setting is pinned"): cuDSS 1.0.0 (nvidia-cudss-cu13 1.0.0.35), nvmath-python 1.1.0, Warp 1.20.1, a Quadro RTX 8000 alone (the other card idle), `"cudss"`, the `febio_warp` preset, FP64, `tools/measure_newton.py`, three runs of each arm interleaved. Both arms scale the matrix first (`cudss.scale_held`), so with the matching off small pivots are handled by that scaling. Wall time and the seconds in cuDSS's analysis are medians of 3.
+
+| Input | Wall, matching `AUTO` (s) | Wall, `NONE` (s) | Change | Analysis, `AUTO` (s) | Analysis, `NONE` (s) | Analyses |
+| --- | --- | --- | --- | --- | --- | --- |
+| Parametric_Mitral | 22.49 | 18.18 | −19 % | 8.27 | 4.14 | 113 |
+| P2Prolapse_Mitral | 57.00 | 44.81 | −21 % | 23.46 | 11.65 | 210 |
+| Dilation_Mitral (project 134, the clip) | 98.04 | 75.47 | −23 % | 48.79 | 26.95 | 396 |
+| tv_small_deploy (`references/small_problems`) | 14.21 | 12.99 | −9 % | 3.05 | 1.98 | 121 |
+
+- **The same run.** Steps, iterations, reformations, factorizations and back-solves are identical in every run of both arms, the end displacement agrees to ten digits, and no solve was refined or had a perturbed pivot.
+- **The matching acts through the analysis**, as on 0.8: it halves the analysis time here and leaves the rest. The first run of the `NONE` arm on Parametric_Mitral took 24.9 s (the other two 18.2): it was the first run of that code, and is left in the median.
+- **Why off.** The scaling does for small pivots what the matching's scaling did, and the matching's permutation and scaling are computed from the values the analysis sees and kept for every factorization after it, so a solve depended on which matrix the analysis happened to see (with the analysis on unscaled values, a tangent times 1e12 failed the backward error test under `AUTO`). What the matching would protect is a structurally zero diagonal, which true Lagrange multipliers give; none is built (`laugon` LAGMULT is refused).
+- **On 478 small inputs** (the inputs of `references/small_problems` that a run can take, `"cudss"`, the `febio_warp` preset, or the defaults where the preset refuses an input): every input that ran with the matching on ran with it off, and none more; no solve was refined or refused in either arm. Ten inputs gave other counts; run twice more with the matching on and twice more off, each lies within the spread the matching-on runs show from one run to the next (sa_mc_clip_c 1,411 to 1,448 iterations with it on, 1,420 to 1,439 off), and no input needed more iterations off than on in every run.
 
 ## Setup
 
