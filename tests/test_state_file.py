@@ -14,6 +14,10 @@ section 12).
     Provenance      the package, the input's sha256, whether the run failed
     AddedSteps      a State written at the end of a model is continued on
                     the same model with a step added after its own
+    DynamicEdgeContact  R13 of docs/design/restart.md: a dynamic model with
+                    edge-to-surface contact and `seg_up` 1, continued from a
+                    file at a State where the update at the restore searches
+                    a facet the uninterrupted run held, ends as that run does
 """
 
 import json
@@ -436,6 +440,61 @@ class AddedSteps(unittest.TestCase):
         path = write_state(folder(self) / "end.npz", states[-1], system)
         with self.assertRaisesRegex(ValueError, "the variables at the nodes differ"):
             read_state(path, system_of(with_a_wire(feb)))
+
+
+class DynamicEdgeContact(unittest.TestCase):
+    """R13 of docs/design/restart.md, section 13: not a fault, held here.
+
+    A dynamic system that has not run is updated on the State it continues
+    from (analysis/steps.py, the resume branch), at `newton_iteration` 0, so
+    an edge-to-surface interface with `seg_up` N searches the facets there,
+    where the uninterrupted run, past iteration N, held them. The first
+    update of the next time step is at iteration 0 too, at the same
+    displacement, and searches as well; a search does not depend on the
+    facet it starts from, so the two runs go on from the same facets.
+
+    `es_beam_slid_seg_up_1` run as a dynamic step, continued from a file at
+    t = 0.9, where the update at the restore moves one node to another
+    facet (December 2026: of the States at t = 0.05 to 0.95, it moves one
+    at 0.9 and at 0.95, and all 19 restarts, and the 19 of `seg_up` 3, end
+    to the last bit). The CPU rule: 1e-12 of the largest displacement, the
+    same iterations and times. On the CPU only: a GPU run takes another
+    path, on which the restore at t = 0.9 need not move a facet (with Warp's
+    deterministic mode it moves none), and a GPU restart is compared by the
+    GPU rule of restart.md, section 13."""
+
+    @unittest.skipIf(DEVICE.startswith("cuda"), "the premise (a facet moved at the restore) is the CPU's path")
+    def test_a_restart_where_the_restore_searches_again(self):
+        from febio_warp.contact.edge_to_surface_sliding import EdgeToSurfaceSliding
+
+        feb = text("es_beam_slid_seg_up_1")
+        dynamic = feb.replace("<analysis>STATIC</analysis>", "<analysis>DYNAMIC</analysis>", 1)
+        self.assertNotEqual(dynamic, feb)
+        system, results, states = end_of(dynamic)
+        k = next(k for k, s in enumerate(states) if abs(s.time - 0.9) < 1e-9)
+        path = write_state(folder(self) / "state.npz", states[k], system)
+
+        # The premise: the update at the restore changes a facet.
+        moved = []
+        update = EdgeToSurfaceSliding.update
+
+        def watched(term, state):
+            before = term.facet.numpy().copy()
+            out = update(term, state)
+            moved.append(int((term.facet.numpy() != before).sum()))
+            return out
+
+        again = system_of(dynamic)
+        with mock.patch.object(EdgeToSurfaceSliding, "update", watched):
+            results2, states2 = run(again, start=read_state(path, again), keep_states=True)
+        self.assertGreater(moved[0], 0, msg="the update at the restore no longer moves a facet")
+
+        n = len(results2.iterations)
+        self.assertEqual(list(results2.iterations), list(results.iterations[-n:]))
+        self.assertEqual([s.time for s in states2[-n:]], [s.time for s in states[-n:]])
+        scale = max(float(np.abs(s.u.numpy()).max()) for s in states)
+        for mine, theirs in zip(states2[-n:], states[-n:], strict=True):
+            np.testing.assert_allclose(mine.u.numpy(), theirs.u.numpy(), rtol=0, atol=1e-12 * scale)
 
 
 if __name__ == "__main__":
