@@ -63,7 +63,7 @@ from ...assembly.system import SolveError, State, System, Term
 from ...coverage import QN_METHODS
 from ...discretization.fields import PRESCRIBED, UPDATE_RULE
 from ...elements.beam_domain import compose_rotation_vectors
-from ..linear.warp_linear import factor, is_registered, resolve, solve
+from ..linear.warp_linear import drop_cudss_solvers, factor, is_registered, resolve, solve
 
 vec3d = wp.vec3d
 
@@ -1050,7 +1050,16 @@ def solve_step(
     # current, so this is a precaution and not a known need;
     # tests/test_quasi_newton.py, CurrentDevice, checks the property.)
     with wp.ScopedDevice(system.device):
-        return _solve_step(system, state0, time, settings, say or (lambda *_: None), strategy)
+        try:
+            return _solve_step(system, state0, time, settings, say or (lambda *_: None), strategy)
+        except SolveError:
+            # Whatever failed, no cuDSS solver of this system's size is kept
+            # for the retry: its analysis may be of a singular matrix
+            # (warp_linear.drop_cudss_solvers). The factors the strategy
+            # holds are refused after this, and a failed step forces a
+            # reformation (`Strategy.begin_step`).
+            drop_cudss_solvers(system.device, system.n)
+            raise
 
 
 def _solve_step(system: System, state0: State, time: float, settings: NewtonSettings, say, strategy: Strategy):

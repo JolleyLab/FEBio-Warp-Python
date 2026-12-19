@@ -187,6 +187,7 @@ DOMAINS = {
     "solvers": (
         "test_linear_solvers.py",
         "test_cudss_reuse.py",
+        "test_cudss_failure.py",
         "test_line_search.py",
         "test_quasi_newton.py",
         "test_tangent_coloring.py",

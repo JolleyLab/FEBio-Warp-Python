@@ -406,6 +406,38 @@ class CudssFactors(Factors):
             raise SolveError(str(err)) from err
 
 
+def drop_cudss_solvers(device, n: int) -> None:
+    """Drop every cuDSS solver kept for `device` and systems of `n` block
+    rows (cudss.py and cudss_reuse.py), so that the next call plans anew.
+
+    Called by `solve_step` when a time step attempt fails, whatever failed.
+    A failed factorization or solve drops its solver itself
+    (cudss.discard), but cuDSS can also return a finite, wrong solution for
+    a singular matrix, and the attempt then fails in Newton (no convergence,
+    a step too large), where the solver is not seen. Its analysis may have
+    been made on that matrix, and cuDSS's analysis reads the values
+    (docs/design/linear_solve.md, the paragraph on factors and back-solves):
+    one new analysis per failed attempt is the price of not keeping it.
+    Nothing is imported here that was not imported before, so a run that
+    has used no cuDSS solver is untouched."""
+    import sys
+
+    device = wp.get_device(device)
+    if not device.is_cuda:
+        return
+    cudss = sys.modules.get(__package__ + ".cudss")
+    if cudss is None:
+        return
+    caches = [cudss._SOLVERS]
+    reuse = sys.modules.get(__package__ + ".cudss_reuse")
+    if reuse is not None:
+        caches.append(reuse._SOLVERS)
+    for solvers in caches:
+        for key, solver in list(solvers.items()):
+            if key[0] == device.alias and key[1] == n:
+                cudss.discard(solver, solvers)
+
+
 def factor(A, method: str = "auto", tol: float = 1e-13, columns: int = 0) -> Factors:
     """Factor A once, for `back_solve` on what is returned.
 
