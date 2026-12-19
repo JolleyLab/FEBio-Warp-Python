@@ -272,6 +272,7 @@ DOMAINS = {
         "test_gradient_sweep.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
+        "test_run_tests.py",
         "test_compare_with_reference.py",
         "test_warp_alignment.py",
     ),
@@ -283,6 +284,7 @@ CI = (
     "test_docs_links",
     "test_beyond_febio",
     "test_suites",
+    "test_run_tests",
     "test_warp_alignment",
     # model: reading and writing, and the choice of FEBio's value everywhere
     "test_io_model.FebReadWrite",

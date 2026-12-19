@@ -40,7 +40,7 @@ Always use `unittest`, not pytest.
 ```bash
 uv run tools/run_tests.py                                     # quick tier, CPU
 uv run tools/run_tests.py --tier ci                           # what GitHub Actions runs
-uv run tools/run_tests.py --tier comprehensive                # before a merge; add --domain for the touched areas, and --device cuda:0
+uv run tools/run_tests.py --tier comprehensive --require-data # before a merge; add --domain for the touched areas, and --device cuda:0
 uv run tools/run_tests.py --tier quick --domain contact       # one area (areas: tests/unittest_suites.py)
 uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEBIO_WARP_TEST_LEVEL names the tier
 ```
