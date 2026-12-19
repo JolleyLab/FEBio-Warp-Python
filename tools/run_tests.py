@@ -42,6 +42,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -329,12 +330,18 @@ def plan_devices(devices, counts, balance):
     """Each device's modules: the CPU every module, the CUDA devices a share each; and how they were balanced."""
     gpus = [d for d in devices if d.startswith("cuda")]
     seconds = module_seconds(balance) if balance else None
+    untimed = seconds is not None and not any(m in seconds for m in counts)
+    if untimed:
+        # Every weight would be 0 and every module would go to the first device.
+        seconds = None
     shares, load = split_modules(counts, gpus, seconds) if gpus else ({}, {})
     plan = {d: (sorted(counts) if not d.startswith("cuda") else shares[d]) for d in devices}
     if not gpus:
         how = "balance: none (no CUDA device)"
     elif seconds:
         how = f"balance: by the seconds of {', '.join(os.path.basename(b) for b in balance)}"
+    elif untimed:
+        how = "balance: by test count (the times files time none of the selected modules)"
     else:
         how = "balance: by test count (no times file)"
     return plan, load, how
@@ -345,8 +352,11 @@ def _pipe(process, device, out, ended):
     # then the time its process ended.
     for raw in process.stdout:
         line = raw.rstrip("\n")
-        keep = line.startswith(("tier ", "skipped: "))
-        print(line if keep else f"[{device}] {line}", file=out, flush=True)
+        if line.startswith("skipped: "):
+            line = f"skipped on {device}: {line.removeprefix('skipped: ')}"
+        elif not line.startswith("tier "):
+            line = f"[{device}] {line}"
+        print(line, file=out, flush=True)
     process.wait()
     ended[device] = time.perf_counter()
 
@@ -390,31 +400,48 @@ def run_devices(args, tests, in_tier):
     if args.durations is not None:
         passed += ["--durations", str(args.durations)]
 
+    def stop(signum, frame):
+        # SIGTERM ends Python without unwinding; as an exit, it runs the finally below.
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, stop)
     with tempfile.TemporaryDirectory() as tmp:
         runs, ended = {}, {}
-        for d in args.devices:
-            if not plan[d]:
-                continue
-            times = os.path.join(tmp, f"times_{d.replace(':', '')}.json")
-            command = [sys.executable, os.path.abspath(__file__), "--tier", args.tier, "--device", d]
-            command += ["--modules", ",".join(plan[d]), "--times", times, *passed]
-            process = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, cwd=ROOT
-            )
-            reader = threading.Thread(target=_pipe, args=(process, d, sys.stdout, ended), daemon=True)
-            reader.start()
-            runs[d] = (process, reader, times, time.perf_counter())
-        started = min(r[3] for r in runs.values())
-        results = {d: (0, 0.0, None) for d in args.devices if not plan[d]}
-        for d, (process, reader, times, start) in runs.items():
-            code = process.wait()
-            reader.join()
-            wall = ended[d] - start
-            data = None
-            if os.path.isfile(times):
-                with open(times) as f:
-                    data = json.load(f)
-            results[d] = (code, wall, data)
+        started = time.perf_counter()
+        try:
+            for d in args.devices:
+                if not plan[d]:
+                    continue
+                times = os.path.join(tmp, f"times_{d.replace(':', '')}.json")
+                # -u: each device's lines arrive as they are written, the progress dots too.
+                command = [sys.executable, "-u", os.path.abspath(__file__), "--tier", args.tier, "--device", d]
+                command += ["--modules", ",".join(plan[d]), "--times", times, *passed]
+                process = subprocess.Popen(
+                    command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, cwd=ROOT
+                )
+                reader = threading.Thread(target=_pipe, args=(process, d, sys.stdout, ended), daemon=True)
+                reader.start()
+                runs[d] = (process, reader, times, time.perf_counter())
+            results = {d: (0, 0.0, None) for d in args.devices if not plan[d]}
+            for d, (process, reader, times, start) in runs.items():
+                code = process.wait()
+                reader.join()
+                wall = ended[d] - start
+                data = None
+                if os.path.isfile(times):
+                    with open(times) as f:
+                        data = json.load(f)
+                results[d] = (code, wall, data)
+        finally:
+            # Ctrl-C or SIGTERM to this process: end the devices' processes too, none left running alone.
+            for process, *_ in runs.values():
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+            signal.signal(signal.SIGTERM, previous)
         elapsed = time.perf_counter() - started
 
     skipped = {}
@@ -426,6 +453,9 @@ def run_devices(args, tests, in_tier):
             skipped[reason] = skipped.get(reason, 0) + count
         if not plan[d]:
             parts.append(f"{d} no module")
+            continue
+        if not sum(in_count[m] for m in plan[d]):
+            parts.append(f"{d} nothing to run ({len(records)} above the tier)")
             continue
         result = "OK" if code == 0 else f"FAILED (exit {code})"
         parts.append(f"{d} {len(records)} tests {result} in {wall:.0f} s")
@@ -549,7 +579,9 @@ def main(argv=None):
         print(", ".join(f"{tier} {counts[tier]}" for tier in order if tier in counts) + f"; total {len(tests)}")
         return 0 if in_tier else 1
 
-    if not in_tier:
+    # A share of --devices (--modules) may hold only tests above the tier: they run as skips, and the parent
+    # says the device had nothing to run.
+    if not in_tier and args.modules is None:
         print("run_tests: no test selected", file=sys.stderr)
         return 1
 

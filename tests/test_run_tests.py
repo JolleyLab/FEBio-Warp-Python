@@ -3,8 +3,10 @@
 The header line names the commit and each optional input, found or missing;
 --require-data stops before any test runs when an input a run needs to count
 is missing; and the skips are counted under a few reasons. --devices splits
-one run between devices by module (testing.md, T2): every test here that
-reaches it lists the split (--list) and runs nothing.
+one run between devices by module (testing.md, TT10): every test here that
+reaches it lists the split (--list) and runs nothing, but one: a real run on
+the CPU alone of one small module, which shows that a device's process is
+started and reports, and that it starts no further one.
 
 Standard library only, as the runner is; in the ci list.
 """
@@ -207,6 +209,40 @@ class Devices(unittest.TestCase):
         # to the first of the two, which tie.
         self.assertEqual(shares, {"cuda:0": ["a", "c"], "cuda:1": ["b"]})
         self.assertEqual(sorted(load.values()), [100.0, 110.0])
+
+    def test_times_that_name_no_selected_module_fall_back_to_test_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "times.json")
+            with open(path, "w") as f:
+                json.dump({"device": "cuda:0", "tests": [{"test": "test_not_here.T.test_a", "seconds": 5.0}]}, f)
+            head, split = split_of("--devices", "cpu,cuda:0,cuda:1", "--balance", path)
+        self.assertIn("balance: by test count (the times files time none of the selected modules)", head)
+        self.assertTrue(split.get("cuda:0") and split.get("cuda:1"), head)
+
+    def test_a_device_runs_in_a_process_of_its_own(self):
+        done = run("--tier", "ci", "--devices", "cpu", "--modules", "test_suites")
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr)
+        lines = done.stdout.splitlines()
+        # One plan, from this process; one header, from the device's; no --devices below it.
+        self.assertEqual(sum(line.startswith("devices cpu, split by module") for line in lines), 1)
+        self.assertEqual(sum(line.startswith("tier ci, areas all, device cpu, ") for line in lines), 1)
+        self.assertRegex(lines[-1], r"^devices: cpu \d+ tests OK in \d+ s; wall \d+ s")
+
+    def test_a_share_with_only_tests_above_the_tier_runs_them_as_skips(self):
+        # The valve area holds a module whose one test is comprehensive (test_valve_closure); if that
+        # changes, the test is skipped rather than made to load every module to look for another.
+        done = run("--tier", "quick", "--domain", "valve", "--list")
+        tiers = {}
+        for line in done.stdout.splitlines():
+            match = re.match(r"(quick|comprehensive|all) +(test\w*)\.", line)
+            if match:
+                tiers.setdefault(match.group(2), set()).add(match.group(1))
+        above = sorted(m for m, ts in tiers.items() if "quick" not in ts)
+        if not above:
+            self.skipTest("every module of the valve area has a quick test")
+        done = run("--tier", "quick", "--modules", above[0])
+        self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr)
+        self.assertIn(", 0 tests selected (", done.stdout)
 
     def test_balance_goes_with_devices(self):
         done = run("--tier", "ci", "--list", "--balance", "times.json")
