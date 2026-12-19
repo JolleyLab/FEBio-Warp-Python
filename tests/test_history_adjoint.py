@@ -483,7 +483,15 @@ class HistoryKeys(unittest.TestCase):
             '\t\t\t<elem id="7">', '\t\t</Elements>\n\t\t<Elements type="hex8" name="Part1">\n\t\t\t<elem id="7">'
         )
         text = text.replace('<SolidDomain name="Part1" mat="m"/>', '<SolidDomain name="Part1" mat="m"/>' * 2)
-        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_4_13)
+        # The reader refuses two parts of one name, as FEBio does ("Duplicate
+        # part name found", FEBioMeshSection4.cpp; tests/test_name_keys.py).
+        # A model built in code does not pass the reader, so the sweeps keep
+        # their own check: drop the reader's issue to reach it.
+        model = read_feb_string(text)
+        repeated = [i for i in model.issues if i.message == "part name used more than once"]
+        self.assertEqual(len(repeated), 1)
+        model.issues.remove(repeated[0])
+        system = build_system(model, device=DEVICE, **FEBIO_4_13)
         parts = over_steps._history_terms(system)
         self.assertEqual([t.name for t in parts], ["Part1", "Part1"])
         _, states = run(system, keep_states=True)

@@ -177,7 +177,8 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
     name, with " #2" and on for a repeat, R7 of docs/design/restart.md).
     Two terms with history of one name share one entry of `State.history`,
     the last one's, so neither sweep can follow them and the check refuses
-    them (ValueError; `System.parameters` refuses such parts as well).
+    them (ValueError). The reader refuses two parts of one name, as FEBio
+    does, so only a model built in code reaches this.
 
     Reads device arrays and the keys only where the identity fails."""
     if not with_history or not states:
