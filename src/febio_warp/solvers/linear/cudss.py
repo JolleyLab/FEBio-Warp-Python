@@ -509,6 +509,9 @@ def pin_settings(solver, reordering: str | None = None, host_threads: int | None
     replace the reordering and cuDSS's host threads where given
     (cudss_reuse.REORDERING, HOST_THREADS)."""
     bindings = _cudss_backend._bindings()
+    names = [m.name for m in bindings.MatchingAlg]
+    if MATCHING not in names:
+        raise ValueError(f"cudss.MATCHING is {MATCHING!r}; it is one of {', '.join(names)}")
     values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[MATCHING]))
     if reordering is not None:
         values["REORDERING_ALG"] = int(bindings.ReorderingAlg[reordering])

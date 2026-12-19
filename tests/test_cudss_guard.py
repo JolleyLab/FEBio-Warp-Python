@@ -15,8 +15,9 @@ to its normwise backward error against the current matrix instead.
     caught   matrices with an exactly zero row, with cuDSS's matching off:
              cuDSS perturbs the zero pivot and returns a finite x whose
              normwise backward error is that of a healthy solve; the three
-             "drops" tests of test_cudss_failure.py, run with the matching
-             off, and a matrix-level case
+             "drops" tests of test_cudss_failure.py, run here with cuDSS's
+             own matching (AUTO; with the matching off, this package's
+             setting, they run in that module), and a matrix-level case
     held     factors that are not of the matrix the solver holds: the held
              values are rewritten after the factorization (back_solve,
              back_solve_many, and the substitutions of a Krylov solve)

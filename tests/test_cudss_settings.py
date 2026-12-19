@@ -102,6 +102,12 @@ class PinnedSettings(unittest.TestCase):
                 forget_solvers()
                 self.compare(self.read(method), expected())
 
+    def test_a_matching_of_another_name_is_refused_by_name(self):
+        from febio_warp.solvers.linear import cudss
+
+        with matching("OFF"), self.assertRaisesRegex(ValueError, r"'OFF'; it is one of NONE, .*AUTO"):
+            cudss.pin_settings(None)
+
     def test_the_matching_and_the_reordering_change_only_themselves(self):
         from febio_warp.solvers.linear import cudss_reuse
 
