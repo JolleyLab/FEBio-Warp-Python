@@ -4,18 +4,21 @@
 (cudss.scale_held, solvers/linear/cudss.py and cudss_reuse.py). Needs
 nvmath-python, CuPy and a CUDA device; skipped otherwise.
 
-The solver factors S M S, with s_i = 1 / sqrt(max_j |m_ij|), and returns
-x = s y for (S M S) y = s b. With cuDSS's matching off, a pivot below an
-absolute threshold is perturbed, so without the scaling a regular matrix
-whose rows are small is solved wrong; with it, every row's largest entry is
-1. Each case runs with cuDSS's default matching (AUTO) and with the matching
-off (`matching_off`, through nvmath-python's `plan_config`), where it fails
+The solver factors S M S, with s the product of four sweeps of a symmetric
+equilibration (each scales row and column i by 1 / sqrt of the row's
+largest entry), and returns x = s y for (S M S) y = s b. With cuDSS's
+matching off, a pivot below an absolute threshold is perturbed, so without
+the scaling a regular matrix whose rows are small is solved wrong; with it,
+the rows' largest entries and the diagonal are brought near 1. Each case
+runs with cuDSS's default matching (AUTO) and with the matching off
+(`matching_off`, through nvmath-python's `plan_config`), where it fails
 without the scaling:
 
     scale       the thin shell's tangent times 1e-14, 1e-24 and 1e12: no
                 perturbed pivot, no failure or refinement, the host solution
-    one row     one unknown scaled by 1e-12 (test_cudss_guard's NoFalseAlarm
-                case, here with the matching off)
+    one unknown an unknown coupled to others scaled by 1e-12, 1e-20 and
+                1e12 (where one sweep fails), and every unknown scaled at
+                random between 1e-10 and 1e10
     zero row    a node held by nothing with a load on it still raises
     reuse       the factors of one matrix precondition another of another
                 scale ("cudss-reuse")
@@ -38,6 +41,8 @@ from febio_warp.assembly.system import SolveError
 from febio_warp.solvers.linear.warp_linear import factor, solve
 
 MATCHINGS = ("default", "off")
+#: An unknown of the thin shell's tangent coupled to others.
+COUPLED = 318
 
 
 def matching(name):
@@ -73,11 +78,17 @@ class Scaling(unittest.TestCase):
         self.assertGreater(s["scalings"], 0, what)
 
     def agrees(self, A, b, what, d=None, tolerance=1e-8):
-        """Each cuDSS method against the host solve (SciPy's SuperLU, whose
-        partial pivoting does not depend on the scale), under both matchings.
-        For D M D y = b the unknowns compared are D y, as in test_cudss_guard."""
-        d3 = np.ones((A.nrow, 3)) if d is None else d.reshape(-1, 3)
-        host = d3 * factor(A, "direct").back_solve(b).numpy()
+        """Each cuDSS method against the host solve (SciPy's SuperLU), under
+        both matchings. For A = D M D, with M the thin shell's tangent, the
+        unknowns compared are D y, which is M^-1 D^-1 b: the host solves M
+        itself (SuperLU on D M D with d from 1e-10 to 1e10 was 6e-5 off)."""
+        if d is None:
+            d3 = np.ones((A.nrow, 3))
+            host = factor(A, "direct").back_solve(b).numpy()
+        else:
+            d3 = d.reshape(-1, 3)
+            unscaled = wp.array(b.numpy() / d3, dtype=wp.vec3d, device=DEVICE)
+            host = factor(self.A, "direct").back_solve(unscaled).numpy()
         for name in MATCHINGS:
             for method in DIRECT:
                 with self.subTest(what=what, matching=name, method=method):
@@ -93,12 +104,22 @@ class Scaling(unittest.TestCase):
         for c in (1e-14, 1e-24, 1e12):
             self.agrees(times(self.A, c), self.rhs(), f"times {c:g}")
 
-    def test_one_row_and_column_scaled_by_1e_minus_12(self):
-        # Without the scaling, with the matching off: the pivot of 1e-24 is
-        # perturbed and that unknown is 1e11 too small (row-wise error 1.0).
-        d = np.ones(3 * self.A.nrow)
-        d[3 * (self.A.nrow // 3) + 1] = 1e-12
-        self.agrees(scaled(self.A, d), self.rhs(), "one row and column by 1e-12", d)
+    def test_a_coupled_unknown_scaled_by_1e_minus_12_1e_minus_20_and_1e12(self):
+        # Unknown 318 is coupled to its neighbours (a free node's unknown, not
+        # a constrained one with a diagonal of 1 alone in its row). One sweep
+        # of the scaling leaves its scaled diagonal near d: with the matching
+        # off that failed at 1e-14 and below and at 1e12 and above (measured);
+        # the four sweeps of cudss.SCALE_SWEEPS bring it near 1.
+        rows, cols, nnz = block_rows(self.A)
+        self.assertGreater(int(np.sum((rows == COUPLED // 3) & (cols != COUPLED // 3))), 0)
+        for value in (1e-12, 1e-20, 1e12):
+            d = np.ones(3 * self.A.nrow)
+            d[COUPLED] = value
+            self.agrees(scaled(self.A, d), self.rhs(), f"unknown {COUPLED} by {value:g}", d)
+
+    def test_every_unknown_scaled_at_random_from_1e_minus_10_to_1e10(self):
+        d = 10.0 ** np.random.default_rng(1).uniform(-10.0, 10.0, 3 * self.A.nrow)
+        self.agrees(scaled(self.A, d), self.rhs(), "random scaling", d)
 
     def test_a_zero_row_with_a_load_still_raises(self):
         rows, cols, nnz = block_rows(self.A)

@@ -279,7 +279,10 @@ class Refinement(unittest.TestCase):
     raises."""
 
     def setUp(self):
+        from febio_warp.solvers.linear import cudss
+
         forget_solvers()
+        self.near = cudss.NEAR_TOL
         self.A, self.system = shell_matrix()
         rng = np.random.default_rng(10)
         self.b = rng.standard_normal((self.system.n, 3))
@@ -287,6 +290,34 @@ class Refinement(unittest.TestCase):
 
     def tearDown(self):
         forget_solvers()
+
+    def test_a_near_miss_is_refined(self):
+        """Held values changed by 1e-7: every row passes ROWWISE_TOL, some
+        are above NEAR_TOL, and the solution is refined once to below it."""
+        import cupy as cp
+
+        system = build_system(read_feb(INPUTS / "bk_mass_damping.feb"), device=DEVICE)
+        state = system.state()
+        system.update(state)
+        system.tangent(state)
+        import warp.sparse as wps
+
+        A = wps.bsr_copy(system.constrained_matrix())
+        b = wp.array(np.random.default_rng(14).standard_normal((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in DIRECT:
+            with self.subTest(method=method):
+                forget_solvers()
+                held = factor(A, method)
+                m = held.solver.held()
+                with cp.cuda.Device(wp.get_device(DEVICE).ordinal):
+                    m.data[...] *= 1.0 + 1e-7 * cp.random.default_rng(15).random(m.data.shape[0])
+                held.back_solve(b)
+                self.assertEqual(stats()["refined_solves"], 1)
+                self.assertGreater(stats()["refined_rowwise_max"], self.near)
+                self.assertLessEqual(stats()["refined_rowwise_max"], cudss_tol())
+                self.assertLessEqual(stats()["rowwise_max"], self.near)
+                self.assertEqual(stats()["near_misses"], 0)
+                self.assertEqual(stats()["check_failures"], 0)
 
     def test_held_values_changed_by_1e_minus_4_pass_after_one_step(self):
         import cupy as cp
@@ -471,7 +502,8 @@ class Edges(unittest.TestCase):
         before = self.cudss.STATS["near_misses"]
         b = self.b.copy()
         b[0] *= 1.0 + 1e-8  # row 0: b = 1, |M||x| + |b| = 4: error 2.5e-9, a near miss
-        self.cudss.check(self.owner, self.M, self.x, b)
+        # Without the refinement, which would correct it (`Refinement`).
+        self.cudss.check(self.owner, self.M, self.x, b, refine=False)
         self.assertEqual(self.cudss.STATS["near_misses"], before + 1)
         b[0] = self.b[0] * (1.0 + 1e-4)  # 2.5e-5: fails (without the refinement, which would correct it)
         self.raises(self.M, self.x, b, refine=False)

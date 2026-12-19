@@ -99,10 +99,13 @@ _said_one_column = False
 #: row with b_i not zero stays at 1.0, which refinement cannot change.
 #: FEBio's Pardiso allows one step of refinement too (m_iparm[7] = 1,
 #: NumCore/PardisoSolver.cpp, FEBio 4.13). A non-finite solution is not
-#: refined.
+#: refined. A solution that still fails after the refinement is refused.
 ROWWISE_TOL = 1.0e-6
-#: A row above this, and within ROWWISE_TOL, is counted as a near miss
-#: (STATS["near_misses"]): recorded, never acted on.
+#: A row above this, and within ROWWISE_TOL, is a near miss: the solution is
+#: refined once as a failing one is (healthy solves measured 7e-11 at most,
+#: so this is rare; in the beam tests, after the scaling, solves landed at
+#: 4.6e-7 to 9.8e-7 and were left there without it), and a row still above
+#: it after that is counted (STATS["near_misses"]) and accepted.
 NEAR_TOL = 1.0e-9
 
 #: Counters, for measurements: analyses (reordering and symbolic
@@ -221,19 +224,29 @@ def _views(owner, matrix):
     return views
 
 
+#: Sweeps of the equilibration in `scale_held`.
+SCALE_SWEEPS = 4
+
+
 @wp.kernel(enable_backward=False)
-def _row_scale(indptr: wp.array(dtype=wp.int32), values: wp.array(dtype=wp.float64), scale: wp.array(dtype=wp.float64)):
-    """s_i = 1 / sqrt(max_j |m_ij|) for row i, or 1 where that maximum is
-    zero or not finite (a row of NaN stays NaN, for the backward error test
-    to refuse)."""
+def _row_scale(
+    indptr: wp.array(dtype=wp.int32),
+    values: wp.array(dtype=wp.float64),
+    step: wp.array(dtype=wp.float64),
+    scale: wp.array(dtype=wp.float64),
+):
+    """One sweep, row i: step_i = 1 / sqrt(max_j |m_ij|), or 1 where that
+    maximum is zero or not finite (a row of NaN stays NaN, for the backward
+    error test to refuse); the scaling so far is multiplied by it."""
     i = wp.tid()
     m = wp.float64(0.0)
     for k in range(indptr[i], indptr[i + 1]):
         m = wp.max(m, wp.abs(values[k]))
+    t = wp.float64(1.0)
     if wp.isfinite(m) and m > wp.float64(0.0):
-        scale[i] = wp.float64(1.0) / wp.sqrt(m)
-    else:
-        scale[i] = wp.float64(1.0)
+        t = wp.float64(1.0) / wp.sqrt(m)
+    step[i] = t
+    scale[i] = scale[i] * t
 
 
 @wp.kernel(enable_backward=False)
@@ -253,22 +266,34 @@ def _apply_scale(
 
 def scale_held(owner, matrix) -> None:
     """Scale the matrix about to be factored, in place, to S M S with
-    S = diag(s), s_i = 1 / sqrt(max_j |m_ij|), and keep s in `owner.scale`
-    (a CuPy array) for the solves: x of M x = b is s y, with y of
-    (S M S) y = s b.
+    S = diag(s), and keep s in `owner.scale` (a CuPy array) for the solves:
+    x of M x = b is s y, with y of (S M S) y = s b.
+
+    s is built in SCALE_SWEEPS sweeps of a symmetric equilibration in the
+    max norm (Ruiz, "A scaling algorithm to equilibrate both rows and
+    columns norms in matrices", RAL-TR-2001-034, 2001, here with one scaling
+    for rows and columns): each sweep scales row and column i of the
+    current matrix by 1 / sqrt of its row's largest entry, and s is the
+    product of the sweeps. One sweep makes every row's largest entry 1 only
+    where it sits on the diagonal; an unknown scaled by d and coupled to
+    others keeps a diagonal near d after one sweep, and the sweeps bring it
+    toward 1. Measured (thin-shell tangent, 630 unknowns, matching off): one
+    sweep left a coupled unknown scaled by 1e-14 to 1e16 solved wrong; four
+    sweeps solved every case from 1e-30 to 1e20, and random scalings of
+    each unknown between 1e-10 and 1e10, with the smallest scaled diagonal
+    2.9e-4.
 
     Why: with cuDSS's matching off, a pivot below an absolute threshold
     (near 1e-13, measured) is perturbed, so a regular matrix whose rows are
     small, by its units or by one badly scaled unknown, is solved wrong (a
     tangent times 1e-10 already gave a row-wise error of 1.7e-5, times 1e-14
-    573 perturbed pivots of 630; one unknown scaled by 1e-12, a row-wise
-    error of 1.0). After the scaling every row's largest entry is 1, and the
-    same matrices solve to round-off at any scale from 1e-24 to 1e12
-    (December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000). The row-wise backward
-    error is the same for (S M S, s b, y) as for (M, b, s y), so `check`
-    tests the scaled system the solver holds. With the matching on, cuDSS
-    scales too, and this scaling comes first. FEBio leaves Pardiso's own
-    scaling and matching at their defaults (NumCore/PardisoSolver.cpp)."""
+    573 perturbed pivots of 630). Scaled, the same matrices solve to
+    round-off at any scale from 1e-24 to 1e12 (December 19, 2026, cuDSS
+    1.0.0, Quadro RTX 8000). The row-wise backward error is the same for
+    (S M S, s b, y) as for (M, b, s y), so `check` tests the scaled system
+    the solver holds. With the matching on, cuDSS scales too, and this
+    scaling comes first. FEBio leaves Pardiso's own scaling and matching at
+    their defaults (NumCore/PardisoSolver.cpp)."""
     import cupy as cp
 
     t = time.perf_counter()
@@ -276,31 +301,35 @@ def scale_held(owner, matrix) -> None:
     scale = getattr(owner, "scale", None)
     if scale is None or scale.shape[0] != n:
         scale = owner.scale = cp.empty(n, dtype=cp.float64)
+        owner._scale_step = cp.empty(n, dtype=cp.float64)
         owner._scale_view = _view(scale, wp.float64, owner.device)
+        owner._scale_step_view = _view(owner._scale_step, wp.float64, owner.device)
+    scale.fill(1.0)
     views = _views(owner, matrix)
     rows = owner._check_views.get(("rows", id(matrix)))
     if rows is None or rows[0] is not matrix:
         # The row of every stored entry, once per pattern.
         r = cp.repeat(cp.arange(n, dtype=cp.int32), cp.diff(matrix.indptr).astype(cp.int64))
         rows = owner._check_views[("rows", id(matrix))] = (matrix, r, _view(r, wp.int32, owner.device))
-    # The values were written by CuPy; the launches run on Warp's stream.
+    # The values and s were written by CuPy; the launches run on Warp's stream.
     cp.cuda.get_current_stream().synchronize()
-    wp.launch(
-        _row_scale,
-        dim=n,
-        inputs=[views[1], views[3]],
-        outputs=[owner._scale_view],
-        device=owner.device,
-        record_tape=False,
-    )
-    wp.launch(
-        _apply_scale,
-        dim=matrix.nnz,
-        inputs=[rows[2], views[2], owner._scale_view],
-        outputs=[views[3]],
-        device=owner.device,
-        record_tape=False,
-    )
+    for _ in range(SCALE_SWEEPS):
+        wp.launch(
+            _row_scale,
+            dim=n,
+            inputs=[views[1], views[3]],
+            outputs=[owner._scale_step_view, owner._scale_view],
+            device=owner.device,
+            record_tape=False,
+        )
+        wp.launch(
+            _apply_scale,
+            dim=matrix.nnz,
+            inputs=[rows[2], views[2], owner._scale_step_view],
+            outputs=[views[3]],
+            device=owner.device,
+            record_tape=False,
+        )
     # cuDSS factors on CuPy's stream next.
     wp.synchronize_device(owner.device)
     STATS["scalings"] += 1
@@ -347,10 +376,11 @@ def _measure(owner, matrix, X, B, rowwise: bool):
 def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> float:
     """The backward error test of a solution X of `matrix` X = B (`ROWWISE_TOL`).
 
-    A finite X that fails the row-wise test is refined once in place on the
-    factors `owner.solver` holds, X += M^-1 (B - M X), all columns at once,
-    and tested again (the substitution of the refinement is not itself
-    tested). A non-finite X is not refined.
+    A finite X with a row above NEAR_TOL (failing, or a near miss) is
+    refined once in place on the factors `owner.solver` holds,
+    X += M^-1 (B - M X), all columns at once, and tested again (the
+    substitution of the refinement is not itself tested). A non-finite X is
+    not refined.
 
     Args:
         owner: The solver object (CudssSolver or cudss_reuse.PaddedCudssSolver);
@@ -379,9 +409,9 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
     k = 1 if X.ndim == 1 else X.shape[1]
     host, normwise = _measure(owner, matrix, X, B, rowwise)
     refined = False
-    if host[0] > 0 and rowwise and refine and host[2] == 0:
-        # Finite and failing: one step of iterative refinement, as Pardiso's
-        # in FEBio (ROWWISE_TOL).
+    if (host[0] > 0 or host[1] > 0) and rowwise and refine and host[2] == 0:
+        # Finite, and failing or a near miss: one step of iterative
+        # refinement, as Pardiso's in FEBio (ROWWISE_TOL, NEAR_TOL).
         import cupy as cp
 
         before = float(host[3])
@@ -704,6 +734,8 @@ class CudssSolver:
         # The pattern arrays go with the analysis; a holder of old factors
         # only reads `generation`, so it need not keep them.
         self.matrix = self.rhs = self.gather = self.offsets = self.columns = self.scale = None
+        # The views of the scaling point at memory freed with it.
+        self._scale_view = self._scale_step = self._scale_step_view = None
         self._check_views, self._check_out = {}, {}
         # CuPy's pool keeps the blocks freed here, and the arrays of a new
         # pattern of another size cannot reuse them: with an analysis at

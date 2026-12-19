@@ -453,6 +453,8 @@ class PaddedCudssSolver:
         # in the pool while cuDSS and Warp allocate outside it.
         self.blocks = self.factored_matrix = self.current = self.gather = self.structure = None
         self.rhs = self.keys = self.scale = None
+        # The views of the scaling point at memory freed with it.
+        self._scale_view = self._scale_step = self._scale_step_view = None
         self._check_views, self._check_out = {}, {}
         with self.cp.cuda.Device(self.device.ordinal):
             self.cp.get_default_memory_pool().free_all_blocks()
