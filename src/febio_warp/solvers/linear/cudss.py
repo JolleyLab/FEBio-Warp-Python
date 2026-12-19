@@ -299,8 +299,9 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
         host, normwise = _measure(owner, matrix, X, B, rowwise)
     STATS["checked_columns"] += k
     if host[0] == 0:
-        STATS["near_misses"] += int(host[1])
-        STATS["rowwise_max"] = max(STATS["rowwise_max"], float(host[3]))
+        if rowwise:  # of the direct solves only; a Krylov solution is held normwise
+            STATS["near_misses"] += int(host[1])
+            STATS["rowwise_max"] = max(STATS["rowwise_max"], float(host[3]))
         if normwise == normwise:  # not NaN
             STATS["normwise_max"] = max(STATS["normwise_max"], normwise)
     STATS["seconds_check"] += time.perf_counter() - t

@@ -248,17 +248,27 @@ class HeldFactors(unittest.TestCase):
                     self.assertEqual(failure.kept(self.A.nrow), [])
 
     def test_the_substitutions_of_a_krylov_solve(self):
+        """A stale preconditioner whose substitution fails the test is not an
+        error: the solve refactors and gives the direct answer, as when GMRES
+        does not converge."""
         from febio_warp.solvers.linear import cudss_reuse
 
         forget_solvers()
         solve(self.A, self.b, "cudss-reuse")
         solver = cudss_reuse.solver_for(self.A)
         self.rewrite_held(solver)
+        factorizations, failures = cudss_reuse.STATS["factorizations"], stats()["check_failures"]
         # The next solve reuses the factors through GMRES; its first
-        # substitution is tested against the rewritten held matrix.
-        with self.assertRaises(SolveError):
-            solve(self.A, self.b, "cudss-reuse")
-        self.assertEqual(failure.kept(self.A.nrow), [])
+        # substitution is tested against the rewritten held matrix and fails.
+        x, _ = solve(self.A, self.b, "cudss-reuse")
+        self.assertEqual(cudss_reuse.STATS["krylov_refused"], 1)
+        self.assertEqual(cudss_reuse.STATS["reused"], 0)
+        self.assertEqual(cudss_reuse.STATS["factorizations"], factorizations + 1)
+        self.assertEqual(stats()["check_failures"], failures + 1)  # the substitution's, not the direct solve's
+        self.assertEqual(len(failure.kept(self.A.nrow)), 1)  # kept, not dropped
+        self.assertIs(cudss_reuse.solver_for(self.A), solver)
+        host = factor(self.A, "direct").back_solve(self.b).numpy()
+        np.testing.assert_allclose(x.numpy(), host, rtol=0.0, atol=TOLERANCE * np.abs(host).max())
 
 
 @needs_cudss

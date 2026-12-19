@@ -83,7 +83,10 @@ MAX_INNER = 12
 #: direct back-solve and passes cudss.check against the matrix factored.
 KRYLOV_NORMWISE_TOL = 1.0e-7
 
-#: Counters, for measurements: analyses, factorizations, solves, Krylov iterations.
+#: Counters, for measurements: analyses, factorizations, solves, Krylov
+#: iterations; the largest normwise error of a Krylov solution accepted, and
+#: the reused solves whose Krylov solve failed a backward error test and
+#: were solved again on new factors (`krylov_refused`).
 STATS = {
     "analyses": 0,
     "factorizations": 0,
@@ -98,6 +101,7 @@ STATS = {
     "lazy_kept": 0,
     "lazy_reanalysed": 0,
     "krylov_normwise_max": 0.0,
+    "krylov_refused": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for cuDSS's default; and the host threads it may use.
@@ -365,12 +369,23 @@ class PaddedCudssSolver:
             if reuse and self.factored and not self.stale:
                 t = time.perf_counter()
                 before = STATS["krylov_iterations"]
-                x = self._krylov(rhs)
+                try:
+                    x = self._krylov(rhs)
+                    if x is not None:
+                        self._check_krylov(x, rhs)
+                except CudssNumericalError:
+                    # A substitution inside GMRES that fails the backward
+                    # error test against the matrix it factored, or a Krylov
+                    # solution that fails its own test against the current
+                    # one: handled as factors that do not converge, by a new
+                    # factorization and a direct solve below, which is
+                    # tested in full and raises if it fails.
+                    STATS["krylov_refused"] += 1
+                    x = None
                 cp.cuda.Stream.null.synchronize()
                 STATS["seconds_krylov"] += time.perf_counter() - t
                 self.stale = STATS["krylov_iterations"] - before > STALE
                 if x is not None:
-                    self._check_krylov(x, rhs)
                     STATS["reused"] += 1
                     return self._finish(x)
             self._factor()
