@@ -158,7 +158,7 @@ The final run is made once. A review fix after it follows the second row; it doe
 
 ### 8.2 A run that counts
 
-A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. The runner names what it found in the header line (TT8), and `--require-data` stops a run that would not count before any test runs; use it for every run that is to count. The line `skipped:` at the end gives the skips by reason, so a reviewer can see what the run left out.
+A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. The runner names what it found in the header line (TT8), and `--require-data` stops a run that would not count before any test runs; use it for every run that is to count. FEBio Studio's `fbs` reader is reported in the header and not required: only `tests/test_febio_studio_plot_files.py` reads it, and its three classes skip without it. The line `skipped:` at the end gives the skips by reason, so a reviewer can see what the run left out.
 
 ### 8.3 What the pull request states
 
