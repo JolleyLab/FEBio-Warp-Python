@@ -66,8 +66,27 @@ from .cudss import CudssNumericalError, CudssUnavailable, _modules
 RTOL = 1.0e-10
 #: Krylov iterations after which the factors are judged too old.
 MAX_INNER = 12
+#: The test of a Krylov solution, against the current matrix A: its normwise
+#: backward error ||A x - b|| / (||A|| ||x|| + ||b||) (infinity norms) must
+#: not exceed this; and it must be finite. Not the row-wise test of a direct
+#: back-solve (cudss.check): GMRES stops on the relative 2-norm of the whole
+#: residual (RTOL), which leaves single rows far above cudss.ROWWISE_TOL in
+#: healthy runs. An x that meets GMRES's test has a normwise error of at most
+#: RTOL sqrt(N) (||r||_inf <= ||r||_2 <= RTOL ||b||_2 <= RTOL sqrt(N)
+#: ||b||_inf), so 1e-7 refuses none for N up to 1e6; what it catches is a
+#: solution whose true residual differs from GMRES's recurrence for it.
+#: Measured (December 19, 2026, cuDSS 1.0.0, Quadro RTX
+#: 8000): 1,391 Krylov solutions of seven healthy runs ("cudss-reuse",
+#: `febio_warp` preset: tv_small_deploy and its short form, mc_clip_d,
+#: ou_rigid_lock and three valve closures) gave 2.4e-12 to 1.0e-10 normwise,
+#: and up to 0.997 row-wise. Each substitution inside the Krylov solve is a
+#: direct back-solve and passes cudss.check against the matrix factored.
+KRYLOV_NORMWISE_TOL = 1.0e-7
 
-#: Counters, for measurements: analyses, factorizations, solves, Krylov iterations.
+#: Counters, for measurements: analyses, factorizations, solves, Krylov
+#: iterations; the largest normwise error of a Krylov solution accepted, and
+#: the reused solves whose Krylov solve failed a backward error test and
+#: were solved again on new factors (`krylov_refused`).
 STATS = {
     "analyses": 0,
     "factorizations": 0,
@@ -81,6 +100,8 @@ STATS = {
     "union_blocks": 0,
     "lazy_kept": 0,
     "lazy_reanalysed": 0,
+    "krylov_normwise_max": 0.0,
+    "krylov_refused": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for cuDSS's default; and the host threads it may use.
@@ -153,6 +174,12 @@ class PaddedCudssSolver:
         self.structure = None  # block pattern of the first matrix, as a boolean matrix
         #: Counts the factorizations: what tells one set of factors from the next.
         self.generation = 0
+        # The backward error test's Warp views and output buffers (cudss.check).
+        self._check_views, self._check_out = {}, {}
+
+    def held(self):
+        """The CSR matrix whose factors the solver holds."""
+        return self.factored_matrix
 
     # -- pattern -------------------------------------------------------------
 
@@ -188,6 +215,7 @@ class PaddedCudssSolver:
         self.factored_matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
         self.current = csp.csr_matrix((data.copy(), indices, indptr), shape=(3 * self.n, 3 * self.n))
         self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
+        self._check_views, self._check_out = {}, {}
         options = nsa.DirectSolverOptions(
             sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
             blocking=True,
@@ -259,20 +287,36 @@ class PaddedCudssSolver:
         self.solver.factorize()
         self.cp.cuda.Stream.null.synchronize()
         STATS["seconds_factorization"] += time.perf_counter() - t
+        cudss.count_pivots(self.solver)
         self.factored = True
         self.stale = False
         self.generation += 1
         STATS["factorizations"] += 1
 
     def _substitute(self, r):
-        """M^-1 r with the factors at hand."""
+        """M^-1 r with the factors at hand, M being the matrix they are of
+        (`factored_matrix`): every direct back-solve of this class, the
+        substitutions inside the Krylov solve included, passes here and
+        passes the backward error test against M (cudss.check), or raises
+        CudssNumericalError."""
         self.rhs[...] = r
-        return self.solver.solve()
+        x = self.solver.solve()
+        cudss.check(self, self.factored_matrix, x, self.rhs)
+        return x
+
+    def _check_krylov(self, x, b) -> None:
+        """The Krylov solution x of A x = b against the current A: finite, and
+        its normwise backward error within KRYLOV_NORMWISE_TOL."""
+        normwise = cudss.check(self, self.current, x, b, rowwise=False)
+        STATS["krylov_normwise_max"] = max(STATS["krylov_normwise_max"], normwise)
+        if not (normwise <= KRYLOV_NORMWISE_TOL):
+            raise CudssNumericalError(
+                f"the Krylov solution's normwise backward error {normwise:.3g} exceeds {KRYLOV_NORMWISE_TOL:g}"
+            )
 
     def _finish(self, x) -> wp.array:
+        """x, tested already, into a new vec3d array."""
         cp = self.cp
-        if not bool(cp.isfinite(x).all()):
-            raise CudssNumericalError("cuDSS returned a non-finite solution")
         out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
         cp.asarray(out).reshape(-1)[...] = x
         cp.cuda.Stream.null.synchronize()
@@ -309,7 +353,7 @@ class PaddedCudssSolver:
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
         with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
             cudss.solve_columns(
-                self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
+                self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
             )
         STATS["solves"] += k
         return out
@@ -325,7 +369,19 @@ class PaddedCudssSolver:
             if reuse and self.factored and not self.stale:
                 t = time.perf_counter()
                 before = STATS["krylov_iterations"]
-                x = self._krylov(rhs)
+                try:
+                    x = self._krylov(rhs)
+                    if x is not None:
+                        self._check_krylov(x, rhs)
+                except CudssNumericalError:
+                    # A substitution inside GMRES that fails the backward
+                    # error test against the matrix it factored, or a Krylov
+                    # solution that fails its own test against the current
+                    # one: handled as factors that do not converge, by a new
+                    # factorization and a direct solve below, which is
+                    # tested in full and raises if it fails.
+                    STATS["krylov_refused"] += 1
+                    x = None
                 cp.cuda.Stream.null.synchronize()
                 STATS["seconds_krylov"] += time.perf_counter() - t
                 self.stale = STATS["krylov_iterations"] - before > STALE
@@ -387,6 +443,7 @@ class PaddedCudssSolver:
         # in the pool while cuDSS and Warp allocate outside it.
         self.blocks = self.factored_matrix = self.current = self.gather = self.structure = None
         self.rhs = self.keys = None
+        self._check_views, self._check_out = {}, {}
         with self.cp.cuda.Device(self.device.ordinal):
             self.cp.get_default_memory_pool().free_all_blocks()
 

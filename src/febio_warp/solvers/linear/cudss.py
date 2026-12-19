@@ -65,13 +65,276 @@ DETERMINISTIC = False
 #: Set once the one-column path of the deterministic mode has been reported.
 _said_one_column = False
 
+#: The backward error test of every direct back-solve, in this module and in
+#: cudss_reuse.py (`check`). A solution x of M x = b, with M the matrix whose
+#: factors the solver holds, passes when every row i has
+#:
+#:     |M x - b|_i <= ROWWISE_TOL * (|M| |x| + |b|)_i
+#:
+#: the componentwise backward error of Oettli and Prager (Numer. Math. 6,
+#: 1964; Higham, "Accuracy and Stability of Numerical Algorithms", 2nd ed.,
+#: theorem 7.3), taken row by row, with 0/0 passing. A row with a
+#: non-finite residual or bound fails, so NaN and infinity fail. Why row by
+#: row and not normwise: with the matching off, cuDSS perturbs a zero pivot
+#: and returns a finite x; on a matrix with an exactly zero row its normwise
+#: backward error ||M x - b|| / (||M|| ||x|| + ||b||) was measured at 1e-13,
+#: like a healthy solve, and its row-wise one at 1.0 (measured
+#: December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000). With the matching on
+#: (cuDSS 1.0's default), such a matrix gave a non-finite x in 22 of 46
+#: singular solves of the same tests, and a finite x with row-wise error 1.0
+#: in the other 24, which a test of finiteness alone lets through. Healthy
+#: solves measured there: at most 5.4e-11 row-wise over 478 small inputs and
+#: 1.2e-13 over four valve and device runs. FEBio has no counterpart: its
+#: direct solvers return what Pardiso returns.
+#:
+#: A finite solution that fails is refined once on the same factors,
+#: x += M^-1 (b - M x), and tested again; it raises only if it fails again.
+#: LU is backward stable normwise, not row by row: on badly scaled rows a
+#: correct solution can fail (the beam tests: rows with b_i = 0 and a bound
+#: (|M| |x| + |b|)_i 1e-32 to 1e-29 of the largest, row-wise errors up to
+#: 3.6e-4 from cuDSS and up to 7.2e-4 from SciPy's SuperLU on the same
+#: systems, every solution within 1e-12 of SciPy's), and one step of
+#: refinement in working precision makes the solve row-wise stable (Skeel,
+#: Math. Comp. 35, 1980; Higham, chapter 12): there it gave 2e-16. A zero
+#: row with b_i not zero stays at 1.0, which refinement cannot change.
+#: FEBio's Pardiso allows one step of refinement too (m_iparm[7] = 1,
+#: NumCore/PardisoSolver.cpp, FEBio 4.13). A non-finite solution is not
+#: refined.
+ROWWISE_TOL = 1.0e-6
+#: A row above this, and within ROWWISE_TOL, is counted as a near miss
+#: (STATS["near_misses"]): recorded, never acted on.
+NEAR_TOL = 1.0e-9
+
 #: Counters, for measurements: analyses (reordering and symbolic
-#: factorization) by CudssSolver, and the seconds in them.
-STATS = {"analyses": 0, "seconds_analysis": 0.0}
+#: factorization) by CudssSolver, and the seconds in them; the backward
+#: error test (`check`): the columns tested, the back-solves that failed it,
+#: the rows that passed above NEAR_TOL, the largest finite row-wise error
+#: and the largest normwise error (recorded only), and the seconds in the
+#: test; the factorizations in which cuDSS perturbed pivots and the most it
+#: perturbed in one (`count_pivots`); the tests that refined once and
+#: their columns, and the largest row-wise error before the refinement.
+#: check_failures counts the raises; near_misses and rowwise_max are of the
+#: solution accepted. Shared by both cuDSS modules.
+STATS = {
+    "analyses": 0,
+    "seconds_analysis": 0.0,
+    "checked_columns": 0,
+    "check_failures": 0,
+    "near_misses": 0,
+    "rowwise_max": 0.0,
+    "normwise_max": 0.0,
+    "seconds_check": 0.0,
+    "perturbed_factorizations": 0,
+    "npivots_max": 0,
+    "refined_solves": 0,
+    "refined_columns": 0,
+    "refined_rowwise_max": 0.0,
+}
 
 
 def reset_stats() -> None:
-    STATS["analyses"], STATS["seconds_analysis"] = 0, 0.0
+    for k, value in STATS.items():
+        STATS[k] = 0 if isinstance(value, int) else 0.0
+
+
+class CudssPivotWarning(RuntimeWarning):
+    """cuDSS perturbed one or more pivots of a factorization (its npivots,
+    CUDSS_DATA_NPIVOTS). The backward error test decides whether a solution
+    on those factors is used; this only says that it happened."""
+
+
+@wp.kernel(enable_backward=False)
+def _backward_error_rows(
+    n: int,
+    indptr: wp.array(dtype=wp.int32),
+    indices: wp.array(dtype=wp.int32),
+    values: wp.array(dtype=wp.float64),
+    x: wp.array(dtype=wp.float64),
+    b: wp.array(dtype=wp.float64),
+    tol: wp.float64,
+    near: wp.float64,
+    rowwise: int,
+    counts: wp.array(dtype=wp.float64),
+    maxima: wp.array(dtype=wp.float64),
+):
+    """One thread per row i and column j of X (CSR M, n rows; X and B of
+    shape (n, k), column-major, flattened). With r = |M x - b|_i and
+    s = (|M| |x| + |b|)_i: counts[0] counts the failing rows (a non-finite r
+    or s, and with `rowwise` r > tol s), counts[1] the rows above near s that
+    pass, counts[2] the rows with a non-finite r or s; maxima[0] is the
+    largest finite r / s, and per column j, maxima[1 + 4j : 5 + 4j] are the
+    largest r, row sum of |M|, |x| and |b|, for the normwise error.
+    A count, not a maximum, decides: an atomic maximum does not carry NaN.
+    Counts and maxima are two arrays (two parts of one buffer) so that the
+    kernel compiles in Warp's deterministic mode, which refuses an array
+    that takes both atomic additions and atomic maxima."""
+    i, j = wp.tid()
+    o = j * n
+    r = -b[o + i]
+    s = wp.abs(b[o + i])
+    m = wp.float64(0.0)
+    for k in range(indptr[i], indptr[i + 1]):
+        v = values[k]
+        xv = x[o + indices[k]]
+        r += v * xv
+        s += wp.abs(v) * wp.abs(xv)
+        m += wp.abs(v)
+    r = wp.abs(r)
+    finite = wp.isfinite(r) and wp.isfinite(s)
+    if not finite:
+        wp.atomic_add(counts, 0, wp.float64(1.0))
+        wp.atomic_add(counts, 2, wp.float64(1.0))
+    elif rowwise != 0 and not (r <= tol * s):
+        wp.atomic_add(counts, 0, wp.float64(1.0))
+    elif rowwise != 0 and not (r <= near * s):
+        wp.atomic_add(counts, 1, wp.float64(1.0))
+    if finite and s > wp.float64(0.0):
+        wp.atomic_max(maxima, 0, r / s)
+    wp.atomic_max(maxima, 1 + 4 * j, r)
+    wp.atomic_max(maxima, 2 + 4 * j, m)
+    wp.atomic_max(maxima, 3 + 4 * j, wp.abs(x[o + i]))
+    wp.atomic_max(maxima, 4 + 4 * j, wp.abs(b[o + i]))
+
+
+def _view(a, dtype, device):
+    """A Warp array on the memory of a contiguous CuPy array, without a copy."""
+    return wp.array(ptr=a.data.ptr, dtype=dtype, shape=(a.size,), device=device)
+
+
+def _measure(owner, matrix, X, B, rowwise: bool):
+    """One launch of `_backward_error_rows` and one read to the host.
+    Returns the host buffer (counts[0:3], then maxima; see the kernel) and
+    the largest normwise error over the columns."""
+    n = matrix.shape[0]
+    k = 1 if X.ndim == 1 else X.shape[1]
+    device = owner.device
+    views = owner._check_views.get(id(matrix))
+    if views is None or views[0] is not matrix:
+        # The views live as long as the solver's arrays: the values are
+        # rewritten in place at every factorization, the pattern at a new plan.
+        views = (
+            matrix,
+            _view(matrix.indptr, wp.int32, device),
+            _view(matrix.indices, wp.int32, device),
+            _view(matrix.data, wp.float64, device),
+        )
+        owner._check_views[id(matrix)] = views
+    out = owner._check_out.get(k)
+    if out is None:
+        out = owner._check_out[k] = wp.zeros(4 + 4 * k, dtype=wp.float64, device=device)
+    else:
+        out.zero_()
+    x, b = X.ravel(order="F"), B.ravel(order="F")
+    # X and B were written by CuPy (cuDSS's solve, the refinement or the
+    # Krylov iteration), and the launch below runs on Warp's stream: wait for
+    # CuPy's first.
+    import cupy as cp
+
+    cp.cuda.get_current_stream().synchronize()
+    wp.launch(
+        _backward_error_rows,
+        dim=(n, k),
+        inputs=[n, views[1], views[2], views[3], _view(x, wp.float64, device), _view(b, wp.float64, device)]
+        + [wp.float64(ROWWISE_TOL), wp.float64(NEAR_TOL), int(rowwise)],
+        outputs=[out[:3], out[3:]],
+        device=device,
+    )
+    host = out.numpy()  # the one read to the host: counts[0:3], then maxima
+    normwise = 0.0
+    for j in range(k):
+        rmax, mmax, xmax, bmax = host[4 + 4 * j : 8 + 4 * j]
+        bound = mmax * xmax + bmax
+        normwise = max(normwise, rmax / bound if bound > 0.0 else (0.0 if rmax == 0.0 else float("inf")))
+    return host, normwise
+
+
+def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> float:
+    """The backward error test of a solution X of `matrix` X = B (`ROWWISE_TOL`).
+
+    A finite X that fails the row-wise test is refined once in place on the
+    factors `owner.solver` holds, X += M^-1 (B - M X), all columns at once,
+    and tested again (the substitution of the refinement is not itself
+    tested). A non-finite X is not refined.
+
+    Args:
+        owner: The solver object (CudssSolver or cudss_reuse.PaddedCudssSolver);
+            it keeps the Warp views of the matrix and the output buffers.
+        matrix: The CuPy CSR matrix (int32 indices) that X is tested against:
+            for a direct back-solve the one whose factors the solver holds.
+        X, B: CuPy arrays of shape (n,) or (n, k), column-major. X may be
+            changed in place by the refinement.
+        rowwise: False tests only that every residual and bound is finite
+            (the caller then tests the returned normwise error itself), and
+            does not refine.
+        refine: False tests X as it is, without the refinement (for tests
+            of the threshold itself).
+
+    Returns:
+        The largest normwise error ||M x - b|| / (||M|| ||x|| + ||b||) over
+        the columns of the X accepted (infinity norms; 0 where both are 0).
+
+    Raises CudssNumericalError when a row fails (after the refinement, for a
+    finite X). One launch over (row, column) and one read to the host, and
+    two of each and a substitution where X is refined: the read a back-solve
+    already made to test the solution for finiteness, which this replaces.
+    """
+    t = time.perf_counter()
+    n = matrix.shape[0]
+    k = 1 if X.ndim == 1 else X.shape[1]
+    host, normwise = _measure(owner, matrix, X, B, rowwise)
+    refined = False
+    if host[0] > 0 and rowwise and refine and host[2] == 0:
+        # Finite and failing: one step of iterative refinement, as Pardiso's
+        # in FEBio (ROWWISE_TOL).
+        import cupy as cp
+
+        before = float(host[3])
+        R = cp.asfortranarray((B - matrix @ X).reshape(n, k, order="F"))
+        DX = _cudss_backend.solve_columns(owner.solver, R)
+        X += DX.reshape(X.shape, order="F")
+        STATS["refined_solves"] += 1
+        STATS["refined_columns"] += k
+        STATS["refined_rowwise_max"] = max(STATS["refined_rowwise_max"], before)
+        refined = True
+        host, normwise = _measure(owner, matrix, X, B, rowwise)
+    STATS["checked_columns"] += k
+    if host[0] == 0:
+        if rowwise:  # of the direct solves only; a Krylov solution is held normwise
+            STATS["near_misses"] += int(host[1])
+            STATS["rowwise_max"] = max(STATS["rowwise_max"], float(host[3]))
+        if normwise == normwise:  # not NaN
+            STATS["normwise_max"] = max(STATS["normwise_max"], normwise)
+    STATS["seconds_check"] += time.perf_counter() - t
+    if host[0] > 0:
+        STATS["check_failures"] += 1
+        raise CudssNumericalError(
+            f"cuDSS's solution fails the backward error test in {int(host[0])} of {n * k} rows"
+            + (" after one step of refinement" if refined else "")
+            + f", {int(host[2])} of them not finite (largest finite row-wise error {host[3]:.3g}, "
+            f"limit {ROWWISE_TOL:g})"
+            if rowwise
+            else f"the solution is not finite in {int(host[2])} of {n * k} rows"
+        )
+    return normwise
+
+
+def count_pivots(solver) -> None:
+    """After a factorization: cuDSS's count of perturbed pivots (npivots).
+    Above zero it is counted and warned of, and does not raise: whether the
+    solution is used is the backward error test's to say (`check`). Measured
+    (December 19, 2026, cuDSS 1.0.0): factorizations with one perturbed pivot gave
+    solutions with row-wise errors of 2e-16; those with three, on matrices
+    with zero rows, failed the test."""
+    npivots = int(solver.factorization_info.npivots)
+    if npivots > 0:
+        STATS["perturbed_factorizations"] += 1
+        STATS["npivots_max"] = max(STATS["npivots_max"], npivots)
+        warnings.warn(
+            f"cuDSS perturbed {npivots} pivot(s) in a factorization; its solutions are kept only if they pass "
+            "the backward error test",
+            CudssPivotWarning,
+            stacklevel=3,
+        )
 
 
 def set_deterministic(solver) -> None:
@@ -80,12 +343,14 @@ def set_deterministic(solver) -> None:
     _cudss_backend.set_config(solver, "DETERMINISTIC_MODE", 1)
 
 
-def solve_columns(solver, rows_in, rows_out, chunk: int = 0) -> None:
-    """rows_out[j] = A^-1 rows_in[j] for every row j, on the factors an
-    nvmath DirectSolver holds: CuPy arrays (k, m), one right-hand side per
-    row. At most `chunk` columns per call of cuDSS (0: all k in one), and one
-    at a time in the deterministic mode, which takes one right-hand side
-    only. Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
+def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
+    """rows_out[j] = A^-1 rows_in[j] for every row j, on the factors the
+    solver object `owner` holds (its nvmath DirectSolver `owner.solver`, and
+    `owner.held()`, the matrix those factors are of): CuPy arrays (k, m), one
+    right-hand side per row. At most `chunk` columns per call of cuDSS (0:
+    all k in one), and one at a time in the deterministic mode, which takes
+    one right-hand side only. Every call's columns pass the backward error
+    test (`check`). Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
 
     global _said_one_column  # noqa: PLW0603
@@ -102,9 +367,9 @@ def solve_columns(solver, rows_in, rows_out, chunk: int = 0) -> None:
     chunk = chunk or k
     for start in range(0, k, chunk):
         stop = min(start + chunk, k)
-        X = _cudss_backend.solve_columns(solver, cp.asfortranarray(rows_in[start:stop].T))
-        if not bool(cp.isfinite(X).all()):
-            raise CudssNumericalError("cuDSS returned a non-finite solution")
+        B = cp.asfortranarray(rows_in[start:stop].T)
+        X = _cudss_backend.solve_columns(owner.solver, B)
+        check(owner, owner.held(), X, B)
         rows_out[start:stop] = X.T
 
 
@@ -263,6 +528,13 @@ class CudssSolver:
             STATS["seconds_analysis"] += time.perf_counter() - t
         #: Counts the factorizations: what tells one set of factors from the next.
         self.generation = 0
+        # The backward error test's Warp views and output buffers (`check`).
+        self._check_views, self._check_out = {}, {}
+
+    def held(self):
+        """The CSR matrix whose factors the solver holds (rewritten in place
+        by each `factor`)."""
+        return self.matrix
 
     def same_pattern(self, A) -> bool:
         cp = self.cp
@@ -284,20 +556,20 @@ class CudssSolver:
             self.matrix.data[...] = cp.asarray(A.values).reshape(-1)[self.gather]
             self.solver.factorize()
             cp.cuda.Stream.null.synchronize()
+            count_pivots(self.solver)
         self.generation += 1
         return self.generation
 
     def back_solve(self, b: wp.array) -> wp.array:
-        """x with A x = b for the A last factored. A solution that is not
-        finite raises CudssNumericalError, and the solver is dropped
-        (`discard`)."""
+        """x with A x = b for the A last factored. A solution that fails the
+        backward error test (`check`), NaN and infinity included, raises
+        CudssNumericalError, and the solver is dropped (`discard`)."""
         cp = self.cp
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
             self.rhs[...] = cp.asarray(b).reshape(-1)
             x = self.solver.solve()
-            if not bool(cp.isfinite(x).all()):
-                raise CudssNumericalError("cuDSS returned a non-finite solution")
+            check(self, self.matrix, x, self.rhs)
             out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
             cp.asarray(out).reshape(-1)[...] = x
             cp.cuda.Stream.null.synchronize()
@@ -313,9 +585,7 @@ class CudssSolver:
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
         with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
-            solve_columns(
-                self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
-            )
+            solve_columns(self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk)
         return out
 
     def solve(self, A, b: wp.array) -> wp.array:
@@ -327,6 +597,7 @@ class CudssSolver:
         # The pattern arrays go with the analysis; a holder of old factors
         # only reads `generation`, so it need not keep them.
         self.matrix = self.rhs = self.gather = self.offsets = self.columns = None
+        self._check_views, self._check_out = {}, {}
         # CuPy's pool keeps the blocks freed here, and the arrays of a new
         # pattern of another size cannot reuse them: with an analysis at
         # nearly every reformation the pool otherwise takes the card while
