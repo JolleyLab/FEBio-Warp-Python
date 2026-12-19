@@ -20,7 +20,7 @@ import unittest
 import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
-from test_cudss_failure import forget_solvers, needs_cudss
+from test_cudss_failure import METHODS, Matrices, close, forget_solvers, kept, needs_cudss
 from test_cudss_guard import DIRECT, matching, shell_matrix
 
 from febio_warp.solvers.linear.warp_linear import factor
@@ -150,6 +150,39 @@ class PinnedSettings(unittest.TestCase):
                     self.assertIsNot(changed, held)
                     self.assertEqual(_cudss_backend.read_config(changed.solver)[parameter], value)
                     self.assertIs(factor(self.A, method).solver, held)
+
+
+@needs_cudss
+class DropOneSize(Matrices):
+    """warp_linear.drop_cudss_solvers, for a reference that starts its
+    linear solver anew: it drops the solvers of one device and size, in both
+    caches and whatever their settings, refuses the factors they handed out,
+    and leaves the solvers of other sizes and the counters."""
+
+    def test_only_the_solvers_of_that_size_are_dropped(self):
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+        from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
+
+        small = shell_matrix()[0]
+        self.assertNotEqual(small.nrow, self.n)
+        held = [factor(self.regular, method) for method in METHODS]
+        with matching("AUTO"):
+            held.append(factor(self.regular, "cudss"))
+        other = factor(small, "cudss")
+        # "cudss" with each matching, the padded solver (which "cudss-reuse"
+        # shares) and the lazy one.
+        self.assertEqual(len(kept(self.n)), 4)
+        counts = (dict(cudss.STATS), dict(cudss_reuse.STATS))
+        drop_cudss_solvers(DEVICE, self.n)
+        self.assertEqual(kept(self.n), [])
+        self.assertEqual(len(kept(small.nrow)), 1)
+        self.assertEqual((dict(cudss.STATS), dict(cudss_reuse.STATS)), counts)
+        for factors in held:
+            with self.assertRaisesRegex(RuntimeError, "replaced"):
+                factors.back_solve(self.b)
+        other.back_solve(wp.array(np.ones((small.nrow, 3)), dtype=wp.vec3d, device=DEVICE))
+        for method in METHODS:
+            close(self, factor(self.regular, method).back_solve(self.b).numpy(), self.host, method)
 
 
 if __name__ == "__main__":

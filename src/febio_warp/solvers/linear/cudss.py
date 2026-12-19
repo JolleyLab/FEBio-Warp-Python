@@ -68,7 +68,11 @@ DETERMINISTIC = False
 #: scaling did for pivots, and the matching's permutation is computed from
 #: the values at each analysis, so with it on a solve depended on the values
 #: the analysis saw (docs/design/cudss_settings.md). "AUTO" is cuDSS 1.0's
-#: own default.
+#: own default. With it, a failed time step attempt keeps its solvers all
+#: the same (`solve_step`): an analysis made on a singular matrix then makes
+#: the next regular solve fail its backward error test, which drops the
+#: solver, at the cost of one more failed attempt
+#: (tests/test_cudss_failure.py, OneAnalysis).
 MATCHING = "NONE"
 
 #: Every cuDSS setting of a solver of this package, set before its analysis
@@ -561,8 +565,8 @@ def discard(solver, solvers: dict) -> None:
     factorization or solve has failed, so that the next call makes a new one
     with an analysis of its own.
 
-    cuDSS's analysis reads the values of the matrix it is made with, not
-    only its pattern. A solver analysed on a singular matrix was measured to
+    With the matching on (AUTO; MATCHING) cuDSS's analysis reads the values
+    of the matrix it is made with, not only its pattern. A solver analysed on a singular matrix was measured to
     return a non-finite solution for every later regular matrix of the same
     pattern, while a new solver solved that matrix to round-off (Handoff
     BH1, December 2026: `ch_truss_rest_length` with every chord slack, then

@@ -5,8 +5,9 @@ cudss_reuse.py). Needs nvmath-python, CuPy and a CUDA device; skipped
 otherwise.
 
 The cuDSS solvers are kept per device and size of system, for the whole
-process, and their analysis (reordering, symbolic factorization) reads the
-values of the matrix it is made with, not only its pattern. An analysis made
+process. With cuDSS's matching on (AUTO, cuDSS 1.0's default; off here,
+cudss.MATCHING) their analysis (reordering, symbolic factorization) reads
+the values of the matrix it is made with, not only its pattern. An analysis made
 on a singular matrix can leave the solver unable to factor a regular matrix
 of the same pattern: every later solve on it returns a non-finite solution
 (Handoff BH1, December 2026: `ch_truss_rest_length` with every chord slack,
