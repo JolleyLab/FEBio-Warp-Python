@@ -41,7 +41,7 @@ The counts are at the merge of `main` at `2e2fb06` (1,379 tests); the measuremen
 
 **`tests/unittest_suites.py`.** `DOMAINS` maps sixteen areas, named after the packages of `src/febio_warp/` where one fits, to their test files, written out so that a new file is placed on purpose; a file may be in several. `CI` names the `ci` tests as `unittest` takes them (module, class or test).
 
-**`tools/run_tests.py`.** Standard library only. Sets the two environment variables before any test module is imported, loads by module (for an area) or by name (for `ci`), runs in one process, serially, and prints one header line (tier, areas, device, tests selected). `--list` prints each test with its lowest tier and the count per tier; `--times FILE` writes each test's seconds, outcome and the kernel modules added to Warp's cache while it ran. Exits non-zero on a failure, an error, or no test selected. `unittest discover` keeps working for quick, comprehensive and all.
+**`tools/run_tests.py`.** Standard library only. Sets the two environment variables before any test module is imported, loads by module (for an area) or by name (for `ci`), runs in one process, serially, and prints one header line (tier, areas, device, tests selected, the commit and whether the tree is clean, and each optional input found or missing) and, at the end, the skips counted by reason. `--list` prints each test with its lowest tier and the count per tier; `--times FILE` writes each test's seconds, outcome and the kernel modules added to Warp's cache while it ran, with the commit, the inputs and the skips. `--require-data` stops before any test runs when an input a run needs to count is missing (section 8.2). Exits non-zero on a failure, an error, no test selected, or (2) a missing input under `--require-data`. `unittest discover` keeps working for quick, comprehensive and all.
 
 **`tests/test_suites.py`.** Fails when a test file is in no area, the manifest names a file that does not exist, a `CI` name does not load or names a test above quick, or an area has no `ci` test. Each of the five was broken on purpose and seen to fail.
 
@@ -113,7 +113,7 @@ Until this change Actions ran every quick and full test on CPU. It now runs 56: 
 | TT5 | `gpu.yml` still says "full tier" in a comment and runs `unittest discover` at quick | Not touched (it is the billed runner) |
 | TT6 | The thresholds and the budget of a guard on stored times (section 8.4) | Not built. Proposed: twice the tier thresholds, and the comprehensive time measured when the slow tests are reviewed, plus 20% |
 | TT7 | Skip, in a GPU round, the tests that never touch the device (tooling, input reading, the manifest), which the CPU round already ran | Not decided. Measure their share of a GPU round first; worth a decorator in `tests/support.py` only above about 2 minutes |
-| TT8 | The runner states what a run had: the commit and whether the tree is clean, the FEBio test suite, the model repository and cuDSS found or not, skips grouped by reason, and `--require-data` to stop when one is missing (section 8.2) | Not built |
+| TT8 | The runner states what a run had: the commit and whether the tree is clean, the FEBio test suite, the model repository and cuDSS found or not, skips grouped by reason, and `--require-data` to stop when one is missing (section 8.2) | Built (COMMIT). The header line names the commit, whether the tree is clean, and each optional input found or missing: the test suite, the model repository, FEBio Studio's `fbs` reader, and cuDSS on a CUDA device. The `--times` file records the same. The run ends with its skips counted by reason (`SKIP_REASONS` in `tools/run_tests.py`; a message no pattern matches is "other"). `--require-data` stops before any test runs when the suite, the model repository or, on a CUDA device, cuDSS is missing; the `fbs` reader is reported, not required. Tested in `tests/test_run_tests.py` |
 
 ## 7. Redundant tests removed
 
@@ -158,11 +158,11 @@ The final run is made once. A review fix after it follows the second row; it doe
 
 ### 8.2 A run that counts
 
-A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. Until the runner reports this (TT8), look at the skip reasons of the run before quoting it.
+A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. The runner names what it found in the header line (TT8), and `--require-data` stops a run that would not count before any test runs; use it for every run that is to count. The line `skipped:` at the end gives the skips by reason, so a reviewer can see what the run left out.
 
 ### 8.3 What the pull request states
 
-The header line of each run that counts, one per run, and for shared code what the scoreboard compare printed. The line names the tier, the areas, the device and the number of tests; with TT8 it also names the commit and the data found. A reviewer checks two things against the rule: that the areas cover what the change reaches, and that nothing wider or more frequent was run than the table asks.
+The header line of each run that counts, one per run, and for shared code what the scoreboard compare printed. The line names the tier, the areas, the device and the number of tests, the commit and whether the tree was clean, and each optional input found or missing (TT8). A reviewer checks two things against the rule: that the areas cover what the change reaches, and that nothing wider or more frequent was run than the table asks.
 
 ### 8.4 Keeping it so
 
