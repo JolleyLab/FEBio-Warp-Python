@@ -43,6 +43,7 @@ the hybrid-memory or multi-GPU modes.
 
 from __future__ import annotations
 
+import contextlib
 import time
 import warnings
 
@@ -105,6 +106,38 @@ def solve_columns(solver, rows_in, rows_out, chunk: int = 0) -> None:
         if not bool(cp.isfinite(X).all()):
             raise CudssNumericalError("cuDSS returned a non-finite solution")
         rows_out[start:stop] = X.T
+
+
+def discard(solver, solvers: dict) -> None:
+    """Drop `solver` from the cache `solvers` (this module's or
+    cudss_reuse.py's) and free it: what is done with a solver whose
+    factorization or solve has failed, so that the next call makes a new one
+    with an analysis of its own.
+
+    cuDSS's analysis reads the values of the matrix it is made with, not
+    only its pattern. A solver analysed on a singular matrix was measured to
+    return a non-finite solution for every later regular matrix of the same
+    pattern, while a new solver solved that matrix to round-off (Handoff
+    BH1, December 2026: `ch_truss_rest_length` with every chord slack, then
+    with its chords taut; tests/test_cudss_failure.py). So a failure is not
+    left in the cache to be met again by the next model or by the retry of
+    the time step. Factors handed out from the solver are refused after
+    this (generation -1)."""
+    for key, kept in list(solvers.items()):
+        if kept is solver:
+            del solvers[key]
+    solver.generation = -1
+    solver.close()
+
+
+@contextlib.contextmanager
+def discarded_on_failure(solver, solvers: dict):
+    """Run the block; if it raises, `discard` the solver and pass the error on."""
+    try:
+        yield
+    except Exception:
+        discard(solver, solvers)
+        raise
 
 
 class CudssUnavailable(RuntimeError):
@@ -246,7 +279,7 @@ class CudssSolver:
         until the next call. Returns their generation number."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
             # New values into the buffer the solver was planned with.
             self.matrix.data[...] = cp.asarray(A.values).reshape(-1)[self.gather]
             self.solver.factorize()
@@ -255,10 +288,12 @@ class CudssSolver:
         return self.generation
 
     def back_solve(self, b: wp.array) -> wp.array:
-        """x with A x = b for the A last factored."""
+        """x with A x = b for the A last factored. A solution that is not
+        finite raises CudssNumericalError, and the solver is dropped
+        (`discard`)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
             self.rhs[...] = cp.asarray(b).reshape(-1)
             x = self.solver.solve()
             if not bool(cp.isfinite(x).all()):
@@ -277,7 +312,7 @@ class CudssSolver:
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
             solve_columns(
                 self.solver, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
             )
@@ -304,7 +339,8 @@ class CudssSolver:
 # One solver, with its analysis, per size of system. A structural matrix
 # keeps its pattern for the life of a System, so the analysis is done once.
 # With contact the pattern follows the pairs: the analysis is then repeated
-# whenever the pattern differs from the last one, and only then.
+# whenever the pattern differs from the last one, and only then. A solver
+# whose factorization or solve fails leaves the cache (`discard`).
 _SOLVERS: dict = {}
 
 
