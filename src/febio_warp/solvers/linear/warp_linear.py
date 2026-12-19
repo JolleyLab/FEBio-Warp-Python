@@ -408,18 +408,18 @@ class CudssFactors(Factors):
 
 def drop_cudss_solvers(device, n: int) -> None:
     """Drop every cuDSS solver kept for `device` and systems of `n` block
-    rows (cudss.py and cudss_reuse.py), so that the next call plans anew.
+    rows (cudss.py and cudss_reuse.py), whatever their matching and mode,
+    so that the next call plans anew; the solvers of other sizes and
+    devices, and the counters, stay (`cudss.reset` drops them all).
 
-    Called by `solve_step` when a time step attempt fails, whatever failed.
-    A failed factorization or solve drops its solver itself
-    (cudss.discard), but cuDSS can also return a finite, wrong solution for
-    a singular matrix, and the attempt then fails in Newton (no convergence,
-    a step too large), where the solver is not seen. Its analysis may have
-    been made on that matrix, and cuDSS's analysis reads the values
-    (docs/design/linear_solve.md, the paragraph on factors and back-solves):
-    one new analysis per failed attempt is the price of not keeping it.
-    Nothing is imported here that was not imported before, so a run that
-    has used no cuDSS solver is untouched."""
+    For a reference that starts its linear solver anew at a given point of a
+    run, as a restart does (the GPU procedure for a restart's reference, to
+    come in docs/design/restart.md). Until December 2026
+    `solve_step` called it after every failed attempt, when cuDSS's
+    matching made an analysis depend on the matrix it saw; with the
+    matching off it does not, and a failed factorization or solve drops
+    its own solver (cudss.discard). Nothing is imported here that was not
+    imported before, so a run that has used no cuDSS solver is untouched."""
     import sys
 
     device = wp.get_device(device)

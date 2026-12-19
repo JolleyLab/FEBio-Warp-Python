@@ -5,8 +5,9 @@ cudss_reuse.py). Needs nvmath-python, CuPy and a CUDA device; skipped
 otherwise.
 
 The cuDSS solvers are kept per device and size of system, for the whole
-process, and their analysis (reordering, symbolic factorization) reads the
-values of the matrix it is made with, not only its pattern. An analysis made
+process. With cuDSS's matching on (AUTO, cuDSS 1.0's default; off here,
+cudss.MATCHING) their analysis (reordering, symbolic factorization) reads
+the values of the matrix it is made with, not only its pattern. An analysis made
 on a singular matrix can leave the solver unable to factor a regular matrix
 of the same pattern: every later solve on it returns a non-finite solution
 (Handoff BH1, December 2026: `ch_truss_rest_length` with every chord slack,
@@ -29,12 +30,18 @@ solve fails is therefore dropped, and the next call makes a new one.
              from before the failure are refused, and the regular matrix is
              then solved as by the host solve
     in Newton  an attempt that fails after its solves succeeded, where the
-             cuDSS wrapper sees no failure (cuDSS can return a finite, wrong
-             solution for a singular matrix; here the failure is made on
-             request, `Fault` in iteration 1): the retry makes a new
-             analysis (`solve_step`, warp_linear.drop_cudss_solvers), and
-             gives the states of the run whose first attempt fails before it
-             touches anything
+             cuDSS wrapper sees no failure (here the failure is made on
+             request, `Fault` in iteration 1): the retry keeps the analysis
+             (no new one: with the matching off an analysis does not depend
+             on the values it saw), and gives the states of the run whose
+             first attempt fails before it touches anything
+    one analysis  the singular matrix analysed and factored (cuDSS perturbs
+             its zero pivot and does not fail), then the regular matrix
+             factored and solved on that analysis: one analysis, the host
+             solution (the failure of Handoff BH1, R11 of restart.md, at the
+             level of the matrices)
+    in turn  two regular matrices of one pattern, solved one after the
+             other on one solver: each gives what a new solver gives
 
 Measured with the matrices of `ch_truss_rest_length` (one 12 x 12 matrix,
 December 2026): the analysis's matching (cuDSS's default, AUTO) gives the rows
@@ -183,8 +190,10 @@ def kept(n):
     return [key for cache in (cudss._SOLVERS, cudss_reuse._SOLVERS) for key in cache if key[1] == n]
 
 
-@needs_cudss
-class FailedCallsDropTheSolver(unittest.TestCase):
+class Matrices(unittest.TestCase):
+    """The regular and the singular tangent of `ch_truss_rest_length`, one
+    pattern, and the host solution of the regular one."""
+
     def setUp(self):
         import warp.sparse as wps
 
@@ -206,6 +215,9 @@ class FailedCallsDropTheSolver(unittest.TestCase):
     def tearDown(self):
         forget_solvers()
 
+
+@needs_cudss
+class FailedCallsDropTheSolver(Matrices):
     def then_the_regular_matrix_solves(self, method):
         close(self, factor(self.regular, method).back_solve(self.b).numpy(), self.host, method)
 
@@ -246,6 +258,51 @@ class FailedCallsDropTheSolver(unittest.TestCase):
                 close(self, x.numpy(), self.host, method)
 
 
+@needs_cudss
+class OneAnalysis(Matrices):
+    """With the matching off (cudss.MATCHING) the analysis of a matrix
+    serves every matrix of its pattern: one made on the singular matrix
+    serves the regular one, and two regular matrices take turns."""
+
+    def other_regular(self):
+        """The regular matrix with every stored value changed by up to 10 %."""
+        import warp.sparse as wps
+
+        A = wps.bsr_copy(self.regular)
+        v = A.values.numpy()
+        v *= 1.0 + 0.1 * np.random.default_rng(2).uniform(-1.0, 1.0, v.shape)
+        A.values.assign(v)
+        return A
+
+    def test_an_analysis_of_the_singular_matrix_serves_the_regular_one(self):
+        import warnings
+
+        for method in METHODS:
+            with self.subTest(method=method):
+                forget_solvers()
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")  # cuDSS perturbs the zero pivot (CudssPivotWarning)
+                    factor(self.singular, method)
+                self.assertEqual(len(kept(self.n)), 1)
+                x = factor(self.regular, method).back_solve(self.b).numpy()
+                self.assertEqual(analyses(method), 1)
+                close(self, x, self.host, method)
+
+    def test_two_regular_matrices_in_turn_give_what_a_new_solver_gives(self):
+        other = self.other_regular()
+        for method in METHODS:
+            with self.subTest(method=method):
+                fresh = []
+                for A in (self.regular, other):
+                    forget_solvers()
+                    fresh.append(solve(A, self.b, method)[0].numpy())
+                forget_solvers()
+                for _ in range(2):
+                    for A, expected in zip((self.regular, other), fresh, strict=True):
+                        close(self, solve(A, self.b, method)[0].numpy(), expected, method)
+                self.assertEqual(analyses(method), 1)
+
+
 def analyses(method):
     from febio_warp.solvers.linear import cudss, cudss_reuse
 
@@ -254,7 +311,7 @@ def analyses(method):
 
 @needs_cudss
 class AttemptThatFailsInNewton(unittest.TestCase):
-    def test_the_retry_plans_anew(self):
+    def test_the_retry_keeps_the_analysis(self):
         for method in METHODS:
             with self.subTest(method=method):
                 forget_solvers()
@@ -268,7 +325,9 @@ class AttemptThatFailsInNewton(unittest.TestCase):
                 system.fault = Fault(1, 1, "non-finite")
                 results = run(system, linear_solver=method)
                 self.assertTrue(system.fault.fired)
-                self.assertEqual(analyses(method), once + 1)
+                # Until December 2026 the retry made one more (once + 1),
+                # when every failed attempt dropped the solvers of its size.
+                self.assertEqual(analyses(method), once)
                 forget_solvers()
                 reference = build_system(model(time_stepper=True), device=DEVICE, trusses="tension-only")
                 reference.fault = Fault(1)
