@@ -317,8 +317,8 @@ class RetryPathEveryKind(RetryPath):
 
 
 #: Terms whose runs take over 5 s together in the quick tier's check: in
-#: the comprehensive tier only. The slide line's run of every kind (about
-#: 90 s) is in the all tier.
+#: the comprehensive tier only. The slide line's run of every kind (seven
+#: runs B, about 22 s on a GPU) is in the all tier.
 SLOW = ("slide line, augmented", "sticky, augmented", "invariant beam with fibers", "sliding pair with friction")
 
 
@@ -340,7 +340,7 @@ def _add_tests():
         if name in SLOW:
             quick = comprehensive_tier("5 to 30 s: the runs of this term")(quick)
         if name == "slide line, augmented":
-            every = all_tier("about 90 s: eight runs B of the slide line")(every)
+            every = all_tier("seven runs B of the slide line; about 22 s on a GPU, the CPU not timed")(every)
         setattr(RetryPath, f"test_{slug}", quick)
         setattr(RetryPathEveryKind, f"test_{slug}", every)
 
