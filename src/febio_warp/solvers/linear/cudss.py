@@ -114,7 +114,8 @@ NEAR_TOL = 1.0e-9
 #: perturbed in one (`count_pivots`); the tests that refined once and
 #: their columns, and the largest row-wise error before the refinement.
 #: check_failures counts the raises; near_misses and rowwise_max are of the
-#: solution accepted. Shared by both cuDSS modules.
+#: solution accepted; the factorizations scaled (`scale_held`) and the
+#: seconds in the scaling. Shared by both cuDSS modules.
 STATS = {
     "analyses": 0,
     "seconds_analysis": 0.0,
@@ -129,6 +130,8 @@ STATS = {
     "refined_solves": 0,
     "refined_columns": 0,
     "refined_rowwise_max": 0.0,
+    "scalings": 0,
+    "seconds_scale": 0.0,
 }
 
 
@@ -201,6 +204,109 @@ def _view(a, dtype, device):
     return wp.array(ptr=a.data.ptr, dtype=dtype, shape=(a.size,), device=device)
 
 
+def _views(owner, matrix):
+    """(matrix, indptr, indices, data): Warp views of a CuPy CSR matrix of
+    the solver object `owner`, kept in `owner._check_views`. The views live
+    as long as the solver's arrays: the values are rewritten in place at
+    every factorization, the pattern at a new plan."""
+    views = owner._check_views.get(id(matrix))
+    if views is None or views[0] is not matrix:
+        views = (
+            matrix,
+            _view(matrix.indptr, wp.int32, owner.device),
+            _view(matrix.indices, wp.int32, owner.device),
+            _view(matrix.data, wp.float64, owner.device),
+        )
+        owner._check_views[id(matrix)] = views
+    return views
+
+
+@wp.kernel(enable_backward=False)
+def _row_scale(indptr: wp.array(dtype=wp.int32), values: wp.array(dtype=wp.float64), scale: wp.array(dtype=wp.float64)):
+    """s_i = 1 / sqrt(max_j |m_ij|) for row i, or 1 where that maximum is
+    zero or not finite (a row of NaN stays NaN, for the backward error test
+    to refuse)."""
+    i = wp.tid()
+    m = wp.float64(0.0)
+    for k in range(indptr[i], indptr[i + 1]):
+        m = wp.max(m, wp.abs(values[k]))
+    if wp.isfinite(m) and m > wp.float64(0.0):
+        scale[i] = wp.float64(1.0) / wp.sqrt(m)
+    else:
+        scale[i] = wp.float64(1.0)
+
+
+@wp.kernel(enable_backward=False)
+def _apply_scale(
+    rows: wp.array(dtype=wp.int32),
+    indices: wp.array(dtype=wp.int32),
+    scale: wp.array(dtype=wp.float64),
+    values: wp.array(dtype=wp.float64),
+):
+    """m_ij = s_i m_ij s_j, in place, for the stored entry k (row i =
+    rows[k]): one thread per entry, so that neighbouring threads write
+    neighbouring values (one thread per row took 1.1 ms against 0.09 ms for
+    `_row_scale` on a valve of 2.4 million entries)."""
+    k = wp.tid()
+    values[k] = values[k] * scale[rows[k]] * scale[indices[k]]
+
+
+def scale_held(owner, matrix) -> None:
+    """Scale the matrix about to be factored, in place, to S M S with
+    S = diag(s), s_i = 1 / sqrt(max_j |m_ij|), and keep s in `owner.scale`
+    (a CuPy array) for the solves: x of M x = b is s y, with y of
+    (S M S) y = s b.
+
+    Why: with cuDSS's matching off, a pivot below an absolute threshold
+    (near 1e-13, measured) is perturbed, so a regular matrix whose rows are
+    small, by its units or by one badly scaled unknown, is solved wrong (a
+    tangent times 1e-10 already gave a row-wise error of 1.7e-5, times 1e-14
+    573 perturbed pivots of 630; one unknown scaled by 1e-12, a row-wise
+    error of 1.0). After the scaling every row's largest entry is 1, and the
+    same matrices solve to round-off at any scale from 1e-24 to 1e12
+    (December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000). The row-wise backward
+    error is the same for (S M S, s b, y) as for (M, b, s y), so `check`
+    tests the scaled system the solver holds. With the matching on, cuDSS
+    scales too, and this scaling comes first. FEBio leaves Pardiso's own
+    scaling and matching at their defaults (NumCore/PardisoSolver.cpp)."""
+    import cupy as cp
+
+    t = time.perf_counter()
+    n = matrix.shape[0]
+    scale = getattr(owner, "scale", None)
+    if scale is None or scale.shape[0] != n:
+        scale = owner.scale = cp.empty(n, dtype=cp.float64)
+        owner._scale_view = _view(scale, wp.float64, owner.device)
+    views = _views(owner, matrix)
+    rows = owner._check_views.get(("rows", id(matrix)))
+    if rows is None or rows[0] is not matrix:
+        # The row of every stored entry, once per pattern.
+        r = cp.repeat(cp.arange(n, dtype=cp.int32), cp.diff(matrix.indptr).astype(cp.int64))
+        rows = owner._check_views[("rows", id(matrix))] = (matrix, r, _view(r, wp.int32, owner.device))
+    # The values were written by CuPy; the launches run on Warp's stream.
+    cp.cuda.get_current_stream().synchronize()
+    wp.launch(
+        _row_scale,
+        dim=n,
+        inputs=[views[1], views[3]],
+        outputs=[owner._scale_view],
+        device=owner.device,
+        record_tape=False,
+    )
+    wp.launch(
+        _apply_scale,
+        dim=matrix.nnz,
+        inputs=[rows[2], views[2], owner._scale_view],
+        outputs=[views[3]],
+        device=owner.device,
+        record_tape=False,
+    )
+    # cuDSS factors on CuPy's stream next.
+    wp.synchronize_device(owner.device)
+    STATS["scalings"] += 1
+    STATS["seconds_scale"] += time.perf_counter() - t
+
+
 def _measure(owner, matrix, X, B, rowwise: bool):
     """One launch of `_backward_error_rows` and one read to the host.
     Returns the host buffer (counts[0:3], then maxima; see the kernel) and
@@ -208,17 +314,7 @@ def _measure(owner, matrix, X, B, rowwise: bool):
     n = matrix.shape[0]
     k = 1 if X.ndim == 1 else X.shape[1]
     device = owner.device
-    views = owner._check_views.get(id(matrix))
-    if views is None or views[0] is not matrix:
-        # The views live as long as the solver's arrays: the values are
-        # rewritten in place at every factorization, the pattern at a new plan.
-        views = (
-            matrix,
-            _view(matrix.indptr, wp.int32, device),
-            _view(matrix.indices, wp.int32, device),
-            _view(matrix.data, wp.float64, device),
-        )
-        owner._check_views[id(matrix)] = views
+    views = _views(owner, matrix)
     out = owner._check_out.get(k)
     if out is None:
         out = owner._check_out[k] = wp.zeros(4 + 4 * k, dtype=wp.float64, device=device)
@@ -350,7 +446,8 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     right-hand side per row. At most `chunk` columns per call of cuDSS (0:
     all k in one), and one at a time in the deterministic mode, which takes
     one right-hand side only. Every call's columns pass the backward error
-    test (`check`). Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
+    test (`check`), on the scaled system the solver holds (`scale_held`).
+    Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
 
     global _said_one_column  # noqa: PLW0603
@@ -367,10 +464,11 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     chunk = chunk or k
     for start in range(0, k, chunk):
         stop = min(start + chunk, k)
-        B = cp.asfortranarray(rows_in[start:stop].T)
-        X = _cudss_backend.solve_columns(owner.solver, B)
-        check(owner, owner.held(), X, B)
-        rows_out[start:stop] = X.T
+        # The solver holds S M S (`scale_held`): Y of (S M S) Y = S B, X = S Y.
+        B = cp.asfortranarray(rows_in[start:stop].T * owner.scale[:, None])
+        Y = _cudss_backend.solve_columns(owner.solver, B)
+        check(owner, owner.held(), Y, B)
+        rows_out[start:stop] = (Y * owner.scale[:, None]).T
 
 
 def discard(solver, solvers: dict) -> None:
@@ -504,6 +602,11 @@ class CudssSolver:
         self.cp = cp
         self.n = A.nrow
         self.device = A.values.device
+        # The backward error test's Warp views and output buffers (`check`).
+        self._check_views, self._check_out = {}, {}
+        # The scaling of the matrix factored (`scale_held`), set before the
+        # analysis and again by each `factor`.
+        self.scale = None
         with cp.cuda.Device(self.device.ordinal):
             indptr, indices, self.gather, self.nnz = _csr_pattern(cp, A)
             # The block pattern, kept to recognise the same pattern in a
@@ -513,6 +616,10 @@ class CudssSolver:
             data = cp.asarray(A.values).reshape(-1)[self.gather]
             self.matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
             self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
+            # The analysis reads the values (the matching's permutation and
+            # scaling are computed there and kept for every factorization),
+            # so it sees the matrix as it will be factored: S M S.
+            scale_held(self, self.matrix)
             options = nsa.DirectSolverOptions(
                 sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
                 blocking=True,
@@ -528,12 +635,10 @@ class CudssSolver:
             STATS["seconds_analysis"] += time.perf_counter() - t
         #: Counts the factorizations: what tells one set of factors from the next.
         self.generation = 0
-        # The backward error test's Warp views and output buffers (`check`).
-        self._check_views, self._check_out = {}, {}
 
     def held(self):
-        """The CSR matrix whose factors the solver holds (rewritten in place
-        by each `factor`)."""
+        """The CSR matrix whose factors the solver holds, S M S (rewritten in
+        place and scaled by each `factor`; `scale_held`)."""
         return self.matrix
 
     def same_pattern(self, A) -> bool:
@@ -554,6 +659,7 @@ class CudssSolver:
         with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
             # New values into the buffer the solver was planned with.
             self.matrix.data[...] = cp.asarray(A.values).reshape(-1)[self.gather]
+            scale_held(self, self.matrix)
             self.solver.factorize()
             cp.cuda.Stream.null.synchronize()
             count_pivots(self.solver)
@@ -567,11 +673,12 @@ class CudssSolver:
         cp = self.cp
         wp.synchronize_device(self.device)
         with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
-            self.rhs[...] = cp.asarray(b).reshape(-1)
-            x = self.solver.solve()
-            check(self, self.matrix, x, self.rhs)
+            # The solver holds S M S (`scale_held`): y of (S M S) y = s b, x = s y.
+            self.rhs[...] = cp.asarray(b).reshape(-1) * self.scale
+            y = self.solver.solve()
+            check(self, self.matrix, y, self.rhs)
             out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
-            cp.asarray(out).reshape(-1)[...] = x
+            cp.asarray(out).reshape(-1)[...] = y * self.scale
             cp.cuda.Stream.null.synchronize()
         return out
 
@@ -596,7 +703,7 @@ class CudssSolver:
         self.solver.free()
         # The pattern arrays go with the analysis; a holder of old factors
         # only reads `generation`, so it need not keep them.
-        self.matrix = self.rhs = self.gather = self.offsets = self.columns = None
+        self.matrix = self.rhs = self.gather = self.offsets = self.columns = self.scale = None
         self._check_views, self._check_out = {}, {}
         # CuPy's pool keeps the blocks freed here, and the arrays of a new
         # pattern of another size cannot reuse them: with an analysis at

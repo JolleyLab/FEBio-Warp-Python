@@ -313,9 +313,14 @@ class Refinement(unittest.TestCase):
                         M = m.get().tocsc()
                     rhs = b[None] if call == "back_solve" else B
                     n = 3 * system.n
-                    # The host solution of the held matrix (the first 3n unknowns:
-                    # the padded solver's matrix may have more rows, all zero in b).
-                    host = [sla.spsolve(M, np.concatenate([r.ravel(), np.zeros(M.shape[0] - n)]))[:n] for r in rhs]
+                    # The host solution of the held matrix, which is S M S with
+                    # its scaling s (cudss.scale_held): x = s y with (S M S) y = s b.
+                    # The first 3n unknowns: the padded solver's matrix may have
+                    # more rows, all zero in b.
+                    s = held.solver.scale.get()
+                    host = [
+                        (s * sla.spsolve(M, s * np.concatenate([r.ravel(), np.zeros(M.shape[0] - n)])))[:n] for r in rhs
+                    ]
                     arg = wp.array(rhs[0] if call == "back_solve" else rhs, dtype=wp.vec3d, device=DEVICE)
                     x = getattr(held, call)(arg).numpy().reshape(len(rhs), n)
                     self.assertEqual(stats()["refined_solves"], 1)

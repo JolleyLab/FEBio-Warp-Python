@@ -176,9 +176,12 @@ class PaddedCudssSolver:
         self.generation = 0
         # The backward error test's Warp views and output buffers (cudss.check).
         self._check_views, self._check_out = {}, {}
+        # The scaling of the matrix factored (cudss.scale_held), set by `_factor`.
+        self.scale = None
 
     def held(self):
-        """The CSR matrix whose factors the solver holds."""
+        """The CSR matrix whose factors the solver holds: S M S, with M the
+        matrix factored (cudss.scale_held). `current` stays unscaled."""
         return self.factored_matrix
 
     # -- pattern -------------------------------------------------------------
@@ -270,7 +273,11 @@ class PaddedCudssSolver:
         cp = self.cp
         self.current.data[...] = self.blocks.reshape(-1)[self.gather]
         if not self.planned:
+            # The analysis reads the values (the matching's permutation and
+            # scaling are kept for every factorization), so it sees the
+            # matrix as it will be factored: S M S (cudss.scale_held).
             self.factored_matrix.data[...] = self.current.data
+            cudss.scale_held(self, self.factored_matrix)
             t = time.perf_counter()
             self.solver.plan()
             cp.cuda.Stream.null.synchronize()
@@ -282,7 +289,9 @@ class PaddedCudssSolver:
     # -- solves --------------------------------------------------------------
 
     def _factor(self) -> None:
+        # The factors are of S M S, with the scaling of these values.
         self.factored_matrix.data[...] = self.current.data
+        cudss.scale_held(self, self.factored_matrix)
         t = time.perf_counter()
         self.solver.factorize()
         self.cp.cuda.Stream.null.synchronize()
@@ -294,15 +303,16 @@ class PaddedCudssSolver:
         STATS["factorizations"] += 1
 
     def _substitute(self, r):
-        """M^-1 r with the factors at hand, M being the matrix they are of
-        (`factored_matrix`): every direct back-solve of this class, the
-        substitutions inside the Krylov solve included, passes here and
-        passes the backward error test against M (cudss.check), or raises
-        CudssNumericalError."""
-        self.rhs[...] = r
-        x = self.solver.solve()
-        cudss.check(self, self.factored_matrix, x, self.rhs)
-        return x
+        """M^-1 r with the factors at hand, M being the matrix they are of:
+        every direct back-solve of this class, the substitutions inside the
+        Krylov solve included, passes here. The solver holds S M S
+        (`factored_matrix`, cudss.scale_held): y of (S M S) y = s r passes
+        the backward error test against it (cudss.check), or raises
+        CudssNumericalError, and s y is returned, unscaled."""
+        self.rhs[...] = r * self.scale
+        y = self.solver.solve()
+        cudss.check(self, self.factored_matrix, y, self.rhs)
+        return y * self.scale
 
     def _check_krylov(self, x, b) -> None:
         """The Krylov solution x of A x = b against the current A: finite, and
@@ -442,7 +452,7 @@ class PaddedCudssSolver:
         # a run, where a valve-size pattern's arrays would otherwise stay
         # in the pool while cuDSS and Warp allocate outside it.
         self.blocks = self.factored_matrix = self.current = self.gather = self.structure = None
-        self.rhs = self.keys = None
+        self.rhs = self.keys = self.scale = None
         self._check_views, self._check_out = {}, {}
         with self.cp.cuda.Device(self.device.ordinal):
             self.cp.get_default_memory_pool().free_all_blocks()
