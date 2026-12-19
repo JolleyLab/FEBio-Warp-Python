@@ -107,7 +107,12 @@ def _with_record(system: System, state: State, source: State) -> State:
     """Give `state` the restart record of `source`, with the history of the
     terms as they now are, so a run can continue from it."""
     if source.restart is not None:
-        terms = {t.name: d for t in system.terms if (d := t.restart_data()) is not None}
+        # By restart key, as `_restore_terms` reads it: by name, two
+        # revolute joints gave one entry, with the second joint's history,
+        # and a run continued from the result gave the first joint the
+        # second's multipliers and the second none.
+        keys = system.restart_keys()
+        terms = {keys[id(t)]: d for t in system.terms if (d := t.restart_data()) is not None}
         state.restart = dataclasses.replace(source.restart, terms=terms)
     return state
 
