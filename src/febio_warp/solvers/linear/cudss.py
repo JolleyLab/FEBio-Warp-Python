@@ -278,7 +278,8 @@ def scale_held(owner, matrix) -> None:
     where it sits on the diagonal; an unknown scaled by d and coupled to
     others keeps a diagonal near d after one sweep, and the sweeps bring it
     toward 1. Measured (thin-shell tangent, 630 unknowns, matching off): one
-    sweep left a coupled unknown scaled by 1e-14 to 1e16 solved wrong; four
+    sweep left a coupled unknown scaled by 1e-14 or less, or by 1e12 or
+    more, solved wrong; four
     sweeps solved every case from 1e-30 to 1e20, and random scalings of
     each unknown between 1e-10 and 1e10, with the smallest scaled diagonal
     2.9e-4.

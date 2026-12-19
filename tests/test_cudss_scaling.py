@@ -17,8 +17,9 @@ without the scaling:
     scale       the thin shell's tangent times 1e-14, 1e-24 and 1e12: no
                 perturbed pivot, no failure or refinement, the host solution
     one unknown an unknown coupled to others scaled by 1e-12, 1e-20 and
-                1e12 (where one sweep fails), and every unknown scaled at
-                random between 1e-10 and 1e10
+                1e12, and every unknown scaled at random between 1e-10 and
+                1e10; with one sweep of the scaling, 1e-20, 1e12 and the
+                random scaling fail with the matching off
     zero row    a node held by nothing with a load on it still raises
     reuse       the factors of one matrix precondition another of another
                 scale ("cudss-reuse")
