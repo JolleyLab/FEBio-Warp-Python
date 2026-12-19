@@ -374,5 +374,128 @@ class AcrossARestart(unittest.TestCase):
         run_gradient(self.system, states, self.problem.seeds())
 
 
+class ForwardAcrossARestart(unittest.TestCase):
+    """R12 of docs/design/restart.md: the forward sweep (`run_sensitivity`)
+    over the same States as `AcrossARestart`, refused by the same check
+    (`_check_history_passes`) and with the same message.
+
+    Before the refusal (measured on the CPU, the column of t2 on
+    `ve_block_relax`, whose largest entry at the last state is 1.031e-4 from
+    the uninterrupted run, held to 1e-6 against a difference of runs in
+    `ForwardSweep`): a list with a State read from a file in place of the one
+    it was written from returned a column with largest entry 8.81e-5, off by
+    1.51e-5 (15 %), and a list starting at that State returned one of
+    7.07e-6, off by 1.05e-4; both without a word, the sweep going on from
+    the file's State as from virgin material. A list across a restart in
+    memory raised that a State was left out, which none was."""
+
+    def setUp(self):
+        self.problem = Problem("ve_block_relax")
+        self.system = self.problem.system
+        self.states = self.problem.run()
+        directions, _ = unit_directions(self.system)
+        self.t2 = directions[4:5]
+
+    def assert_refused(self, states):
+        with self.assertRaisesRegex(NotImplementedError, r"run_sensitivity(.|\n)*restart(.|\n)*keep_states=True") as c:
+            run_sensitivity(self.system, states, self.t2)
+        self.assertIn(repr(self.problem.domain.name), str(c.exception))
+
+    def test_states_that_span_a_restart(self):
+        _, continued = run(self.system, start=self.states[MIDDLE - 2], keep_states=True)
+        self.assert_refused([*self.states[: MIDDLE - 1], *continued])
+        self.assert_refused(continued)
+
+    def test_states_from_a_file(self):
+        for system in (self.system, None):
+            with self.subTest(fingerprint=system is not None), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "state.npz"
+                write_state(path, self.states[MIDDLE - 2], system)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    start = read_state(path, self.system)
+                _, continued = run(self.system, start=start, keep_states=True)
+                self.assert_refused([*self.states[: MIDDLE - 2], start, *continued])
+                self.assert_refused([start, *continued])
+
+    def test_an_uninterrupted_run_is_not_refused(self):
+        """And its column is that of a first run, to 1e-12 of its largest
+        entry on the CPU and 1e-6 on a GPU."""
+        right = run_sensitivity(self.system, self.states, self.t2)[-1]
+        again = run_sensitivity(self.system, self.problem.run(), self.t2)[-1]
+        self.assertGreater(abs(right).max(), 0.0)
+        # On a GPU two runs repeat to rounding only, and the difference of
+        # the residual in the forward sweep magnifies it: the columns of two
+        # runs repeat to about 2e-7 of their largest entry (measured on a
+        # Quadro RTX 8000: 1.9e-11 against 1.03e-4; see
+        # `ForwardSweep.test_the_jacobian_of_a_static_run_goes_through_the_steps`).
+        tolerance = 1e-12 if str(DEVICE) == "cpu" else 1e-6
+        np.testing.assert_allclose(again, right, rtol=0, atol=tolerance * abs(right).max())
+
+
+class HistoryKeys(unittest.TestCase):
+    """The check of both sweeps (`_check_history_passes`) reads the history
+    of a State and its restart record the way each is keyed: `State.history`
+    by the term's name, as the domains write it, and the record by the
+    term's key (`System.restart_keys`), which is the name with " #2" and on
+    for a repeat (R7 of docs/design/restart.md).
+
+    Before: the record was read by the name. Where the key is not the name,
+    the record of a State read from a file was not found, and a list with
+    it in place of the State it was written from was refused as one with a
+    State left out, not as one across a restart. And two parts with history
+    of one name share one entry of `State.history`, the last one's, so the
+    check compared one part's history with the other's record: the same
+    list was refused as one with a State left out."""
+
+    def file_in_place(self, system, states):
+        """The States of the run with the one before the middle read back
+        from a file, and the run continued from it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "state.npz"
+            write_state(path, states[MIDDLE - 2], system)
+            start = read_state(path, system)
+        _, continued = run(system, start=start, keep_states=True)
+        return [*states[: MIDDLE - 2], start, *continued]
+
+    def test_the_record_is_read_by_its_key(self):
+        """Every key made to differ from its name: the record, its file and
+        the check all read `restart_keys`, so the run is the same."""
+        keys = over_steps.System.restart_keys
+        with mock.patch.object(
+            over_steps.System, "restart_keys", lambda system: {i: f"{k} (key)" for i, k in keys(system).items()}
+        ):
+            problem = Problem("ve_block_relax")
+            states = problem.run()
+            self.assertIn(f"{problem.domain.name} (key)", states[MIDDLE].restart.terms)
+            listed = self.file_in_place(problem.system, states)
+            directions, _ = unit_directions(problem.system, entries=5)
+            for sweep in (
+                lambda: run_gradient(problem.system, listed, problem.seeds()),
+                lambda: run_sensitivity(problem.system, listed, directions[4:5]),
+            ):
+                with self.assertRaisesRegex(NotImplementedError, "span a restart"):
+                    sweep()
+
+    def test_two_parts_with_history_of_one_name(self):
+        text = (INPUTS / "ve_block_relax.feb").read_text()
+        text = text.replace(
+            '\t\t\t<elem id="7">', '\t\t</Elements>\n\t\t<Elements type="hex8" name="Part1">\n\t\t\t<elem id="7">'
+        )
+        text = text.replace('<SolidDomain name="Part1" mat="m"/>', '<SolidDomain name="Part1" mat="m"/>' * 2)
+        system = build_system(read_feb_string(text), device=DEVICE, **FEBIO_4_13)
+        parts = over_steps._history_terms(system)
+        self.assertEqual([t.name for t in parts], ["Part1", "Part1"])
+        _, states = run(system, keep_states=True)
+        self.assertEqual(list(states[MIDDLE].history), ["Part1"])  # one entry for the two
+        listed = self.file_in_place(system, states)
+        for sweep in (
+            lambda: run_gradient(system, listed, {-1: np.ones((system.n, 3))}),
+            lambda: run_sensitivity(system, listed, [{}]),
+        ):
+            with self.assertRaisesRegex(ValueError, "two terms with history are named 'Part1'"):
+                sweep()
+
+
 if __name__ == "__main__":
     unittest.main()
