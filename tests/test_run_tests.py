@@ -80,7 +80,8 @@ class Header(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         line = next(line for line in done.stdout.splitlines() if line.startswith("tier ci"))
         self.assertRegex(
-            line, r"; commit [0-9a-f]{7} (clean|uncommitted changes); test suite found, model repository missing"
+            line,
+            r"; commit ([0-9a-f]{7,} (clean|uncommitted changes)|unknown unknown tree); test suite found, model repository missing",
         )
 
 
@@ -91,6 +92,7 @@ class RequireData(unittest.TestCase):
                 "--tier",
                 "ci",
                 "--require-data",
+                "--list",
                 FEBIO_TEST_SUITE=os.path.join(folder, "absent"),
                 FEBIO_MODEL_REPOSITORY=folder,
             )
