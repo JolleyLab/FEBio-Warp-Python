@@ -111,6 +111,7 @@ from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.warp_linear import factor
+from .over_steps import _check_history_passes
 
 vec3d = wp.vec3d
 
@@ -790,6 +791,14 @@ def run_sensitivity(
     Returns:
         A dict from each index of `at`, as given, to a host array
         (n_directions, n_entries, 3).
+
+    Raises:
+        NotImplementedError: With a term that has history, for States that
+            span a restart or came from a file (`_check_history_passes`, as
+            for `run_gradient`): sensitivities across a restart are not
+            built.
+        ValueError: For States that are not every converged State of the
+            run, in order.
     """
     with_history = _history_terms(system)
     if all(s.v is None for s in states) and not with_history:
@@ -818,13 +827,11 @@ def run_sensitivity(
     for a, b in itertools.pairwise(states):
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_sensitivity needs every converged state of the run, in order (a state was not kept)")
-        for term in with_history:
-            ended, started = a.history.get(term.name), b.history.get(term.name)
-            if ended is not None and started is not None and started[0] is not ended[1]:
-                raise ValueError(
-                    f"run_sensitivity needs every converged state of the run, in order: the history of "
-                    f"{term.name!r} does not pass from one state to the next"
-                )
+    # The history must pass from each State to the next, as in the reverse
+    # sweep: a State that spans a restart or came from a file would start
+    # the sweep, or its part after the restart, from virgin material (R12 of
+    # docs/design/restart.md). Gradients across a restart are not built.
+    _check_history_passes(system, states, with_history, "run_sensitivity")
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)
