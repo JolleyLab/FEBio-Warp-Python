@@ -46,8 +46,7 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 ```
 
 - Test modules that use Warp import `DEVICE`, `setUpModule` and `tearDownModule` from `tests/support.py`; tests over about 5 s carry `@comprehensive_tier(...)`, and over about 30 s warm or whole application runs `@all_tier(...)`, each with a fast case of the same check kept in a lower tier. A new test file goes into an area of `DOMAINS` in `tests/unittest_suites.py`; a test is in the `ci` tier only if `CI` there names it. `tests/test_suites.py` checks both. See CONTRIBUTING, "Writing and running tests".
-- Before a merge, run the comprehensive tier for the areas the change reaches (`--domain`), on CPU and, for device code, on a GPU; run the whole tier for shared code (assembly, the Newton loop, input reading, `tests/support.py`) or when unsure. State in the pull request which tiers and areas ran, on which CPU and GPU; GitHub Actions runs only the `ci` tier. Run the GPU comprehensive tier locally with cuDSS installed (an environment of its own, not a project dependency; see CONTRIBUTING, "Writing and running tests"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
-
+- Run the GPU comprehensive tier locally with cuDSS installed (an environment of its own, not a project dependency; see CONTRIBUTING, "Writing and running tests"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
 - Verify that a regression test fails without the fix before committing.
 - Code that implements mechanics also found in FEBio is tested against an FEBio reference from the same input. Record the quantity compared, the tolerance and the FEBio version.
 - Code meant to be differentiable includes a gradient check (for example `wp.Tape` against finite differences).
@@ -56,6 +55,24 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` in test files.
 - Avoid timing-based assertions. They are unreliable on shared CI runners.
 - State plainly in the pull request what was and was not run, including whether a GPU was used.
+
+### How much to run
+
+The rule, its reasons and the measurements are in [docs/design/testing.md](docs/design/testing.md#8-how-much-to-run-and-when), section 8. In short:
+
+1. **While working**: `--tier quick --domain <area>`, and the test files being changed, by name. Not the comprehensive tier.
+2. **After a review fix**: the named files and the touched area again. Nothing wider unless the fix reaches shared code.
+3. **Once, at the final commit**: `--tier comprehensive --domain <areas>` on CPU, and on a GPU for code that runs on the device; `--tier ci`; pre-commit.
+4. **Shared code** (`assembly`, `analysis`, `solvers`, `io`, `output`, `tests/support.py`, `tools/run_tests.py`, a dependency pin), **or when unsure**: at step 3, the whole comprehensive tier on CPU and on a GPU, and the suite scoreboard compare on the device the change reaches.
+5. **Documents, comments or tests only**: pre-commit and `ci`, and a changed test file by name on the devices it runs on.
+
+Before starting a comprehensive run, answer three questions. If one answer is no, run less:
+
+- Is this the final commit, or has shared code changed since the last whole run passed?
+- Does the change reach every area selected, and the GPU if one is selected?
+- Is the optional data there (the FEBio test suite, the model repository, cuDSS on a GPU), so that the run counts?
+
+Repeat a test only if it failed. Make a sweep, a probe or a timing once per series of pull requests, and again only for the change that alters what it measures. In the pull request, give the header line of each run that counts. Before adding a test, check that no test already makes the same check (section 7 of the note), and put its measured warm time in its decorator.
 
 ## Docstrings
 

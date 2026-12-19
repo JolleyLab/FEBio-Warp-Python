@@ -1,10 +1,12 @@
 # Test tiers and runs by area
 
-First version, December 3, 2026. The tiers and the runner are built; the choice of the `ci` list and of the tests in `all` is open to review (section 6).
+First version, December 3, 2026. The tiers and the runner are built; the choice of the `ci` list and of the tests in `all` is open to review (section 6). How much to run, and when, is section 8 (December 19, 2026).
 
 Decided December 4, 2026: before a merge, the comprehensive tier runs for the areas the change reaches (`--domain`), on CPU and, for code that runs on the device, on a GPU, and the whole tier for shared code or when unsure; the pull request states what ran.
 
 Decided December 17, 2026 (Handoff BG5): a change to shared code (`assembly`, `analysis`, `solvers`, `io`, `output`) also runs the suite scoreboard on the CPU against the stored one before a merge (`tools/suite_scoreboard.py --compare references/febio_suite/scoreboard_cpu.json`), and the pull request says what it printed.
+
+Decided December 19, 2026: the comprehensive tier runs once per pull request, at its final commit, not per commit and not again after each review fix; while working and after a fix, the quick tier of the touched area and the named test files run (section 8). A run counts as the comprehensive tier only with the optional data present (section 8.2). The scoreboard compare of December 17 is made on the device the change reaches (the CPU for code that runs on the host only, a GPU for code that runs on the device), not always on the CPU.
 
 **Why.** GitHub Actions ran the full tier on every pull request: 1,372 tests, 20 to 37 minutes cold on a hosted runner, most of it compiling Warp kernels. Actions should answer one question quickly, whether something is broken, and the deeper runs belong on the lab's machines, chosen by tier and by area.
 
@@ -109,6 +111,9 @@ Until this change Actions ran every quick and full test on CPU. It now runs 56: 
 | TT3 | A scheduled run of quick or comprehensive, on a hosted or a lab runner | None. A merge that skips the local comprehensive run is caught by nothing |
 | TT4 | Remove redundant tests | Section 7: nine removed after a review of the whole suite; the merges of tests that share a run are the next lever for quick-tier time; the first candidates |
 | TT5 | `gpu.yml` still says "full tier" in a comment and runs `unittest discover` at quick | Not touched (it is the billed runner) |
+| TT6 | The thresholds and the budget of a guard on stored times (section 8.4) | Not built. Proposed: twice the tier thresholds, and the comprehensive time measured when the slow tests are reviewed, plus 20% |
+| TT7 | Skip, in a GPU round, the tests that never touch the device (tooling, input reading, the manifest), which the CPU round already ran | Not decided. Measure their share of a GPU round first; worth a decorator in `tests/support.py` only above about 2 minutes |
+| TT8 | The runner states what a run had: the commit and whether the tree is clean, the FEBio test suite, the model repository and cuDSS found or not, skips grouped by reason, and `--require-data` to stop when one is missing (section 8.2) | Not built |
 
 ## 7. Redundant tests removed
 
@@ -122,3 +127,46 @@ And from `FEBIO_STRATEGY` of `test_febio_suite`, six contact problems (co26, co0
 In the same change, `test_sensitivity_over_steps` was found to run its "static" quasi-Newton case as a dynamic one (the input is dynamic and the helper only ever set DYNAMIC). It now runs static, and passes on CPU and on a P100: the first test of a static quasi-Newton solve with its adjoint.
 
 The changed files at the all level, on the workstation of section 3, warm: 157 tests, passed on CPU (387 s) and on a P100 with cuDSS (339 s, one skip).
+
+## 8. How much to run, and when
+
+**Why.** A review of one series of pull requests to the linear solvers (December 2026) found the tiers right and the suite not too long, and the use of them wrong:
+
+- The comprehensive tier had become the working loop: run per commit, and again after each fix. The decision of December 4 says "before a merge".
+- "The whole tier" did not mean one thing. The FEBio test suite and the model repository were present in some runs and missing in others, and the runner did not say which.
+- The scoreboard compare was made on the CPU for changes that only a GPU run could show.
+- Repeats and sweeps were made per change where once per series would have shown the same.
+
+One whole round, run side by side on a workstation with two GPUs (Quadro RTX 8000, cuDSS), takes about 25 minutes: the comprehensive tier on CPU 24 minutes, on the GPUs split over the two cards 19 minutes, the scoreboard compare 3 to 5 minutes. The 65 to 77 minutes seen earlier were one device at a time, on cards shared with other runs. The cost was the number of rounds, not the length of one.
+
+### 8.1 The rule
+
+| When | Ordinary change | Shared code |
+| --- | --- | --- |
+| While working | `--tier quick --domain <area>`, and the test files being changed, by name | The same |
+| After a review fix | The named files and the touched area | The same; the whole tier again only if the fix reaches shared code outside that area |
+| Once, at the final commit | `--tier comprehensive --domain <areas>` on CPU, and on a GPU for code that runs on the device; `--tier ci`; pre-commit (5 to 10 minutes) | The whole comprehensive tier on CPU and on a GPU, and the scoreboard compare on the device the change reaches, side by side (25 to 30 minutes) |
+| A test that failed once and passed on a rerun | Repeat that test only | The same |
+| Sweeps, probes and timings made as evidence | Not needed | Once per series of pull requests, and again for the change that alters what is measured |
+| The older-card check (CONTRIBUTING, `gpu-cu12`) | Not needed | Only when the calls to cuDSS or the pinned GPU packages change; one check may cover a series |
+
+A change to documents, comments or tests only runs pre-commit and the `ci` tier, and a changed test file by name on the devices it runs on.
+
+**Shared code** is `src/febio_warp/assembly/`, `analysis/`, `solvers/`, `io/` and `output/`, `tests/support.py`, `tools/run_tests.py`, and a change of a pinned dependency (Warp, cuDSS, nvmath-python, CuPy). When unsure whether a change is shared, it is. **Code that runs on the device** is a kernel, or the code that launches one or moves arrays to and from it; a tool, a reader or a document is not.
+
+The final run is made once. A review fix after it follows the second row; it does not start the final run again unless it reaches shared code.
+
+### 8.2 A run that counts
+
+A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. Until the runner reports this (TT8), look at the skip reasons of the run before quoting it.
+
+### 8.3 What the pull request states
+
+The header line of each run that counts, one per run, and for shared code what the scoreboard compare printed. The line names the tier, the areas, the device and the number of tests; with TT8 it also names the commit and the data found. A reviewer checks two things against the rule: that the areas cover what the change reaches, and that nothing wider or more frequent was run than the table asks.
+
+### 8.4 Keeping it so
+
+- **A check before a comprehensive run** (`AGENTS.md`, "How much to run"): is this the final commit; does the change reach every area and device selected; is the optional data there. If one answer is no, a smaller run is the right one.
+- **A new test** says in its decorator what it adds and its measured warm time, and is added only after a look for a test that already makes the same check (section 7 has the method: the same quantity, the same route, the same or a looser tolerance, nothing else exercised).
+- **Planned, a guard on stored times** (TT6): a `--times` file from the workstation is kept in the repository, and `tests/test_suites.py` fails when a test whose stored time is over twice a tier's threshold sits below that tier and is not in the written list of exceptions (the five of TT2), when the summed comprehensive time passes a budget in `tests/unittest_suites.py`, or when more than a tenth of the tests are missing from the file. It reads stored numbers and times nothing itself, so it can run in `ci`.
+- **The review of section 7 is repeated when the budget is passed**, for the areas that grew: tests are removed or moved, or the budget is raised here with the date and the reason. No review is made on a calendar.
