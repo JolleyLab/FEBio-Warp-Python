@@ -13,7 +13,7 @@ Say how the change was checked, in enough detail that a reviewer can repeat it.
 -->
 - Tests added or changed:
 - FEBio reference (input file, quantity compared, tolerance, FEBio version), or N/A:
-- Where the comprehensive tier for the areas this change reaches (the whole tier for shared code) passed, and which areas (the CPU, and the GPU model with the `gpu` extra for code that runs on the device; say so clearly if no GPU was used). GitHub Actions runs only the `ci` tier:
+- The header line of each run that counts (tier, areas, device, tests; see docs/design/testing.md, section 8), and for shared code what the scoreboard compare printed. One line per run; say so clearly if no GPU was used. GitHub Actions runs only the `ci` tier:
 
 ## Checklist
 
