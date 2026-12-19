@@ -26,10 +26,9 @@ warp = ["warp-lang==1.20.1", "scipy>=1.11"]
 # CUDA, of which an environment takes one. "gpu" is the baseline: the CUDA 13
 # libraries, which need NVIDIA driver 580 or later, as the Warp wheel on PyPI
 # does (docs/compatibility.md). "gpu-cu12" has the CUDA 12 packages, for an
-# older driver, an older card or a comparison with one, pinned on their own:
-# equal to "gpu" unless a newer nvmath-python, cuDSS or CuPy fails on a card
-# below compute capability 7.5; then they stay at the newest release that
-# passes there (docs/compatibility.md, "Version policy"). Warp is the same in
+# older driver, an older card or a comparison with one, at the same versions as
+# "gpu"; cards below compute capability 7.5 are not checked per change
+# (docs/compatibility.md, "Version policy"). Warp is the same in
 # every extra. The code is the same for both. The versions are exact because
 # solvers/linear/cudss.py uses parts of nvmath-python that are not documented
 # (the configuration pointer, the place of the threading layer in the wheel).
