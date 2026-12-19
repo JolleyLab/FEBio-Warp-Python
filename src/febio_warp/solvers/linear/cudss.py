@@ -810,8 +810,11 @@ _SOLVERS: dict = {}
 def solver_for(A) -> CudssSolver:
     """The solver for the device and size of A, with an analysis of A's
     pattern: the one at hand while the pattern stays, a new one otherwise.
-    It serves one vector and any number of columns alike."""
-    key = (A.values.device.alias, A.nrow)
+    It serves one vector and any number of columns alike. A solver is kept
+    per setting it was made with as well (MATCHING, DETERMINISTIC), so that
+    one made with other settings is not handed out (appended to the key:
+    warp_linear.drop_cudss_solvers reads its first two entries)."""
+    key = (A.values.device.alias, A.nrow, MATCHING, DETERMINISTIC)
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
         if solver is not None:

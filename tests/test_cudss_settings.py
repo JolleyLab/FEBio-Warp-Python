@@ -125,6 +125,32 @@ class PinnedSettings(unittest.TestCase):
         finally:
             cudss_reuse.REORDERING = before
 
+    def test_a_solver_of_other_settings_is_not_handed_out(self):
+        """A solver is kept per matching and deterministic mode as well as
+        per device and size (cudss.solver_for, cudss_reuse.solver_for):
+        changing either gives a new solver, made with the new setting, and
+        changing it back gives the first again."""
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        settings = (
+            ("MATCHING", "NONE", "AUTO", "MATCHING_ALG", 6),
+            ("DETERMINISTIC", False, True, "DETERMINISTIC_MODE", 1),
+        )
+        for method in DIRECT:
+            for name, first, other, parameter, value in settings:
+                with self.subTest(method=method, setting=name):
+                    forget_solvers()
+                    self.assertEqual(getattr(cudss, name), first)
+                    held = factor(self.A, method).solver
+                    setattr(cudss, name, other)
+                    try:
+                        changed = factor(self.A, method).solver
+                    finally:
+                        setattr(cudss, name, first)
+                    self.assertIsNot(changed, held)
+                    self.assertEqual(_cudss_backend.read_config(changed.solver)[parameter], value)
+                    self.assertIs(factor(self.A, method).solver, held)
+
 
 if __name__ == "__main__":
     unittest.main()

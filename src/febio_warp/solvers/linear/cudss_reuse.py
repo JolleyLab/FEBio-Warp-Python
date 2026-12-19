@@ -509,8 +509,11 @@ _SOLVERS: dict = {}
 
 def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     """The solver for the device and size of A, made at the first call: the
-    grow-only one, or with lazy=True the lazy one ("cudss-lazy")."""
-    key = (A.values.device.alias, A.nrow, lazy)
+    grow-only one, or with lazy=True the lazy one ("cudss-lazy"); one per
+    setting it was made with as well (cudss.MATCHING, cudss.DETERMINISTIC,
+    appended to the key: warp_linear.drop_cudss_solvers reads its first two
+    entries)."""
+    key = (A.values.device.alias, A.nrow, lazy, cudss.MATCHING, cudss.DETERMINISTIC)
     solver = _SOLVERS.get(key)
     if solver is None:
         kind = LazyCudssSolver if lazy else PaddedCudssSolver
