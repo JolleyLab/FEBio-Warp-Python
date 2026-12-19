@@ -62,6 +62,44 @@ from . import _cudss_backend
 #: solves one column at a time, and says so once (until `reset`).
 DETERMINISTIC = False
 
+#: cuDSS's matching for solvers made from here on, in this module and in
+#: cudss_reuse.py: a name of nvmath.bindings.cudss.MatchingAlg. "NONE", the
+#: default here: the scaling of `scale_held` does what the matching's
+#: scaling did for pivots, and the matching's permutation is computed from
+#: the values at each analysis, so with it on a solve depended on the values
+#: the analysis saw (docs/design/cudss_settings.md). "AUTO" is cuDSS 1.0's
+#: own default.
+MATCHING = "NONE"
+
+#: Every cuDSS setting of a solver of this package, set before its analysis
+#: (`pin_settings`), so that a solve does not depend on the defaults of the
+#: cuDSS or nvmath-python release installed. The values are cuDSS 1.0.0's
+#: defaults as read back from a factored solver on December 19, 2026
+#: (nvmath-python 1.1.0), but for the matching (MATCHING). The pivot
+#: epsilon reads -1 (cuDSS's default) until the factorization resolves it
+#: to 1e-13; 1e-13 set here gave the same perturbed pivots at every scale
+#: tried (with the matching and the scaling off, a tangent times 1 to
+#: 1e-14: 0, 1, 2, 6, 131 and 573 either way). Names of
+#: nvmath.bindings.cudss.ConfigParam; the table of docs/design/linear_solve.md
+#: says what each is.
+SETTINGS = {
+    "REORDERING_ALG": 0,  # ReorderingAlg.DEFAULT
+    "PIVOT_TYPE": 0,  # PivotType.PIVOT_AUTO
+    "PIVOT_THRESHOLD": 1.0,
+    "PIVOT_EPSILON": 1.0e-13,
+    "PIVOT_EPSILON_ALG": 0,  # PivotEpsilonAlg.DEFAULT
+    "IR_N_STEPS": 0,  # no refinement inside cuDSS: `check` refines
+    "USE_SUPERPANELS": 1,
+    "HYBRID_MEMORY_MODE": 0,
+    "HYBRID_EXECUTE_MODE": 0,
+    "DOWNCAST_FACTORS": 0,  # DowncastFactorsMode.DISABLED
+    "EMULATION_MANTISSA_BIT_COUNT": 0,
+    "MEMORY_OPTIMIZATION_SETTING": 0,  # MemoryOptimizationFlags.DEFAULT
+    "FORCE_NONSYMMETRIC_MATCHING": 0,
+    "FACTORIZATION_ALG": 0,  # FactorizationAlg.DEFAULT
+    "SOLVE_ALG": 0,  # SolveAlg.DEFAULT
+}
+
 #: Set once the one-column path of the deterministic mode has been reported.
 _said_one_column = False
 
@@ -464,10 +502,22 @@ def count_pivots(solver) -> None:
         )
 
 
-def set_deterministic(solver) -> None:
-    """Switch an nvmath DirectSolver to cuDSS's deterministic mode, before
-    its analysis (_cudss_backend.set_config)."""
-    _cudss_backend.set_config(solver, "DETERMINISTIC_MODE", 1)
+def pin_settings(solver, reordering: str | None = None, host_threads: int | None = None) -> None:
+    """Set every cuDSS setting of an nvmath DirectSolver (SETTINGS, the
+    matching MATCHING, the deterministic mode with DETERMINISTIC), before
+    its analysis. `reordering` (a name of ReorderingAlg) and `host_threads`
+    replace the reordering and cuDSS's host threads where given
+    (cudss_reuse.REORDERING, HOST_THREADS)."""
+    bindings = _cudss_backend._bindings()
+    values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[MATCHING]))
+    if reordering is not None:
+        values["REORDERING_ALG"] = int(bindings.ReorderingAlg[reordering])
+    if host_threads is not None:
+        values["HOST_NTHREADS"] = host_threads
+    if DETERMINISTIC:
+        values["DETERMINISTIC_MODE"] = 1
+    for name, value in values.items():
+        _cudss_backend.set_config(solver, name, value)
 
 
 def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
@@ -657,8 +707,7 @@ class CudssSolver:
                 multithreading_lib=_threading_layer(),
             )
             self.solver = nsa.DirectSolver(self.matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
-            if DETERMINISTIC:
-                set_deterministic(self.solver)
+            pin_settings(self.solver)
             t = time.perf_counter()
             self.solver.plan()
             cp.cuda.Stream.null.synchronize()

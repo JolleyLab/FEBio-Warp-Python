@@ -38,9 +38,8 @@ to its normwise backward error against the current matrix instead.
              built here (tests/test_shell_eas_ans.py), so the thin shell is
              the plain one of the same closed-form case.
 
-cuDSS's matching is set by wrapping nvmath-python's DirectSolver.plan for the
-test (`matching_off`), through its documented `plan_config`; this package
-sets no matching yet (cuDSS's default, AUTO, in cuDSS 1.0).
+cuDSS's matching is off (cudss.MATCHING, "NONE") unless a test sets it
+(`matching`).
 """
 
 import contextlib
@@ -69,22 +68,17 @@ TOLERANCE = 1e-8
 
 
 @contextlib.contextmanager
-def matching_off():
-    """cuDSS's matching off (MatchingAlg.NONE) for the solvers planned in the block."""
-    import nvmath.bindings.cudss as bindings
-    import nvmath.sparse.advanced as nsa
+def matching(name):
+    """cuDSS's matching `name` (cudss.MATCHING, a name of MatchingAlg) for
+    the solvers made in the block."""
+    from febio_warp.solvers.linear import cudss
 
-    plain = nsa.DirectSolver.plan
-
-    def plan(self, *args, **kwargs):
-        self.plan_config.matching_algorithm = bindings.MatchingAlg.NONE
-        return plain(self, *args, **kwargs)
-
-    nsa.DirectSolver.plan = plan
+    before = cudss.MATCHING
+    cudss.MATCHING = name
     try:
         yield
     finally:
-        nsa.DirectSolver.plan = plain
+        cudss.MATCHING = before
 
 
 def stats():
@@ -146,8 +140,11 @@ class Owner:
 
 
 def direct_solver(M, b):
-    """An nvmath DirectSolver of the CuPy CSR matrix M, planned and factored."""
+    """An nvmath DirectSolver of the CuPy CSR matrix M, with the settings of
+    this package's solvers (cudss.pin_settings), planned and factored."""
     import nvmath.sparse.advanced as nsa
+
+    from febio_warp.solvers.linear import cudss
 
     s = nsa.DirectSolver(
         M,
@@ -155,6 +152,7 @@ def direct_solver(M, b):
         options=nsa.DirectSolverOptions(sparse_system_type=nsa.DirectSolverMatrixType.GENERAL, blocking=True),
         execution=nsa.ExecutionCUDA(),
     )
+    cudss.pin_settings(s)
     s.plan()
     s.factorize()
     return s
@@ -179,7 +177,7 @@ class Caught(unittest.TestCase):
         T[3, :] = 0.0
         T[:, 3] = 0.0
         T[3, 3] = 1e-14
-        with matching_off(), cp.cuda.Device(wp.get_device(DEVICE).ordinal):
+        with cp.cuda.Device(wp.get_device(DEVICE).ordinal):
             M = csp.csr_matrix(sp.csr_matrix(T))
             b = cp.ones(8)
             s = direct_solver(M, b)
@@ -194,19 +192,21 @@ class Caught(unittest.TestCase):
                 s.free()
 
 
-class DropsWithMatchingOff(failure.FailedCallsDropTheSolver):
-    """The three "drops" tests of test_cudss_failure.py with the matching
-    off: the singular matrix raises through the backward error test, where
-    with the matching on it raises through a non-finite solution."""
+class DropsWithMatchingAuto(failure.FailedCallsDropTheSolver):
+    """The three "drops" tests of test_cudss_failure.py with cuDSS's own
+    matching (AUTO): there the singular matrix may raise through a
+    non-finite solution, where with the matching off (this package's
+    setting, the tests themselves) it raises through the backward error
+    test."""
 
     def setUp(self):
-        self._off = matching_off()
-        self._off.__enter__()
+        self._auto = matching("AUTO")
+        self._auto.__enter__()
         super().setUp()
 
     def tearDown(self):
         super().tearDown()
-        self._off.__exit__(None, None, None)
+        self._auto.__exit__(None, None, None)
 
 
 @needs_cudss
@@ -378,7 +378,7 @@ class Refinement(unittest.TestCase):
         for method in DIRECT:
             with self.subTest(method=method):
                 forget_solvers()
-                with warnings.catch_warnings(), matching_off():
+                with warnings.catch_warnings():
                     warnings.simplefilter("ignore", category=RuntimeWarning)
                     held = factor(S, method)
                     with self.assertRaisesRegex(
@@ -537,7 +537,7 @@ class PerturbedPivots(unittest.TestCase):
             with self.subTest(method=method):
                 forget_solvers()
                 before = cudss.STATS["perturbed_factorizations"]
-                with warnings.catch_warnings(record=True) as caught, matching_off():
+                with warnings.catch_warnings(record=True) as caught:
                     warnings.simplefilter("always")
                     x = factor(S, method).back_solve(b).numpy()
                 self.assertGreater(cudss.STATS["perturbed_factorizations"], before)
