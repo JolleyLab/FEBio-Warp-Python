@@ -253,10 +253,10 @@ def differences(a, b):
     return out
 
 
-def faulted(test, make, kinds, iterations):
+def faulted(test, make, kinds, iterations, leave_out=()):
     """Run A and the runs B of the system made by `make`; yields (label,
     run A, run B, whether B is the late one) for each kind of `kinds` and each of `iterations`
-    ("two", "late")."""
+    ("two", "late"), less the pairs (kind, iteration) of `leave_out`."""
     clean = attempts(outcome(make)[2])
     later = [(k, n) for k, n in enumerate(clean) if k > 0 and n is not None]
     # An input of one time step: its first attempt.
@@ -267,8 +267,11 @@ def faulted(test, make, kinds, iterations):
     a = outcome(make, Fault(attempt))
     test.assertIn(None, attempts(a[2]))
     chosen = sorted({{"two": min(2, last), "late": last}[i] for i in iterations})
+    left_out = {(kind, {"two": min(2, last), "late": last}[i]) for kind, i in leave_out}
     for kind in kinds:
         for first in chosen:
+            if (kind, first) in left_out:
+                continue
             iteration = first
             fault = Fault(attempt, iteration, kind)
             b = outcome(make, fault)
@@ -290,10 +293,10 @@ def faulted(test, make, kinds, iterations):
 class RetryPath(unittest.TestCase):
     """Run A and run B late by a non-finite residual, for every term."""
 
-    kinds, iterations = ("non-finite",), ("late",)
+    kinds, iterations, leave_out = ("non-finite",), ("late",), ()
 
     def check(self, name):
-        for label, a, b, late in faulted(self, TERMS[name](), self.kinds, self.iterations):
+        for label, a, b, late in faulted(self, TERMS[name](), self.kinds, self.iterations, self.leave_out):
             with self.subTest(term=name, fault=label):
                 if name in HELD and late:
                     # D2, held: the multipliers the failed attempt's
@@ -304,9 +307,13 @@ class RetryPath(unittest.TestCase):
                     self.assertEqual(differences(a, b), [], msg=f"{name}: {label}")
 
 
-@comprehensive_tier("every kind of failure, after two iterations and late: about 3 minutes")
+@comprehensive_tier("every kind of failure, after two iterations and late: 50 s on the CPU, 81 s on a GPU")
 class RetryPathEveryKind(RetryPath):
     kinds, iterations = FAULT_KINDS, ("two", "late")
+    # A non-finite residual late is RetryPath's own run B, the same fault at the
+    # same place of the same input, and RetryPath runs every term in this
+    # tier or a lower one whenever this class does: not made twice.
+    leave_out = (("non-finite", "late"),)
 
 
 #: Terms whose runs take over 5 s together in the quick tier's check: in
