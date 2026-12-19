@@ -41,6 +41,7 @@ Always use `unittest`, not pytest.
 uv run tools/run_tests.py                                     # quick tier, CPU
 uv run tools/run_tests.py --tier ci                           # what GitHub Actions runs
 uv run tools/run_tests.py --tier comprehensive --require-data # before a merge; add --domain for the touched areas, and --device cuda:0
+uv run tools/run_tests.py --tier comprehensive --require-data --devices cpu,cuda:0,cuda:1 --balance times.json   # a whole round, one command
 uv run tools/run_tests.py --tier quick --domain contact       # one area (areas: tests/unittest_suites.py)
 uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEBIO_WARP_TEST_LEVEL names the tier
 ```
@@ -63,7 +64,7 @@ The rule, its reasons and the measurements are in [docs/design/testing.md](docs/
 1. **While working**: `--tier quick --domain <area>`, and the test files being changed, by name. Not the comprehensive tier.
 2. **After a review fix**: the named files and the touched area again. Nothing wider unless the fix reaches shared code.
 3. **Once, at the final commit**: `--tier comprehensive --domain <areas>` on CPU, and on a GPU for code that runs on the device; `--tier ci`; pre-commit.
-4. **Shared code** (`assembly`, `analysis`, `solvers`, `io`, `output`, `tests/support.py`, `tools/run_tests.py`, a dependency pin), **or when unsure**: at step 3, the whole comprehensive tier on CPU and on a GPU, and the suite scoreboard compare on the device the change reaches.
+4. **Shared code** (`assembly`, `analysis`, `solvers`, `io`, `output`, `tests/support.py`, `tools/run_tests.py`, a dependency pin), **or when unsure**: at step 3, the whole comprehensive tier on CPU and on a GPU (one command on a workstation with two GPUs: `--tier comprehensive --require-data --devices cpu,cuda:0,cuda:1`, with `--balance` and a `--times` file of an earlier round), and the suite scoreboard compare on the device the change reaches.
 5. **Documents, comments or tests only**: pre-commit and `ci`, and a changed test file by name on the devices it runs on.
 
 Before starting a comprehensive run, answer three questions. If one answer is no, run less:
