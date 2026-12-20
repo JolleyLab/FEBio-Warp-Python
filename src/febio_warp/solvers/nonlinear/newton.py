@@ -295,8 +295,8 @@ def bracket_line_search(settings: NewtonSettings, r0: float, evaluate):
     across the valley at its foot into the far side), r(1) has the sign
     opposite to r0 and is large, and FEBio's rule takes s near 0.1 at every
     iteration, so the residual falls by a tenth an iteration and the time
-    step runs out of reformations on a correct tangent (December
-    6, 2026; docs/design/beams.md, 'Robustness').
+    step runs out of reformations on a correct tangent
+    (docs/design/beams.md, 'Robustness').
 
     Here s = 1 is accepted on FEBio's rule (|r(1) / r0| <= lstol). Otherwise,
     when r(1) and r0 differ in sign, the root of r between 0 and 1 is

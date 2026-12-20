@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A beam whose cross section is integrated over fibers with a uniaxial law.
 
-TEMPLATE (superelastic beams, December 2026). Structure for discussion, not
-final. Design note: docs/design/nitinol.md, section 8.1, piece B1.
+Design note: docs/design/nitinol.md, section 8.1, piece B1.
 
 FEBio counterpart
     None for the section. The element is FEBio's `linear-beam`
@@ -70,7 +69,8 @@ Not built
     rotations depend on the iterates, docs/design/beams.md, section 6), so
     this is a forward piece. The loop over the fibers carries sums, which a
     tape does not follow through a loop that is not unrolled: the form with
-    gradients (piece B3) needs one launch over fibers. A law for shear or
+    gradients is the fiber section of the invariant beam
+    (elements/invariant_beam_domain.py, piece B3), one launch over fibers. A law for shear or
     torsion. A warping function.
 """
 

@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sliding contact of an edge (a wire, a beam) with a surface, by penalty.
 
-TEMPLATE (beam contact, December 2026). Structure for discussion, not
-final. Design note: docs/design/beams.md, section 12.
+Design note: docs/design/beams.md, section 12.
 
 FEBio counterpart
-    None as an interface. FEBio's contact between an edge and a surface is
-    the edge-to-surface contact potential (contact/edge_to_surface.py); its
-    sliding interfaces (`sliding-elastic`, FESlidingElasticInterface, and
+    None as an interface of its own type. FEBio's contact between an edge
+    and a surface is the edge-to-surface contact potential
+    (contact/edge_to_surface.py) and the `edge-to-surface sliding contact`
+    (FEEdgeToSurfaceSlidingContact, contact/edge_to_surface_sliding.py),
+    which the run choice edge_contact="closest" runs as this form; its
+    other sliding interfaces (`sliding-elastic`, FESlidingElasticInterface, and
     the node-on-facet one) are between two surfaces of facets, and a beam
     has none. This is what `sliding-elastic` does, frictionless and in
     compression only, with an edge in place of the primary surface: a
@@ -51,11 +53,10 @@ The interface
     the plane on the other). With a radius rho above 0 the rule acts on the
     side of the wire too (0 < h < rho): a wire that meets the rim edge-on is
     pushed along the facet's normal, and one with rho above `rim_width`
-    overlaps the edge by up to rho - rim_width before a force. The signed
-    distance to the rim edge (what was here before December 7, 2026) jumped
-    by twice the distance from the rim where a point crossed the plane: a
-    wire held behind the end of a tube it never touched
-    (docs/design/beams.md, Robustness).
+    overlaps the edge by up to rho - rim_width before a force. A signed
+    distance to the rim edge would jump by twice the distance from the rim
+    where a point crosses the plane, and hold a wire behind the end of a
+    tube it never touches (docs/design/beams.md, Robustness).
 
     Compression only: a point with a positive gap carries nothing (FEBio's
     `tension` 0). No friction: the force is along n, and the point slides

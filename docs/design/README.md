@@ -67,7 +67,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Superelastic nitinol | [nitinol.md](nitinol.md) | [NT1 to NT10](nitinol.md#9-decision-points) | Built: history, its gradients, the uniaxial law on trusses and beams. Not started: the three-dimensional law on solids |
 | Elements: solids and shells | [elements.md](elements.md) | [E1 to E8](elements.md#7-decision-points) | Built |
 | Trusses and springs, chordae | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points), [C12 to C14](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) | Built |
-| Beams | [beams.md](beams.md) | [BM1 to BM4](beams.md#7-decision-points) | Built: `linear-beam`, `invariant-beam`, fiber sections, contact of an edge with a surface. Design only: friction of a wire |
+| Beams | [beams.md](beams.md) | [BM1 to BM6](beams.md#7-decision-points) | Built: `linear-beam`, `invariant-beam`, fiber sections, contact of an edge with a surface, friction of a wire on FEBio's edge contact |
 | Contact: the laws and interfaces | [contact.md](contact.md) | [N1 to N7](contact.md#decision-points) | Built, in penalty forms |
 | Contact in a run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Built |
 | Shape enforcement | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Built |
