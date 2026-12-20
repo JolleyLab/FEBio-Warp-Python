@@ -215,7 +215,7 @@ flowchart LR
 
 - **Cost.** One linear solve and one reverse pass, whatever the number of parameters. The Newton iterations are not recorded.
 - **One implementation of each term.** The reverse pass runs the forward `update` and `residual` kernels under `wp.Tape`. Those are written for reverse mode; `linearize` is separate and never taped.
-- **Parameters are device arrays.** Each term lists its own (`Term.parameters()`), as the material layer already provides. A term may also state which entries an array with one row per element acts on (`Term.parameter_entries`, optional; trusses and springs do): the forward sensitivities use it to difference the residual once for several parameters ([sensitivity.md](sensitivity.md), section 11, decision F7).
+- **Parameters are device arrays.** Each term lists its own (`Term.parameters()`), as the material layer already provides. A term may also state which entries an array with one row per element acts on (`Term.parameter_entries`, optional; trusses and springs do): the forward sensitivities use it to difference the residual once for several parameters ([sensitivity.md](sensitivity.md), section 11, sensitivity.md F7).
 - **Two ways in.** `parameter_gradient` takes dJ/du as an array. `solve_on_tape` registers the solve on a tape as one step, so kernels before and after it are differentiated by Warp as usual.
 
 ### The tangent the adjoint needs
@@ -357,7 +357,7 @@ The table is the plan as first written. Built since, each as its row says and de
 
 ### Augmentation: the hook of a term
 
-Added December 2, 2026 (Handoff K; decision R4 of the rigid bodies note, taken by MJ: one loop, built once, for every augmented term). The loop itself came with the prestrain constraints ([prestrain_constraints.md](prestrain_constraints.md), section 2); this makes a term part of it by one method.
+Added December 2, 2026 (Handoff K; rigid_bodies.md R4, taken by MJ: one loop, built once, for every augmented term). The loop itself came with the prestrain constraints ([prestrain_constraints.md](prestrain_constraints.md), section 2); this makes a term part of it by one method.
 
 FEBio (`FENewtonSolver::DoAugmentations`, called from `FESolidSolver2::Quasin` when the iteration of a time step has converged; `FESolver::Augment`), at `e4df3f8`:
 

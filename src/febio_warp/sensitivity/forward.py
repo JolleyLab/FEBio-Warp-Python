@@ -46,7 +46,7 @@ How dR/dp dp is formed
     for one lambda, not dR/dp dp for one dp. The difference is exact to
     round-off where the residual is linear in the parameter (a pressure, a
     modulus, an area) and of second order in h otherwise; `stencil=4` uses
-    four evaluations and is of fourth order (decision F1 of the note).
+    four evaluations and is of fourth order (sensitivity.md F1).
     Directions whose terms state that they act on no free entry in common
     (`Term.parameter_entries`: the rest lengths of chords with no free node
     in common) are moved together and share the evaluations (`share`).

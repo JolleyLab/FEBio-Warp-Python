@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The augmentation hook of a term, `Term.augment`, in the Newton loop.
 
-DRAFT (Handoff K, December 2026; decision R4 of the rigid bodies note).
+DRAFT (Handoff K, December 2026; rigid_bodies.md R4).
 
 FEBio counterpart: FENewtonSolver::DoAugmentations, which FESolidSolver2::Quasin
 calls when the iteration of a time step has converged, and FESolver::Augment,
