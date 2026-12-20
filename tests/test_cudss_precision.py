@@ -1,0 +1,364 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""FP32 factors, the refinement and the symmetric type of the cuDSS solvers
+(solvers/linear/cudss.py: FACTOR_DTYPE, REFINE, `symmetric`). Needs
+nvmath-python, CuPy and a CUDA device; skipped otherwise, but for the
+refusals, which run anywhere.
+
+    agreement   an FP32 solve of a solid's tangent passes its own guard
+                (row-wise backward error, measured here in FP64 on the
+                host, at most cudss.FP32_ROWWISE_TOL) and agrees with the
+                FP64 solve to within what that guard allows, for every
+                cuDSS method, with and without the refinement
+    refinement  on a badly scaled matrix (D K D, D from 1e-4 to 1e4) one
+                step of refinement in FP64 lowers both the backward and the
+                forward error of an FP32 solve
+    choices     `run(factor_dtype=..., refine=...)`, a run file and the
+                command line reach the solvers the run makes: their
+                precision and refinement, the pivot epsilon cuDSS reads
+                back, the line of the log, and the module's settings after
+                the run; FP64 without refinement, the default, says nothing
+    symmetric   the symmetric type (LDL^T) solves a symmetric tangent as
+                the general one does, and refuses a matrix that is not
+                symmetric
+    refusals    a factor_dtype or refine that is not one of the values, and
+                FP32 factors with a solver that is not cuDSS's
+
+Tolerances: the FP64 solve against the host solve to 1e-8 of the largest
+entry (test_cudss_guard.TOLERANCE); the FP32 solve against the FP64 one to
+1e-5 of the largest entry without refinement and 1e-9 with one step,
+measured 2.7e-7 and 6.8e-14 on this tangent with each method (December 19,
+2026, cuDSS 1.0.0, Quadro RTX 8000).
+"""
+
+import contextlib
+import io
+import pathlib
+import tempfile
+import unittest
+
+import numpy as np
+import warp as wp
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from test_cudss_failure import forget_solvers, needs_cudss
+from test_cudss_guard import DIRECT, INPUTS, scaled
+
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.solvers.linear.warp_linear import cudss_factors, factor, solve, sparse_host_solve
+
+wp.config.quiet = True
+
+#: A solid with a traction: a tangent of moderate condition, so that FP32
+#: factors give a forward error well below 1.
+SOLID = INPUTS / "bk_traction_hex8.feb"
+#: The FP32 solution against the FP64 one, relative to the largest entry,
+#: by the steps of refinement.
+FP32_AGREEMENT = {0: 1e-5, 1: 1e-9}
+METHODS = DIRECT + ("cudss-reuse",)
+
+
+def solid_matrix():
+    """The constrained tangent of SOLID at its first state, and its System."""
+    import warp.sparse as wps
+
+    system = build_system(read_feb(SOLID), device=DEVICE)
+    state = system.state()
+    system.update(state)
+    system.tangent(state)
+    return wps.bsr_copy(system.constrained_matrix()), system
+
+
+def host_csr(A):
+    """A as a SciPy CSR matrix (FP64)."""
+    import scipy.sparse as sp
+
+    return sp.bsr_matrix(
+        (A.values.numpy()[: A.nnz_sync()], A.columns.numpy()[: A.nnz_sync()], A.offsets.numpy()[: A.nrow + 1]),
+        shape=(3 * A.nrow, 3 * A.ncol),
+    ).tocsr()
+
+
+def rowwise(M, x, b):
+    """The largest row-wise backward error of x for M x = b, in FP64 on the host (0/0 as 0)."""
+    r = np.abs(M @ x - b)
+    s = abs(M) @ np.abs(x) + np.abs(b)
+    ratio = np.divide(r, s, out=np.zeros_like(r), where=s > 0)
+    return float(ratio.max())
+
+
+def flat(x):
+    return x.numpy().reshape(-1)
+
+
+@needs_cudss
+class Fp32Agreement(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.A, cls.system = solid_matrix()
+        cls.M = host_csr(cls.A)
+        rng = np.random.default_rng(7)
+        cls.b = wp.array(rng.standard_normal((cls.system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        cls.host = sparse_host_solve(cls.A, cls.b, "direct").reshape(-1)
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def test_fp32_agrees_with_fp64_within_its_guard(self):
+        from febio_warp.solvers.linear import cudss
+
+        scale = np.abs(self.host).max()
+        for method in METHODS:
+            x64 = flat(solve(self.A, self.b, method)[0])
+            np.testing.assert_allclose(x64, self.host, rtol=0, atol=1e-8 * scale, err_msg=method)
+            for refine in (0, 1):
+                with self.subTest(method=method, refine=refine):
+                    forget_solvers()
+                    with cudss_factors("float32", refine):
+                        x32 = flat(solve(self.A, self.b, method)[0])
+                    tol = cudss.FP32_ROWWISE_TOL if refine else cudss.FP32_ROWWISE_TOL_UNREFINED
+                    self.assertLessEqual(rowwise(self.M, x32, flat(self.b)), tol)
+                    self.assertLessEqual(cudss.STATS["rowwise_max"], tol)
+                    self.assertEqual(cudss.STATS["refined_solves"], 0, "FP32 factors are not refined by the test")
+                    np.testing.assert_allclose(x32, x64, rtol=0, atol=FP32_AGREEMENT[refine] * scale)
+
+    def test_several_columns_as_one(self):
+        """back_solve_many on FP32 factors gives each column's back_solve."""
+        B = np.stack([self.b.numpy(), 2.0 * self.b.numpy()])
+        for method in DIRECT:
+            with self.subTest(method=method), cudss_factors("float32", 1):
+                forget_solvers()
+                held = factor(self.A, method)
+                one = flat(held.back_solve(self.b))
+                many = held.back_solve_many(wp.array(B, dtype=wp.vec3d, device=DEVICE)).numpy().reshape(2, -1)
+                scale = np.abs(one).max()
+                np.testing.assert_allclose(many[0], one, rtol=0, atol=1e-5 * scale)
+                np.testing.assert_allclose(many[1], 2.0 * one, rtol=0, atol=1e-5 * scale)
+
+
+@needs_cudss
+class RefinementOnABadlyScaledMatrix(unittest.TestCase):
+    """D K D with D = 10^u, u uniform in [-4, 4] per unknown: the scaling
+    of cudss.scale_held equilibrates it, and one refinement in FP64 lowers
+    the row-wise backward error and the forward error of FP32 factors by an
+    order of magnitude or more (measured: about 1e-7 to 1e-10 row-wise,
+    1e-5 to 1e-8 forward)."""
+
+    @classmethod
+    def setUpClass(cls):
+        A, system = solid_matrix()
+        rng = np.random.default_rng(3)
+        cls.A = scaled(A, 10.0 ** rng.uniform(-4.0, 4.0, 3 * A.nrow))
+        cls.M = host_csr(cls.A)
+        cls.b = wp.array(rng.standard_normal((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        cls.host = sparse_host_solve(cls.A, cls.b, "direct").reshape(-1)
+
+    def tearDown(self):
+        forget_solvers()
+
+    def test_refine_1_beats_refine_0(self):
+        for method in DIRECT:
+            errors = {}
+            for refine in (0, 1):
+                forget_solvers()
+                with cudss_factors("float32", refine):
+                    x = flat(solve(self.A, self.b, method)[0])
+                errors[refine] = (
+                    rowwise(self.M, x, flat(self.b)),
+                    np.abs(x - self.host).max() / np.abs(self.host).max(),
+                )
+            with self.subTest(method=method, errors=errors):
+                self.assertLess(errors[1][0], errors[0][0] / 10)
+                self.assertLess(errors[1][1], errors[0][1] / 10)
+
+
+def call(argv):
+    from febio_warp.__main__ import main
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(argv)
+    return code, out.getvalue()
+
+
+@needs_cudss
+class ChoicesReachTheSolver(unittest.TestCase):
+    """The run's choices reach the solvers it makes, and are restored after it."""
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def made(self):
+        """Every solver the two caches keep."""
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+
+        return list(cudss._SOLVERS.values()) + list(cudss_reuse._SOLVERS.values())
+
+    def test_run(self):
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        cases = (
+            ("float32", 0, "FP32 factors, no refinement", 1e-5),
+            ("float32", 1, "FP32 factors, 1 refinement in FP64", 1e-5),
+            ("float64", 1, "FP64 factors, 1 refinement in FP64", 1e-13),
+        )
+        for method in METHODS:
+            for factor_dtype, refine, label, epsilon in cases:
+                with self.subTest(method=method, factor_dtype=factor_dtype, refine=refine):
+                    forget_solvers()
+                    system = build_system(read_feb(SOLID), device=DEVICE)
+                    lines = []
+                    run(system, log=lines.append, linear_solver=method, factor_dtype=factor_dtype, refine=refine)
+                    self.assertIn(f'linear solver "{method}": {label}', lines)
+                    self.assertEqual((cudss.FACTOR_DTYPE, cudss.REFINE), ("float64", 0), "restored after the run")
+                    solvers = self.made()
+                    self.assertEqual(len(solvers), 1)
+                    solver = solvers[0]
+                    self.assertEqual((solver.factor_dtype, solver.refine), (factor_dtype, refine))
+                    self.assertEqual(solver.factor_matrix.dtype, np.dtype(factor_dtype))
+                    config = _cudss_backend.read_config(solver.solver)
+                    np.testing.assert_allclose(config["PIVOT_EPSILON"], epsilon, rtol=1e-12)
+                    cudss.assert_pinned(solver.solver)
+        forget_solvers()
+        lines = []
+        run(build_system(read_feb(SOLID), device=DEVICE), log=lines.append, linear_solver="cudss")
+        self.assertFalse([line for line in lines if "factors" in line], "the default says nothing")
+        self.assertEqual(self.made()[0].factor_dtype, "float64")
+
+    def test_run_file_and_command_line(self):
+        """A run file's keys, and the command line after them."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            path.write_text(
+                f'input = "{SOLID}"\ndevice = "{DEVICE}"\nlinear_solver = "cudss-lazy"\n'
+                'factor_dtype = "float32"\nrefine = 1\n'
+            )
+            code, text = call(["run", str(path), "-o", str(pathlib.Path(tmp) / "p.xplt")])
+            self.assertEqual(code, 0, text)
+            self.assertIn('linear solver "cudss-lazy": FP32 factors, 1 refinement in FP64', text)
+            code, text = call(["run", str(path), "--refine", "0", "-o", str(pathlib.Path(tmp) / "q.xplt")])
+            self.assertEqual(code, 0, text)
+            self.assertIn('linear solver "cudss-lazy": FP32 factors, no refinement', text)
+            code, text = call(
+                [
+                    "run",
+                    str(SOLID),
+                    "--device",
+                    DEVICE,
+                    "--factor-dtype",
+                    "float32",
+                    "-o",
+                    str(pathlib.Path(tmp) / "r.xplt"),
+                ]
+            )
+            self.assertEqual(code, 0, text)
+            self.assertIn('linear solver "cudss": FP32 factors, no refinement', text)
+
+
+@needs_cudss
+class Symmetric(unittest.TestCase):
+    """The symmetric indefinite type (LDL^T, SYMMETRIC, the LOWER view) of
+    both solver classes, in FP64 and FP32."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.A, cls.system = solid_matrix()
+        rng = np.random.default_rng(11)
+        cls.b = wp.array(rng.standard_normal((cls.system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        cls.host = sparse_host_solve(cls.A, cls.b, "direct").reshape(-1)
+
+    def solvers(self, **options):
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+
+        yield "CudssSolver", cudss.CudssSolver(self.A, symmetric=True, **options)
+        yield (
+            "PaddedCudssSolver",
+            cudss_reuse.PaddedCudssSolver(self.A.nrow, self.A.values.device, symmetric=True, **options),
+        )
+        yield (
+            "LazyCudssSolver",
+            cudss_reuse.LazyCudssSolver(self.A.nrow, self.A.values.device, symmetric=True, **options),
+        )
+
+    def test_solves_as_the_general_type(self):
+        from febio_warp.solvers.linear import cudss
+
+        scale = np.abs(self.host).max()
+        for factor_dtype, atol in (("float64", 1e-8), ("float32", FP32_AGREEMENT[1])):
+            for name, solver in self.solvers(factor_dtype=factor_dtype, refine=1):
+                with self.subTest(solver=name, factor_dtype=factor_dtype):
+                    try:
+                        solver.factor(self.A)
+                        x = flat(solver.back_solve(self.b))
+                        self.assertTrue(solver.solver.pinned["symmetric"])
+                        cudss.assert_pinned(solver.solver)
+                    finally:
+                        solver.close()
+                    np.testing.assert_allclose(x, self.host, rtol=0, atol=atol * scale)
+
+    def test_a_matrix_that_is_not_symmetric_is_refused(self):
+        from test_cudss_guard import block_rows, with_values
+
+        rows, cols, nnz = block_rows(self.A)
+        values = self.A.values.numpy().copy()
+        off = np.flatnonzero(rows != cols)
+        k = int(off[np.argmax(np.abs(values[off]).max(axis=(1, 2)))])
+        values[k] *= 1.01  # the largest off-diagonal block, not its mirror
+        B = with_values(self.A, values)
+        many = wp.array(np.stack([self.b.numpy()] * 2), dtype=wp.vec3d, device=DEVICE)
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+
+        with self.subTest(solver="CudssSolver", when="analysis"):
+            with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix"):
+                cudss.CudssSolver(B, symmetric=True)
+        for kind in (cudss_reuse.PaddedCudssSolver, cudss_reuse.LazyCudssSolver):
+            solver = kind(self.A.nrow, self.A.values.device, symmetric=True)
+            with self.subTest(solver=kind.__name__, when="analysis"):
+                try:
+                    with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix"):
+                        solver.factor(B)
+                finally:
+                    solver.close()
+        for name, solver in self.solvers():
+            with self.subTest(solver=name, when="several right-hand sides"):
+                try:
+                    solver.factor(self.A)  # symmetric: accepted
+                    solver.factor(B)  # checked every cudss.SYMMETRY_EVERY factorizations only
+                    with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix"):
+                        solver.back_solve_many(many)
+                finally:
+                    solver.close()
+
+
+class Refusals(unittest.TestCase):
+    """Run anywhere: the values, and FP32 factors with a solver that is not cuDSS's."""
+
+    def test_values(self):
+        from febio_warp.solvers.linear import cudss
+
+        for factor_dtype, refine in (("float16", 0), ("float32", 2), ("float64", True)):
+            with self.subTest(factor_dtype=factor_dtype, refine=refine), self.assertRaises(ValueError):
+                cudss.check_factor_options(factor_dtype, refine)
+
+    def test_not_a_cudss_solver(self):
+        system = build_system(read_feb(SOLID), device="cpu")
+        with self.assertRaisesRegex(ValueError, "choices of the cuDSS linear solvers"):
+            run(system, linear_solver="direct", factor_dtype="float32")
+        with self.assertRaisesRegex(ValueError, "choices of the cuDSS linear solvers"):
+            run(system, linear_solver="direct", refine=1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            path.write_text(f'input = "{SOLID}"\nlinear_solver = "direct"\nfactor_dtype = "float32"\n')
+            code, text = call(["run", str(path)])
+            self.assertEqual(code, 2)
+            self.assertIn("choices of the cuDSS linear solvers", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

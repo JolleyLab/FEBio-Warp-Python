@@ -36,6 +36,10 @@
                     a contact point writes to the nodes of its facet in a
                     loop, which Warp cannot bound when it compiles the kernel)
     --cudss-deterministic   cuDSS's deterministic mode
+    --factor-dtype D  the precision of a cuDSS solver's factors: "float64"
+                    (the default) or "float32" (`run(factor_dtype=...)`)
+    --refine N      steps of refinement in FP64 of every cuDSS back-solve,
+                    0 (the default) or 1 (`run(refine=...)`)
     --max-records N see --deterministic
     --save FILE     the final displacement, stresses and principal strains,
                     and the iterations per step (.npz)
@@ -79,6 +83,8 @@ def main(argv=None):
     parser.add_argument("--deterministic", action="store_true")
     parser.add_argument("--max-records", type=int, default=8)
     parser.add_argument("--cudss-deterministic", action="store_true")
+    parser.add_argument("--factor-dtype", default="float64", choices=["float64", "float32"])
+    parser.add_argument("--refine", type=int, default=0, choices=[0, 1])
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
     args = parser.parse_args(argv)
@@ -169,7 +175,9 @@ def main(argv=None):
     stopped = None
     results = None
     try:
-        results = run(system, log=log, linear_solver=args.linear_solver)
+        results = run(
+            system, log=log, linear_solver=args.linear_solver, factor_dtype=args.factor_dtype, refine=args.refine
+        )
     except (SolveError, RuntimeError, NotImplementedError) as err:
         # A run that stops is a result too: a step that fails at the smallest
         # step size, or a kernel Warp's deterministic mode refuses.
@@ -196,6 +204,8 @@ def main(argv=None):
         timing=args.timing,
         deterministic=args.deterministic,
         cudss_deterministic=args.cudss_deterministic,
+        factor_dtype=args.factor_dtype,
+        refine=args.refine,
         wall=round(wall, 2),
         failed_steps=failed[0],
         stopped=stopped,

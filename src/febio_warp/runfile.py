@@ -9,6 +9,8 @@ A run file is TOML::
     preset = "febio_warp"  # one of the presets, or left out (the defaults)
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"
+    factor_dtype = "float64"  # "float32": FP32 factors of a cuDSS solver, for exploration; --factor-dtype
+    refine = 0  # 1: one refinement step in FP64 of every cuDSS back-solve; --refine
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -61,6 +63,8 @@ KEYS = {
     "preset",
     "device",
     "linear_solver",
+    "factor_dtype",
+    "refine",
     "output",
     "reference",
     "choices",
@@ -83,6 +87,10 @@ class RunFile:
     choices: dict = field(default_factory=dict)
     device: str = "auto"
     linear_solver: str = "auto"
+    #: The precision of a cuDSS solver's factors and its refinement steps
+    #: (solvers/linear/cudss.py, FACTOR_DTYPE and REFINE); None: not given.
+    factor_dtype: str | None = None
+    refine: int | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -160,6 +168,10 @@ def load(path) -> RunFile:
     for name in ("input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output", "reference"):
         if name in data and not isinstance(data[name], str):
             raise RunFileError(f"{path}: {name} must be a string")
+    if "factor_dtype" in data and data["factor_dtype"] not in ("float64", "float32"):
+        raise RunFileError(f'{path}: factor_dtype must be "float64" or "float32"')
+    if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1)):
+        raise RunFileError(f"{path}: refine must be 0 or 1")
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")
@@ -217,6 +229,8 @@ def load(path) -> RunFile:
         choices=choices,
         device=str(data.get("device", "auto")),
         linear_solver=str(data.get("linear_solver", "auto")),
+        factor_dtype=data.get("factor_dtype"),
+        refine=data.get("refine"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,

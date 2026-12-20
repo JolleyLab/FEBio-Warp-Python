@@ -95,7 +95,14 @@ from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult, StepCounts
-from ..solvers.linear.warp_linear import check_available, is_registered, resolve
+from ..solvers.linear.warp_linear import (
+    CUDSS_METHODS,
+    check_available,
+    check_cudss_factors,
+    cudss_factors,
+    is_registered,
+    resolve,
+)
 from ..solvers.nonlinear.newton import (
     QN_METHODS,
     STATS,
@@ -2000,6 +2007,8 @@ def run(
     start: State | None = None,
     on_state=None,
     results: Results | None = None,
+    factor_dtype: str | None = None,
+    refine: int | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -2059,6 +2068,16 @@ def run(
     CudssUnavailable); no method falls back on a dense matrix. To ask before
     the model is built: `check_linear_solver(None, linear_solver, nonlinear)`.
 
+    factor_dtype, refine: the precision of the factors of a cuDSS linear
+    solver ("float64", or "float32" for exploration) and the steps of
+    refinement with an FP64 residual of every back-solve (0 or 1), for the
+    solves of this run (warp_linear.cudss_factors; solvers/linear/cudss.py,
+    FACTOR_DTYPE and REFINE). None keeps the module's setting: "float64"
+    and 0 unless changed. Other than those defaults, the linear solver must
+    be a cuDSS method, and the log says which ("FP32 factors, no
+    refinement"). FP32 factors are for exploration: a result to report is
+    made with FP64 (docs/design/linear_solve.md, "FP32 factors").
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -2077,6 +2096,8 @@ def run(
     say = log or (lambda *_: None)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
+    used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
+    check_cudss_factors(used, factor_dtype, refine)
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.
@@ -2098,7 +2119,10 @@ def run(
     resumed = check_start(system, start) if start is not None else None
     run_state = {"last": start, "attempt": None}
     try:
-        _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
+        with cudss_factors(factor_dtype, refine) as label:
+            if used in CUDSS_METHODS and label != "FP64 factors, no refinement":
+                say(f'linear solver "{used}": {label}')
+            _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
     except BaseException as exc:
         # Every exit that is not a normal end hands back the last converged
         # State and what the run had, and the exception goes on.

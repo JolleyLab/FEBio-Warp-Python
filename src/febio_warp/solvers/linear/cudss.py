@@ -33,8 +33,21 @@ leaves the device: the Warp arrays are viewed by CuPy without a copy.
 
 The matrix type is GENERAL: the tangent can be non-symmetric (follower
 pressure) and indefinite (slack or compressed chords), and with the SPD type
-cuDSS returns NaN on an indefinite matrix without raising. A symmetric type
-would halve the work where it applies; that choice is left to decision L4.
+cuDSS returns NaN on an indefinite matrix without raising. The symmetric
+indefinite type (LDL^T, SYMMETRIC with the LOWER view) is an option of the
+solver classes (`symmetric=True`), for a caller whose matrices are
+symmetric; the class checks that they are. No method of a run uses it
+(decision L4).
+
+The factors are FP64 by default. FP32 factors (FACTOR_DTYPE "float32") are
+a choice of a run, for exploration: the matrix is scaled in FP64 and a
+float32 copy is factored, while the residual, the backward error test and
+the refinement (REFINE) stay in FP64 (docs/design/linear_solve.md, "Rules
+for every cuDSS solver").
+
+Every cuDSS solver of this package, and of a package built on it, is made
+by `make_solver`, the one call of nvmath-python's constructor, which pins
+every setting (`pin_settings`); `assert_pinned` reads them back.
 
 Not here yet: the transpose solve for the adjoint from the same factors
 (cuDSS 1.0 has it; nvmath-python 1.1.0 does not expose it), and any use of
@@ -103,6 +116,126 @@ SETTINGS = {
     "FACTORIZATION_ALG": 0,  # FactorizationAlg.DEFAULT
     "SOLVE_ALG": 0,  # SolveAlg.DEFAULT
 }
+
+#: The pivot epsilon of FP32 factors: cuDSS's own default in single
+#: precision (its documentation, "pivot epsilon": 1e-5 in single and 1e-13
+#: in double precision), read back from an unpinned FP32 solver after its
+#: factorization (December 19, 2026, cuDSS 1.0.0). An absolute value, which
+#: means the same on every model because the matrix is scaled first
+#: (`scale_held`). SETTINGS' 1e-13 is that of FP64 factors.
+PIVOT_EPSILON_FP32 = 1.0e-5
+
+#: What the parameters `pin_settings` does not set read back from a factored
+#: solver of this package (cuDSS 1.0.0, nvmath-python 1.1.0, December 19,
+#: 2026): cuDSS's defaults, but for HOST_NTHREADS, DEVICE_COUNT and
+#: DEVICE_INDICES, which depend on how the solver was made. DEVICE_INDICES
+#: reads 0 on either card: one device, the one the solver runs on, not its
+#: ordinal. With `pin_settings`' values, the whole table a solver must read
+#: back (`expected_config`).
+READ_BACK = {
+    "DEVICE_COUNT": 1,
+    "DEVICE_INDICES": 0,
+    "HOST_NTHREADS": -1,
+    "HYBRID_DEVICE_MEMORY_LIMIT": -1,
+    "IR_TOL": 0.0,
+    "MAX_LU_NNZ": -1,
+    "ND_NLEVELS": 10,
+    "ND_UBFACTOR": 20,
+    "SCHUR_MODE": 0,
+    "SOLVE_MODE": 0,
+    "UBATCH_INDEX": -1,
+    "UBATCH_SIZE": 1,
+    "USE_CUDA_REGISTER_MEMORY": 1,
+    "DETERMINISTIC_MODE": 0,
+}
+
+#: The precision of the factors of the solvers made from here on, in this
+#: module and in cudss_reuse.py: "float64", the default, or "float32" (a
+#: choice of a run: `run(factor_dtype=...)`, `factor_dtype` of a run file,
+#: `--factor-dtype`). With "float32" the matrix is scaled in FP64
+#: (`scale_held`), a float32 copy of it is factored, and every solution is
+#: tested in FP64 against the FP64 scaled matrix, with the thresholds of
+#: FP32 factors (`guard_thresholds`). For exploration: the backward error
+#: test does not bound the forward error, which on an ill-conditioned
+#: tangent (a thin shell, tests/test_cudss_precision.py) was tens of
+#: percent with FP32 factors, where Newton's FP64 residual is what keeps a
+#: run on its solution. A result to report is made with FP64.
+FACTOR_DTYPE = "float64"
+FACTOR_DTYPES = ("float64", "float32")
+#: Steps of iterative refinement after every direct back-solve, before the
+#: backward error test: x += M^-1 (b - M x), the residual in FP64 against
+#: the FP64 matrix, the correction on the factors at hand. 0, the default,
+#: or 1. A choice of a run as FACTOR_DTYPE is (`refine`, `--refine`).
+#: Independent of the one refinement the backward error test makes of a
+#: failing FP64 solution (`check`).
+REFINE = 0
+REFINES = (0, 1)
+
+#: The backward error test with FP32 factors and one refinement (REFINE 1;
+#: `guard_thresholds`): a solution is refused when a row's backward error
+#: exceeds this, after the refinement, and it is not refined by the test.
+#: Recorded on every solve of Parametric_Mitral, P2Prolapse_Mitral,
+#: Dilation_Mitral and tv_small_deploy (`febio_warp` preset, "cudss",
+#: 4,560 solves; cuDSS 1.0.0, Quadro RTX 8000, December 19, 2026): at most
+#: 2.1e-8 after one step, where a singular solve sits near 1; FP64's 1e-6
+#: and its near miss at 1e-9 would refuse or refine healthy FP32 solves.
+FP32_ROWWISE_TOL = 1.0e-4
+#: The same without refinement (REFINE 0). Recorded on the same solves: at
+#: most 4.1e-5 (tv_small_deploy, 9 of its 460 solves above 1e-5; the
+#: valves 2.8e-6 at most), so 1e-4 would sit within a factor 2.5 of a
+#: healthy solve; 1e-3 is 25 times above the largest and three decades
+#: below a singular one (docs/design/linear_solve.md, "FP32 factors"). A
+#: run made so says "FP32 factors, no refinement" in its log.
+FP32_ROWWISE_TOL_UNREFINED = 1.0e-3
+
+#: The symmetric type (`symmetric=True`) factors the lower triangle only, so
+#: a matrix that is not symmetric would be solved wrong without a sign: its
+#: symmetry ||M - M^T||_F / ||M||_F is checked at each analysis, at every
+#: SYMMETRY_EVERY-th factorization and before several right-hand sides on
+#: the same factors, and a matrix above SYMMETRY_TOL is refused
+#: (ValueError). The backward error test, against the full matrix, catches
+#: a larger asymmetry at every solve as well.
+SYMMETRY_TOL = 1.0e-10
+SYMMETRY_EVERY = 20
+
+
+def settings_key() -> tuple:
+    """The settings a kept solver was made with, appended to the key of
+    every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
+    any of a package built on them), so that a solver made under one
+    setting is not handed out under another: MATCHING, DETERMINISTIC,
+    FACTOR_DTYPE and REFINE. A new setting is added here, once."""
+    return (MATCHING, DETERMINISTIC, FACTOR_DTYPE, REFINE)
+
+
+def check_factor_options(factor_dtype: str, refine: int) -> None:
+    """Raise ValueError unless `factor_dtype` is in FACTOR_DTYPES and
+    `refine` in REFINES."""
+    if factor_dtype not in FACTOR_DTYPES:
+        raise ValueError(f"factor_dtype is {factor_dtype!r}; it is one of {', '.join(FACTOR_DTYPES)}")
+    if isinstance(refine, bool) or refine not in REFINES:
+        raise ValueError(f"refine is {refine!r}; it is one of {', '.join(map(str, REFINES))}")
+
+
+def guard_thresholds(factor_dtype: str, refine: int) -> tuple:
+    """(rowwise_tol, near_tol, guard_refines) of the backward error test
+    (`check`) of a solver with factors of `factor_dtype` and `refine` steps
+    of refinement: FP64's ROWWISE_TOL and NEAR_TOL with the test's own
+    refinement; for FP32 factors FP32_ROWWISE_TOL (after a refinement) or
+    FP32_ROWWISE_TOL_UNREFINED, with no near miss and no refinement by the
+    test."""
+    if factor_dtype == "float64":
+        return ROWWISE_TOL, NEAR_TOL, True
+    tol = FP32_ROWWISE_TOL if refine > 0 else FP32_ROWWISE_TOL_UNREFINED
+    return tol, tol, False
+
+
+def precision_label(factor_dtype: str, refine: int) -> str:
+    """How a run's log names its factors: "FP32 factors, no refinement",
+    "FP32 factors, 1 refinement in FP64", and the same for FP64."""
+    head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
+    return head + (", no refinement" if refine == 0 else f", {refine} refinement in FP64")
+
 
 #: Set once the one-column path of the deterministic mode has been reported.
 _said_one_column = False
@@ -379,10 +512,11 @@ def scale_held(owner, matrix) -> None:
     STATS["seconds_scale"] += time.perf_counter() - t
 
 
-def _measure(owner, matrix, X, B, rowwise: bool):
-    """One launch of `_backward_error_rows` and one read to the host.
-    Returns the host buffer (counts[0:3], then maxima; see the kernel) and
-    the largest normwise error over the columns."""
+def _measure(owner, matrix, X, B, rowwise: bool, tol: float, near: float):
+    """One launch of `_backward_error_rows` and one read to the host, with
+    the thresholds `tol` and `near`. Returns the host buffer (counts[0:3],
+    then maxima; see the kernel) and the largest normwise error over the
+    columns."""
     n = matrix.shape[0]
     k = 1 if X.ndim == 1 else X.shape[1]
     device = owner.device
@@ -403,7 +537,7 @@ def _measure(owner, matrix, X, B, rowwise: bool):
         _backward_error_rows,
         dim=(n, k),
         inputs=[n, views[1], views[2], views[3], _view(x, wp.float64, device), _view(b, wp.float64, device)]
-        + [wp.float64(ROWWISE_TOL), wp.float64(NEAR_TOL), int(rowwise)],
+        + [wp.float64(tol), wp.float64(near), int(rowwise)],
         outputs=[out[:3], out[3:]],
         device=device,
     )
@@ -424,6 +558,11 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
     X += M^-1 (B - M X), all columns at once, and tested again (the
     substitution of the refinement is not itself tested). A non-finite X is
     not refined.
+
+    The thresholds are the solver's, where it has them (`owner.rowwise_tol`,
+    `owner.near_tol`, and `owner.guard_refines`, False for FP32 factors,
+    which the test does not refine; `guard_thresholds`), and the module's
+    otherwise.
 
     Args:
         owner: The solver object (CudssSolver or cudss_reuse.PaddedCudssSolver);
@@ -450,7 +589,10 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
     t = time.perf_counter()
     n = matrix.shape[0]
     k = 1 if X.ndim == 1 else X.shape[1]
-    host, normwise = _measure(owner, matrix, X, B, rowwise)
+    tol = getattr(owner, "rowwise_tol", ROWWISE_TOL)
+    near = getattr(owner, "near_tol", NEAR_TOL)
+    refine = refine and getattr(owner, "guard_refines", True)
+    host, normwise = _measure(owner, matrix, X, B, rowwise, tol, near)
     refined = False
     if (host[0] > 0 or host[1] > 0) and rowwise and refine and host[2] == 0:
         # Finite, and failing or a near miss: one step of iterative
@@ -459,13 +601,13 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
 
         before = float(host[3])
         R = cp.asfortranarray((B - matrix @ X).reshape(n, k, order="F"))
-        DX = _cudss_backend.solve_columns(owner.solver, R)
+        DX = substitute_columns(owner, R)
         X += DX.reshape(X.shape, order="F")
         STATS["refined_solves"] += 1
         STATS["refined_columns"] += k
         STATS["refined_rowwise_max"] = max(STATS["refined_rowwise_max"], before)
         refined = True
-        host, normwise = _measure(owner, matrix, X, B, rowwise)
+        host, normwise = _measure(owner, matrix, X, B, rowwise, tol, near)
     STATS["checked_columns"] += k
     if host[0] == 0:
         if rowwise:  # of the direct solves only; a Krylov solution is held normwise
@@ -480,7 +622,7 @@ def check(owner, matrix, X, B, rowwise: bool = True, refine: bool = True) -> flo
             f"cuDSS's solution fails the backward error test in {int(host[0])} of {n * k} rows"
             + (" after one step of refinement" if refined else "")
             + f", {int(host[2])} of them not finite (largest finite row-wise error {host[3]:.3g}, "
-            f"limit {ROWWISE_TOL:g})"
+            f"limit {tol:g})"
             if rowwise
             else f"the solution is not finite in {int(host[2])} of {n * k} rows"
         )
@@ -506,25 +648,164 @@ def count_pivots(solver) -> None:
         )
 
 
-def pin_settings(solver, reordering: str | None = None, host_threads: int | None = None) -> None:
+def _pinned_values(pinned: dict) -> dict:
+    """The cuDSS settings, by name of ConfigParam, of a solver made with
+    `pinned` (what `make_solver` records): SETTINGS, the matching, the
+    pivot epsilon of the precision, and the overrides."""
+    bindings = _cudss_backend._bindings()
+    names = [m.name for m in bindings.MatchingAlg]
+    if pinned["matching"] not in names:
+        raise ValueError(f"cudss.MATCHING is {pinned['matching']!r}; it is one of {', '.join(names)}")
+    values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[pinned["matching"]]))
+    if pinned["precision"] == "float32":
+        values["PIVOT_EPSILON"] = PIVOT_EPSILON_FP32
+    if pinned["reordering"] is not None:
+        values["REORDERING_ALG"] = int(bindings.ReorderingAlg[pinned["reordering"]])
+    if pinned["host_threads"] is not None:
+        values["HOST_NTHREADS"] = pinned["host_threads"]
+    if pinned["deterministic"]:
+        values["DETERMINISTIC_MODE"] = 1
+    return values
+
+
+def pin_settings(
+    solver, reordering: str | None = None, host_threads: int | None = None, precision: str = "float64"
+) -> dict:
     """Set every cuDSS setting of an nvmath DirectSolver (SETTINGS, the
     matching MATCHING, the deterministic mode with DETERMINISTIC), before
     its analysis. `reordering` (a name of ReorderingAlg) and `host_threads`
     replace the reordering and cuDSS's host threads where given
-    (cudss_reuse.REORDERING, HOST_THREADS)."""
-    bindings = _cudss_backend._bindings()
-    names = [m.name for m in bindings.MatchingAlg]
-    if MATCHING not in names:
-        raise ValueError(f"cudss.MATCHING is {MATCHING!r}; it is one of {', '.join(names)}")
-    values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[MATCHING]))
-    if reordering is not None:
-        values["REORDERING_ALG"] = int(bindings.ReorderingAlg[reordering])
-    if host_threads is not None:
-        values["HOST_NTHREADS"] = host_threads
-    if DETERMINISTIC:
-        values["DETERMINISTIC_MODE"] = 1
-    for name, value in values.items():
+    (cudss_reuse.REORDERING, HOST_THREADS). `precision` is that of the
+    factors: "float32" pins the pivot epsilon at PIVOT_EPSILON_FP32. Called
+    by `make_solver`; returns what was asked, as `make_solver` records it."""
+    pinned = dict(
+        matching=MATCHING,
+        deterministic=DETERMINISTIC,
+        reordering=reordering,
+        host_threads=host_threads,
+        precision=precision,
+    )
+    for name, value in _pinned_values(pinned).items():
         _cudss_backend.set_config(solver, name, value)
+    return pinned
+
+
+def make_solver(
+    matrix, rhs, *, symmetric: bool = False, reordering: str | None = None, host_threads: int | None = None
+):
+    """A new nvmath-python DirectSolver for the CuPy CSR `matrix` and
+    right-hand side `rhs`, with every setting pinned (`pin_settings`), not
+    yet analysed. The one place in this package that calls nvmath-python's
+    constructor; a package built on this one makes its cuDSS solvers here as
+    well (docs/design/linear_solve.md, "Rules for every cuDSS solver").
+
+    The precision is that of `matrix` (float64 or float32; `rhs` has the
+    same). `symmetric` makes the symmetric indefinite type (LDL^T,
+    SYMMETRIC, the LOWER view: cuDSS reads the lower triangle of the full
+    matrix given); GENERAL (LU) otherwise. What was pinned is kept on the
+    solver (`solver.pinned`, with the type) for `assert_pinned`."""
+    _, _, nsa = _modules()
+    precision = str(matrix.dtype)
+    if precision not in FACTOR_DTYPES or str(rhs.dtype) != precision:
+        raise ValueError(
+            f"make_solver takes a float64 or float32 matrix and a right-hand side of the same type, "
+            f"not {matrix.dtype} and {rhs.dtype}"
+        )
+    if symmetric:
+        kind = dict(
+            sparse_system_type=nsa.DirectSolverMatrixType.SYMMETRIC,
+            sparse_system_view=nsa.DirectSolverMatrixViewType.LOWER,
+        )
+    else:
+        kind = dict(sparse_system_type=nsa.DirectSolverMatrixType.GENERAL)
+    options = nsa.DirectSolverOptions(**kind, blocking=True, multithreading_lib=_threading_layer())
+    solver = nsa.DirectSolver(matrix, rhs, options=options, execution=nsa.ExecutionCUDA())
+    try:
+        pinned = pin_settings(solver, reordering, host_threads, precision)
+    except BaseException:
+        solver.free()
+        raise
+    solver.pinned = dict(pinned, symmetric=symmetric)
+    return solver
+
+
+def expected_config(solver) -> dict:
+    """The whole configuration a solver made by `make_solver` must read back
+    (_cudss_backend.read_config): READ_BACK, with what `pin_settings` set
+    from SETTINGS, the matching, the precision and the overrides the solver
+    was made with (`solver.pinned`). The type (GENERAL or SYMMETRIC) changes
+    no parameter: both read back the same (cuDSS 1.0.0)."""
+    return dict(READ_BACK, **_pinned_values(solver.pinned))
+
+
+def assert_pinned(solver) -> None:
+    """Raise AssertionError unless the cuDSS configuration of `solver` (made
+    by `make_solver`, and factored, so that cuDSS has resolved its values)
+    reads back `expected_config(solver)`: the same parameters, integers
+    exactly and floats to a relative 1e-12. For the read-back test of every
+    class of cuDSS solver, in this package or one built on it."""
+    import math
+
+    if getattr(solver, "pinned", None) is None:
+        raise AssertionError("the solver was not made by cudss.make_solver: its settings were not pinned")
+    got, want = _cudss_backend.read_config(solver), expected_config(solver)
+    wrong = []
+    if sorted(got) != sorted(want):
+        wrong.append(f"parameters {sorted(set(got) ^ set(want))} are not in both the read-back and the table")
+    for name, value in want.items():
+        if name not in got:
+            continue
+        if isinstance(value, float):
+            ok = math.isclose(got[name], value, rel_tol=1e-12, abs_tol=0.0)
+        else:
+            ok = got[name] == value
+        if not ok:
+            wrong.append(f"{name} reads {got[name]!r}, expected {value!r}")
+    if wrong:
+        raise AssertionError("cuDSS settings not as pinned: " + "; ".join(wrong))
+
+
+def _to_factor_dtype(owner, B):
+    """B (FP64, CuPy) in the precision of the solver's factors, column-major."""
+    import cupy as cp
+
+    dtype = cp.dtype(getattr(owner, "factor_dtype", "float64"))
+    return cp.asfortranarray(B if B.dtype == dtype else B.astype(dtype))
+
+
+def substitute_columns(owner, B):
+    """M^-1 B on the factors `owner.solver` holds, B a CuPy (n, k) FP64
+    array: cast to the precision of the factors, one call of cuDSS's solve
+    phase (_cudss_backend.solve_columns), and the result in FP64. Not
+    tested (`check` is)."""
+    import cupy as cp
+
+    X = _cudss_backend.solve_columns(owner.solver, _to_factor_dtype(owner, B))
+    return X if X.dtype == cp.float64 else X.astype(cp.float64, order="F")
+
+
+def _substitute_one(owner, b):
+    """M^-1 b for one FP64 vector b, through the right-hand side the solver
+    was made with (`owner.rhs`, in the precision of the factors): a new FP64
+    array."""
+    import cupy as cp
+
+    owner.rhs[...] = b
+    y = owner.solver.solve()
+    return y.astype(cp.float64) if y.dtype != cp.float64 else y
+
+
+def solve_held(owner, b):
+    """y with M y = b, M = `owner.held()` the FP64 matrix whose factors the
+    solver holds, b one FP64 vector (CuPy, not the solver's own right-hand
+    side): the substitution, `owner.refine` steps of refinement with the
+    residual in FP64, and the backward error test (`check`). The direct
+    back-solve of every class of this package."""
+    y = _substitute_one(owner, b)
+    for _ in range(getattr(owner, "refine", 0)):
+        y = y + _substitute_one(owner, b - owner.held() @ y)
+    check(owner, owner.held(), y, b)
+    return y
 
 
 def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
@@ -533,8 +814,9 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     `owner.held()`, the matrix those factors are of): CuPy arrays (k, m), one
     right-hand side per row. At most `chunk` columns per call of cuDSS (0:
     all k in one), and one at a time in the deterministic mode, which takes
-    one right-hand side only. Every call's columns pass the backward error
-    test (`check`), on the scaled system the solver holds (`scale_held`).
+    one right-hand side only. Every call's columns are refined as
+    `solve_held` refines (`owner.refine`) and pass the backward error test
+    (`check`), on the scaled system the solver holds (`scale_held`).
     Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
 
@@ -554,16 +836,44 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
         stop = min(start + chunk, k)
         # The solver holds S M S (`scale_held`): Y of (S M S) Y = S B, X = S Y.
         B = cp.asfortranarray(rows_in[start:stop].T * owner.scale[:, None])
-        Y = _cudss_backend.solve_columns(owner.solver, B)
+        Y = substitute_columns(owner, B)
+        for _ in range(getattr(owner, "refine", 0)):
+            Y += substitute_columns(owner, cp.asfortranarray(B - owner.held() @ Y))
         check(owner, owner.held(), Y, B)
         rows_out[start:stop] = (Y * owner.scale[:, None]).T
 
 
-def discard(solver, solvers: dict) -> None:
-    """Drop `solver` from the cache `solvers` (this module's or
-    cudss_reuse.py's) and free it: what is done with a solver whose
-    factorization or solve has failed, so that the next call makes a new one
-    with an analysis of its own.
+def check_symmetry(owner, matrix, force: bool = False) -> None:
+    """For a solver of the symmetric type (`owner.symmetric`): refuse a
+    `matrix` (CuPy CSR, FP64) whose ||M - M^T||_F / ||M||_F exceeds
+    SYMMETRY_TOL (ValueError), at the first call, every SYMMETRY_EVERY-th
+    call after it, and whenever `force` is given (before several
+    right-hand sides). The other calls only count. Nothing for GENERAL."""
+    if not getattr(owner, "symmetric", False):
+        return
+    owner._since_symmetry = getattr(owner, "_since_symmetry", SYMMETRY_EVERY) + 1
+    if not (force or owner._since_symmetry > SYMMETRY_EVERY):
+        return
+    owner._since_symmetry = 1
+    cp = owner.cp
+    norm = float(cp.sqrt((matrix.data**2).sum()))
+    difference = (matrix - matrix.T).tocsr()
+    asymmetry = float(cp.sqrt((difference.data**2).sum())) / norm if norm > 0.0 else 0.0
+    if not asymmetry <= SYMMETRY_TOL:
+        raise ValueError(
+            f"a cuDSS solver of the symmetric type was given a matrix with ||M - M^T|| / ||M|| = {asymmetry:.3g} "
+            f"(above {SYMMETRY_TOL:g}); use the general type (symmetric=False)"
+        )
+
+
+def discard(solver, solvers: dict | None = None) -> None:
+    """Drop `solver` from the cache that keeps it and free it: what is done
+    with a solver whose factorization or solve has failed, so that the next
+    call makes a new one with an analysis of its own. The cache is
+    `solvers` where given, and otherwise the solver's own registry
+    (`solver.registry`, set by whoever keeps it: this module's `solver_for`,
+    cudss_reuse.py's, or a package built on them); a solver no cache keeps
+    is only freed.
 
     With the matching on (AUTO; MATCHING) cuDSS's analysis reads the values
     of the matrix it is made with, not only its pattern. A solver analysed on a singular matrix was measured to
@@ -574,6 +884,8 @@ def discard(solver, solvers: dict) -> None:
     left in the cache to be met again by the next model or by the retry of
     the time step. Factors handed out from the solver are refused after
     this (generation -1)."""
+    if solvers is None:
+        solvers = getattr(solver, "registry", None) or {}
     for key, kept in list(solvers.items()):
         if kept is solver:
             del solvers[key]
@@ -582,8 +894,9 @@ def discard(solver, solvers: dict) -> None:
 
 
 @contextlib.contextmanager
-def discarded_on_failure(solver, solvers: dict):
-    """Run the block; if it raises, `discard` the solver and pass the error on."""
+def discarded_on_failure(solver, solvers: dict | None = None):
+    """Run the block; if it raises, `discard` the solver (from `solvers`, or
+    its own registry) and pass the error on."""
     try:
         yield
     except Exception:
@@ -668,7 +981,58 @@ def _csr_pattern(cp, A):
     return indptr, indices, gather, nnz
 
 
-class CudssSolver:
+class FactorOptions:
+    """The options every cuDSS solver class of this package shares, and the
+    steps of its sequence that depend on them: the type (`symmetric`), the
+    precision of the factors (`factor_dtype`) and the refinement
+    (`refine`), with the thresholds of the backward error test they imply
+    (`guard_thresholds`) and the registry that keeps the solver (`discard`).
+
+    The sequence, in the classes: make the solver (`_make_solver`, through
+    `make_solver`); before each analysis and factorization, write the values
+    into the FP64 matrix `held()`, check its symmetry (`check_symmetry`),
+    scale it (`scale_held`) and copy it to the factors' precision
+    (`_to_factors`); after each factorization, count the perturbed pivots
+    (`count_pivots`); each solve by `solve_held` or `solve_columns`; a
+    failure discards the solver (`discarded_on_failure`)."""
+
+    def _set_factor_options(self, symmetric: bool, factor_dtype: str | None, refine: int | None) -> None:
+        factor_dtype = FACTOR_DTYPE if factor_dtype is None else factor_dtype
+        refine = REFINE if refine is None else refine
+        check_factor_options(factor_dtype, refine)
+        self.symmetric, self.factor_dtype, self.refine = bool(symmetric), factor_dtype, int(refine)
+        self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds(factor_dtype, self.refine)
+        #: The cache that keeps this solver, set by whoever keeps it (`discard`).
+        self.registry = None
+        self.factor_matrix = None
+
+    def _make_solver(self, matrix, reordering: str | None = None, host_threads: int | None = None) -> None:
+        """The matrix the factors are made from (`matrix` itself in FP64, a
+        float32 copy of its values on its pattern in FP32), the right-hand
+        side of the factors' precision (`rhs`), and the solver
+        (`make_solver`)."""
+        cp = self.cp
+        if self.factor_dtype == "float64":
+            self.factor_matrix = matrix
+        else:
+            import cupyx.scipy.sparse as csp
+
+            self.factor_matrix = csp.csr_matrix(
+                (matrix.data.astype(cp.float32), matrix.indices, matrix.indptr), shape=matrix.shape
+            )
+        self.rhs = cp.zeros(matrix.shape[0], dtype=self.factor_dtype)
+        self.solver = make_solver(
+            self.factor_matrix, self.rhs, symmetric=self.symmetric, reordering=reordering, host_threads=host_threads
+        )
+
+    def _to_factors(self) -> None:
+        """The scaled FP64 values of `held()` into the matrix the solver
+        factors, in its precision (nothing in FP64: the two are one)."""
+        if self.factor_matrix is not self.held():
+            self.factor_matrix.data[...] = self.held().data
+
+
+class CudssSolver(FactorOptions):
     """Analysis once for one BSR matrix whose pattern does not change, then
     `factor(A)` for new values and `back_solve(b)` for each right-hand side
     (FEBio: LinearSolver::Factor and BackSolve); `solve` is the two in one.
@@ -681,13 +1045,19 @@ class CudssSolver:
 
     Args:
         A: The BSR matrix whose pattern is analysed.
+        symmetric: The symmetric indefinite type (LDL^T) in place of
+            GENERAL, for symmetric matrices only (`check_symmetry`).
+        factor_dtype: "float64" or "float32"; FACTOR_DTYPE where not given.
+        refine: Steps of refinement of every back-solve, 0 or 1; REFINE
+            where not given.
     """
 
-    def __init__(self, A):
-        cp, csp, nsa = _modules()
+    def __init__(self, A, symmetric: bool = False, factor_dtype: str | None = None, refine: int | None = None):
+        cp, csp, _ = _modules()
         if not A.values.device.is_cuda:
             raise CudssUnavailable('the "cudss" linear solver runs on a CUDA device')
         self.cp = cp
+        self._set_factor_options(symmetric, factor_dtype, refine)
         self.n = A.nrow
         self.device = A.values.device
         # The backward error test's Warp views and output buffers (`check`).
@@ -703,18 +1073,13 @@ class CudssSolver:
             self.columns = cp.asarray(A.columns)[: self.nnz].copy()
             data = cp.asarray(A.values).reshape(-1)[self.gather]
             self.matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
-            self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
+            check_symmetry(self, self.matrix)
             # The analysis reads the values (the matching's permutation and
             # scaling are computed there and kept for every factorization),
             # so it sees the matrix as it will be factored: S M S.
             scale_held(self, self.matrix)
-            options = nsa.DirectSolverOptions(
-                sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
-                blocking=True,
-                multithreading_lib=_threading_layer(),
-            )
-            self.solver = nsa.DirectSolver(self.matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
-            pin_settings(self.solver)
+            self._make_solver(self.matrix)
+            self._to_factors()
             t = time.perf_counter()
             self.solver.plan()
             cp.cuda.Stream.null.synchronize()
@@ -743,10 +1108,12 @@ class CudssSolver:
         until the next call. Returns their generation number."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self):
             # New values into the buffer the solver was planned with.
             self.matrix.data[...] = cp.asarray(A.values).reshape(-1)[self.gather]
+            check_symmetry(self, self.matrix)
             scale_held(self, self.matrix)
+            self._to_factors()
             self.solver.factorize()
             cp.cuda.Stream.null.synchronize()
             count_pivots(self.solver)
@@ -759,11 +1126,9 @@ class CudssSolver:
         CudssNumericalError, and the solver is dropped (`discard`)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self):
             # The solver holds S M S (`scale_held`): y of (S M S) y = s b, x = s y.
-            self.rhs[...] = cp.asarray(b).reshape(-1) * self.scale
-            y = self.solver.solve()
-            check(self, self.matrix, y, self.rhs)
+            y = solve_held(self, cp.asarray(b).reshape(-1) * self.scale)
             out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
             cp.asarray(out).reshape(-1)[...] = y * self.scale
             cp.cuda.Stream.null.synchronize()
@@ -778,7 +1143,8 @@ class CudssSolver:
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self):
+            check_symmetry(self, self.matrix, force=True)
             solve_columns(self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk)
         return out
 
@@ -790,7 +1156,7 @@ class CudssSolver:
         self.solver.free()
         # The pattern arrays go with the analysis; a holder of old factors
         # only reads `generation`, so it need not keep them.
-        self.matrix = self.rhs = self.gather = self.offsets = self.columns = self.scale = None
+        self.matrix = self.factor_matrix = self.rhs = self.gather = self.offsets = self.columns = self.scale = None
         # The views of the scaling point at memory freed with it.
         self._scale_view = self._scale_step = self._scale_step_view = None
         self._check_views, self._check_out = {}, {}
@@ -815,10 +1181,10 @@ def solver_for(A) -> CudssSolver:
     """The solver for the device and size of A, with an analysis of A's
     pattern: the one at hand while the pattern stays, a new one otherwise.
     It serves one vector and any number of columns alike. A solver is kept
-    per setting it was made with as well (MATCHING, DETERMINISTIC), so that
-    one made with other settings is not handed out (appended to the key:
+    per setting it was made with as well (`settings_key`), so that one made
+    with other settings is not handed out (appended to the key:
     warp_linear.drop_cudss_solvers reads its first two entries)."""
-    key = (A.values.device.alias, A.nrow, MATCHING, DETERMINISTIC)
+    key = (A.values.device.alias, A.nrow, *settings_key())
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
         if solver is not None:
@@ -827,6 +1193,7 @@ def solver_for(A) -> CudssSolver:
             solver.generation = -1
             solver.close()
         solver = _SOLVERS[key] = CudssSolver(A)
+        solver.registry = _SOLVERS
     return solver
 
 

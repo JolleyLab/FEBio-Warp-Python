@@ -37,6 +37,7 @@ small matrices with it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import time
 import warnings
@@ -404,6 +405,51 @@ class CudssFactors(Factors):
             return self.solver.back_solve_many(B, self.columns)
         except self.errors as err:
             raise SolveError(str(err)) from err
+
+
+#: The methods that `factor_dtype` and `refine` of a run apply to.
+CUDSS_METHODS = ("cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
+
+
+def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | None) -> None:
+    """Raise ValueError unless `factor_dtype` and `refine` (None: as they
+    are, cudss.FACTOR_DTYPE and cudss.REFINE) are valid values
+    (cudss.check_factor_options) and, where either is not the default
+    ("float64", 0), `method`, the method a run solves with, is one of the
+    cuDSS methods: the other solvers have no factors of their own
+    precision. Imports nothing beyond cudss.py, which needs no GPU package."""
+    from . import cudss
+
+    factor_dtype = cudss.FACTOR_DTYPE if factor_dtype is None else factor_dtype
+    refine = cudss.REFINE if refine is None else refine
+    cudss.check_factor_options(factor_dtype, refine)
+    if (factor_dtype, refine) != ("float64", 0) and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"factor_dtype={factor_dtype!r} and refine={refine} are choices of the cuDSS linear solvers "
+            f"({', '.join(CUDSS_METHODS)}); the run solves with {method!r}"
+        )
+
+
+@contextlib.contextmanager
+def cudss_factors(factor_dtype: str | None = None, refine: int | None = None):
+    """The cuDSS solvers made in the block have factors of `factor_dtype`
+    and `refine` steps of refinement (cudss.FACTOR_DTYPE, cudss.REFINE);
+    None leaves a setting as it is. Restored after the block. A solver is
+    kept per setting (cudss.settings_key), so one made under another is not
+    handed out in the block. Yields cudss.precision_label of the settings."""
+    from . import cudss
+
+    before = (cudss.FACTOR_DTYPE, cudss.REFINE)
+    chosen = (
+        before[0] if factor_dtype is None else factor_dtype,
+        before[1] if refine is None else refine,
+    )
+    cudss.check_factor_options(*chosen)
+    cudss.FACTOR_DTYPE, cudss.REFINE = chosen
+    try:
+        yield cudss.precision_label(*chosen)
+    finally:
+        cudss.FACTOR_DTYPE, cudss.REFINE = before
 
 
 def drop_cudss_solvers(device, n: int) -> None:
