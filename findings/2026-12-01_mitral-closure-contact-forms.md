@@ -4,8 +4,8 @@
 (no node farther than `R_out` in one iterate) help FEBio's form of the law?
 
 **Answer.** The smooth form with the exact material tangent completes in 58 s. FEBio's form of
-the law of 4.13.0 stops near time 0.0135 in five of eight combinations, the defaults among them,
-as FEBio 4.13.0 itself does; the step rule does not decide which complete. So the step rule is off
+the law of 4.13.0 stops in five of eight combinations, four near time 0.0135, as FEBio 4.13.0
+itself does, and a fifth at 0.0069, the defaults among them; the step rule does not decide which complete. So the step rule is off
 for FEBio's forms, and the preset of this code takes the smooth form.
 
 **Measured on.**
@@ -29,8 +29,8 @@ for FEBio's forms, and the preset of this code takes the smooth form.
 | FEBio's | not applied | on | stops at 0.0138 | | 317 |
 | FEBio's | 10 | off | stops at 0.0136 | | 249 |
 
-With the damping tangent of 4.13.0, FEBio's form completed once (rule on) and stopped twice;
-with full Newton it stopped at 0.0069. The smooth form ends with a contact area of 74.0 where
+With the damping tangent of 4.13.0 it completed once (rule on) and stopped twice; with full
+Newton it stopped at 0.0069. The smooth form ends with a contact area of 74.0 where
 FEBio's form has 91.6 to 91.8.
 
 **What would change it.** A closure input that FEBio completes, or a change of the line search or

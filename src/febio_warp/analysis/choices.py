@@ -131,8 +131,8 @@ CHOICES = (
         why=(
             "FEBio's law is the default, as FEBio develop has it since commit 95d1998a: weights of the reference "
             "surface (Steve Maas: the current weights of 4.13.0 were not differentiated, a bug). It changes the "
-            "converged solution against FEBio 4.13.0 by the area stretch of the surface, 0.1 to 1 percent of the "
-            "largest displacement on the small cases measured (docs/design/contact_in_run.md, decision K7). The "
+            "converged solution against FEBio 4.13.0 by 1e-3 to 1.8e-2 of the largest displacement on the small "
+            "cases measured (docs/design/contact_in_run.md, section 8). The "
             "smooth form is another model, so it has a name of its own and has to be asked for. It is the form of "
             "the preset of this code: a smooth contact energy with an exact tangent, which gradients through "
             "closure need, and the open mitral input closes with it in 58 s on a Tesla P100, where the law of "

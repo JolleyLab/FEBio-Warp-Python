@@ -9,7 +9,7 @@ is no slower. Finer spacings change nothing more and move the result further fro
 
 **Measured on.**
 
-- Commit: not recorded; the note recording it was written at `f0eae68`
+- Commit: not recorded; first recorded at `8c25333`
 - Inputs: the open mitral closure (`P2Prolapse_Mitral.feb`, FEBio model repository project 134),
   the smooth form; intersecting facet pairs counted at every converged state
 - Device: not recorded (the closure runs of the time were on a Quadro RTX 8000 with the `cudss`

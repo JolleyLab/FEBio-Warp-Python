@@ -345,6 +345,12 @@ attempt. `seg_up` reads `State.newton_iteration`, FEBio's `m_niter`. `fric_coeff
 (A25). Refused: edges but line2, facets but tri3 and quad4, nodes on a rigid body with unknowns,
 forward sensitivities; `tolerance`, `minaug`, `maxaug` are reported without effect.
 
+The run choice `contact_pattern` (`contact/pattern.py`) sets the block pattern of this interface
+and its closest-point form. `"pairs"`, the default, has the blocks of the pairs in hand;
+`"neighbours"` adds zero blocks over the facets around a pressing point's facet and leaves out
+those of points more than a mean facet edge clear, so `"cudss-lazy"` keeps its analysis. The
+matrix, run and gradient are the same (`test_contact_pattern`).
+
 ### Gradients (stage E-G)
 
 Through the adjoint with each node's facet and (r, s) read from a kept State's record

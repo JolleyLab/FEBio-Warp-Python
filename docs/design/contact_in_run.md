@@ -65,10 +65,11 @@ develop at `95d1998a` and `a2a2bdac`. This is our reading of the source.
 | --- | --- |
 | Ownership | The interface owns its two surfaces, its search grid and its law |
 | Update | `FEContactPotential::Update` recomputes the surface points, rebuilds the grid with a cell size from `R_out`, derives the constants of the law from the current `kc` (its load curve applied), and rebuilds the list of active element pairs |
-| Gates | Element e2 is active for primary element e1 when one point pair of the two is within `R_out`, at least `R0_min` apart in the reference, and its unit vector has a component of at least `w_tol` along the current normal of the primary point. Every point pair of an active element pair is then summed with no test of its own (`ElementForce`) |
+| Gates | Element e2 is active for primary element e1 when one point pair of the two is within `R_out`, at least `R0_min` apart in the reference, and |e · n| ≥ `w_tol`, e its unit vector and n the current normal of the primary point (`FEContactPotential::Update`). Every point pair of an active element pair is then summed with no test of its own (`ElementForce`) |
 | Weights | 4.13.0: the current Jacobian `m_Jt w`, not differentiated. Develop since `95d1998a`: the reference `m_J0 w` in force and stiffness, the output traction scaled by `m_J0 / m_Jt` so it stays per current area |
 | Force and stiffness | `ContactForces` and `ContactStiffness` in the solver loop, after the domains and loads. The force is assembled by `FEGlobalVector::Assemble(lm, fe)`, which skips the negative equations of rigid nodes; the stiffness reaches a rigid body through `FERigidSolver::RigidStiffnessSolid` |
 | Matrix profile | `BuildMatrixProfile` adds the active pairs to the global profile |
+| Threads | At `95d1998a` the OpenMP pragma on `LoadVector` is commented out, so the contact force runs on one thread |
 | Activation | An interface declared in a step acts in that step (`FEAnalysis::Activate`, `Deactivate`); one outside the steps acts throughout |
 | Outputs | The gap of a primary point is the distance to the first passing point of each element that no earlier point of its facet has found, the smallest of those (`Update`), so not the smallest pair distance ([output.md](output.md#32-gap-pressure-and-area-of-a-contact-potential)). The traction `m_tc` and its magnitude, the pressure. The contact area sums the current areas of the points whose traction is not zero (`FEContactPotentialSurface::GetContactArea`) |
 The edge-to-surface variant is in section 9a, `laugon` in 9d, `check_intersections` in section 6.
@@ -97,7 +98,7 @@ naming both FEBio values ([deviations.md](deviations.md), rows 5 and 5a;
 | --- | --- | --- | --- |
 | Weights | Reference | Current, not differentiated | Reference |
 | `w_tol` | The input's, per element pair | The same | None |
-| Exclusion | Neighbors (`exclude_neighbors` 1 unless set) and the input's `R0_min` | The same | Neighbors and `R0_min` at least `SMOOTH_EXCLUSION` (1.5) times `R_out` |
+| Exclusion | Neighbors (`exclude_neighbors` 1 unless set) and the input's `R0_min` | The same | Neighbors and `R0_min` at least `SMOOTH_EXCLUSION` (1.5) times `R_out`, after Kamensky et al. 2018, `R_self` ([contact.md](contact.md#references)) |
 | Points on quad4 | FEBio's rule | FEBio's rule | A sub-lattice at spacing `SMOOTH_POINT_SPACING` (1.0) `R_out` on facets longer than twice that |
 | Pair list margin | `FEBIO_SKIN` 0: found again at every update | The same | `SMOOTH_SKIN` 0.2 `R_out` |
 | Step limit | Off unless `contact_step_limit="R_out"` | The same | On |
@@ -114,13 +115,7 @@ adds are beyond `R_out` and add nothing, and the contact pattern stays across it
 Between two surfaces the smooth exclusion applies only where they share nodes, so separate bodies
 that start close can still meet.
 
-**`contact_pattern`** (`contact/pattern.py`) is the block pattern of FEBio's `edge-to-surface
-sliding contact` and its closest-point form, not of the potential. `"pairs"`, the default, has the
-blocks of the pairs in hand. `"neighbours"` adds zero blocks over each pressing point's nodes and
-those of the facets around its facet, and leaves out the zero blocks of points more than a mean
-facet edge clear (a nonzero one is kept, with a warning). The matrix, the run and the adjoint
-gradient are the same (`test_contact_pattern`); the wider pattern lets `"cudss-lazy"` keep its
-analysis ([linear_solve.md](linear_solve.md), section 6).
+The run choice `contact_pattern` belongs to edge-to-surface sliding contact: [contact.md](contact.md#edge-to-surface-sliding-contact-febios-form).
 
 The coverage report (`inspect_contact`) also refuses a surface pair that does not resolve and a
 surface without facets, where FEBio stops too.
@@ -135,23 +130,11 @@ surface without facets, where FEBio stops too.
 | `bsr_mv` | `apply_own_tangent` |
 | `wp.Tape` | The tangent check, the measures' gradients and the `kc` table |
 
-## 6. Initial explorations
+## 6. Smooth measures and surface checks
 
-What the closure of the open mitral input needed, in the order it was built; code and other notes
-cite the pieces by number.
-
-| Piece | What | Where it stands |
-| --- | --- | --- |
-| 1 | FEBio's line search | Built; without it the closure stalls at time 0.005 (K5) |
-| 2 | FEBio's neighbor exclusion; area, pairs and energy in the results | Built |
-| 3 | The closure as a kept comparison | `examples/valve/mitral_closure.py`, by hand; `test_valve_closure` runs past first contact |
-| 4 | Element-pair `w_tol` and `R0_min` | Built for FEBio's forms (K3) |
-| 5 | The smooth form | Built (K6, K7) |
-| 6 | Contact in the adjoint | Built, also over the dynamic steps of a closure ([sensitivity.md](sensitivity.md)); section 9 |
-| 7 | Smooth measures for coaptation | 7a built, below; 7b not: a smooth minimum over regions, and a distance-based leak term with a gradient before contact |
-| 8 | Robustness options | FEBio's BFGS and `tangent_scale` built; a step scaled to a fraction of `R_out` and the projected tangent not (K8) |
-| 9 | The linear solve with a changing pattern | Contact matrix sized to the pairs, list margin; [linear_solve.md](linear_solve.md), section 6 |
-| 10 | Points finer than the mechanics rule; a crossing check | Built for the smooth form, below |
+Pieces cited elsewhere: 6, contact in the adjoint (section 9); 7a, the smooth measures (below); 7b,
+not built: a smooth minimum over regions and a distance-based leak term with a gradient before
+contact (section 10).
 
 **Smooth measures** (`contact/objectives.py`, [beyond_febio.md](beyond_febio.md) A9). FEBio's
 contact area is a sum of step functions, with a gradient zero almost everywhere. The measures are
@@ -197,19 +180,19 @@ should not act, `build_system` reports any pair that acts in the undeformed stat
 | K2 | Where contact blocks go | Their own matrix, summed with the structural one. Not taken: one matrix with its pattern rebuilt; the two as one operator (not measured) | The structural pattern map stays valid for the run | Warp team, Ryan |
 | K3 | The `w_tol` and `R0_min` gates | Per element pair with FEBio's forms, as FEBio; per point pair for the law on its own; none in the smooth form | FEBio's rule; `bk_contact_potential_w_tol` agrees only with it | Steve |
 | K4 | Contact and gradients | Pairs held at each converged state; the pair search not differentiated | The gates and the list are not differentiable | Warp team, Steve |
-| K5 | Line search | FEBio's, in the Newton step | The closure stalls without it | Steve |
+| K5 | Line search | FEBio's, in the Newton step | Without it, and with FEBio's exclusion, the closure stops at time 0.0071 | Steve |
 | K6 | Self-contact exclusion of the smooth form | Neighbors and reference distance 1.5 `R_out`, which do not depend on the solution. Not taken: a smooth weight on the normal | [Record](../../findings/2026-11-28_smooth-contact-exclusion-distance.md); the distance is tied to `R_out`, not to the mesh | Jeff, Steve, Warp team |
-| K7 | Contact weights | Reference, as FEBio develop since `95d1998a` (`"febio-dev"`, the default); current with `"febio-4.13"`, for both interfaces | Steve Maas identified the current weights as a bug; with reference weights the force is the gradient of an energy and the tangent its derivative (`test_force_is_the_gradient_of_an_energy_and_the_tangent_its_derivative`) | Steve, Jeff |
+| K7 | Contact weights | Reference, as FEBio develop since `95d1998a` (`"febio-dev"`, the default); current with `"febio-4.13"`, for both interfaces | Steve Maas identified the current weights as a bug; with reference weights the force is the gradient of an energy and the tangent its derivative (`test_force_is_the_gradient_of_an_energy_and_the_tangent_its_derivative`); with current weights the tangent is off by about a quarter on the fold | Steve, Jeff |
 | K8 | The step limit | On for the smooth form; off for FEBio's forms unless `contact_step_limit="R_out"`. A step scaled to a fraction of `R_out` is not built | [Record](../../findings/2026-12-01_mitral-closure-contact-forms.md); [deviations.md](deviations.md), row 6 | Steve |
-| K9 | A FEBio reference for valve closure | **Open.** FEBio 4.9.0 (the stored run) and 4.13.0 end in an error at time 0.0135 on the open mitral input; FEBio develop passes it slowly. The comparison covers times up to 0.0135. Wanted: a closure input FEBio completes | FEBio 4.13.0 rejects `laugon` `PENALTY` as written | Steve, MJ |
-| K10 | The coaptation measure as an objective | **Open.** All three are built. Proposed: the soft contact area with t_0 a tenth of the transvalvular pressure where an area is meant; the force sum where the load is | What traction counts as contact is a clinical question | MJ, Jeff |
+| K9 | A FEBio reference for valve closure | **Open.** FEBio 4.9.0 (the stored run) and 4.13.0 end in an error at time 0.0135 on the open mitral input; FEBio develop passes it slowly. The comparison covers times up to 0.0135. Wanted: a closure input FEBio completes | FEBio 4.13.0 and develop (`be761a8a1`) reject `laugon` `PENALTY` as written | Steve, MJ |
+| K10 | The coaptation measure as an objective | **Open.** All three are built. Proposed: the soft contact area with t_0 a tenth of the transvalvular pressure where an area is meant; the force sum where the load is | What traction counts as contact is a clinical question; the soft area moves by tens of percent with t_0 ([record](../../findings/2026-11-28_soft-contact-area-traction-scale.md)) | MJ, Jeff |
 
 ## 8. Verification
 
 | Test | What it compares |
 | --- | --- |
 | `test_contact_in_run` | `bk_contact_potential_patch` and `sh_self_contact_fold` against FEBio 4.13.0 (`"febio-4.13"`); the smooth form's settings, force, tangent and gradients; the step rule |
-| `test_contact_febio_dev` | Nine small inputs and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's iterations in every step on the block and edge inputs |
+| `test_contact_febio_dev` | Nine small inputs and suite `co62` against FEBio develop at `a2a2bdac`, every logged record; FEBio's total iterations on the block and edge inputs, and per step on the patch and on `co62` |
 | `test_febio_suite` | `co62`: steps, iterations and norm of FEBio 4.13.0 |
 | `test_contact_element_pairs` | Forces against FEBio's two loops written out; the self-contact count |
 | `test_parameter_load_curves` | `bk_contact_potential_ramped_kc` against FEBio, and its `kc` gradient |
@@ -223,8 +206,9 @@ shells, self-contact or second interface, which is why the small inputs stay.
 
 | Setting | Value | Input | Device class | Versions | Commit | Date |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEBio's form (law of 4.13.0) against the stored FEBio 4.9.0 run, to time 0.0135 | Contact starts at 0.00304 in both; leaflet first principal stress, median difference 0.49 %; contact area at FEBio's last time 93.9 against 89.7, from current areas | `P2Prolapse_Mitral.feb`, full Newton | Quadro RTX 8000, `cudss` | Not recorded | `1a352b7` | 2026-11-28 |
+| FEBio's form (law of 4.13.0, `w_tol` per point pair) against the stored FEBio 4.9.0 run, to time 0.0135 | Contact starts at 0.00304 in both; leaflet first principal stress, median difference 0.49 %; contact area at FEBio's last time 90.2 against 89.7, summed from reference areas (93.9 against 89.7 from current areas, `ba363c0030075b959c6b450cb1105230b14fbafe`) | `P2Prolapse_Mitral.feb`, full Newton | Quadro RTX 8000, `cudss` | Not recorded | `1a352b7` | 2026-11-28 |
 | `"febio-dev"` against FEBio develop at `a2a2bdac`, `tangent_scale` 1 on both | The same 260 step times and iterations in every step to time 0.01325; displacements within 2e-8 of the largest | `P2Prolapse_Mitral.feb` | Tesla P100, `--preset febio_warp` with `"febio-dev"` | Warp 1.20.0, cuDSS 0.8.0 | not recorded | 2026-12-03 |
+| Weights alone switched, current to reference, this code against itself | Largest displacement change over largest displacement: 1.0e-2 `bk_contact_potential_patch`, 1.0e-3 fold, 5.7e-3 `vl_fold_truss_chords`, 1.8e-2 `bk_edge_on_plate`, 9e-16 `bk_contact_potential_w_tol` | The small cases | CPU | Not recorded | `379f6e9` | 2026-11-30 |
 
 ## 9. Gradients
 
@@ -294,6 +278,8 @@ input has and FEBio 4.13.0 refuses, is read as 0; another word is refused with F
 - Cutting the step on a facet crossing (`check_intersections`); the count is built.
 - The projected tangent as a fallback when the full one gives no descent direction.
 - Gradients in `R_in`, `R_out` and `p`, and through a change of pairs.
+- Piece 7b: a smooth minimum over regions, and a distance-based leak term with a gradient before
+  contact.
 - Sliding contact with friction for devices beyond [contact.md](contact.md).
 - The pair search under CUDA graph capture inside a run.
 

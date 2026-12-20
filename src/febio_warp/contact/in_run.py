@@ -23,7 +23,8 @@ Different, and why
 
 What is connected here
     Points from the model's SurfacePair; the interface as a Term; its blocks
-    in a matrix of their own; the rule that no node may move farther than
+    in a matrix of their own; with the smooth form, or with
+    contact_step_limit="R_out", the rule that no node may move farther than
     R_out in one iterate (the step is then cut).
 
 `w_tol` and `R0_min`
