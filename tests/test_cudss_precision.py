@@ -23,7 +23,8 @@ refusals, which run anywhere.
                 command line reach the solvers the run makes: their
                 precision and refinement, the pivot epsilon cuDSS reads
                 back, the line of the log, and the module's settings after
-                the run; FP64 without refinement, the default, says nothing
+                the run; FP64 without refinement, the default, has no line
+                of its own, only the run's line on its linear solve
     symmetric   the symmetric type (LDL^T) solves a symmetric tangent as
                 the general one does, and refuses a matrix that is not
                 symmetric
@@ -354,7 +355,12 @@ class ChoicesReachTheSolver(unittest.TestCase):
         forget_solvers()
         lines = []
         run(build_system(read_feb(SOLID), device=DEVICE), log=lines.append, linear_solver="cudss")
-        self.assertFalse([line for line in lines if "factors" in line], "the default says nothing")
+        # The default has no line of its precision ("linear solver ...: FP..."),
+        # only the line every run has on its linear solve (choices.linear_line).
+        self.assertEqual(
+            [line for line in lines if "factors" in line],
+            ['linear solve: linear_solver "cudss", contact_pattern "pairs", FP64 factors, refine 0 (no linear preset)'],
+        )
         self.assertEqual(self.made()[0].factor_dtype, "float64")
 
     def test_run_file_and_command_line(self):
