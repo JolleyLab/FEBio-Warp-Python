@@ -22,6 +22,7 @@ Workflows that repeat are written as skills in `.agents/skills/`: porting a FEBi
 - `pilots/` holds the initial prototypes. They are not maintained, are excluded from linting, and are not a starting point for new work. Do not import from `pilots/` in the package or its tests.
 - `references/` holds FEBio inputs and results. Do not reformat or edit these files.
 - The targets for new work are FEBio's own test suite and the open models in the FEBio model repository, not the pilot data.
+- `findings/` holds one record per result that informed a decision (a setting, a default, a design choice or a rejected option); the rule is in [findings/README.md](findings/README.md).
 
 ## Mechanics conventions
 
