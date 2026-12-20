@@ -536,7 +536,7 @@ class Refusals(unittest.TestCase):
     def test_values(self):
         from febio_warp.solvers.linear import cudss
 
-        for factor_dtype, refine in (("float16", 0), ("float32", 2), ("float64", True)):
+        for factor_dtype, refine in (("float16", 0), ("float32", 2), ("float64", True), ("float64", "auto")):
             with self.subTest(factor_dtype=factor_dtype, refine=refine), self.assertRaises(ValueError):
                 cudss.check_factor_options(factor_dtype, refine)
 

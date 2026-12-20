@@ -8,7 +8,8 @@
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py; left out: the
                     linear preset's, else "auto"
     --linear-preset NAME   a linear preset of analysis/choices.py ("fp64",
-                    "fp64-lazy" or "fp32-copy-fp64-refine", as
+                    "fp64-lazy", "fp32-copy-fp64-refine" or
+                    "fp32-copy-fp64-auto", as
                     `--linear-preset` of a run); LINEAR_SOLVER,
                     --contact-pattern, --factor-dtype and --refine given
                     explicitly override it
@@ -47,7 +48,7 @@
                     (the default without a linear preset) or "float32"
                     (`run(factor_dtype=...)`)
     --refine N      steps of refinement in FP64 of every cuDSS back-solve,
-                    0 or 1 (`run(refine=...)`); by default 1 with float32
+                    0, 1 or auto (`run(refine=...)`); by default 1 with float32
                     factors and 0 with float64
     --max-records N see --deterministic
     --save FILE     the final displacement, stresses and principal strains,
@@ -97,7 +98,7 @@ def main(argv=None):
     parser.add_argument("--linear-preset", default=None, choices=list(LINEAR_PRESETS))
     parser.add_argument("--contact-pattern", default=None, choices=list(choice("contact_pattern").values))
     parser.add_argument("--factor-dtype", default=None, choices=["float64", "float32"])
-    parser.add_argument("--refine", type=int, default=None, choices=[0, 1])
+    parser.add_argument("--refine", type=lambda v: v if v == "auto" else int(v), default=None, choices=[0, 1, "auto"])
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
     args = parser.parse_args(argv)

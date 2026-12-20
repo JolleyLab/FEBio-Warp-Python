@@ -64,7 +64,7 @@ def has_cudss_here() -> bool:
 
 class Expand(unittest.TestCase):
     def test_the_table(self):
-        self.assertEqual(list(LINEAR_PRESETS), ["fp64", "fp64-lazy", "fp32-copy-fp64-refine"])
+        self.assertEqual(list(LINEAR_PRESETS), ["fp64", "fp64-lazy", "fp32-copy-fp64-refine", "fp32-copy-fp64-auto"])
         self.assertEqual(
             expand("fp64"),
             {"linear_solver": "auto", "contact_pattern": "pairs", "factor_dtype": "float64", "refine": 0},
@@ -76,6 +76,15 @@ class Expand(unittest.TestCase):
         self.assertEqual(
             expand("fp32-copy-fp64-refine"),
             {"linear_solver": "cudss-lazy", "contact_pattern": "neighbours", "factor_dtype": "float32", "refine": 1},
+        )
+        self.assertEqual(
+            expand("fp32-copy-fp64-auto"),
+            {
+                "linear_solver": "cudss-lazy",
+                "contact_pattern": "neighbours",
+                "factor_dtype": "float32",
+                "refine": "auto",
+            },
         )
         for name in LINEAR_PRESETS:
             self.assertEqual(tuple(expand(name)), LINEAR_KEYS)

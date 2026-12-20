@@ -163,7 +163,8 @@ class PaddedCudssSolver(cudss.FactorOptions):
             GENERAL, for symmetric matrices only (cudss.check_symmetry).
         factor_dtype: "float64" or "float32"; cudss.FACTOR_DTYPE where not
             given.
-        refine: Steps of refinement of every back-solve, 0 or 1;
+        refine: Steps of refinement of every back-solve, 0 or 1, or "auto"
+            with FP32 factors;
             cudss.REFINE where not given.
     """
 

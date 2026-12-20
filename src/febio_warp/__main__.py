@@ -175,7 +175,9 @@ def main(argv=None):
                 help="a named set of the linear solve, beside --preset (analysis/choices.py, LINEAR_PRESETS). "
                 'fp64: "auto" (cuDSS on a GPU, SciPy on the CPU), the pairs\' contact pattern, FP64 factors. '
                 'fp64-lazy: "cudss-lazy" on the "neighbours" contact pattern, FP64 factors. fp32-copy-fp64-refine: '
-                "the same with FP32 factors and one FP64 refinement, for exploration. --linear-solver, "
+                "the same with FP32 factors and one FP64 refinement, for exploration. fp32-copy-fp64-auto: the "
+                "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
+                "--linear-solver, "
                 "--contact-pattern, --factor-dtype and --refine given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one)",
             )
@@ -195,11 +197,13 @@ def main(argv=None):
             )
             p.add_argument(
                 "--refine",
-                type=int,
-                choices=[0, 1],
+                type=lambda v: v if v == "auto" else int(v),
+                choices=[0, 1, "auto"],
                 default=None,
-                help="steps of refinement with a float64 residual after every cuDSS back-solve (default: the "
-                "run file's, else 1 with float32 factors and 0 with float64)",
+                help="steps of refinement with a float64 residual after every cuDSS back-solve, or auto with "
+                "float32 factors: refined until the forward error estimate is within 1e-6, and float64 factors "
+                "for the rest of the run where the refinement stalls (default: the run file's, else 1 with "
+                "float32 factors and 0 with float64)",
             )
             p.add_argument(
                 "--dump",

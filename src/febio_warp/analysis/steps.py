@@ -2116,7 +2116,9 @@ def run(
 
     factor_dtype, refine: the precision of the factors of a cuDSS linear
     solver ("float64", or "float32" for exploration) and the steps of
-    refinement with an FP64 residual of every back-solve (0 or 1), for the
+    refinement with an FP64 residual of every back-solve (0 or 1, or "auto"
+    with "float32": refined until the forward error estimate is within 1e-6,
+    and FP64 factors for the rest of the run where the refinement stalls), for the
     solves of this run (warp_linear.cudss_factors; solvers/linear/cudss.py,
     FACTOR_DTYPE and REFINE). None keeps the module's setting: "float64"
     and 0 unless changed; a refinement not given with "float32" given is 1

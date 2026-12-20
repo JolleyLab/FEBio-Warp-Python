@@ -420,8 +420,8 @@ CHOICES = (
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
             "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
-            "largest entry of each array). In no physics preset; the linear presets fp64-lazy and "
-            "fp32-copy-fp64-refine have it (LINEAR_PRESETS)"
+            "largest entry of each array). In no physics preset; the linear presets fp64-lazy, "
+            "fp32-copy-fp64-refine and fp32-copy-fp64-auto have it (LINEAR_PRESETS)"
         ),
     ),
     Choice(
@@ -505,8 +505,10 @@ LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine")
 #:                             matrix and one refinement with an FP64
 #:                             residual. For exploration, not for a result to
 #:                             report
-#:
-#: A later name (an automatic refinement) is meant to come in beside these.
+#:     fp32-copy-fp64-auto     the same with the refinement repeated until its
+#:                             forward error estimate is within 1e-6, and FP64
+#:                             factors for the rest of the run where it stalls
+#:                             (refine="auto"). For exploration
 LINEAR_PRESETS = {
     "fp64": {"linear_solver": "auto", "contact_pattern": "pairs", "factor_dtype": "float64", "refine": 0},
     "fp64-lazy": {
@@ -520,6 +522,12 @@ LINEAR_PRESETS = {
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
         "refine": 1,
+    },
+    "fp32-copy-fp64-auto": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float32",
+        "refine": "auto",
     },
 }
 
@@ -549,8 +557,8 @@ class LinearSettings:
         contact_pattern: The block pattern of an edge-to-surface sliding contact.
         factor_dtype: The precision of a cuDSS solver's factors; None: not
             given (the module's setting, FP64 unless changed).
-        refine: The refinement steps of every cuDSS back-solve; None: not
-            given (1 with FP32 factors, 0 with FP64).
+        refine: The refinement steps of every cuDSS back-solve, or "auto";
+            None: not given (1 with FP32 factors, 0 with FP64).
         overrides: The settings given one by one over the preset, as
             ((key, value), ...) in the order of LINEAR_KEYS; () without a preset.
     """
@@ -559,7 +567,7 @@ class LinearSettings:
     linear_solver: str
     contact_pattern: str
     factor_dtype: str | None
-    refine: int | None
+    refine: int | str | None
     overrides: tuple = ()
 
     def run_arguments(self) -> dict:
@@ -616,7 +624,7 @@ def linear_settings(
     return LinearSettings(preset=preset, overrides=overrides, **values)
 
 
-def linear_line(settings: LinearSettings, solver_in_use: str, factor_dtype: str, refine: int) -> str:
+def linear_line(settings: LinearSettings, solver_in_use: str, factor_dtype: str, refine) -> str:
     """The one line of a run's log on its linear solve: the preset, what it
     stands for and the settings given over it, or the settings with "no
     linear preset". `solver_in_use` is the method the run solves with ("auto"
@@ -627,7 +635,8 @@ def linear_line(settings: LinearSettings, solver_in_use: str, factor_dtype: str,
     if solver_in_use != settings.linear_solver:
         solver += f' ("{solver_in_use}" in use)'
     precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
-    body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}, refine {refine}'
+    refined = 'refine "auto"' if refine == "auto" else f"refine {refine}"
+    body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}, {refined}'
     if settings.preset is None:
         return f"linear solve: {body} (no linear preset)"
     said = ", ".join(
