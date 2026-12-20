@@ -81,8 +81,8 @@ def _more_reformations(control_xml: str) -> str:
     """The static step of two cases needs more than the 25 reformations the
     other inputs allow: FEBio adds the stiffness of a `mass damping` load,
     C/dt per unit mass, to the tangent of a static step, where the damping
-    force does not depend on the displacement (question 8 of
-    docs/design/open_questions.md), so at dtol 1e-7 its iteration converges
+    force does not depend on the displacement (row 1 of
+    docs/design/deviations.md), so at dtol 1e-7 its iteration converges
     linearly. FEBio 4.13.0 at e4df3f8 stops with "Max nr of reformations
     reached" in the first static time step of both with 25."""
     return _replace_once(control_xml, "<max_refs>25</max_refs>", "<max_refs>2000</max_refs>")

@@ -232,7 +232,7 @@ Both arrived on `main` while this note was in review, and each has something a s
 
 ### Not built, or not checked
 
-- A FEBio restart was not run; section 2 is a reading of the source. Question 22 of [deviations.md](deviations.md#5-questions-these-raise) asks.
+- A FEBio restart was not run; section 2 is a reading of the source.
 - Adding steps at a restart (RS8); a command line option (RS9); FEBio's dump as a format (RS6). (RS8 and RS9 built in v0.4, section 12.)
 - The Newton strategy is not carried (RS3), so with `reform_each_time_step` 0 a continued BFGS or Broyden run does not repeat the run's iteration counts. With 1 it does (measured on the closure).
 - A static re-equilibration of the closed mitral valve (point 2): a step rule or a ramp of the parameter change for the static method, and a look at which directions are soft.

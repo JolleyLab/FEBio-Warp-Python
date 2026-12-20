@@ -18,8 +18,7 @@ What it is compared with
     FEBio's "elastic-truss" domain, which takes a solid material on a truss,
     was tried once with the same material and one truss under a load of
     700 and did not converge in its first step, so it gave nothing to
-    compare with. That input is not stored (docs/design/deviations.md,
-    question 16).
+    compare with. That input is not stored.
 
     Everything else is checked against the closed form, central differences
     and equilibrium.

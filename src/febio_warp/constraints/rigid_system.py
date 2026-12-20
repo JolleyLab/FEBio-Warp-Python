@@ -30,8 +30,7 @@ Same as FEBio (source at e4df3f8)
     all known   are known (FEBio's m_bpofr; a mix with open ones is an error
                 there and refused in the reading) and Q is the rotation of
                 the vector of the prescribed values, with zero for a fixed
-                component, whatever the rotation was before (question 14 of
-                docs/design/open_questions.md)
+                component, whatever the rotation was before
     the entry   `rigid rotation` holds the rotation vector of Q
                 (FERigidBody::m_Ut[3..5], from quatd::GetRotationVector: the
                 angle is in [0, 2 pi]), or the prescribed values where all

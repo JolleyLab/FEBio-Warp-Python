@@ -87,9 +87,8 @@ How it is built
 
 Not implemented, and refused
     R0_min above zero with the law of 4.13.0, which compared the squared
-    reference distance with R0_min (question 21 of
-    docs/design/open_questions.md, answered by a2a2bdac), and with the
-    smooth form. A `kc` on a load curve. Facets other than quad4 and tri3.
+    reference distance with R0_min (corrected in FEBio develop by
+    a2a2bdac), and with the smooth form. A `kc` on a load curve. Facets other than quad4 and tri3.
 
 The smooth form: a wire against a surface, for gradients
     `smooth edge-to-surface contact potential` is not a FEBio type. It is

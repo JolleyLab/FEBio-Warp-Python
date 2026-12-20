@@ -1191,8 +1191,7 @@ def build_system(
     ):
         # The derivative of the damping force is zero in a static step, and
         # that is what "exact" adds; "febio" adds FEBio's stiffness there. FEBio, before and after that commit, adds
-        # the stiffness of the load there too (question 8 of
-        # docs/design/deviations.md): on sh_two_step_pressure its static
+        # the stiffness of the load there too: on sh_two_step_pressure its static
         # step takes 54 iterations at e71ed38 and 33 here, to the same state.
         report.add(
             "load",

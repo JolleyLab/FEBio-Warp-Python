@@ -6,12 +6,11 @@ One page that lists what is open and who is asked. It is an index: each question
 
 **How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
 
-**What is here.** At most five questions for each team, the ones whose answer would change most what is built here or what it does by default, in order of priority. The rest wait in the short list at the end and move up when a question here is answered. Answered and decided questions are recorded where the design is described. The other questions we have noted about FEBio's source, where this code follows FEBio and waits on no answer, keep their numbers in [deviations.md, section 5](deviations.md#5-questions-these-raise) (1 to 31 and 40) and in the note of their area (35 in [contact.md](contact.md#edge-to-surface-sliding-contact-febios-form), 37 in [deviations.md](deviations.md), row 8m, 39 in [rigid_bodies.md](rigid_bodies.md), section 16).
+**What is here.** At most five questions for each team, the ones whose answer would change most what is built here or what it does by default, in order of priority. The rest wait in the short list at the end and move up when a question here is answered. Answered and decided questions are recorded where the design is described. A question's number is permanent and is not reused; a number not listed here is answered or waits on no answer (this code follows FEBio), and its text is in git history.
 
 ## 1. For the FEBio team
 
-
-In the order we would ask them, with the numbers of [deviations.md, section 5](deviations.md#5-questions-these-raise), which runs to 31 and 40; 33 to 39 are numbered here.
+In the order we would ask them.
 
 | # | Question | Status |
 | --- | --- | --- |
