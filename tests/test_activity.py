@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Activity by step: which records act in which step (model/activity.py).
 
-DRAFT (several steps, November 2026; docs/design/steps.md).
+Design note: docs/design/steps.md.
 
 The kinds of the components are checked against FEBio's rules written out by
 hand for small cases: FEFixedBC and FEPrescribedNodeSet (Activate, Deactivate)

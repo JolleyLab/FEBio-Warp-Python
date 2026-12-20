@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A static step after a dynamic one, against FEBio.
 
-DRAFT (Handoff K, December 2026). Design note: docs/design/steps.md,
+Design note: docs/design/steps.md,
 section 13 (decision ST6).
 
 FEBio keeps velocity and acceleration on its nodes from one step to the

@@ -31,8 +31,7 @@ Linear solve
     skyline). The choice of solver for FEBio-Warp is open; this is a first test
     of what Warp provides.
 
-    "direct" was a dense solve on the host until December 2026. No run solves
-    with a dense matrix any more: one of N unknowns takes 8 N^2 bytes, which
+    No run solves with a dense matrix: one of N unknowns takes 8 N^2 bytes, which
     is 59 GB at 86,000 unknowns. Without SciPy "direct" stops with an error
     that says what to install or choose instead (`check_linear_solver`).
     `dense` remains for the tests, which compare small matrices with it.
