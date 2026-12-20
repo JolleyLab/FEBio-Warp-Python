@@ -9,7 +9,6 @@
  "design_note_growth": 100,
  "design_notes_not_yet_cut": {
   "patch_planning": 16783,
-  "run_path": 7244,
   "testing": 4855
  },
  "registers": [
@@ -106,7 +105,6 @@
   "docs/design/patch_planning.md": 48,
   "docs/design/prestrain_constraints.md": 3,
   "docs/design/restart.md": 2,
-  "docs/design/run_path.md": 18,
   "docs/design/testing.md": 13
  },
  "finding_words": 400,

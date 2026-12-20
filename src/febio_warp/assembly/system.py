@@ -1,6 +1,6 @@
 """Terms, and the system that sums them into a residual and a block matrix.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
+docs/design/run_path.md, sections 3 and 4.
 
 FEBio counterpart
     FESolidSolver2::Residual loops over the domains (internal forces), the
