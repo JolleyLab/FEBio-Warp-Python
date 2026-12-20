@@ -19,7 +19,8 @@ run
     nvmath-python, cuDSS and CuPy. "Alone" is the caller's to arrange: no
     other process on the card, and no other heavy work on the host (the
     analysis runs there). Before each run the processes on the GPUs are
-    listed (`nvidia-smi`), and a run that had company is marked so.
+    listed (`nvidia-smi`) and the host's one-minute load average is read,
+    and a run that had company is marked so.
 
 compare
     For each input: the median wall time and analysis seconds of each file,
@@ -30,7 +31,9 @@ compare
     (largest less smallest) of the runs before, and exits 1 if any is
     flagged. A count that differs is a finding to explain, not by itself a
     failure: a GPU run's counts can move from one run to the next
-    (docs/design/restart.md, R10).
+    (docs/design/restart.md, R10). It also flags a file with a run that
+    started on a loaded host (a one-minute load average above half the
+    host's processors): its times do not count.
 
 The inputs are public: three of the FEBio model repository
 (`FEBIO_MODEL_REPOSITORY`; projects 134 and 153) and `tv_small_deploy` of
@@ -116,6 +119,18 @@ def gpu_processes() -> list[str]:
     return [line.strip() for line in out.stdout.splitlines() if line.strip()]
 
 
+def host_load() -> float | None:
+    """The host's one-minute load average per processor (None where it cannot be read)."""
+    try:
+        return os.getloadavg()[0] / (os.cpu_count() or 1)
+    except (AttributeError, OSError):
+        return None
+
+
+#: A run that starts with a larger load per processor than this had company on the host.
+LOADED = 0.5
+
+
 def run_one(name: str, device: str) -> dict:
     """One run of an input in a process of its own: measure_newton.py's JSON line."""
     command = [
@@ -145,9 +160,9 @@ def run(args) -> int:
     record = {"commit": commit(), "device": args.device, "versions": versions(), "runs": []}
     for repeat in range(args.repeats):
         for name in names:
-            company = gpu_processes()
+            company, load = gpu_processes(), host_load()
             result = run_one(name, args.device)
-            result.update(repeat=repeat, gpu_processes_before=company)
+            result.update(repeat=repeat, gpu_processes_before=company, host_load_before=load)
             record["runs"].append(result)
             shown = result.get("error") or f"{result['wall']:.2f} s, {result['analyses']} analyses"
             print(f"{name} {repeat + 1}/{args.repeats}: {shown}", flush=True)
@@ -204,6 +219,9 @@ def compare(before: dict, after: dict) -> tuple[list[str], list[str]]:
         errors = [r["input"] for r in record["runs"] if "error" in r]
         if errors:
             flags.append(f"runs that failed {label}: {', '.join(errors)}")
+        loaded = sorted({r["input"] for r in record["runs"] if (r.get("host_load_before") or 0.0) > LOADED})
+        if loaded:
+            flags.append(f"{label}: the host was loaded before runs of {', '.join(loaded)}; the times do not count")
         crowded = sorted({r["input"] for r in record["runs"] if r.get("gpu_processes_before")})
         if crowded:
             lines.append(f"note: {label}, other processes on a GPU before runs of {', '.join(crowded)}")

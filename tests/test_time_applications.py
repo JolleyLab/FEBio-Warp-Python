@@ -8,6 +8,7 @@ runs nothing.
     counts   a count that differs, between the files or between runs of one
     slower   a median slower than the spread of the runs before
     missing  an input in one file only, and a run that failed
+    loaded   a run that started on a loaded host
     inputs   every input of the gate is public: in references/ or the FEBio
              model repository
 """
@@ -56,6 +57,14 @@ class Compare(unittest.TestCase):
         self.assertEqual(
             flags, ["tv_small_deploy: runs in only one of the files", "runs that failed after: Dilation_Mitral"]
         )
+
+    def test_a_run_on_a_loaded_host_is_flagged(self):
+        loaded = record([18.1, 18.2])
+        loaded["runs"][1]["host_load_before"] = 1.25
+        _, flags = tool.compare(record([18.1, 18.2]), loaded)
+        self.assertEqual(flags, ["after: the host was loaded before runs of Parametric_Mitral; the times do not count"])
+        loaded["runs"][1]["host_load_before"] = 0.1
+        self.assertEqual(tool.compare(record([18.1, 18.2]), loaded)[1], [])
 
     def test_every_input_is_public(self):
         for name, (where, path) in tool.INPUTS.items():
