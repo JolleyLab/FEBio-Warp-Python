@@ -8,8 +8,7 @@
  },
  "design_note_growth": 100,
  "design_notes_not_yet_cut": {
-  "patch_planning": 16783,
-  "testing": 4855
+  "patch_planning": 16783
  },
  "registers": [
   "deviations",
@@ -104,8 +103,7 @@
   "docs/design/overview.md": 4,
   "docs/design/patch_planning.md": 48,
   "docs/design/prestrain_constraints.md": 3,
-  "docs/design/restart.md": 2,
-  "docs/design/testing.md": 13
+  "docs/design/restart.md": 2
  },
  "finding_words": 400,
  "findings_not_yet_cut": {
