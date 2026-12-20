@@ -68,7 +68,17 @@ import warp.sparse
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
 from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
-from ..solvers.linear.warp_linear import solve
+from ..solvers.linear.warp_linear import factor, solve, transpose_solvable
+
+#: The adjoint solve K^T lambda = dJ/du with a cuDSS method: True, the
+#: default, factors K and solves with its transpose on those factors
+#: (cuDSS's transpose solve mode, solvers/linear/cudss.py `transposed`);
+#: False factors the transposed matrix (`warp.sparse.bsr_transposed`), as
+#: every other method does. The two agree to round-off
+#: (tests/test_cudss_transpose.py). K has the pattern Newton factors, so a
+#: kept analysis of it serves; K^T has it too where the pattern is
+#: symmetric, and otherwise needs an analysis of its own.
+TRANSPOSE_SOLVE = True
 
 #: Terms with history that a kept State carries in its restart record in a
 #: form the adjoint puts back before it linearizes (`hold_history`). Their
@@ -243,7 +253,12 @@ def adjoint_solve(
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     rhs = wp.array(np.asarray(dJ_du) * system.fields.free, dtype=wp.vec3d, device=system.device)
-    lam, _ = solve(warp.sparse.bsr_transposed(A), rhs, linear_solver)
+    if TRANSPOSE_SOLVE and transpose_solvable(linear_solver, system.device):
+        # K^T lambda = g on the factors of K: the lambda of the transposed
+        # matrix, to round-off, without forming or analysing K^T.
+        lam = factor(A, linear_solver).back_solve_transpose(rhs)
+    else:
+        lam, _ = solve(warp.sparse.bsr_transposed(A), rhs, linear_solver)
     system.mask(lam)
     return lam
 

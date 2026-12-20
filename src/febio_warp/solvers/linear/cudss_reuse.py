@@ -58,6 +58,7 @@ Not here
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 import numpy as np
@@ -347,22 +348,26 @@ class PaddedCudssSolver(cudss.FactorOptions):
             self._factor()
         return self.generation
 
-    def back_solve(self, b: wp.array) -> wp.array:
-        """x with A x = b for the A last factored (FEBio: BackSolve)."""
+    def back_solve(self, b: wp.array, transpose: bool = False) -> wp.array:
+        """x with A x = b for the A last factored (FEBio: BackSolve), or
+        A^T x = b with `transpose`, on the same factors (cudss.transposed)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
+        mode = cudss.transposed(self) if transpose else contextlib.nullcontext()
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self), mode:
             return self._finish(self._substitute(cp.asarray(b).reshape(-1)))
 
-    def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
-        """X with A X = B for the A last factored, B and X (k, n) vec3d, one
+    def back_solve_many(self, B: wp.array, chunk: int = 0, transpose: bool = False) -> wp.array:
+        """X with A X = B for the A last factored, or A^T X = B with
+        `transpose` (cudss.transposed), B and X (k, n) vec3d, one
         right-hand side per row: in one call of cuDSS's solve phase, or at
         most `chunk` per call (cudss.solve_columns)."""
         cp = self.cp
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
+        mode = cudss.transposed(self) if transpose else contextlib.nullcontext()
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self), mode:
             cudss.check_symmetry(self, self.factored_matrix, force=True)
             cudss.solve_columns(
                 self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
@@ -457,7 +462,7 @@ class PaddedCudssSolver(cudss.FactorOptions):
         self.rhs = self.keys = self.scale = None
         # The views of the scaling point at memory freed with it.
         self._scale_view = self._scale_step = self._scale_step_view = None
-        self._check_views, self._check_out = {}, {}
+        self._check_views, self._check_out, self._held_t = {}, {}, None
         with self.cp.cuda.Device(self.device.ordinal):
             self.cp.get_default_memory_pool().free_all_blocks()
 

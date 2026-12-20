@@ -49,9 +49,12 @@ Every cuDSS solver of this package, and of a package built on it, is made
 by `make_solver`, the one call of nvmath-python's constructor, which pins
 every setting (`pin_settings`); `assert_pinned` reads them back.
 
-Not here yet: the transpose solve for the adjoint from the same factors
-(cuDSS 1.0 has it; nvmath-python 1.1.0 does not expose it), and any use of
-the hybrid-memory or multi-GPU modes.
+The transpose solve, A^T x = b on the factors of A, is cuDSS's solve mode
+(CUDSS_CONFIG_SOLVE_MODE, cuDSS 1.0), which nvmath-python 1.1.0 has no
+option for and which is set through its bindings' configuration for the
+solves that ask for it, and set back after them (`transposed`); the adjoint
+uses it (sensitivity/adjoint.py). Not here: any use of the hybrid-memory or
+multi-GPU modes.
 """
 
 from __future__ import annotations
@@ -516,7 +519,8 @@ NEAR_TOL = 1.0e-9
 #: their columns, and the largest row-wise error before the refinement.
 #: check_failures counts the raises; near_misses and rowwise_max are of the
 #: solution accepted; the factorizations scaled (`scale_held`) and the
-#: seconds in the scaling. Shared by both cuDSS modules.
+#: seconds in the scaling; the back-solves with the transpose
+#: (`transposed`), counted per call. Shared by both cuDSS modules.
 STATS = {
     "analyses": 0,
     "seconds_analysis": 0.0,
@@ -541,6 +545,7 @@ STATS = {
     "step_ratio_max": 0.0,
     "fallbacks": 0,
     "seconds_fallback": 0.0,
+    "transpose_solves": 0,
 }
 
 
@@ -1049,25 +1054,27 @@ def solve_held(owner, b):
     less than CONTRACTION_TOL), and the backward error test (`check`). The
     direct back-solve of every class of this package. With refine="auto"
     and FP32 factors, `_refine_auto` refines, and a stall falls back to
-    FP64 factors (`FactorOptions._fall_back`)."""
+    FP64 factors (`FactorOptions._fall_back`). Inside `transposed`, M is
+    the transpose of `owner.held()` and the substitution solves with it."""
+    M = _system(owner)
     if _auto(owner):
         try:
             y = _refine_auto(owner, b, _substitute_one(owner, b), lambda r: _substitute_one(owner, r))
         except _Stall as stall:
             owner._fall_back(str(stall))
             y = _substitute_one(owner, b)
-        check(owner, owner.held(), y, b)
+        check(owner, M, y, b)
         return y
     y = _substitute_one(owner, b)
     refine = _fixed_steps(owner)
     if refine:
-        r = b - owner.held() @ y
+        r = b - M @ y
         for _ in range(refine):
             before = r
             y = y + _substitute_one(owner, r)
-            r = b - owner.held() @ y
+            r = b - M @ y
         _contraction(owner, before, r, b, refuse=False)
-    check(owner, owner.held(), y, b)
+    check(owner, M, y, b)
     return y
 
 
@@ -1109,7 +1116,7 @@ def _refine_auto(owner, B, Y, substitute):
     record = run_refinement()
     if record["fallen_back"]:
         raise _Stall("the run has fallen back to FP64 factors")
-    M = owner.held()
+    M = _system(owner)
     prev, ratio, est, k = 1.0, 0.0, float("inf"), 0
     for k in range(1, AUTO_MAX_STEPS + 1):
         D = substitute(B - M @ Y)
@@ -1190,7 +1197,8 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     contracts the residual by less than CONTRACTION_TOL (with refine="auto",
     refined and falling back as `solve_held`, the worst column deciding), and pass the backward error test
     (`check`), on the scaled system the solver holds (`scale_held`).
-    Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
+    Inside `transposed`, rows_out[j] = A^-T rows_in[j], tested against the
+    transpose. Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
 
     global _said_one_column  # noqa: PLW0603
@@ -1220,21 +1228,121 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
             except _Stall as stall:
                 owner._fall_back(str(stall))
                 Y = substitute_columns(owner, B)
-            check(owner, owner.held(), Y, B)
+            check(owner, _system(owner), Y, B)
             rows_out[start:stop] = (Y * owner.scale[:, None]).T
             continue
         Y = substitute_columns(owner, B)
         refine = _fixed_steps(owner)
         if refine:
-            R = B - owner.held() @ Y
+            R = B - _system(owner) @ Y
             for _ in range(refine):
                 before = R
                 Y += substitute_columns(owner, cp.asfortranarray(R))
-                R = B - owner.held() @ Y
+                R = B - _system(owner) @ Y
             # Several right-hand sides have no Newton iteration after them.
             _contraction(owner, before, R, B, refuse=True)
-        check(owner, owner.held(), Y, B)
+        check(owner, _system(owner), Y, B)
         rows_out[start:stop] = (Y * owner.scale[:, None]).T
+
+
+#: Reorderings with which cuDSS does not support the transpose solve, by its
+#: documentation (CUDSS_CONFIG_SOLVE_MODE), as the cuDSS team confirms:
+#: names of ReorderingAlg. Nor with a Schur complement, which this package
+#: does not use.
+NO_TRANSPOSE_REORDERINGS = ("COLAMD", "BTF_COLAMD")
+
+
+def transpose_supported(owner) -> bool:
+    """Whether the solver object `owner` (CudssSolver, PaddedCudssSolver) can
+    solve with the transpose on its factors (`transposed`): not with a
+    reordering of NO_TRANSPOSE_REORDERINGS. A solver of the symmetric type
+    can, trivially: its matrix is its own transpose."""
+    pinned = getattr(owner.solver, "pinned", None) or {}
+    return pinned.get("reordering") not in NO_TRANSPOSE_REORDERINGS
+
+
+def _set_solve_mode(owner, transpose: bool) -> None:
+    """cuDSS's solve mode of `owner.solver`: TRANSPOSE, or NORMAL (the value
+    pinned, READ_BACK). Nothing for the symmetric type, whose matrix is its
+    own transpose."""
+    if getattr(owner, "symmetric", False):
+        return
+    mode = _cudss_backend._bindings().SolveMode
+    _cudss_backend.set_config(owner.solver, "SOLVE_MODE", int(mode.TRANSPOSE if transpose else mode.NORMAL))
+
+
+@contextlib.contextmanager
+def transposed(owner):
+    """The solves of the solver object `owner` in the block (`solve_held`,
+    `solve_columns`) are with the transpose of the matrix it holds, on the
+    same factors: cuDSS's solve mode CUDSS_SOLVE_MODE_TRANSPOSE, set through
+    the bindings' configuration (nvmath-python 1.1.0 has no option for it),
+    and NORMAL again at the end of the block, so that the settings read back
+    as pinned (`assert_pinned`). The refinement and the backward error test
+    are against the transpose (`_system`). The solver holds S M S
+    (`scale_held`), whose transpose is S M^T S, so the same scaling serves:
+    x of M^T x = b is s y, with y of (S M^T S) y = s b. With FP32 factors
+    the transpose solve is on the factors of the float32 copy, as the
+    normal one is (December 20, 2026, cuDSS 1.0.0.35: the same accuracy as
+    the normal solve, tests/test_cudss_transpose.py).
+
+    The cuDSS team confirms this route on the pinned versions, except with
+    a Schur complement or the COLAMD reorderings (NO_TRANSPOSE_REORDERINGS),
+    which raise ValueError here. A solver dropped in the block (`discard`)
+    is freed, not set back."""
+    if not transpose_supported(owner):
+        raise ValueError(
+            f"cuDSS does not support the transpose solve with the {owner.solver.pinned['reordering']} reordering"
+        )
+    owner._transposed = True
+    _set_solve_mode(owner, True)
+    try:
+        yield
+    finally:
+        owner._transposed = False
+        if getattr(owner, "generation", 0) != -1 and getattr(owner, "solver", None) is not None:
+            _set_solve_mode(owner, False)
+    STATS["transpose_solves"] += 1
+
+
+def _system(owner):
+    """The FP64 matrix the solves of `owner` are of: `owner.held()`, or
+    inside `transposed` its transpose (`_held_transpose`)."""
+    return _held_transpose(owner) if getattr(owner, "_transposed", False) else owner.held()
+
+
+def _held_transpose(owner):
+    """The transpose of `owner.held()` as a CSR matrix (int32 indices), for
+    the refinement and the backward error test of a transpose solve. Its
+    pattern, and the map from the values of `held()` to its own, are made
+    once per matrix held, and its values copied at each new generation of
+    factors, so that the test's views of it (`_views`) are made once per
+    pattern. A fallback to FP64 factors (`FactorOptions._fall_back`) keeps
+    `held()` and its values, and so this."""
+    import cupyx.scipy.sparse as csp
+
+    cp = owner.cp
+    held = owner.held()
+    kept = getattr(owner, "_held_t", None)
+    if kept is None or kept[0] is not held:
+        nnz = held.nnz
+        # Each entry marked by its position (from 1, so that none is an
+        # explicit zero), transposed: the marks give the map.
+        marks = csp.csr_matrix((cp.arange(1, nnz + 1, dtype=cp.float64), held.indices, held.indptr), shape=held.shape)
+        t = marks.T.tocsr()
+        t.sort_indices()
+        if t.nnz != nnz:
+            raise RuntimeError(f"the transpose of the held matrix has {t.nnz} entries, not {nnz}")
+        perm = (t.data - 1.0).astype(cp.int64)
+        matrix = csp.csr_matrix(
+            (cp.empty(nnz, dtype=cp.float64), t.indices.astype(cp.int32), t.indptr.astype(cp.int32)),
+            shape=held.shape,
+        )
+        kept = owner._held_t = [held, matrix, perm, None]
+    if kept[3] != owner.generation:
+        kept[1].data[...] = held.data[kept[2]]
+        kept[3] = owner.generation
+    return kept[1]
 
 
 def check_symmetry(owner, matrix, force: bool = False) -> None:
@@ -1456,6 +1564,10 @@ class FactorOptions:
         self.factor_dtype, self.fell_back = "float64", True
         self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds("float64", self.refine)
         self._make_solver(self.held(), *getattr(self, "_solver_args", (None, None)))
+        if getattr(self, "_transposed", False):
+            # A fallback inside `transposed`: the new solver solves with the
+            # transpose too (`transposed` sets it back at the end).
+            _set_solve_mode(self, True)
         self.solver.plan()
         self.solver.factorize()
         cp.cuda.Stream.null.synchronize()
@@ -1571,13 +1683,15 @@ class CudssSolver(FactorOptions):
         self.generation += 1
         return self.generation
 
-    def back_solve(self, b: wp.array) -> wp.array:
-        """x with A x = b for the A last factored. A solution that fails the
-        backward error test (`check`), NaN and infinity included, raises
-        CudssNumericalError, and the solver is dropped (`discard`)."""
+    def back_solve(self, b: wp.array, transpose: bool = False) -> wp.array:
+        """x with A x = b for the A last factored, or A^T x = b with
+        `transpose`, on the same factors (`transposed`). A solution that
+        fails the backward error test (`check`), NaN and infinity included,
+        raises CudssNumericalError, and the solver is dropped (`discard`)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self):
+        mode = transposed(self) if transpose else contextlib.nullcontext()
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self), mode:
             # The solver holds S M S (`scale_held`): y of (S M S) y = s b, x = s y.
             y = solve_held(self, cp.asarray(b).reshape(-1) * self.scale)
             out = wp.empty(self.n, dtype=wp.vec3d, device=self.device)
@@ -1585,16 +1699,18 @@ class CudssSolver(FactorOptions):
             cp.cuda.Stream.null.synchronize()
         return out
 
-    def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
-        """X with A X = B for the A last factored; B and X of shape
-        (k, n) vec3d, one right-hand side per row. All k in one call of
-        cuDSS's solve phase, or at most `chunk` per call where that is
-        above zero (a bound on the memory of the solve)."""
+    def back_solve_many(self, B: wp.array, chunk: int = 0, transpose: bool = False) -> wp.array:
+        """X with A X = B for the A last factored, or A^T X = B with
+        `transpose` (`transposed`); B and X of shape (k, n) vec3d, one
+        right-hand side per row. All k in one call of cuDSS's solve phase,
+        or at most `chunk` per call where that is above zero (a bound on
+        the memory of the solve)."""
         cp = self.cp
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self):
+        mode = transposed(self) if transpose else contextlib.nullcontext()
+        with cp.cuda.Device(self.device.ordinal), discarded_on_failure(self), mode:
             check_symmetry(self, self.matrix, force=True)
             solve_columns(self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk)
         return out
@@ -1610,7 +1726,7 @@ class CudssSolver(FactorOptions):
         self.matrix = self.factor_matrix = self.rhs = self.gather = self.offsets = self.columns = self.scale = None
         # The views of the scaling point at memory freed with it.
         self._scale_view = self._scale_step = self._scale_step_view = None
-        self._check_views, self._check_out = {}, {}
+        self._check_views, self._check_out, self._held_t = {}, {}, None
         # CuPy's pool keeps the blocks freed here, and the arrays of a new
         # pattern of another size cannot reuse them: with an analysis at
         # nearly every reformation the pool otherwise takes the card while

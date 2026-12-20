@@ -72,7 +72,9 @@ def register(name: str, factory) -> None:
     call, which the factory may ignore. A numerical failure (a singular
     matrix) raises SolveError, so that the time stepper can cut the step.
     The factory is called for every matrix factored: the tangent, its
-    transpose (the adjoint, sensitivity/adjoint.py) and the mass matrix.
+    transpose (the adjoint, sensitivity/adjoint.py, which solves with the
+    transpose of the tangent's factors only on the cuDSS methods of this
+    package, `transpose_solvable`) and the mass matrix.
 
     The name is then accepted by `factor`, `solve`, `check_available` (which
     then checks nothing: the factory's own imports are the caller's), by
@@ -337,6 +339,9 @@ class Factors:
     """
 
     iterations = 1
+    #: Whether `back_solve_transpose` solves with A^T on these factors (the
+    #: cuDSS methods, `transpose_solvable`).
+    has_transpose = False
 
     def back_solve(self, b: wp.array) -> wp.array:
         """x with A x = b, for the A that was factored; x and b are vec3d
@@ -351,6 +356,27 @@ class Factors:
         return x
 
     def _back_solve(self, b: wp.array) -> wp.array:
+        raise NotImplementedError
+
+    def back_solve_transpose(self, b: wp.array) -> wp.array:
+        """x with A^T x = b on the factors of A, for factors that have it
+        (`has_transpose`; NotImplementedError otherwise): the adjoint solve
+        (sensitivity/adjoint.py). Raises SolveError where the solve fails
+        numerically.
+
+        FEBio counterpart: none; Pardiso has the transpose solve (its
+        IPARM(12)), which FEBio does not use."""
+        if not self.has_transpose:
+            raise NotImplementedError(f"{type(self).__name__} has no transpose solve")
+        t = time.perf_counter()
+        x = self._back_solve_transpose(b)
+        if b.device.is_cuda:
+            wp.synchronize_device(b.device)
+        STATS["back_solves"] += 1
+        STATS["seconds_back_solve"] += time.perf_counter() - t
+        return x
+
+    def _back_solve_transpose(self, b: wp.array) -> wp.array:
         raise NotImplementedError
 
     def back_solve_many(self, B: wp.array) -> wp.array:
@@ -440,16 +466,21 @@ class CudssFactors(Factors):
             self.generation = solver.factor(A)
         except self.errors as err:
             raise SolveError(str(err)) from err
+        self.has_transpose = cudss.transpose_supported(solver)
 
-    def _back_solve(self, b):
+    def _back_solve(self, b, transpose: bool = False):
         if self.solver.generation != self.generation:
             raise RuntimeError(
                 "these cuDSS factors have been replaced by a later factorization on the same device and size of system"
             )
         try:
-            return self.solver.back_solve(b)
+            return self.solver.back_solve(b, transpose=transpose) if transpose else self.solver.back_solve(b)
         except self.errors as err:
             raise SolveError(str(err)) from err
+
+    def _back_solve_transpose(self, b):
+        # cuDSS's transpose solve on the same factors (cudss.transposed).
+        return self._back_solve(b, transpose=True)
 
     def _back_solve_many(self, B):
         if self.solver.generation != self.generation:
@@ -464,6 +495,23 @@ class CudssFactors(Factors):
 
 #: The methods that `factor_dtype` and `refine` of a run apply to.
 CUDSS_METHODS = ("cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
+
+
+def transpose_solvable(method: str, device) -> bool:
+    """Whether `factor(A, method)` on `device` returns factors with
+    `back_solve_transpose`: the cuDSS methods ("auto" where it resolves to
+    one), unless the reordering of cudss_reuse.py is one with which cuDSS
+    has no transpose solve (cudss.NO_TRANSPOSE_REORDERINGS). Not the
+    registered solvers, the host LU or the Krylov methods. Imports no GPU
+    package."""
+    method = resolve(method, wp.get_device(device), warn=False)
+    if method not in CUDSS_METHODS:
+        return False
+    if method == "cudss":
+        return True
+    from . import cudss, cudss_reuse
+
+    return cudss_reuse.REORDERING not in cudss.NO_TRANSPOSE_REORDERINGS
 
 
 def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | str | None) -> None:
