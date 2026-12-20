@@ -3,8 +3,7 @@
 """The gradient of a chord tension at the end of a run, with respect to
 every parameter.
 
-DRAFT (trusses for chordae, item G6 of docs/design/trusses_and_springs.md,
-section 13).
+Item G6 of docs/design/trusses_and_springs.md, section 13.
 
 FEBio counterpart: none. FEBio has no adjoint and writes no axial force for
 a truss.

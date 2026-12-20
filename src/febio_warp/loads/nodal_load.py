@@ -1,6 +1,6 @@
 """Loads on the nodes of a node set, as terms: nodal_load and nodal_force.
 
-DRAFT (chordae elements, November 2026). Added because the FEBio test suite
+Built because the FEBio test suite
 truss and spring problems are loaded this way (bt01 by a nodal_load, di03 by
 a nodal_force). They are two of the small loads the design notes list
 (nodal_load, nodal_force, body force).

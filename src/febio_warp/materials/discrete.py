@@ -1,7 +1,5 @@
 """From a FEBio truss or discrete material record to a uniaxial law.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
-
 The counterpart of materials/febio.py (`bind_material`) for the materials of
 two-node elements. FEBio reads these from two places:
 

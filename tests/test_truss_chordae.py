@@ -1,6 +1,6 @@
 """Trusses as chordae: rest lengths as parameters, and a valve-like case.
 
-Thread G, November 2026 (docs/design/trusses_and_springs.md, section 13).
+Items G2 to G4 of docs/design/trusses_and_springs.md, section 13.
 Every comparison is with FEBio 4.13.0 (source build at e4df3f8, no MKL) on
 the input named, on the device of the run (CPU and CUDA).
 

@@ -18,8 +18,7 @@
   "sensitivity": 17806,
   "shape_enforcement": 5406,
   "steps": 9839,
-  "testing": 4855,
-  "trusses_and_springs": 11763
+  "testing": 4855
  },
  "registers": [
   "deviations",
@@ -42,7 +41,6 @@
   "deviations.md:8k": 213,
   "deviations.md:8l": 319,
   "deviations.md:8m": 121,
-  "deviations.md:8o": 131,
   "deviations.md:8p": 124,
   "deviations.md:23": 147,
   "deviations.md:23a": 188,
@@ -111,7 +109,7 @@
   "docs/design/assembly.md": 1,
   "docs/design/constraints.md": 25,
   "docs/design/contact_in_run.md": 3,
-  "docs/design/deviations.md": 28,
+  "docs/design/deviations.md": 26,
   "docs/design/dynamics.md": 20,
   "docs/design/linear_solve.md": 36,
   "docs/design/nitinol.md": 22,
@@ -124,8 +122,7 @@
   "docs/design/sensitivity.md": 27,
   "docs/design/shape_enforcement.md": 16,
   "docs/design/steps.md": 1,
-  "docs/design/testing.md": 13,
-  "docs/design/trusses_and_springs.md": 4
+  "docs/design/testing.md": 13
  },
  "finding_words": 400,
  "findings_not_yet_cut": {

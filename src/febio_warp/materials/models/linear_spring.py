@@ -1,7 +1,5 @@
 """FEBio's linear spring and tension-only linear spring.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
-
 FEBio material types : "linear spring", "tension-only linear spring"
 FEBio source         : https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FESpringMaterial.cpp
 

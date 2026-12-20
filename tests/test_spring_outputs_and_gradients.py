@@ -2,7 +2,7 @@
 steps, the strain and stretch measures of the nonlinear spring, and a
 discrete set without springs.
 
-Thread G, November 2026. The follow-up to the truss work
+The springs' side of the truss work
 (docs/design/trusses_and_springs.md, section 13, "Extent of the gradients").
 
     zero lengths    FEBio guards a spring of zero current length in its

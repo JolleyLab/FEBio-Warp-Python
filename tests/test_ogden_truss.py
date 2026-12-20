@@ -1,6 +1,6 @@
 """The Ogden truss: a nonlinear chord law FEBio does not have (item G5).
 
-Thread G, November 2026 (docs/design/trusses_and_springs.md, section 13;
+(docs/design/trusses_and_springs.md, section 13;
 row A11 of docs/design/beyond_febio.md).
 
 What it is compared with

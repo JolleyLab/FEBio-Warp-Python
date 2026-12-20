@@ -1,7 +1,5 @@
 """Truss and discrete domains from a Model, and their coverage entries.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     FESolidDomainFactory picks "linear-truss" for a truss material on two-node
     line elements, and "discrete" for a discrete elastic material; the

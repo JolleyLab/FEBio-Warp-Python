@@ -2,7 +2,7 @@
 through a static solve and through dynamic steps; and what the gradient
 functions and the truss input refuse.
 
-Thread G, November 2026. The table of docs/design/trusses_and_springs.md,
+The table of docs/design/trusses_and_springs.md,
 section 13 ("Extent of the gradients"), states what is held here.
 
 FEBio has no adjoint, so the reference for a gradient is a central
