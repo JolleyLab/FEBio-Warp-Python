@@ -10,11 +10,14 @@ FEBio cannot leave the register behind:
     a material type marked FEBio-Warp only
     a linear preset (a named set of the linear solve)
 
-It checks that the name is on the page, not what the row says.
+Each name must be in a row of the register's table, and each row must have
+its six cells, a unique id and a Test cell that names a file under tests/
+that exists. It checks the form of a row, not what the row says.
 """
 
 import inspect
 import pathlib
+import re
 import unittest
 
 from febio_warp.analysis.choices import CHOICES
@@ -46,14 +49,61 @@ OTHER_FORMS = {
 }
 #: Arguments of `build_system` that are neither a choice nor an addition.
 PLAIN_ARGUMENTS = {"model", "device"}
-MISSING = "not named in docs/design/beyond_febio.md: add its row (AGENTS.md, Mechanics conventions)"
+MISSING = "not named in a row of docs/design/beyond_febio.md: add its row (AGENTS.md, Mechanics conventions)"
+#: The columns of the register's table, in order.
+COLUMNS = ["Id", "Addition (how it is asked for)", "Nearest in FEBio", "How it reduces to FEBio", "Test", "Status"]
+TEST_FILE = re.compile(r"`(tests/[\w/]+\.py)`")
+
+
+def cells(line):
+    """The cells of a Markdown table row, with escaped pipes kept inside a cell."""
+    parts = re.split(r"(?<!\\)\|", line.strip())
+    return [c.strip() for c in parts[1:-1]]
+
+
+def register_rows(text):
+    """The header and the rows of the register's table (section 2)."""
+    section = text.split("## 2. The register", 1)[1].split("\n## ", 1)[0]
+    lines = [line for line in section.splitlines() if line.startswith("|")]
+    return cells(lines[0]), [cells(line) for line in lines[2:]]
 
 
 class RegisterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.text = REGISTER.read_text()
+        page = REGISTER.read_text()
+        cls.header, cls.rows = register_rows(page)
+        # Names are looked for in the rows of the table, not anywhere on the page.
+        cls.text = "\n".join(" | ".join(row) for row in cls.rows)
         cls.deviations = (ROOT / "docs" / "design" / "deviations.md").read_text()
+
+    def test_the_table_has_its_columns(self):
+        self.assertEqual(self.header, COLUMNS)
+        self.assertGreater(len(self.rows), 0)
+
+    def test_every_row_is_complete_with_a_unique_id(self):
+        ids = []
+        for row in self.rows:
+            with self.subTest(row=row[0] if row else ""):
+                self.assertEqual(len(row), len(COLUMNS), "a row of the register has the wrong number of cells")
+                self.assertRegex(row[0], r"^A\d+$")
+                self.assertTrue(all(row), "a cell of the register is empty")
+                ids.append(row[0])
+        self.assertEqual(len(ids), len(set(ids)), "an id of the register is used twice")
+
+    def test_every_row_names_a_test_file_that_exists(self):
+        for row in self.rows:
+            with self.subTest(row=row[0]):
+                files = TEST_FILE.findall(row[COLUMNS.index("Test")])
+                self.assertTrue(files, "the Test cell names no file under tests/")
+                for name in files:
+                    self.assertTrue((ROOT / name).is_file(), f"{name} does not exist")
+
+    def test_deviations_does_not_list_additions(self):
+        """One home per fact: deviations.md, section 2, points here and has no table."""
+        section = self.deviations.split("## 2. Additions that FEBio does not have", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("beyond_febio.md", section)
+        self.assertNotIn("\n|", section)
 
     def test_every_choice_value_that_is_not_febio_is_named(self):
         for c in CHOICES:

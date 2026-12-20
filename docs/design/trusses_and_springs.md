@@ -338,7 +338,7 @@ The `Term` contract of the run path, the uniaxial family of the material layer, 
 
 ## 13. Trusses for chordae: what is next
 
-Proposal, November 29, 2026. Scope decided by MJ the same day (C11): G1 to G4 first, then, on his go-ahead later that day, G5 and G6. All six are built; "What was built" below has what was measured. The additions are described in rows 9 to 10b, 12, 14 and 14f of [deviations.md](deviations.md), section 2, and indexed as A1 to A3, A5, A7, A11 and A12 in [beyond_febio.md](beyond_febio.md), the register of what runs here and is not in FEBio.
+Proposal, November 29, 2026. Scope decided by MJ the same day (C11): G1 to G4 first, then, on his go-ahead later that day, G5 and G6. All six are built; "What was built" below has what was measured. The additions are A1 to A3, A5, A7, A11 and A12 of [beyond_febio.md](beyond_febio.md), the register of what runs here and is not in FEBio.
 
 **The reading of "for this purpose".** Chordae of the atrioventricular valves modeled as trusses, native chords and ePTFE neochords, for two uses: a closure or repair run whose chords behave as chords do (no compression, a nonlinear response, the tension reported), and a chord's length, size, material and anchor as design variables with gradients, which is what planning a neochord needs. FEBio is followed where it has the feature; where it has none, the addition is a named choice with FEBio's behavior kept as one value.
 

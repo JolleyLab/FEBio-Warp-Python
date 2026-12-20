@@ -13,7 +13,7 @@ FEBio counterpart
     summed over both surfaces (ContactPotentialInRun.results). Either is a sum of step functions of the state, so its derivative
     with respect to anything is zero almost everywhere, and an optimizer
     cannot use it. FEBio has no counterpart of the measures below; they are
-    additions (docs/design/deviations.md).
+    additions (docs/design/beyond_febio.md, A9).
 
 The measures, each a scalar function of the displacements through the
 contact points and the pair list of the state:
