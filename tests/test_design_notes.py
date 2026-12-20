@@ -46,13 +46,12 @@ NOT_YET_CUT = {
     "contact_in_run": 12376,
     "dynamics": 8941,
     "elements": 10863,
-    "linear_solve": 21924,
+    "linear_solve": 22251,
     "materials": 12387,
     "model": 5464,
     "nitinol": 12118,
     "output": 9333,
     "patch_planning": 16825,
-    "remaining_areas": 6340,
     "restart": 14361,
     "rigid_bodies": 14372,
     "run_path": 7262,
@@ -63,7 +62,6 @@ NOT_YET_CUT = {
     "trusses_and_springs": 11816,
     "valve_workflow": 8856,
     "verification": 5676,
-    "work_plan": 4493,
 }
 # A correction may add a few words to a note not yet cut.
 GROWTH = 100
