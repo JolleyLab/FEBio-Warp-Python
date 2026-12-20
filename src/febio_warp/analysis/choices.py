@@ -401,7 +401,7 @@ CHOICES = (
         },
         why=(
             "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
-            "that of this code's preset (December 6, 2026): on the remeshed TPVR baseline a wire node "
+            "that of this code's preset (December 6, 2026): on the remeshed baseline of model repository project 152 a wire node "
             "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
             "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
             "residual, which the adjoint needs"
@@ -465,7 +465,7 @@ CHOICES = (
         },
         why=(
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
-            'only with "cudss-lazy": on the TPVR baseline of model repository project 152, 0.37 of the wall time '
+            'only with "cudss-lazy": on the baseline of model repository project 152, 0.37 of the wall time '
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
             "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
