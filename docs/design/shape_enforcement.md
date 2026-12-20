@@ -55,7 +55,7 @@ Read from the source at `e4df3f8` (4.13.0).
 | --- | --- | --- |
 | `sliding-elastic`, the case FINESSE uses | At each integration point of a primary facet (2x2 Gauss on a quad4), the ray along the current normal `nu` meets the secondary surface at `q`. Gap `g = nu . (r - q)`; traction `-(Lm + eps g) nu`; nodal forces with the current area. With `tension` 1 a point stays active whatever the sign. The facet found last time is kept while the ray still meets it | `FESlidingElasticInterface.cpp`, `FENormalProjection.cpp`, `FESurface.cpp` (`IntersectTri`, `IntersectQuad`) |
 | `slide-line` | Each primary node is projected to its closest point on the secondary edge (every segment tried, clamped). Force `w (Lm + eps g)` toward that point, `w` half the reference length of each adjoining primary segment; the opposite force goes to the segment's two nodes | `FESlideLineConstraint.cpp` |
-| Rigid body, `rigid_fixed` | The nodes of a `rigid body` part follow six unknowns of the body; `rigid_fixed` fixes the chosen ones | `FERigidMaterial.cpp`, `FERigidBC.cpp` |
+| Rigid body, `rigid_fixed` | The nodes of a `rigid body` part follow six unknowns of the body; `rigid_fixed` fixes the chosen ones | `FERigidMaterial.cpp`; `FERigidFixedBCNew` in `RigidBC.cpp` |
 | Prescribed value from a map | `value type="math"` or `"map"` naming a scalar `NodeData`; node i takes row i of the map times the load curve, with no check that map and condition list the same nodes | `FEPrescribedDOF.cpp`, `FEScalarValuator.cpp` |
 | Nodes that no element uses | Left out of the analysis | `FEMesh::RemoveIsolatedVertices` |
 | `SMOOTH STEP` load curve | A quintic step between two points | `PointCurve.cpp` |
@@ -76,7 +76,7 @@ only.
 | `smooth_aug` 0 | `Lmd <- Lmd + eps g` at every active point on every pass, the one reporting convergence included |
 | `smooth_aug` 1 | `Lmd <- -(t . nu)` from the stress of the solid under the facet; with no solid there (a shell) the traction is zero, so every multiplier is 0 and the run is the penalty run |
 | Convergence | `lnorm` from sums of squares of the multipliers, no square root; `maxgap` the largest `abs(g)`. Not converged if `gaptol` > 0 and `maxgap` > `gaptol`, or `tolerance` > 0 and `lnorm` > `tolerance`, or `naug` < `minaug`; converged once `naug` >= `maxaug` |
-| Release | The gap is positive into the target. A point with `g` > `search_radius` or no projection is released and its multiplier zeroed, with `tension` 1 too |
+| Release (`ProjectSurface`, both forms) | The gap is positive into the target. A point with `g` > `search_radius` or no projection is released and its multiplier zeroed, with `tension` 1 too. On the open side the closest-point projection's radius (`search_radius`, 1.0 by default) finds no facet, so the point is released |
 | Outputs | `contact pressure` includes the multiplier; `contact force` is one vector per surface (`m_Ft`). Both are set in the update and `LoadVector`, so after the last pass of a time step they hold the multipliers from before it |
 
 **`slide-line`** (`Augment`, `ProjectPoints`): a multiplier per primary node, zeroed with the gap when
@@ -100,11 +100,11 @@ on a surface, so it repeats the step-1 interface's last values through step 2.
 | Edges | `model/model.py` (`Mesh.edge`) | line2 only |
 | Fixed rigid parts | `constraints/rigid_parts.py`, `constraints/rigid.py` | `RigidGeometryPart` (alias `FixedRigidPart`) adds no force, stiffness or mass; its nodes stay in the field table, fixed. A body moved by the input is geometry too ([constraints.md](constraints.md), section 6) |
 | `slide-line` | `constraints/slide_line.py` | `SlideLine`: penalty on a load curve; the exact tangent, or `slide_line_tangent="febio-4.13"`. Blocks in a matrix of their own, since their pattern follows the projection. `SlideLineAugmented` for AUGLAG. Refused: `seg_up` other than 0, AUGLAG without `tolerance`, an edge with no segments, unread settings. Gradient: with respect to the penalty |
-| `sliding-elastic` | `contact/sliding_elastic.py` | `SlidingElastic`: penalty, one pass, no friction, `tension` 1, quad4 primary facets, tri3 or quad4 target facets on a fixed rigid body, either orientation. Candidates from a `wp.Mesh` hierarchy of the target, tested in double precision; `search = "all"` tries every facet and chooses the same ones. Blocks in the fixed pattern. `SlidingElasticAugmented` for AUGLAG, with the release beyond `search_radius` (the penalty form does not apply it); `smooth_aug` 1 on shells as FEBio runs it; may be declared in a later step. A target that moves goes to `contact/sliding_pair.py`. Gradient: with respect to the penalty |
+| `sliding-elastic` | `contact/sliding_elastic.py` | `SlidingElastic`: penalty, one pass, no friction, `tension` 1, quad4 primary facets, tri3 or quad4 target facets on a fixed rigid body, either orientation. Candidates from a `wp.Mesh` hierarchy of the target, tested in double precision; `search = "all"` tries every facet and chooses the same ones. Blocks in the fixed pattern. `SlidingElasticAugmented` for AUGLAG, with FEBio's release beyond `search_radius`. The penalty form does not release there: a point keeps its kept facet ([deviations.md](deviations.md), row 8t); `smooth_aug` 1 on shells as FEBio runs it; may be declared in a later step. A target that moves goes to `contact/sliding_pair.py`. Gradient: with respect to the penalty |
 | Outputs | `elements/brick_domain.py`, `analysis/steps.py`, `results.py`, `io/xplt.py`, `output/registry.py` | Lagrange strain as a kernel on the State; `contact gap`, `pressure`, `traction`, `force`; `Term.nodal_force` ([output.md](output.md), section 3.10) |
 
 Both augmented terms keep their multipliers at a converged time step, restore them on a retry and
-write them to the restart record. **Differences from FEBio** are rows 8a (F1), 8b (F2) and 8c (F3)
+write them to the restart record. **Differences from FEBio** are rows 8a (F1), 8b (F2), 8c (F3) and 8t (release in the penalty form)
 of [deviations.md](deviations.md). In step 2 of `se_al_two_steps` this code writes zeros for a
 surface whose interface no longer acts, where FEBio repeats the step-1 values.
 
@@ -116,8 +116,9 @@ with Pardiso on 8 threads.
 
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
-| Public inputs, capped; FEBio's contact form, then the smooth form | HLHS 0.009, 0.010 mm, 194 s, 159 s against FEBio's 573 s. Mitral 0.010, 0.015 mm, 769 s, 628 s against 2,862 s. CAVC 0.018, 0.019 mm, 693 s, 631 s against 3,310 s, with 16 and 14 failed steps repeated smaller (F7). No leaflet facet crosses another in any state checked | `FINESSE_*.feb`, project 137 | One Quadro RTX 8000, `"cudss-reuse"` | FEBio `e4df3f8` | not recorded (2026-11-28) | |
+| Public inputs, capped; FEBio's contact form, then the smooth form | HLHS 0.009, 0.010 mm, 194 s, 159 s against FEBio's 573 s, no failed step. Mitral 0.010, 0.015 mm, 769 s, 628 s against 2,862 s, no failed step. CAVC 0.018, 0.019 mm, 693 s, 631 s against 3,310 s, with 16 and 14 failed steps repeated smaller (F7). Median first principal strain within 2e-4. No leaflet facet crosses another in any state checked | `FINESSE_*.feb`, project 137 | One Quadro RTX 8000, `"cudss-reuse"` | FEBio `e4df3f8` | not recorded (2026-11-28) | |
 | Inputs as published | HLHS 0.015 mm, 35 s against 81 s; FEBio ends the mitral input with an error at 87 percent of the time, hence the cap | `FINESSE_*.feb` | One GPU | FEBio `e4df3f8` | not recorded (2026-11-28) | |
+| Target search, hierarchy against every facet | Same facets; 83 ms to 3 ms per update, 12,960 points against 4,820 facets | HLHS | One GPU | | not recorded (2026-11-28) | |
 | Gradient through HLHS (110 dynamic steps, 159 parameters, mean first principal strain) | Reverse sweep 22 s after a 35 s run. Against whole-run differences: pressure 0.4 percent, nodal forces 1.1 percent, a penalty about 10 percent (section 8) | HLHS | One GPU | | not recorded (2026-11-28) | |
 | Augmented Lagrangian on the three valves | `smooth_aug` 1 is the penalty run; `smooth_aug` 0 diverges once the penalty switches on, in FEBio too; `gaptol` cannot be met while the penalty is zero | `FINESSE_*.feb` | | FEBio `e4df3f8` | not recorded (2026-12-08) | [record](../../findings/2026-12-08_finesse-valves-augmented-lagrangian.md) |
 
@@ -131,7 +132,7 @@ with Pardiso on 8 threads.
 | F4 | A fixed rigid body | Geometry only; it stays so beside the rigid bodies with unknowns of [rigid_bodies.md](rigid_bodies.md) | Steve |
 | F5 | Jumps at a change of facet (section 8) | As FEBio for results compared with FEBio; a smoothed projection, as the smooth contact tier has, to explore before valve-size gradients are relied on. Open | Jeff, Warp team |
 | F6 | Prescribed values and penalties as design variables | Device arrays with gradients: done for the penalties; the nodal map is a host array. Open | Warp team |
-| F7 | CAVC steps that do not converge late in the penalty ramp | (a) Repeat smaller, as now; (b) find the cause, likely a point's facet switching between iterates; (c) a smoothed projection (F5). Proposed (b), then (c); not investigated | Steve, Jeff |
+| F7 | CAVC steps that do not converge late in the penalty ramp; FEBio gets through by reforming its stiffness within the step | (a) Repeat smaller, as now; (b) find the cause, likely a point's facet switching between iterates; (c) a smoothed projection (F5). Proposed (b), then (c); not investigated | Steve, Jeff |
 
 ## 7. Verification
 

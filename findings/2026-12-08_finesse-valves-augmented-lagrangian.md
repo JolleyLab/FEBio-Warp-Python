@@ -13,10 +13,9 @@ a run cannot proceed: the gap tolerance cannot be met while the penalty curve is
 - Inputs: `FINESSE_HLHS.feb`, `FINESSE_Mitral.feb`, `FINESSE_CAVC.feb` with `laugon` 1, each variant
   above; not stored in the repository
 - Device: not recorded
-- Versions: FEBio 4.13.0 at `e4df3f8`, built with MKL Pardiso
+- Versions: FEBio 4.13.0 at `e4df3f8`
 
-**What would change it.** A different schedule of the penalty (augmenting only once it is on), an
-input written for the augmented form, or augmentation outside every time step of a dynamic run.
+**What would change it.** Not measured; by reasoning only: inputs written for the augmented form.
 FINESSE needs manual adjustment of each input, so these runs are not a benchmark of the method.
 
 **Where it is used.** The penalty form stays the form for the FINESSE valves, and the augmented

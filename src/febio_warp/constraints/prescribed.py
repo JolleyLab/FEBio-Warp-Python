@@ -45,7 +45,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 class PrescribedValueError(ValueError):
-    """A `value` this draft cannot evaluate. The message says what it was."""
+    """A `value` this code cannot evaluate. The message says what it was."""
 
 
 def nodal_scale(model, record) -> np.ndarray:

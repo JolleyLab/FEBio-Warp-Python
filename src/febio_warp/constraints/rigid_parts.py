@@ -144,7 +144,7 @@ _CENTROID_TYPES = ("tet4", "hex8", "tri3", "quad4")
 
 
 class RigidMotionError(ValueError):
-    """A rigid body this draft cannot move. The message says why."""
+    """A rigid body this code cannot move. The message says why."""
 
 
 def rigid_materials(model) -> list:
