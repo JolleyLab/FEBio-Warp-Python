@@ -153,7 +153,7 @@ One whole round, run side by side on a workstation with two GPUs (Quadro RTX 800
 | Once, at the final commit | `--tier comprehensive --domain <areas>` on CPU, and on a GPU for code that runs on the device; `--tier ci`; pre-commit (5 to 10 minutes) | The whole comprehensive tier on CPU and on a GPU, and the scoreboard compare on the device the change reaches, side by side (25 to 30 minutes) |
 | A test that failed once and passed on a rerun | Repeat that test only | The same |
 | Sweeps, probes and timings made as evidence | Not needed | Once per series of pull requests, and again for the change that alters what is measured; a sweep of the small inputs with `tools/ab_sweep.py` (TT11) |
-| The CUDA 12 check (CONTRIBUTING, `gpu-cu12`) | Not needed | Only when the pinned GPU packages change, on any GPU. Cards below compute capability 7.5 are not checked per change (decided December 19, 2026; [compatibility](../compatibility.md#version-policy)) |
+| The CUDA 12 check (`gpu-cu12`) | Not needed | Only when the pinned GPU packages change, on any GPU. Cards below compute capability 7.5 are not checked per change (decided December 19, 2026; [compatibility](../compatibility.md#version-policy)) |
 
 A sweep of the small inputs, before and after a change, is `tools/ab_sweep.py`, not a script written for the change: `run` once per arm (a setting with `--set`, another commit with `--checkout`), on both cards with `--devices`, and `compare A B --repeats 2`, which reruns only the inputs that differ and says which differences lie within an arm's own spread (TT11).
 

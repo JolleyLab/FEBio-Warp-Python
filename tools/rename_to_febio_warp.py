@@ -23,6 +23,18 @@ What `apply` does, on files that git tracks:
 It does not commit, and it does not touch environments: after it, run
 `uv sync` and the tests. Untracked files are reported, not changed.
 
+The rename also changed the pilot package, the environment variables of the
+tests (now FEBIO_WARP_TEST_DEVICE, FEBIO_WARP_TEST_LEVEL, FEBIO_WARP_FBS_MODULE)
+and the tag of the restart state file, so a state file written before it is
+not read. To bring a branch started before the rename across it:
+
+    git merge <the commit before the rename>    # the branch up to date with the old name
+    python tools/rename_to_febio_warp.py apply  # take this file from main if the branch lacks it
+    git commit -s -am "Rename the package in this branch"
+    git merge -X ours <the rename commit>       # this branch already holds the rename and its own lines
+    python tools/rename_to_febio_warp.py verify
+    uv sync --extra dev
+
 The old name is never written out in this file, so that the file itself
 passes its own check.
 """

@@ -1,6 +1,6 @@
 # FEBio-Warp Development Guidelines
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [README](README.md) before changing code. This file holds the workflow instructions for coding agents; CONTRIBUTING.md is authoritative for style, testing and review. The layout follows the `AGENTS.md` files in [Warp](https://github.com/NVIDIA/warp/blob/main/AGENTS.md) and [Newton](https://github.com/newton-physics/newton/blob/main/AGENTS.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [README](README.md) before changing code. This file holds the workflow instructions for coding agents. CONTRIBUTING.md is project policy, changed only with the maintainer's approval; testing detail is in [docs/design/testing.md](docs/design/testing.md#8-how-much-to-run-and-when), section 8, and [tests/README.md](tests/README.md). The layout follows the `AGENTS.md` files in [Warp](https://github.com/NVIDIA/warp/blob/main/AGENTS.md) and [Newton](https://github.com/newton-physics/newton/blob/main/AGENTS.md).
 
 Workflows that repeat are skills in `.agents/skills/`.
 
@@ -49,8 +49,8 @@ uv run tools/run_tests.py --tier quick --domain contact       # one area (areas:
 uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEBIO_WARP_TEST_LEVEL names the tier
 ```
 
-- Test modules that use Warp import `DEVICE`, `setUpModule` and `tearDownModule` from `tests/support.py`; tests over about 5 s carry `@comprehensive_tier(...)`, and over about 30 s warm or whole application runs `@all_tier(...)`, each with a fast case of the same check kept in a lower tier. A new test file goes into an area of `DOMAINS` in `tests/unittest_suites.py`; a test is in the `ci` tier only if `CI` there names it. `tests/test_suites.py` checks both. See CONTRIBUTING, "Writing and running tests".
-- Run the GPU comprehensive tier locally with cuDSS installed (an environment of its own, not a project dependency; see CONTRIBUTING, "Writing and running tests"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
+- Test modules that use Warp import `DEVICE`, `setUpModule` and `tearDownModule` from `tests/support.py`; tests over about 5 s carry `@comprehensive_tier(...)`, and over about 30 s warm or whole application runs `@all_tier(...)`, each with a fast case of the same check kept in a lower tier. A new test file goes into an area of `DOMAINS` in `tests/unittest_suites.py`; a test is in the `ci` tier only if `CI` there names it. `tests/test_suites.py` checks both. See `tests/README.md`.
+- Run the GPU comprehensive tier locally with the `gpu` extra installed (`uv sync --extra dev --extra gpu`; see `tests/README.md`, "GPU runs"): tests that are too slow without cuDSS are skipped without it. The `gpu (manual)` workflow uses a billed runner: never start it unless explicitly asked.
 - Verify that a regression test fails without the fix before committing.
 - Code that implements mechanics also found in FEBio is tested against an FEBio reference from the same input. Record the quantity compared, the tolerance and the FEBio version.
 - Code meant to be differentiable includes a gradient check (for example `wp.Tape` against finite differences).

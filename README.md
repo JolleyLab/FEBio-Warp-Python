@@ -223,8 +223,8 @@ uv run tools/run_tests.py --tier comprehensive                           # befor
 uv run tools/run_tests.py --tier ci                                      # what GitHub Actions runs
 ```
 
-The tests run on CPU or on a GPU and come in four tiers (`ci`, `quick`, `comprehensive`, `all`), and can be run by area; [CONTRIBUTING](CONTRIBUTING.md#writing-and-running-tests)
-has the details, with formatting and the pre-commit hooks.
+The tests run on CPU or on a GPU and come in four tiers (`ci`, `quick`, `comprehensive`, `all`), and can be run by area; [tests/README.md](tests/README.md)
+has the details; formatting and the pre-commit hooks are in [CONTRIBUTING](CONTRIBUTING.md#formatting-and-linting).
 
 `uv sync` creates `.venv` with the versions recorded in `uv.lock`. The `dev` extra installs
 everything the tests use on the CPU, including Warp. The ways to install the package:

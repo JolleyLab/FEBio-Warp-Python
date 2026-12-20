@@ -26,7 +26,7 @@ contact, and between two runs whose time steppers cut the step back at
 different steps, not to round-off; the tolerances and what was measured are
 at the test. It is in the comprehensive tier, on a GPU with cuDSS only (the linear
 solver "cudss-padded"; nvmath-python and CuPy, from the optional `gpu`
-extra: CONTRIBUTING, "Writing and running tests"), and is skipped without
+extra: tests/README.md, "Optional inputs"), and is skipped without
 it. On a Quadro RTX 8000 the run takes about 2.5 minutes. Without
 cuDSS the "direct" solve is SciPy's sparse LU on one CPU core and the same
 run takes about 18 minutes on that GPU and 34 on CPU (FEBio: 2 hours 42

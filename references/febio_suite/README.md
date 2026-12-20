@@ -10,7 +10,7 @@ should be able to run as it grows. The suite itself is not copied into this repo
 | `coverage.json` | Output of `survey.py` at suite commit `986005f` |
 | `held_reference.py` | Runs FEBio on a suite input with one change that is not its subject, and stores FEBio's results: `co42` with the two free components of its rigid body held |
 | `co42_held.json` | Output of `held_reference.py`: times, iterations per step and displacements at six states, FEBio 4.13.0 (`tests/test_sticky.py`) |
-| `scoreboard_cpu.json` | `tools/suite_scoreboard.py --json` on the CPU at `main` `7898c08`, suite commit `986005f` (December 17, 2026): 374 solid-module inputs, 97 runnable; 83 `counts`, 4 `norm`, 3 `differs`, 7 `unstored`. The record that `--compare` checks a change to shared code against (CONTRIBUTING.md) |
+| `scoreboard_cpu.json` | `tools/suite_scoreboard.py --json` on the CPU at `main` `7898c08`, suite commit `986005f` (December 17, 2026): 374 solid-module inputs, 97 runnable; 83 `counts`, 4 `norm`, 3 `differs`, 7 `unstored`. The record that `--compare` checks a change to shared code against (docs/design/testing.md, section 8) |
 | `scoreboard_gpu.json` | The same on a Quadro RTX 8000 with cuDSS: as on the CPU but `sh05`, `norm` (126 iterations against FEBio's 125; a count moves with round-off on a GPU) |
 | `restart_sweep_cpu.json` | `tools/restart_sweep.py --json` on the CPU: every input of `references/small_problems` and every suite input the scoreboard runs, with at least four converged time steps, restarted at its middle State in a new process and compared with the uninterrupted run (docs/design/restart.md, section 13). A record, not a gate: its failures are findings |
 | `restart_sweep_gpu.json` | The same on two Quadro RTX 8000 with cuDSS |
@@ -27,6 +27,17 @@ materials listed. Which suite inputs FEBio-Warp can run today is answered by its
 When a material model is added to FEBio-Warp, add its FEBio type string to
 `SUPPORTED_MATERIALS` in `survey.py` and re-run. See
 [docs/design/verification.md](../../docs/design/verification.md).
+
+`tools/suite_scoreboard.py` is the loop to work in when adding a feature the
+suite exercises: it runs the coverage report over every solid-module input of
+the suite, runs the runnable ones on the device named, and compares steps,
+iterations and the solution norm with the suite's stored values. `--only dy01
+sh10` runs a few, `--no-run` gives the coverage alone in seconds, and `--json
+after.json --compare before.json` lists what a change moved. It is a tool, not
+a test: the lists in the tests stay the record of what is verified. How a row
+is classified is tested in `tests/test_suite_scoreboard.py`. A change to shared
+code runs the compare against the stored scoreboard before a merge, and the
+pull request says what it printed ([testing](../../docs/design/testing.md#8-how-much-to-run-and-when)).
 
 The two scoreboards are rewritten when a change moves a row on purpose (a
 feature makes an input runnable, a refusal is added), in the same pull

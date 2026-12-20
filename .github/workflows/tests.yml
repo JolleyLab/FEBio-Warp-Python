@@ -37,7 +37,7 @@ jobs:
     # about two per area, chosen to answer "is something broken" in a few
     # minutes from an empty kernel cache. The comprehensive tier runs on a lab
     # machine, CPU and GPU, before a merge, and the pull request says so
-    # (CONTRIBUTING, "Writing and running tests"). The limit stops a hung run.
+    # (tests/README.md; docs/design/testing.md, section 8). The limit stops a hung run.
     timeout-minutes: 20
     outputs:
       warp-cache-key-prefix: ${{ steps.warp-cache-key.outputs.prefix }}
