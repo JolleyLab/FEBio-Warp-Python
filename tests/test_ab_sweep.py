@@ -240,11 +240,13 @@ class Run(unittest.TestCase):
     def test_two_inputs_on_the_cpu(self):
         folder = tempfile.mkdtemp()
         out = os.path.join(folder, "a.json")
+        # A path relative to where the tool is called, as from a shell: each input's process runs in the
+        # checkout, so the tool must make it absolute.
         done = subprocess.run(
-            [sys.executable, str(TOOL), "run", out, "--device", "cpu", "--inputs", ",".join(TINY)],
+            [sys.executable, str(TOOL), "run", "a.json", "--device", "cpu", "--inputs", ",".join(TINY)],
             capture_output=True,
             text=True,
-            cwd=ROOT,
+            cwd=folder,
         )
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         record = json.loads(pathlib.Path(out).read_text())

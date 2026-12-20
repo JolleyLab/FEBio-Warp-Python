@@ -307,7 +307,8 @@ def _split(names, devices, balance):
 
 def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUTS, say=print):
     """Run `names` in `arm`, write the record to `out`; the record."""
-    out = pathlib.Path(out)
+    # Absolute: each input's process runs in the arm's checkout.
+    out = pathlib.Path(out).resolve()
     states = out.with_suffix(".states")
     states.mkdir(parents=True, exist_ok=True)
     checkout = pathlib.Path(arm["checkout"]).resolve() if arm.get("checkout") else ROOT
