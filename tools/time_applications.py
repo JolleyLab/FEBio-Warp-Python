@@ -1,0 +1,236 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""Time the four applications of the pin gate, and compare two pins.
+
+    uv run tools/time_applications.py run OUT.json [--device cuda:0] [--repeats 3] [--input NAME ...]
+    uv run tools/time_applications.py compare BEFORE.json AFTER.json
+
+The gate for a move of the Warp, cuDSS, nvmath-python or CuPy pin, and for a
+change to how cuDSS is called ([compatibility](../docs/compatibility.md#version-policy)):
+the read-back test of the cuDSS settings (`tests/test_cudss_settings.py`), and
+these four inputs timed alone on one card, before and after, with the
+analysis seconds and the counts.
+
+run
+    Runs each input `--repeats` times, the inputs in turn within each
+    repeat, each run in a process of its own (`tools/measure_newton.py`,
+    NONLINEAR "input", LINEAR_SOLVER "cudss", `--preset febio_warp`), and
+    writes the runs to OUT.json with the commit and the versions of Warp,
+    nvmath-python, cuDSS and CuPy. "Alone" is the caller's to arrange: no
+    other process on the card, and no other heavy work on the host (the
+    analysis runs there). Before each run the processes on the GPUs are
+    listed (`nvidia-smi`), and a run that had company is marked so.
+
+compare
+    For each input: the median wall time and analysis seconds of each file,
+    and the counts (steps, iterations, reformations, factorizations,
+    back-solves, failed steps, analyses). It flags an input whose counts
+    differ between the two files or between the runs of one, and one whose
+    median wall time is slower after than before by more than the spread
+    (largest less smallest) of the runs before, and exits 1 if any is
+    flagged. A count that differs is a finding to explain, not by itself a
+    failure: a GPU run's counts can move from one run to the next
+    (docs/design/restart.md, R10).
+
+The inputs are public: three of the FEBio model repository
+(`FEBIO_MODEL_REPOSITORY`; projects 134 and 153) and `tv_small_deploy` of
+`references/small_problems`.
+"""
+
+import argparse
+import importlib.metadata
+import json
+import os
+import pathlib
+import statistics
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+#: name -> (where, path): "repository" paths are under FEBIO_MODEL_REPOSITORY.
+INPUTS = {
+    "Parametric_Mitral": ("repository", "project_153/Parametric_Mitral.feb"),
+    "P2Prolapse_Mitral": ("repository", "project_134/P2Prolapse_Mitral.feb"),
+    "Dilation_Mitral": ("repository", "project_134/Dilation_Mitral.feb"),
+    "tv_small_deploy": ("references", "references/small_problems/inputs/tv_small_deploy.feb"),
+}
+
+#: The counts compared, as measure_newton.py names them.
+COUNTS = ("steps", "iterations", "reformations", "factorizations", "back_solves", "failed_steps", "analyses")
+
+#: Distributions whose versions are recorded, where installed.
+PACKAGES = (
+    "warp-lang",
+    "nvmath-python",
+    "nvidia-cudss-cu13",
+    "nvidia-cudss-cu12",
+    "cupy-cuda13x",
+    "cupy-cuda12x",
+)
+
+
+def input_path(name: str, environ=None) -> pathlib.Path:
+    """The .feb file of an input of INPUTS."""
+    environ = os.environ if environ is None else environ
+    where, path = INPUTS[name]
+    if where == "references":
+        return ROOT / path
+    root = environ.get("FEBIO_MODEL_REPOSITORY")
+    if not root:
+        raise SystemExit(f"time_applications: {name} needs FEBIO_MODEL_REPOSITORY (the FEBio model repository)")
+    return pathlib.Path(root).expanduser() / path
+
+
+def versions() -> dict:
+    out = {}
+    for name in PACKAGES:
+        try:
+            out[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return out
+
+
+def commit() -> str | None:
+    try:
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+        dirty = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    except OSError:
+        return None
+    if head.returncode != 0:
+        return None
+    return head.stdout.strip() + (" with uncommitted changes" if dirty.stdout.strip() else "")
+
+
+def gpu_processes() -> list[str]:
+    """The compute processes on any GPU, as nvidia-smi lists them ([] where it cannot be run)."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-compute-apps=pid,gpu_bus_id", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return []
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def run_one(name: str, device: str) -> dict:
+    """One run of an input in a process of its own: measure_newton.py's JSON line."""
+    command = [
+        sys.executable,
+        str(ROOT / "tools" / "measure_newton.py"),
+        str(input_path(name)),
+        device,
+        "input",
+        "cudss",
+        "--preset",
+        "febio_warp",
+    ]
+    out = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    lines = [line for line in out.stdout.splitlines() if line.startswith("{")]
+    if out.returncode != 0 or not lines:
+        tail = (out.stderr or out.stdout).strip().splitlines()[-5:]
+        return {"input": name, "error": f"exit {out.returncode}: " + " | ".join(tail)}
+    return dict(json.loads(lines[-1]), input=name)
+
+
+def run(args) -> int:
+    names = args.input or list(INPUTS)
+    for name in names:
+        if name not in INPUTS:
+            raise SystemExit(f"time_applications: no input {name!r}; the inputs are {', '.join(INPUTS)}")
+        input_path(name)  # every input found before the first run
+    record = {"commit": commit(), "device": args.device, "versions": versions(), "runs": []}
+    for repeat in range(args.repeats):
+        for name in names:
+            company = gpu_processes()
+            result = run_one(name, args.device)
+            result.update(repeat=repeat, gpu_processes_before=company)
+            record["runs"].append(result)
+            shown = result.get("error") or f"{result['wall']:.2f} s, {result['analyses']} analyses"
+            print(f"{name} {repeat + 1}/{args.repeats}: {shown}", flush=True)
+            pathlib.Path(args.out).write_text(json.dumps(record, indent=1))
+    return 0 if all("error" not in r for r in record["runs"]) else 1
+
+
+def summary(record: dict) -> dict:
+    """Per input: the walls, the analysis seconds and the set of count tuples of its runs."""
+    out = {}
+    for r in record["runs"]:
+        if "error" in r:
+            continue
+        s = out.setdefault(r["input"], {"wall": [], "analysis": [], "counts": set()})
+        s["wall"].append(r["wall"])
+        s["analysis"].append(r.get("seconds_analysis", 0.0))
+        s["counts"].add(tuple(r.get(k) for k in COUNTS))
+    return out
+
+
+def compare(before: dict, after: dict) -> tuple[list[str], list[str]]:
+    """(lines of the table, the flags), for two records of `run`."""
+    a, b = summary(before), summary(after)
+    lines = [
+        f"before: {before.get('commit')} {before.get('versions')}",
+        f"after:  {after.get('commit')} {after.get('versions')}",
+        "input | wall before | wall after | change | analysis before | analysis after | counts "
+        + "("
+        + ", ".join(COUNTS)
+        + ")",
+    ]
+    flags = []
+    for name in [n for n in INPUTS if n in a or n in b] + sorted((set(a) | set(b)) - set(INPUTS)):
+        if name not in a or name not in b:
+            flags.append(f"{name}: runs in only one of the files")
+            continue
+        x, y = a[name], b[name]
+        wx, wy = statistics.median(x["wall"]), statistics.median(y["wall"])
+        counts = (
+            "same"
+            if x["counts"] == y["counts"] and len(x["counts"]) == 1
+            else f"{sorted(x['counts'])} -> {sorted(y['counts'])}"
+        )
+        lines.append(
+            f"{name} | {wx:.2f} | {wy:.2f} | {100 * (wy / wx - 1):+.1f} % | "
+            f"{statistics.median(x['analysis']):.2f} | {statistics.median(y['analysis']):.2f} | {counts}"
+        )
+        if counts != "same":
+            flags.append(f"{name}: the counts differ")
+        spread = max(x["wall"]) - min(x["wall"])
+        if wy - wx > spread:
+            flags.append(f"{name}: {wy - wx:.2f} s slower, beyond the spread before ({spread:.2f} s)")
+    for record, label in ((before, "before"), (after, "after")):
+        errors = [r["input"] for r in record["runs"] if "error" in r]
+        if errors:
+            flags.append(f"runs that failed {label}: {', '.join(errors)}")
+        crowded = sorted({r["input"] for r in record["runs"] if r.get("gpu_processes_before")})
+        if crowded:
+            lines.append(f"note: {label}, other processes on a GPU before runs of {', '.join(crowded)}")
+    return lines, flags
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="time the inputs")
+    r.add_argument("out")
+    r.add_argument("--device", default="cuda:0")
+    r.add_argument("--repeats", type=int, default=3)
+    r.add_argument("--input", action="append", default=[], help="one of the inputs (default: all four); may repeat")
+    c = sub.add_parser("compare", help="compare two files of `run`")
+    c.add_argument("before")
+    c.add_argument("after")
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        return run(args)
+    lines, flags = compare(
+        json.loads(pathlib.Path(args.before).read_text()), json.loads(pathlib.Path(args.after).read_text())
+    )
+    print("\n".join(lines))
+    print("\n".join(f"FLAG {f}" for f in flags) if flags else "no flags")
+    return 1 if flags else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

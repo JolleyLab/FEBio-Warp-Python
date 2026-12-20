@@ -273,6 +273,7 @@ DOMAINS = {
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_run_tests.py",
+        "test_time_applications.py",
         "test_compare_with_reference.py",
         "test_warp_alignment.py",
     ),
