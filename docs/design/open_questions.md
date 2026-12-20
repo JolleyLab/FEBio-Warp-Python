@@ -52,6 +52,5 @@ Each note ends with its decision points; the [index](README.md) lists them by ar
 
 One line each; the evidence is in the linked note.
 
-- cuDSS: whether the transpose solve is supported on factors of a matrix given in single precision; we will try it first.
 - Warp 4: a step bound that prevents pass-through, or a continuous collision query, in a form another solver could call ([linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves), item (e)).
 - FEBio 27: whether `node_reloc` of `tied-node-on-facet` is meant to leave the solids strained against the moved nodes; refused here until answered ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)).

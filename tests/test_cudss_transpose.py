@@ -192,10 +192,7 @@ class TransposeSolve(unittest.TestCase):
         for k in (1, 8):
             B = rng.standard_normal((k, self.system.n, 3))
             want = np.stack(
-                [
-                    sparse_host_solve(self.AT, wp.array(B[j], dtype=wp.vec3d, device=DEVICE), "direct")
-                    for j in range(k)
-                ]
+                [sparse_host_solve(self.AT, wp.array(B[j], dtype=wp.vec3d, device=DEVICE), "direct") for j in range(k)]
             )
             for refine in (0, 1):
                 for factor_dtype in ("float64", "float32"):
@@ -245,7 +242,9 @@ class AdjointWithTheTransposeSolve(unittest.TestCase):
             self.assertEqual(cudss.STATS["transpose_solves"], int(transpose))
         for name, value in got[False].items():
             self.assertGreater(np.abs(value).max(), 0.0, name)
-            np.testing.assert_allclose(got[True][name], value, rtol=1e-9, atol=1e-12 * np.abs(value).max(), err_msg=name)
+            np.testing.assert_allclose(
+                got[True][name], value, rtol=1e-9, atol=1e-12 * np.abs(value).max(), err_msg=name
+            )
 
     def test_gradients_over_six_steps(self):
         """The reverse sweep of the shell under pressure, a dynamic run, gives

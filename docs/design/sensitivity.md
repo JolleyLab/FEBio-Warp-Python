@@ -19,7 +19,7 @@ First template for discussion, December 2026 (v0.5). Nothing here is settled. Pa
 - **What exists.** A gradient through one converged static state, with respect to every parameter any term exposes, at the cost of one transpose solve; and, since v0.3, through the steps of a dynamic run by a reverse sweep (section 5). The solve can sit on a `wp.Tape` as one step. Checked against a closed form and finite differences on the pressure case.
 - **What both applications need.** A gradient through a dynamic run: 200 steps for the mitral input, more than 200 for TPVR.
 - **The extension is a reverse sweep over the stored States**, one transpose solve per step, with the tape giving the dependence of each step on the one before.
-- **The transpose solve is likely the main added cost of a gradient.** With an iterative solver it is a second Krylov solve. With a direct solver that can solve with the transpose from existing factors, as cuDSS is documented to, it would be two substitutions where Newton's tangent is the exact one ([linear_solve.md](linear_solve.md), section 4 and decision L5).
+- **The transpose solve is likely the main added cost of a gradient.** With an iterative solver it is a second Krylov solve. With cuDSS it is a factorization of the exact tangent of the state and a solve with its transpose on those factors ([linear_solve.md](linear_solve.md), "The transpose solve in the adjoint"); Newton's own factors are of the last iterate, not of the converged state, and are not reused.
 - **Every term must be able to give its exact tangent.** Section 4 lists the known places where FEBio's Newton tangent is not the derivative of the residual: three when this was written, six now.
 - **Memory is modest for the first targets** if only converged States are stored.
 - **For many outputs and few parameters there is a forward sweep** (section 11): one factorization per state and one substitution per parameter direction, all directions in one call of the solver. It gives the Jacobian of the displacements, which a Gauss-Newton or Levenberg-Marquardt fit needs and one adjoint does not give.
@@ -350,7 +350,7 @@ Not measured: a model with truss chords at this size (the public valve inputs wi
 ### Not built
 
 - **The factors of the Newton solve are not reused.** The sweep runs after the run, on the stored states, and factors the exact tangent of each once more, as the reverse sweep does. A sweep carried along with the run would save that factorization where Newton's tangent is the exact one. With cuDSS, factors that serve a vector and a matrix right-hand side alike are in place since December 3 ([linear_solve.md](linear_solve.md), "Several right-hand sides in one call").
-- **The transposed solve of cuDSS 1.0** would help the reverse sweep, not this one, and is not built on: nvmath-python 1.0.1 does not load cuDSS 1.0.
+- **The transpose solve of cuDSS 1.0** serves the reverse sweep, not this one ([linear_solve.md](linear_solve.md), "The transpose solve in the adjoint").
 - **Sharing for directions over several arrays, or over arrays that are not per element.** A direction that moves two arrays is differenced on its own, as is a material parameter of a part.
 - **Outputs that read the velocity or the acceleration**, and second derivatives.
 - **Material history**: carried since December 2, 2026 (section 7, "Through material history"), with the directions differenced one at a time. **A density as a parameter, sticky contact**: as for the reverse sweep.
