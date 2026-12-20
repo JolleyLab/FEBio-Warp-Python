@@ -319,6 +319,17 @@ With one refinement every end displacement is that of FP64 to 1e-12 relative. Wi
 
 FP64 is as fast as before, with the same counts and end displacements to 2e-14 relative. FP32 gains 3 to 12 % of the whole run with one refinement (fastest runs), because the factorization (0.4 to 0.5 of FP64's) is only part of a step; its counts are those of FP64, and its end displacements agree with FP64's to 2e-13 relative (to 6e-8 without refinement, where tv_small_deploy's analyses varied from 121 to 123). The card was alone, the processor not: the second and third runs of P2Prolapse_Mitral, Dilation_Mitral and tv_small_deploy shared it with runs on the other card, which is what spreads their medians, up to 30 % above the fastest. Tests: `tests/test_cudss_precision.py`; the read-back of `tests/test_cudss_settings.py` has FP32 rows.
 
+Rerun with the processor quiet (open 5412e91, December 19, 2026; card alone, nothing else on the host; one warm round, then three rounds with the arms interleaved; seconds, fastest run, median in brackets):
+
+| Application | FP64 | FP32, 1 refinement | FP32, none |
+| --- | --- | --- | --- |
+| Parametric_Mitral | 17.2 (18.0) | 16.7 (16.7) | 15.4 (15.4) |
+| P2Prolapse_Mitral | 42.1 (42.2) | 37.9 (38.0) | 35.4 (35.5) |
+| Dilation_Mitral | 57.6 (58.7) | 51.2 (51.5) | 49.1 (52.5) |
+| tv_small_deploy | 13.0 (15.8) | 12.5 (15.9) | 12.3 (12.9) |
+
+It confirms the first table: FP32 with one refinement is 3 to 11 % faster than FP64 (fastest runs), and 5 to 16 % without refinement. The counts are FP64's in every run, except the analyses of tv_small_deploy without refinement (119 to 124, against 121); end displacements agree with FP64's to 2e-13 relative with one refinement and to 7e-8 without. Four of the 36 timed runs were 1.5 to 2.7 times slower than the others of their arm, with no other job on the host, which is why the fastest run is the figure and the median is given beside it.
+
 **The symmetric type (December 19, 2026).** `CudssSolver`, `PaddedCudssSolver` and `LazyCudssSolver` take `symmetric=True`: cuDSS's SYMMETRIC type with the LOWER view (LDL^T, Bunch-Kaufman pivoting within the diagonal block under the pinned PIVOT_AUTO), on the full matrix given. The pinned settings read back the same as for GENERAL. Since only the lower triangle is factored, a matrix that is not symmetric would be solved wrong without a sign, so its symmetry ||M - M^T||_F / ||M||_F is checked at each analysis, every 20th factorization (`SYMMETRY_EVERY`) and before several right-hand sides, and above 1e-10 (`SYMMETRY_TOL`) refused; the backward error test, against the full matrix, catches a larger asymmetry at every solve. No method of a run uses it (decision L4): it is for a package built on this one. FEBio's counterpart is Pardiso's symmetric indefinite type under `symmetric_stiffness`, which mirrors the lower triangle of a matrix that is not symmetric where this refuses it.
 
 | cuDSS parameter | Set | cuDSS 1.0.0 default | What it is |
