@@ -82,7 +82,7 @@ import warp as wp
 
 from ..assembly.system import BlockTangent, State, Term, scale_blocks
 from ..materials.models.linear_truss import LINEAR_TRUSS
-from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
+from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK, DeferredStatus
 from ..materials.uniaxial import UniaxialModel
 from .line2 import (
     AxialOutputs,
@@ -249,7 +249,7 @@ def _truss_lumped_mass(
     wp.atomic_add(out, emap[i, 1], m)
 
 
-class TrussDomain(PointHistory, ParameterCurves, AxialOutputs, Term):
+class TrussDomain(DeferredStatus, PointHistory, ParameterCurves, AxialOutputs, Term):
     """One part of two-node trusses with one truss material: FEBio "linear-truss".
 
     Args:
@@ -375,11 +375,11 @@ class TrussDomain(PointHistory, ParameterCurves, AxialOutputs, Term):
 
     # -- Term ----------------------------------------------------------------
 
-    def update(self, state: State) -> int:
+    def update_launch(self, state: State) -> list:
         self._launch_update(state, self.data, self.status, self.trial if self.history else None)
         if self.history:
             self._history_evaluated(state, self._history_start(state))
-        return int(self.status.numpy().max()) if self.count else OK
+        return [self.status] if self.count else []
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         wp.launch(

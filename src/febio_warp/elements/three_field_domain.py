@@ -473,7 +473,7 @@ class ThreeFieldDomain(BrickDomain):
         self._committed_Lk = np.zeros(self.count) if data is None or "Lk" not in data else np.asarray(data["Lk"])
         self.Lk.assign(self._committed_Lk)
 
-    def update(self, state: State) -> int:
+    def update_launch(self, state: State) -> list:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
         # Where FEBio evaluates the domain: the end of the time step, or
@@ -507,8 +507,8 @@ class ThreeFieldDomain(BrickDomain):
                 device=self.device,
             )
         if not self.count:
-            return OK
-        return max(int(self.status.numpy().max()), int(self.element_status.numpy().max()))
+            return []
+        return [self.status, self.element_status]
 
     def _update_midpoint(self, state: State) -> None:
         """The point data of a time step at alpha_f = 1/2. FEBio's eJt is

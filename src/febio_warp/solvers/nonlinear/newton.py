@@ -1067,6 +1067,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
         raise SolveError(f"a fault made on request ({fault.kind}) before the attempt at time {time:g}")
     faulted = (lambda kind, it: fault.fires(kind, it)) if fault is not None else (lambda kind, it: False)
     inner = wp.utils.array_inner
+    # The four norms of an iterate, reduced into one buffer and read in one
+    # copy: the same reduction as `inner` without `out`, which reduces into
+    # a new one-entry array and reads it, so the values are the same.
+    norms = wp.empty(4, dtype=wp.float64, device=device)
     dynamic = system.time_integration is not None and state0.v is not None
     if dynamic:
         # Velocity and acceleration follow the displacement after every
@@ -1308,8 +1312,10 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                 term.write_total_increment(Ui)
         # FESolidSolver2::Quasin: the solution norm of the scaled increment,
         # the energy norm |ls (ui . R1)|.
-        normR1, normu, normU = inner(R1, R1), inner(du, du), inner(Ui, Ui)
-        normE1 = abs(inner(du, R1))
+        for k, (a, b) in enumerate(((R1, R1), (du, du), (Ui, Ui), (du, R1))):
+            inner(a, b, out=norms[k : k + 1])
+        normR1, normu, normU, normE1 = norms.numpy()
+        normE1 = abs(normE1)
         if not first_increment:
             first_increment.append(normu)
         if not (np.isfinite(normR1) and np.isfinite(normu)) or faulted("non-finite", it):

@@ -68,7 +68,7 @@ import warp as wp
 
 from ..assembly.system import BlockTangent, State, Term
 from ..materials.history import has_history
-from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
+from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK, DeferredStatus
 from .brick8 import consistent_mass, element_tables, voigt
 
 vec3d = wp.vec3d
@@ -833,7 +833,7 @@ def _make_newton_tangent_kernel(bound):
     return kernel
 
 
-class BrickDomain(Term):
+class BrickDomain(DeferredStatus, Term):
     """One element block with one material: FEBio "elastic-solid" on hex8,
     on penta6 or on tet4, or "elastic-shell" on quad4 or tri3 (front and back face as
     the two faces of the brick or of the wedge).
@@ -1040,7 +1040,7 @@ class BrickDomain(Term):
         corrects the stress (`update_midpoint`)."""
         return state.alpha_f == 0.5 and state.u_previous is not None and state.dt > 0.0
 
-    def update(self, state: State) -> int:
+    def update_launch(self, state: State) -> list:
         if self.material.time_dependent:
             self.set_parameters(self.material.param_values(state.time))
         self._copy_prestrain()
@@ -1073,7 +1073,7 @@ class BrickDomain(Term):
                 outputs=[self.sigma, self.c, self.grad, self.w, self.status],
                 device=self.device,
             )
-            return int(self.status.numpy().max()) if self.count else OK
+            return [self.status] if self.count else []
         wp.launch(
             self._update,
             dim=(self.count, self.points),
@@ -1093,9 +1093,9 @@ class BrickDomain(Term):
             device=self.device,
         )
         # One small device-to-host read per update, where FEBio would throw.
-        return int(self.status.numpy().max()) if self.count else OK
+        return [self.status] if self.count else []
 
-    def _update_with_history(self, state: State) -> int:
+    def _update_with_history(self, state: State) -> list:
         # A converged State is evaluated from the history its time step
         # started from, which it holds; a State that is being solved for,
         # from the committed history of the domain.
@@ -1123,7 +1123,7 @@ class BrickDomain(Term):
             device=self.device,
         )
         self._evaluated = None if held is not None else (state, start)
-        return int(self.status.numpy().max()) if self.count else OK
+        return [self.status] if self.count else []
 
     def commit(self, trial_history: Any) -> None:
         """A time step has converged: the history of its last iterate is

@@ -58,7 +58,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import BlockTangent, State, Term
-from ..materials.status import NON_FINITE, OK
+from ..materials.status import NON_FINITE, OK, DeferredStatus
 from ..materials.uniaxial import UniaxialModel
 from .line2 import (
     AxialOutputs,
@@ -149,7 +149,7 @@ def _make_update(model: UniaxialModel):
     return kernel
 
 
-class DiscreteDomain(ParameterCurves, AxialOutputs, Term):
+class DiscreteDomain(DeferredStatus, ParameterCurves, AxialOutputs, Term):
     """All springs of a model that share one law: FEBio "discrete" domains, batched.
 
     Args:
@@ -284,10 +284,10 @@ class DiscreteDomain(ParameterCurves, AxialOutputs, Term):
 
     # -- Term ----------------------------------------------------------------
 
-    def update(self, state: State) -> int:
+    def update_launch(self, state: State) -> list:
         self._check_positive(state.time)
         self._launch_update(state, self.data, self.status)
-        return int(self.status.numpy().max()) if self.count else OK
+        return [self.status] if self.count else []
 
     def residual(self, state: State, history: Any, out: wp.array) -> None:
         wp.launch(

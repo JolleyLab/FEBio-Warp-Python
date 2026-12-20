@@ -45,7 +45,7 @@ import warp as wp
 import warp.sparse
 
 from ..discretization.fields import FieldTable
-from ..materials.status import NEGATIVE_JACOBIAN, OK
+from ..materials.status import NEGATIVE_JACOBIAN, OK, DeferredStatus, worst_into
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -662,6 +662,7 @@ class System:
         self.all_terms = terms
         self.terms = terms
         self.step = 0
+        self._status_slots = None  # the worst status of each term, read in one copy (`update`)
         self.device = device
         self.n = n = fields.count
         self.free = wp.array(fields.free, dtype=vec3d, device=device)
@@ -924,15 +925,50 @@ class System:
         """Every term brings its data to `state`. The material is called here,
         once per integration point, and nowhere else in an iteration."""
         self.refresh_mass()
+        # A term that acts on its own data alone (DeferredStatus) launches its
+        # update without reading its status; the statuses of a run of such
+        # terms are read in one copy before the next term of another kind and
+        # at the end. A failure raises for the first failing term in order, as
+        # when each read its own: the terms of the run after it have been
+        # updated too, which touches only their own data.
+        pending = []
         for term in self.terms:
+            if type(term).update is DeferredStatus.update:
+                pending.append((term, term.update_launch(state)))
+                continue
+            self._raise_on_status(pending)
             status = term.update(state)
             if status != OK:
                 kind = "negative Jacobian" if status == NEGATIVE_JACOBIAN else "non-finite stress"
                 raise SolveError(f"{kind} in {term.name!r}")
+        self._raise_on_status(pending)
         for load in self.damping_loads:
             # A load curve on C, at the time being solved, as for every load.
             if load.load_controller is not None:
                 load.factor = float(load.load_controller.value(state.time))
+
+    def _raise_on_status(self, pending: list) -> None:
+        """Read the worst status of each pending term in one copy, raise
+        for the first that failed, and empty the list."""
+        if not pending:
+            return
+        slots = getattr(self, "_status_slots", None)
+        if slots is None or slots.shape[0] < len(pending):
+            slots = self._status_slots = wp.zeros(
+                max(len(self.all_terms), len(pending)), dtype=wp.int32, device=self.device
+            )
+        slots.zero_()
+        for k, (_, arrays) in enumerate(pending):
+            for a in arrays:
+                flat = a.flatten()
+                wp.launch(worst_into, dim=flat.shape[0], inputs=[flat, k], outputs=[slots], device=self.device)
+        worst = slots.numpy()[: len(pending)]
+        terms = [term for term, _ in pending]
+        pending.clear()
+        for term, status in zip(terms, worst, strict=True):
+            if status != OK:
+                kind = "negative Jacobian" if status == NEGATIVE_JACOBIAN else "non-finite stress"
+                raise SolveError(f"{kind} in {term.name!r}")
 
     def residual(self, state: State, requires_grad: bool = False) -> wp.array:
         """R = F_external - F_internal at the last `update`."""

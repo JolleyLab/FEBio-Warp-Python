@@ -26,6 +26,7 @@ enter differentiation: status is an integer output.
 """
 
 import numpy as np
+import warp as wp
 
 OK = 0
 NON_FINITE = 1
@@ -46,6 +47,27 @@ def worst(status):
     """Worst status code in an array (Warp or NumPy)."""
     values = status.numpy() if hasattr(status, "numpy") else np.asarray(status)
     return int(values.max()) if values.size else OK
+
+
+class DeferredStatus:
+    """A term whose update acts on its own data alone and reports through
+    status arrays on the device. `update_launch` launches the update and
+    returns those arrays without reading them; `update` reads them, giving
+    the worst code as the term's own read did. `System.update` reads the
+    arrays of several such terms in one copy (assembly/system.py)."""
+
+    def update_launch(self, state) -> list:
+        raise NotImplementedError
+
+    def update(self, state) -> int:
+        return max((worst(a) for a in self.update_launch(state)), default=OK)
+
+
+@wp.kernel
+def worst_into(status: wp.array(dtype=wp.int32), slot: int, out: wp.array(dtype=wp.int32)):
+    """out[slot] = max(out[slot], status): the worst code of an array, on
+    the device. A maximum, so the order of the atomics does not matter."""
+    wp.atomic_max(out, slot, status[wp.tid()])
 
 
 def raise_on_failure(status, where="material evaluation"):
