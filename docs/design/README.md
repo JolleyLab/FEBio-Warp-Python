@@ -61,7 +61,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Model, `.feb`, `.xplt`, VTKHDF | [model.md](model.md) | [M1 to M9](model.md#9-decision-points) | Built |
 | Output registry, log data | [output.md](output.md) | [O1 to O4](output.md#5-decision-points) | Built; results are not streamed |
 | Restart, solving again from a state | [restart.md](restart.md) | [RS1 to RS9](restart.md#7-decision-points) | Built |
-| Materials | [materials.md](materials.md) | [T1 to T14](materials.md#decision-points) | Built; under redesign after review |
+| Materials | [materials.md](materials.md) | [T1 to T14](materials.md#7-decision-points) | Built |
 | Prestrain constraints | [prestrain_constraints.md](prestrain_constraints.md) | [Decisions](prestrain_constraints.md#6-decision-points) | Built |
 | Patch planning: a flat template on a 3D suture line | [patch_planning.md](patch_planning.md) | [P1 to P5](patch_planning.md#5-decision-points) | Design only: gap survey and steps X1 to X5 |
 | Superelastic nitinol | [nitinol.md](nitinol.md) | [NT1 to NT10](nitinol.md#9-decision-points) | Built: history, its gradients, the uniaxial law on trusses and beams. Not started: the three-dimensional law on solids |

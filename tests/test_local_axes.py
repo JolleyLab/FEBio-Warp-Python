@@ -171,7 +171,7 @@ class ReadingTests(unittest.TestCase):
 # time step differs. The first iterates of a time step that starts at the
 # reference state depend on HGO's fiber switch (E >= 0 with E about 1e-16),
 # which the rounding of each device decides at each point
-# (docs/design/materials.md, Handoff AF5). Measured on CPU and on a Tesla
+# (docs/design/materials.md, section 4.3, AF5). Measured on CPU and on a Tesla
 # P100 ("cuda"); another GPU may round otherwise.
 FEBIO_ITERATIONS = {
     "bk_hgo_local_axes": [5, 4, 4, 4, 4, 4, 4, 4, 4, 3],
