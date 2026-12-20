@@ -1,6 +1,6 @@
 # Constraints: normal displacement, and what masking reserves
 
-First template for discussion, November 26, 2026 (v0.2). Written as a design; what it proposes is built since, as the dated status paragraphs below record, most recent last. Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, November 26, 2026 (v0.2). Written as a design; what it proposes is built since, as the dated status paragraphs below record, most recent last. Nothing here is settled.
 
 **Status, November 28, 2026.** Still design only for constraints. On the loads side, `nodal_load`, `nodal_force` and `mass damping` now exist as templates ([trusses_and_springs.md](trusses_and_springs.md), [dynamics.md](dynamics.md)), and a load written inside the single step of a model is built as a load of the model. The constant body force (`const`, `body force`) exists too ([dynamics.md](dynamics.md)); suite problems `dy01`, `dy02`, `dy17`, `sh10`, `sh32` and `sh34` run with it.
 

@@ -66,7 +66,7 @@ FEBio ran the mitral input with BFGS at `dtol` 1e-3 and a material tangent scale
 
 Two details of the template that follow FEBio: the initial accelerations of a dynamic step are solved with the mass alone, without the contact stiffness, and contact forces are not counted in the nodal reaction forces. FEBio's contact area (the current area of the facets with a contact traction, per surface) is kept in the results per state as `results.surface[...]["contact area"]`; the reference area of the contact points with a nonzero force, which the tables of this note report, is `"reference contact area"` in `results.contact` ([output.md](output.md), section 6).
 
-**Scope.** How the contact potential of pull request 1 ([contact.md](contact.md)) joins a run: where its points come from, how it sits among the terms, where its tangent goes, and when it is switched on. The law, the search and the gradients are in the contact note and are not restated. This closes open items 1 and 2 of the [integration note](integration.md).
+**Scope.** How the contact potential of pull request 1 ([contact.md](contact.md)) joins a run: where its points come from, how it sits among the terms, where its tangent goes, and when it is switched on. The law, the search and the gradients are in the contact note and are not restated.
 
 ## 1. Summary
 

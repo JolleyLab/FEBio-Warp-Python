@@ -55,7 +55,7 @@ The model proposed is that of Auricchio, Taylor and Lubliner (1997) and Auricchi
 
 Readings.
 
-- **The open device inputs are solids** (tet4 frames, [remaining_areas.md](remaining_areas.md)), so use (a) on public examples needs the three-dimensional form. Solids at small strain and large rotation need double precision ([materials.md](materials.md), "Single precision"), which the reference tier has.
+- **The open device inputs are solids** (tet4 frames), so use (a) on public examples needs the three-dimensional form. Solids at small strain and large rotation need double precision ([materials.md](materials.md), "Single precision"), which the reference tier has.
 - **The uniaxial form is the cheap carrier of the ideas**: history in an element, commit and rollback, the active set in the adjoint. A truss has no bending, so it is not a frame model; it is where the mechanism is proven with a superelastic law before the solid one.
 - **A wire frame as beams** is two additions away and is a decision (NT4), not a stage.
 

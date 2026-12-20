@@ -1,6 +1,6 @@
 # Several analysis steps, with activation by step
 
-**What is built.** The steps of a model run in sequence, the four two-step problems of the suite take FEBio's time steps and iterations, and the generated two-step inputs agree with FEBio ([section 12](#12-what-was-built-and-measured)). Section 7 gives the outcome of each decision. Part of the set introduced in [remaining_areas.md](remaining_areas.md); it takes over the "Steps" row of [dynamics.md](dynamics.md#4-proposed).
+**What is built.** The steps of a model run in sequence, the four two-step problems of the suite take FEBio's time steps and iterations, and the generated two-step inputs agree with FEBio ([section 12](#12-what-was-built-and-measured)). Section 7 gives the outcome of each decision. It takes over the "Steps" row of [dynamics.md](dynamics.md#4-proposed).
 
 **Scope.** Running the steps of a FEBio input in sequence, as FEBio does: each step with its own `Control`, and with the boundary conditions, loads, interfaces and constraints declared inside it active only while it runs. Every repair in the valve inputs is a sequence of steps, and `Dilation_Mitral.feb` declares an interface inside its step. Out of scope: rigid bodies and their per-step conditions, linear constraints, mesh adaptors, restarts.
 
@@ -118,7 +118,7 @@ The first two are tabled, with an interim rule: build (a) in both, keep the evid
 
 | ID | Decision | Options | Interim rule or proposal | For |
 | --- | --- | --- | --- | --- |
-| ST1 | How terms enter the system, before several steps are built. The same question as [P1 of the work plan](work_plan.md#4-decision-points-of-the-plan-itself) | (a) Edit `build_system` per term, as now. (b) A registry keyed by FEBio's type names, where a term registers its own builder | Tabled; (a) in the meantime, with activity set in one place (section 8) | Steve, Jeff, Warp team, MJ |
+| ST1 | How terms enter the system, before several steps are built. The same question as [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | (a) Edit `build_system` per term, as now. (b) A registry keyed by FEBio's type names, where a term registers its own builder | Tabled; (a) in the meantime, with activity set in one place (section 8) | Steve, Jeff, Warp team, MJ |
 | ST2 | One system with active flags, or a system rebuilt per step | (a) One system, union pattern, flags. (b) Rebuild at each step boundary | Tabled; (a) in the meantime. The source reading found nothing in scope that (a) cannot reproduce | Warp team, MJ |
 | ST3 | A fixed condition that starts in a later step | (a) FEBio's: the component returns to zero. (b) Hold it where it is. (c) Refuse | Built as (a), and open for MJ: (a), with a row in the coverage report naming the components that move. For Steve and Jeff: is the return to zero intended, or would FEBio prefer to hold | Steve, Jeff |
 | ST4 | The start of a dynamic step that is not at time zero | (a) FEBio's: velocity and acceleration as left, zero after a static step. (b) Solve M a = F - internal force at the step's start, a consistent start | Built as (a), and open for MJ. (b) could become a named choice later if a valve run shows a need; FEBio's own source leaves the point open | Steve, Jeff |

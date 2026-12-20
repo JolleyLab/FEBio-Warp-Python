@@ -8,7 +8,7 @@
 
 **Status, December 3, 2026.** The counts in this note are those of the dates they carry. Today: `references/small_problems` holds 164 small inputs with FEBio references ([its README](../../references/small_problems/README.md) lists what each is compared in); on December 2 the coverage report accepted 70 of the suite's solid-module inputs and 60 were compared with the suite's stored values (`tests/test_febio_suite.py`, whose header has the list); and one open application input with truss chordae, `Parametric_Mitral.feb` of project 153, is compared with a FEBio run ([references/model_repository](../../references/model_repository/README.md), `tests/test_model_repository.py`). A general runner that compares fields with the plot file of a pinned FEBio build is still not built.
 
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
+**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 ## Goal
 
@@ -200,7 +200,7 @@ Agreed since this note was first written. The inputs are taken in this order:
 2. The open user project models in the FEBio model repository, for the applications.
 3. Small generated inputs, each mirroring a suite problem or a setting of an open model, only where neither of the first two has a case that fits.
 
-Pilot-phase examples are not used for testing. The [remaining areas note](remaining_areas.md) lists, area by area, the suite problems that fit and what the suite lacks.
+Pilot-phase examples are not used for testing.
 
 ## Initial explorations
 
@@ -226,8 +226,6 @@ IDs follow the scheme of the design set (V for verification).
 | V4 | How a suite problem is compared | Plot file from the pinned build on the unmodified input (single precision), or a copy with log data added (12 digits) | See decision O1 in the [output note](output.md#5-decision-points) | Steve | |
 | V5 | Tolerances | Set per case with a recorded reason, never tighter than FEBio achieves between its own platforms | As stated under "Step 4" | Steve | |
 | V6 | Checking gradients, which FEBio does not provide | Finite differences of FEBio-Warp, closed forms, differences of two FEBio runs, the suite's optimization problems | See decision S6 in the [sensitivity note](sensitivity.md#6-decision-points) | Steve, Warp team | |
-
-In the [work plan](work_plan.md) the comparison runner is item C of the spine. It can start before the other drafts settle, and every work package uses it as its definition of done.
 
 ## Questions
 

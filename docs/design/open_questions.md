@@ -23,7 +23,7 @@ In the order we would ask them, with the numbers of [deviations.md, section 5](d
 
 ## 2. For the cuDSS and nvmath-python teams
 
-In order of priority. The cuDSS team has answered the earlier requests (1 to 10, and those of [cudss_needs.md](cudss_needs.md)); the answers are recorded in [linear_solve.md](linear_solve.md) where the design is described. Questions 11 to 13 came with the move to cuDSS 1.0 and are drafted, not sent. Nothing here is a complaint: cuDSS is what made these runs practical.
+In order of priority. The cuDSS team has answered the earlier requests (1 to 10), and the answers are recorded in [linear_solve.md](linear_solve.md) where the design is described. Questions 11 to 13 came with the move to cuDSS 1.0 and are drafted, not sent. Nothing here is a complaint: cuDSS is what made these runs practical.
 
 | # | Request or question | Status |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ In order of priority. The cuDSS team has answered the earlier requests (1 to 10,
 
 | # | Question | Where | Status |
 | --- | --- | --- | --- |
-| 1 | How should a new term enter the system: is a registry keyed by FEBio's type names the structure to choose, and is there a Warp or Newton convention it should follow? | [work_plan.md, P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) | Open |
+| 1 | How should a new term enter the system: is a registry keyed by FEBio's type names the structure to choose, and is there a Warp or Newton convention it should follow? | [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | Open |
 | 3 | Double precision in `wp.Mesh` and `wp.Bvh` queries | [linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves), item (d) | Open |
 | 2 | Incremental assembly: adding or removing a few blocks of a `BsrMatrix` without sorting all triplets, or summing two block matrices of fixed patterns through a map | [linear_solve.md, item (a)](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves) | Open |
 
@@ -46,7 +46,7 @@ Each note ends with its decision points; the [index](README.md) lists them by ar
 
 | Decision | Options | Today | For | Where |
 | --- | --- | --- | --- | --- |
-| P1 (also ST1). How a new term enters the system | Edit shared functions per term; or a registry | Shared functions | Steve, Jeff, Warp team | [work_plan.md](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system), [steps.md](steps.md#8-what-a-later-move-to-a-registry-would-touch) |
+| P1 (also ST1). How a new term enters the system | Edit shared functions per term; or a registry | Shared functions | Steve, Jeff, Warp team | [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system), [steps.md](steps.md#8-what-a-later-move-to-a-registry-would-touch) |
 
 ## Next in line
 

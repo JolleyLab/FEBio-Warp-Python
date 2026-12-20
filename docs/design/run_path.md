@@ -12,7 +12,7 @@ Draft v0.3 for discussion, November 26, 2026. For Steve Maas, Jeff Weiss, Ryan B
 
 **What it replaces.** The test fixture of pull request 5 (`compiled.py`, `analysis/static.py`), which ran the basic example in one piece. The model, reader, writers, material layer and contact are used unchanged.
 
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (section 8 for what was explored, section 12 for decision points). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
+**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (section 8 for what was explored, section 12 for decision points). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 ## 1. Summary
 
@@ -326,7 +326,7 @@ FEBio for the new references is 4.13.0 built from source at `e4df3f8` without MK
 
 Each was checked against the FEBio source (`e4df3f8`), Warp 1.19.0, Newton (`12bf1e6`) and the code of the combined drafts, which was merged to `main` on November 27.
 
-**First, for both teams: how a new term enters the system.** Every new domain, load, interface or constraint is added today by editing `select_domain`, `select_load` or `build_system` (section 10). Whether a registry keyed by FEBio's type names would be the better structure, and whether a Warp or Newton convention applies, is stated once, as [decision P1 of the work plan](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system). It is open, and work continues the current way.
+**First, for both teams: how a new term enters the system.** Every new domain, load, interface or constraint is added today by editing `select_domain`, `select_load` or `build_system` (section 10). Whether a registry keyed by FEBio's type names would be the better structure, and whether a Warp or Newton convention applies, is stated once, as [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system). It is open, and work continues the current way.
 
 **For Steve and Jeff**
 
@@ -391,11 +391,11 @@ That is the whole interface: a contact interface or a rigid connector with `laug
 
 ## 12. Decision points
 
-Each row summarizes a point of section 9, where the full text is given. IDs follow the scheme of the design set (R for the run path). R1 to R3 are the contract every other area builds on; the [work plan](work_plan.md) calls them contract v0.
+Each row summarizes a point of section 9, where the full text is given. IDs follow the scheme of the design set (R for the run path). R1 to R3 are the contract every other area builds on, called contract v0.
 
 | ID | Decision | Options | Proposed | For | Detail |
 | --- | --- | --- | --- | --- | --- |
-| [P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system) | How a new term enters the system (a decision of the work plan, listed first here because it is about this path) | (a) Edit `select_domain`, `select_load` or `build_system` per term. (b) A registry keyed by FEBio's type names | Open. Work continues with (a) | Steve, Jeff, Warp team | Section 9, first point |
+| [P1](overview.md#p1-how-a-new-term-enters-the-system) | How a new term enters the system (overview.md P1, listed first here because it is about this path) | (a) Edit `select_domain`, `select_load` or `build_system` per term. (b) A registry keyed by FEBio's type names | Open. Work continues with (a) | Steve, Jeff, Warp team | Section 9, first point |
 | R1 | How unknowns are numbered | (a) By (node, variable), each a 3-vector, with constrained components masked. (b) FEBio's equation numbers, with constrained ones removed | (a). 3x3 blocks throughout and a pattern that never changes | Steve, Jeff | Point 1 |
 | R2 | One contract for domains, loads and contact | (a) One `Term` contract and a list. (b) Separate families called in turn, as FEBio | (a) | Steve, Jeff | Point 2 |
 | R3 | Residual sign | (a) FEBio's, external minus internal, everywhere. (b) The sign the contact draft documents | (a) | Steve | Point 3 |
