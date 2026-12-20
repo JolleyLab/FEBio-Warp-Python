@@ -166,6 +166,25 @@ def main(argv=None):
                 "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
             )
             p.add_argument("--device", default=None, help='a Warp device, or "auto" (the first GPU, else the CPU)')
+            from .analysis.choices import LINEAR_PRESETS
+
+            p.add_argument(
+                "--linear-preset",
+                choices=list(LINEAR_PRESETS),
+                default=None,
+                help="a named set of the linear solve, beside --preset (analysis/choices.py, LINEAR_PRESETS). "
+                'fp64: "auto" (cuDSS on a GPU, SciPy on the CPU), the pairs\' contact pattern, FP64 factors. '
+                'fp64-lazy: "cudss-lazy" on the "neighbours" contact pattern, FP64 factors. fp32-copy-fp64-refine: '
+                "the same with FP32 factors and one FP64 refinement, for exploration. --linear-solver, "
+                "--contact-pattern, --factor-dtype and --refine given beside it come first. Default: the run "
+                "file's, else none (the linear solve of a run without one)",
+            )
+            p.add_argument(
+                "--linear-solver",
+                default=None,
+                help='a method of solvers/linear/warp_linear.py ("auto", "direct", "cudss", "cudss-lazy", ...); '
+                "default: the run file's, else the linear preset's, else auto (given, it comes over the preset)",
+            )
             p.add_argument(
                 "--factor-dtype",
                 choices=["float64", "float32"],
@@ -297,14 +316,34 @@ def main(argv=None):
         chosen["spring_smoothing_length"] = args.spring_smoothing_length
     if args.truss_smoothing_strain is not None:
         chosen["truss_smoothing_strain"] = args.truss_smoothing_strain
-    linear_solver = run_file.linear_solver if run_file is not None else "auto"
+    # The linear solve, by precedence: the physics preset < the linear
+    # preset < a setting given by itself; within each, the command line
+    # over the run file (analysis/choices.py, linear_settings).
+    from .analysis.choices import DEFAULTS, linear_settings
+
+    def given(name):
+        value = getattr(args, name)
+        if value is None and run_file is not None:
+            value = run_file.choices.get(name) if name == "contact_pattern" else getattr(run_file, name)
+        return value
+
+    try:
+        settings = linear_settings(
+            args.linear_preset or (run_file.linear_preset if run_file is not None else None),
+            {name: given(name) for name in ("linear_solver", "contact_pattern", "factor_dtype", "refine")},
+            (PRESETS[preset] if preset else DEFAULTS)["contact_pattern"],
+        )
+        settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
+    except ValueError as err:
+        print(err)
+        return 2
+    chosen["contact_pattern"] = settings.contact_pattern
+    linear_solver, factor_dtype, refine = settings.linear_solver, settings.factor_dtype, settings.refine
     from .solvers.linear.warp_linear import methods
 
     if linear_solver not in methods():
-        print(f"run file {run_file.path}: linear_solver {linear_solver!r} is not one of {methods()}")
+        print(f"linear_solver {linear_solver!r} is not one of {methods()}")
         return 2
-    factor_dtype = args.factor_dtype or (run_file.factor_dtype if run_file is not None else None)
-    refine = args.refine if args.refine is not None else (run_file.refine if run_file is not None else None)
     if linear_solver != "auto":
         from .solvers.linear.warp_linear import check_cudss_factors
 
@@ -316,6 +355,16 @@ def main(argv=None):
     try:
         device = args.device or (run_file.device if run_file is not None else None)
         system = build_system(model, device=resolve_device(device) if device else None, **chosen)
+        system.linear_settings = settings
+        # The linear solve can run here (installed, and on a CUDA device for
+        # cuDSS), said now and not at the first solve.
+        from .analysis.steps import check_linear_solver
+
+        try:
+            check_linear_solver(system, linear_solver)
+        except (ValueError, RuntimeError, ImportError) as err:
+            print(err)
+            return 2
         # Which settings were selected, said before the run, with what
         # changes the model first (Steve Maas, issue 70).
         print(summary(system.choices, preset, unused_areas(model)))
@@ -430,12 +479,10 @@ def main(argv=None):
         results = run(
             system,
             log=print,
-            linear_solver=linear_solver,
             start=start,
             on_state=on_state,
             results=results,
-            factor_dtype=factor_dtype,
-            refine=refine,
+            **settings.run_arguments(),
         )
     except BaseException as err:
         # FEBio writes each state as it converges, so a failed run leaves a

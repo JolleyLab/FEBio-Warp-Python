@@ -7,8 +7,9 @@ A run file is TOML::
     input = "model_repository:project_152/sensitivity_baseline_sim.feb"
     input_sha256 = "0fb8ffde..."  # checked when given
     preset = "febio_warp"  # one of the presets, or left out (the defaults)
+    linear_preset = "fp64-lazy"  # a linear preset, or left out (the linear solve of a run without one); --linear-preset
     device = "auto"  # Warp's default device: the first GPU, else the CPU
-    linear_solver = "auto"
+    linear_solver = "auto"  # over the linear preset's; --linear-solver
     factor_dtype = "float64"  # "float32": FP32 factors of a cuDSS solver, for exploration; --factor-dtype
     refine = 0  # steps of refinement in FP64 of every cuDSS back-solve, 0 or 1; unset: 1 with float32, 0 with float64; --refine
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
@@ -25,6 +26,11 @@ A run file is TOML::
     dtmax = 0.02
     fixed_grid = true  # the time steppers removed: the input's step size throughout
     last_step = 1  # the run ends with this analysis step of the input
+
+The linear solve goes by precedence: the physics preset, then the linear
+preset, then `linear_solver`, `factor_dtype`, `refine` and a `contact_pattern`
+of [choices] given by themselves; at each level the command line comes first
+(analysis/choices.py, linear_settings).
 
 A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is
@@ -61,6 +67,7 @@ KEYS = {
     "input_sha256",
     "input_help",
     "preset",
+    "linear_preset",
     "device",
     "linear_solver",
     "factor_dtype",
@@ -84,9 +91,12 @@ class RunFile:
     path: Path
     input: Path
     preset: str | None = None
+    #: A key of choices.LINEAR_PRESETS, or None.
+    linear_preset: str | None = None
     choices: dict = field(default_factory=dict)
     device: str = "auto"
-    linear_solver: str = "auto"
+    #: None: not given (the linear preset's, else "auto").
+    linear_solver: str | None = None
     #: The precision of a cuDSS solver's factors and its refinement steps
     #: (solvers/linear/cudss.py, FACTOR_DTYPE and REFINE); None: not given.
     factor_dtype: str | None = None
@@ -150,7 +160,7 @@ def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, hel
 
 def load(path) -> RunFile:
     """Read and check a run file (the module docstring)."""
-    from .analysis.choices import CHOICES, PRESETS
+    from .analysis.choices import CHOICES, LINEAR_PRESETS, PRESETS
     from .analysis.choices import check as check_choice
 
     path = Path(path).resolve()
@@ -165,7 +175,17 @@ def load(path) -> RunFile:
         raise RunFileError(f"{path}: unknown keys {sorted(unknown)}; a run file has {sorted(KEYS)}")
     if "input" not in data:
         raise RunFileError(f"{path}: no input")
-    for name in ("input", "input_sha256", "input_help", "preset", "device", "linear_solver", "output", "reference"):
+    for name in (
+        "input",
+        "input_sha256",
+        "input_help",
+        "preset",
+        "linear_preset",
+        "device",
+        "linear_solver",
+        "output",
+        "reference",
+    ):
         if name in data and not isinstance(data[name], str):
             raise RunFileError(f"{path}: {name} must be a string")
     if "factor_dtype" in data and data["factor_dtype"] not in ("float64", "float32"):
@@ -178,6 +198,9 @@ def load(path) -> RunFile:
     preset = data.get("preset")
     if preset is not None and preset not in PRESETS:
         raise RunFileError(f"{path}: preset {preset!r} is not one of {sorted(PRESETS)}")
+    linear_preset = data.get("linear_preset")
+    if linear_preset is not None and linear_preset not in LINEAR_PRESETS:
+        raise RunFileError(f"{path}: linear_preset {linear_preset!r} is not one of {list(LINEAR_PRESETS)}")
     arguments = {c.argument for c in CHOICES}
     choices = dict(data.get("choices", {}))
     for name, value in choices.items():
@@ -226,9 +249,10 @@ def load(path) -> RunFile:
         path=path,
         input=resolve_input(data["input"], base, data.get("input_sha256"), data.get("input_help")),
         preset=preset,
+        linear_preset=linear_preset,
         choices=choices,
         device=str(data.get("device", "auto")),
-        linear_solver=str(data.get("linear_solver", "auto")),
+        linear_solver=data.get("linear_solver"),
         factor_dtype=data.get("factor_dtype"),
         refine=data.get("refine"),
         output=(base / output).resolve() if output else None,

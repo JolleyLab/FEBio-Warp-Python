@@ -3,6 +3,7 @@
 """Time the four applications of the pin gate, and compare two pins.
 
     uv run tools/time_applications.py run OUT.json [--device cuda:0] [--repeats 3] [--input NAME ...]
+                                          [--linear-preset NAME]
     uv run tools/time_applications.py compare BEFORE.json AFTER.json
 
 The gate for a move of the Warp, cuDSS, nvmath-python or CuPy pin, and for a
@@ -14,7 +15,9 @@ analysis seconds and the counts.
 run
     Runs each input `--repeats` times, the inputs in turn within each
     repeat, each run in a process of its own (`tools/measure_newton.py`,
-    NONLINEAR "input", LINEAR_SOLVER "cudss", `--preset febio_warp`), and
+    NONLINEAR "input", LINEAR_SOLVER "cudss", `--preset febio_warp`; with
+    `--linear-preset NAME`, that linear preset in place of LINEAR_SOLVER,
+    its settings, analysis/choices.py `expand`, in the record), and
     writes the runs to OUT.json with the commit and the versions of Warp,
     nvmath-python, cuDSS and CuPy. "Alone" is the caller's to arrange: no
     other process on the card, and no other heavy work on the host (the
@@ -51,6 +54,8 @@ import pathlib
 import statistics
 import subprocess
 import sys
+
+from febio_warp.analysis.choices import LINEAR_PRESETS, expand
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -137,15 +142,17 @@ LOADED = 0.5
 SLOWER = 0.05
 
 
-def run_one(name: str, device: str) -> dict:
-    """One run of an input in a process of its own: measure_newton.py's JSON line."""
+def run_one(name: str, device: str, linear_preset: str | None = None) -> dict:
+    """One run of an input in a process of its own: measure_newton.py's JSON
+    line. With `linear_preset`, the run asks for it in place of "cudss"."""
+    solve = ["--linear-preset", linear_preset] if linear_preset else ["cudss"]
     command = [
         sys.executable,
         str(ROOT / "tools" / "measure_newton.py"),
         str(input_path(name)),
         device,
         "input",
-        "cudss",
+        *solve,
         "--preset",
         "febio_warp",
     ]
@@ -164,10 +171,13 @@ def run(args) -> int:
             raise SystemExit(f"time_applications: no input {name!r}; the inputs are {', '.join(INPUTS)}")
         input_path(name)  # every input found before the first run
     record = {"commit": commit(), "device": args.device, "versions": versions(), "runs": []}
+    linear_preset = getattr(args, "linear_preset", None)
+    if linear_preset is not None:
+        record["linear_preset"] = {linear_preset: expand(linear_preset)}
     for repeat in range(args.repeats):
         for name in names:
             company, load = gpu_processes(), host_load()
-            result = run_one(name, args.device)
+            result = run_one(name, args.device, linear_preset)
             result.update(
                 repeat=repeat, gpu_processes_before=company, host_load_before=load, host_load_after=host_load()
             )
@@ -266,6 +276,12 @@ def main(argv=None) -> int:
     r.add_argument("--device", default="cuda:0")
     r.add_argument("--repeats", type=int, default=3)
     r.add_argument("--input", action="append", default=[], help="one of the inputs (default: all four); may repeat")
+    r.add_argument(
+        "--linear-preset",
+        choices=list(LINEAR_PRESETS),
+        default=None,
+        help='a linear preset of analysis/choices.py for every run, in place of the linear solver "cudss"',
+    )
     c = sub.add_parser("compare", help="compare two files of `run`")
     c.add_argument("before")
     c.add_argument("after")
