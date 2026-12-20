@@ -52,7 +52,7 @@ whether the tree is clean, and each optional input of `INPUTS` found or missing;
 the skips by reason (`SKIP_REASONS`). `--require-data` stops before any test runs, with status 2,
 when an input of `REQUIRED` is missing: the FEBio test suite, the model repository, or cuDSS on a
 CUDA device. `--devices` runs one tier on several devices at once, one process each, split by module
-(the CPU every module, the CUDA devices a share each, balanced by the seconds of `--balance` files).
+(the CPU every module, the CUDA devices a share each, balanced by the seconds of `--balance` files; without one, by the number of tests).
 `tests/test_run_tests.py` holds the header, the skips, `--require-data` and the split.
 
 **`tests/test_suites.py`.** Fails when a test file is in no area, the manifest names a file that
@@ -85,7 +85,7 @@ The times of `66447ca` are of a suite of 1,372 tests; a timed round on merged `m
 | The `ci` list of then (56 tests) alone, empty cache | 232 s, 95 kernel modules | Two Xeon sockets | Warp 1.20.0 | `66447ca` | 2026-12-03 |
 | A whole round side by side: CPU; GPUs split over two cards; scoreboard compare | about 25 min: 24, 19, 3 to 5 min | Two Quadro RTX 8000, cuDSS | not recorded | not recorded | 2026-12 |
 
-A whole round on a workstation with two RTX 6000 Ada was a third shorter once FEBio Studio's reader
+A whole round on a workstation with two RTX 6000 Ada was about 30 % shorter once FEBio Studio's reader
 ran on one thread ([finding](../../findings/2026-12-19_plot-file-tests-thread-spin.md)).
 
 ## 4. What is in `all`
@@ -94,12 +94,17 @@ A test over about 30 s warm, or a whole application run, goes to `all` when a fa
 same check stays below; `--list` names them. Six stay below `all` because no faster case exists
 (TT2), the exceptions of section 8.4:
 
-- the `Parametric_Mitral` comparison with FEBio (`test_model_repository.py`, cuDSS only);
-- the open mitral input to first contact (`test_valve_closure.py`, cuDSS);
-- the three dynamic shell patches against FEBio (`test_dynamics.py`, GPU only);
-- the shell patch on spring chords (`test_truss_and_spring_elements.py`, GPU only);
-- the reverse sweep of the fiber beam against differences of runs (`test_invariant_beam_fibers.py`);
-- the small frame deployment to t = 1.3 against FEBio (`ShortTests`), the only check past the crimp.
+- the `Parametric_Mitral` comparison with FEBio (`test_model_repository.py`, cuDSS only; 154 s on a GPU);
+- the open mitral input to first contact (`test_valve_closure.py`, cuDSS; 32 s);
+- the three dynamic shell patches against FEBio (`test_dynamics.py`, GPU only; 119 s);
+- the shell patch on spring chords (`test_truss_and_spring_elements.py`, GPU only; 60 s);
+- the quick reverse sweep of the fiber beam against differences of runs
+  (`test_invariant_beam_fibers.py`; 24 s CPU, 41 s GPU);
+- the small frame deployment to t = 1.3 against FEBio (`tests/test_tpvr_small_deploy.py`,
+  `ShortTests`; 70 s CPU, 2.3 s GPU), the only check past the crimp.
+
+The times are warm, from the old note; no commit was recorded. A review on two RTX 6000 Ada found no
+other comprehensive test over about 30 s warm.
 
 ## 5. What Actions does not check
 
@@ -113,7 +118,7 @@ and the pull request says where. Nothing runs them on a schedule (TT3).
 
 | Id | Question | Decision |
 | --- | --- | --- |
-| TT1 | Is the `ci` list the right one? | About two per area, a few minutes from an empty cache. Over budget: one material for the material-point test, one Krylov method, no tet4 test |
+| TT1 | Is the `ci` list the right one? | About two per area: 56 tests ran in 232 s from an empty cache at `66447ca` (section 3); the tier has since grown to 141. Over budget: one material for the material-point test, one Krylov method, no tet4 test |
 | TT2 | Move the tests with no faster case of the same check to `all`? | No; they are listed in section 4 |
 | TT3 | A scheduled run of quick or comprehensive, on a hosted or a workstation runner | None. A merge that skips the comprehensive run at its final commit is caught by nothing |
 | TT4 | Remove redundant tests | By section 7's method, when the budget of 8.4 is passed; merging tests that share a run is the next lever |
@@ -154,7 +159,8 @@ suite not too long, and the use of them wrong:
 - Repeats and sweeps were made per change where once per series would have shown the same.
 
 One whole round, side by side on a workstation with two GPUs, takes about 25 minutes (section 3).
-The cost was the number of rounds, not the length of one.
+The 65 to 77 minutes seen before were one device at a time on shared cards; the cost was the number
+of rounds, not the length of one.
 
 ### 8.1 The rule
 
@@ -169,7 +175,7 @@ The cost was the number of rounds, not the length of one.
 
 A sweep of the small inputs, before and after a change, is `tools/ab_sweep.py`, not a script written
 for the change: `run` once per arm (`--set` or `--checkout`) on both cards with `--devices`, then
-`compare A B --repeats 2` (TT11).
+`compare A B --repeats 2`, which reruns only the inputs that differ (TT11).
 
 A change to documents, comments or tests only runs pre-commit and the `ci` tier, and a changed test
 file by name on the devices it runs on.
@@ -195,8 +201,7 @@ model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was 
 extra). Without them the tests that need them are skipped, and the run is a smaller one under the
 same name. The runner names what it found in the header line (TT8), and `--require-data` stops a run
 that would not count before any test runs; use it for every run that is to count. A whole round is
-one command, `--devices cpu,cuda:0,cuda:1` with `--balance` and an earlier `--times` file (section
-2, TT10). FEBio Studio's `fbs` reader is reported in
+one command, `--devices cpu,cuda:0,cuda:1` with `--balance` and an earlier `--times` file (without one, by the number of tests; section 2, TT10). FEBio Studio's `fbs` reader is reported in
 the header and not required: only `tests/test_febio_studio_plot_files.py` reads it, and its three
 classes skip without it. The line `skipped:` at the end gives the skips by reason, so a reviewer can
 see what the run left out.
@@ -217,7 +222,7 @@ more frequent was run than the table asks.
 - **A new test** says in its decorator what it adds and its measured warm time, and is added only
   after a look for a test that already makes the same check (section 7 has the method: the same
   quantity, the same route, the same or a looser tolerance, nothing else exercised).
-- **Planned, a guard on stored times** (TT6): a stored `--times` file, and `tests/test_suites.py`
+- **Planned, a guard on stored times** (TT6): a `--times` file kept in the repository (`tests/data/times/`), and `tests/test_suites.py`
   fails when a test whose stored time is over twice a tier's
   threshold sits below that tier and is not in the written list of exceptions (the six of TT2), when
   the summed comprehensive time passes a budget in `tests/unittest_suites.py`, or when more than a
