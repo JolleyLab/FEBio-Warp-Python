@@ -15,6 +15,9 @@ the linear solve, beside the physics preset.
                 is None, so a preset can supply it
     command     --linear-preset and --linear-solver, the command line over
                 the run file, and the one line every run logs
+    registered  a solver added by name (warp_linear.register): the line
+                names the precision it declares, or says it is its own, not
+                the run's; its drop_fallen_back() is called at a run's start
 """
 
 import contextlib
@@ -376,6 +379,105 @@ class Line(unittest.TestCase):
             ],
         )
         self.assertEqual(DEFAULTS["contact_pattern"], "pairs")
+
+
+class _DeclaredFP32(warp_linear.Factors):
+    """A stand-in for a registered solver of another precision than the
+    run's: it declares FP32 factors with one refinement (it factors with the
+    sparse LU of SciPy; what matters is what it declares). The run's own
+    settings are FP64 factors, no refinement."""
+
+    factor_dtype, refine = "float32", 1
+    dropped = 0
+
+    def __init__(self, A, columns):
+        self.lu = warp_linear.sparse_host_factor(A, "sparse")
+
+    def _back_solve(self, b):
+        x = self.lu.solve(b.numpy().reshape(-1))
+        return wp.array(x.reshape(-1, 3), dtype=wp.vec3d, device=b.device)
+
+    @classmethod
+    def drop_fallen_back(cls):
+        cls.dropped += 1
+
+
+class _Undeclared(_DeclaredFP32):
+    """A registered solver that declares no precision."""
+
+    factor_dtype = refine = None
+
+
+class Registered(unittest.TestCase):
+    """A solver added by name (warp_linear.register) whose precision is not
+    the run's: the line names what it declares (registered_precision), or
+    says the precision is its own, never the run's FP64 that does not reach
+    it; and a run's start calls its drop_fallen_back()."""
+
+    NAME = "test-declared-fp32"
+
+    def register(self, factory):
+        warp_linear.register(self.NAME, factory)
+        self.addCleanup(warp_linear.unregister, self.NAME)
+
+    def logged(self, settings=None):
+        system = build_system(read_feb(PRESSURE), device=DEVICE)
+        system.linear_settings = settings
+        said = []
+        arguments = settings.run_arguments() if settings else {"linear_solver": self.NAME}
+        run(system, log=said.append, **arguments)
+        return lines_of("\n".join(str(s) for s in said))
+
+    def test_the_line_names_the_declared_precision(self):
+        self.register(_DeclaredFP32)
+        self.assertEqual(warp_linear.registered_precision(self.NAME), ("float32", 1))
+        self.assertEqual(
+            self.logged(),
+            [
+                f'linear solve: linear_solver "{self.NAME}", contact_pattern "pairs", FP32 factors, refine 1 '
+                "(as the registered solver declares) (no linear preset)"
+            ],
+        )
+        self.assertEqual(
+            self.logged(linear_settings("fp64", {"linear_solver": self.NAME})),
+            [
+                f'linear preset: fp64 \u2192 linear_solver "{self.NAME}", contact_pattern "pairs", FP32 factors, '
+                f'refine 1 (as the registered solver declares) (overrides: linear_solver "{self.NAME}")'
+            ],
+        )
+
+    def test_without_a_declaration_the_precision_is_the_solvers_own(self):
+        self.register(_Undeclared)
+        self.assertIsNone(warp_linear.registered_precision(self.NAME))
+        self.assertEqual(
+            self.logged(),
+            [
+                f'linear solve: linear_solver "{self.NAME}", contact_pattern "pairs", '
+                "the registered solver's own precision (not declared) (no linear preset)"
+            ],
+        )
+
+    def test_a_declared_refinement_follows_the_precision_and_bad_ones_are_refused(self):
+        factory = mock.Mock(factor_dtype="float32", refine=None)
+        self.register(factory)
+        self.assertEqual(warp_linear.registered_precision(self.NAME), ("float32", 1))
+        for factor_dtype, refine in (("float16", 0), ("float32", -1), ("float32", True), ("float32", "twice")):
+            with self.subTest(factor_dtype=factor_dtype, refine=refine):
+                factory.factor_dtype, factory.refine = factor_dtype, refine
+                with self.assertRaises(ValueError):
+                    warp_linear.registered_precision(self.NAME)
+
+    def test_a_run_start_calls_drop_fallen_back(self):
+        """The start of a run drops the solvers that fell back to FP64 factors
+        under refine="auto" (warp_linear.cudss_factors): the package's own,
+        and through drop_fallen_back() those a registered solver keeps."""
+        self.register(_DeclaredFP32)
+        _DeclaredFP32.dropped = 0
+        with warp_linear.cudss_factors():
+            pass
+        self.assertEqual(_DeclaredFP32.dropped, 1)
+        self.logged()
+        self.assertEqual(_DeclaredFP32.dropped, 2)
 
 
 if __name__ == "__main__":

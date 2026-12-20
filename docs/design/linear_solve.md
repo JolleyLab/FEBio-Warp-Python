@@ -353,7 +353,7 @@ It confirms the first table: FP32 with one refinement is 3 to 11 % faster than F
 - **Stop** at est_k <= 1e-6 (`AUTO_TOL`), after two steps at least (`AUTO_MIN_STEPS`). After one step the step ratio is delta_1 itself, not a ratio of two corrections, and a slowly converging part of the error that is small in the first correction goes unseen: a stand-in with one such mode (step ratio 0.45, a part 1e-4 of the right-hand side) was accepted after one step at a forward error of 2.5e-5, and the second step stalls it. The second step costs about 1.5 ms on the valves. A correction below 1e-12 of the solution is round-off and ends the refinement at any step (`STEP_FLOOR`).
 - **Stall** at a step ratio above 0.1 (`STEP_RATIO_STALL`), at a correction or solution that is not finite, or still above 1e-6 after 6 steps (`AUTO_MAX_STEPS`; at 0.1, six steps reach 1e-6). The solver then analyses and factors the same scaled matrix in FP64 and solves again (`FactorOptions._fall_back`, through `make_solver`, so its settings are pinned and read back as any solver's), and every cuDSS solve of the run after it is FP64: a stall comes from the matrix, not the right-hand side, and going back would cost another analysis. The lazy and grow-only solvers keep FP64 at their later analyses.
 - **Log and counters.** The run's line on its factors reads "FP32 factors, refinement in FP64 to 1e-06, FP64 factors on a stall"; its end line "FP32 refinement to 1e-06: solves by steps 1: n1, 2: n2, ...; largest step ratio q; m fallbacks to FP64 factors (s s)"; a fallback warns once per run (`CudssFallbackWarning`). `cudss.STATS` counts `auto_solves`, `auto_steps`, `auto_steps_max`, `step_ratio_max`, `fallbacks` and `seconds_fallback`.
-- **A kept solver that fell back** is FP64 under a key that says FP32; the next run drops it at its start (`warp_linear.cudss_factors`), so every run starts on FP32 factors.
+- **A kept solver that fell back** is FP64 under a key that says FP32; the next run drops it at its start (`warp_linear.cudss_factors`), so every run starts on FP32 factors; a registered solver drops its own in `drop_fallen_back()` ("A solver of one's own").
 
 Measured (cuDSS 1.0.0, Quadro RTX 8000; one card of the two, shared, so the times are indicative):
 
@@ -605,6 +605,17 @@ file reaches it only in a process that has imported the module that registers it
 use: a direct solver, a precision or a reuse policy that a user wants to try on their own models, without a change
 to this package. `tests/test_linear_solvers.py`, `Register`, checks a registered SciPy
 LU against "direct" on a matrix and through a run of `references/small_meshes/hex_block.feb`.
+
+A run's `factor_dtype` and `refine` are choices of the cuDSS methods and do not reach a registered solver, so its
+precision is its own. The factory may declare it in two attributes, `factor_dtype` and `refine`
+(`warp_linear.registered_precision`; a refinement not declared follows the precision, as in a run), and the run's
+line on its linear solve names what it declares, "(as the registered solver declares)"; without them the line says
+"the registered solver's own precision (not declared)" rather than the run's FP64. A registered solver that keeps
+cuDSS solvers of its own with `refine="auto"` drops those that fell back to FP64 factors in an optional
+`drop_fallen_back()` of its factory, which every run calls at its start beside the drop of the package's own
+(`warp_linear.cudss_factors`). The hook was chosen over a rule that such a solver refuse "auto": it is four lines,
+and without it a kept solver that fell back would start the next run on FP64 factors while its key says FP32.
+`tests/test_linear_presets.py`, `Registered`, checks both with a stand-in that declares FP32 factors.
 
 ## 7. Decision points
 

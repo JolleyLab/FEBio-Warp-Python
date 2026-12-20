@@ -624,19 +624,33 @@ def linear_settings(
     return LinearSettings(preset=preset, overrides=overrides, **values)
 
 
-def linear_line(settings: LinearSettings, solver_in_use: str, factor_dtype: str, refine) -> str:
+def linear_line(
+    settings: LinearSettings, solver_in_use: str, factor_dtype: str | None, refine, registered: bool = False
+) -> str:
     """The one line of a run's log on its linear solve: the preset, what it
     stands for and the settings given over it, or the settings with "no
     linear preset". `solver_in_use` is the method the run solves with ("auto"
     as the device makes it, "cudss-reuse" with nonlinear="reuse"), said
     beside the one asked for where it is another; `factor_dtype` and
-    `refine` are those in use, the defaults resolved."""
+    `refine` are those in use, the defaults resolved.
+
+    With `registered` (the solver in use was added by name,
+    warp_linear.register) they are what that solver declares
+    (warp_linear.registered_precision), and the line says so; a
+    `factor_dtype` of None there says the precision is the registered
+    solver's own, not declared, rather than the run's, which does not reach
+    it."""
     solver = f'linear_solver "{settings.linear_solver}"'
     if solver_in_use != settings.linear_solver:
         solver += f' ("{solver_in_use}" in use)'
-    precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
-    refined = 'refine "auto"' if refine == "auto" else f"refine {refine}"
-    body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}, {refined}'
+    if registered and factor_dtype is None:
+        precision = "the registered solver's own precision (not declared)"
+    else:
+        precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
+        precision += ', refine "auto"' if refine == "auto" else f", refine {refine}"
+        if registered:
+            precision += " (as the registered solver declares)"
+    body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}'
     if settings.preset is None:
         return f"linear solve: {body} (no linear preset)"
     said = ", ".join(
