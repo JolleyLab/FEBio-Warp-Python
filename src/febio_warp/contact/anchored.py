@@ -56,11 +56,12 @@ The anchors and the State
     (decision S3 of docs/design/sensitivity.md).
 
 Gradients
-    Refused (`adjoint_ready` False; sensitivity/adjoint.py). Between events
-    the term is a set of linear springs with an exact tangent, so the
-    adjoint of a state would be right with the anchors of that state; the
-    reverse sweep does not yet put them back per state. Two things are not
-    derivatives and would stay so: the choice and the release of an anchor
+    `adjoint_ready` is False, and the adjoint takes the term through
+    HISTORY_HELD (sensitivity/adjoint.py, `hold_history`): it puts back the
+    anchors of each kept State before it linearizes there. Between events
+    the term is a set of linear springs with an exact tangent, so that
+    adjoint is exact with the anchors held (tests/test_gradients_through_anchors.py).
+    Two things are not derivatives: the choice and the release of an anchor
     (events, held as found), and, with the shell offset of a tied interface,
     the stiffness, in which FEBio leaves out the turning of the facet normal.
 """

@@ -24,7 +24,6 @@
   "steps": 9839,
   "testing": 4855,
   "trusses_and_springs": 11763,
-  "valve_workflow": 8844,
   "verification": 5620
  },
  "registers": [
@@ -137,7 +136,6 @@
   "docs/design/steps.md": 1,
   "docs/design/testing.md": 13,
   "docs/design/trusses_and_springs.md": 4,
-  "docs/design/valve_workflow.md": 10,
   "docs/design/verification.md": 28
  },
  "finding_words": 400,

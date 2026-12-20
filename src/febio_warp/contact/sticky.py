@@ -170,18 +170,11 @@ Compared with FEBio, and not
     augmentation report and the logged values.
 
 Gradients
-    Not planned, and refused (`adjoint_ready`; sensitivity/adjoint.py), so
-    that a gradient through a model with this term fails with a reason. With
-    AUGLAG the same holds; the multipliers are a fixed-point iteration on top
-    of the solve, and a reverse sweep would hold the converged multipliers
-    of each state as data, as it would the attachments.
     Between attachment events the term is a set of linear springs and its
-    tangent is exact, so the adjoint of a state would be right with the
-    attachments of that state. But the attachments are kept for the state
-    being solved only, not per stored state, and the reverse sweep brings
-    the terms to each stored state with `update`, which here would test
-    attachment again with the history of the last state. The State must
-    carry the attachments first, should this be wanted.
+    tangent is exact. The adjoint holds the attachments of each kept State
+    as the forward run found them (contact/anchored.py, "Gradients";
+    sensitivity/adjoint.py, `hold_history`), and refuses a State without
+    its restart record. The forward sweep refuses the term.
 """
 
 from __future__ import annotations
