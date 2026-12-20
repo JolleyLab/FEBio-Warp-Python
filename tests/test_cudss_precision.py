@@ -230,12 +230,59 @@ class Contraction(unittest.TestCase):
                 self.assertGreater(forward, SHELL_FORWARD, "the case the guard does not see")
                 self.assertGreater(stats["contraction_max"], cudss.CONTRACTION_TOL)
                 self.assertGreaterEqual(stats["slow_refinements"], 1)
-                self.assertEqual(len(said), 1, "one warning per solver")
+                self.assertEqual(len(said), 1, "one warning per run")
                 forget_solvers()
                 with cudss_factors("float32", 1):
                     held = factor(A, method)
                     with self.assertRaisesRegex(SolveError, "contracted the residual"):
                         held.back_solve_many(wp.array(b.numpy()[None], dtype=wp.vec3d, device=DEVICE))
+
+    def test_fp64_refinement_says_nothing(self):
+        """FP64 factors refined once start at round-off, where a ratio of
+        residuals means nothing: no contraction is measured, nothing is said,
+        and several right-hand sides are solved."""
+        import warnings
+
+        from febio_warp.solvers.linear import cudss
+
+        A, system = solid_matrix(SHELL)
+        b = wp.array(np.random.default_rng(11).standard_normal((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in DIRECT:
+            with self.subTest(method=method):
+                forget_solvers()
+                cudss.reset_stats()
+                with cudss_factors("float64", 1), warnings.catch_warnings(record=True) as said:
+                    warnings.simplefilter("always")
+                    held = factor(A, method)
+                    one = flat(held.back_solve(b))
+                    many = held.back_solve_many(wp.array(np.stack([b.numpy()] * 2), dtype=wp.vec3d, device=DEVICE))
+                said = [w for w in said if issubclass(w.category, cudss.CudssRefinementWarning)]
+                self.assertEqual((said, cudss.STATS["slow_refinements"], cudss.STATS["contraction_max"]), ([], 0, 0.0))
+                # The shell's condition, about 1e8, times FP64's round-off, with room.
+                np.testing.assert_allclose(many.numpy().reshape(2, -1)[1], one, rtol=0, atol=1e-6 * np.abs(one).max())
+
+    def test_a_run_warns_once_and_says_so_in_its_log(self):
+        """A run on the shell with FP32 factors refined once: one warning for
+        the run, and the log's line on its refinement."""
+        import warnings
+
+        from febio_warp.solvers.linear import cudss
+
+        lines = []
+        with warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            run(
+                build_system(read_feb(SHELL), device=DEVICE),
+                log=lines.append,
+                linear_solver="cudss",
+                factor_dtype="float32",
+            )
+        said = [w for w in said if issubclass(w.category, cudss.CudssRefinementWarning)]
+        self.assertEqual(len(said), 1)
+        summary = [line for line in lines if "FP32 refinement: largest contraction" in line]
+        self.assertEqual(len(summary), 1, lines)
+        self.assertGreaterEqual(cudss.RUN_REFINEMENT["slow_refinements"], 1)
+        self.assertIn(f"{cudss.RUN_REFINEMENT['slow_refinements']} solves above", summary[0])
 
     def test_the_solid_says_nothing(self):
         from febio_warp.solvers.linear import cudss

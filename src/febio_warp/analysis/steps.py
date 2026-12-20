@@ -100,6 +100,7 @@ from ..solvers.linear.warp_linear import (
     check_available,
     check_cudss_factors,
     cudss_factors,
+    cudss_refinement_summary,
     is_registered,
     resolve,
 )
@@ -2124,6 +2125,10 @@ def run(
             if used in CUDSS_METHODS and label != "FP64 factors, no refinement":
                 say(f'linear solver "{used}": {label}')
             _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
+            if used in CUDSS_METHODS:
+                summary = cudss_refinement_summary()
+                if summary is not None:
+                    say(f'linear solver "{used}": {summary}')
     except BaseException as exc:
         # Every exit that is not a normal end hands back the last converged
         # State and what the run had, and the exception goes on.

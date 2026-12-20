@@ -202,11 +202,22 @@ FP32_ROWWISE_TOL_UNREFINED = 1.0e-3
 #: 8000): 0.28 to 0.64 on the tangent of a thin shell where the forward error
 #: after one step was over 5 %, at most 2e-7 on a solid tangent, and at most 2.6e-3
 #: on every solve of the four applications (docs/design/linear_solve.md, "FP32 factors").
-#: A Newton solve above it is used, with a warning once per solver and a
+#: A Newton solve above it is used, with a warning once per run and a
 #: count (STATS "slow_refinements"): Newton's FP64 residual still holds the
 #: run to its equations. Several right-hand sides above it (`back_solve_many`,
 #: a sensitivity, with no Newton after it) are refused (CudssNumericalError).
 CONTRACTION_TOL = 0.1
+#: The contraction is measured only with FP32 factors, and only for the
+#: columns whose residual before the step is above CONTRACTION_FLOOR times
+#: their largest right-hand side entry: a residual already at FP64
+#: round-off (unit round-off 1.1e-16; 4.4e-13 is 4,000 of it, the round-off
+#: of a sum over a row of the valves' matrices) cannot contract, and its
+#: ratio says nothing of the factors.
+CONTRACTION_FLOOR = 4.4e-13
+#: The refinement of the run in progress (`warp_linear.cudss_factors` resets
+#: it at the start of a run): the largest contraction, the solves above
+#: CONTRACTION_TOL, and whether the warning was given, once per run.
+RUN_REFINEMENT = {"contraction_max": 0.0, "slow_refinements": 0, "said": False}
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
 #: a matrix that is not symmetric would be solved wrong without a sign: its
@@ -269,6 +280,18 @@ def guard_thresholds(factor_dtype: str, refine: int) -> tuple:
         return ROWWISE_TOL, NEAR_TOL, True
     tol = FP32_ROWWISE_TOL if refine > 0 else FP32_ROWWISE_TOL_UNREFINED
     return tol, tol, False
+
+
+def refinement_summary() -> str | None:
+    """The line of a run's log on its refinement on FP32 factors
+    (RUN_REFINEMENT), or None if it measured none."""
+    run = RUN_REFINEMENT
+    if not (run["contraction_max"] > 0.0 or run["slow_refinements"]):
+        return None
+    return (
+        f"FP32 refinement: largest contraction {run['contraction_max']:.2g}; "
+        f"{run['slow_refinements']} solves above {CONTRACTION_TOL}"
+    )
 
 
 def precision_label(factor_dtype: str, refine: int) -> str:
@@ -859,22 +882,29 @@ def solve_held(owner, b):
             before = r
             y = y + _substitute_one(owner, r)
             r = b - owner.held() @ y
-        _contraction(owner, before, r, refuse=False)
+        _contraction(owner, before, r, b, refuse=False)
     check(owner, owner.held(), y, b)
     return y
 
 
-def _contraction(owner, before, after, refuse: bool) -> None:
-    """The contraction of the last step of refinement, column by column,
-    ||after||_inf / ||before||_inf (0 where `before` is zero), into STATS;
-    above CONTRACTION_TOL: refused where `refuse`, else a warning once per
-    solver and a count."""
+def _contraction(owner, before, after, b, refuse: bool) -> None:
+    """With FP32 factors, the contraction of the last step of refinement,
+    column by column, ||after||_inf / ||before||_inf, over the columns whose
+    `before` is above CONTRACTION_FLOOR times the largest entry of their
+    right-hand side `b` (0 if none is), into STATS and RUN_REFINEMENT; above
+    CONTRACTION_TOL: refused where `refuse`, else a warning once per run
+    and a count. Nothing with FP64 factors, whose refinement starts at
+    round-off."""
     import cupy as cp
 
+    if getattr(owner, "factor_dtype", "float64") != "float32":
+        return
     top = cp.abs(after).max(axis=0)
     bottom = cp.abs(before).max(axis=0)
-    rho = float(cp.max(cp.where(bottom > 0, top / cp.where(bottom > 0, bottom, 1.0), 0.0)))
+    above = bottom > CONTRACTION_FLOOR * cp.abs(b).max(axis=0)
+    rho = float(cp.max(cp.where(above, top / cp.where(above, bottom, 1.0), 0.0)))
     STATS["contraction_max"] = max(STATS["contraction_max"], rho)
+    RUN_REFINEMENT["contraction_max"] = max(RUN_REFINEMENT["contraction_max"], rho)
     if not rho > CONTRACTION_TOL:
         return
     if refuse:
@@ -883,8 +913,9 @@ def _contraction(owner, before, after, refuse: bool) -> None:
             f"above {CONTRACTION_TOL}: the factors are too far from the matrix for these right-hand sides"
         )
     STATS["slow_refinements"] += 1
-    if not getattr(owner, "_said_contraction", False):
-        owner._said_contraction = True
+    RUN_REFINEMENT["slow_refinements"] += 1
+    if not RUN_REFINEMENT["said"]:
+        RUN_REFINEMENT["said"] = True
         warnings.warn(
             f"refinement on {owner.factor_dtype} factors contracted the residual by only {rho:.2g} "
             f"(above {CONTRACTION_TOL}): the solution passed the backward error test, but its forward error "
@@ -933,7 +964,7 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
                 Y += substitute_columns(owner, cp.asfortranarray(R))
                 R = B - owner.held() @ Y
             # Several right-hand sides have no Newton iteration after them.
-            _contraction(owner, before, R, refuse=True)
+            _contraction(owner, before, R, B, refuse=True)
         check(owner, owner.held(), Y, B)
         rows_out[start:stop] = (Y * owner.scale[:, None]).T
 

@@ -439,17 +439,29 @@ def cudss_factors(factor_dtype: str | None = None, refine: int | None = None):
     runs of one process are made one after the other, not in threads at
     once. A solver is
     kept per setting (cudss.settings_key), so one made under another is not
-    handed out in the block. Yields cudss.precision_label of the settings."""
+    handed out in the block. Yields cudss.precision_label of the settings.
+    The run's refinement counters (cudss.RUN_REFINEMENT) start anew."""
     from . import cudss
 
     before = (cudss.FACTOR_DTYPE, cudss.REFINE)
     chosen = cudss.resolve_factor_options(factor_dtype, refine)
     cudss.check_factor_options(*chosen)
+    cudss.RUN_REFINEMENT.update(contraction_max=0.0, slow_refinements=0, said=False)
     cudss.FACTOR_DTYPE, cudss.REFINE = chosen
     try:
         yield cudss.precision_label(*chosen)
     finally:
         cudss.FACTOR_DTYPE, cudss.REFINE = before
+
+
+def cudss_refinement_summary() -> str | None:
+    """The line of a run's log on its refinement on FP32 factors
+    (cudss.refinement_summary), or None: also where no cuDSS module was
+    imported, so a run that used none imports nothing."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    return None if cudss is None else cudss.refinement_summary()
 
 
 def drop_cudss_solvers(device, n: int) -> None:
