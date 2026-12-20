@@ -57,6 +57,7 @@ the hybrid-memory or multi-GPU modes.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import math
 import time
 import warnings
@@ -256,36 +257,85 @@ AUTO_MIN_STEPS = 2
 #: refinement has converged, and its step ratio is not measured (it reads
 #: 0.5 to 1.5 there on every matrix measured).
 STEP_FLOOR = 1.0e-12
-#: The refinement of the run in progress (`warp_linear.cudss_factors` resets
-#: it at the start of a run): the largest contraction, the solves above
-#: CONTRACTION_TOL, and whether the warning was given, once per run; for
-#: refine="auto", the solves by the steps they took (auto_steps[k] for k
-#: steps, 1 to AUTO_MAX_STEPS), the largest step ratio, the fallbacks to
-#: FP64 factors and their seconds, and whether the run has fallen back.
-RUN_REFINEMENT = {
-    "contraction_max": 0.0,
-    "slow_refinements": 0,
-    "said": False,
-    "auto_steps": [0] * (AUTO_MAX_STEPS + 1),
-    "step_ratio_max": 0.0,
-    "fallbacks": 0,
-    "seconds_fallback": 0.0,
-    "fallen_back": False,
-}
+
+
+def _fresh_refinement() -> dict:
+    """A record of refinement as at the start of a run: the largest
+    contraction, the solves above CONTRACTION_TOL, and whether the warning
+    was given, once per run; for refine="auto", the solves by the steps they
+    took (auto_steps[k] for k steps, 1 to AUTO_MAX_STEPS), the largest step
+    ratio, the fallbacks to FP64 factors and their seconds, and whether the
+    run has fallen back."""
+    return {
+        "contraction_max": 0.0,
+        "slow_refinements": 0,
+        "said": False,
+        "auto_steps": [0] * (AUTO_MAX_STEPS + 1),
+        "step_ratio_max": 0.0,
+        "fallbacks": 0,
+        "seconds_fallback": 0.0,
+        "fallen_back": False,
+    }
+
+
+#: The record of refinement (`_fresh_refinement`) of solves made outside a
+#: run, and, once a run has ended, a copy of that run's own record
+#: (`warp_linear.cudss_factors`). Inside a run, its solves count into the
+#: run's record (`run_refinement`), not here.
+RUN_REFINEMENT = _fresh_refinement()
 
 
 def reset_run_refinement() -> None:
     """RUN_REFINEMENT as at the start of a run."""
-    RUN_REFINEMENT.update(
-        contraction_max=0.0,
-        slow_refinements=0,
-        said=False,
-        auto_steps=[0] * (AUTO_MAX_STEPS + 1),
-        step_ratio_max=0.0,
-        fallbacks=0,
-        seconds_fallback=0.0,
-        fallen_back=False,
-    )
+    RUN_REFINEMENT.update(_fresh_refinement())
+
+
+class RunOptions:
+    """The factor options of one run and its record of refinement, made by
+    `warp_linear.cudss_factors` and held for the length of the run in a
+    context variable (`current_run`), not in the module: so a run in one
+    thread does not see another's precision, counters or fallback, and the
+    module's FACTOR_DTYPE and REFINE stay the defaults outside every run (an
+    adjoint solved after the run, a solver made directly). `active` is
+    False once the run has ended: its kept solvers may then be dropped
+    (`evict_other_settings`, `warp_linear._drop_fallen_back_solvers`).
+
+    What it does not make safe: two runs at once on one device, one system
+    size and the same settings share one kept solver, whose factors the
+    later factorization replaces (a factors object refuses a back-solve
+    after that), and STATS is the process's. Nor cuDSS in threads at all:
+    cuDSS is not thread-safe (its documentation, "Thread safety"), and
+    nvmath-python 1.1's cuDSS interface fails in a thread other than the
+    one that imported it. What the context makes safe is the rest: a run's
+    choice and record do not reach code in another thread or after the
+    run."""
+
+    def __init__(self, factor_dtype: str, refine):
+        self.factor_dtype, self.refine = factor_dtype, refine
+        self.refinement = _fresh_refinement()
+        self.active = True
+
+
+_RUN: contextvars.ContextVar = contextvars.ContextVar("febio_warp_cudss_run", default=None)
+
+
+def current_run() -> RunOptions | None:
+    """The run in progress in this thread's context (`RunOptions`), or None."""
+    return _RUN.get()
+
+
+def run_refinement() -> dict:
+    """The record of refinement solves count into: the run's in progress,
+    else RUN_REFINEMENT."""
+    run = _RUN.get()
+    return RUN_REFINEMENT if run is None else run.refinement
+
+
+def factor_options() -> tuple:
+    """(factor_dtype, refine) in force: the run's in progress
+    (`current_run`), else the module's FACTOR_DTYPE and REFINE."""
+    run = _RUN.get()
+    return (FACTOR_DTYPE, REFINE) if run is None else (run.factor_dtype, run.refine)
 
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
@@ -303,13 +353,37 @@ def settings_key() -> tuple:
     """The settings a kept solver was made with, appended to the key of
     every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
     any of a package built on them), so that a solver made under one
-    setting is not handed out under another: MATCHING, DETERMINISTIC,
-    FACTOR_DTYPE and REFINE. A new setting is added here, once. The
+    setting is not handed out under another: MATCHING, DETERMINISTIC, and
+    the factor options in force (`factor_options`: the run's, else
+    FACTOR_DTYPE and REFINE). A new setting is added here, once. The
     symmetric type is not a module setting but an argument of the solver
     classes, which this package's registries never give (their solvers are
     all GENERAL); a registry that keeps solvers of both types adds
     `symmetric` to its own key."""
-    return (MATCHING, DETERMINISTIC, FACTOR_DTYPE, REFINE)
+    return (MATCHING, DETERMINISTIC, *factor_options())
+
+
+#: The number of entries `settings_key` appends to a cache's key.
+SETTINGS_KEY_LENGTH = 4
+
+
+def evict_other_settings(solvers: dict, key: tuple) -> None:
+    """Before a solver is made under `key` in the cache `solvers`, drop the
+    solvers kept there for the same device and size (the first two entries
+    of the key) under other settings (its last SETTINGS_KEY_LENGTH
+    entries), unless a run in progress made them (`RunOptions.active`): so
+    an FP64 solve after an FP32 run does not hold two analyses and two sets
+    of factors of one size on the card, while runs of one setting in a row
+    keep their analysis. A registry of a package built on this module may
+    call it the same way."""
+    settings = key[-SETTINGS_KEY_LENGTH:]
+    for kept_key, kept in list(solvers.items()):
+        if kept_key[:2] != key[:2] or kept_key[-SETTINGS_KEY_LENGTH:] == settings:
+            continue
+        run = getattr(kept, "run", None)
+        if run is not None and run.active:
+            continue
+        discard(kept, solvers)
 
 
 def default_refine(factor_dtype: str) -> int:
@@ -322,11 +396,14 @@ def default_refine(factor_dtype: str) -> int:
 
 def resolve_factor_options(factor_dtype: str | None, refine: int | None) -> tuple:
     """(factor_dtype, refine) of a choice where None is not given: the
-    module's FACTOR_DTYPE; and REFINE where the precision is not given
-    either, else `default_refine` of the precision given."""
+    factor options in force (`factor_options`: the run's in progress, else
+    the module's FACTOR_DTYPE and REFINE) where neither is given; else the
+    precision given, with `default_refine` of it where the refinement is
+    not."""
+    dtype_now, refine_now = factor_options()
     if refine is None:
-        refine = REFINE if factor_dtype is None else default_refine(factor_dtype)
-    return (FACTOR_DTYPE if factor_dtype is None else factor_dtype), refine
+        refine = refine_now if factor_dtype is None else default_refine(factor_dtype)
+    return (dtype_now if factor_dtype is None else factor_dtype), refine
 
 
 def check_factor_options(factor_dtype: str, refine) -> None:
@@ -355,8 +432,9 @@ def guard_thresholds(factor_dtype: str, refine) -> tuple:
 
 def refinement_summary() -> str | None:
     """The line of a run's log on its refinement on FP32 factors
-    (RUN_REFINEMENT), or None if it measured none."""
-    run = RUN_REFINEMENT
+    (`run_refinement`: the run's in progress, else RUN_REFINEMENT), or None
+    if it measured none."""
+    run = run_refinement()
     if any(run["auto_steps"]) or run["fallbacks"]:
         steps = ", ".join(f"{k}: {n}" for k, n in enumerate(run["auto_steps"]) if k and n) or "none"
         return (
@@ -1026,9 +1104,10 @@ def _refine_auto(owner, B, Y, substitute):
     is M^-1 on the factors, FP64 in and out. Raises _Stall on a correction
     or solution that is not finite, above STEP_RATIO_STALL, after
     AUTO_MAX_STEPS steps above AUTO_TOL, or at once where the run has
-    already fallen back; a solve accepted goes into STATS and
-    RUN_REFINEMENT."""
-    if RUN_REFINEMENT["fallen_back"]:
+    already fallen back; a solve accepted goes into STATS and the run's
+    record (`run_refinement`)."""
+    record = run_refinement()
+    if record["fallen_back"]:
         raise _Stall("the run has fallen back to FP64 factors")
     M = owner.held()
     prev, ratio, est, k = 1.0, 0.0, float("inf"), 0
@@ -1054,8 +1133,8 @@ def _refine_auto(owner, B, Y, substitute):
     STATS["auto_steps"] += k
     STATS["auto_steps_max"] = max(STATS["auto_steps_max"], k)
     STATS["step_ratio_max"] = max(STATS["step_ratio_max"], ratio)
-    RUN_REFINEMENT["auto_steps"][k] += 1
-    RUN_REFINEMENT["step_ratio_max"] = max(RUN_REFINEMENT["step_ratio_max"], ratio)
+    record["auto_steps"][k] += 1
+    record["step_ratio_max"] = max(record["step_ratio_max"], ratio)
     return Y
 
 
@@ -1063,7 +1142,8 @@ def _contraction(owner, before, after, b, refuse: bool) -> None:
     """With FP32 factors, the contraction of the last step of refinement,
     column by column, ||after||_inf / ||before||_inf, over the columns whose
     `before` is above CONTRACTION_FLOOR times the largest entry of their
-    right-hand side `b` (0 if none is), into STATS and RUN_REFINEMENT; above
+    right-hand side `b` (0 if none is), into STATS and the run's record
+    (`run_refinement`); above
     CONTRACTION_TOL: refused where `refuse`, else a warning once per run
     and a count. Nothing with FP64 factors, whose refinement starts at
     round-off."""
@@ -1076,7 +1156,8 @@ def _contraction(owner, before, after, b, refuse: bool) -> None:
     above = bottom > CONTRACTION_FLOOR * cp.abs(b).max(axis=0)
     rho = float(cp.max(cp.where(above, top / cp.where(above, bottom, 1.0), 0.0)))
     STATS["contraction_max"] = max(STATS["contraction_max"], rho)
-    RUN_REFINEMENT["contraction_max"] = max(RUN_REFINEMENT["contraction_max"], rho)
+    record = run_refinement()
+    record["contraction_max"] = max(record["contraction_max"], rho)
     if not rho > CONTRACTION_TOL:
         return
     if refuse:
@@ -1085,9 +1166,9 @@ def _contraction(owner, before, after, b, refuse: bool) -> None:
             f"above {CONTRACTION_TOL}: the factors are too far from the matrix for these right-hand sides"
         )
     STATS["slow_refinements"] += 1
-    RUN_REFINEMENT["slow_refinements"] += 1
-    if not RUN_REFINEMENT["said"]:
-        RUN_REFINEMENT["said"] = True
+    record["slow_refinements"] += 1
+    if not record["said"]:
+        record["said"] = True
         warnings.warn(
             f"refinement on {owner.factor_dtype} factors contracted the residual by only {rho:.2g} "
             f"(above {CONTRACTION_TOL}): the solution passed the backward error test, but its forward error "
@@ -1327,13 +1408,16 @@ class FactorOptions:
         #: (`_fall_back`); `warp_linear.cudss_factors` drops such a solver at
         #: the start of the next run, whose key still says FP32.
         self.fell_back = False
-        if refine == "auto" and RUN_REFINEMENT["fallen_back"]:
+        if refine == "auto" and run_refinement()["fallen_back"]:
             # The run has fallen back: a solver made after it factors in FP64.
             factor_dtype, self.fell_back = "float64", True
         self.symmetric, self.factor_dtype, self.refine = bool(symmetric), factor_dtype, refine
         self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds(factor_dtype, self.refine)
         #: The cache that keeps this solver, set by whoever keeps it (`discard`).
         self.registry = None
+        #: The run in progress when the solver was made (`current_run`), or
+        #: None: `evict_other_settings` keeps a live run's solvers.
+        self.run = current_run()
         self.factor_matrix = None
 
     def _make_solver(self, matrix, reordering: str | None = None, host_threads: int | None = None) -> None:
@@ -1363,7 +1447,7 @@ class FactorOptions:
         (`make_solver`), kept by this object (its later analyses, as
         cudss_reuse.py's `_plan` makes them, read `factor_dtype` and stay
         FP64), and FP64 factors for every solver the run makes after it
-        (RUN_REFINEMENT["fallen_back"]). The backward error test takes FP64's
+        (the run's record, `run_refinement`, "fallen_back"). The backward error test takes FP64's
         thresholds. Warns once per run (CudssFallbackWarning)."""
         t = time.perf_counter()
         cp = self.cp
@@ -1379,10 +1463,11 @@ class FactorOptions:
         seconds = time.perf_counter() - t
         STATS["fallbacks"] += 1
         STATS["seconds_fallback"] += seconds
-        RUN_REFINEMENT["fallbacks"] += 1
-        RUN_REFINEMENT["seconds_fallback"] += seconds
-        if not RUN_REFINEMENT["fallen_back"]:
-            RUN_REFINEMENT["fallen_back"] = True
+        record = run_refinement()
+        record["fallbacks"] += 1
+        record["seconds_fallback"] += seconds
+        if not record["fallen_back"]:
+            record["fallen_back"] = True
             warnings.warn(
                 f"FP32 factors fall back to FP64 factors for the rest of the run: {reason}",
                 CudssFallbackWarning,
@@ -1411,9 +1496,11 @@ class CudssSolver(FactorOptions):
         A: The BSR matrix whose pattern is analysed.
         symmetric: The symmetric indefinite type (LDL^T) in place of
             GENERAL, for symmetric matrices only (`check_symmetry`).
-        factor_dtype: "float64" or "float32"; FACTOR_DTYPE where not given.
+        factor_dtype: "float64" or "float32"; where not given, the run's
+            (`factor_options`), else FACTOR_DTYPE.
         refine: Steps of refinement of every back-solve, 0 or 1, or "auto"
-            with FP32 factors; REFINE where not given.
+            with FP32 factors; where not given, as `resolve_factor_options`
+            makes it.
     """
 
     def __init__(self, A, symmetric: bool = False, factor_dtype: str | None = None, refine: int | None = None):
@@ -1547,11 +1634,15 @@ def solver_for(A) -> CudssSolver:
     It serves one vector and any number of columns alike. A solver is kept
     per setting it was made with as well (`settings_key`), so that one made
     with other settings is not handed out (appended to the key:
-    warp_linear.drop_cudss_solvers reads its first two entries)."""
+    warp_linear.drop_cudss_solvers reads its first two entries); a new one
+    drops those of its size kept under other settings first, unless a run
+    in progress made them (`evict_other_settings`)."""
     key = (A.values.device.alias, A.nrow, *settings_key())
     solver = _SOLVERS.get(key)
     if solver is None or not solver.same_pattern(A):
-        if solver is not None:
+        if solver is None:
+            evict_other_settings(_SOLVERS, key)
+        else:
             del _SOLVERS[key]  # first, so a failed analysis leaves no closed solver behind
             # Factors handed out from the old solver are no longer valid.
             solver.generation = -1

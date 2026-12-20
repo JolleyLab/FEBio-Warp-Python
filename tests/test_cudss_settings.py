@@ -210,7 +210,9 @@ class PinnedSettings(unittest.TestCase):
         the deterministic mode, the precision of the factors and the
         refinement) as well as per device and size (cudss.solver_for,
         cudss_reuse.solver_for): changing one gives a new solver, made with
-        the new setting, and changing it back gives the first again."""
+        the new setting, which drops the first (cudss.evict_other_settings:
+        no second analysis and set of factors of one size on the card), so
+        changing it back gives a new one again."""
         from febio_warp.solvers.linear import _cudss_backend, cudss
 
         settings = (
@@ -234,7 +236,10 @@ class PinnedSettings(unittest.TestCase):
                     if name in ("FACTOR_DTYPE", "REFINE"):
                         self.assertEqual(getattr(changed, name.lower()), other)
                     np.testing.assert_allclose(_cudss_backend.read_config(changed.solver)[parameter], value, rtol=1e-12)
-                    self.assertIs(factor(self.A, method).solver, held)
+                    self.assertEqual(held.generation, -1, "the first is dropped when the other is made")
+                    again = factor(self.A, method).solver
+                    self.assertIsNot(again, held)
+                    self.assertEqual(changed.generation, -1)
 
 
 @needs_cudss
@@ -451,9 +456,10 @@ class DropOneSize(Matrices):
         with matching("AUTO"):
             held.append(factor(self.regular, "cudss"))
         other = factor(small, "cudss")
-        # "cudss" with each matching, the padded solver (which "cudss-reuse"
+        # "cudss" with the matching AUTO, which dropped the one with NONE
+        # (cudss.evict_other_settings), the padded solver (which "cudss-reuse"
         # shares) and the lazy one.
-        self.assertEqual(len(kept(self.n)), 4)
+        self.assertEqual(len(kept(self.n)), 3)
         counts = (dict(cudss.STATS), dict(cudss_reuse.STATS))
         drop_cudss_solvers(DEVICE, self.n)
         self.assertEqual(kept(self.n), [])

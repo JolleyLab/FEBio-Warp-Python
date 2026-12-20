@@ -47,7 +47,7 @@ Differentiation
 
 Precision
     FP32 factors with FP64 residuals, refinement and backward error test
-    (cudss.FACTOR_DTYPE, cudss.REFINE) are a choice of a run here as in
+    (cudss.factor_options) are a choice of a run here as in
     cudss.py, for every method of this file. With "cudss-reuse" the factors
     precondition GMRES, whose solution is tested in FP64 against the
     current matrix as in FP64.
@@ -161,11 +161,11 @@ class PaddedCudssSolver(cudss.FactorOptions):
         device: The CUDA device.
         symmetric: The symmetric indefinite type (LDL^T) in place of
             GENERAL, for symmetric matrices only (cudss.check_symmetry).
-        factor_dtype: "float64" or "float32"; cudss.FACTOR_DTYPE where not
-            given.
+        factor_dtype: "float64" or "float32"; where not given, the run's
+            (cudss.factor_options), else cudss.FACTOR_DTYPE.
         refine: Steps of refinement of every back-solve, 0 or 1, or "auto"
-            with FP32 factors;
-            cudss.REFINE where not given.
+            with FP32 factors; where not given, as
+            cudss.resolve_factor_options makes it.
     """
 
     def __init__(
@@ -517,10 +517,13 @@ def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     """The solver for the device and size of A, made at the first call: the
     grow-only one, or with lazy=True the lazy one ("cudss-lazy"); one per
     setting it was made with as well (cudss.settings_key, appended to the
-    key: warp_linear.drop_cudss_solvers reads its first two entries)."""
+    key: warp_linear.drop_cudss_solvers reads its first two entries). A new
+    one drops those of its size kept under other settings first, unless a
+    run in progress made them (cudss.evict_other_settings)."""
     key = (A.values.device.alias, A.nrow, lazy, *cudss.settings_key())
     solver = _SOLVERS.get(key)
     if solver is None:
+        cudss.evict_other_settings(_SOLVERS, key)
         kind = LazyCudssSolver if lazy else PaddedCudssSolver
         solver = _SOLVERS[key] = kind(A.nrow, A.values.device)
         solver.registry = _SOLVERS

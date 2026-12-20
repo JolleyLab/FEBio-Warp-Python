@@ -487,36 +487,42 @@ def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | str
 @contextlib.contextmanager
 def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = None):
     """The cuDSS solvers made in the block have factors of `factor_dtype`
-    and `refine` steps of refinement (cudss.FACTOR_DTYPE, cudss.REFINE);
-    None leaves a setting as it is, except a refinement not given with a
-    precision given, which follows it (cudss.default_refine: 1 with
-    "float32"). Restored after the block. The settings are the module's, so
-    runs of one process are made one after the other, not in threads at
-    once. A solver is
-    kept per setting (cudss.settings_key), so one made under another is not
-    handed out in the block. Yields cudss.precision_label of the settings.
-    The run's refinement counters (cudss.RUN_REFINEMENT) start anew, and a
-    solver kept from an earlier run that fell back from FP32 to FP64
-    factors (refine="auto"; its key still says FP32) is dropped, so that the
-    run starts on FP32 factors."""
+    and `refine` steps of refinement; None leaves a setting as it is in
+    force (the enclosing block's, else cudss.FACTOR_DTYPE and
+    cudss.REFINE), except a refinement not given with a precision given,
+    which follows it (cudss.default_refine: 1 with "float32"). The choice
+    and the run's record of refinement are a cudss.RunOptions held in a
+    context variable for the block (cudss.current_run), not the module's
+    settings: a run in another thread does not see them, and they end with
+    the block. A solver is kept per setting (cudss.settings_key), so one
+    made under another is not handed out in the block. Yields
+    cudss.precision_label of the settings.
+
+    The run's record of refinement starts anew and, at the end of the
+    block, is copied into cudss.RUN_REFINEMENT, where the run's caller
+    reads it. A solver kept from an earlier run that fell back from FP32 to
+    FP64 factors (refine="auto"; its key still says FP32) is dropped at the
+    start, so that the run starts on FP32 factors."""
     from . import cudss
 
-    before = (cudss.FACTOR_DTYPE, cudss.REFINE)
     chosen = cudss.resolve_factor_options(factor_dtype, refine)
     cudss.check_factor_options(*chosen)
-    cudss.reset_run_refinement()
     _drop_fallen_back_solvers()
-    cudss.FACTOR_DTYPE, cudss.REFINE = chosen
+    run = cudss.RunOptions(*chosen)
+    token = cudss._RUN.set(run)
     try:
         yield cudss.precision_label(*chosen)
     finally:
-        cudss.FACTOR_DTYPE, cudss.REFINE = before
+        run.active = False
+        cudss._RUN.reset(token)
+        cudss.RUN_REFINEMENT.update(run.refinement)
 
 
 def _drop_fallen_back_solvers() -> None:
     """Drop every kept cuDSS solver that fell back to FP64 factors
     (`fell_back`; cudss.FactorOptions._fall_back), in cudss.py's cache and
-    in cudss_reuse.py's where it is imported, and call the optional
+    in cudss_reuse.py's where it is imported, except those of a run still
+    in progress (cudss.RunOptions.active), and call the optional
     `drop_fallen_back()` of every registered factory (`register`), for the
     solvers it keeps itself."""
     import sys
@@ -529,7 +535,8 @@ def _drop_fallen_back_solvers() -> None:
         caches.append(reuse._SOLVERS)
     for solvers in caches:
         for solver in list(solvers.values()):
-            if getattr(solver, "fell_back", False):
+            run = getattr(solver, "run", None)
+            if getattr(solver, "fell_back", False) and not (run is not None and run.active):
                 cudss.discard(solver, solvers)
     for factory in list(_REGISTERED.values()):
         drop = getattr(factory, "drop_fallen_back", None)
