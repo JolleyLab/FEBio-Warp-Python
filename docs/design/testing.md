@@ -133,8 +133,10 @@ and the pull request says where. Nothing runs them on a schedule (TT3).
 **TT11, `tools/ab_sweep.py`.** `run` records one arm over every runnable input of
 `references/small_problems/inputs`: counts, guard counters, times and end state. `compare A B` exits
 1 on a lost input, a count that differs or an end state over 1e-6; `--repeats N` judges each
-difference against the arm's own spread, and time follows `tools/time_applications.py`. A difference
-on a contact input whose time steps vary from run to run is rerun before it is reported.
+difference against the arm's own spread, and time follows `tools/time_applications.py`.
+An arm can set module constants (`--set`) and Warp's deterministic mode (`--deterministic`;
+cuDSS's is `solvers.linear.cudss.DETERMINISTIC`). A difference on a contact input whose time
+steps vary from run to run is rerun before it is reported.
 
 ## 7. Redundant tests
 

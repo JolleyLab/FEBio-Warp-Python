@@ -255,6 +255,34 @@ class Arguments(unittest.TestCase):
         self.assertEqual(modules, {"solvers.linear.cudss.MATCHING": "AUTO"})
         self.assertEqual(ab_sweep.split_settings(["x=1.5"])[0], {"x": 1.5})
 
+    def test_deterministic_goes_to_each_input_and_the_record(self):
+        """`run --deterministic` asks each input's process for Warp's
+        deterministic mode, and the record's arm says so; without it the
+        command is as before. Nothing is run: the process is a stand-in."""
+        from unittest import mock
+
+        class Done:
+            pid, returncode = 0, 0
+
+            def communicate(self, timeout=None):
+                return ab_sweep.LINE + json.dumps({"outcome": "finished"}) + "\n", ""
+
+        for deterministic in (True, False):
+            with (
+                tempfile.TemporaryDirectory() as folder,
+                mock.patch.object(ab_sweep, "commit", return_value="abc1234"),
+                mock.patch.object(ab_sweep, "gpu_processes", return_value=[]),
+                mock.patch.object(ab_sweep.subprocess, "Popen", return_value=Done()) as started,
+            ):
+                arm = {"set": ["a.B=1"], "checkout": None, "deterministic": deterministic}
+                record = ab_sweep.run_arm(
+                    arm, [TINY[0]], ["cpu"], os.path.join(folder, "a.json"), say=lambda *a, **k: None
+                )
+            command = started.call_args.args[0]
+            self.assertEqual("--deterministic" in command, deterministic)
+            self.assertEqual(command[command.index("--set") + 1], "a.B=1")
+            self.assertEqual(record["arm"]["deterministic"], deterministic)
+
     def test_inputs_by_name_and_pattern(self):
         self.assertEqual(ab_sweep.select(list(TINY), []), sorted(TINY))
         self.assertTrue(all("damped" in n for n in ab_sweep.select([], ["damped"])))

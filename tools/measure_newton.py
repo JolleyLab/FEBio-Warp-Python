@@ -55,18 +55,26 @@
                     and the iterations per step (.npz)
     --log           the converged, failed and reformed lines of the run, with
                     the time, on standard error
+    --set PATH=VALUE  a module setting of the package, by its dotted path
+                    under `febio_warp` (as `--set` of tools/ab_sweep.py), for
+                    example `solvers.linear.cudss.MATCHING=AUTO`; set before
+                    the model is built. VALUE is read as JSON where it parses,
+                    else as text. May repeat
 
 Prints one line of JSON: the preset and the choices the system was built
 with, wall time, steps, iterations, residual evaluations, reformations,
-cuDSS analyses, and with --timing the seconds in assembly, factorization,
-back substitution, analysis, the quasi-Newton updates and the output of
-each state.
-It is what the measurements of the linear-solve findings (findings/INDEX.md) were
-made with. The cuDSS methods need nvmath-python and CuPy, which are not in the
+cuDSS analyses, the seconds in factorization and back substitution as
+solvers/linear/warp_linear.py times them (each waits for the device), the
+seconds outside the solver (the wall time less those two: what is left when
+cuDSS's own variance is taken out), and with --timing the seconds in
+assembly, analysis, the quasi-Newton updates and the output of each state.
+It is what the measurements of the linear-solve findings (findings/INDEX.md)
+were made with. The cuDSS methods need nvmath-python and CuPy, which are not in the
 project environment (see solvers/linear/cudss.py).
 """
 
 import argparse
+import importlib
 import json
 import sys
 import time
@@ -75,6 +83,20 @@ import numpy as np
 import warp as wp
 
 from febio_warp.analysis.choices import LINEAR_PRESETS, choice
+
+
+def module_settings(pairs) -> dict:
+    """`--set` pairs as {dotted path under febio_warp: value}; VALUE is JSON where it parses."""
+    out = {}
+    for pair in pairs:
+        key, eq, value = pair.partition("=")
+        if not eq or "." not in key:
+            raise SystemExit(f"measure_newton: --set takes PATH=VALUE with a dotted PATH, got {pair!r}")
+        try:
+            out[key] = json.loads(value)
+        except ValueError:
+            out[key] = value
+    return out
 
 
 def main(argv=None):
@@ -101,7 +123,9 @@ def main(argv=None):
     parser.add_argument("--refine", type=lambda v: v if v == "auto" else int(v), default=None, choices=[0, 1, "auto"])
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
+    parser.add_argument("--set", action="append", default=[], metavar="PATH=VALUE", dest="settings")
     args = parser.parse_args(argv)
+    modules = module_settings(args.settings)  # a bad --set stops here, before anything is built
 
     wp.config.quiet = True
     if args.deterministic:
@@ -134,12 +158,21 @@ def main(argv=None):
     linear_solver = settings.linear_solver
     check_linear_solver(None, linear_solver, args.nonlinear)  # before the model is built
     cudss = cudss_reuse = None
-    if linear_solver.startswith("cudss") or args.nonlinear == "reuse":
+    # "auto" counts as the method it stands for on the device, so that a run
+    # of the default solve has cuDSS's counters too.
+    in_use = warp_linear.resolve(linear_solver, args.device, warn=False)
+    if in_use.startswith("cudss") or args.nonlinear == "reuse":
         from febio_warp.solvers.linear import cudss, cudss_reuse
 
         cudss.DETERMINISTIC = args.cudss_deterministic
         cudss_reuse.reset()
         cudss.reset()
+    for dotted, value in modules.items():
+        name, attribute = dotted.rsplit(".", 1)
+        module = importlib.import_module(f"febio_warp.{name}")
+        if not hasattr(module, attribute):
+            raise SystemExit(f"measure_newton: febio_warp.{name} has no setting {attribute}")
+        setattr(module, attribute, value)
 
     model = read_feb(args.input)
     control = model.steps[0].control
@@ -235,6 +268,7 @@ def main(argv=None):
         choices=dict(system.choices),
         tangent_scale_applied=tangent_scale,
         solver_settings=args.solver,
+        module_settings=modules,
         timing=args.timing,
         deterministic=args.deterministic,
         cudss_deterministic=args.cudss_deterministic,
@@ -249,6 +283,11 @@ def main(argv=None):
         updates=newton.STATS["updates"],
         factorizations=warp_linear.STATS["factorizations"],
         back_solves=warp_linear.STATS["back_solves"],
+        seconds_factor=round(warp_linear.STATS["seconds_factor"], 2),
+        seconds_back_solve=round(warp_linear.STATS["seconds_back_solve"], 2),
+        seconds_outside_solver=round(
+            wall - warp_linear.STATS["seconds_factor"] - warp_linear.STATS["seconds_back_solve"], 2
+        ),
     )
     if results is not None:
         # Every converged time step, whatever the plot level keeps.
@@ -281,8 +320,6 @@ def main(argv=None):
     if args.timing:
         for key in ("seconds_assembly", "seconds_residual", "seconds_update", "seconds_linear"):
             out[key] = round(newton.STATS[key], 2)
-        out["seconds_factor"] = round(warp_linear.STATS["seconds_factor"], 2)
-        out["seconds_back_solve"] = round(warp_linear.STATS["seconds_back_solve"], 2)
         out["seconds_output"] = round(output_seconds[0], 2)
     print(json.dumps(out), flush=True)
 

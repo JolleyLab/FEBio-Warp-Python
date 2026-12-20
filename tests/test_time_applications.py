@@ -6,7 +6,8 @@ runs nothing.
 
     same     two pins with the same counts and walls within the spread: no flag
     counts   a count that differs, between the files or between runs of one
-    slower   a median wall time or analysis time slower than the allowance:
+    slower   a median wall time, analysis time or time outside the solver
+             slower than the allowance:
              the spread of the runs before, at most 5 % of the median
     missing  an input in one file only, a run that failed, a record that
              is not there
@@ -125,6 +126,31 @@ class Compare(unittest.TestCase):
         self.assertEqual(without, ["input", "cudss", "--preset", "febio_warp"])
         with self.assertRaises(SystemExit):
             tool.main(["run", "out.json", "--linear-preset", "fp16"])
+
+    def test_a_module_setting_goes_to_each_run(self):
+        """--set PATH=VALUE goes to measure_newton.py's command as --set, in order."""
+        done = subprocess.CompletedProcess([], 0, stdout='{"wall": 1.0}\n', stderr="")
+        with (
+            mock.patch.object(tool, "input_path", return_value=pathlib.Path("x.feb")),
+            mock.patch.object(tool.subprocess, "run", return_value=done) as called,
+        ):
+            tool.run_one("tv_small_deploy", "cuda:0", None, ["a.B=1", "c.D=x"])
+        self.assertEqual(called.call_args.args[0][-4:], ["--set", "a.B=1", "--set", "c.D=x"])
+
+    def test_the_seconds_outside_the_solver_are_compared(self):
+        """Where both files keep the seconds outside the solver, their medians
+        are shown and a slower median is flagged like the wall time; a file
+        made before they were kept shows none and raises no flag for them."""
+        before = record([10.0, 10.1, 10.2], seconds_outside_solver=4.0)
+        lines, flags = tool.compare(before, record([10.0, 10.1, 10.2], seconds_outside_solver=4.0))
+        self.assertIn("| 4.00 | 4.00 |", lines[-1])
+        self.assertEqual(flags, [])
+        _, flags = tool.compare(before, record([10.0, 10.1, 10.2], seconds_outside_solver=4.5))
+        self.assertEqual(len(flags), 1)
+        self.assertIn("outside 0.50 s slower", flags[0])
+        lines, flags = tool.compare(record([10.0, 10.1, 10.2]), before)
+        self.assertIn("| - | - |", lines[-1])
+        self.assertEqual(flags, [])
 
     def test_every_input_is_public(self):
         for name, (where, path) in tool.INPUTS.items():
