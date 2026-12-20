@@ -80,8 +80,9 @@ class RestartRecord:
     # Values of the time step controller (analysis/static.py), by attribute
     # name; None for a step without one, and for the state at time zero.
     controller: dict | None = None
-    # History of the terms that have any, {term name: {key: host array}}
-    # (Term.restart_data).
+    # History of the terms that have any, {restart key: {key: host array}}
+    # (Term.restart_data; System.restart_keys: the term's name, numbered
+    # from the second of one name).
     terms: dict = field(default_factory=dict)
     # The displacements that the prescribed conditions with `relative` of
     # the analysis step took when the step started, {position of the

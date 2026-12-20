@@ -168,9 +168,8 @@ class DynamicStep(unittest.TestCase):
     def test_the_strategy_of_the_input_without_a_reformation_each_time_step(self):
         # The dynamic method takes many small time steps near one state, so
         # BFGS with `reform_each_time_step` 0 goes several time steps on one
-        # factorization (on the open mitral closure 49 reformations against
-        # 223, and half the time; docs/design/restart.md, section 9). The
-        # state reached is the same within the tolerances.
+        # factorization (docs/design/restart.md, RS3). The state reached is
+        # the same within the tolerances.
         def settle(reform):
             model = read_feb(CASES / "bk_mass_damping.feb")
             solver = model.steps[0].control.child("solver")

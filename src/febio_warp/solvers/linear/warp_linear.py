@@ -561,8 +561,8 @@ def drop_cudss_solvers(device, n: int) -> None:
     devices, and the counters, stay (`cudss.reset` drops them all).
 
     For a reference that starts its linear solver anew at a given point of a
-    run, as a restart does (the GPU procedure for a restart's reference, to
-    come in docs/design/restart.md). Until December 2026
+    run, as a restart does (the GPU rule for a restart's reference,
+    docs/design/restart.md, section 13). Until December 2026
     `solve_step` called it after every failed attempt, when cuDSS's
     matching made an analysis depend on the matrix it saw; with the
     matching off it does not, and a failed factorization or solve drops

@@ -165,7 +165,7 @@ def equilibrate(
             mass damping a small unbalanced force moves the model slowly
             for a long time, and on the open mitral closure a level of 1e-3
             of the internal forces was met after one time step, 98% of the
-            way from the new equilibrium (docs/design/restart.md, section 9).
+            way from the new equilibrium (findings/2026-11-30_equilibrate-stop-rule.md).
         max_time_steps: The most time steps "dynamic" takes.
         balanced: A state whose `imbalance` is below this is returned as it
             is, with no iteration: Newton's relative tests have nothing to

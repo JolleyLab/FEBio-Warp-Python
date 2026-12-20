@@ -8,4 +8,7 @@ with one line of why. The rule is in [README.md](README.md).
 | 2026-12-20 | cuDSS's transpose solve in the adjoint: the same gradient (3e-13), no speed-up on the closure's reverse sweep (159 analyses either way); built on a branch, not merged | linear solve, gradients | current | [record](2026-12-20_cudss-transpose-adjoint.md) |
 | 2026-12-20 | A Woodbury correction for blocks outside the analysed pattern would remove a third to a half of the closure's analyses and save an estimated 1 to 5 s of 54 s; shelved | linear solve | current | [record](2026-12-20_woodbury-out-of-pattern.md) |
 | 2026-12-02 | A static time step converged before it starts: its iteration count is round-off | steps | current | [record](2026-12-02_static-step-converged-before-start.md) |
+| 2026-11-30 | Solving again on the mitral closure: dynamic `equilibrate` 133 iterations against 1,314; the static method refused by `R_out` | restart | current | [record](2026-11-30_equilibrate-mitral-closure.md) |
+| 2026-11-30 | Carrying the Newton strategy over `equilibrate` calls rejected; `reform_each_time_step` 0 gives 49 reformations against 223 | restart | current | [record](2026-11-30_newton-strategy-at-restart.md) |
+| 2026-11-30 | An absolute stop level for `equilibrate`'s dynamic method stops after one time step; the rule is relative | restart | current | [record](2026-11-30_equilibrate-stop-rule.md) |
 | 2026-11-29 | Cost of collecting every output on the mitral closure | output | current | [record](2026-11-29_output-collecting-cost.md) |
