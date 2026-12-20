@@ -12,8 +12,14 @@ Each must name something the note has, so that a note can be cut to what the
 code does today without leaving a citation pointing at nothing. Links with a
 heading anchor are checked by ``test_docs_links``. A mention that looks like a
 citation but is in none of these forms (some cite a handoff or a plan) is
-printed and does not fail. The word count of each note is printed as
-information; no count fails.
+printed and does not fail.
+
+A note is held to a length (docs/design/README.md, "The form of a note"): a
+note at or under its cap stays there; a note still above it, listed in
+NOT_YET_CUT with its length when the cap was set, may not grow past that
+length, and leaves the list when it is rewritten. The registers are limited
+per row, not by length. The word count of each note and the anchors cited
+from outside docs/ are printed as information.
 """
 
 import re
@@ -27,6 +33,40 @@ NOTES_DIR = ROOT / "docs" / "design"
 SCOPE = ("src", "tests", "tools", ".agents", "AGENTS.md", "CONTRIBUTING.md", ".github", "docs", "findings")
 SUFFIXES = {".py", ".md", ".yml", ".yaml", ".toml", ".txt"}
 NOT_NOTES = {"README", "TEMPLATE"}
+
+CAP = 4000
+LARGER_CAP = {"linear_solve": 5000, "sensitivity": 5000, "contact": 5000}
+REGISTERS = {"deviations", "beyond_febio"}
+# Notes still above their cap, with their length when the cap was set. A
+# note leaves this list in the pull request that rewrites it to its cap.
+NOT_YET_CUT = {
+    "beams": 13378,
+    "constraints": 9774,
+    "contact": 18524,
+    "contact_in_run": 12376,
+    "dynamics": 8941,
+    "elements": 10863,
+    "linear_solve": 21924,
+    "materials": 12387,
+    "model": 5464,
+    "nitinol": 12118,
+    "output": 9333,
+    "patch_planning": 16825,
+    "remaining_areas": 6340,
+    "restart": 14361,
+    "rigid_bodies": 14372,
+    "run_path": 7262,
+    "sensitivity": 17771,
+    "shape_enforcement": 5413,
+    "steps": 9857,
+    "testing": 4855,
+    "trusses_and_springs": 11816,
+    "valve_workflow": 8856,
+    "verification": 5676,
+    "work_plan": 4493,
+}
+# A correction may add a few words to a note not yet cut.
+GROWTH = 100
 
 ID = r"[A-Z]{1,3}\d+[a-z]?"
 # A note's name, as a path, a bare name or a Markdown link to it.
@@ -140,11 +180,41 @@ class DesignNoteCitations(unittest.TestCase):
         self.assertGreater(len(found), 0, "no citations found: the patterns no longer match")
         self.assertEqual(broken, [], "citations of a design note that do not resolve:\n" + "\n".join(broken))
 
+    def test_length(self):
+        """Each note at or under its cap, or not longer than when the cap was set."""
+        too_long = []
+        for name, path in sorted(notes().items()):
+            if name in REGISTERS:
+                continue
+            words = len(path.read_text(encoding="utf-8").split())
+            limit = NOT_YET_CUT[name] + GROWTH if name in NOT_YET_CUT else LARGER_CAP.get(name, CAP)
+            if words > limit:
+                too_long.append(f"{name}.md: {words} words, limit {limit}")
+        self.assertEqual(too_long, [], "design notes over their length:\n" + "\n".join(too_long))
+
     def test_word_counts(self):
-        """Information only: the length of each note."""
+        """Information only: the length of each note, and its anchors cited from outside docs/."""
         counts = sorted(((len(p.read_text(encoding="utf-8").split()), n) for n, p in notes().items()), reverse=True)
         print("\nwords per design note: " + ", ".join(f"{n} {c}" for c, n in counts), file=sys.stderr)
         print(f"total {sum(c for c, _ in counts)}", file=sys.stderr)
+        found, _ = citations()
+        outside = {}
+        for where, name, kind, value in found:
+            if not where.startswith("docs/"):
+                outside.setdefault(name, set()).add(f"{kind} {value}")
+        anchor_link = re.compile(r"\]\((?:\.\./)*(?:docs/design/)?([a-z_]+)\.md#([^)\s]+)\)")
+        for path in scanned_files():
+            rel = str(path.relative_to(ROOT))
+            if path.suffix == ".md" and not rel.startswith("docs/"):
+                for name, anchor in anchor_link.findall(path.read_text(encoding="utf-8", errors="replace")):
+                    if name in notes():
+                        outside.setdefault(name, set()).add(f"anchor #{anchor}")
+        readme = ROOT / "README.md"
+        for name, anchor in anchor_link.findall(readme.read_text(encoding="utf-8")):
+            if name in notes():
+                outside.setdefault(name, set()).add(f"anchor #{anchor}")
+        for name in sorted(outside):
+            print(f"cited from outside docs/: {name}.md: " + ", ".join(sorted(outside[name])), file=sys.stderr)
 
 
 if __name__ == "__main__":
