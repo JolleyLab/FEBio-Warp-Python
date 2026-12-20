@@ -42,7 +42,7 @@ and FEElasticShellDomain::UnpackLM puts sx at local 3 where it is global 12
 (FEBioMech/FESolidModule.cpp, lines 37 to 53). FEBio then takes 267
 iterations against 80 on sh_cf_hencky_mid_sx_parent_tri3_t01_h10 and ends
 1.2e-2 of the largest displacement away; here the parent is carried either
-way (docs/design/deviations.md, row 8k; open_questions.md, question 31).
+way (docs/design/deviations.md, row 8k; open_questions.md, question 33).
 FebioDifference holds FEBio-Warp on that input to FEBio's reference of the
 same pin written the other way round.
 
