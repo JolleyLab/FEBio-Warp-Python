@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The linear constraint set as a term: linear equations between degrees of freedom.
 
-TEMPLATE (Handoff K, December 2026). Structure for discussion, not final.
 Design note: docs/design/constraints.md, section 8.
 
 FEBio counterpart
@@ -33,7 +32,7 @@ FEBio counterpart
     This is not the boundary condition of the same name
     (<bc type="linear constraint">, FELinearConstraint), which removes the
     parent degree of freedom from the equations
-    (constraints/linear_constraints.py when built; docs/design/constraints.md).
+    (constraints/linear_constraints.py; docs/design/constraints.md).
 
 Same as FEBio
     The parameter names and defaults (laugon AUGLAG, tol 0.1, penalty 1,
