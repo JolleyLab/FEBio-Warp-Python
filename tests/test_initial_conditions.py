@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""The Initial section: `velocity` and `shell velocity` (analysis/initial.py;
-Handoff AG, piece AG5).
+"""The Initial section: `velocity` and `shell velocity` (analysis/initial.py).
 
 FEBio counterparts: FEInitialVelocity and FEInitialShellVelocity
 (FENodalIC::Activate writes the velocity degrees of freedom of the nodes of

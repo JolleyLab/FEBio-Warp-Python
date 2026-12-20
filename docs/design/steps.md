@@ -44,7 +44,7 @@ flowchart TB
 Our reading of FEBio at `e4df3f8` (4.13.0): `FECore/FEAnalysis.cpp`, `FEModel.cpp`, `FEFixedBC.cpp`,
 `FEPrescribedBC.cpp`, `FESolver.cpp`; `FEBioMech/FESolidSolver2.cpp`; `FEBioXML/FEModelBuilder.cpp`,
 `FEBioStepSection4.cpp`. Points marked "run" were seen in FEBio 4.13.0 runs of variants of suite
-input `ms03`, which the stored reference `bk_two_step_fix` holds. Where source and note disagree,
+input `ms03` (suite at `986005f`, with a node log of `ux;vx;ax` at node 7): unchanged (MD5 `08cd90999b9f30b452880a2ebe8900ff`), a `zero displacement` on the prescribed face in step 2 (`2aed9032cea8ecb96a5a01f97fb7947a`), and the same at the top level (`1f7cdb2832201d6b7f1fd2797a5e7fb2`). Builds without MKL and with MKL Pardiso agreed to 1e-13; the stored reference `bk_two_step_fix` holds what they showed. Where source and note disagree,
 the source is right.
 
 | Item | FEBio | Where |
@@ -55,7 +55,7 @@ the source is right.
 | Fixed condition | On: only where the component is open, kind fixed and value zero (run). Off: open, whatever else names it | `FEFixedBC` |
 | Prescribed condition | On: prescribed, whatever it was; with `relative` the current value is the offset. Off: open, the value stays | `FEPrescribedNodeSet` |
 | The "active" mark | Cleared at each step and set again by the domains; separate bits from the kind, which it leaves alone | `FENode.h` |
-| Loads, interfaces, constraints | `IsActive()` asked before each force or stiffness. `sliding-elastic` projects its surfaces when activated; the `contact potential` does nothing then | `FESolidSolver2.cpp`, `FESlidingElasticInterface::Activate` |
+| Loads, interfaces, constraints | `IsActive()` asked before each force or stiffness. `sliding-elastic` projects its surfaces when activated; the `contact potential` does nothing then (its neighbor table is built at `FEContactPotential::Init`) | `FESolidSolver2.cpp`, `FESlidingElasticInterface::Activate`, `FEContactPotential::Init` |
 | Solver | One per step, with its own settings; equations numbered again from the kinds | `FEAnalysis::InitSolver`, `FESolver::InitEquations` |
 | Analysis type | Per step; mass, inertial force and the kinematic update inside `if DYNAMIC` | `FESolidSolver2` |
 | Initial accelerations | Only for a dynamic step at time exactly zero; the source asks there "what if the first step is static and the second is dynamic?" | `FESolidSolver2::Init` |
@@ -79,7 +79,7 @@ dynamic step after a static one has no rule of its own for its start: it takes w
 left. FEBio keeps one model for the run, as option (a) of ST2 does, but makes its solver's
 equations, vectors and matrix again per step, nearer option (b).
 
-**Differences.** None in the result ([deviations.md](deviations.md), row 21). One in the counts: in
+**Differences.** None in the result ([deviations.md](deviations.md), row 21). One in the counts (row 21a): in
 the time step where a late fixed condition returns a face to zero FEBio takes one iteration more,
 since it moves the nodes at its first update and solves its first iteration without the move; here
 the move is a prescribed increment of the first iteration (`tests/test_steps.py`,
@@ -89,8 +89,8 @@ the move is a prescribed increment of the first iteration (`tests/test_steps.py`
 
 | Piece | How | Where |
 | --- | --- | --- |
-| Activity table | Host only, once: the steps each record acts in (`records_and_steps`), and per step the kind of each component, replaying section 3. `kind_as_set` gives the set reading for comparison. Conditions read: `zero displacement`, `zero shell displacement`, `zero rotation`, `prescribed displacement`, `prescribed shell displacement`, `normal displacement`, `prescribed deformation` | `model/activity.py` |
-| Coverage per step | Rows for components a late fixed condition returns to zero, for overlaps that follow FEBio's order, for a static step after a dynamic one, and the refusals of section 9 | `coverage_rows`, `compiled.py` |
+| Activity table | Host only, once: the steps each record acts in (`records_and_steps`), and per step the kind of each component, replaying section 3. `kind_as_set` gives the set reading for comparison. Conditions read: `zero displacement`, `zero shell displacement`, `zero rotation`, `prescribed displacement`, `prescribed shell displacement`, `prescribed rotation`, `normal displacement`, `prescribed deformation` | `model/activity.py` |
+| Coverage per step | Rows for components a late fixed condition returns to zero, for overlaps that follow FEBio's order, for a static step after a dynamic one, and the refusals of section 9 | `model/activity.py` (`coverage_rows`, read by `compiled.py`) |
 | Masks | One `StepFields` per step, and one for the first time step where a fixed condition takes components: prescribed to zero, then fixed. `FieldTable.activate` takes `relative` offsets where the step starts | `discretization/fields.py` |
 | Terms | `build_system` builds every term of every step and sets `term.steps` after the builder returns. The pattern is that of all terms; one that does not act holds zeros | `analysis/steps.py` |
 | `System.set_step` | `free` on the device, the acting `terms` and mass damping loads, the step's time integration or none. The mass is collected once if any step is dynamic | `assembly/system.py` |
@@ -107,7 +107,7 @@ A step that adds unknowns of a new kind, or a mesh adaptor, would need more than
 
 ## 6. A static step followed by a dynamic one, and gradients
 
-`ms01` to `ms05` are static then dynamic. The dynamic step starts with velocity and acceleration
+`ms01`, `ms02`, `ms03` and `ms05` are static then dynamic. The dynamic step starts with velocity and acceleration
 zero, and `initial_state` runs only at time zero (ST4). Dynamic, static, dynamic: section 13.
 
 **Gradients.** `run_gradient` ([sensitivity.md](sensitivity.md), section 5) sweeps the kept States;
@@ -124,9 +124,9 @@ static step (`run_sensitivity`), and a `rigid` nodal condition of a later step.
 | --- | --- | --- | --- | --- |
 | ST1 | How terms enter the system; the question of [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | (a) Edit `build_system` per term. (b) A registry keyed by FEBio's type names | Tabled; (a), with activity set in one place (section 8) | Steve, Jeff, Warp team, MJ |
 | ST2 | One system with flags, or one rebuilt per step | (a) One system, union pattern. (b) Rebuild at each boundary | Tabled; (a). Every comparison of section 10 agrees with it | Warp team, MJ |
-| ST3 | A fixed condition from a later step | (a) FEBio's: to zero. (b) Hold. (c) Refuse | (a), with a coverage row. Open: is the return to zero intended in FEBio? | Steve, Jeff, MJ |
+| ST3 | A fixed condition from a later step | (a) FEBio's: to zero. (b) Hold. (c) Refuse | (a), with a coverage row. Open: is the return to zero intended in FEBio? (question 9; followed meanwhile) | Steve, Jeff, MJ |
 | ST4 | A dynamic step not at time zero | (a) FEBio's: as left. (b) Solve M a = F - internal force | (a); (b) only if a valve run needs it | Steve, Jeff, MJ |
-| ST5 | Overlapping conditions across levels | (a) Replay FEBio's sequence. (b) A set | (a), with a coverage row where they differ. A top-level prescribed condition under a step's condition is refused: FEBio ends in error ([finding](../../findings/2026-11-29_prescribed-under-released-condition.md)). Open: does an input rely on it? | Steve, MJ |
+| ST5 | Overlapping conditions across levels | (a) Replay FEBio's sequence. (b) A set | (a), with a coverage row where they differ. A top-level prescribed condition under a step's condition is refused: FEBio ends in error ([finding](../../findings/2026-11-29_prescribed-under-released-condition.md)). Open for MJ: does an input rely on it? | Steve, MJ |
 | ST6 | A static step with nonzero velocity | (a) FEBio's predictor. (b) Refuse | (a) (section 13) | MJ |
 
 **For ST1.** Steps add one fact per term, stamped after it is built, so they neither need nor block a
@@ -140,14 +140,14 @@ terms that act in some steps only.
 
 ## 8. What a later move to a registry would touch
 
-If ST1 goes to (b), as the code is now:
+If ST1 goes to (b):
 
 | Place | Change |
 | --- | --- |
 | `select_domain`, `select_load`, and the interface, spring and constraint branches of `build_system` | Become registered builders; `build_system` keeps the order of the families and the loop |
 | `LOADS`, `load_support`, `contact_support`, `constraint_support`, `domain_support`, `line_support`, `discrete_support`, `slide_line.inspect_constraint` | The coverage function of a type moves beside its builder |
 | The choices that reach one branch (`solids`, `contact`, `springs`, `trusses`, `beams`, `damping_tangent`, `slide_line_tangent`) | Passed to builders through one argument; `analysis/choices.py` is unchanged |
-| Mass damping | Still not a term; stays in `build_system` or becomes a registered "modifier" |
+| Mass damping | Not a term; stays in `build_system` or becomes a registered "modifier" |
 | The activity table, per-step masks, `term.steps`, `run`, the reverse sweep | Unchanged: `build_system` stamps activity on what a builder returns |
 | Tests | Unchanged; they go through `build_system` and `run` |
 

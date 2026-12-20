@@ -62,4 +62,5 @@ Measured and set aside, each with the condition that reopens it; and what waits 
 One line each; the evidence is in the linked note.
 
 - Warp 4: a step bound that prevents pass-through, or a continuous collision query, in a form another solver could call (the contact step rule, [contact_in_run.md](contact_in_run.md)).
+- FEBio 9: whether a `zero displacement` that starts in a later step is meant to return its components to zero, and overlapping conditions to follow the order of activation; followed here ([steps.md](steps.md#7-decision-points), ST3, ST5).
 - FEBio 27: whether `node_reloc` of `tied-node-on-facet` is meant to leave the solids strained against the moved nodes; refused here until answered ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)).

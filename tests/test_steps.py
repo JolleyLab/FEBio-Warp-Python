@@ -11,7 +11,7 @@ FEBio test suite, ms01, ms02, ms03, ms05 (commit 986005f)
     tolerance; with full Newton (nonlinear="newton") the time steps are FEBio's
     and the norm agrees to that tolerance (dtol 1e-3, over a free
     vibration that keeps what each time step leaves).
-Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built on
+Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built
 without MKL; references/small_problems, with the hash of each input)
     sh_two_step_pressure  a Lee-Sacks shell patch: an edge released and a
                           nodal force declared in step 2

@@ -2169,7 +2169,7 @@ def run(
         raise ValueError("run: results must be empty; the run fills it")
     else:
         results.log_states = []
-    # The converged States, kept only when asked for (D6 of Handoff BG):
+    # The converged States, kept only when asked for (restart.md, D6):
     # without them the run holds the last one, `last`.
     states = [] if keep_states else None
     resumed = check_start(system, start) if start is not None else None
@@ -2467,8 +2467,8 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before the
             # controller chooses the next step size. At every converged time
             # step, so that the last converged State of a run that stops has
-            # one (D5 of Handoff BG); with PLOT_MUST_POINTS the kept list
-            # holds the must points, as before.
+            # one (restart.md, D5); with PLOT_MUST_POINTS the kept list
+            # holds the must points.
             state.restart = restart_record(system, completed, iterations, tend, controller)
             converged(state, not must_only or at_must)
             if controller is not None:
