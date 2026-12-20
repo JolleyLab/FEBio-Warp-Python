@@ -49,9 +49,12 @@ Every cuDSS solver of this package, and of a package built on it, is made
 by `make_solver`, the one call of nvmath-python's constructor, which pins
 every setting (`pin_settings`); `assert_pinned` reads them back.
 
-Not here yet: the transpose solve for the adjoint from the same factors
-(cuDSS 1.0 has it; nvmath-python 1.1.0 does not expose it), and any use of
-the hybrid-memory or multi-GPU modes.
+Not here yet: the transpose solve for the adjoint from the same factors,
+and any use of the hybrid-memory or multi-GPU modes. cuDSS 1.0 has the
+transpose solve (CUDSS_CONFIG_SOLVE_MODE); nvmath-python 1.1.0 has no option
+for it, and it is reachable through the bindings' configuration as the other
+settings here are (_cudss_backend.set_config), which the cuDSS team confirms
+is a correct route on the pinned versions.
 """
 
 from __future__ import annotations

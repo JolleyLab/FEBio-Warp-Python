@@ -231,12 +231,15 @@ class FemSolidDomain(Term):
             # centroid, r = s = t = 1/4, whose weight is the volume of the
             # reference tetrahedron, so that it integrates a constant to
             # the element volume. Given explicitly: the rule of order 0
-            # that warp.fem (1.19) builds for a tetrahedron is the
-            # one-point Gauss rule of the cube collapsed onto it, a point
-            # at (1/2, 1/4, 1/8) with 3/4 of the volume as its weight, which
-            # does not integrate a constant. With it the internal force and
-            # the stiffness of every tet4 were 3/4 of FEBio's. Weights here
-            # are fractions of the element's measure, as warp.fem takes them.
+            # that warp.fem builds for a tetrahedron in Warp 1.19 and 1.20
+            # is the one-point Gauss rule of the cube collapsed onto it, a
+            # point at (1/2, 1/4, 1/8) with 3/4 of the volume as its weight,
+            # which does not integrate a constant (NVIDIA/warp#2459; fixed
+            # on Warp's main branch, not in 1.20.1). With it the internal
+            # force and the stiffness of every tet4 were 3/4 of FEBio's. The
+            # explicit rule stays until the pinned Warp has the fix. Weights
+            # here are fractions of the element's measure, as warp.fem
+            # takes them.
             self.quadrature = fem.ExplicitQuadrature(
                 self.cells,
                 wp.array(np.full((E, 1, 3), 0.25), dtype=vec3d, **dev),
