@@ -172,7 +172,8 @@ Compared with FEBio, and not
 Gradients
     Between attachment events the term is a set of linear springs and its
     tangent is exact. The adjoint holds the attachments of each kept State
-    as the forward run found them (contact/anchored.py, "Gradients";
+    as the forward run found them, and with AUGLAG its multipliers too
+    (contact/anchored.py, "Gradients", `set_restart_data`;
     sensitivity/adjoint.py, `hold_history`), and refuses a State without
     its restart record. The forward sweep refuses the term.
 """

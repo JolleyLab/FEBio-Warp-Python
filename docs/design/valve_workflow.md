@@ -10,8 +10,8 @@ and [output.md](output.md). The form and its rules are in [README.md](README.md#
 
 **Summary.**
 
-- A valve input is a `.feb` file, from the FEBio model repository (projects 134, 137, 153),
-  SlicerHeart's export or FEBio Studio. `python -m febio_warp inspect` gives the coverage report;
+- A valve input is a `.feb` file, from the FEBio model repository (projects 134, 137, 153) or
+  built in FEBio Studio, for instance from the meshes SlicerHeart's Valve FEM Export writes. `python -m febio_warp inspect` gives the coverage report;
   `python -m febio_warp run` runs it with FEBio's value in every area, and `--preset febio_warp`
   with the settings that suit this code (`analysis/choices.py`).
 - The coverage report refuses nothing in the open forward valve inputs. `Parametric_Mitral.feb`
@@ -24,7 +24,7 @@ and [output.md](output.md). The form and its rules are in [README.md](README.md#
 
 ```mermaid
 flowchart LR
-    A[".feb: model repository,<br/>SlicerHeart, FEBio Studio"] --> B["read_feb,<br/>coverage report"]
+    A[".feb: model repository,<br/>FEBio Studio"] --> B["read_feb,<br/>coverage report"]
     B --> C["build_system: shells, chords,<br/>contact, rigid bodies, steps"]
     C --> D["run: BFGS or Newton,<br/>cuDSS or host solve"]
     D --> E["plot file, log data, VTKHDF"]
@@ -65,7 +65,7 @@ non-symmetric stiffness. FEBio sources at `e4df3f8`.
 | Feature | FEBio | Here |
 | --- | --- | --- |
 | Three `rigid body` tet4 parts; `rigid_fixed` on all but x of the base and all but x and the rotation about x of each arm; `rigid_displacement` in x for all three | `FERigidMaterial`, `FERigidFixedBCNew`, `FERigidPrescribedBC` | Bodies with unknowns, since joints connect them ([rigid_bodies.md](rigid_bodies.md)). The pivot is the material's `center_of_mass`, (0, ±1.55, 0), 3.56 in z from the arm mesh's centroid |
-| Two `rigid revolute joint`, augmented Lagrangian, `auto_penalty`, `prescribed_rotation` of 70 degrees on a curve | `FERigidRevoluteJoint` | FEBio's term (`constraints/rigid_revolute.py`; [rigid_bodies.md](rigid_bodies.md), section 5). `rotation` is the base (`body_b`) relative to the arm (`body_a`), so the arm turns by minus it. Both axes are x, which leaves FEBio's e1 and e2 zero, unread by the prescribed form |
+| Two `rigid revolute joint`, augmented Lagrangian, `auto_penalty`, `prescribed_rotation` of 70 degrees on a curve | `FERigidRevoluteJoint` | FEBio's term (`constraints/rigid_revolute.py`; [rigid_bodies.md](rigid_bodies.md), sections 5 and 15). `rotation` is the base (`body_b`) relative to the arm (`body_a`), so the arm turns by minus it. Both axes are x, which leaves FEBio's e1 and e2 zero, unread by the prescribed form |
 | Two `sticky`: penalty 1000 on a curve, `gap_offset` 0.2, `flip_secondary` 1; primary an arm's tri3 surface, secondary the leaflet | `FEStickyInterface` | Built (`contact/sticky.py`); section 4 |
 | A second `contact potential`, leaflet against one arm, declared in the step, `kc` on a curve | `FEContactPotential`, `FEAnalysis::Activate` | Runs. FEBio puts none of its force on the nodes of a body with unknowns, and neither does this code (`contact/in_run.py`, `add_force_off_rigid_nodes`) |
 | `mass damping`, `C` on a curve; `surface reaction force` | `FEMassDamping`, `FEBioMechPlot` | Read; the surface reaction is written for a named surface (`output/registry.py`) |
@@ -152,8 +152,11 @@ four repairs on the two valves of project 134, with the contact potential and `s
 - **Suture annuloplasty.** The suture's end node drawn toward its start node, stopping 0.4 short,
   with "a linear constraint boundary condition" on adjacent annulus nodes, then pressure.
 
-It reports the 95th percentile of first principal strain and stress, the orifice area and the
-contact area, and no chord or clip forces.
+The clip comes in four sizes, and the locks have penalty 100 with `auto_penalty`. An annulus held by
+radial linear springs (0.15 to 0.5 N/mm) was tested against a pinned one, found to differ little,
+and the pinned one used. It reports the 95th percentile of first principal strain and stress, the
+regurgitant orifice area (by a shrink-wrap and ray casting on the result) and the contact area, and
+no chord or clip forces.
 
 **The band.** A per-node displacement applied in step 1 and held through step 2 agrees with FEBio
 4.13.0 on `sh_two_step_held_map` (`tests/test_two_step_held_map.py`; [steps.md](steps.md),
@@ -176,7 +179,7 @@ section 10, with the interim choice). Which the authors used joins W2.
 | Operation | State |
 | --- | --- |
 | Steps switching loads, conditions and interfaces; static after dynamic; one run's end as another's start; the `Initial` section | Built ([steps.md](steps.md), [restart.md](restart.md)) |
-| Place, close and release a clip: joints, `sticky`, TARGET loads, `rigid lock` | Built, joints and locks under load included ([rigid_bodies.md](rigid_bodies.md), section 5) |
+| Place, close and release a clip: joints, `sticky`, TARGET loads, `rigid lock` | Built, joints and locks under load included ([rigid_bodies.md](rigid_bodies.md), sections 5, 14 and 15) |
 | Move the annulus or papillary tips by a per-node map on a curve | Built, against FEBio |
 | Replace, shorten or add a chord | Built, with gradients with respect to every chord |
 | Sew an edge or a patch; regions with own material and thickness | Ties built, not tried on a suture line; regions and thickness read |
@@ -230,11 +233,16 @@ percentiles of `s1` and `E1`, and the contact area as a ratio to FEBio's, since 
 models fold the leaflets differently near one commissure and the smooth form does not count the
 pairs FEBio's `w_tol` leaves active. Counts are not compared. It does not test the grasp.
 
+In FEBio's run each arm follows the prescribed angle to 4.4e-5 rad in the first time step and
+4.2e-7 from the third on, with `auto_penalty` raising the joint penalty from 5 to about 7.6e4 in
+the first step. No load reaches the arms in this step, so this does not show how close a joint
+under a grasp's load stays.
+
 ## 8. Decision points
 
 | Id | Question | Decision | Why | Decides |
 | --- | --- | --- | --- | --- |
-| W1 | Rigid bodies for the clip | (b), FEBio's rigid system: six unknowns per body, joints and locks as FEBio's terms. (a), moving geometry, stays for a body the input fixes or moves in all six components and no connector joins (`constraints/rigid_parts.py`). (c), bodies from Newton, the physics library, not taken | The arms respond to load in step 4; a joint read as prescribed motion left FEBio's iterations on the small clip | Steve, Warp team, MJ |
+| W1 | Rigid bodies for the clip | (b), FEBio's rigid system: six unknowns per body, joints and locks as FEBio's terms. (a), moving geometry, stays for a body the input fixes or moves in all six components and no connector joins (`constraints/rigid_parts.py`). (c), bodies from Newton, the physics library, not taken | The arms respond to load in step 4; a joint read as prescribed motion left FEBio's iterations on the small clip | MJ: FEBio's rigid system (b); (a) kept for bodies the input fully moves |
 | W2 | The clip input as published; the authors' other inputs | **Open.** Test step 1 with the published file and follow FEBio's reading of the unordered curve. Ask the authors for the full procedure with FEBio results, whether that order is intended, the band and suture inputs and the script of the per-node displacements, the suture's FEBio form, the shells' back face, and how the annulus is held under the suture | None of these is in the open copy of project 134 | MJ, the authors |
 | W3 | Sticky and tied as one term | (c): one anchored-point term with the rule for choosing and releasing the anchor as its parameter (`contact/anchored.py`), built at nodes with `sticky` and `tied-node-on-facet` as settings; the integration-point forms are separate terms. (a) tied as "attached from the start" and (b) two terms are its narrower options | Section 4.1 | Steve |
 | W4 | The grasp for gradients | FEBio's form, attachments held in the reverse sweep; a smooth form only if gradients across the event matter | As contact pairs (S3) | Jeff, Warp team |
@@ -247,7 +255,8 @@ A FEBio run no test repeats.
 
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
-| FEBio run as published, 2026-11-28 | Normal termination at 0.01; 43,385 equations; 118 time steps, 1,506 iterations, 215 reformations; 196 s; contact area 94.0 | `Dilation_Mitral.feb` | CPU, 8 threads | FEBio 4.13.0, MKL Pardiso | `e4df3f8` | |
+| FEBio run as published, 2026-11-28 | Normal termination at 0.01; 43,385 equations; 118 time steps, 1,506 iterations, 215 reformations, 98 warnings that the quasi-Newton limit was reached; 196 s, of which 80 in the model update, 40 in the linear solve, 29 in the stiffness; contact area 94.0 | `Dilation_Mitral.feb` | CPU, 8 threads | FEBio 4.13.0, MKL Pardiso | `e4df3f8` | |
+| Closure of the open mitral input, this code against FEBio's skyline build, not as a pair | Here 8 minutes (FEBio's contact form) and 77 s (smooth form); FEBio with the skyline solver 2 hours 19 minutes | `P2Prolapse_Mitral.feb` | GPU with cuDSS; FEBio on CPU | FEBio build and commit not recorded | | |
 
 ## 9. Reserved
 
