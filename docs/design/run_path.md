@@ -318,7 +318,7 @@ On the 1,863-element shell patch, Warp's CG with the `diag` preconditioner took 
 
 ### Tests and the FEBio build
 
-The whole test suite on `main` after the merge: 149 tests in two tiers ([CONTRIBUTING](../../CONTRIBUTING.md), "Writing and running tests"). The full tier passes on CPU and on a GPU; two tests need VTK and skip without it. The first GPU run found one error: `FemSolidDomain` did not pass its device to `fem.integrate` and `fem.interpolate`, so a model built for CPU on a machine with a GPU failed. It is fixed.
+The whole test suite on `main` after the merge: 149 tests in two tiers ([tests](../../tests/README.md)). The full tier passes on CPU and on a GPU; two tests need VTK and skip without it. The first GPU run found one error: `FemSolidDomain` did not pass its device to `fem.integrate` and `fem.interpolate`, so a model built for CPU on a machine with a GPU failed. It is fixed.
 
 FEBio for the new references is 4.13.0 built from source at `e4df3f8` without MKL, by `tools/build_febio.sh`. That build reproduces the stored results for `hex8_neo_hookean.feb`, made at `552138d`, exactly.
 

@@ -66,7 +66,7 @@ such a machine stays on that branch.
 | Tesla P100 (PCIe, 16 GB) | 6.0 | `gpu-cu12` with Warp's `+cu12` wheel |
 
 GitHub Actions runs the `ci` tier on the CPU only. Tests on a GPU are run locally by contributors
-([CONTRIBUTING](../CONTRIBUTING.md#writing-and-running-tests)); cards below compute capability 7.5
+([tests](../tests/README.md#gpu-runs)); cards below compute capability 7.5
 are not covered by any automatic run.
 
 ## Libraries
@@ -94,8 +94,9 @@ everything they bring, in `uv.lock`.
 The pins are exact, because `solvers/linear/cudss.py` uses parts of nvmath-python that are not
 documented. They move in a pull request of their own, within two weeks of the weekly report
 naming a newer release, or with a comment on the report's issue saying why not. Before it merges,
-the tests that [CONTRIBUTING](../CONTRIBUTING.md#writing-and-running-tests) asks for when the
-pinned versions of nvmath-python, CuPy or cuDSS change run with both extras, on any GPU.
+`tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` and `tests/test_valve_closure.py`
+run on any GPU with each extra, `gpu-cu12` in an environment of its own
+(`UV_PROJECT_ENVIRONMENT=/some/other/venv uv sync --extra dev --extra gpu-cu12`).
 Warp's version is checked against the repository's use of it by the `warp-alignment` workflow
 ([WARP_ALIGNMENT](WARP_ALIGNMENT.md)).
 

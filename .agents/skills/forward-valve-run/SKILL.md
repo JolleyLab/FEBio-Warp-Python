@@ -11,7 +11,7 @@ description: Use when running an application input (a valve or a device model) t
    - **To compare with FEBio** (a stored reference, at the tolerances of `tests/test_model_repository.py`): FEBio's settings, `--preset febio`, or `--preset febio_4_13` for a reference made with FEBio 4.13.0 (what the references in `references/model_repository/` record in `febio.version`, and what the test runs).
    - **For a result or a timing of this code**: `--preset febio_warp`, the settings recorded as fastest (`docs/design/linear_solve.md`, section 6, and `docs/design/contact_in_run.md`). Its smooth contact is another contact model, so expect it to differ from FEBio by the order of a percent, not by the test's tolerances, and do not compare its step and iteration counts with FEBio's.
 
-   Run on a GPU with the `gpu` extra installed (`CONTRIBUTING.md`, "Writing and running tests"). Check first that cuDSS imports, as the test's `HAVE_CUDSS` does; without it a GPU run solves on one CPU core and takes many times longer:
+   Run on a GPU with the `gpu` extra installed (`tests/README.md`, "GPU runs"). Check first that cuDSS imports, as the test's `HAVE_CUDSS` does; without it a GPU run solves on one CPU core and takes many times longer:
 
    ```bash
    uv run python -c "import nvmath.bindings.cudss, cupy; print('cuDSS: yes')"

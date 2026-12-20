@@ -31,7 +31,7 @@ The tiers are nested, each including the one before it:
                     that need the model repository or cuDSS to be practical)
 
 Tests above quick carry the comprehensive_tier or all_tier decorator, so in a
-lower run they show in the skip count with the reason, as CONTRIBUTING asks.
+lower run they show in the skip count with the reason (tests/README.md).
 A fourth tier, ci, is not a value of the variable: it is the list of quick
 tests named in tests/unittest_suites.py, selected by tools/run_tests.py.
 

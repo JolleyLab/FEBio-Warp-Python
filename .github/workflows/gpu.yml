@@ -3,8 +3,8 @@ name: gpu (manual)
 # The quick test tier on a GPU, on the paid runner group. It runs only when
 # someone starts it by hand (Actions, "gpu (manual)", "Run workflow"), never on
 # a push or a pull request, because each run is billed. Routine GPU testing,
-# and the full tier on a GPU, are done on a workstation with a GPU; see
-# CONTRIBUTING, "Writing and running tests".
+# and the comprehensive tier on a GPU, are done on a workstation with a GPU;
+# see tests/README.md, "GPU runs".
 
 on:
   workflow_dispatch:
