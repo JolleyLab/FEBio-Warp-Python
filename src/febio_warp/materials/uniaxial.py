@@ -1,12 +1,12 @@
-"""Uniaxial material models with history (draft v0.3).
+"""Uniaxial material models with history.
 
 A uniaxial model relates one axial strain to one axial stress. It is what a
 beam element integrates over the fibers of its cross-section, and what truss
 and chord elements use directly. The element owns the strain measure and
 supplies it; the model only maps strain to stress.
 
-This is also the first model kind with history, so it fixes the history
-contract for the solid models that will follow:
+Its history contract is the one the solid models with history follow
+(materials/history.py):
 
     update(strain, p, committed) -> (stress, tangent, trial)
 
