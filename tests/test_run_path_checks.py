@@ -7,13 +7,10 @@ import os
 import unittest
 
 import numpy as np
-import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.assembly.system import System
 from febio_warp.io import read_feb
 from febio_warp.materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK, DeferredStatus
-from febio_warp.solvers.nonlinear.newton import SolveError
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -23,6 +20,9 @@ try:
     import warp as wp
 
     wp.config.quiet = True
+    from febio_warp.assembly.system import System
+    from febio_warp.solvers.nonlinear.newton import SolveError
+
     HAVE_WARP = True
 except ImportError:
     HAVE_WARP = False
@@ -34,7 +34,6 @@ def febio_log(path, states, columns):
     return np.array(rows, dtype=float)[:, 1:].reshape(states, -1, columns)
 
 
-@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class _Deferred(DeferredStatus):
     """A domain that reports through status arrays (one per point)."""
 
@@ -65,6 +64,7 @@ class _Overridden(_Deferred):
         return super().update(state)
 
 
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class StatusReadTests(unittest.TestCase):
     """System.update reads the statuses of a run of DeferredStatus terms in
     one copy and raises for the first failing term in order, as when each
@@ -101,6 +101,29 @@ class StatusReadTests(unittest.TestCase):
             self.update(terms)
         self.assertEqual(calls, ["a"])
 
+    def test_a_real_inverted_element_names_its_domain(self):
+        """Two hex8 domains, Lower and Upper. The nodes of Upper alone are
+        moved below Lower, so Upper's elements invert and Lower's do not:
+        `System.update` names Upper, and Upper's own `update` reads its
+        status as before."""
+        from febio_warp.analysis.steps import build_system
+
+        model = read_feb(os.path.join(SMALL, "two_material_pressure.feb"))
+        system = build_system(model, device=DEVICE, solids="dedicated")
+        self.assertEqual(system.n, len(model.mesh.nodes))  # one row of u per node
+        blocks = {b.name: set(b.connectivity.ravel()) for b in model.mesh.blocks}
+        upper_only = sorted(blocks["Upper"] - blocks["Lower"])
+        X = model.mesh.nodes
+        u = np.zeros((system.n, 3))
+        u[upper_only, 2] = -3.0 * (X[:, 2].max() - X[:, 2].min())
+        state = system.state()
+        state.u.assign(wp.array(u, dtype=state.u.dtype, device=DEVICE))
+        with self.assertRaisesRegex(SolveError, "negative Jacobian in 'Upper'"):
+            system.update(state)
+        domains = {t.name: t for t in system.terms}
+        self.assertEqual(domains["Lower"].update(state), OK)
+        self.assertEqual(domains["Upper"].update(state), NEGATIVE_JACOBIAN)
+
     def test_all_good_and_the_term_update_is_unchanged(self):
         calls = []
         terms = [_Deferred("a", [[OK]], calls), _Overridden("o", [[OK]], calls), _Plain("p", OK, calls)]
@@ -111,6 +134,7 @@ class StatusReadTests(unittest.TestCase):
         self.assertEqual(_Deferred("x", [], []).update(None), OK)
 
 
+@unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
 class TwoMaterialTests(unittest.TestCase):
     """references/small_meshes/two_material_pressure.feb: two hex8 domains
     (neo-Hookean and isotropic elastic), pressure on the top."""

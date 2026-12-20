@@ -45,7 +45,7 @@ import warp as wp
 import warp.sparse
 
 from ..discretization.fields import FieldTable
-from ..materials.status import NEGATIVE_JACOBIAN, OK, DeferredStatus, worst_into
+from ..materials.status import NEGATIVE_JACOBIAN, OK, DeferredStatus
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -245,6 +245,14 @@ class BlockTangent:
 
     def apply_transpose(self, vector: wp.array, out: wp.array) -> None:
         warp.sparse.bsr_mv(warp.sparse.bsr_transposed(self.matrix()), vector, out, alpha=1.0, beta=0.0)
+
+
+@wp.kernel
+def worst_into(status: wp.array(dtype=wp.int32), slot: int, out: wp.array(dtype=wp.int32)):
+    """out[slot] = max(out[slot], status): the worst code of a status array,
+    on the device (`System._raise_on_status`). A maximum, so the order of the
+    atomics does not matter."""
+    wp.atomic_max(out, slot, status[wp.tid()])
 
 
 class Term:
@@ -961,7 +969,14 @@ class System:
         for k, (_, arrays) in enumerate(pending):
             for a in arrays:
                 flat = a.flatten()
-                wp.launch(worst_into, dim=flat.shape[0], inputs=[flat, k], outputs=[slots], device=self.device)
+                wp.launch(
+                    worst_into,
+                    dim=flat.shape[0],
+                    inputs=[flat, k],
+                    outputs=[slots],
+                    device=self.device,
+                    record_tape=False,  # integer codes: nothing to differentiate (update runs under a tape)
+                )
         worst = slots.numpy()[: len(pending)]
         terms = [term for term, _ in pending]
         pending.clear()
