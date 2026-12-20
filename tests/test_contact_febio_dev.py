@@ -25,7 +25,7 @@ with contact (the fold: 106 against 101; vl_fold_truss_chords: 260 against
 gated beyond that. The edge-to-surface inputs agree to 2e-12 with FEBio's
 iterations in every step: `bk_edge_on_plate` (R0_min 0), and its copy with
 R0_min 0.65, where FEBio develop compares the distance with R0_min per
-element pair (4.13.0 compared its square; question 21). No input of the
+element pair (4.13.0 compared its square). No input of the
 FEBio test suite has an edge-to-surface contact potential.
 """
 

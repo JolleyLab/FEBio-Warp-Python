@@ -1106,8 +1106,7 @@ class System:
             # the other two choices are derivatives or near it, and the
             # derivative of a zero force is zero. FEBio at e71ed38 still
             # adds a stiffness there, now C gamma / (beta dt), and takes 54
-            # iterations in that static step; that is not followed
-            # (docs/design/deviations.md, question 8).
+            # iterations in that static step; `"febio"` follows it (below).
             # "febio" follows develop: C gamma / (beta dt) with one sign, the
             # gamma and beta of the static step's own solver (FETimeInfo is
             # set from them in every analysis type), and alpha_f 1.

@@ -248,7 +248,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_r0_min_with_the_dev_law_only(self):
         """R0_min above zero: a reference distance, per element pair, as
-        FEBio develop since a2a2bdac (question 21, answered). Refused with
+        FEBio develop since a2a2bdac. Refused with
         the law of 4.13.0, which compared the squared distance with it."""
         _, model = load()
         record = next(c for s in model.other_sections if s.tag == "Constraints" for c in s.children)

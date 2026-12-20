@@ -3,8 +3,7 @@
 FEBio counterpart
     None. FEBio writes "stress" and "truss stretch" for a truss domain
     (FELinearTrussDomain::Update, FEPlotTrussStretch) and has no plot or log
-    variable for the axial force. Whether it should have one is question 3
-    of docs/design/deviations.md.
+    variable for the axial force.
 
 Different, and why
     The tension of a chord is what a chord is judged by, so it is kept per
