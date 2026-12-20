@@ -1,5 +1,7 @@
 # What a valve closure asks of cuDSS
 
+**A snapshot of November 28, 2026, measured with cuDSS 0.8.** The cuDSS team has answered requests 1 to 7; the answers are recorded in [linear_solve.md](linear_solve.md), and what is still open is in [open_questions.md](open_questions.md). Item 7's second solver per number of columns has since been replaced by one solve call for any number of columns.
+
 For the cuDSS, nvmath-python and Warp teams. November 28, 2026. A summary of measurements and of what would help, written to be read on its own. It is the one list of what we would ask; two workloads feed it, and each number says which it is from. The detail and the history are in [linear_solve.md](linear_solve.md) (section 6) and [sensitivity.md](sensitivity.md) (section 5). Nothing here is a complaint: cuDSS is what made these runs practical.
 
 ## 1. The workload
