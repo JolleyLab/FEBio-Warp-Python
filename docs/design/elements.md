@@ -122,7 +122,7 @@ not the default k ln J / J.
 | --- | --- |
 | `elastic-shell` (`FEElasticShellDomain`) | No special case. `FEUncoupledMaterial::Stress` = `DevStress` + U'(J) 1 and `Tangent` = `DevTangent` + U'(J) (1 (x) 1 - 2 I4) + U''(J) J 1 (x) 1, with J the point's own det F |
 | `three-field-shell` (`FE3FieldElasticShellDomain`) | As the three-field solid: eJ = v / V, one pressure U'(eJ) per element added to `DevStress` at each point, and a dilatational stiffness |
-| No `type` on the `ShellDomain` | `CreateDomain` sends an uncoupled material to `three-field-shell` when the element spec has `m_bthree_field`. `FEModelBuilder` sets it from `m_b3field_quad` (true) on quad4 and `m_b3field_tri` (false) on tri3. So quad4 runs three-field and tri3 pointwise. A coupled material always gets `elastic-shell` |
+| No `type` on the `ShellDomain` | `CreateDomain` sends an uncoupled material to `three-field-shell` when the element spec has `m_bthree_field`. `FEModelBuilder` (610, 611) sets it from `m_b3field_shell || m_b3field_quad` on quad4 and `m_b3field_shell || m_b3field_tri` on tri3, with `m_b3field_shell` and `m_b3field_tri` false and `m_b3field_quad` true by default. The `use_three_field_*` switches of `Control` are read only by the readers for format 2.5 and earlier. So quad4 runs three-field and tri3 pointwise. A coupled material always gets `elastic-shell` |
 | With a `type` | Format 4 (`FEBioMeshDomainsSection4::ParseShellDomainSection`, `CreateDomainExplicit`) creates the named class whatever the material |
 | EAS and ANS | Neither has a three-field form: an uncoupled material runs pointwise on both |
 
@@ -145,9 +145,10 @@ Read in `FEBioMech/FEElasticEASShellDomain.cpp` and `FEElasticANSShellDomain.cpp
 | --- | --- |
 | Names | `elastic-shell-eas`, `elastic-shell-ans` (`FEBioMechModule.cpp` 637, 638), both on `FESSIShellDomain` |
 | Asked for by | A format-4 `type` (suite `sh62`); the element types `q4eas`, `q4ans` (`FEModelBuilder.cpp` 502, 503); or `shell_formulation` 2 or 3 in `Control` (`FEBioControlSection3.cpp` 80 to 89) |
-| Shapes | The factory gives either to any shell shape, but the assumed strains act on four nodes only (`if (el.Nodes() == 4)`, EAS file 1482 and 1645); E1 is about quad4 |
+| Shapes | The factory gives either to any shell shape, but the assumed strains act on four nodes only (`if (el.Nodes() == 4)`, EAS file 1482 and 1645): on tri3 ANS is the compatible strain and EAS the enhancement alone. E1 is about quad4 |
+| Settings | `secant_tangent` is stored (both files, 42, 43) and never read |
 | Materials | Any solid material, at a Lagrange strain (`PK2Stress(mp, E)`, `MaterialTangent(mp, E)`): by default U from 1 + 2E by eigen-decomposition, `Stress` at F = U, pulled back (`FESolidMaterial.cpp` 70 to 139); `isotropic elastic` and neo-Hookean in closed form |
-| Output | `stress` is F S(E~) F^T / J with the assumed strain E~ of the last residual evaluation |
+| Output | `stress` is F S(E~) F^T / J with the E~ of the last residual evaluation, which runs after `Update`: it lags one iterate, within the tolerance at convergence |
 | Dynamics | The mass and inertial force are those of `elastic-shell` |
 
 **ANS (both domains).** `CollocationStrainsANS` (EAS file 1475 to 1636) evaluates covariant strains
@@ -163,8 +164,8 @@ membrane and three that make the thickness strain linear in t, which the two-fac
 The residual and stiffness are the static condensation of f_a = 0 at fixed alpha
 (`ElementInternalForce` 217 to 308, `ElementStiffness` 604 to 674), and alpha is corrected after
 each linear solve, alpha += -K_aa^-1 (f_a + K_ua^T du + K_wa^T dw) (`FESolidSolver2::Update`,
-`UpdateEAS`), so f_a vanishes at convergence to the Newton tolerances. The element keeps alpha, its
-increment, f_a, K_aa^-1, K_ua and K_wa (`FEShellElement.h` 132 to 137).
+`UpdateEAS`), so f_a vanishes at convergence to the Newton tolerances. A line search calls `Update` once per trial (`FELineSearch.cpp` 90 to 195), so alpha_i sums every trial's correction while the displacements keep the last; the next iteration corrects it. The element keeps alpha, its
+increment, f_a, K_aa^-1, K_ua and K_wa (`FEShellElement.h` 130 to 137).
 
 **On the closed-form grid.** The quad4 cases of section 6, "Shells against closed forms", rerun in
 FEBio 4.13.0 on both domains (`sh_cf_<problem>_quad4_<eas|ans>_<t>_<h>`). `tests/test_shell_eas_ans.py`
@@ -178,6 +179,8 @@ on the data:
   2 percent.
 - FEBio stops `sh_cf_hencky_mid_quad4_eas_t01_h10` in its first step with a negative Jacobian (no
   automatic time stepper in these inputs); it has no reference.
+- FEBio takes the same iterations on all three, at several times the solve time of `elastic-shell`
+  ([finding](../../findings/2026-12-04_eas-ans-shells-in-febio.md)).
 
 ## 6. Device elements as built
 
@@ -224,7 +227,7 @@ What the grid shows, on FEBio and here alike:
 - **Without locking**, a bent `elastic-shell` is (1 - 2v) / (1 - v)^2 = 0.816 of Kirchhoff at
   v = 0.3, because the two faces are joined by a straight line (`FESSIShellDomain`: x = r - D (1 - t)
   / 2), so the thickness strain is one value through the thickness and sigma_zz = lambda kappa z.
-  The refined runs that show both are in
+  The refined runs that show both, and the tri3 and Hencky-rim ratios no test asserts, are in
   [findings/2026-12-04_elastic-shell-bending-locking.md](../../findings/2026-12-04_elastic-shell-bending-locking.md).
 
 Written the other way, sx = -x, FEBio by our reading does not carry a shell-displacement parent's
@@ -250,8 +253,8 @@ pattern does not change (`UpdateElementStress`, `ElementMaterialStiffness`,
   is then not the derivative. Both are followed; the adjoint refuses the midpoint step.
 - **Augmented Lagrangian.** With `laugon` 1 (`atol`, `minaug`, `maxaug`; FEBio's defaults 0.01, 0,
   0) each element carries a multiplier Lk: ep = Lk / eJ + U'(eJ), the stiffness gains -Lk / eJ^2,
-  and `augment` makes FEBio's update Lk += k ln(eJ) until the multipliers' norm changes by less
-  than `atol` (`FE3FieldElasticSolidDomain::Augment`). Lk is history: committed with the step,
+  and `augment` makes FEBio's update Lk += k ln(eJ) until the multipliers' norm changes
+  relatively by less than `atol` (`FE3FieldElasticSolidDomain::Augment`). Lk is history: committed with the step,
   restored on a retry and kept for a restart. Gradients through it are refused: Lk depends on every
   augmentation before.
 - **The shell.** `ThreeFieldDomain(shell=True)` on the solid of the two faces. By our reading
@@ -295,7 +298,7 @@ build a wrong one-point rule for a tetrahedron (NVIDIA/warp#2459), so `fem_domai
 | E3 | The vessel wall | Uncoupled HGO on the three-field element for the reference tier; coupled HGO on standard elements for a faster tier is open (question 8 of [materials.md](materials.md)). Both run | Jeff |
 | E4 | One wedge kernel for penta6 and the tri3 shell | Shared: both run on `BrickDomain` with the penta6 tables and match FEBio (section 6). Open for Steve to confirm | Steve |
 | E5 | Is the three-field stiffness the derivative of its force? | Yes, checked against central differences on distorted hex8 and penta6, and symmetric; `linearize(exact=True)` reuses it (`tests/test_three_field.py`) | Closed |
-| E6 | The default route of tet4 | The dedicated kernels, as hex8, with one argument `solids` for both shapes; `warp.fem` on request. The routes agree to round-off, so no result changes; the dedicated route has `tangent_scale`, history and geometry at the points, and the strain outputs | MJ |
+| E6 | The default route of tet4 | The dedicated kernels, as hex8, with one argument `solids` for both shapes; `warp.fem` on request. The routes agree to round-off, so no result changes; the dedicated route has `tangent_scale`, history and geometry at the points, and the strain outputs, and assembles several times faster ([finding](../../findings/2026-12-02_tet4-routes-timing.md)) | MJ |
 | E7 | Uncoupled materials on shells | (c) `three-field-shell`, with FEBio's names and its quad4 default, static steps only; an uncoupled material on `elastic-shell` (tri3 without a type among them) refused with a note that names `three-field-shell` (`compiled.SHELL_POINTWISE_NOTE`). (b), FEBio's pointwise form, was rejected because it locks on a mesh (section 5) | MJ, Steve |
 | E8 | FEBio's EAS and ANS shells | Deferred until P2 of [patch_planning.md](patch_planning.md). Options: (a) EAS with ANS built first as its stage, (b) ANS only, (c) neither, `elastic-shell` with h at or below t, (d) both separately. If built, (a), as below | MJ |
 
@@ -307,7 +310,8 @@ closed-form overrides ported. EAS's alpha solved by a local 7 x 7 Newton in `upd
 function of u and the iteration counts may differ from FEBio's (a deviation to list). The adjoint is
 the transpose of the condensed tangent K_uu - K_ua K_aa^-1 K_au, exact if an E5-like check passes.
 Tests from one element up, then the stored `sh_cf_*` quad4 references and suite `sh62`; dynamics
-refused at first.
+refused at first. FEBio's cost, the size estimate and the safeguards are in
+[findings/2026-12-04_eas-ans-shells-in-febio.md](../../findings/2026-12-04_eas-ans-shells-in-febio.md).
 
 ## 8. Verification
 

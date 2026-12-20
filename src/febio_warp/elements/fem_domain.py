@@ -7,9 +7,9 @@ Why this exists
     bilinear form to a block sparse matrix, in double precision, and it is
     differentiable under wp.Tape. This domain uses those pieces and adds only
     the two integrands. For hex8 and for tet4 it is an independent second
-    implementation next to BrickDomain, which is the default for both:
-    asked for with build_system(model, solids="warp.fem"), and the cross-check of the
-    dedicated kernels in tests/test_run_path_fem.py and
+    implementation next to BrickDomain, which is the default for both. This
+    domain is asked for with build_system(model, solids="warp.fem") and is
+    the cross-check of the dedicated kernels in tests/test_run_path_fem.py and
     tests/test_tet4_dedicated.py.
 
 FEBio counterpart
