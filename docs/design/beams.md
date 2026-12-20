@@ -255,8 +255,8 @@ refuse a fiber section.
 
 ## 13. Toward a beam-based frame expansion
 
-A frame of beams crimped and released into a vessel, step by step toward the tet-meshed frame
-inputs of model repository project 152, a simple vessel first.
+A frame of beams crimped and released into a vessel, step by step toward the frame inputs of
+model repository projects 136 (tet4) and 152 (`linear-beam`), a simple vessel first.
 
 ### 13.1 The ring in a vessel
 
@@ -265,7 +265,8 @@ by the cylinder of 13.6, contact with a neo-Hookean vessel brought on by a curve
 released. Elastic and superelastic rings (the latter deployed on the unloading plateau); the
 gradient of the deployed mean radius in the vessel's stiffness, the law, the penalty and the
 section agrees with differences of runs; `ReleasedRing` adds the release factor and round wire.
-Crimping a superelastic ring by forces is fragile: a moved tool is displacement control (13.6).
+Crimping a superelastic ring by forces is fragile; the frame's crimp is a prescribed displacement
+(T2); the cylinder of 13.6 is a reference test.
 
 ### 13.2 What contact a thin wire needs
 
@@ -291,13 +292,13 @@ slip, so a steady slide keeps mu t_n. Non-symmetric tangent; gradients refused; 
 | # | Piece | Status |
 | --- | --- | --- |
 | T1 | The ring in a vessel, with gradients | Built (13.1) |
-| T2 | A crimping tool that is moved, in place of crimping forces | Built as the analytic `rigid cylinder` (13.6) |
+| T2 | A crimp by prescribed displacement from the frame's geometry (axis, target radius), no contact | Not built ([nitinol.md](nitinol.md), section 10). The analytic `rigid cylinder` (13.6), a contact crimp, is built as a reference test |
 | T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius), so frame geometry is a set of numbers | Not built; reference positions carry gradients already |
 | T4 | A curved and tapered vessel, generated | Not built |
 | T5 | Vessel material: neo-Hookean, HGO with fibers, prestretch | On `main` for solids |
 | T6 | A dynamic release with mass damping | The beam's dynamics are built |
 | T7 | The cover, then friction | 13.2, 13.3 |
-| T8 | One frame as beams and as tets in one vessel, beside the project 152 inputs, the tet frame of effective modulus as reference | Not built; expected to differ where a section deforms, which a beam cannot |
+| T8 | One frame as beams and as tets in one vessel, the tet4 frames of effective modulus of project 136 as reference, beside the beam frame of project 152 | Not built; expected to differ where a section deforms, which a beam cannot |
 
 T3 is next.
 

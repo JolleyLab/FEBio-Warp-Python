@@ -94,8 +94,8 @@ on its own, and the restart record carries the history ([restart.md](restart.md)
 
 **Carried by:** the hex8, penta6 and shell kernels (FEBio's `viscoelastic`, the first law with
 history, NT3); trusses (`superelastic truss`); the fibers of a beam section (`superelastic beam`).
-**Refused:** a law with history on tet4 through `warp.fem` (`fem_domain.py`) and on springs
-(`line2.py`); alpha_f = 1/2 with history; the adjoint or forward sensitivity of one state, and
+**Refused:** a law with history on tet4, which the dedicated kernel carries but which has no
+comparison with FEBio (`compiled.py`; `warp.fem` refuses it too), and on springs (`line2.py`); alpha_f = 1/2 with history; the adjoint or forward sensitivity of one state, and
 `equilibrate`, with a part with history.
 
 **For the tape** (`materials/history.py`): the trial vector is built new, never by copying the
@@ -110,7 +110,7 @@ Step n solves R_n(u_n; q_{n-1}, s_{n-1}, p) = 0 and then sets q_n = Q_n(u_n; q_{
 residual reads the committed history, since the update solves the local problem inside itself. The
 reverse sweep gains q_bar, the sensitivity of the output to the history in hand, and passes it
 through static steps too. The equations, after Michaleris, Tortorelli and Vidal (1994), are in
-[sensitivity.md](sensitivity.md), section 7, and in `sensitivity/over_steps.py`. K_n is the exact
+[sensitivity.md](sensitivity.md), sections 7 and 14, and in `sensitivity/over_steps.py`. K_n is the exact
 tangent with the consistent tangent of the update in it.
 
 ### 5.2 In Warp
@@ -133,7 +133,8 @@ are not recorded. The forward sweep carries dq_n by differences (`sensitivity/fo
 
 - **An exact consistent tangent** (Simo and Taylor 1985), checked against differences and the tape.
 - **No iteration on the tape.** Both laws are closed forms; a local iteration would run off the tape
-  with an adjoint from the implicit function theorem, as `materials/spectral.py` does.
+  with an adjoint from the implicit function theorem, carried as a custom adjoint, as
+  `materials/spectral.py` carries its closed-form one.
 - **Branches by `wp.where` on candidates**, with the denominators of branches not taken replaced by
   1, and the new state built by a constructor.
 - **The active set held at the converged state**: the tape replays the branch the forward update
@@ -199,8 +200,8 @@ history sweep is needed), or regional stiffness.
 | **Verified against exact solutions of the published law; no FEBio equivalent** | Each line of the update beside an equation of its source, agreement with exact solutions the code did not produce, and every consistency check; or an independent implementation of the same law | The update at a point on the paths the exact solutions cover; a section in pure bending |
 | **Unverified: no FEBio equivalent**, with the checks that passed | Anything less | The law in an element under contact; every gradient, naming its difference check (A7) |
 
-Consistency checks are needed for every label and lift none. Agreement with a different law is a
-plausibility check, and with experiments validation, each reported under its own name.
+Consistency checks are needed for every label and lift none; agreement with another law is
+plausibility, with experiments validation.
 
 ### 7.2 Checks
 
@@ -215,16 +216,21 @@ Auricchio and Sacco's beam paper, its peak and unloading plateau read from a fig
 ### 7.3 What is published in the open
 
 No open code was found with the same law: simcoon (GPL-3.0) has a different SMA law, a plausibility
-check at most, run beside this code and never copied in; none was found in MOOSE, MFront/TFEL,
+check at most; it was found by search, not installed or run, and its code is not to be copied in; none was found in MOOSE, MFront/TFEL,
 Code_Aster or FEniCS-based codes, which proves nothing. For constants and validation, the
 "Roundrobin SMA modeling" wire data (Sittner et al. 2009) and the tube tests of Reedlunn et al.
-(2014) are the first to try; neither was downloaded. No open stent benchmark with geometry,
+(2014) are the first to try; neither was downloaded. Datasets found by search, not downloaded:
+Zenodo record 15396379 (tensile tests of NiTi) and Mendeley Data rsfg5474tr (superelastic tubes in
+axial and torsional loading). Plateaus against temperature: Pelton, DiCello and Miyazaki (2000).
+Moment-curvature relations of pseudoelastic beams, for shape and not digits: Atanackovic and
+Achenbach (1989), Rejzner, Lexcellent and Raniecki (2002), Mirzaeifar et al. (2013). Device
+simulations with a law of this family: Petrini et al. (2005), Kleinstreuer et al. (2008). No open stent benchmark with geometry,
 constants and radial force as data was found.
 
 ### 7.4 What this leaves unverified
 
-The law at a point reaches the second label on uniaxial paths. The frame in contact and every
-gradient stay "unverified: no FEBio equivalent", with their checks named.
+The law at a point reaches the second label on uniaxial paths; the frame in contact and every
+gradient stay "unverified".
 
 ## 8. Staged plan
 
@@ -238,7 +244,7 @@ Stages 1 to 3 contain no nitinol and serve any law with history.
 | 4 | The uniaxial law on trusses (`superelastic truss`) | Built; a loop is the law's own integration; both sweeps on a three-bar truss |
 | 5 | The law beside its papers | Built for the uniaxial laws (section 3); no measured curve |
 | 6 | The three-dimensional law at a point | Not built |
-| 7 | That law in hex8, then tet4 | Not built; tet4 needs point history in `warp.fem` or a kernel of its own |
+| 7 | That law in hex8, then tet4 | Not built; tet4 carries history on the dedicated kernel and waits for a comparison with FEBio |
 | 8 | Use (a) on a generated public example | Built with beams in its smallest form, as B4 |
 | 9 | Shape: reference coordinates of a solid as a parameter | Not built; independent of 1 to 8 |
 
@@ -261,8 +267,7 @@ section 13.6), and the inputs of projects 136 and 152 by contact with two tubes:
 
 Next: the frame generator and the steps after it, T3 to T8 of [beams.md](beams.md), section 13.4.
 The effective-modulus level on a beam and a section from a wire radius are in its section 12.
-Whether a low-fidelity level is wanted beside the fiber section waits on the fiber section's cost
-on a whole device.
+A low-fidelity level beside the fiber section waits on its cost on a whole device.
 
 ## 9. Decision points
 
@@ -277,7 +282,7 @@ Each was taken for the first version and stays open to review.
 | NT5 | A smoothed law for fits that cross a switch | Not until a fit shows the need | MJ |
 | NT6 | Kinetics, moduli, asymmetry | Linear kinetics, two moduli, asymmetry by parameters that default to none | MJ |
 | NT7 | Would FEBio want a superelastic material, and under what names | To ask; until then names follow the papers | Jeff, Steve |
-| NT8 | Where history lives | The domain keeps committed and trial arrays; each State holds its pair (S11 of [sensitivity.md](sensitivity.md)) | Warp team, Steve |
+| NT8 | Where history lives | The domain keeps committed and trial arrays; each State holds its pair (S11 of [sensitivity.md](sensitivity.md)); this also answers BM1 of [beams.md](beams.md) | Warp team, Steve |
 | NT9 | Two reverse passes over one tape per step: intended use, and as cheap as one pass each | Used; the cost against one pass is not measured. As G3 of [sensitivity.md](sensitivity.md) | Warp team |
 | NT10 | The labels of 7.1 | Three labels; consistency checks alone never lift "unverified" | MJ, Steve |
 
@@ -309,6 +314,12 @@ Checked through OpenAlex.
 - Aycock K, Rebelo N, Craven B. Adv Eng Softw 191 (2024) 103609. [doi:10.1016/j.advengsoft.2024.103609](https://doi.org/10.1016/j.advengsoft.2024.103609); [arXiv:2305.19191](https://arxiv.org/abs/2305.19191)
 - Sittner P, Heller L, Pilch J, et al. Roundrobin SMA modeling. ESOMAT 2009. [doi:10.1051/esomat/200908001](https://doi.org/10.1051/esomat/200908001)
 - Reedlunn B, Churchill CB, Nelson EE, Shaw JA, Daly SH. J Mech Phys Solids (2014). [doi:10.1016/j.jmps.2012.12.012](https://doi.org/10.1016/j.jmps.2012.12.012)
+- Pelton AR, DiCello JA, Miyazaki S. Minimally Invasive Therapy and Allied Technologies (2000). [doi:10.3109/13645700009063057](https://doi.org/10.3109/13645700009063057)
+- Petrini L, Migliavacca F, Massarotti P, Schievano S, Dubini G, Auricchio F. J Biomech Eng (2005). [doi:10.1115/1.1934203](https://doi.org/10.1115/1.1934203)
+- Kleinstreuer C, Li Z, Basciano CA, Seelecke S, Farber MA. J Biomech (2008). [doi:10.1016/j.jbiomech.2008.05.032](https://doi.org/10.1016/j.jbiomech.2008.05.032)
+- Atanackovic TM, Achenbach M. Continuum Mech Thermodyn (1989). [doi:10.1007/bf01125887](https://doi.org/10.1007/bf01125887)
+- Rejzner J, Lexcellent C, Raniecki B. Int J Mech Sci (2002). [doi:10.1016/s0020-7403(02)00011-5](https://doi.org/10.1016/s0020-7403(02)00011-5)
+- Mirzaeifar R, DesRoches R, Yavari A, Gall K. Int J Solids Struct (2013). [doi:10.1016/j.ijsolstr.2013.01.035](https://doi.org/10.1016/j.ijsolstr.2013.01.035)
 
 ## 12. Tests
 

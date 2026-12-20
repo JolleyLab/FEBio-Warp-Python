@@ -213,8 +213,8 @@ def superelastic_update(strain: Any, p: Any, committed: Any):
 
     - The new state is built with a constructor. Copying the committed
       state and writing its components (trial = committed; trial[0] = xi)
-      gives wrong reverse-mode gradients through the history in Warp 1.19,
-      while forward values are correct.
+      gives wrong reverse-mode gradients through the history (Warp 1.19 and
+      1.20.1), while forward values are correct.
     - Candidate values for each branch are computed and chosen with wp.where.
       Denominators of branches that are not taken are replaced by 1 so they
       cannot produce infinities in the adjoint.
