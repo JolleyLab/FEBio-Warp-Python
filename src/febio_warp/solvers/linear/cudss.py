@@ -157,16 +157,20 @@ READ_BACK = {
 #: tested in FP64 against the FP64 scaled matrix, with the thresholds of
 #: FP32 factors (`guard_thresholds`). For exploration: the backward error
 #: test does not bound the forward error, which on an ill-conditioned
-#: tangent (a thin shell, tests/test_cudss_precision.py) was tens of
-#: percent with FP32 factors, where Newton's FP64 residual is what keeps a
-#: run on its solution. A result to report is made with FP64.
+#: tangent (a thin shell, tests/test_cudss_precision.py, Contraction) was
+#: 20 % after one refinement while the solve passed its test; the
+#: contraction of the refinement says so (CONTRACTION_TOL), and Newton's
+#: FP64 residual is what keeps a run on its solution. A result to report is
+#: made with FP64.
 FACTOR_DTYPE = "float64"
 FACTOR_DTYPES = ("float64", "float32")
 #: Steps of iterative refinement after every direct back-solve, before the
 #: backward error test: x += M^-1 (b - M x), the residual in FP64 against
-#: the FP64 matrix, the correction on the factors at hand. 0, the default,
-#: or 1. A choice of a run as FACTOR_DTYPE is (`refine`, `--refine`).
-#: Independent of the one refinement the backward error test makes of a
+#: the FP64 matrix, the correction on the factors at hand. 0 or 1. A choice
+#: of a run as FACTOR_DTYPE is (`refine`, `--refine`); where it is not
+#: given it follows the factors (`default_refine`): 0 with FP64 factors, 1
+#: with FP32 factors, so FP32 without refinement is had only by asking for
+#: it. Independent of the one refinement the backward error test makes of a
 #: failing FP64 solution (`check`).
 REFINE = 0
 REFINES = (0, 1)
@@ -187,6 +191,22 @@ FP32_ROWWISE_TOL = 1.0e-4
 #: below a singular one (docs/design/linear_solve.md, "FP32 factors"). A
 #: run made so says "FP32 factors, no refinement" in its log.
 FP32_ROWWISE_TOL_UNREFINED = 1.0e-3
+#: The contraction of the last step of refinement, rho = ||r1||_inf /
+#: ||r0||_inf, r0 the FP64 residual before the step and r1 after it, above
+#: which the refinement is said not to converge. Refinement on factors of
+#: precision u contracts by about cond(M) u per step (Higham, "Accuracy and
+#: Stability of Numerical Algorithms", 2nd ed., section 12.1); a contraction
+#: near 1 says the FP32 factors are too far from M for the step to help, and
+#: then the forward error is not bounded by the backward error test, which a
+#: solve may still pass. Measured (December 2026, cuDSS 1.0.0, Quadro RTX
+#: 8000): 0.28 to 0.64 on the tangent of a thin shell where the forward error
+#: after one step was over 5 %, at most 2e-7 on a solid tangent, and at most 2.6e-3
+#: on every solve of the four applications (docs/design/linear_solve.md, "FP32 factors").
+#: A Newton solve above it is used, with a warning once per solver and a
+#: count (STATS "slow_refinements"): Newton's FP64 residual still holds the
+#: run to its equations. Several right-hand sides above it (`back_solve_many`,
+#: a sensitivity, with no Newton after it) are refused (CudssNumericalError).
+CONTRACTION_TOL = 0.1
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
 #: a matrix that is not symmetric would be solved wrong without a sign: its
@@ -204,8 +224,29 @@ def settings_key() -> tuple:
     every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
     any of a package built on them), so that a solver made under one
     setting is not handed out under another: MATCHING, DETERMINISTIC,
-    FACTOR_DTYPE and REFINE. A new setting is added here, once."""
+    FACTOR_DTYPE and REFINE. A new setting is added here, once. The
+    symmetric type is not a module setting but an argument of the solver
+    classes, which this package's registries never give (their solvers are
+    all GENERAL); a registry that keeps solvers of both types adds
+    `symmetric` to its own key."""
     return (MATCHING, DETERMINISTIC, FACTOR_DTYPE, REFINE)
+
+
+def default_refine(factor_dtype: str) -> int:
+    """The steps of refinement where a run names its factors' precision and
+    not its refinement: 1 with FP32 factors, whose forward error one step
+    of refinement reduces by orders on an ill-conditioned tangent
+    (docs/design/linear_solve.md, "FP32 factors"); 0 with FP64 factors."""
+    return 1 if factor_dtype == "float32" else 0
+
+
+def resolve_factor_options(factor_dtype: str | None, refine: int | None) -> tuple:
+    """(factor_dtype, refine) of a choice where None is not given: the
+    module's FACTOR_DTYPE; and REFINE where the precision is not given
+    either, else `default_refine` of the precision given."""
+    if refine is None:
+        refine = REFINE if factor_dtype is None else default_refine(factor_dtype)
+    return (FACTOR_DTYPE if factor_dtype is None else factor_dtype), refine
 
 
 def check_factor_options(factor_dtype: str, refine: int) -> None:
@@ -310,12 +351,20 @@ STATS = {
     "refined_rowwise_max": 0.0,
     "scalings": 0,
     "seconds_scale": 0.0,
+    "contraction_max": 0.0,
+    "slow_refinements": 0,
 }
 
 
 def reset_stats() -> None:
     for k, value in STATS.items():
         STATS[k] = 0 if isinstance(value, int) else 0.0
+
+
+class CudssRefinementWarning(RuntimeWarning):
+    """A step of refinement of a solution on FP32 factors contracted the
+    residual by less than CONTRACTION_TOL asks: the solution passed the
+    backward error test, and its forward error may be large."""
 
 
 class CudssPivotWarning(RuntimeWarning):
@@ -799,13 +848,51 @@ def solve_held(owner, b):
     """y with M y = b, M = `owner.held()` the FP64 matrix whose factors the
     solver holds, b one FP64 vector (CuPy, not the solver's own right-hand
     side): the substitution, `owner.refine` steps of refinement with the
-    residual in FP64, and the backward error test (`check`). The direct
-    back-solve of every class of this package."""
+    residual in FP64 (a warning where the last contracts the residual by
+    less than CONTRACTION_TOL), and the backward error test (`check`). The
+    direct back-solve of every class of this package."""
     y = _substitute_one(owner, b)
-    for _ in range(getattr(owner, "refine", 0)):
-        y = y + _substitute_one(owner, b - owner.held() @ y)
+    refine = getattr(owner, "refine", 0)
+    if refine:
+        r = b - owner.held() @ y
+        for _ in range(refine):
+            before = r
+            y = y + _substitute_one(owner, r)
+            r = b - owner.held() @ y
+        _contraction(owner, before, r, refuse=False)
     check(owner, owner.held(), y, b)
     return y
+
+
+def _contraction(owner, before, after, refuse: bool) -> None:
+    """The contraction of the last step of refinement, column by column,
+    ||after||_inf / ||before||_inf (0 where `before` is zero), into STATS;
+    above CONTRACTION_TOL: refused where `refuse`, else a warning once per
+    solver and a count."""
+    import cupy as cp
+
+    top = cp.abs(after).max(axis=0)
+    bottom = cp.abs(before).max(axis=0)
+    rho = float(cp.max(cp.where(bottom > 0, top / cp.where(bottom > 0, bottom, 1.0), 0.0)))
+    STATS["contraction_max"] = max(STATS["contraction_max"], rho)
+    if not rho > CONTRACTION_TOL:
+        return
+    if refuse:
+        raise CudssNumericalError(
+            f"refinement on {owner.factor_dtype} factors contracted the residual by {rho:.2g} in its last step, "
+            f"above {CONTRACTION_TOL}: the factors are too far from the matrix for these right-hand sides"
+        )
+    STATS["slow_refinements"] += 1
+    if not getattr(owner, "_said_contraction", False):
+        owner._said_contraction = True
+        warnings.warn(
+            f"refinement on {owner.factor_dtype} factors contracted the residual by only {rho:.2g} "
+            f"(above {CONTRACTION_TOL}): the solution passed the backward error test, but its forward error "
+            "may be large; Newton's FP64 residual keeps the run on its equations, and a result to report is "
+            "made with FP64 factors",
+            CudssRefinementWarning,
+            stacklevel=3,
+        )
 
 
 def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
@@ -815,7 +902,8 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     right-hand side per row. At most `chunk` columns per call of cuDSS (0:
     all k in one), and one at a time in the deterministic mode, which takes
     one right-hand side only. Every call's columns are refined as
-    `solve_held` refines (`owner.refine`) and pass the backward error test
+    `solve_held` refines (`owner.refine`), are refused where the last step
+    contracts the residual by less than CONTRACTION_TOL, and pass the backward error test
     (`check`), on the scaled system the solver holds (`scale_held`).
     Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
@@ -837,8 +925,15 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
         # The solver holds S M S (`scale_held`): Y of (S M S) Y = S B, X = S Y.
         B = cp.asfortranarray(rows_in[start:stop].T * owner.scale[:, None])
         Y = substitute_columns(owner, B)
-        for _ in range(getattr(owner, "refine", 0)):
-            Y += substitute_columns(owner, cp.asfortranarray(B - owner.held() @ Y))
+        refine = getattr(owner, "refine", 0)
+        if refine:
+            R = B - owner.held() @ Y
+            for _ in range(refine):
+                before = R
+                Y += substitute_columns(owner, cp.asfortranarray(R))
+                R = B - owner.held() @ Y
+            # Several right-hand sides have no Newton iteration after them.
+            _contraction(owner, before, R, refuse=True)
         check(owner, owner.held(), Y, B)
         rows_out[start:stop] = (Y * owner.scale[:, None]).T
 
@@ -846,15 +941,21 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
 def check_symmetry(owner, matrix, force: bool = False) -> None:
     """For a solver of the symmetric type (`owner.symmetric`): refuse a
     `matrix` (CuPy CSR, FP64) whose ||M - M^T||_F / ||M||_F exceeds
-    SYMMETRY_TOL (ValueError), at the first call, every SYMMETRY_EVERY-th
-    call after it, and whenever `force` is given (before several
-    right-hand sides). The other calls only count. Nothing for GENERAL."""
+    SYMMETRY_TOL (ValueError), at the first call, whenever `force` is given
+    (at every analysis, and before several right-hand sides), and at every
+    SYMMETRY_EVERY-th factorization after the last check. The other calls
+    only count; a forced check is not counted, so the factorization that
+    follows an analysis is the first of the next SYMMETRY_EVERY. Nothing
+    for GENERAL."""
     if not getattr(owner, "symmetric", False):
         return
-    owner._since_symmetry = getattr(owner, "_since_symmetry", SYMMETRY_EVERY) + 1
-    if not (force or owner._since_symmetry > SYMMETRY_EVERY):
-        return
-    owner._since_symmetry = 1
+    if force:
+        owner._since_symmetry = 0
+    else:
+        owner._since_symmetry = getattr(owner, "_since_symmetry", SYMMETRY_EVERY) + 1
+        if owner._since_symmetry <= SYMMETRY_EVERY:
+            return
+        owner._since_symmetry = 1
     cp = owner.cp
     norm = float(cp.sqrt((matrix.data**2).sum()))
     difference = (matrix - matrix.T).tocsr()
@@ -939,16 +1040,20 @@ def check_installed() -> None:
 def _threading_layer():
     """Path of cuDSS's OpenMP threading layer, which its wheel ships, or None.
     cuDSS uses it for the host part of the analysis (reordering); without it
-    that part runs on one thread and nvmath warns at every analysis."""
+    that part runs on one thread and nvmath warns at every analysis. Looked
+    for beside nvmath-python (the site-packages it is installed in, a venv
+    or not), then under the interpreter's prefix."""
     import glob
     import os
     import sys
 
-    found = glob.glob(
-        os.path.join(
-            sys.prefix, "lib", "python3*", "site-packages", "nvidia", "cu1*", "lib", "libcudss_mtlayer_gomp.so*"
-        )
-    )
+    import nvmath
+
+    pattern = os.path.join("nvidia", "cu*", "lib", "libcudss_mtlayer_gomp.so*")
+    site = os.path.dirname(os.path.dirname(nvmath.__file__))
+    found = sorted(glob.glob(os.path.join(site, pattern)))
+    if not found:
+        found = sorted(glob.glob(os.path.join(sys.prefix, "lib", "python3*", "site-packages", pattern)))
     return found[0] if found else None
 
 
@@ -997,8 +1102,7 @@ class FactorOptions:
     failure discards the solver (`discarded_on_failure`)."""
 
     def _set_factor_options(self, symmetric: bool, factor_dtype: str | None, refine: int | None) -> None:
-        factor_dtype = FACTOR_DTYPE if factor_dtype is None else factor_dtype
-        refine = REFINE if refine is None else refine
+        factor_dtype, refine = resolve_factor_options(factor_dtype, refine)
         check_factor_options(factor_dtype, refine)
         self.symmetric, self.factor_dtype, self.refine = bool(symmetric), factor_dtype, int(refine)
         self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds(factor_dtype, self.refine)
@@ -1073,7 +1177,7 @@ class CudssSolver(FactorOptions):
             self.columns = cp.asarray(A.columns)[: self.nnz].copy()
             data = cp.asarray(A.values).reshape(-1)[self.gather]
             self.matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
-            check_symmetry(self, self.matrix)
+            check_symmetry(self, self.matrix, force=True)
             # The analysis reads the values (the matching's permutation and
             # scaling are computed there and kept for every factorization),
             # so it sees the matrix as it will be factored: S M S.

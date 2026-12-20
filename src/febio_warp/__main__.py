@@ -180,7 +180,7 @@ def main(argv=None):
                 choices=[0, 1],
                 default=None,
                 help="steps of refinement with a float64 residual after every cuDSS back-solve (default: the "
-                "run file's, else 0)",
+                "run file's, else 1 with float32 factors and 0 with float64)",
             )
             p.add_argument(
                 "--dump",

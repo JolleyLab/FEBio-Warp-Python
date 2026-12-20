@@ -2073,7 +2073,8 @@ def run(
     refinement with an FP64 residual of every back-solve (0 or 1), for the
     solves of this run (warp_linear.cudss_factors; solvers/linear/cudss.py,
     FACTOR_DTYPE and REFINE). None keeps the module's setting: "float64"
-    and 0 unless changed. Other than those defaults, the linear solver must
+    and 0 unless changed; a refinement not given with "float32" given is 1
+    (cudss.default_refine), so FP32 without refinement is asked for by name. Other than those defaults, the linear solver must
     be a cuDSS method, and the log says which ("FP32 factors, no
     refinement"). FP32 factors are for exploration: a result to report is
     made with FP64 (docs/design/linear_solve.md, "FP32 factors").

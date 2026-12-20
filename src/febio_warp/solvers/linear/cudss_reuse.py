@@ -276,7 +276,7 @@ class PaddedCudssSolver(cudss.FactorOptions):
             # scaling are kept for every factorization), so it sees the
             # matrix as it will be factored: S M S (cudss.scale_held).
             self.factored_matrix.data[...] = self.current.data
-            cudss.check_symmetry(self, self.factored_matrix)
+            cudss.check_symmetry(self, self.factored_matrix, force=True)
             cudss.scale_held(self, self.factored_matrix)
             self._to_factors()
             t = time.perf_counter()

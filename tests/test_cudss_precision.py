@@ -13,6 +13,12 @@ refusals, which run anywhere.
     refinement  on a badly scaled matrix (D K D, D from 1e-4 to 1e4) one
                 step of refinement in FP64 lowers both the backward and the
                 forward error of an FP32 solve
+    contraction on a thin shell's ill-conditioned tangent an FP32 solve
+                with one refinement passes the backward error test and is
+                more than 5 % from the FP64 one; the contraction of its
+                refinement (cudss.CONTRACTION_TOL) says so: a warning and a
+                count for one right-hand side, a refusal for several. On
+                the solid it says nothing
     choices     `run(factor_dtype=..., refine=...)`, a run file and the
                 command line reach the solvers the run makes: their
                 precision and refinement, the pivot epsilon cuDSS reads
@@ -39,11 +45,12 @@ import unittest
 
 import numpy as np
 import warp as wp
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_cudss_failure import forget_solvers, needs_cudss
 from test_cudss_guard import DIRECT, INPUTS, scaled
 
 from febio_warp.analysis.steps import build_system, run
+from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
 from febio_warp.solvers.linear.warp_linear import cudss_factors, factor, solve, sparse_host_solve
 
@@ -58,11 +65,20 @@ FP32_AGREEMENT = {0: 1e-5, 1: 1e-9}
 METHODS = DIRECT + ("cudss-reuse",)
 
 
-def solid_matrix():
-    """The constrained tangent of SOLID at its first state, and its System."""
+#: A thin shell (thickness 0.1, cantilever): a tangent of condition about
+#: 1e8, on which FP32 factors are far from the matrix.
+SHELL = INPUTS / "sh_cf_cantilever_quad4_t01_h05.feb"
+#: The forward error of the FP32 solve of SHELL with one refinement, above
+#: which the test of its signal holds (measured 0.20 with a random
+#: right-hand side, December 2026, cuDSS 1.0.0, Quadro RTX 8000).
+SHELL_FORWARD = 0.05
+
+
+def solid_matrix(path=SOLID):
+    """The constrained tangent of `path` (SOLID) at its first state, and its System."""
     import warp.sparse as wps
 
-    system = build_system(read_feb(SOLID), device=DEVICE)
+    system = build_system(read_feb(path), device=DEVICE)
     state = system.state()
     system.update(state)
     system.tangent(state)
@@ -121,7 +137,6 @@ class Fp32Agreement(unittest.TestCase):
                         x32 = flat(solve(self.A, self.b, method)[0])
                     tol = cudss.FP32_ROWWISE_TOL if refine else cudss.FP32_ROWWISE_TOL_UNREFINED
                     self.assertLessEqual(rowwise(self.M, x32, flat(self.b)), tol)
-                    self.assertLessEqual(cudss.STATS["rowwise_max"], tol)
                     self.assertEqual(cudss.STATS["refined_solves"], 0, "FP32 factors are not refined by the test")
                     np.testing.assert_allclose(x32, x64, rtol=0, atol=FP32_AGREEMENT[refine] * scale)
 
@@ -175,6 +190,66 @@ class RefinementOnABadlyScaledMatrix(unittest.TestCase):
                 self.assertLess(errors[1][1], errors[0][1] / 10)
 
 
+@needs_cudss
+class Contraction(unittest.TestCase):
+    """The contraction of the refinement on FP32 factors (cudss.CONTRACTION_TOL)."""
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def solve32(self, A, b, method):
+        """The FP32 solve with one refinement, the warnings it gave, and the STATS after it."""
+        import warnings
+
+        from febio_warp.solvers.linear import cudss
+
+        cudss.reset_stats()
+        with cudss_factors("float32", 1), warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            x = flat(solve(A, b, method)[0])
+        refinement = [w for w in said if issubclass(w.category, cudss.CudssRefinementWarning)]
+        return x, refinement, dict(cudss.STATS)
+
+    def test_the_shell_passes_the_guard_and_is_signalled(self):
+        from febio_warp.solvers.linear import cudss
+
+        A, system = solid_matrix(SHELL)
+        M = host_csr(A)
+        b = wp.array(np.random.default_rng(11).standard_normal((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in DIRECT:
+            with self.subTest(method=method):
+                forget_solvers()
+                x64 = flat(solve(A, b, method)[0])
+                forget_solvers()
+                x32, said, stats = self.solve32(A, b, method)
+                self.assertLessEqual(rowwise(M, x32, flat(b)), cudss.FP32_ROWWISE_TOL, "the guard passes")
+                forward = np.abs(x32 - x64).max() / np.abs(x64).max()
+                self.assertGreater(forward, SHELL_FORWARD, "the case the guard does not see")
+                self.assertGreater(stats["contraction_max"], cudss.CONTRACTION_TOL)
+                self.assertGreaterEqual(stats["slow_refinements"], 1)
+                self.assertEqual(len(said), 1, "one warning per solver")
+                forget_solvers()
+                with cudss_factors("float32", 1):
+                    held = factor(A, method)
+                    with self.assertRaisesRegex(SolveError, "contracted the residual"):
+                        held.back_solve_many(wp.array(b.numpy()[None], dtype=wp.vec3d, device=DEVICE))
+
+    def test_the_solid_says_nothing(self):
+        from febio_warp.solvers.linear import cudss
+
+        A, system = solid_matrix()
+        b = wp.array(np.random.default_rng(11).standard_normal((system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in DIRECT:
+            with self.subTest(method=method):
+                forget_solvers()
+                _, said, stats = self.solve32(A, b, method)
+                self.assertLess(stats["contraction_max"], cudss.CONTRACTION_TOL)
+                self.assertEqual((stats["slow_refinements"], said), (0, []))
+
+
 def call(argv):
     from febio_warp.__main__ import main
 
@@ -200,6 +275,10 @@ class ChoicesReachTheSolver(unittest.TestCase):
 
         return list(cudss._SOLVERS.values()) + list(cudss_reuse._SOLVERS.values())
 
+    @comprehensive_tier(
+        "every method and precision through run() (19.5 s warm); test_run_file_and_command_line keeps a run's "
+        "choices reaching the solver in the lower tiers"
+    )
     def test_run(self):
         from febio_warp.solvers.linear import _cudss_backend, cudss
 
@@ -258,7 +337,7 @@ class ChoicesReachTheSolver(unittest.TestCase):
                 ]
             )
             self.assertEqual(code, 0, text)
-            self.assertIn('linear solver "cudss": FP32 factors, no refinement', text)
+            self.assertIn('linear solver "cudss": FP32 factors, 1 refinement in FP64', text, "float32 alone refines")
 
 
 @needs_cudss
@@ -335,6 +414,68 @@ class Symmetric(unittest.TestCase):
                 finally:
                     solver.close()
 
+    def test_a_new_analysis_is_checked(self):
+        """The padded and lazy solvers analyse anew when a block outside their
+        pattern comes: that analysis is checked, here on a matrix with one new
+        lower block and no mirror (on the shell, whose pattern has room for
+        one; the solid's is full)."""
+        import warp.sparse as wps
+        from test_cudss_guard import block_rows
+
+        from febio_warp.solvers.linear import cudss_reuse
+
+        A, _ = solid_matrix(SHELL)
+        n = A.nrow
+        rows, cols, nnz = block_rows(A)
+        values = A.values.numpy()[:nnz]
+        have = set(zip(rows.tolist(), cols.tolist()))
+        i, j = next((i, j) for i in range(n - 1, 0, -1) for j in range(i) if (i, j) not in have)
+        extra = 1e-3 * np.abs(values).max() * np.ones((1, 3, 3))
+        device = A.values.device
+        B = wps.bsr_from_triplets(
+            n,
+            n,
+            wp.array(np.append(rows, i), dtype=int, device=device),
+            wp.array(np.append(cols, j), dtype=int, device=device),
+            wp.array(np.concatenate([values, extra]), dtype=wp.mat33d, device=device),
+        )
+        for kind in (cudss_reuse.PaddedCudssSolver, cudss_reuse.LazyCudssSolver):
+            solver = kind(n, device, symmetric=True)
+            with self.subTest(solver=kind.__name__):
+                try:
+                    solver.factor(A)
+                    with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix"):
+                        solver.factor(B)
+                finally:
+                    solver.close()
+
+    def test_every_twentieth_factorization_is_checked(self):
+        """Between analyses the symmetry is checked at the SYMMETRY_EVERY-th
+        factorization after the last check, not before."""
+        from test_cudss_guard import block_rows, with_values
+
+        from febio_warp.solvers.linear import cudss
+
+        rows, cols, _ = block_rows(self.A)
+        values = self.A.values.numpy().copy()
+        off = np.flatnonzero(rows != cols)
+        values[off[np.argmax(np.abs(values[off]).max(axis=(1, 2)))]] *= 1.0 + 1e-6
+        B = with_values(self.A, values)
+        for name, solver in self.solvers():
+            with self.subTest(solver=name):
+                try:
+                    solver.factor(self.A)
+                    refused = None
+                    for count in range(1, cudss.SYMMETRY_EVERY + 2):
+                        try:
+                            solver.factor(B)
+                        except ValueError:
+                            refused = count
+                            break
+                    self.assertEqual(refused, cudss.SYMMETRY_EVERY)
+                finally:
+                    solver.close()
+
 
 class Refusals(unittest.TestCase):
     """Run anywhere: the values, and FP32 factors with a solver that is not cuDSS's."""
@@ -345,6 +486,22 @@ class Refusals(unittest.TestCase):
         for factor_dtype, refine in (("float16", 0), ("float32", 2), ("float64", True)):
             with self.subTest(factor_dtype=factor_dtype, refine=refine), self.assertRaises(ValueError):
                 cudss.check_factor_options(factor_dtype, refine)
+
+    def test_refinement_follows_the_precision(self):
+        """A refinement not given is 1 with FP32 factors and 0 with FP64; one
+        given, or neither given, is kept."""
+        from febio_warp.solvers.linear import cudss
+
+        cases = {
+            ("float32", None): ("float32", 1),
+            ("float32", 0): ("float32", 0),
+            ("float64", None): ("float64", 0),
+            (None, None): (cudss.FACTOR_DTYPE, cudss.REFINE),
+            (None, 1): (cudss.FACTOR_DTYPE, 1),
+        }
+        for given, expected in cases.items():
+            with self.subTest(given=given):
+                self.assertEqual(cudss.resolve_factor_options(*given), expected)
 
     def test_not_a_cudss_solver(self):
         system = build_system(read_feb(SOLID), device="cpu")

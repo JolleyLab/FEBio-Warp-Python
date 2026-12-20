@@ -10,7 +10,7 @@ A run file is TOML::
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"
     factor_dtype = "float64"  # "float32": FP32 factors of a cuDSS solver, for exploration; --factor-dtype
-    refine = 0  # 1: one refinement step in FP64 of every cuDSS back-solve; --refine
+    refine = 0  # steps of refinement in FP64 of every cuDSS back-solve, 0 or 1; unset: 1 with float32, 0 with float64; --refine
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump

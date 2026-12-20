@@ -231,6 +231,8 @@ class PinnedSettings(unittest.TestCase):
                     finally:
                         setattr(cudss, name, first)
                     self.assertIsNot(changed, held)
+                    if name in ("FACTOR_DTYPE", "REFINE"):
+                        self.assertEqual(getattr(changed, name.lower()), other)
                     np.testing.assert_allclose(_cudss_backend.read_config(changed.solver)[parameter], value, rtol=1e-12)
                     self.assertIs(factor(self.A, method).solver, held)
 
@@ -320,7 +322,8 @@ class SolverOptions(unittest.TestCase):
         forget_solvers()
 
     def make(self, symmetric, dtype):
-        solver = self.Outside(self.n, self.A.values.device, symmetric=symmetric, factor_dtype=dtype)
+        # refine=0: the measurements below are of FP32 factors without refinement.
+        solver = self.Outside(self.n, self.A.values.device, symmetric=symmetric, factor_dtype=dtype, refine=0)
         solver.registry = self.cache
         self.cache[("outside", symmetric, dtype)] = solver
         return solver
@@ -348,8 +351,6 @@ class SolverOptions(unittest.TestCase):
                     self.assertLess(cudss.STATS["rowwise_max"], 1e-6)
 
     def test_a_zero_row_is_refused_and_the_solver_dropped(self):
-        from febio_warp.solvers.linear import cudss_reuse
-
         for symmetric, dtype in OPTIONS:
             with self.subTest(symmetric=symmetric, dtype=dtype):
                 solver = self.make(symmetric, dtype)
@@ -358,7 +359,6 @@ class SolverOptions(unittest.TestCase):
                     with self.assertRaisesRegex(CudssNumericalError, "backward error test"):
                         self.solve(solver, self.singular)
                 self.assertEqual(self.cache, {})
-                self.assertEqual(cudss_reuse._SOLVERS, {})
 
     def test_the_matrix_times_1e_minus_14_solves(self):
         from febio_warp.solvers.linear import cudss

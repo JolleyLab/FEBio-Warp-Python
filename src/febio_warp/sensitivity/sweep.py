@@ -150,7 +150,13 @@ def main(argv=None):
     # run file (FP64 by default); the gradients after it are solved with the
     # module's setting, FP64 unless changed.
     factor_dtype = (run_file.factor_dtype if run_file is not None else None) or "float64"
-    refine = run_file.refine if run_file is not None and run_file.refine is not None else 0
+    refine = (
+        run_file.refine
+        if run_file is not None and run_file.refine is not None
+        else 1
+        if factor_dtype == "float32"
+        else 0
+    )
     chosen = dict(PRESETS[preset])
     if run_file is not None:
         chosen.update(run_file.choices)

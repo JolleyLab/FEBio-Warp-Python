@@ -39,7 +39,8 @@
     --factor-dtype D  the precision of a cuDSS solver's factors: "float64"
                     (the default) or "float32" (`run(factor_dtype=...)`)
     --refine N      steps of refinement in FP64 of every cuDSS back-solve,
-                    0 (the default) or 1 (`run(refine=...)`)
+                    0 or 1 (`run(refine=...)`); by default 1 with float32
+                    factors and 0 with float64
     --max-records N see --deterministic
     --save FILE     the final displacement, stresses and principal strains,
                     and the iterations per step (.npz)
@@ -84,10 +85,12 @@ def main(argv=None):
     parser.add_argument("--max-records", type=int, default=8)
     parser.add_argument("--cudss-deterministic", action="store_true")
     parser.add_argument("--factor-dtype", default="float64", choices=["float64", "float32"])
-    parser.add_argument("--refine", type=int, default=0, choices=[0, 1])
+    parser.add_argument("--refine", type=int, default=None, choices=[0, 1])
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
     args = parser.parse_args(argv)
+    if args.refine is None:
+        args.refine = 1 if args.factor_dtype == "float32" else 0
 
     wp.config.quiet = True
     if args.deterministic:
