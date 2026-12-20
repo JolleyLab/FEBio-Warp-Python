@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Smooth measures of contact, for objectives (coaptation of valve leaflets).
 
-TEMPLATE (contact in a run, November 2026). Structure for discussion, not final.
 Design note: docs/design/contact_in_run.md, piece 7 of its plan.
 
 FEBio counterpart

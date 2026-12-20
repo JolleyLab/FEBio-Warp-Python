@@ -280,7 +280,7 @@ class Project134(unittest.TestCase):
         # The contact area is another measure in the two models: the smooth
         # form does not count the pairs between nearby points of one leaflet
         # that FEBio's w_tol leaves active (docs/design/contact_in_run.md,
-        # section 6; on P2Prolapse_Mitral 74.0 against 91.6). Measured: 74.70
+        # decision K6; on P2Prolapse_Mitral 74.0 against 91.6). Measured: 74.70
         # against FEBio's 95.25, a ratio of 0.784. Held to that ratio within
         # 0.03.
         area = float(measures["ContactLeaflet.contact area"][0])

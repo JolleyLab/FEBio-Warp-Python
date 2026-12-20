@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """FEBio's `edge-to-surface contact potential`, as a term of the run path.
 
-TEMPLATE (device foundations, November 2026). Design note:
-docs/design/contact_in_run.md.
+Design note: docs/design/contact_in_run.md, section 9a.
 
 FEBio counterpart
     FEEdgeToSurfaceContactPotential, a surface constraint of the Constraints
     section (FENLConstraint): an edge list against a surface, with the law
     of the contact potential.
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEEdgeToSurfaceContactPotential.cpp
-    Read at commit e4df3f8 (4.13.0), and at a2a2bdac (develop, December 3,
-    2026), which changed it as below.
+    Read at commit e4df3f8 (4.13.0), and at a2a2bdac (develop), which
+    changed it as below.
 
         <constraint type="edge-to-surface contact potential" surface="S">
             <kc>, <p>, <R_in>, <R_out>, <R0_min>, <w_tol>
