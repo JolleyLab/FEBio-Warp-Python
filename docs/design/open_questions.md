@@ -27,7 +27,7 @@ In order of priority. The cuDSS team has answered the earlier requests (1 to 10)
 
 | # | Request or question | Status |
 | --- | --- | --- |
-| 14 | A few new blocks on existing factors. With the analysis made only when a nonzero block falls outside the pattern ([linear_solve.md](linear_solve.md#lazy-analysis-and-the-neighbour-pattern)), successive patterns of the mitral closure (44,646 unknowns, 2.36 million nonzeros) still differ by a few blocks at a time, and each such change costs an analysis. We understand that an analysis cannot be updated. Is there a way to carry a few new blocks as a low-rank correction on existing factors, inside cuDSS or, as we read it, by a Woodbury solve built on the solve phase with several right-hand sides? Contact, fracture and adaptive codes may share this shape | Open |
+| 14 | A few new blocks on existing factors. With the analysis made only when a nonzero block falls outside the pattern ([linear_solve.md](linear_solve.md#lazy-analysis-and-the-neighbour-pattern)), successive patterns of the mitral closure (44,646 unknowns, 2.36 million nonzeros) still differ by a few blocks at a time, and each such change costs an analysis. We understand that an analysis cannot be updated. Is there a way to carry a few new blocks as a low-rank correction on existing factors, inside cuDSS or, as we read it, by a Woodbury solve built on the solve phase with several right-hand sides? Contact, fracture and adaptive codes may share this shape | Held: measured, a few percent of the closure; see "Held" |
 | 12 | With the matching off, is the analysis (reordering and symbolic factorization) a function of the pattern alone, so that one analysis serves every matrix of its pattern whatever the values? We rely on it, measured but not documented | Not sent yet |
 | 11 | With the matching off, a singular matrix is factored with its zero pivot perturbed (near the pivot epsilon, 1e-13 in FP64) and the solve returns a finite, wrong answer. Is the count of perturbed pivots of a factorization (`npivots`) the intended way to tell a singular matrix from a regular one in that setting? We test each solution's row-wise backward error instead, and count the pivots ([linear_solve.md](linear_solve.md), "Every direct back-solve is tested") | Not sent yet |
 | 13 | The pivot epsilon reads -1 before the factorization and 1e-13 after it (FP64; 1e-5 for FP32). Is -1 "the default for the precision", resolved at the factorization, and is it absolute, as we read the documentation? We pin 1e-13 and 1e-5 ([linear_solve.md](linear_solve.md), "Every cuDSS setting is pinned") | Not sent yet |
@@ -48,10 +48,19 @@ Each note ends with its decision points; the [index](README.md) lists them by ar
 | --- | --- | --- | --- | --- |
 | P1 (also ST1). How a new term enters the system | Edit shared functions per term; or a registry | Shared functions | Steve, Jeff, Warp team | [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system), [steps.md](steps.md#8-what-a-later-move-to-a-registry-would-touch) |
 
+
+## Held
+
+Measured and set aside, each with the condition that reopens it; and what waits to be said.
+
+- **cuDSS's transpose solve for the adjoint** ([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)): built and measured on a branch at `f2aafcd`, the same gradients, no gain on the reverse sweep of the open mitral closure, not merged. Reopen when forward sensitivities and the adjoint are wanted from one factorization at the same state, when many adjoint right-hand sides are solved against held factors, or for a tangent whose pattern is not symmetric (friction, FEBio's nonsymmetric options).
+- **A Woodbury correction for blocks outside the analysed pattern** (question 14; [record](../../findings/2026-12-20_woodbury-out-of-pattern.md)): reopen only if later timings show the analyses that contact causes above about 25 % of the closure's time, with back-solves measured as cheap.
+- **The explicit one-point rule of tet4** (`elements/fem_domain.py`, NVIDIA/warp#2459): drop it, and its comment, when the Warp pin moves past 1.20.1 to a release with the fix.
+- **For the cuDSS and Warp teams, held until the speed work ends**: their answer on the transpose solve was right (it works through the bindings' configuration on the pinned versions, FP32 factors included), with nothing to request.
+
 ## Next in line
 
 One line each; the evidence is in the linked note.
 
-- cuDSS: whether the transpose solve is supported on factors of a matrix given in single precision; we will try it first.
 - Warp 4: a step bound that prevents pass-through, or a continuous collision query, in a form another solver could call ([linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves), item (e)).
 - FEBio 27: whether `node_reloc` of `tied-node-on-facet` is meant to leave the solids strained against the moved nodes; refused here until answered ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)).
