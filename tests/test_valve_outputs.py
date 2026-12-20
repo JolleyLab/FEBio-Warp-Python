@@ -1,7 +1,7 @@
 """The outputs the open mitral closure input asks for, against FEBio's own
 plot file and log data on a small case.
 
-TEMPLATE (output registry, November 2026). The case is `vo_fold_with_chords`
+The case is `vo_fold_with_chords`
 of references/small_problems: a folded strip of quad4 shells in contact with
 itself under the contact potential, with three springs in two discrete sets,
 and the Output section of P2Prolapse_Mitral.feb (FEBio model repository,

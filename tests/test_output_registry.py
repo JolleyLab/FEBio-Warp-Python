@@ -1,7 +1,7 @@
 """The output registry: FEBio's plot variable names, their types, and that
 the plot file writer and the coverage report read one table.
 
-TEMPLATE (output registry, November 2026). What is covered:
+What is covered:
 
     FEBio       the dictionary of FEBio's own plot file for
                 `vo_fold_with_chords` of references/small_problems (FEBio

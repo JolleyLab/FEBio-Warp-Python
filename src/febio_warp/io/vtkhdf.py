@@ -30,9 +30,11 @@ cell array has a value for every cell, so three things are arranged here:
                         line cell after the cells of the parts, numbered as
                         FEBio numbers the elements of its discrete domains,
                         so that `discrete element force` has cells to be on
-    one number per      not written: `contact area` (FEBio's format
-    surface             FMT_REGION) has no cell to sit on. It is in the plot
-                        file and in the log data
+    one number per      not written: a variable of FEBio's format
+    surface or body     FMT_REGION (`contact area`, `contact force`,
+                        `surface reaction force`, the rigid body
+                        variables) has no cell to sit on. It is in the
+                        plot file
     no data             a requested variable the results do not hold (see
                         `produced` in output/registry.py) is not written
 
@@ -121,8 +123,8 @@ def write_vtkhdf(model: Model, results: Results, path, axial_force: bool = False
     types, offsets, conn, elem_ids, part = flat_cells(model, springs=True)
     owners, facets, _ = _cell_layout(model)
     # A variable the results hold no data for is not written, and neither is
-    # one with a single number per surface (FMT_REGION, `contact area`): it
-    # has no cell to sit on. That number is in the plot file and the log.
+    # one with a single number per surface or body (FMT_REGION): it has no
+    # cell to sit on. That number is in the plot file.
     variables = [(v, per_state) for v, per_state in produced(model, results) if v.fmt != FMT_REGION]
     points = np.ascontiguousarray(model.mesh.nodes, dtype=np.float64)
     nsteps, npts, ncells = len(results.states), len(points), len(types)

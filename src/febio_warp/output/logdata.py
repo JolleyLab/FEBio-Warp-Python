@@ -1,7 +1,6 @@
 """Log data: FEBio's <logfile> records, written as FEBio writes them.
 
-TEMPLATE (output registry, November 2026). Structure for discussion, not
-final. Design note: docs/design/output.md.
+Design note: docs/design/output.md.
 
 FEBio counterpart
     The data records of FECore (DataRecord and NodeDataRecord,
