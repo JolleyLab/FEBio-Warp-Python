@@ -74,8 +74,13 @@ The requests are numbered as in [cudss_needs.md, section 3](cudss_needs.md#3-wha
 | 7 | The cost of a solve on existing factors, and several right-hand sides per call. Since November 30 also: could `reset_operands` take a right-hand side with another number of columns, so that factors made for a vector serve a matrix ([linear_solve.md](linear_solve.md#factor-and-back-substitute-as-two-calls))? | Open |
 | 8 | The deterministic mode of cuDSS is reachable only through `nvmath.bindings.cudss`. Could `DirectSolver` expose it? ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run)) | Open |
 | 9 | Factors stored in single precision (cuDSS 1.0): with a quasi-Newton strategy the factors are an approximation, so cheaper ones may do. Not tried, for the reason of request 2 ([linear_solve.md](linear_solve.md#what-warp-and-cudss-offer-for-this-as-surveyed)) | Open |
+| 10 | The matching (cuDSS 1.0's default AUTO, MAX_DIAG_PRODUCT for a general matrix): it needs the values at the analysis. Is its permutation and scaling meant to be kept for every later factorization of the same solver, as we measured, rather than computed again? An analysis made on a singular matrix (a zero block row) then returned a non-finite solution for every regular matrix of the pattern, which a new solver solved to round-off ([restart.md](restart.md), R11) | Not sent yet |
+| 11 | With the matching off, a singular matrix is factored with its zero pivot perturbed (near the pivot epsilon, 1e-13 in FP64) and the solve returns a finite, wrong answer. Is the count of perturbed pivots of a factorization (`npivots`) the intended way to tell a singular matrix from a regular one in that setting? We test each solution's row-wise backward error instead, and count the pivots ([linear_solve.md](linear_solve.md), "Every direct back-solve is tested") | Not sent yet |
+| 12 | With the matching off, is the analysis (reordering and symbolic factorization) a function of the pattern alone, so that one analysis serves every matrix of its pattern whatever the values? We rely on it, measured but not documented | Not sent yet |
+| 13 | The pivot epsilon reads -1 before the factorization and 1e-13 after it (FP64; 1e-5 for FP32). Is -1 "the default for the precision", resolved at the factorization, and is it absolute, as we read the documentation? We pin 1e-13 and 1e-5 ([linear_solve.md](linear_solve.md), "Every cuDSS setting is pinned") | Not sent yet |
 
-Requests 8 and 9 came up after `cudss_needs.md` was written and are not yet in it.
+
+Requests 8 and 9 came up after `cudss_needs.md` was written and are not yet in it; 10 to 13 come from the cuDSS 1.0 move of December 2026 and are drafted, not sent: they go when the series that pinned the settings is in.
 
 ## 3. For the Warp team
 
