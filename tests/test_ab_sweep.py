@@ -210,11 +210,20 @@ class Spread(unittest.TestCase):
 
 class Arguments(unittest.TestCase):
     def test_set_splits_choices_solver_and_module_settings(self):
-        chosen, solver, modules = ab_sweep.split_settings(
-            ["contact=febio", "linear_solver=cudss-lazy", "solvers.linear.cudss.MATCHING=AUTO", "beam_retry=febio"]
+        chosen, options, modules = ab_sweep.split_settings(
+            [
+                "contact=febio",
+                "linear_solver=cudss-lazy",
+                "factor_dtype=float32",
+                "refine=1",
+                "solvers.linear.cudss.MATCHING=AUTO",
+                "beam_retry=febio",
+            ]
         )
         self.assertEqual(chosen, {"contact": "febio", "beam_retry": "febio"})
-        self.assertEqual(solver, "cudss-lazy")
+        # The arguments of run, not run choices: what a linear preset expands to.
+        self.assertEqual(options, {"linear_solver": "cudss-lazy", "factor_dtype": "float32", "refine": 1})
+        self.assertEqual(ab_sweep.split_settings([])[1], {"linear_solver": "auto"})
         self.assertEqual(modules, {"solvers.linear.cudss.MATCHING": "AUTO"})
         self.assertEqual(ab_sweep.split_settings(["x=1.5"])[0], {"x": 1.5})
 

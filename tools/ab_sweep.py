@@ -20,8 +20,10 @@ run
     and why), and with the arm's settings on top:
 
     --set KEY=VALUE   a run choice (`analysis/choices.py`, as `build_system`
-                      takes it); `linear_solver` (as `run` takes it; the
-                      default is "auto", the direct solve of the device); or
+                      takes it); an argument of `run` (`RUN_OPTIONS`:
+                      `linear_solver`, "auto" by default, the direct solve of
+                      the device; `factor_dtype`; `refine`), so that a named
+                      linear setting is a list of these pairs; or
                       a module setting of the package, by its dotted path
                       under `febio_warp`, for example
                       `solvers.linear.cudss.MATCHING=AUTO`. VALUE is read as
@@ -122,20 +124,27 @@ def parse_value(text):
         return text
 
 
+#: The --set keys that are arguments of `run` (analysis/steps.py), not run choices of `build_system`:
+#: the linear solver and its options. A named set of them (a linear preset) is a list of --set pairs.
+RUN_OPTIONS = ("linear_solver", "factor_dtype", "refine")
+
+
 def split_settings(pairs):
-    """`--set` pairs as (run choices, linear solver, {dotted module path: value})."""
-    chosen, modules, solver = {}, {}, "auto"
+    """`--set` pairs as (run choices, {argument of run: value}, {dotted module path: value}).
+
+    The arguments of run (RUN_OPTIONS) always include linear_solver, "auto" unless set."""
+    chosen, modules, options = {}, {}, {"linear_solver": "auto"}
     for pair in pairs:
         if "=" not in pair:
             raise SystemExit(f"ab_sweep: --set takes KEY=VALUE, got {pair!r}")
         key, value = pair.split("=", 1)
-        if key == "linear_solver":
-            solver = value
+        if key in RUN_OPTIONS:
+            options[key] = value if key == "linear_solver" else parse_value(value)
         elif "." in key:
             modules[key] = parse_value(value)
         else:
             chosen[key] = parse_value(value)
-    return chosen, solver, modules
+    return chosen, options, modules
 
 
 def _stats(module_name):
@@ -158,7 +167,8 @@ def one(path, device, state, pairs):
     from febio_warp.solvers.linear import warp_linear
     from febio_warp.solvers.nonlinear import newton
 
-    chosen, solver, modules = split_settings(pairs)
+    chosen, options, modules = split_settings(pairs)
+    solver = options["linear_solver"]
     for dotted, value in modules.items():
         name, attribute = dotted.rsplit(".", 1)
         module = importlib.import_module(f"febio_warp.{name}")
@@ -179,6 +189,7 @@ def one(path, device, state, pairs):
         system = build_system(model, device=device, **chosen)
     out["choices"] = {k: v for k, v in dict(system.choices).items() if isinstance(v, (str, int, float, bool))}
     out["linear_solver"] = warp_linear.resolve(solver, system.device, warn=False)
+    out["run_options"] = options
     newton.reset_stats()
     warp_linear.reset_stats()
     for name in ("cudss", "cudss_reuse"):
@@ -196,7 +207,7 @@ def one(path, device, state, pairs):
     start = time.perf_counter()
     results = None
     try:
-        results = run(system, log=log, linear_solver=solver)
+        results = run(system, log=log, **options)
         out["outcome"] = "finished"
     except Exception as err:  # a run that stops is a result too
         out.update(outcome="stopped", stopped=f"{type(err).__name__}: {err}"[:300])
