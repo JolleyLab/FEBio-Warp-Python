@@ -1,6 +1,5 @@
 """Implicit dynamics: FEBio's time integration, on the device.
 
-TEMPLATE (dynamics draft, November 2026). Structure for discussion, not final.
 Design note: docs/design/dynamics.md.
 
 FEBio counterpart
@@ -41,8 +40,9 @@ alpha_f below 1 (generalized alpha, and the midpoint rule at 1/2)
     (State.u_alpha, State.v_alpha, State.domain_u). At alpha_f = 1 nothing
     is formed and every term reads what it read before.
 
-Reserved
-    Rigid body inertia. Initial velocities.
+Elsewhere
+    Rigid body inertia (constraints/rigid_system.py); initial velocities
+    (analysis/initial.py).
 """
 
 from __future__ import annotations

@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small checks of the pieces of a dynamic step, with closed forms.
 
-DRAFT (dynamics template, November 2026).
-
 No FEBio result is needed here: the mass has closed forms, the parameter rules
 are FEBio's source, and a body that nothing holds moves in a way the time
 integration scheme reproduces exactly. The comparisons with FEBio runs are in

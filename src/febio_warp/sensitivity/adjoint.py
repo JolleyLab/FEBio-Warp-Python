@@ -1,6 +1,6 @@
 """Gradients of an output with respect to parameters, through equilibrium.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
+Design note: docs/design/sensitivity.md.
 
 FEBio counterpart: none. This is the addition.
 
@@ -364,7 +364,7 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
 
 
 def _active_tape():
-    # Warp 1.19 has no public way to ask whether a tape is recording.
+    # Warp 1.20.1 has no public way to ask whether a tape is recording.
     try:
         return wp._src.context.runtime.tape
     except AttributeError:

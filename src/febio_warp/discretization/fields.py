@@ -1,6 +1,6 @@
 """Field table: the unknowns of a model, numbered by (node, variable).
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
+docs/design/run_path.md, section 4.
 
 FEBio counterpart
     DOFS and FEBioMech::GetVariableName register variables by name
@@ -31,9 +31,9 @@ Several steps
     current step, which `set_step` changes. With one step there is one, and
     nothing else differs. docs/design/steps.md.
 
-Reserved, not implemented
-    "rotation" (beams) and rigid-body variables fit the same table. Their
-    update is not additive, which is why `UPDATE_RULE` exists.
+Variables that do not add
+    "rotation" (beam nodes) composes within a time step; `UPDATE_RULE`
+    gives the rule per variable.
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ COMPONENT = {
     "w": ("rotation", 2),
 }
 # How a solution increment is applied to each variable. The Newton loop looks
-# the rule up instead of assuming addition; "rotation" would compose through
+# the rule up instead of assuming addition; "rotation" composes through
 # the exponential map, as FEElasticBeamDomain does.
 #
 # "rotation": the entry holds FEBio's nodal rotation vector. Within a time

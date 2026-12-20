@@ -478,7 +478,7 @@ class LazyCudssSolver(PaddedCudssSolver):
 
     Measured (docs/design/linear_solve.md, section 6): on two public valve
     inputs with smooth contact, 0.76-0.87 of the wall time of "cudss"; on the
-    TPVR baseline of FEBio model repository project 152, with the
+    project 152 baseline of the FEBio model repository, with the
     "neighbours" contact pattern, 99 analyses in place of 1,088 and 0.43 of
     the wall time, with the same steps, iterations and end state."""
 

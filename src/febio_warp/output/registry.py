@@ -1,8 +1,7 @@
 """Output registry: FEBio's plot variable names, how each is typed, and
 the producer that returns it.
 
-TEMPLATE (output registry, November 2026). Structure for discussion, not
-final. Design note: docs/design/output.md.
+Design note: docs/design/output.md.
 
 FEBio counterpart
     The plot variable classes of FEBioMech/FEBioMechPlot.h, registered by

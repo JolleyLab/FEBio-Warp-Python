@@ -75,11 +75,11 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Several analysis steps | [steps.md](steps.md) | [ST1 to ST6](steps.md#7-decision-points) | Built |
 | Constraints | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Built |
 | Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R12](rigid_bodies.md#10-decision-points) | Built: the wall, bodies with open components, the lock and revolute joint. Not built: other connectors |
-| Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Template on `main` |
+| Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Built |
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
-| Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#11-forward-sensitivities), [G1 to G5](sensitivity.md#12-reach-and-coloring-as-a-shared-tool), [H1 to H3](sensitivity.md#13-a-fit-with-the-jacobian) | Built |
+| Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S13](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#6-decision-points), [G1 to G5](sensitivity.md#6-decision-points), [H1 to H3](sensitivity.md#6-decision-points) | Built |
 | Verification against FEBio | [verification.md](verification.md) | [V1 to V6](verification.md#8-decision-points) | Built: references, suite and model-repository comparisons. Not built: a field runner on the run path |
-| Test tiers (`ci`, `quick`, `comprehensive`, `all`) and runs by area | [testing.md](testing.md) | [TT1 to TT8](testing.md#6-decision-points) | Built |
+| Test tiers (`ci`, `quick`, `comprehensive`, `all`) and runs by area | [testing.md](testing.md) | [TT1 to TT11](testing.md#6-decision-points) | Built |
 
 Notes describing the pilot phase are in [`pilots/docs/`](../../pilots/docs/).

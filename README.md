@@ -73,9 +73,9 @@ solution, and the run logs which it used.
 | Linear preset | What it is | For |
 |---|---|---|
 | `fp64` | The solve of a run without one: `"auto"` (cuDSS on a GPU where it is installed, SciPy's sparse LU on the CPU), FP64 factors. | Results to report. Runs on a CPU as well. |
-| `fp64-lazy` | cuDSS with the analysis kept while every block outside its pattern is zero (`"cudss-lazy"`), on the wider contact pattern (`"neighbours"`), FP64 factors. Exact: the same matrix and the same run. | The same results, faster where contact changes the pattern often. Valve closures with smooth contact ran in 0.76 to 0.87 of the time of `"cudss"`; the open TPVR baseline in 0.43, with 99 analyses for 1,088. |
-| `fp32-copy-fp64-refine` | The same with FP32 factors of a copy of the matrix, and one refinement step with an FP64 residual. | Exploration only. 3 to 11 % faster than FP64 on the four applications measured, with the same counts. On a thin-shell tangent of condition about 1e8, a solve with one refinement was 20 % from the FP64 solution. |
-| `fp32-copy-fp64-auto` | The same with the refinement repeated until its error estimate is within 1e-6, and FP64 factors for the rest of the run where it stalls. | Exploration only. It guards accuracy; it was not faster than FP64 on the applications measured. |
+| `fp64-lazy` | cuDSS with the analysis kept while every block outside its pattern is zero (`"cudss-lazy"`), on the wider contact pattern (`"neighbours"`), FP64 factors. Exact: the same matrix and the same run. | The same results, faster where contact changes the pattern often: the baseline of model repository project 152 ran in 0.43 of the time of `"cudss"`. |
+| `fp32-copy-fp64-refine` | The same with FP32 factors of a copy of the matrix, and one refinement step with an FP64 residual. | Exploration only: a little faster than FP64, and the backward error test does not bound the forward error on an ill-conditioned tangent. |
+| `fp32-copy-fp64-auto` | The same with the refinement repeated until its error estimate meets a tolerance, and FP64 factors for the rest of the run where it stalls. | Exploration only. It guards accuracy, not speed. |
 
 A setting given by itself comes over the preset: `--linear-solver`, `--contact-pattern`, `--factor-dtype` and
 `--refine`, or the same keys in a run file. The other cuDSS methods (`"cudss"`, `"cudss-padded"`,

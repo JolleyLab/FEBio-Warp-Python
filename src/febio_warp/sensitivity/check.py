@@ -1,6 +1,6 @@
 """Finite-difference check of adjoint gradients, for any system.
 
-TEMPLATE (run path draft, November 2026).
+Design note: docs/design/sensitivity.md, section 2.
 
 Every term lists its differentiable parameter arrays (`Term.parameters()`).
 This check walks all of them, so a new term is covered by the same call

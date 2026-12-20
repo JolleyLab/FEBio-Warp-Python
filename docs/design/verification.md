@@ -177,7 +177,7 @@ Where the comparison is to FEBio's convergence tolerance and not to round-off, t
   An allowance holds where round-off moves a decision: 2 iterations on every device for FEBio's
   strategy (`ITERATION_SLACK_WITH_UPDATES`); for `sh58`, 2 on CPU and 24 on CUDA, with a norm limit
   of 2.5e-4 on CUDA, because the residual is summed by many threads in an order that varies
-  ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run) has the distribution and the
+  ([linear_solve.md](linear_solve.md#repeatability-from-run-to-run) has the range and the
   cause; row 7a of [deviations.md](deviations.md)). For `di03` and `mi31` the iteration count is not
   asserted, as FEBio's own builds differ from each other there (`ROUND_OFF`).
 - **A zero solution.** `sh52` and `mi16` end at zero, so the stored norm is what FEBio's iteration

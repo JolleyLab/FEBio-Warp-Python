@@ -1,8 +1,7 @@
 """The run path: build a system from a Model, then drive it through its steps.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
-It runs the same inputs as the fixture of pull request 5 (analysis/static.py)
-and is checked against it and against the stored FEBio results.
+It runs the same inputs as the fixture of analysis/static.py and is checked
+against it and against the stored FEBio results.
 
 FEBio counterpart
     FEModel::Init builds the domains and numbers the equations; FEAnalysis
@@ -962,8 +961,8 @@ def build_system(
     """Check coverage, then build the field table and the term list.
 
     Raises CoverageError, carrying the report, if the model needs a feature
-    that is not supported. The coverage rules are those of pull request 5,
-    extended by what this run path adds (loads, tet4).
+    that is not supported. The coverage rules are those of the fixture
+    (analysis/static.py), extended by what this run path adds.
 
     Where this code has a form of its own beside FEBio's, one argument per
     area chooses, with FEBio's behavior as one of its values
@@ -2170,7 +2169,7 @@ def run(
         raise ValueError("run: results must be empty; the run fills it")
     else:
         results.log_states = []
-    # The converged States, kept only when asked for (D6 of Handoff BG):
+    # The converged States, kept only when asked for (restart.md, D6):
     # without them the run holds the last one, `last`.
     states = [] if keep_states else None
     resumed = check_start(system, start) if start is not None else None
@@ -2468,8 +2467,8 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             # Taken where FEBio writes its dump (CB_MAJOR_ITERS): before the
             # controller chooses the next step size. At every converged time
             # step, so that the last converged State of a run that stops has
-            # one (D5 of Handoff BG); with PLOT_MUST_POINTS the kept list
-            # holds the must points, as before.
+            # one (restart.md, D5); with PLOT_MUST_POINTS the kept list
+            # holds the must points.
             state.restart = restart_record(system, completed, iterations, tend, controller)
             converged(state, not must_only or at_must)
             if controller is not None:

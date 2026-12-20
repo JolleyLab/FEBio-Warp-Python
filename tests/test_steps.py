@@ -2,31 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """Several analysis steps in a run (docs/design/steps.md).
 
-DRAFT (several steps, November 2026).
-
-    FEBio test suite, ms01, ms02, ms03, ms05 (commit 986005f)
-        Step 1 static, with a load or a condition declared in the step;
-        step 2 dynamic, with it gone. Compared with the suite's stored
-        values. FEBio ran them with BFGS (max_ups 10), so with FEBio's
-        strategy (nonlinear="input") the time steps and the iteration counts
-        are FEBio's and the solution norm agrees far inside the convergence
-        tolerance; with full Newton (nonlinear="newton") the time steps are FEBio's
-        and the norm agrees to that tolerance (dtol 1e-3, over a free
-        vibration that keeps what each time step leaves).
-    Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built on
-    without MKL; references/small_problems, with the hash of each input)
-        sh_two_step_pressure  a Lee-Sacks shell patch: an edge released and a
-                              nodal force declared in step 2
-        bk_two_step_fix       one hex8: conditions that overlap, and a fixed
-                              condition that starts in step 2 and returns
-                              its face to zero
-        bk_two_step_contact   a contact potential declared in step 2
-        FEBio writes its log with 12 digits; where a comparison is to FEBio's
-        convergence tolerance and not to round-off, the test says so.
-    One step split into two
-        No FEBio reference is needed: the result must equal the one-step
-        run, and the gradient the one-step gradient.
-    Gradients across a step boundary, against central differences.
+FEBio test suite, ms01, ms02, ms03, ms05 (commit 986005f)
+    Step 1 static, with a load or a condition declared in the step;
+    step 2 dynamic, with it gone. Compared with the suite's stored
+    values. FEBio ran them with BFGS (max_ups 10), so with FEBio's
+    strategy (nonlinear="input") the time steps and the iteration counts
+    are FEBio's and the solution norm agrees far inside the convergence
+    tolerance; with full Newton (nonlinear="newton") the time steps are FEBio's
+    and the norm agrees to that tolerance (dtol 1e-3, over a free
+    vibration that keeps what each time step leaves).
+Three generated inputs, against FEBio 4.13.0 (commit e4df3f8, built
+without MKL; references/small_problems, with the hash of each input)
+    sh_two_step_pressure  a Lee-Sacks shell patch: an edge released and a
+                          nodal force declared in step 2
+    bk_two_step_fix       one hex8: conditions that overlap, and a fixed
+                          condition that starts in step 2 and returns
+                          its face to zero
+    bk_two_step_contact   a contact potential declared in step 2
+    FEBio writes its log with 12 digits; where a comparison is to FEBio's
+    convergence tolerance and not to round-off, the test says so.
+One step split into two
+    No FEBio reference is needed: the result must equal the one-step
+    run, and the gradient the one-step gradient.
+Gradients across a step boundary, against central differences.
 """
 
 import copy

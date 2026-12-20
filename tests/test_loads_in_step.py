@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A load written inside the single step of a model.
 
-DRAFT (run path template, November 2026).
-
 FEBio activates such a load when the step starts (FEAnalysis::Activate). With
 one step that is the whole analysis, so it is built as a load of the model.
 """

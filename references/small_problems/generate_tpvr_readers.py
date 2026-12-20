@@ -1,7 +1,7 @@
 """Three readings the TPVR inputs of model repository project 152 need, written by generate.py.
 
 The inputs of "TPVR RVOT Sensitivity Analysis and Transannular Patch
-Positioning" (Handoff AD) give their vessel as uncoupled Holzapfel-Gasser-Ogden
+Positioning" give their vessel as uncoupled Holzapfel-Gasser-Ogden
 with `pressure_model` "default" and `<mat_axis type="local">` 0,0,0, which
 per-element `<ElementData type="mat_axis">` records replace, and run three
 steps with `plot_level` PLOT_STEP_FINAL and `output_level` OUTPUT_FINAL. The

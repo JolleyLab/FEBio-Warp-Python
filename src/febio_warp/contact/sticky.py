@@ -171,15 +171,15 @@ Compared with FEBio, and not
 
 Gradients
     Between attachment events the term is a set of linear springs and its
-    tangent is exact. The adjoint holds the attachments of each kept State
-    as the forward run found them, and with AUGLAG its multipliers too
+    tangent is exact. The adjoint gives it the attachments of each kept
+    State from the State's restart record, before and after `update`
     (contact/anchored.py, "Gradients", `set_restart_data`;
     sensitivity/adjoint.py, `hold_history`), and refuses a State without
-    its restart record. That is the gradient of the equilibrium with the
-    attachments held, which is not the derivative of the run, since where a
-    node attaches moves with a parameter
-    (tests/test_gradients_through_anchors.py); checked on the penalty form.
-    The forward sweep refuses the term.
+    its restart record. That is the gradient of the model with the grasp
+    as found, not of the run, whose attachments move with the parameter
+    (tests/test_gradients_through_anchors.py, on the penalty form). With
+    AUGLAG the multipliers are restored with the attachments and held the
+    same way; no test checks that case. The forward sweep refuses the term.
 """
 
 from __future__ import annotations

@@ -36,8 +36,8 @@ In order of priority. The cuDSS team has answered the earlier requests (1 to 10)
 | # | Question | Where | Status |
 | --- | --- | --- | --- |
 | 1 | How should a new term enter the system: is a registry keyed by FEBio's type names the structure to choose, and is there a Warp or Newton convention it should follow? | [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | Open |
-| 3 | Double precision in `wp.Mesh` and `wp.Bvh` queries | [linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves), item (d) | Open |
-| 2 | Incremental assembly: adding or removing a few blocks of a `BsrMatrix` without sorting all triplets, or summing two block matrices of fixed patterns through a map | [linear_solve.md, item (a)](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves) | Open |
+| 3 | Double precision in `wp.Mesh` and `wp.Bvh` queries | The facet search of contact (`contact/search.py`) | Open |
+| 2 | Incremental assembly: adding or removing a few blocks of a `BsrMatrix` without sorting all triplets, or summing two block matrices of fixed patterns through a map | [linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves) | Open |
 
 ## 4. Decisions for reviewers
 
@@ -61,5 +61,7 @@ Measured and set aside, each with the condition that reopens it; and what waits 
 
 One line each; the evidence is in the linked note.
 
-- Warp 4: a step bound that prevents pass-through, or a continuous collision query, in a form another solver could call ([linear_solve.md](linear_solve.md#a-pattern-that-only-grows-and-factors-reused-across-solves), item (e)).
+- Warp 4: a step bound that prevents pass-through, or a continuous collision query, in a form another solver could call (the contact step rule, [contact_in_run.md](contact_in_run.md)).
+- FEBio 9: whether a `zero displacement` that starts in a later step is meant to return its components to zero, and overlapping conditions to follow the order of activation; followed here ([steps.md](steps.md#7-decision-points), ST3, ST5).
+- FEBio 41: three Newton tangents of FEBio 4.13.0 at alpha_f below 1 are not derivatives (the shell's shape gradients of the end of the step, alpha_f squared on the three-field dilatational stiffness, the three-field midpoint rule); with `max_refs` 25 FEBio stops on reformations in small inputs. Intended? Followed here ([dynamics.md](dynamics.md), section 12).
 - FEBio 27: whether `node_reloc` of `tied-node-on-facet` is meant to leave the solids strained against the moved nodes; refused here until answered ([contact.md](contact.md#tied-contact-node-on-facet-penalty-form)).

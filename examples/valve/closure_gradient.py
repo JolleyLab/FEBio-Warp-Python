@@ -18,8 +18,8 @@ self-contact, dynamic. Here it runs with the smooth contact tier
 
 Along the way the calls to cuDSS are counted and timed: how often the
 pattern of the matrix changed and the analysis was repeated, and the time
-in analysis against factorization and solve. docs/design/linear_solve.md,
-section 6, reads these numbers.
+in analysis against factorization and solve (docs/design/linear_solve.md,
+section 6, "cuDSS on the device").
 
     uv run examples/valve/closure_gradient.py [device] [ascent steps] [largest change of a rest length per step]
 

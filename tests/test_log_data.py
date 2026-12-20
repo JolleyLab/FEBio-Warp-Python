@@ -1,6 +1,6 @@
 """Log data: FEBio's <logfile> records, written as FEBio writes them.
 
-TEMPLATE (output registry, November 2026). What is covered:
+What is covered:
 
     format      a row as FEBio prints it: 12 significant digits, the
                 delimiter, and the `format` attribute with its 6 digits

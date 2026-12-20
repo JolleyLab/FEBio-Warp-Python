@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The field table per analysis step (discretization/fields.py, StepFields).
 
-DRAFT (several steps, November 2026; docs/design/steps.md).
+Design note: docs/design/steps.md.
 
 The state of every component in every step, laid on the entries from the
 activity table of the model (model/activity.py, tested in test_activity.py

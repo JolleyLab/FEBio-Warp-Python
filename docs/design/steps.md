@@ -1,366 +1,265 @@
 # Several analysis steps, with activation by step
 
-**What is built.** The steps of a model run in sequence, the four two-step problems of the suite take FEBio's time steps and iterations, and the generated two-step inputs agree with FEBio ([section 12](#12-what-was-built-and-measured)). Section 7 gives the outcome of each decision. It takes over the "Steps" row of [dynamics.md](dynamics.md#4-proposed).
-
-**Scope.** Running the steps of a FEBio input in sequence, as FEBio does: each step with its own `Control`, and with the boundary conditions, loads, interfaces and constraints declared inside it active only while it runs. Every repair in the valve inputs is a sequence of steps, and `Dilation_Mitral.feb` declares an interface inside its step. Out of scope: rigid bodies and their per-step conditions, linear constraints, mesh adaptors, restarts.
-
-**The rule followed.** FEBio decides what a step means. The internals are arranged for Warp: one system on the device for the whole run, a mask and a set of active terms per step, and a State handed from one step to the next.
-
-**What this rests on.** FEBio's source at `e4df3f8`, read for this note: `FECore/FEAnalysis.cpp`, `FECore/FEModel.cpp`, `FECore/FEFixedBC.cpp`, `FECore/FEPrescribedBC.cpp`, `FECore/FESolver.cpp`, `FEBioMech/FESolidSolver2.cpp`, `FEBioXML/FEModelBuilder.cpp`, `FEBioXML/FEBioStepSection4.cpp`, `FEBioLib/FEBioModel.cpp`. Three points were also checked by running FEBio on small variants of suite input `ms03`; they are marked "run" below, and section 10 says which build and which inputs. Everything else is our reading of the source, not a statement from the FEBio team, and where the source and this note disagree the source is right.
+Running the steps of a FEBio input in sequence, as FEBio does: each step with its own `Control`, and
+what a step declares acting only while it runs; the start of each step, static or dynamic; and the
+top-level `Initial` section. FEBio decides what a step means; the internals are arranged for Warp:
+one system on the device for the run, a mask and a set of acting terms per step, and a State handed
+on. It leans on [run_path.md](run_path.md) (the time step, masking) and [dynamics.md](dynamics.md)
+(time integration, mass damping). The form is in [README.md](README.md#the-form-of-a-note).
 
 ## 1. Summary
 
-- **One system with flags can reproduce FEBio's activation, as far as the source shows** (decision ST2). What changes between FEBio's steps is the kind of each nodal component (open, fixed, prescribed), which components are active, the solver settings, and whether mass enters. With unknowns numbered by (node, variable) and constrained components masked, none of these changes the unknowns or the matrix pattern here.
-- **FEBio's boundary conditions by step are a sequence, not a union.** Activating and deactivating a condition writes the kind of each component it names, without regard to other conditions on the same component. The mask of a step is therefore found by replaying FEBio's order of activation, in one small host function.
-- **A fixed condition that starts in a later step returns its components to zero** (run). It does not hold them where they are. FEBio's way to hold is a prescribed displacement with `relative`, which this code has for `normal displacement`, `prescribed displacement` and `prescribed shell displacement` (`sh_relative_hold_ring_*`; [constraints.md](constraints.md)). A displacement applied in one step is held through the next by a prescribed condition at the top level whose load curve rises in the first step and is constant after; that is built and compared with FEBio (`sh_two_step_held_map`, section 12).
-- **A dynamic step after a static one starts from rest** (run): velocity and acceleration zero, and no solve of M a = F. FEBio solves for initial accelerations only when a dynamic step starts at time zero, and its source marks the other case as an open point.
-- **The first reading of FEBio's activation holds, with four corrections** (section 4).
-- **Terms enter the system through the branches of `build_system`** (decision ST1). Activity by step is set in one place after a term is built, so that a later move to a registry is one migration (section 8).
-- **The suite has four two-step problems.** `ms02`, `ms03` and `ms05` need only steps, and FEBio's BFGS for their iteration counts; `ms01` also needs a nodal force that ends with its step, which the same work gives.
+- **One system with flags reproduces FEBio's activation** (ST2). Between FEBio's steps the kind of
+  each component (open, fixed, prescribed), the acting features, the solver settings and the mass
+  change; with constrained components masked, none changes the unknowns or the matrix pattern.
+- **Boundary conditions by step are a sequence, not a set**, replayed once on the host in FEBio's
+  order (`model/activity.py`).
+- **A fixed condition from a later step returns its components to zero** (ST3). **A dynamic step
+  after a static one starts from rest** (ST4); **a static step after a dynamic one** runs FEBio's
+  predictor (ST6, section 13).
+- **Terms enter through `build_system`** (ST1); activity is stamped in one place, so a move to a
+  registry stays one migration (section 8).
+- **Refused:** section 9.
 
 ## 2. A run over steps
 
 ```mermaid
 flowchart TB
-    model(["Model<br/>records of the model, records of each step"]) --> table["Activity table<br/>which records act in which step;<br/>kind of every component per step,<br/>by replaying FEBio's order"]
-    table --> build["build_system, once<br/>every term of every step,<br/>one matrix pattern (the union)"]
+    model(["Model<br/>records of the model and of each step"]) --> table["Activity table<br/>records acting per step;<br/>kind of every component per step"]
+    table --> build["build_system, once<br/>every term of every step,<br/>one pattern (the union)"]
     build --> first(["State at time 0"])
     first --> enter
     subgraph step["For each step"]
         direction TB
-        enter["Enter the step<br/>mask and prescribed set of the step;<br/>active terms; time integration or none;<br/>Newton settings; time stepper"] --> hand["Hand the State on<br/>u, v, a, history, contact state unchanged;<br/>a newly fixed component set to zero"]
-        hand --> loop["Time steps to the end of the step<br/>(run path, unchanged)"]
-        loop --> leave["Leave the step<br/>its records stop acting"]
+        enter["System.set_step<br/>mask, acting terms, time integration;<br/>Newton settings, time stepper"] --> hand["enter_step<br/>State handed on;<br/>newly fixed components to zero"]
+        hand --> loop["Time steps to the end of the step"]
     end
-    leave --> more{"Another step ?"}
+    loop --> more{"Another step ?"}
     more -- yes --> enter
-    more -- no --> out(["Results, and the States with the step each belongs to"])
+    more -- no --> out(["Results; States tagged with their step"])
 ```
 
 ## 3. What FEBio does
 
-| Item | FEBio at `e4df3f8` | Where |
+Our reading of FEBio at `e4df3f8` (4.13.0): `FECore/FEAnalysis.cpp`, `FEModel.cpp`, `FEFixedBC.cpp`,
+`FEPrescribedBC.cpp`, `FESolver.cpp`; `FEBioMech/FESolidSolver2.cpp`; `FEBioXML/FEModelBuilder.cpp`,
+`FEBioStepSection4.cpp`. Points marked "run" were seen in FEBio 4.13.0 runs of variants of suite
+input `ms03` (suite at `986005f`, with a node log of `ux;vx;ax` at node 7): unchanged (MD5 `08cd90999b9f30b452880a2ebe8900ff`), a `zero displacement` on the prescribed face in step 2 (`2aed9032cea8ecb96a5a01f97fb7947a`), and the same at the top level (`1f7cdb2832201d6b7f1fd2797a5e7fb2`). Builds without MKL and with MKL Pardiso agreed to 1e-13; the stored reference `bk_two_step_fix` holds what they showed. Where source and note disagree,
+the source is right.
+
+| Item | FEBio | Where |
 | --- | --- | --- |
-| What a step may declare | `Control`, `Initial`, `Boundary`, `Loads`, `Constraints`, `Contact`, `Rigid`, `MeshAdaptor` | `FEBioStepSection4::Parse` |
-| How a step's feature is held | In the model's list of its family, like a top-level one, and also in the step's own list. It is switched off as it is read | `FEModelBuilder::AddComponent` |
-| Top-level features | Activated once, when the model is initialized, in this order: initial conditions, boundary conditions, loads, nonlinear constraints, contact interfaces. They are not touched at a step boundary | `FEModel::Init`, `FEModel::Activate` |
-| The loop | For each step: `Activate`, `Solve`, `Deactivate` | `FEModel::Solve` |
-| Entering a step | Start time is where the last step ended; end time is start + `time_steps` x `step_size`. The step's features are activated in the order read. Then the "active" mark of every nodal degree of freedom is cleared and the domains set it again, shells last | `FEAnalysis::Activate` |
-| The "active" mark | A flag beside the kind of the degree of freedom (open, fixed, prescribed), in other bits of the same byte. Clearing it leaves the kind as it was. It says whether any domain uses the degree of freedom | `FENode::set_inactive`, `set_bc` in `FENode.h` |
-| Leaving a step | The step's features are deactivated, and the solver's data (matrix, linear solver) is released | `FEAnalysis::Deactivate` |
-| Fixed condition, on | Only where the component is open: kind becomes fixed, and the value is set to zero (run: a node at 0.1 is at 0 after the first time step of the step that fixes it) | `FEFixedBC::Activate` |
-| Fixed condition, off | Kind becomes open, whatever else names the component | `FEFixedBC::Deactivate` |
-| Prescribed condition, on | Kind becomes prescribed, whatever it was. With `relative`, the current value is kept as the offset | `FEPrescribedNodeSet::Activate` |
-| Prescribed condition, off | Kind becomes open, whatever else names the component. The value stays where it is, so the component is released from its last position | `FEPrescribedNodeSet::Deactivate` |
-| Loads, interfaces, constraints | The solver asks `IsActive()` of each before it adds a force or a stiffness | `FESolidSolver2.cpp` |
-| An interface, on | Some interfaces do work when activated: `sliding-elastic` updates its penalty and projects its surfaces then. The `contact potential` has nothing of its own at activation; its neighbor table is built when the model is initialized | `FESlidingElasticInterface::Activate`, `FEContactPotential::Init` |
-| Initial condition in a step | Writes its values to the nodes when the step starts | `FENodalIC::Activate` |
-| The solver of a step | Each step has its own solver object, with its own settings and counters. Equations are numbered again when the step starts, from the kinds as they then are, and the total displacement is read back from the nodes | `FEModelBuilder` (`SetFESolver`), `FEAnalysis::InitSolver`, `FESolver::InitEquations`, `FESolidSolver2::Init` |
-| Analysis type | Per step. The mass in the stiffness, the inertial force, and the update of velocity and acceleration from the displacement are all inside `if DYNAMIC` | `FESolidSolver2::StiffnessMatrix`, `Residual`, `UpdateKinematics` |
-| Initial accelerations | Solved (M a = F) only if the step is dynamic and the current time is exactly zero. The source has a note at that line: "what if the first step is static and the second is dynamic?" | `FESolidSolver2::Init` |
-| Time stepper | Each step has its own, starting from its `step_size`. Must points and the end tolerance are in the time of the whole run | `FETimeStepController`, `FEAnalysis::Solve` |
-| The state | Kept on the nodes, the material points and the interfaces, and not reset between steps: displacement, velocity, acceleration, history, contact state | No reset in `FEModel::Solve` |
-| Plot file | With several steps, the state at time zero is written when the first step is activated. A later step does not write its starting state again | `FEBioModel.cpp`, the plot callback |
+| Top-level features | Activated once at initialization; not touched at a step boundary | `FEModel::Init`, `Activate` |
+| A step's features | Held in the model's lists too, switched off as read; activated when the step starts, deactivated when it ends | `FEModelBuilder::AddComponent`, `FEAnalysis::Activate`, `Deactivate` |
+| Time | A step starts where the last ended and ends `time_steps` x `step_size` later | `FEAnalysis::Activate` |
+| Fixed condition | On: only where the component is open, kind fixed and value zero (run). Off: open, whatever else names it | `FEFixedBC` |
+| Prescribed condition | On: prescribed, whatever it was; with `relative` the current value is the offset. Off: open, the value stays | `FEPrescribedNodeSet` |
+| The "active" mark | Cleared at each step and set again by the domains; separate bits from the kind, which it leaves alone | `FENode.h` |
+| Loads, interfaces, constraints | `IsActive()` asked before each force or stiffness. `sliding-elastic` projects its surfaces when activated; the `contact potential` does nothing then (its neighbor table is built at `FEContactPotential::Init`) | `FESolidSolver2.cpp`, `FESlidingElasticInterface::Activate`, `FEContactPotential::Init` |
+| Solver | One per step, with its own settings; equations numbered again from the kinds | `FEAnalysis::InitSolver`, `FESolver::InitEquations` |
+| Analysis type | Per step; mass, inertial force and the kinematic update inside `if DYNAMIC` | `FESolidSolver2` |
+| Initial accelerations | Only for a dynamic step at time exactly zero; the source asks there "what if the first step is static and the second is dynamic?" | `FESolidSolver2::Init` |
+| Time stepper | One per step; must points and end tolerance in the time of the run | `FETimeStepController` |
+| State | On nodes, points and interfaces; never reset between steps. The plot file has time zero once | `FEModel::Solve`, `FEBioModel::WritePlot` |
 
-Three consequences worth stating on their own.
+Three consequences. A component fixed at the top level and prescribed in step 1 is open after step
+1, though the top-level condition still acts (run); `ms05` has the plain case, a `zero displacement`
+of step 1 released in step 2. A static step leaves velocity and acceleration as they were: zero after
+rest (run), changed by the predictor otherwise (section 13). And FEBio updates velocity and
+acceleration at a constrained component too: at a node a late fixed condition holds, the velocity
+alternates and the acceleration grows (run), and through the consistent mass they reach its
+neighbors. This is followed; holding with `relative` avoids it.
 
-1. **The kind of a component after several conditions is whatever the last activation or deactivation wrote.** Suppose a component is fixed at the top level and prescribed in step 1. Entering step 1 makes it prescribed. Leaving step 1 makes it open, and nothing fixes it again, although the top-level condition is still listed as active (run: with x of the prescribed face of `ms03` also fixed at the top level, the result is that of `ms03` itself, a face that follows the curve in step 1 and vibrates freely in step 2). The suite problem `ms05` has the plain case: a `zero displacement` declared in step 1 is released in step 2.
-2. **A static step leaves velocity and acceleration at zero** (run on `ms03`: both are zero at the last time of step 1 and at the first evaluation of step 2, which then moves under the stored elastic force alone). `PrepStep` applies the predictor of the time integration in every analysis type, but from zero it gives zero. If a static step is given a nonzero velocity, by an initial condition or by an earlier dynamic step, the predictor alone would change it from time step to time step with nothing correcting it. Run and built: section 13.
-3. **Velocity and acceleration are also updated at constrained components.** In the run that fixes a displaced node in step 2, FEBio reports a velocity that alternates in sign and an acceleration that grows at that node, though it does not move. Through the consistent mass these would enter the inertial force of its neighbors. This looks like a side effect, not an intent, and is one more reason an input would hold a node with `relative` and not with a late fixed condition. It is noted here so that a comparison on such an input is read with care.
+## 4. Readings that the source corrects, and differences from FEBio
 
-## 4. The first reading, and where the source differs
+Four plausible readings are wrong at `e4df3f8`. The reset at activation does not release a step's
+constraint; the step's deactivation does, by writing "open". Conditions do not combine as a set
+(section 3). A late fixed condition does not hold a component where it is; it sets it to zero. And a
+dynamic step after a static one has no rule of its own for its start: it takes what the static step
+left. FEBio keeps one model for the run, as option (a) of ST2 does, but makes its solver's
+equations, vectors and matrix again per step, nearer option (b).
 
-The plan for this work started from a first reading in four points. The source confirms the outline: top-level features act in every step, a step's features act during it, each step has its own `Control`, time continues, and the state carries over. Four things differ or were missing.
+**Differences.** None in the result ([deviations.md](deviations.md), row 21). One in the counts (row 21a): in
+the time step where a late fixed condition returns a face to zero FEBio takes one iteration more,
+since it moves the nodes at its first update and solves its first iteration without the move; here
+the move is a prescribed increment of the first iteration (`tests/test_steps.py`,
+`test_overlapping_conditions_and_a_fixed_condition_from_step_2`).
 
-| First reading | What the source shows |
-| --- | --- |
-| "At activation FEBio resets every nodal degree of freedom to inactive ... so a constraint of an earlier step is released unless it is declared again" | The release is real, but that is not its cause. The reset clears a separate mark (does a domain use this degree of freedom) and leaves the kind alone. A step's constraint is released because the step deactivates its own conditions when it ends, and deactivation writes "open" |
-| Activation as a set: the conditions of the model plus those of the step | A sequence. Deactivation opens a component even if another, still active, condition names it; activation of a fixed condition applies only where the component is open; a prescribed one overrides (run) |
-| Not mentioned | A fixed condition that starts in a later step sets its components to zero (run) |
-| "Needs FEBio's rule for the initial velocity and acceleration of the dynamic step" | The rule is: none. They are what the previous step left, which after a static step is zero, and no initial acceleration is solved (run) |
+## 5. Design as built
 
-That reading also describes FEBio as keeping one model for the whole run, which is closest to option (a) of decision ST2. That holds for the model and its features. The solver side is closer to option (b): the equation numbers, the vectors and the matrix belong to the step's solver and are made again for each step.
-
-## 5. Proposed
-
-Checked against section 3. Built as option (a) of both tabled decisions (section 7).
-
-| Topic | Proposal | Against FEBio |
+| Piece | How | Where |
 | --- | --- | --- |
-| The activity table (model side) | One function of the model, with no device code: for every record, the steps in which it acts; for every step, the kind of each component, found by replaying section 3 (top-level conditions in FEBio's order once; then per step, the step's conditions on, and at its end off). The coverage report prints it per step | Same result as FEBio's flags by construction. It is the one place that knows FEBio's order |
-| One system | `build_system` builds every term of every step once. The matrix pattern is the union. A term carries the steps in which it acts, set by `build_system` from the table after the term is built; assembly, residual and output skip a term that is not active | FEBio asks `IsActive()` at the same places. A term that is never active with another costs pattern entries that hold zeros |
-| Mask and prescribed set per step | `fields.bc` becomes one array per step. Entering a step writes the step's mask to `System.free` (already a device array) and the prescribed mask the Newton step uses | Same unknowns in every step, since a constrained component is masked and not removed (run_path.md R1) |
-| A newly fixed component | On entering a step, components that become fixed are set to zero in the State handed on, with a row in the coverage report saying so | FEBio's `FEFixedBC::Activate` (run) |
-| A released component | Nothing to do: the State keeps its value and the mask frees it | FEBio's deactivation |
-| A prescribed condition that starts later | The first time step moves the component from where it is to the curve's value. With `relative` the value at entry is the offset: built for `normal displacement`, `prescribed displacement` and `prescribed shell displacement` (`FieldTable.activate`), still refused for a `prescribed rotation` | `FEPrescribedNodeSet::Activate`, and the first-iteration handling the run path already has |
-| `run` | A loop over steps around today's body. Per step: `NewtonSettings.from_record` of its solver, its time stepper, its plot level, start time = the previous end, `tend` = start + `time_steps` x `step_size`, the end tolerance from `tend` | `FEAnalysis::Activate` and `Solve`. The time step controller here already works in the time of the whole run |
-| Analysis type per step | The mass coefficients are computed once if any step is dynamic. Entering a step sets the time integration of that step, or none for a static step | The three `if DYNAMIC` places of `FESolidSolver2` |
-| Mass damping | Acts in a dynamic step in which its record is active. In a static step it has no force unless a dynamic step went before (section 13); its stiffness enters the tangent there with FEBio's damping tangents (`"febio"`, the default, and `"febio-4.13"`) ([section 12](#12-what-was-built-and-measured)) | FEBio's body force in a static step uses the velocity of the material point, which is zero until a dynamic step has run |
-| Interfaces that act on activation | `sliding-elastic` projects its surfaces when FEBio activates it; here that is done for a start at time zero, and the coverage report refuses the interface when a step after the first declares it, unless its target is a fixed rigid body (`se_al_two_steps`). The contact potential needs nothing at activation | `FESlidingElasticInterface::Activate` |
-| Results | One list of states for the run, as FEBio's plot file: time zero once, then each step's converged states by its own plot level. Each kept State is tagged with its step | The plot callback |
-| One step | The special case: one row in the table, the mask of today, every term active. Results must be unchanged, within the convergence tolerance of the run | |
+| Activity table | Host only, once: the steps each record acts in (`records_and_steps`), and per step the kind of each component, replaying section 3. `kind_as_set` gives the set reading for comparison. Conditions read: `zero displacement`, `zero shell displacement`, `zero rotation`, `prescribed displacement`, `prescribed shell displacement`, `prescribed rotation`, `normal displacement`, `prescribed deformation` | `model/activity.py` |
+| Coverage per step | Rows for components a late fixed condition returns to zero, for overlaps that follow FEBio's order, for a static step after a dynamic one, and the refusals of section 9 | `model/activity.py` (`coverage_rows`, read by `compiled.py`) |
+| Masks | One `StepFields` per step, and one for the first time step where a fixed condition takes components: prescribed to zero, then fixed. `FieldTable.activate` takes `relative` offsets where the step starts | `discretization/fields.py` |
+| Terms | `build_system` builds every term of every step and sets `term.steps` after the builder returns. The pattern is that of all terms; one that does not act holds zeros | `analysis/steps.py` |
+| `System.set_step` | `free` on the device, the acting `terms` and mass damping loads, the step's time integration or none. The mass is collected once if any step is dynamic | `assembly/system.py` |
+| `run` | Per step: its `Control`, Newton settings and a new strategy object, its `TimeStepController` (must points from a `dtmax` curve), plot and output levels, end time from start and `time_steps` x `step_size` | `analysis/steps.py`, `analysis/static.py` |
+| Entering a step | `enter_step` hands the State on; a dynamic step after a static one gets zero velocity and acceleration, a rigid body with unknowns its own (`enter_dynamic`). Terms that start acting are activated at that State; `rigid` nodal conditions tie their nodes where they are (`FERigidNodeSet::Activate`) | `analysis/steps.py` |
+| Time zero | `initial_state` solves M a = F only when the first step is dynamic; then the initial velocities (section 14) | `analysis/dynamics.py` |
+| `sliding-elastic` | Built for a start at time zero; in a later step only against a fixed rigid target, which projects at every update (`se_al_two_steps`) | `compiled.py` |
+| `Constraints` in a step | `linear constraint`, `node distance`, `edge-to-surface sliding contact` | `STEP_CONSTRAINTS`; [constraints.md](constraints.md) |
 
-**Why not rebuild per step.** See decision ST2. In short: the State, the material history and the stored contact pairs would have to be moved between systems; the direct solver's analysis and the pattern map would be redone; and the reverse sweep would walk several systems. FEBio rebuilds its equations because its equations depend on the constraints. Ours do not.
-
-**What option (a) cannot do, as far as we can see.** Nothing in the scope above. Two things outside it would need more than flags and are reasons to look again when they come up: a step that adds unknowns of a new kind (FEBio numbers Lagrange multipliers of active constraints and rigid body equations per step), and a mesh adaptor.
+One step is the special case: one row, every term acting. A displacement applied in one step and
+held through the next is a top-level prescribed condition whose curve rises in step 1 and is
+constant after; declared inside step 1 it is released in step 2 (`tests/test_two_step_held_map.py`).
+A step that adds unknowns of a new kind, or a mesh adaptor, would need more than flags.
 
 ## 6. A static step followed by a dynamic one, and gradients
 
-**Static, then dynamic** (`ms01` to `ms05` are all of this form). The State of a static step that no dynamic step precedes has no velocity or acceleration. On entering a dynamic step the State handed on gets both as zero arrays, and `initial_state`, which solves M a = F, is called only for a dynamic step that starts at time zero, as now. Decision ST4 keeps the alternative on the table.
+`ms01`, `ms02`, `ms03` and `ms05` are static then dynamic. The dynamic step starts with velocity and acceleration
+zero, and `initial_state` runs only at time zero (ST4). Dynamic, static, dynamic: section 13.
 
-**Dynamic, then static, then dynamic.** Not in the suite's solid problems as far as we have looked. Built to FEBio's rule: section 13.
-
-**Gradients.** The reverse sweep (`sensitivity/over_steps.py`) walks a list of States. With steps it needs, for each State, the mask and the active terms of its step, and the time integration of its step or none. Each State carries its step index, and the sweep sets the system to that step before it linearizes. Activation is an event held as found in the forward run, as contact pairs are (decision S3 of [sensitivity.md](sensitivity.md#6-decision-points)): the step boundaries are times of the input and do not depend on the parameters. Across a boundary from a static step that started from rest to a dynamic step the adjoint of velocity and acceleration ends, since the dynamic step starts from zeros that depend on nothing; the adjoint of the displacement passes through. Setting a newly fixed component to zero cuts the dependence of that component on the earlier steps, which the sweep gets from the mask.
+**Gradients.** `run_gradient` ([sensitivity.md](sensitivity.md), section 5) sweeps the kept States;
+each carries its step, and the sweep calls `System.set_step` before it linearizes. Step boundaries
+are times of the input; activation is held as found ([sensitivity.md](sensitivity.md) S3). From a
+static step at rest into a dynamic one, the adjoint of velocity and acceleration ends and that of the
+displacement passes; a newly fixed component's dependence on earlier steps is cut by the mask.
+Refused: a mass damping load acting in a static step after a dynamic one (`run_gradient`), any such
+static step (`run_sensitivity`), and a `rigid` nodal condition of a later step.
 
 ## 7. Decision points
 
-The first two are tabled, with an interim rule: build (a) in both, keep the evidence here.
-
-| ID | Decision | Options | Interim rule or proposal | For |
+| ID | Decision | Options | Outcome | Decides |
 | --- | --- | --- | --- | --- |
-| ST1 | How terms enter the system, before several steps are built. The same question as [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | (a) Edit `build_system` per term, as now. (b) A registry keyed by FEBio's type names, where a term registers its own builder | Tabled; (a) in the meantime, with activity set in one place (section 8) | Steve, Jeff, Warp team, MJ |
-| ST2 | One system with active flags, or a system rebuilt per step | (a) One system, union pattern, flags. (b) Rebuild at each step boundary | Tabled; (a) in the meantime. The source reading found nothing in scope that (a) cannot reproduce | Warp team, MJ |
-| ST3 | A fixed condition that starts in a later step | (a) FEBio's: the component returns to zero. (b) Hold it where it is. (c) Refuse | Built as (a), and open for MJ: (a), with a row in the coverage report naming the components that move. For Steve and Jeff: is the return to zero intended, or would FEBio prefer to hold | Steve, Jeff |
-| ST4 | The start of a dynamic step that is not at time zero | (a) FEBio's: velocity and acceleration as left, zero after a static step. (b) Solve M a = F - internal force at the step's start, a consistent start | Built as (a), and open for MJ. (b) could become a named choice later if a valve run shows a need; FEBio's own source leaves the point open | Steve, Jeff |
-| ST5 | Overlapping conditions on one component across levels (section 3, point 1) | (a) Replay FEBio's sequence, so a top-level fixed component can end up open. (b) Treat conditions as a set | Built as (a), and open for MJ: (a), and a row in the coverage report wherever the replay and the set differ, so that an input that depends on it is seen. A FEBio run confirms the sequence (section 10). The overlap the other way round, a top-level prescribed condition under a condition of a step, is refused: FEBio ends in error on it (section 10). For Steve: is an input expected to rely on this | Steve |
-| ST6 | A static step that starts with nonzero velocity | (a) Reproduce FEBio's predictor. (b) Refuse until needed | Built as (a) (section 13). An initial velocity condition is read (section 14) in a model whose first step is dynamic; with a static first step it is refused | MJ |
+| ST1 | How terms enter the system; the question of [overview.md P1](overview.md#p1-how-a-new-term-enters-the-system) | (a) Edit `build_system` per term. (b) A registry keyed by FEBio's type names | Tabled; (a), with activity set in one place (section 8) | Steve, Jeff, Warp team, MJ |
+| ST2 | One system with flags, or one rebuilt per step | (a) One system, union pattern. (b) Rebuild at each boundary | Tabled; (a). Every comparison of section 10 agrees with it | Warp team, MJ |
+| ST3 | A fixed condition from a later step | (a) FEBio's: to zero. (b) Hold. (c) Refuse | (a), with a coverage row. Open: is the return to zero intended in FEBio? (question 9; followed meanwhile) | Steve, Jeff, MJ |
+| ST4 | A dynamic step not at time zero | (a) FEBio's: as left. (b) Solve M a = F - internal force | (a); (b) only if a valve run needs it | Steve, Jeff, MJ |
+| ST5 | Overlapping conditions across levels | (a) Replay FEBio's sequence. (b) A set | (a), with a coverage row where they differ. A top-level prescribed condition under a step's condition is refused: FEBio ends in error ([finding](../../findings/2026-11-29_prescribed-under-released-condition.md)). Open for MJ: does an input rely on it? | Steve, MJ |
+| ST6 | A static step with nonzero velocity | (a) FEBio's predictor. (b) Refuse | (a) (section 13) | MJ |
 
-### Evidence on ST1
+**For ST1.** Steps add one fact per term, stamped after it is built, so they neither need nor block a
+registry. FEBio registers classes by type string (`REGISTER_FECORE_CLASS`), one list per module
+(`FEBioMech::InitModule`). The branches do not share a signature, which a registry would settle in
+the term contract ([run_path.md](run_path.md#12-decision-points), R2).
 
-| | For (a), edit per term | For (b), a registry |
-| --- | --- | --- |
-| Steps | Steps add one fact per term (when it acts). If `build_system` sets it after the term is built, no branch learns about steps, so steps add nothing to the cost of (a) | The same fact would be set in the same place. Steps neither need nor block a registry |
-| FEBio | | FEBio creates every class from its type string through one kernel (`REGISTER_FECORE_CLASS`, `FECoreKernel::Create`). Its registrations are one list per module (`FEBioMech::InitModule`), which is nearer to "one table in one file" than to "each term registers itself" |
-| This code today | The branches are short, and the order of terms in the list is visible in one function; FEBio's solver takes domains, loads, contact and constraints in a fixed order too | Pieces of work that edit `build_system` and `select_load` at once have to be ordered to avoid conflicts. `LOADS`, a table by type name, already exists for the coverage report, so half of a registry is there for loads |
-| What a builder needs | | The branches do not have one signature: a domain needs the block and the directors, a load its record, the potential a tier, the slide line a tangent choice, mass damping is not a term. A registry has to settle that signature, which is a design question for the term contract (R2), not for steps |
-| Cost of waiting | Each new term adds one more branch to move later | |
-
-### Evidence on ST2
-
-| | For (a), one system with flags | For (b), rebuild per step |
-| --- | --- | --- |
-| FEBio | One model for the run; features switched by `IsActive()` | Equations, vectors and matrix are made again per step, and the solver is a new object |
-| Unknowns | Numbering by (node, variable) with masking means no step changes the unknowns, so there is nothing to rebuild for | Would be the natural form if unknowns were removed when constrained (option (b) of R1), or once a step can add unknowns |
-| State | One State layout for the run; history and stored contact pairs stay with their terms | Each of these has to be carried to the new system |
-| Linear solve | The pattern map and the direct solver's analysis are made once | A pattern per step is smaller where steps differ much, for example an interface that acts in one step only |
-| Gradients | The sweep sets a step on one system | The sweep holds a system per step |
-| Cost | Inactive terms occupy pattern entries and memory for the whole run | Build time per step: kernels are cached, so mostly the pattern and the mass |
-| Risk | A place that forgets to ask whether a term is active. Kept small by asking in the system's loops over terms and not in the terms | Two code paths for one step and several |
-
-Nothing read or run for this note shows (a) failing to reproduce FEBio's activation, so the stop-and-report condition of the interim rule is not met: every FEBio comparison made (section 12) agrees with one system and flags.
+**For ST2.** No step changes the unknowns; State, history and contact pairs stay with their terms;
+the pattern map and the direct solver's analysis are made once. The cost is pattern entries for
+terms that act in some steps only.
 
 ## 8. What a later move to a registry would touch
 
-If ST1 goes to (b), as the code is now:
+If ST1 goes to (b):
 
 | Place | Change |
 | --- | --- |
 | `select_domain`, `select_load`, and the interface, spring and constraint branches of `build_system` | Become registered builders; `build_system` keeps the order of the families and the loop |
-| `LOADS`, `load_support`, `contact_support`, `domain_support`, `line_support`, `discrete_support`, `slide_line.inspect_constraint` | The coverage function of a type moves beside its builder |
-| The choices that reach one branch (`solids`, `contact`, `springs`, `damping_tangent`, `slide_line_tangent`) | Passed to builders through one argument. `analysis/choices.py` itself is unchanged |
-| Mass damping | Still not a term; its special case stays in `build_system` or becomes a registered "modifier" |
-| The activity table, the per-step masks, `term.steps`, `run`, the reverse sweep | Unchanged. Builders are not told about steps: `build_system` stamps activity on what a builder returns |
-| Tests | Unchanged, since they go through `build_system` and `run` |
+| `LOADS`, `load_support`, `contact_support`, `constraint_support`, `domain_support`, `line_support`, `discrete_support`, `slide_line.inspect_constraint` | The coverage function of a type moves beside its builder |
+| The choices that reach one branch (`solids`, `contact`, `springs`, `trusses`, `beams`, `damping_tangent`, `slide_line_tangent`) | Passed to builders through one argument; `analysis/choices.py` is unchanged |
+| Mass damping | Not a term; stays in `build_system` or becomes a registered "modifier" |
+| The activity table, per-step masks, `term.steps`, `run`, the reverse sweep | Unchanged: `build_system` stamps activity on what a builder returns |
+| Tests | Unchanged; they go through `build_system` and `run` |
 
-That last-but-one row is the point of the interim rule: steps are kept out of the builders so that the migration is the same size after steps as before.
+The next-to-last row is the point: steps are kept out of the builders, so the migration is the same
+size with steps as without.
 
 ## 9. Reserved
 
-- `MeshAdaptor` sections in a step: refused in the coverage report. `Rigid` and `Constraints` sections in a step are read for the types [rigid_bodies.md](rigid_bodies.md) and [constraints.md](constraints.md) name; others are refused.
-- An `Initial` section in a step: refused (neither application input has one). The top-level section is read for `velocity` and `shell velocity` (section 14).
-- Built (section 13): a static step after a dynamic one (ST6).
-- Different `solids`, `contact` or other choices per step: one set of choices for the run.
-- Restart: built, in [restart.md](restart.md).
+Refused by the coverage report, each with its reason: a `MeshAdaptor` or `Initial` section in a
+step; `Rigid` and `Constraints` sections in a step beyond the types [rigid_bodies.md](rigid_bodies.md)
+and [constraints.md](constraints.md) name; a `sliding-elastic` interface declared after the first
+step unless its target is a fixed rigid body (FEBio's projection at activation between moving
+surfaces is not built); a prescribed condition still acting on components a step's end opened
+(section 10); `relative` on a `prescribed rotation`. One set of choices serves the whole run.
+Restart: [restart.md](restart.md).
 
 ## 10. Verification
 
-FEBio test suite first (commit `986005f`), then small inputs for what it lacks. Each on CPU and on a GPU; the numbers are in section 12. The generated inputs are `sh_two_step_pressure`, `bk_two_step_fix`, `bk_two_step_contact` and `sh_two_step_held_map` of `references/small_problems`. References for the added inputs are made with the pinned FEBio 4.13.0 build, as `references/small_problems/make_references.py` does.
+FEBio test suite at `986005f`, then generated inputs of `references/small_problems` with references
+of the pinned FEBio 4.13.0 build. Tolerances and counts live in the tests.
 
-| Input | Source | What it exercises | Compared |
-| --- | --- | --- | --- |
-| `ms03` | Suite | One hex8. Step 1 static with a prescribed displacement declared in the step; step 2 dynamic, the displacement released: free vibration from rest | Steps, iterations, solution norm against the suite's stored values. The inputs set BFGS (`max_ups` 10): with FEBio's strategy (`nonlinear="input"`) steps, iterations and norm; with full Newton, steps and norm |
-| `ms02` | Suite | The same on a mesh of hex8 | Same |
-| `ms05` | Suite | A `zero displacement` declared in step 1 and released in step 2; a top-level prescribed displacement through both; time steppers in both steps | Same |
-| `ms01` | Suite | A nodal force declared in step 1 that ends with it | Same |
-| `sh_two_step_pressure` | Added | Lee-Sacks shell patch: pressure ramp in step 1 (static), a second load declared in step 2 (dynamic) and an edge released | Displacement and stress against FEBio |
-| `bk_two_step_fix` | Added | One hex8: a `zero displacement` that starts in step 2 on a displaced face (ST3), and a component fixed at the top level and prescribed in step 1 (ST5) | Displacement against FEBio, as stored references of what the runs below showed |
-| `bk_two_step_contact` | Added | A contact potential declared in step 2 | Displacement, and that step 1 equals the run without the interface |
-| `sh_two_step_held_map` | Added | A domed Lee-Sacks shell patch in two dynamic steps: part of the boundary moved by a per-node map (front and back face) in step 1 and held through step 2, which declares the pressure. The pattern of the published band annuloplasty ([valve_workflow.md](valve_workflow.md), section 4.2) | Displacement of every node and stress of every element against FEBio, at every time step of both steps |
-| `sh_lee_sacks_pressure` split at a time step into two steps | In the test | The run and the reverse sweep across a boundary | Displacements equal to the one-step run, and the gradient to the one-step gradient, within a stated tolerance (section 12) |
-| Every one-step test, and both closures | Existing | One step as the special case | Unchanged results |
-| The activity table, and the masks laid on the entries | Unit tests | The replay of section 3 on small hand-made models | Against the kinds written out by hand |
-
-### The FEBio runs behind this note
-
-Made with FEBio 4.13.0 built from source at `e4df3f8` (`tools/build_febio.sh`): the build without MKL, whose default linear solver is skyline and which the stored small-problem references were made with. A second build, with MKL and Pardiso as its default solver, was used as a cross-check on the third input and gave the same nodal displacement, velocity and acceleration to 1e-13. Each input is `ms03.feb` of the suite at `986005f` with a node log of `ux;vx;ax` at node 7 added and the change named. `bk_two_step_fix` above holds what they showed as a stored reference.
-
-| Variant of `ms03` | Change | Seen | MD5 of the input |
-| --- | --- | --- | --- |
-| Unchanged | None | At time 1, the start of the dynamic step, velocity and acceleration are zero; the released face then moves under the elastic force (ST4) | `08cd90999b9f30b452880a2ebe8900ff` |
-| Fixed in step 2 | A `zero displacement` on x of the prescribed face, declared in step 2 | The face is at 0.1 at time 1 and at 0 at time 1.5; its reported velocity alternates and its acceleration grows (ST3; section 3, point 3) | `2aed9032cea8ecb96a5a01f97fb7947a` |
-| Overlap | A `zero displacement` on x of the prescribed face at the top level | Identical to the unchanged input: prescribed in step 1, open in step 2 (ST5) | `1f7cdb2832201d6b7f1fd2797a5e7fb2` |
-
-A second set, with the same two builds, for the overlap the other way round: the prescribed displacement of `ms03` moved to the top level, and a condition of step 1 on the same components. From the source, the end of step 1 opens the components (`FEFixedBC::Deactivate`, `FEPrescribedNodeSet::Deactivate`) while the top-level condition still acts and still writes its value to the nodes at every update (`FEPrescribedNodeSet::Update` from `FESolidSolver2::UpdateKinematics`), so the components have an equation and a prescribed value at once.
-
-| Variant of `ms03` | Step 1 declares | Seen, the same in both builds |
+| Input | What it exercises | Test |
 | --- | --- | --- |
-| Prescribed at the top level only | Nothing | Normal termination, 60 time steps: the face follows the curve and is held at 0.1 through step 2 |
-| With a fixed condition | A `zero displacement` on x of the same face | Step 1 as above (the fixed condition takes nothing: the components are prescribed). Error termination after 5 time steps of step 2, with the face still reported at 0.1 |
-| With a second prescribed condition | A `prescribed displacement` on x of the same face, at twice the value | The face follows the step's condition to 0.2, returns to 0.1 in the first time step of step 2, and the run ends in error there |
+| Suite `ms01`, `ms02`, `ms03`, `ms05` | A force, a prescribed face or a fixed set released in step 2; FEBio's iterations with `nonlinear="input"` | `test_steps.py`, `test_activity.py`, `test_step_fields.py` |
+| `bk_two_step_fix` | ST3, ST4 and ST5 in one hex8 | `test_steps.py` |
+| `sh_two_step_pressure`, `bk_two_step_contact` | A release, a force and a contact potential from step 2 | `test_steps.py` |
+| One step split in two; gradients across a boundary | Equal to the one-step run; adjoint against differences | `test_steps.py` |
+| `sh_two_step_held_map` | A held per-node map | `test_two_step_held_map.py` |
+| Loads and `rigid` nodal conditions in a step, suite `ms04` | Acting in their step only, against FEBio | `test_loads_in_step.py`, `test_rigid_nodes_in_step.py` |
+| Must points, time stepper, levels per step | Also across a restart | `test_output_levels.py`, `test_restart.py`, `test_run_handback.py` |
 
-So there is no FEBio result to follow, and the coverage report refuses such a model from the step after (`model/activity.py`, `coverage_rows`), with the advice to declare the prescribed condition in the steps where it acts.
+Sections 12 to 14 name the rest. The refusal of a prescribed condition under a released one rests on
+FEBio runs that end in error ([finding](../../findings/2026-11-29_prescribed-under-released-condition.md);
+`test_activity.py`).
 
 ## 11. Depends on
 
-Numbering by (node, variable) with masking (R1) and the `Term` contract (R2) of the [run path](run_path.md#12-decision-points). The constant body force, load curves on parameters and body loads on an element set ([dynamics](dynamics.md)), which are built in the same functions. FEBio's quasi-Newton strategies ([run path](run_path.md)), for the iteration counts of the `ms` problems.
+Masking (R1) and the `Term` contract (R2) of the [run path](run_path.md#12-decision-points); time
+integration and mass damping ([dynamics.md](dynamics.md)); FEBio's quasi-Newton strategies
+([linear_solve.md](linear_solve.md), "FEBio's quasi-Newton strategy").
 
 ## 12. What was built and measured
 
-In double precision, on CPU and on a GPU (Quadro RTX 8000). FEBio references: 4.13.0 at `e4df3f8`, built without MKL.
+Sections 5, 13 and 14 describe what is built. What the comparisons showed:
 
-### Built
-
-| Piece | How | Where |
-| --- | --- | --- |
-| Which record acts in which step; the kind of every component per step | The replay of section 3, once, on the host | `model/activity.py` |
-| The coverage report per step | A block per step after the rows; a row where a late fixed condition returns components to zero, one where overlapping conditions follow FEBio's order, and a refusal where a prescribed condition is left acting on components that the end of a step has opened | `compiled.py`, `coverage.py` |
-| Masks per step | One `StepFields` per step in the field table; `set_step` makes one current | `discretization/fields.py` |
-| Terms per step | `Term.steps`, set by `build_system` from the activity table after a builder returns. `System.terms` is the list of those acting, `System.all_terms` the whole. The matrix pattern is that of all terms; a term that does not act holds zeros | `assembly/system.py`, `analysis/steps.py` |
-| The step in the system | `System.set_step`: the mask on the device, the acting terms and mass damping loads, the time integration of the step or none | `assembly/system.py` |
-| `run` over steps | A loop over the steps: per step its `Control`, its Newton settings and a new strategy object, its time stepper, its end time. `enter_step` hands the State on, with velocity and acceleration zero after a static step that started from rest (section 13 for one after a dynamic step) | `analysis/steps.py` |
-| A fixed condition from a later step | For the first time step of the step its components are prescribed, with the value zero, then fixed. The solver is not changed for it. FEBio's kinematic update sees the move in that time step, and so does this | `discretization/fields.py`, `run` |
-| The reverse sweep | Each State carries its step; the sweep sets the system to it. A static state passes nothing back; velocity and acceleration sensitivities end at a static to dynamic boundary | `sensitivity/over_steps.py` |
-
-The State of a static time step carries its `dt`, which the damping stiffness of a static step needs (below) and which nothing else reads in a static step. No registry was built (ST1): `build_system` has one helper that pairs each record with its steps, and one assignment per branch.
-
-### Measured
-
-The numbers in the second table below are what was observed on these two devices. They are not, as such, what the tests rely on. Parallel execution can add sums in another order from run to run, on a GPU and in FEBio's own builds (advice of the FEBio team), so no test compares two runs bitwise. The aim is a test that fails on a real regression and not on round-off: a check stays sharp where the arithmetic is deterministic, and has an allowance only where movement is expected, sized from what was measured. What the tests assert:
-
-| Compared | In the tests | Why |
-| --- | --- | --- |
-| The activity table, kinds, masks, index arrays, rows of the coverage report | Exact | Integers and tables, no computed floating-point value |
-| What a term that does not act adds | Exact: its blocks hold zeros, and it is not among the terms summed | A true zero |
-| The system with and without such a term | Residual and reaction forces exact on CPU, 1e-12 on the GPU; tangent 1e-12 of the largest entry | Serial arithmetic on CPU; atomic accumulation on the GPU (4e-14 observed); the zero blocks change the order of sums in the matrix |
-| Displacement, velocity, reaction and stress against FEBio on the generated inputs | 1e-9 of the largest value; the shell patch on the GPU 1e-7 | A factor of 50 on what was observed on CPU; the shell patch on the GPU reached 1e-8, so it gets the input's `dtol` |
-| Two runs that do the same operations (a load in the model or in a step) | 1e-11 of the largest displacement | Identical on CPU, 1e-15 on the GPU; not asserted bitwise |
-| One step against the same step split in two | 1e-10 of the largest displacement | The same arithmetic in another grouping, on runs converged to `dtol` 1e-11 |
-| Solution norm of a suite problem on FEBio's path | 1e-10 on CPU, 1e-6 on the GPU | 7e-13 observed; on the GPU a count can move and the norm with it |
-| Solution norm of a suite problem with full Newton | 1e-4 to 5e-3 by problem | FEBio's `dtol` of 1e-3 carried through a free vibration |
-| Iteration counts of a short run (a few per time step) against FEBio | Exact on CPU; within 1 on the GPU | Serial arithmetic on CPU; the order of sums varies on the GPU |
-| Iteration counts of a run of hundreds of iterations against FEBio | Within 2 on every device | The suite's stored counts are from another machine and build, and FEBio's counts move between its builds |
-| Number of time steps against FEBio | Equal where the input sets it; within 1 with a time stepper | The step size of a time stepper follows the iteration counts |
-| Gradients against central differences | 1e-6 of the largest sensitivity | The finite-difference step |
-
-| Case | Result | Where |
-| --- | --- | --- |
-| Suite `ms01`, `ms02`, `ms03`, `ms05`, with FEBio's strategy (`nonlinear="input"`; the inputs ask for BFGS) | FEBio's time steps (60, 60, 60, 50) and FEBio's iterations (243, 244, 130, 214), observed equal on CPU and on the GPU. Solution norm within 7e-13 of the stored value | `tests/test_steps.py` |
-| The same four with full Newton (`nonlinear="newton"`) | FEBio's time steps; 187, 180, 120 and 163 iterations; norm 1.2e-3, 1.5e-3, 1.8e-5 and 7.4e-5 from the stored value, which is FEBio's `dtol` of 1e-3 carried through a free vibration | Same |
-| `bk_two_step_fix`: one hex8, a component fixed at the top level and prescribed in step 1, a fixed condition from step 2 on a face that has moved, static then dynamic | Displacement and velocity at the logged node within 2e-11 of FEBio's log, which has 12 digits, and stress to 1e-10. This covers ST3, ST4 and ST5 at once: the face returns to zero, the dynamic step starts from rest, the overlapped face is free in step 2, and the velocity of the fixed component alternates as FEBio's does. FEBio's iterations in every time step but one: the time step that returns the face to zero takes 2 here and 3 in FEBio, whose first iteration there is solved before the nodes move. Here the move is a prescribed increment of the first iteration. The same on both devices, so not round-off | Same |
-| `sh_two_step_pressure`: the Lee-Sacks shell patch, an edge released and a nodal force declared in step 2, static then dynamic with mass damping | With the damping stiffness of FEBio 4.13.0 (`"febio-4.13"`): FEBio's iterations in every time step (48 in the static step, 318 in the dynamic one), and displacement and stress to 1.3e-12. This needed one thing found by tracing the counts: FEBio adds the stiffness of the mass damping load to its tangent in a static step too, where the damping force is zero (`FESolidSolver2::StiffnessMatrix` asks every active body load, and `FEMassDamping::stiffness` gives C/dt). Without it the static step takes 33 iterations, here and in FEBio when the damping is declared in step 2 only. With `damping_tangent="exact"` the static step has none of it and reaches the same state in 33. FEBio at `e71ed38`, with the corrected stiffness, takes 54 in the static step and 157 in the dynamic one, as does the default here (`"febio"`) ([dynamics.md](dynamics.md#febio-with-the-corrected-damping-stiffness)) | Same |
-| `bk_two_step_contact`: the contact potential declared in step 2 | No force in step 1 though the blocks come within `R_out`; reaction on the driven face to 4e-12 and stress to 3e-12; FEBio's 80 iterations (observed equal) | Same |
-| `sh_two_step_held_map`: 17 boundary nodes moved by three `NodeData` maps over step 1 and held through step 2, 7 pinned, both steps dynamic with mass damping | With FEBio's BFGS settings and the damping stiffness of FEBio 4.13.0: FEBio's iterations (171 in step 1, 277 in step 2, observed equal on CPU and on the GPU), displacement to 3e-12 and stress to 1.4e-12 of the largest value. With the defaults of a run (another iteration path; the input asks for `max_ups` 0): the same states within the input's `dtol` of 1e-7 (1.5e-8 observed with the exact damping tangent). The moved nodes are on the map at every state of step 2. With the same conditions declared inside step 1 the boundary leaves the map in step 2, as FEBio's rule says. Two things the case showed. The back face must be prescribed with the front face: FEBio's director is D0 + u - su (`FESSIShellDomain.cpp`), so a moved node whose shell displacement stays fixed at zero has its director sheared by the whole displacement. And a flat patch whose boundary is drawn in buckles (FEBio does not converge at the last time step of step 1 on the first draft of this case), so the patch is a dome | `tests/test_two_step_held_map.py` |
-| One step split into two steps of the same kind, static and dynamic | Displacements equal to the one-step run to 1e-12 | Same |
-| The gradient across the split | Equal to the one-step gradient to 1e-9, and to central differences to 1e-6 | Same |
-| Gradients across a static to dynamic boundary: `bk_two_step_fix` (through the release, the face returned to zero and the dynamic steps) and the shortened shell case (with a load that acts in step 2 only) | Adjoint against central differences of the whole run to 1e-6 of the largest sensitivity of each parameter set | Same |
-| The pattern with a term that does not act | The pressure of step 2 has its blocks in the matrix of step 1, as zeros; the number of blocks is the same in both steps | Same |
-
-### Not built, or not checked
-
-- A `sliding-elastic` interface declared in a step after the first: refused by the coverage report, unless its target is a fixed rigid body, which projects in every update and was compared with FEBio declared in step 2 (`se_al_two_steps`). FEBio's work at activation (`FESlidingElasticInterface::Activate`) between two surfaces that move is built for the undeformed state only and was not compared for a later start. A `slide-line` constraint in a step's `Constraints` section is refused (next point).
-- A prescribed condition of the top level with a condition of a step on the same components: refused by the coverage report from the step after, since FEBio 4.13.0 ends in error there (the second set of runs in section 10).
-- An `Initial` or `MeshAdaptor` section in a step, and a `prescribed rotation` with `relative`: refused by the coverage report. A `Constraints` section in a step is read for `linear constraint`, `node distance` and `edge-to-surface sliding contact` (`STEP_CONSTRAINTS` in `analysis/steps.py`; [constraints.md](constraints.md), section 8); the other constraint types are refused there. A static step after a dynamic one runs (section 13).
-- Results hold no entry for an interface in the states of a step in which it does not act.
-- `Dilation_Mitral.feb` (one step, with a contact potential declared in it) is read by the coverage report ([valve_workflow.md](valve_workflow.md), section 7); no run of it is held by a test. Rigid conditions declared in a step are read for a body the input moves (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`; `bk_rigid_lid_moved` runs four steps against FEBio and `bk_rigid_lid_top_level` conditions of the model beside those of two steps, with FEBio's rule that a step which prescribes a rotation sets the body's fixed rotation components to zero, and FEBio's way to keep them instead, all three prescribed with `relative`; [constraints.md](constraints.md)).
-- A dynamic time step in which nothing moves and no load acts (`sh_two_step_idle_map`, `tests/test_idle_dynamic_step.py`). The convergence test here is FEBio's (`FESolidSolver2::Quasin`, read at `e4df3f8`), unchanged: the residual of a state at rest is round-off, the reference norms of the time step are taken from it, so the relative tests on residual, energy and displacement compare round-off with round-off, and what converges the time step is the absolute test, a residual norm below `min_residual` ("No force acting on the system"). On the small case (a 36-shell dome, ten idle dynamic time steps) the round-off residual is 1e-22 to 6e-21, below the input's 1e-20: FEBio 4.13.0 and this code take one iteration in each idle time step, on CPU and on a GPU, and the same 312 iterations in the loaded step. On the band input at a = 0 (7,200 shells) the round-off residual is 1e-21 to 1e-18: FEBio 4.13.0 (MKL Pardiso, 8 threads) fails its first time step, cuts it five times and ends in error termination; this code converges two time steps and stops in the third. So neither code runs that input, for the same reason. Nothing was changed in the solver: making it run would take a tolerance of our own, or a change to the input (its `min_residual`, a static first step, or no reduction step when nothing is reduced), which is the generator's choice and not the library's.
-- A model whose steps are all static and that has a `mass damping` load: FEBio's tangent has the damping stiffness there too, and this code builds no mass for such a model, so with FEBio's damping tangents (`"febio"`, `"febio-4.13"`) its iteration counts can differ from FEBio's. With `damping_tangent="exact"`, a static step has nothing of the load in its tangent, in any model, and its counts can differ from FEBio's. The solution is not affected, and the coverage report of such a system has a row that says so.
-- FEBio's iteration count in the one time step that returns a late fixed face to zero (3 against 2 here): matching it would mean a first iteration that leaves the move out, inside `solve_step`.
+- **Mass damping in a static step.** FEBio asks every active body load for its stiffness in any
+  analysis type, so the damping stiffness enters a static step's tangent though the force is zero.
+  `damping_tangent="febio"` (the default) and `"febio-4.13"` do the same; `"exact"` adds nothing,
+  with the same state in other counts (`sh_two_step_pressure`). A model with only static steps has
+  no mass here, and the coverage report says its counts can differ.
+- **A held map.** The back face must be prescribed with the front: FEBio's director is
+  D0 + u - su (`FESSIShellDomain.cpp`), so a moved node with zero shell displacement has its director
+  sheared. A flat patch drawn in buckles, so the case is a dome.
+- **A dynamic time step where nothing moves** (`tests/test_idle_dynamic_step.py`). FEBio's
+  convergence test (`FESolidSolver2::Quasin`) is kept: with round-off reference norms, the time step
+  converges only by `min_residual`, and an input whose round-off exceeds it fails in both codes. The
+  remedy belongs to the input.
+- **Not built:** results hold no entry for an interface in a step where it does not act.
+  `Dilation_Mitral.feb` (project 134) is held against FEBio develop by `Project134` in
+  `tests/test_model_repository.py` (all tier, GPU with cuDSS).
 
 ## 13. A static step after a dynamic one
 
-Decision ST6, to FEBio at `e4df3f8`. No suite input has this order; four small inputs were generated and run in FEBio 4.13.0.
+Decision ST6, to FEBio at `e4df3f8`. `FESolidSolver2` tests the analysis type in `Init` (a static
+step sets alpha_f and alpha_m to 1 and keeps `beta` and `gamma`), `UpdateKinematics`,
+`StiffnessMatrix` and `Residual`, not in `PrepStep`.
 
-### What FEBio does
-
-`FESolidSolver2.cpp` tests the analysis type of the current step in five places: where the time integration parameters are set (`Init`; a static step sets alpha_f and alpha_m to 1 and leaves `beta` and `gamma` as the input has them), where initial accelerations are solved (`Init`: a dynamic step at time zero only), where velocity and acceleration follow the displacement (`UpdateKinematics`), where the mass enters the stiffness (`StiffnessMatrix`) and where the inertial forces enter the residual (`Residual`). It does not test it in `PrepStep`. From that:
-
-| Item | In a static step that follows a dynamic one | Source |
+| Item | FEBio in the static step | Source |
 | --- | --- | --- |
-| Nodal velocity and acceleration | Not reset. In every time step the predictor is applied, a = (1 - 1/(2 beta)) a_n - v_n / (beta dt) and v = v_n + ((1 - gamma) a_n + gamma a) dt, and nothing corrects the result for the displacement. With the defaults (beta 1/4, gamma 1/2): v = -v_n, the velocity changes sign in every time step, and a = -a_n - 4 v_n / dt. `beta` and `gamma` are the static step's own solver parameters; the rules of `rhoi` are applied to a dynamic step only | `PrepStep`, `UpdateKinematics`, `Init` |
-| Inertial force, mass in the stiffness | None | `Residual`, `StiffnessMatrix` |
-| `mass damping` | A body load is added to the residual in every analysis type, and `FEMassDamping::force` is C times the velocity of the material point. The solid and shell domains set that velocity only in a dynamic step (`m_update_dynamic`), so in the static step it is what the last dynamic time step left: a constant force for the whole step. The three-field solid and the truss domain set it in every analysis type, from the nodal velocity, which the predictor changes in every time step | `FESolidSolver2::Residual`; `FEMassDamping::force`; `UpdateElementStress` of `FEElasticSolidDomain`, `FEElasticShellDomain`, `FE3FieldElasticSolidDomain`; `FELinearTrussDomain::Update` |
-| Its stiffness | C/dt per unit mass in FEBio 4.13.0, C gamma/(beta dt) in FEBio since `95263fa`, as in every static step (section 12); followed with `damping_tangent="febio-4.13"` and `"febio"` | `FEMassDamping::stiffness` |
-| A dynamic step after it | Starts from the velocity and acceleration the static step left on the nodes; no initial acceleration is solved | `Init` |
+| Velocity, acceleration | The predictor a = (1 - 1/(2 beta)) a_n - v_n / (beta dt), v = v_n + ((1 - gamma) a_n + gamma a) dt, uncorrected; with beta 1/4, gamma 1/2, v = -v_n | `PrepStep` |
+| Inertia | None | `Residual`, `StiffnessMatrix` |
+| `mass damping` | C times the point velocity. Solid and shell points keep the last dynamic velocity, a constant force; three-field solids and trusses take the nodal velocity, which the predictor changes | `FEMassDamping::force`; the domains' `UpdateElementStress`, `FELinearTrussDomain::Update` |
+| Its stiffness | C/dt in 4.13.0, C gamma/(beta dt) since `95263fa` | `FEMassDamping::stiffness` |
+| A later dynamic step | Starts from what the static step left | `Init` |
 
-So the static state is not that of the loads alone when a `mass damping` load acts in the step: it holds a force of C times the mass times a velocity from the dynamic step. On the shell patch below the center deflection at the end of the pressure ramp is 2.4483 with the load and 2.4456 with C near zero in the same two steps. This is FEBio's result, followed; an input that wants the static state of the loads alone declares the damping in the dynamic step.
+With mass damping in the static step, the static state holds a force from the dynamic velocity. This
+is followed; an input that wants the loads alone declares the damping in the dynamic step.
 
-### What was built
+**Built.** `static_predictor` (`analysis/dynamics.py`) writes FEBio's `v` and `a` with the static
+step's `beta` and `gamma`; `State.v_material` holds the velocity solid and shell points keep, and is
+in the state file. `System._static_damping_residual` applies the damping through the mass blocks, by
+`Term.static_velocity_update`, counted in reactions. Velocity and acceleration are written. A beam
+node's angular rates take the same predictor; the beam's inertia acts in a dynamic step only, as
+FEBio's `InertialForces`. Material history is committed at the end of every time step of either
+kind, as in FEBio's `PreSolveUpdate`.
 
-| Piece | How |
-| --- | --- |
-| The State of such a time step | `v` and `a` hold FEBio's nodal values, by the kernel of the dynamic update with the displacement of the start of the time step (`analysis/dynamics.py`, `static_predictor`), with `beta` and `gamma` of the static step's solver record. `v_material` holds the velocity the solid and shell material points keep, that of the last dynamic time step. There is no `a_mass`, and the system has no time integration in the step, so no mass enters |
-| Mass damping | `System._static_damping_residual`: the force through the mass blocks, with `v_material` on the blocks of solid and shell domains and `v` on those of three-field solids and trusses (`Term.static_velocity_update`). The reaction force at a prescribed component counts it, as in a dynamic step |
-| Outputs | Velocity and acceleration of the static states are written, as FEBio writes them |
-| Restart | `v_material` is in the state file |
-| Coverage | The row "STATIC after DYNAMIC" says what happens to the velocity and to mass damping. A model with beams runs too (below) |
-| Gradients | The reverse sweep (`run_gradient`) follows such a run, but refuses a mass damping load acting in the static step, whose residual reads a velocity that earlier states set ([sensitivity.md](sensitivity.md), section 5). `run_sensitivity` refuses any static step after a dynamic one |
-
-**Beams.** FEBio's predictor in `FESolidSolver2::PrepStep` runs on the angular velocity and acceleration of a beam node too, in the material frame of the node's rotation; the rule is linear and the frame orthogonal, so it is the spatial rule `static_predictor` already applies to every entry. What was missing was the beam's side: its inertial force and stiffness read `state.v`, which a static step after a dynamic one has, and the step's time integration, which it has not. They are taken in a dynamic step only, as FEBio calls `InertialForces` in a dynamic analysis only. Against FEBio 4.13.0 (e4df3f8, MKL) on `bm_static_after_dynamic` (the cantilevers of `bm_cantilever_3d`, dynamic, static, dynamic): 1.8e-12 of the largest displacement and FEBio's iterations in each of the 15 time steps, the third step starting from what the predictor left (`tests/test_static_after_dynamic.py`, `BeamTests`). The `invariant-beam` runs the same sequence.
-
-### What was measured
-
-FEBio 4.13.0 at `e4df3f8`, on CPU and on a Tesla P100 (cuDSS), with the value of FEBio 4.13.0 in every area (`**FEBIO_4_13`).
-
-| Input | Steps | Iterations per step, here and FEBio | Agreement |
-| --- | --- | --- | --- |
-| `sh_two_step_dynamic_static`: the Lee-Sacks shell patch, pressure ramp, mass damping C = 3000 | Dynamic (10 time steps, ending in motion), static (3) | 218 and 23; 218 and 23, the same in every time step | Displacement, velocity and acceleration of the center node and the stress of every element, at every state, to 3e-12 |
-| `bk_three_field_dynamic_then_static`: one three-field hex8, pressure, mass damping | Dynamic (10), static (4) | 70 and 136; 70 and 136 | To 2e-12 |
-| `ch_truss_dynamic_static_dynamic`: a block on four trusses, mass damping on both | Dynamic (8), static (4), dynamic (8) | 47, 248 and 48; 47, 248 and 48 | To 2e-12 |
-| `ve_block_dynamic_then_static`: 12 hex8 of FEBio's `viscoelastic` under a held force, no damping | Dynamic (6, ending in motion), static (6) | 18 and 22; 18 and 22, the same in every time step | To 2e-12 |
-
-The last row is a material with history at the integration points ([materials.md](materials.md)). Nothing in the static predictor touches that history: the domain commits it at the end of every converged time step, of either kind of step, and the first static time step starts from what the last dynamic one committed, with its own time step size in the update. That is FEBio's order too (`FEMaterialPointData::Update` in `PreSolveUpdate`), and no code was needed for it.
-
-Two static steps take many iterations (34 and 62 a time step): the tangent of FEBio 4.13.0 has the damping stiffness there while the force does not depend on the displacement, so the iteration converges linearly, and with the 25 reformations the other small inputs allow FEBio stops in the first static time step. Those two steps set `max_refs` to 2000.
-
-A static time step in which nothing changes is converged before it starts, and its iteration count is round-off (FEBio 2 and 1, here 4 and 13, the same state to 2e-12), so the stored shell input ends where the ramp ends ([finding](../../findings/2026-12-02_static-step-converged-before-start.md)).
+**Tests.** `tests/test_static_after_dynamic.py`, against FEBio 4.13.0: a shell patch, a three-field
+hex8, trusses over three steps, a `viscoelastic` block and beams. Two inputs set `max_refs` 2000,
+where FEBio's 4.13.0 damping stiffness makes the static iteration converge linearly. A static time
+step where nothing changes has a round-off count, so the shell input ends with the ramp
+([finding](../../findings/2026-12-02_static-step-converged-before-start.md)).
 
 ## 14. Initial conditions: the `Initial` section
 
-Read from FEBio develop at `a2a2bda` and compared with it (MKL Pardiso). Code: `analysis/initial.py`.
-
-### What FEBio does
+Read from FEBio develop at `a2a2bda` and compared with it; `analysis/initial.py`.
 
 | Type | FEBio | What it does |
 | --- | --- | --- |
-| `velocity` | `FEInitialVelocity` (an `FENodalIC`) | `FENodalIC::Activate`, when the model is activated and before the solver initializes, writes `value` into the velocity degrees of freedom (vx, vy, vz) of every node of the node set. The first time step's `PrepStep` takes them as the velocity it starts from (`m_vp`), and the output at time zero shows them |
-| `shell velocity` | `FEInitialShellVelocity` | The same for svx, svy, svz, the velocity of the back face of a shell |
-| `prestrain` | `FEInitialPreStrain` (`init` 1, `reset` 1 by default) | At activation, at every point of every part with a prestrain material: the prestrain gradient becomes the deformation gradient F there (`init` 1), or the correction is multiplied by it (`init` 0), and F is set to the identity. With `reset` 1 every node's reference position becomes its current one and its displacement zero |
+| `velocity` | `FEInitialVelocity` | `FENodalIC::Activate` writes `value` into vx, vy, vz of the node set before the solver starts |
+| `shell velocity` | `FEInitialShellVelocity` | The same for svx, svy, svz |
+| `prestrain` | `FEInitialPreStrain` | Makes F the prestrain gradient (`init` 1) and, with `reset`, the current positions the reference |
 
-The initial accelerations of a dynamic step at time zero (`InitAccelerations`) come from the loads alone. The velocity does not enter them: a mass damping load reads the velocity of the material points, which have none before their first update (confirmed by `bk_initial_velocity_damped`, below).
+Initial accelerations come from the loads alone: a mass damping load reads point velocities, which
+are zero before the first update.
 
-### What was built
+**Built:** `velocity` and `shell velocity` at the top level, with a vector value, written into
+`State.v` after the initial accelerations and before the state at time zero; a fixed node takes it
+too, as in FEBio. **Refused:** `prestrain` (it moves the reference of the whole mesh, which is built
+once here; [prestrain_constraints.md](prestrain_constraints.md)); a map or math value; a static first
+step; nodes of a rigid body; an `Initial` section in a step; other initial conditions.
 
-- `velocity` and `shell velocity` of the top-level `Initial` section, with a value of three numbers: written into `State.v` at time zero, at the entries of `displacement` or `shell displacement` of each node of the set, in file order, after the initial accelerations and before the state at time zero is written. A node held by a fixed condition takes the velocity too, and it evolves as FEBio's does (compared on a run with the condition on every node of the column, not stored).
-- The coverage report has a row for each initial condition (`inspect(initial_support=...)`).
-
-### Refused
-
-- **`prestrain`.** It needs a change of the reference configuration of the whole mesh during a run (with `reset`): every term's reference geometry (domains, surfaces, contact, shell directors) is built once here. Taking F into the prestrain is close to what the `prestrain` constraint already writes per point ([prestrain_constraints.md](prestrain_constraints.md)), but without the reset the next step would be solved from a reference that FEBio has moved. At the top level, where F is the identity, FEBio's `init` 1 would set the prestrain of every point to the identity, discarding the input's. Neither use is built; the condition is refused with that reason.
-- A value given as a map or math; a model whose first step is static (no velocity is kept in a static step here; FEBio carries it through with its predictor); a node of a rigid body; an `Initial` section inside a step (FEBio activates it when the step starts); the other initial conditions (`FEInitialDOF` and those of other modules).
-
-### What was measured
-
-Cases of `references/small_problems/generate_loads_initial.py`, references in `febio_dev/`, twenty dynamic time steps of 0.05 (`tests/test_initial_conditions.py`):
-
-| Case | What it holds | Iterations per time step, FEBio and here | Agreement (CPU and Quadro RTX 8000) |
-| --- | --- | --- | --- |
-| `bk_initial_velocity` | A column of two hex8, the top nodes started at (0.5, 0, 0.1) | 2 in each; the same | Displacement and velocity 1.0e-12, stress 8e-13 of the largest value |
-| `bk_initial_velocity_damped` | The same with mass damping C = 2 | 2 in each; the same | 1.1e-12, 1.2e-12 |
-| `sh_initial_shell_velocity` | 3 x 3 quad4 shells, one edge clamped, velocity (0, 0, 0.3) and shell velocity (0, 0, 0.2) | 3 in each; the same | 1.2e-12, 7.6e-13 |
-
-The FEBio test suite has two inputs with an initial velocity, `dy09` and `ex02`; neither runs here (`sliding-facet-on-facet` contact, and the explicit solver), and none with an initial prestrain.
-
-### Gradients
-
-None with respect to the initial velocity: it is data of the State at time zero, which the reverse sweep takes as given. The gradients of a run that starts with it are those of any dynamic run: with respect to the damping coefficient and the material parameters through the twenty time steps of `bk_initial_velocity_damped`, the reverse sweep agrees with central differences to 1e-6.
-
+**Tests.** `tests/test_initial_conditions.py`: `bk_initial_velocity`, `bk_initial_velocity_damped`
+and `sh_initial_shell_velocity` against FEBio develop, and gradients of a run that starts moving
+against differences. The initial velocity itself has no gradient. Suite `dy09` and `ex02` have one
+but do not run here (`sliding-facet-on-facet`, the explicit solver).

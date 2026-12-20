@@ -4,8 +4,7 @@
 position` ... `rigid torque` and its log records `rigid_body_data` and
 `rigid_connector_data`.
 
-Handoff AG, stage 1 (pieces 1d to 1f), December 6, 2026. Design note:
-docs/design/output.md, section 3.7.
+Design note: docs/design/output.md, section 3.7.
 
 FEBio counterpart
     FEPlotRigid* (FEBioMech/FEBioMechPlot.cpp): one vector per rigid part

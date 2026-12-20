@@ -35,7 +35,7 @@ The gradient
 
 What is held fixed
     The surface the F0 is measured on, and the mesh. On the midsurface
-    convention (MJ, December 15, 2026) the surface is the planned one and
+    convention the surface is the planned one and
     the mesh's nodes are placed h / 2 from it along FEBio's directors; both
     are fixed data here, independent of T. The state differentiated is the
     one given: the cases this is built for are static, hyperelastic and

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gradients through a tied or sticky interface, with its anchors held.
 
-DRAFT (Handoff K, December 2026). Design note: docs/design/sensitivity.md,
+Design note: docs/design/sensitivity.md,
 section 14.
 
 The anchors of contact/anchored.py are history: which facet a point is held

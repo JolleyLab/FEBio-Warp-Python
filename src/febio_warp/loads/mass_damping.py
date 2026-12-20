@@ -1,9 +1,8 @@
 """FEBio's `mass damping` body load.
 
-TEMPLATE (dynamics draft, November 2026). Structure for discussion, not final.
-
 FEBio counterpart: FEMassDamping, a body force C v per unit mass on an element
-set, with stiffness C / dt per unit mass.
+set; its stiffness is C / dt per unit mass in 4.13.0 and C gamma / (beta dt)
+since FEBio's commit 95263fa (docs/design/dynamics.md, decision D4).
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FEMassDamping.cpp
 
 The domains integrate density times shape function times C v, with v

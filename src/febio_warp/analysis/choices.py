@@ -137,7 +137,7 @@ CHOICES = (
             "the preset of this code: a smooth contact energy with an exact tangent, which gradients through "
             "closure need, and the open mitral input closes with it in 58 s on a Tesla P100, where the law of "
             "4.13.0 stops near time 0.0135 in this code as it does in FEBio 4.13.0 "
-            "(docs/design/contact_in_run.md, section 4)"
+            "(findings/2026-12-01_mitral-closure-contact-forms.md)"
         ),
     ),
     Choice(
@@ -195,7 +195,7 @@ CHOICES = (
         why=(
             "FEBio's value, so that a run takes FEBio's iterations and time steps. It differs from the "
             "derivative only where alpha_f < 1 on trusses and in a static step; there the derivative converges "
-            "faster (damped chords at rhoi 0.5: 65 iterations against FEBio's 412), so the preset of this code "
+            "faster (damped chords at rhoi 0.5, C = 100: 65 iterations against FEBio's 406), so the preset of this code "
             'takes "exact" (docs/design/dynamics.md, decision D4)'
         ),
     ),
@@ -467,7 +467,7 @@ CHOICES = (
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
             'only with "cudss-lazy": on the baseline of model repository project 152, 0.37 of the wall time '
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
-            "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
+            "(findings/2026-12-07_cudss-lazy-neighbours.md). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
             "largest entry of each array). In no physics preset; the linear presets fp64-lazy, "
             "fp32-copy-fp64-refine and fp32-copy-fp64-auto have it (LINEAR_PRESETS)"

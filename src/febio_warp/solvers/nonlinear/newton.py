@@ -1,6 +1,6 @@
 """Newton and quasi-Newton iteration for one time step.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
+docs/design/run_path.md, section 3; the strategies: docs/design/linear_solve.md.
 
 FEBio counterpart
     FENewtonSolver::SolveStep and FESolidSolver2::Quasin: the iteration, the

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""The outputs of the clip against FEBio develop (Handoff AG, piece AG1).
+"""The outputs of the clip against FEBio develop.
 
 Three inputs of references/small_problems (generate_clip_outputs.py), each
 run with FEBio's value in every area, its plot file and log data files
@@ -26,8 +26,7 @@ Compared, at every state:
             to 1e-5: single precision, measured 5e-8 and better. The same
             parts and surfaces carry each variable in every state
 
-Measured December 6, 2026 on CPU and a Quadro RTX 8000 (docs/design/output.md,
-section 3.7).
+Measured on CPU and a Quadro RTX 8000 (docs/design/output.md, section 3.7).
 """
 
 import json

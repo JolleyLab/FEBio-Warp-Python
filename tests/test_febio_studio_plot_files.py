@@ -72,11 +72,10 @@ QUICK = ("hex8_neo_hookean", "quad4_shell_neo_hookean", "two_material_pressure")
 # strain (input in inputs/, FEBio's plot file in febio/). They run on the
 # path of the FEBio version that wrote the stored file, FEBio 4.13.0
 # (--preset febio_4_13), since the default contact form here is not FEBio's.
-# Not --febio: since December 3, 2026 that is FEBio develop's contact
-# potential, which ends 2e-3 of the largest displacement away from 4.13.0's
-# on vo_fold_with_chords (state 27 on), on CPU and GPU alike; with 4.13.0's
-# the displacement agrees to 6e-11 on CPU. This test failed every time on
-# either device from then until December 17, 2026 (Handoff BG5).
+# Not --febio: that is FEBio develop's contact potential, which ends 2e-3 of
+# the largest displacement away from 4.13.0's on vo_fold_with_chords (state
+# 27 on), on CPU and GPU alike; with 4.13.0's the displacement agrees to
+# 6e-11 on CPU.
 SMALL_PROBLEMS = os.path.join(REFERENCES, "small_problems")
 OUTPUT_SAMPLES = [
     ("vo_fold_with_chords", "springs as discrete domains, a contact surface with gap and pressure, shell thickness"),

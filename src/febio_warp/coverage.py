@@ -7,7 +7,7 @@ run; the report lists what is missing. Nothing is skipped silently.
 Status values
     implemented         used as FEBio uses it
     no effect here      a setting FEBio-Warp reads but that does not change the
-                        converged solution of this draft (the note says why)
+                        converged solution here (the note says why)
     not written         an output request that is not produced; the solution is
                         unaffected
     not yet supported   the model cannot run until this is added
@@ -71,7 +71,7 @@ class CoverageError(RuntimeError):
         super().__init__(f"model is not yet runnable in FEBio-Warp: {missing}\n\n{report.table()}")
 
 
-# Control settings and what this draft does with them. Anything not listed is
+# Control settings and what this code does with them. Anything not listed is
 # reported as not yet supported, so an unfamiliar setting cannot pass unseen.
 # FEBio definitions: FEAnalysis, FENewtonSolver, FESolidSolver2
 # (https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEAnalysis.cpp,
@@ -95,12 +95,15 @@ SOLVER_IMPLEMENTED = {
     "lsmin",
     "lsiter",
     "ls_check_jacobians",
+    # Symmetric storage: the terms with a non-symmetric stiffness give Newton
+    # the lower triangle mirrored (contact/tied_elastic.py, sliding_pair.py,
+    # constraints/rigid_system.py, rigid_lock.py).
+    "symmetric_stiffness",
 }
 SOLVER_NO_EFFECT = {
-    "symmetric_stiffness": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "equation_scheme": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "equation_order": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "optimize_bw": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
+    "equation_scheme": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
+    "equation_order": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
+    "optimize_bw": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
     "check_zero_diagonal": "not checked",
     "zero_diagonal_tol": "not checked",
     "force_partition": "single partition",

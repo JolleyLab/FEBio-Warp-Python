@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """tools/measure_newton.py on a small input: the line of JSON it prints.
 
-The tool is what the measurement tables of docs/design/linear_solve.md were
-made with, on inputs too large for a test. Here it runs the truss chords of
+The tool is what the measurements of the linear-solve findings (findings/INDEX.md)
+were made with, on inputs too large for a test. Here it runs the truss chords of
 references/small_problems on the test device with the host sparse solve, so
 that its options and its counters are exercised: the two strategies, the
 material tangent, a solver setting changed, a preset, the timing counters

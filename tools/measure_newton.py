@@ -61,8 +61,8 @@ with, wall time, steps, iterations, residual evaluations, reformations,
 cuDSS analyses, and with --timing the seconds in assembly, factorization,
 back substitution, analysis, the quasi-Newton updates and the output of
 each state.
-It is what the measurement tables of docs/design/linear_solve.md were made
-with. The cuDSS methods need nvmath-python and CuPy, which are not in the
+It is what the measurements of the linear-solve findings (findings/INDEX.md) were
+made with. The cuDSS methods need nvmath-python and CuPy, which are not in the
 project environment (see solvers/linear/cudss.py).
 """
 
