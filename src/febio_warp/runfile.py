@@ -11,7 +11,9 @@ A run file is TOML::
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"  # over the linear preset's; --linear-solver
     factor_dtype = "float64"  # "float32": FP32 factors of a cuDSS solver, for exploration; --factor-dtype
-    refine = 0  # steps of refinement in FP64 of every cuDSS back-solve, 0 or 1; unset: 1 with float32, 0 with float64; --refine
+    refine = (
+        0  # refinement in FP64 of every cuDSS back-solve: 0, 1 or "auto" (float32); unset: 1 with float32; --refine
+    )
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -100,7 +102,7 @@ class RunFile:
     #: The precision of a cuDSS solver's factors and its refinement steps
     #: (solvers/linear/cudss.py, FACTOR_DTYPE and REFINE); None: not given.
     factor_dtype: str | None = None
-    refine: int | None = None
+    refine: int | str | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -190,8 +192,8 @@ def load(path) -> RunFile:
             raise RunFileError(f"{path}: {name} must be a string")
     if "factor_dtype" in data and data["factor_dtype"] not in ("float64", "float32"):
         raise RunFileError(f'{path}: factor_dtype must be "float64" or "float32"')
-    if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1)):
-        raise RunFileError(f"{path}: refine must be 0 or 1")
+    if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1, "auto")):
+        raise RunFileError(f'{path}: refine must be 0, 1 or "auto"')
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")

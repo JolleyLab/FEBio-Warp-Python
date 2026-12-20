@@ -37,7 +37,8 @@ run
     analyses and factorizations, the wall time of the run and the seconds in
     cuDSS's analysis, the guard's counters (refined solves, check failures,
     perturbed factorizations, rowwise_max, near_misses, and for FP32 factors
-    the refinement's contraction_max and slow_refinements), how the run stopped
+    the refinement's contraction_max and slow_refinements, and with
+    refine="auto" its steps, step_ratio_max and fallbacks), how the run stopped
     if it did, and the end state: its norm, largest |u| and a hash, and the
     displacement itself in `A.states/<input>.npz`, for `compare`. The record
     names the commit, the versions and the run choices, and for each input
@@ -106,10 +107,13 @@ GUARD = (
     "near_misses",
     "slow_refinements",
     "contraction_max",
+    "auto_steps",
+    "fallbacks",
+    "step_ratio_max",
 )
 #: The guard's counters that are measures, not counts: the table gives the largest, and they move in their last
 #: digits from run to run, so an input is not listed for them.
-MEASURES = ("rowwise_max", "contraction_max")
+MEASURES = ("rowwise_max", "contraction_max", "step_ratio_max")
 #: Distributions whose versions are recorded, where installed.
 PACKAGES = (
     "warp-lang",

@@ -57,6 +57,7 @@ the hybrid-memory or multi-GPU modes.
 from __future__ import annotations
 
 import contextlib
+import math
 import time
 import warnings
 
@@ -166,14 +167,17 @@ FACTOR_DTYPE = "float64"
 FACTOR_DTYPES = ("float64", "float32")
 #: Steps of iterative refinement after every direct back-solve, before the
 #: backward error test: x += M^-1 (b - M x), the residual in FP64 against
-#: the FP64 matrix, the correction on the factors at hand. 0 or 1. A choice
-#: of a run as FACTOR_DTYPE is (`refine`, `--refine`); where it is not
-#: given it follows the factors (`default_refine`): 0 with FP64 factors, 1
-#: with FP32 factors, so FP32 without refinement is had only by asking for
-#: it. Independent of the one refinement the backward error test makes of a
+#: the FP64 matrix, the correction on the factors at hand. 0, 1, or "auto"
+#: with FP32 factors: refined until the forward error estimate is within
+#: AUTO_TOL, and FP64 factors for the rest of the run where the refinement
+#: stalls (`_refine_auto`). A choice of a run as FACTOR_DTYPE is (`refine`,
+#: `--refine`); where it is not given it follows the factors
+#: (`default_refine`): 0 with FP64 factors, 1 with FP32 factors, so FP32
+#: without refinement, and "auto", are had only by asking for them.
+#: Independent of the one refinement the backward error test makes of a
 #: failing FP64 solution (`check`).
 REFINE = 0
-REFINES = (0, 1)
+REFINES = (0, 1, "auto")
 
 #: The backward error test with FP32 factors and one refinement (REFINE 1;
 #: `guard_thresholds`): a solution is refused when a row's backward error
@@ -214,10 +218,75 @@ CONTRACTION_TOL = 0.1
 #: of a sum over a row of the valves' matrices) cannot contract, and its
 #: ratio says nothing of the factors.
 CONTRACTION_FLOOR = 4.4e-13
+#: refine="auto" (`_refine_auto`). After step k the correction
+#: dx_k = M32^-1 (b - M x_(k-1)) is measured against the solution,
+#: delta_k = ||dx_k||_inf / ||x_k||_inf (the worst column), and the step
+#: ratio is delta_k / delta_(k-1), with delta_0 = 1. Refinement on factors
+#: of precision u converges as (cond(M) u)^k, so the step ratio measures the
+#: factors for the right-hand side at hand, and the forward error after
+#: step k is estimated as est_k = delta_k q / (1 - q), q the largest step
+#: ratio seen. The residual's ratio (CONTRACTION_TOL) cannot do this: on the
+#: thin shell (sh_cf_cantilever_quad4_t01_h05) the row-wise backward error
+#: was 1e-7 after every step while the forward error was 0.44 before the
+#: first step and 0.20 after it; the step ratio read 0.45 from the second
+#: step on (docs/design/linear_solve.md, "Automatic refinement").
+#: Refinement stops at est_k <= AUTO_TOL.
+AUTO_TOL = 1.0e-6
+#: A step ratio above this is a stall: the factors are too far from the
+#: matrix (the shell needed about 16 steps to 1e-6 at 0.45), and the solver
+#: factors the same scaled matrix in FP64 instead (`FactorOptions._fall_back`),
+#: as does every cuDSS solver of the run after it. The four applications
+#: measured step ratios of 2e-2 at most on their first tangents and 3e-5
+#: on their Newton solves (December 19, 2026, cuDSS 1.0.0, Quadro RTX 8000).
+STEP_RATIO_STALL = 0.1
+#: The most steps "auto" takes; still above AUTO_TOL after them is a stall.
+#: At a step ratio of 0.1 six steps reach 1e-6; Parametric_Mitral's first
+#: tangent needs three.
+AUTO_MAX_STEPS = 6
+#: The fewest steps "auto" takes before it accepts a solution on its
+#: estimate. After one step the step ratio is delta_1 itself, not a ratio of
+#: two corrections: a slowly converging part of the error that is small in
+#: the first correction is not seen. A stand-in with one such mode (step
+#: ratio 0.45, a part 1e-4 of the right-hand side) was accepted after one
+#: step at a forward error of 2.5e-5; the second step measures its ratio and
+#: stalls. One more step costs about 1.5 ms on the valves. A correction at
+#: round-off (STEP_FLOOR) ends the refinement at any step.
+AUTO_MIN_STEPS = 2
+#: A correction this small against the solution is FP64 round-off: the
+#: refinement has converged, and its step ratio is not measured (it reads
+#: 0.5 to 1.5 there on every matrix measured).
+STEP_FLOOR = 1.0e-12
 #: The refinement of the run in progress (`warp_linear.cudss_factors` resets
 #: it at the start of a run): the largest contraction, the solves above
-#: CONTRACTION_TOL, and whether the warning was given, once per run.
-RUN_REFINEMENT = {"contraction_max": 0.0, "slow_refinements": 0, "said": False}
+#: CONTRACTION_TOL, and whether the warning was given, once per run; for
+#: refine="auto", the solves by the steps they took (auto_steps[k] for k
+#: steps, 1 to AUTO_MAX_STEPS), the largest step ratio, the fallbacks to
+#: FP64 factors and their seconds, and whether the run has fallen back.
+RUN_REFINEMENT = {
+    "contraction_max": 0.0,
+    "slow_refinements": 0,
+    "said": False,
+    "auto_steps": [0] * (AUTO_MAX_STEPS + 1),
+    "step_ratio_max": 0.0,
+    "fallbacks": 0,
+    "seconds_fallback": 0.0,
+    "fallen_back": False,
+}
+
+
+def reset_run_refinement() -> None:
+    """RUN_REFINEMENT as at the start of a run."""
+    RUN_REFINEMENT.update(
+        contraction_max=0.0,
+        slow_refinements=0,
+        said=False,
+        auto_steps=[0] * (AUTO_MAX_STEPS + 1),
+        step_ratio_max=0.0,
+        fallbacks=0,
+        seconds_fallback=0.0,
+        fallen_back=False,
+    )
+
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
 #: a matrix that is not symmetric would be solved wrong without a sign: its
@@ -260,16 +329,18 @@ def resolve_factor_options(factor_dtype: str | None, refine: int | None) -> tupl
     return (FACTOR_DTYPE if factor_dtype is None else factor_dtype), refine
 
 
-def check_factor_options(factor_dtype: str, refine: int) -> None:
+def check_factor_options(factor_dtype: str, refine) -> None:
     """Raise ValueError unless `factor_dtype` is in FACTOR_DTYPES and
-    `refine` in REFINES."""
+    `refine` in REFINES, "auto" with "float32" only."""
     if factor_dtype not in FACTOR_DTYPES:
         raise ValueError(f"factor_dtype is {factor_dtype!r}; it is one of {', '.join(FACTOR_DTYPES)}")
     if isinstance(refine, bool) or refine not in REFINES:
         raise ValueError(f"refine is {refine!r}; it is one of {', '.join(map(str, REFINES))}")
+    if refine == "auto" and factor_dtype != "float32":
+        raise ValueError('refine "auto" is a choice of FP32 factors: factor_dtype "float32"')
 
 
-def guard_thresholds(factor_dtype: str, refine: int) -> tuple:
+def guard_thresholds(factor_dtype: str, refine) -> tuple:
     """(rowwise_tol, near_tol, guard_refines) of the backward error test
     (`check`) of a solver with factors of `factor_dtype` and `refine` steps
     of refinement: FP64's ROWWISE_TOL and NEAR_TOL with the test's own
@@ -278,7 +349,7 @@ def guard_thresholds(factor_dtype: str, refine: int) -> tuple:
     test."""
     if factor_dtype == "float64":
         return ROWWISE_TOL, NEAR_TOL, True
-    tol = FP32_ROWWISE_TOL if refine > 0 else FP32_ROWWISE_TOL_UNREFINED
+    tol = FP32_ROWWISE_TOL if refine != 0 else FP32_ROWWISE_TOL_UNREFINED
     return tol, tol, False
 
 
@@ -286,6 +357,13 @@ def refinement_summary() -> str | None:
     """The line of a run's log on its refinement on FP32 factors
     (RUN_REFINEMENT), or None if it measured none."""
     run = RUN_REFINEMENT
+    if any(run["auto_steps"]) or run["fallbacks"]:
+        steps = ", ".join(f"{k}: {n}" for k, n in enumerate(run["auto_steps"]) if k and n) or "none"
+        return (
+            f"FP32 refinement to {AUTO_TOL:g}: solves by steps {steps}; largest step ratio "
+            f"{run['step_ratio_max']:.2g}; {run['fallbacks']} fallbacks to FP64 factors "
+            f"({run['seconds_fallback']:.2f} s)"
+        )
     if not (run["contraction_max"] > 0.0 or run["slow_refinements"]):
         return None
     return (
@@ -294,9 +372,12 @@ def refinement_summary() -> str | None:
     )
 
 
-def precision_label(factor_dtype: str, refine: int) -> str:
+def precision_label(factor_dtype: str, refine) -> str:
     """How a run's log names its factors: "FP32 factors, no refinement",
-    "FP32 factors, 1 refinement in FP64", and the same for FP64."""
+    "FP32 factors, 1 refinement in FP64", the same for FP64, and "FP32
+    factors, refinement in FP64 to 1e-06, FP64 factors on a stall"."""
+    if refine == "auto":
+        return f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
     head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
     return head + (", no refinement" if refine == 0 else f", {refine} refinement in FP64")
 
@@ -376,6 +457,12 @@ STATS = {
     "seconds_scale": 0.0,
     "contraction_max": 0.0,
     "slow_refinements": 0,
+    "auto_solves": 0,
+    "auto_steps": 0,
+    "auto_steps_max": 0,
+    "step_ratio_max": 0.0,
+    "fallbacks": 0,
+    "seconds_fallback": 0.0,
 }
 
 
@@ -388,6 +475,15 @@ class CudssRefinementWarning(RuntimeWarning):
     """A step of refinement of a solution on FP32 factors contracted the
     residual by less than CONTRACTION_TOL asks: the solution passed the
     backward error test, and its forward error may be large."""
+
+
+class CudssFallbackWarning(RuntimeWarning):
+    """With refine="auto", a refinement on FP32 factors stalled
+    (STEP_RATIO_STALL, AUTO_MAX_STEPS): the run goes on with FP64 factors."""
+
+
+class _Stall(Exception):
+    """A refinement on FP32 factors that does not converge fast enough (`_refine_auto`)."""
 
 
 class CudssPivotWarning(RuntimeWarning):
@@ -873,9 +969,19 @@ def solve_held(owner, b):
     side): the substitution, `owner.refine` steps of refinement with the
     residual in FP64 (a warning where the last contracts the residual by
     less than CONTRACTION_TOL), and the backward error test (`check`). The
-    direct back-solve of every class of this package."""
+    direct back-solve of every class of this package. With refine="auto"
+    and FP32 factors, `_refine_auto` refines, and a stall falls back to
+    FP64 factors (`FactorOptions._fall_back`)."""
+    if _auto(owner):
+        try:
+            y = _refine_auto(owner, b, _substitute_one(owner, b), lambda r: _substitute_one(owner, r))
+        except _Stall as stall:
+            owner._fall_back(str(stall))
+            y = _substitute_one(owner, b)
+        check(owner, owner.held(), y, b)
+        return y
     y = _substitute_one(owner, b)
-    refine = getattr(owner, "refine", 0)
+    refine = _fixed_steps(owner)
     if refine:
         r = b - owner.held() @ y
         for _ in range(refine):
@@ -885,6 +991,72 @@ def solve_held(owner, b):
         _contraction(owner, before, r, b, refuse=False)
     check(owner, owner.held(), y, b)
     return y
+
+
+def _auto(owner) -> bool:
+    """refine="auto" on FP32 factors: what `_refine_auto` refines."""
+    return getattr(owner, "refine", 0) == "auto" and getattr(owner, "factor_dtype", "float64") == "float32"
+
+
+def _fixed_steps(owner) -> int:
+    """The fixed steps of refinement of `owner`: its `refine`, and none for
+    "auto" on FP64 factors (after a fallback), whose solve is FP64's."""
+    refine = getattr(owner, "refine", 0)
+    return refine if isinstance(refine, int) else 0
+
+
+def _delta(D, Y) -> float:
+    """max over columns of ||D_j||_inf / ||Y_j||_inf (one read to the host);
+    NaN where a column of D or Y is not finite, so that `_refine_auto` does
+    not take it for a converged one (0/0 is 0, d/0 infinity)."""
+    import cupy as cp
+
+    d = cp.abs(D).max(axis=0)
+    y = cp.abs(Y).max(axis=0)
+    ratio = cp.where(y > 0, d / cp.where(y > 0, y, 1.0), cp.where(d > 0, cp.inf, 0.0))
+    finite = cp.isfinite(D).all(axis=0) & cp.isfinite(Y).all(axis=0)
+    return float(cp.where(finite, ratio, cp.nan).max())
+
+
+def _refine_auto(owner, B, Y, substitute):
+    """Y, the substitution on FP32 factors of `owner` for M Y = B (M =
+    `owner.held()`, B a vector or columns), refined until the forward error
+    estimate est_k = delta_k q / (1 - q) is within AUTO_TOL after at least
+    AUTO_MIN_STEPS steps (AUTO_TOL, the step ratio, STEP_FLOOR). `substitute`
+    is M^-1 on the factors, FP64 in and out. Raises _Stall on a correction
+    or solution that is not finite, above STEP_RATIO_STALL, after
+    AUTO_MAX_STEPS steps above AUTO_TOL, or at once where the run has
+    already fallen back; a solve accepted goes into STATS and
+    RUN_REFINEMENT."""
+    if RUN_REFINEMENT["fallen_back"]:
+        raise _Stall("the run has fallen back to FP64 factors")
+    M = owner.held()
+    prev, ratio, est, k = 1.0, 0.0, float("inf"), 0
+    for k in range(1, AUTO_MAX_STEPS + 1):
+        D = substitute(B - M @ Y)
+        Y = Y + D
+        delta = _delta(D, Y)
+        if not math.isfinite(delta):
+            raise _Stall(f"the refinement is not finite at step {k}")
+        if delta <= STEP_FLOOR:
+            est = delta
+            break
+        ratio = max(ratio, delta / prev)
+        prev = delta
+        if ratio > STEP_RATIO_STALL:
+            raise _Stall(f"the step ratio of the refinement is {ratio:.2g} at step {k}, above {STEP_RATIO_STALL}")
+        est = delta * ratio / (1.0 - ratio)
+        if est <= AUTO_TOL and k >= AUTO_MIN_STEPS:
+            break
+    else:
+        raise _Stall(f"the forward error estimate is {est:.2g} after {k} steps, above {AUTO_TOL:g}")
+    STATS["auto_solves"] += 1
+    STATS["auto_steps"] += k
+    STATS["auto_steps_max"] = max(STATS["auto_steps_max"], k)
+    STATS["step_ratio_max"] = max(STATS["step_ratio_max"], ratio)
+    RUN_REFINEMENT["auto_steps"][k] += 1
+    RUN_REFINEMENT["step_ratio_max"] = max(RUN_REFINEMENT["step_ratio_max"], ratio)
+    return Y
 
 
 def _contraction(owner, before, after, b, refuse: bool) -> None:
@@ -934,7 +1106,8 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
     all k in one), and one at a time in the deterministic mode, which takes
     one right-hand side only. Every call's columns are refined as
     `solve_held` refines (`owner.refine`), are refused where the last step
-    contracts the residual by less than CONTRACTION_TOL, and pass the backward error test
+    contracts the residual by less than CONTRACTION_TOL (with refine="auto",
+    refined and falling back as `solve_held`, the worst column deciding), and pass the backward error test
     (`check`), on the scaled system the solver holds (`scale_held`).
     Shared by CudssSolver and cudss_reuse.PaddedCudssSolver."""
     import cupy as cp
@@ -955,8 +1128,22 @@ def solve_columns(owner, rows_in, rows_out, chunk: int = 0) -> None:
         stop = min(start + chunk, k)
         # The solver holds S M S (`scale_held`): Y of (S M S) Y = S B, X = S Y.
         B = cp.asfortranarray(rows_in[start:stop].T * owner.scale[:, None])
+        if _auto(owner):
+            try:
+                Y = _refine_auto(
+                    owner,
+                    B,
+                    substitute_columns(owner, B),
+                    lambda R: substitute_columns(owner, cp.asfortranarray(R)),
+                )
+            except _Stall as stall:
+                owner._fall_back(str(stall))
+                Y = substitute_columns(owner, B)
+            check(owner, owner.held(), Y, B)
+            rows_out[start:stop] = (Y * owner.scale[:, None]).T
+            continue
         Y = substitute_columns(owner, B)
-        refine = getattr(owner, "refine", 0)
+        refine = _fixed_steps(owner)
         if refine:
             R = B - owner.held() @ Y
             for _ in range(refine):
@@ -1135,7 +1322,15 @@ class FactorOptions:
     def _set_factor_options(self, symmetric: bool, factor_dtype: str | None, refine: int | None) -> None:
         factor_dtype, refine = resolve_factor_options(factor_dtype, refine)
         check_factor_options(factor_dtype, refine)
-        self.symmetric, self.factor_dtype, self.refine = bool(symmetric), factor_dtype, int(refine)
+        refine = refine if refine == "auto" else int(refine)
+        #: True once the solver has fallen back from FP32 to FP64 factors
+        #: (`_fall_back`); `warp_linear.cudss_factors` drops such a solver at
+        #: the start of the next run, whose key still says FP32.
+        self.fell_back = False
+        if refine == "auto" and RUN_REFINEMENT["fallen_back"]:
+            # The run has fallen back: a solver made after it factors in FP64.
+            factor_dtype, self.fell_back = "float64", True
+        self.symmetric, self.factor_dtype, self.refine = bool(symmetric), factor_dtype, refine
         self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds(factor_dtype, self.refine)
         #: The cache that keeps this solver, set by whoever keeps it (`discard`).
         self.registry = None
@@ -1147,6 +1342,7 @@ class FactorOptions:
         side of the factors' precision (`rhs`), and the solver
         (`make_solver`)."""
         cp = self.cp
+        self._solver_args = (reordering, host_threads)
         if self.factor_dtype == "float64":
             self.factor_matrix = matrix
         else:
@@ -1159,6 +1355,39 @@ class FactorOptions:
         self.solver = make_solver(
             self.factor_matrix, self.rhs, symmetric=self.symmetric, reordering=reordering, host_threads=host_threads
         )
+
+    def _fall_back(self, reason: str) -> None:
+        """refine="auto" whose refinement stalled (`_refine_auto`): a new
+        solver of FP64 factors of the same scaled matrix `held()`, analysed
+        and factored here with the settings of the one it replaces
+        (`make_solver`), kept by this object (its later analyses, as
+        cudss_reuse.py's `_plan` makes them, read `factor_dtype` and stay
+        FP64), and FP64 factors for every solver the run makes after it
+        (RUN_REFINEMENT["fallen_back"]). The backward error test takes FP64's
+        thresholds. Warns once per run (CudssFallbackWarning)."""
+        t = time.perf_counter()
+        cp = self.cp
+        self.solver.free()
+        self.solver = None
+        self.factor_dtype, self.fell_back = "float64", True
+        self.rowwise_tol, self.near_tol, self.guard_refines = guard_thresholds("float64", self.refine)
+        self._make_solver(self.held(), *getattr(self, "_solver_args", (None, None)))
+        self.solver.plan()
+        self.solver.factorize()
+        cp.cuda.Stream.null.synchronize()
+        count_pivots(self.solver)
+        seconds = time.perf_counter() - t
+        STATS["fallbacks"] += 1
+        STATS["seconds_fallback"] += seconds
+        RUN_REFINEMENT["fallbacks"] += 1
+        RUN_REFINEMENT["seconds_fallback"] += seconds
+        if not RUN_REFINEMENT["fallen_back"]:
+            RUN_REFINEMENT["fallen_back"] = True
+            warnings.warn(
+                f"FP32 factors fall back to FP64 factors for the rest of the run: {reason}",
+                CudssFallbackWarning,
+                stacklevel=4,
+            )
 
     def _to_factors(self) -> None:
         """The scaled FP64 values of `held()` into the matrix the solver
@@ -1183,8 +1412,8 @@ class CudssSolver(FactorOptions):
         symmetric: The symmetric indefinite type (LDL^T) in place of
             GENERAL, for symmetric matrices only (`check_symmetry`).
         factor_dtype: "float64" or "float32"; FACTOR_DTYPE where not given.
-        refine: Steps of refinement of every back-solve, 0 or 1; REFINE
-            where not given.
+        refine: Steps of refinement of every back-solve, 0 or 1, or "auto"
+            with FP32 factors; REFINE where not given.
     """
 
     def __init__(self, A, symmetric: bool = False, factor_dtype: str | None = None, refine: int | None = None):
