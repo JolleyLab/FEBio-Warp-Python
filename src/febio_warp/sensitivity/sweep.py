@@ -171,7 +171,11 @@ def main(argv=None):
     # run file's). The gradients after it are solved with its linear solver
     # and the module's factor settings, FP64 unless changed.
     given = {key: getattr(run_file, key) for key in ("linear_solver", "factor_dtype", "refine")} if run_file else {}
-    pattern = next((v for n, v in (i.partition("=")[::2] for i in args.choice) if n == "contact_pattern"), None)
+    pattern = None
+    for item in args.choice:  # the last one given, as in `chosen`
+        name, _, value = item.partition("=")
+        if name == "contact_pattern":
+            pattern = value
     pattern = pattern or (run_file.choices.get("contact_pattern") if run_file is not None else None)
     try:
         settings = linear_settings(

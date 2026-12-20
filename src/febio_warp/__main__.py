@@ -183,7 +183,7 @@ def main(argv=None):
                 "--linear-solver",
                 default=None,
                 help='a method of solvers/linear/warp_linear.py ("auto", "direct", "cudss", "cudss-lazy", ...); '
-                "default: the linear preset's, else the run file's, else auto",
+                "default: the run file's, else the linear preset's, else auto (given, it comes over the preset)",
             )
             p.add_argument(
                 "--factor-dtype",

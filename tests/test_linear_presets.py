@@ -159,6 +159,15 @@ class Refused(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'nonlinear="reuse"'):
             run(system, **system.linear_settings.run_arguments())
 
+    def test_a_preset_beside_reuse_on_the_command_line(self):
+        code, text = call(
+            ["run", str(PRESSURE), "--device", DEVICE, "--nonlinear", "reuse", "--linear-preset", "fp64"]
+            + ["-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
+        )
+        self.assertEqual(code, 2, text)
+        self.assertIn('nonlinear="reuse" solves with the linear solver "cudss-reuse"', text)
+        self.assertEqual(lines_of(text), [], "refused before the run")
+
     def test_fp32_with_a_solver_that_is_not_cudss(self):
         for method in ("direct", "cg", "mine"):
             with self.assertRaisesRegex(ValueError, "choices of the cuDSS linear solvers"):
@@ -178,7 +187,9 @@ class Refused(unittest.TestCase):
                 + ["-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
             )
             self.assertEqual(code, 2, text)
-            self.assertIn('the "cudss" linear solvers', text)
+            # The prefix of both messages: not installed (the dev extra alone),
+            # and installed on a device that is not CUDA.
+            self.assertIn('the "cudss" linear solver', text)
             self.assertEqual(lines_of(text), [], "refused before the run")
 
     def test_a_cudss_preset_where_cudss_is_not_installed(self):
