@@ -193,6 +193,7 @@ DOMAINS = {
         "test_cudss_settings.py",
         "test_cudss_precision.py",
         "test_cudss_refine_auto.py",
+        "test_cudss_run_options.py",
         "test_linear_presets.py",
         "test_line_search.py",
         "test_quasi_newton.py",
@@ -325,6 +326,8 @@ CI = (
     "test_linear_solvers.Methods.test_methods_agree_with_a_host_solve",
     "test_quasi_newton.AgainstFebio.test_iterations_and_reformations_of_the_first_steps",
     "test_linear_presets.Precedence",
+    "test_cudss_run_options.Context",
+    "test_cudss_run_options.Eviction",
     # analysis
     "test_dynamics.FebioAgreementTests.test_solid_with_mass_damping",
     # sensitivity
