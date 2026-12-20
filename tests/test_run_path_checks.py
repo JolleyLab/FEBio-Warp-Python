@@ -7,9 +7,13 @@ import os
 import unittest
 
 import numpy as np
+import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+from febio_warp.assembly.system import System
 from febio_warp.io import read_feb
+from febio_warp.materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK, DeferredStatus
+from febio_warp.solvers.nonlinear.newton import SolveError
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SINGLE = os.path.join(ROOT, "references", "single_element")
@@ -31,6 +35,82 @@ def febio_log(path, states, columns):
 
 
 @unittest.skipUnless(HAVE_WARP, "Warp is not installed (pip install 'febio_warp[warp]')")
+class _Deferred(DeferredStatus):
+    """A domain that reports through status arrays (one per point)."""
+
+    def __init__(self, name, codes, calls):
+        self.name, self.codes, self.calls = name, codes, calls
+
+    def update_launch(self, state):
+        self.calls.append(self.name)
+        return [wp.array(np.array(c, dtype=np.int32), dtype=wp.int32, device=DEVICE) for c in self.codes]
+
+
+class _Plain:
+    """A term of another kind: reads its own status."""
+
+    def __init__(self, name, code, calls):
+        self.name, self.code, self.calls = name, code, calls
+
+    def update(self, state):
+        self.calls.append(self.name)
+        return self.code
+
+
+class _Overridden(_Deferred):
+    """A subclass with its own update is not batched."""
+
+    def update(self, state):
+        self.calls.append(self.name + ".update")
+        return super().update(state)
+
+
+class StatusReadTests(unittest.TestCase):
+    """System.update reads the statuses of a run of DeferredStatus terms in
+    one copy and raises for the first failing term in order, as when each
+    term read its own; no term of another kind runs after a failure."""
+
+    def update(self, terms):
+        system = System.__new__(System)
+        system.terms = system.all_terms = terms
+        system.device, system.damping_loads, system._status_slots = DEVICE, [], None
+        system.refresh_mass = lambda: None
+        system.update(None)
+
+    def test_the_first_failure_in_order_is_raised(self):
+        calls = []
+        terms = [
+            _Deferred("a", [[OK, OK]], calls),
+            _Deferred("b", [[[OK, NEGATIVE_JACOBIAN], [OK, OK]]], calls),  # (elements, points)
+            _Deferred("c", [[NON_FINITE]], calls),
+            _Plain("d", OK, calls),
+        ]
+        with self.assertRaisesRegex(SolveError, "negative Jacobian in 'b'"):
+            self.update(terms)
+        self.assertEqual(calls, ["a", "b", "c"])  # c, of the same run, is updated; d is not
+
+    def test_a_term_of_another_kind_reads_first(self):
+        calls = []
+        terms = [_Deferred("a", [[OK]], calls), _Plain("p", NON_FINITE, calls), _Deferred("z", [[OK]], calls)]
+        with self.assertRaisesRegex(SolveError, "non-finite stress in 'p'"):
+            self.update(terms)
+        self.assertEqual(calls, ["a", "p"])
+        calls.clear()
+        terms[0] = _Deferred("a", [[OK], [NON_FINITE]], calls)  # two arrays, the second failing
+        with self.assertRaisesRegex(SolveError, "non-finite stress in 'a'"):
+            self.update(terms)
+        self.assertEqual(calls, ["a"])
+
+    def test_all_good_and_the_term_update_is_unchanged(self):
+        calls = []
+        terms = [_Deferred("a", [[OK]], calls), _Overridden("o", [[OK]], calls), _Plain("p", OK, calls)]
+        self.update(terms)
+        self.assertEqual(calls, ["a", "o.update", "o", "p"])
+        # A term's own update gives its worst code, as its read did.
+        self.assertEqual(_Deferred("x", [[OK, NON_FINITE], [NEGATIVE_JACOBIAN]], []).update(None), NEGATIVE_JACOBIAN)
+        self.assertEqual(_Deferred("x", [], []).update(None), OK)
+
+
 class TwoMaterialTests(unittest.TestCase):
     """references/small_meshes/two_material_pressure.feb: two hex8 domains
     (neo-Hookean and isotropic elastic), pressure on the top."""
