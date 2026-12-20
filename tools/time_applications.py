@@ -19,21 +19,24 @@ run
     nvmath-python, cuDSS and CuPy. "Alone" is the caller's to arrange: no
     other process on the card, and no other heavy work on the host (the
     analysis runs there). Before each run the processes on the GPUs are
-    listed (`nvidia-smi`) and the host's one-minute load average is read,
-    and a run that had company is marked so.
+    listed (`nvidia-smi`), and before and after it the host's one-minute
+    load average is read, so a run that had company is marked so.
 
 compare
     For each input: the median wall time and analysis seconds of each file,
     and the counts (steps, iterations, reformations, factorizations,
     back-solves, failed steps, analyses). It flags an input whose counts
     differ between the two files or between the runs of one, and one whose
-    median wall time is slower after than before by more than the spread
-    (largest less smallest) of the runs before, and exits 1 if any is
-    flagged. A count that differs is a finding to explain, not by itself a
-    failure: a GPU run's counts can move from one run to the next
-    (docs/design/restart.md, R10). It also flags a file with a run that
-    started on a loaded host (a one-minute load average above half the
-    host's processors): its times do not count.
+    median wall time, or median analysis seconds, is slower after than
+    before by more than an allowance: the spread (largest less smallest) of
+    the runs before, but never more than 5 % of the median before
+    (`SLOWER`), so one slow run before cannot hide a slowdown. It exits 1 if
+    any is flagged. A count that differs is a finding to explain, not by
+    itself a failure: a GPU run's counts can move from one run to the next
+    (docs/design/restart.md, R10). It also flags a file with a run on a
+    loaded host (a one-minute load average above half the host's
+    processors, before or after the run), and one with a run whose load
+    could not be read: their times are not shown to be alone.
 
 The inputs are public: three of the FEBio model repository
 (`FEBIO_MODEL_REPOSITORY`; projects 134 and 153) and `tv_small_deploy` of
@@ -127,8 +130,11 @@ def host_load() -> float | None:
         return None
 
 
-#: A run that starts with a larger load per processor than this had company on the host.
+#: A run with a larger load per processor than this, before or after it, had company on the host.
 LOADED = 0.5
+
+#: The largest allowance for a slower median, as a fraction of the median before.
+SLOWER = 0.05
 
 
 def run_one(name: str, device: str) -> dict:
@@ -162,7 +168,9 @@ def run(args) -> int:
         for name in names:
             company, load = gpu_processes(), host_load()
             result = run_one(name, args.device)
-            result.update(repeat=repeat, gpu_processes_before=company, host_load_before=load)
+            result.update(
+                repeat=repeat, gpu_processes_before=company, host_load_before=load, host_load_after=host_load()
+            )
             record["runs"].append(result)
             shown = result.get("error") or f"{result['wall']:.2f} s, {result['analyses']} analyses"
             print(f"{name} {repeat + 1}/{args.repeats}: {shown}", flush=True)
@@ -212,20 +220,42 @@ def compare(before: dict, after: dict) -> tuple[list[str], list[str]]:
         )
         if counts != "same":
             flags.append(f"{name}: the counts differ")
-        spread = max(x["wall"]) - min(x["wall"])
-        if wy - wx > spread:
-            flags.append(f"{name}: {wy - wx:.2f} s slower, beyond the spread before ({spread:.2f} s)")
+        for what in ("wall", "analysis"):
+            mx, my = statistics.median(x[what]), statistics.median(y[what])
+            allowance = min(max(x[what]) - min(x[what]), SLOWER * mx)
+            if my - mx > allowance:
+                flags.append(f"{name}: {what} {my - mx:.2f} s slower, beyond the allowance ({allowance:.2f} s)")
     for record, label in ((before, "before"), (after, "after")):
         errors = [r["input"] for r in record["runs"] if "error" in r]
         if errors:
             flags.append(f"runs that failed {label}: {', '.join(errors)}")
-        loaded = sorted({r["input"] for r in record["runs"] if (r.get("host_load_before") or 0.0) > LOADED})
+        loads = [
+            (r["input"], [r.get("host_load_before"), r.get("host_load_after")])
+            for r in record["runs"]
+            if "error" not in r
+        ]
+        loaded = sorted({n for n, v in loads if any(x is not None and x > LOADED for x in v)})
         if loaded:
-            flags.append(f"{label}: the host was loaded before runs of {', '.join(loaded)}; the times do not count")
+            flags.append(f"{label}: the host was loaded during runs of {', '.join(loaded)}; the times do not count")
+        unknown = sorted({n for n, v in loads if any(x is None for x in v)} - set(loaded))
+        if unknown:
+            flags.append(
+                f"{label}: the host load is unknown for runs of {', '.join(unknown)}; the times are not shown to be alone"
+            )
         crowded = sorted({r["input"] for r in record["runs"] if r.get("gpu_processes_before")})
         if crowded:
             lines.append(f"note: {label}, other processes on a GPU before runs of {', '.join(crowded)}")
     return lines, flags
+
+
+def read(path: str) -> dict:
+    """A record of `run`, or a clear exit where it cannot be read."""
+    try:
+        return json.loads(pathlib.Path(path).read_text())
+    except FileNotFoundError:
+        raise SystemExit(f"time_applications: no record {path}") from None
+    except (OSError, json.JSONDecodeError) as error:
+        raise SystemExit(f"time_applications: cannot read the record {path}: {error}") from None
 
 
 def main(argv=None) -> int:
@@ -242,9 +272,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         return run(args)
-    lines, flags = compare(
-        json.loads(pathlib.Path(args.before).read_text()), json.loads(pathlib.Path(args.after).read_text())
-    )
+    lines, flags = compare(read(args.before), read(args.after))
     print("\n".join(lines))
     print("\n".join(f"FLAG {f}" for f in flags) if flags else "no flags")
     return 1 if flags else 0

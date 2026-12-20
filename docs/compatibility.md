@@ -114,8 +114,9 @@ a pin gives what rule 5 of the cuDSS rules asks ([linear_solve.md](design/linear
    checkout of everything else: `tools/time_applications.py run` on each, then `compare`. It
    gives the median wall time and analysis seconds of three runs each, and the counts (steps,
    iterations, reformations, factorizations, back-solves, failed steps, analyses), and flags a
-   count that differs, a median slower than the spread of the runs before, and a run that started
-   on a loaded host (cuDSS's analysis runs on the host, so "alone" means the host too). Each flag is
+   count that differs, a median wall time or analysis time slower than the spread of the runs
+   before (but never more than 5 % of the median, so one slow run cannot hide a slowdown), and a
+   run on a loaded host or one whose load is unknown (cuDSS's analysis runs on the host, so "alone" means the host too). Each flag is
    explained in the pull request; a slowdown beyond the spread, or counts that differ beyond the
    run-to-run variation of a GPU run, holds the move until the reason is known.
 3. The comprehensive tier and the scoreboard compare on a GPU, as for any change to shared code

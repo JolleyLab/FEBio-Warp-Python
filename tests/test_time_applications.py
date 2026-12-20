@@ -6,9 +6,12 @@ runs nothing.
 
     same     two pins with the same counts and walls within the spread: no flag
     counts   a count that differs, between the files or between runs of one
-    slower   a median slower than the spread of the runs before
-    missing  an input in one file only, and a run that failed
-    loaded   a run that started on a loaded host
+    slower   a median wall time or analysis time slower than the allowance:
+             the spread of the runs before, at most 5 % of the median
+    missing  an input in one file only, a run that failed, a record that
+             is not there
+    loaded   a run on a loaded host, before or after it, and one whose load
+             is unknown
     inputs   every input of the gate is public: in references/ or the FEBio
              model repository
 """
@@ -25,8 +28,20 @@ _spec.loader.exec_module(tool)
 COUNTS = dict(steps=130, iterations=811, reformations=167, factorizations=167, back_solves=840, failed_steps=29)
 
 
-def record(walls, analyses=87, name="Parametric_Mitral", **changes):
-    runs = [dict(COUNTS, input=name, wall=w, seconds_analysis=3.3, analyses=analyses, **changes) for w in walls]
+def record(walls, analyses=87, name="Parametric_Mitral", analysis=3.3, **changes):
+    runs = [
+        dict(
+            COUNTS,
+            input=name,
+            wall=w,
+            seconds_analysis=analysis,
+            analyses=analyses,
+            host_load_before=0.1,
+            host_load_after=0.1,
+            **changes,
+        )
+        for w in walls
+    ]
     return {"commit": "abc1234", "versions": {"warp-lang": "1.20.1"}, "runs": runs}
 
 
@@ -45,9 +60,18 @@ class Compare(unittest.TestCase):
 
     def test_a_median_slower_than_the_spread_is_flagged(self):
         lines, flags = tool.compare(record([18.0, 18.1, 18.2]), record([18.6, 18.5, 18.7]))
-        self.assertEqual(len(flags), 1)
-        self.assertIn("slower, beyond the spread before (0.20 s)", flags[0])
+        self.assertEqual(flags, ["Parametric_Mitral: wall 0.50 s slower, beyond the allowance (0.20 s)"])
         self.assertIn("+2.8 %", lines[-1])
+
+    def test_one_slow_run_before_does_not_hide_a_slowdown(self):
+        # The spread before is 4.70 s; the allowance is 5 % of 42.30 s, 2.115 s.
+        _, flags = tool.compare(record([42.10, 42.30, 46.80]), record([47.0, 46.9, 47.1]))
+        self.assertEqual(flags, ["Parametric_Mitral: wall 4.70 s slower, beyond the allowance (2.11 s)"])
+        self.assertEqual(tool.compare(record([42.10, 42.30, 46.80]), record([43.9, 44.0, 44.1]))[1], [])
+
+    def test_a_slower_analysis_is_flagged(self):
+        _, flags = tool.compare(record([18.1, 18.2], analysis=3.3), record([18.1, 18.2], analysis=3.8))
+        self.assertEqual(flags, ["Parametric_Mitral: analysis 0.50 s slower, beyond the allowance (0.00 s)"])
 
     def test_an_input_in_one_file_and_a_failed_run_are_flagged(self):
         after = record([18.1])
@@ -59,12 +83,30 @@ class Compare(unittest.TestCase):
         )
 
     def test_a_run_on_a_loaded_host_is_flagged(self):
-        loaded = record([18.1, 18.2])
-        loaded["runs"][1]["host_load_before"] = 1.25
-        _, flags = tool.compare(record([18.1, 18.2]), loaded)
-        self.assertEqual(flags, ["after: the host was loaded before runs of Parametric_Mitral; the times do not count"])
-        loaded["runs"][1]["host_load_before"] = 0.1
-        self.assertEqual(tool.compare(record([18.1, 18.2]), loaded)[1], [])
+        flagged = ["after: the host was loaded during runs of Parametric_Mitral; the times do not count"]
+        for when in ("host_load_before", "host_load_after"):
+            with self.subTest(when=when):
+                loaded = record([18.1, 18.2])
+                loaded["runs"][1][when] = 1.25
+                self.assertEqual(tool.compare(record([18.1, 18.2]), loaded)[1], flagged)
+                loaded["runs"][1][when] = 0.4
+                self.assertEqual(tool.compare(record([18.1, 18.2]), loaded)[1], [])
+
+    def test_a_load_that_could_not_be_read_is_unknown(self):
+        for unread in ({"host_load_after": None}, {"host_load_before": None}):
+            with self.subTest(unread=unread):
+                after = record([18.1, 18.2])
+                after["runs"][0].update(unread)
+                self.assertEqual(
+                    tool.compare(record([18.1, 18.2]), after)[1],
+                    [
+                        "after: the host load is unknown for runs of Parametric_Mitral; the times are not shown to be alone"
+                    ],
+                )
+
+    def test_a_missing_record_is_a_clear_exit(self):
+        with self.assertRaisesRegex(SystemExit, "no record"):
+            tool.main(["compare", "/nonexistent/before.json", "/nonexistent/after.json"])
 
     def test_every_input_is_public(self):
         for name, (where, path) in tool.INPUTS.items():
