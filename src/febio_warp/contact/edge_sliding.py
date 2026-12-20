@@ -119,8 +119,9 @@ vec3d = wp.vec3d
 mat33d = wp.mat33d
 
 #: The constraint type of an input. FEBio-Warp only, and the only type this
-#: form answers to: FEBio's `edge-to-surface sliding contact` is FEBio's class
-#: under every preset (contact/edge_to_surface_sliding.py, decision F1).
+#: form answers to by its own name: FEBio's `edge-to-surface sliding contact`
+#: is FEBio's class unless the run choice edge_contact="closest" (the
+#: febio_warp preset) runs it as this form (docs/design/contact.md F1).
 TYPE = "edge-to-surface sliding"
 _SETTINGS = ("penalty", "radius", "search_radius", "points_per_segment", "flip_secondary", "edgelist", "rim_width")
 _FACETS = ("quad4", "tri3")

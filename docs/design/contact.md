@@ -36,7 +36,7 @@ flowchart LR
 |---|---|
 | `points.py` | `ContactPoints`; Quad4 points (FEBio's 2x2, `higher-order` 4x4, a lattice, a lattice on large facets only), Tri3 (1, 3, 7), segments, nodes |
 | `search.py` | `PairSearch`: float64 `wp.HashGrid`, count and fill, one host overflow check; exclusions, `w_tol`, pair classes, FEBio's element-pair gates (`flag_pairs_by_element`), a list margin |
-| `potential.py`, `enforcement.py`, `interface.py` | The law, pair energy, force and Hessian (full or PSD-projected), BSR assembly, `from_febio_block`; `ContactPotentialTerm`; the `ContactInterface` seam |
+| `potential.py`, `enforcement.py`, `interface.py` | The law, pair energy, force and Hessian (full or PSD-projected), BSR assembly, `from_febio_block`; `ContactPotentialTerm`; the `ContactInterface` seam, after `FEContactInterface` as in Ryan Black's FEBio-MFEM framework (github.com/JolleyLab/FEBioMFEMiFSI); used by `ContactPotentialTerm`, not by run terms |
 | `in_run.py`, `edge_to_surface.py`, `gap.py`, `objectives.py`, `intersections.py` | In a run ([contact_in_run.md](contact_in_run.md)) |
 | `closest_point.py`, `anchored.py`, `sticky.py`, `tied.py` | FEBio's projection; `AnchoredPoints`, `Sticky`, `StickyAugmented`, `TiedNodeOnFacet` |
 | `tied_elastic.py`, `sliding_pair.py`, `sliding_friction.py` | `TiedElastic`; `SlidingElasticPair` and its friction |
@@ -59,7 +59,8 @@ flowchart LR
 `95d1998a` and `a2a2bdac`.
 
 * Points are facet Gauss points (2x2 per quad, 3 per triangle; 16 and 7 with `higher-order`); the
-  edge variant's are at the nodes of lines and facets (FE_LINE2NI, FE_QUAD4NI, FE_TRI3NI).
+  edge variant's are at the nodes of lines and facets (FE_LINE2NI, FE_QUAD4NI, FE_TRI3NI), since
+  a surface constraint's surface uses nodal integration (`FESurfaceConstraint::UseNodalIntegration`).
 * Weights: `m_Jt w`, current and not differentiated, through 4.13.0; `m_J0 w` since `95d1998a` and,
   for the edge variant, `a2a2bdac`, which also makes `R0_min` a distance, warns that `w_tol` is
   ignored, and cuts the step on an active pair at zero distance.
@@ -74,7 +75,7 @@ flowchart LR
 pair, passing `w_tol` if either normal passes. In a run with FEBio's law the gates are FEBio's and
 each pair carries how often FEBio sums it, 0 to 2 ([deviations.md](deviations.md), row 5;
 `test_contact_element_pairs`); without the gates self-contact is `scale=2` on the class (N1). The
-edge variant's `w_tol` acts through the surface point's normal. `check_intersections` is refused.
+edge variant ignores `w_tol`, as FEBio does. `check_intersections` is refused.
 
 ## The anchored-point term
 
@@ -129,7 +130,7 @@ stiffness leaves out the turning normal. Checked on the penalty form only.
 
 **Built:** all of it, with the attachments on the device, one kernel for release and attachment as
 `Update` is one loop, and activation at time zero or at the interface's step (`Term.activate`). A
-missing `penalty` is 1.
+missing `penalty` is 1. Tri3 secondaries are refused (E1).
 
 **The attachment point depends on the iterates,** so round-off agreement needs FEBio's: the first
 right-hand side takes a moving rigid body's increment linear in the rotation, d + theta x z
@@ -155,7 +156,7 @@ penalty's. `Augment`: L0 = |Lm|, L1 = |Lm + penalty g| over all nodes; converged
 Lm += penalty g. Lm carries over time steps and is serialized.
 
 **Built:** all of it; the penalty form runs the same kernels, and only AUGLAG joins the augmentation
-loop (`Term.augment`). Another `laugon` is refused, as FEBio's enum has none. **Compared with FEBio
+loop (`Term.augment`), as FEBio augments only when an interface has AUGLAG (`FESolver::Augment`). Another `laugon` is refused, as FEBio's enum has none. **Compared with FEBio
 develop** (`AgainstFEBio`): `sa_block_on_slab`, `sa_block_released`, `sa_grasp_quad4`, and the mini
 clip `sa_mc_clip_c` with a retried step: iteration totals, every augmentation report
 (`febio_dev/sa_reports.json`) and the logs. The published `tolerance` 1e-6 makes FEBio
@@ -177,7 +178,8 @@ develop stop, so the case uses 0.01.
 | `node_reloc` | With 1, a node's reference and current positions become q + nu off. **The elements do not follow**: solids keep the inverse reference Jacobian stored at initialization (`FESolidElement::m_J0i`) while `detJ0` and the output read the moved position | `ProjectSurface` |
 | Outputs | `contact traction`; gap, pressure, area not overridden | `FETiedContactSurface` |
 
-**Built:** all but `node_reloc` 1, refused: question 27 of [open_questions.md](open_questions.md).
+**Built:** all but `node_reloc` 1; tri3 secondaries (E1), augmented Lagrangian and Lagrange
+multipliers are refused too. `node_reloc` 1 is refused: question 27 of [open_questions.md](open_questions.md).
 In short, FEBio 4.13.0 on `ti_blocks` with `node_reloc` 1 gives the positions of the run without it to
 1e-5, not those of a mesh with moved nodes at rest; following FEBio would take reference gradients
 of one mesh and weights of another. No suite or lab input sets it. MJ decides once FEBio answers.
@@ -207,8 +209,8 @@ area factor J and normal nu:
 
 **Built:** all of it; the lower triangle mirrored in a symmetric step (`febio_symmetric_storage`);
 tri3 facets with FE_TRI3G3 and `IntersectTri`. `auto_penalty` from the tangent of any material read (`_modulus_from_tangent`;
-`Lee-Sacks` with `tangent_scale`, an uncoupled material as deviatoric tangent plus k I x I). E A / V
-in place of FEBio's oblique modulus leaves suite `co41` visibly off FEBio.
+`Lee-Sacks` with `tangent_scale`, an uncoupled material as deviatoric tangent plus k I x I). FEBio's
+oblique modulus is followed; a plain E A / V would leave suite `co41` visibly off FEBio.
 
 **Compared** with FEBio 4.13.0 (`FebioAgreementTests`: `co41`, `co07`, `sh28`, `sd_blocks_one_pass`,
 `_two_pass`, `_tension`) and develop `a2a2bdac` (tri3 in `test_sliding_tri3`; `ap_blocks_*` in
@@ -236,7 +238,8 @@ Stiffness eps J w N N^T (x) I plus a part for the change of J: exact with `symme
 with 1, the default here, that part symmetrized. No release; two passes; `knmult` declared, unused.
 
 **Built:** all of it, both stiffness forms, the lower triangle mirrored in a symmetric step; record
-`facet`, `where`, `gap` per point, first pass first. **Compared with FEBio 4.13.0**
+`facet`, `where`, `gap` per point, first pass first. **Different:** every facet is tried where FEBio
+walks an octree; the lower index wins a tie. **Compared with FEBio 4.13.0**
 (`FebioAgreementTests`): `te_blocks`, `te_blocks_two_pass`, `te_blocks_stored` (the stored triangle
 sets the iterations, in FEBio as here), `te_blocks_in_step`. **Not built:** augmented Lagrangian, `auto_penalty`, facets but quad4.
 **Gradients:** refused (not in `HISTORY_HELD`); with `symmetric_stiffness` 0 it is exact and needs
@@ -313,7 +316,7 @@ failed time step:** the dump has gap, multipliers, normal and (r, s), not the fa
 retry has the converged (r, s) on the failed attempt's facet. Search step 5 keeps q at the node and
 (r, s) at (0, 0), so the normal and H_l are those of that point.
 
-### Checked against FEBio (stage E-B)
+### Checked against FEBio
 
 FEBio 4.13.0, the MKL Pardiso build; tolerances in the tests.
 
@@ -324,7 +327,7 @@ FEBio 4.13.0, the MKL Pardiso build; tolerances in the tests.
   (`search_tol` 0.3, 0.01); E1 with `search_radius` 0.3.
 - **The ridge.** Over E5's ridge both facets give one edge point and the first strictly nearer is
   kept: a tie rounding decides, and FEBio takes the other. E5 is compared to FEBio's digits up to it.
-- **A failed time step** (`TestRetries`): E7, 27 retries. With the facet kept (E2) and the beam's
+- **A failed time step** (`TestRetries`): E7, 27 retries. With the facet kept (decision E2) and the beam's
   points as FEBio keeps them ([deviations.md](deviations.md), row 8l), E7 is FEBio's run to the end;
   restoring the facet parts from FEBio ([finding](../../findings/2026-12-06_edge-contact-retry-facet.md)).
   Whether FEBio means to keep that facet is not known; it is followed.
@@ -337,7 +340,7 @@ FEBio 4.13.0, the MKL Pardiso build; tolerances in the tests.
 ### What is built, and the decisions
 
 `EdgeToSurfaceSliding` keeps per node facet, (r, s), normal and gap, now and converged; a retry
-keeps the failed attempt's facet (E2). The record holds the facet too, since a restart has no failed
+keeps the failed attempt's facet (decision E2). The record holds the facet too, since a restart has no failed
 attempt. `seg_up` reads `State.newton_iteration`, FEBio's `m_niter`. `fric_coeff` is FEBio-Warp only
 (A25). Refused: edges but line2, facets but tri3 and quad4, nodes on a rigid body with unknowns,
 forward sensitivities; `tolerance`, `minaug`, `maxaug` are reported without effect.
@@ -380,16 +383,12 @@ is chosen per residual, so round-off agreement needs FEBio's iterates (row 8e). 
 4.13.0:** `co47`, `co34`, `sd_blocks_friction`, `_friction_two_pass`, `sd_blocks_knmult`. **Not
 built:** augmented Lagrangian (`co44`, `co48`), `stick status`. **Gradients:** refused.
 
-## Initial explorations
-
-The law: `test_contact_potential`, with FEBio's `FEContactDiagnostic.cpp` check.
-
 ## Decision points
 
 | Id | Question | Decision | Why | Decides |
 | --- | --- | --- | --- | --- |
 | N1 | Self-contact pair multiplicity | FEBio's in a run (2, or 0 to 2 with gates); 1 on its own | Our reading; `SelfContactCountTests` | Steve |
-| N2 | `kc` with several pair classes | **Open:** (a) wire radius in `R_in`; (b) a radius per point; `kc` given or from a target force | Below | Steve, the group |
+| N2 | `kc` with several pair classes | **Open, not asked:** (a) a wire radius in `R_in`, which makes wire on wire far softer, since the force at `R_in` goes as `R_in^-5` for `p = 4`; (b) a radius per point with common `R_in`, `R_out`; `kc` given, or per class from a target force at a target gap through `2 pi g phi(g)` | `kc` has other units per class (area by area, length by area, length by length) | Steve, the group |
 | N3 | Integration weights | Reference by default; current with `"febio-4.13"` | Exact derivatives; FEBio's since `95d1998a` | Steve, Warp team |
 | N4 | `w_tol`, `R0_min` gates | Per element pair in a run; per point pair on its own | [contact_in_run.md](contact_in_run.md#7-decision-points) K3 | Steve |
 | N5 | Residual sign | FEBio's in a run; the lone term keeps internal plus contact | K1 there | Steve |
@@ -400,48 +399,22 @@ The law: `test_contact_potential`, with FEBio's `FEContactDiagnostic.cpp` check.
 | E4 | The nearest node | A loop over all nodes | Exact; no size needs more | |
 | F1 | What runs FEBio's edge-to-surface sliding contact | FEBio's class; this code's form with `edge_contact="closest"` | FEBio's stalls in a valley between facets (A22) | |
 
-## Open question for review (Steve Maas and all)
-
-N2. The force at `R_in` is `p kc (R_out - R_in) / (2 R_in^(p+1))`, so at fixed `kc` it goes as
-`R_in^-5` for `p = 4`: a wire radius in `R_in` makes wire on wire much softer than wire on tissue,
-and `kc` has other units per class (area by area, length by area, length by length). A radius per
-point keeps `R_in`, `R_out` common, and `kc` per class can come from a target force at a target gap
-through `2 pi g phi(g)`. With p = 4, kc = 1, in mm:
-
-| Pair class and convention | R_in | R_out | Force at R_in | kc for the leaflet stiffness |
-|---|---|---|---|---|
-| Leaflet on leaflet (Wu 2022) | 0.20 | 0.50 | 1,875 | 1.0 |
-| Wire on tissue, r_w = 0.19 in R_in | 0.27 | 0.60 | 460 | 4.1 |
-| Wire on wire, radius in R_in | 0.46 | 0.80 | 33 | 57 |
-| Either, radius per point | 0.20 | 0.50 | 1,875 | 1.0 |
-
-Also open: whether FEBio's edge-to-surface potential should gain a radius term.
-
 ## Rules the solver must apply
 
-* Contact points at most `R_out / 2` apart; the smooth form refines facets longer than `2 R_out`.
+* The smooth form refines facets longer than `2 R_out` to a spacing of `R_out`; `R_out / 2` is
+  advised, not applied.
 * With the smooth form a step moving a node beyond `R_out` is cut; with FEBio's law the line search
   decides unless `contact_step_limit="R_out"` ([deviations.md](deviations.md), row 6).
 * Self-contact exclusion by topology plus reference distance, never the distance alone; FEBio's
   `exclude_neighbors` 1 is the default `from_febio_block` applies.
-
-## How this lines up with FEBio, MFEM and the FEBio-MFEM framework
-
-`ContactInterface` mirrors `FEContactInterface`, as Ryan Black's FEBio-MFEM framework
-(github.com/JolleyLab/FEBioMFEMiFSI) does; run terms do not use it. `ContactPotentialTerm` has the
-shape of an MFEM `NonlinearForm`.
 
 ## What differentiates, and what does not
 
 The potential (`DifferentiabilityTests`): with reference weights, energy, force and tangent are
 exact derivatives of one another; with current weights the force is not the energy's gradient. `kc` per class has gradients
 (`residual_parameter_vjp`). Not differentiated: the pair list, `R_in`, `R_out`, `p`, the radii.
-
-## Coupling to PyTorch and JAX
-
-`energy_and_gradient(state)` returns the tape gradient on the device, for a
-`torch.autograd.Function` or `jax.custom_vjp` through `wp.to_torch` and `wp.from_jax`; Hessian
-products from `linearize().apply`. With `w_tol = 0` the energy is C2.
+`energy_and_gradient(state)` returns the tape gradient on the device; Hessian products come from
+`linearize().apply`. With `w_tol = 0` the energy is C2.
 
 ## Not yet implemented
 
@@ -451,11 +424,13 @@ for projecting onto a moving surface; FP32 kernels.
 
 ## Standing measurements
 
-| Quantity | Value | Input, device, versions | Date |
+| Quantity | Value | Input, device, versions | Commit |
 | --- | --- | --- | --- |
-| Pattern changes of a sliding pair; cuDSS analyses for 182 factorizations | 263 of 349 updates; 174 (`"cudss"`), 120 (`"cudss-padded"`), all runs 16 to 17 s | Suite `co07`, Tesla P100, cuDSS 0.8.0.10 | 2026-12-02 |
+| Pattern changes of a sliding pair; cuDSS analyses for 182 factorizations | 263 of 349 updates; 174 (`"cudss"`), 120 (`"cudss-padded"`), all runs 16 to 17 s; `"direct"` on four CPU threads 64 s; FEBio 4.13.0 with MKL Pardiso 11 s | Suite `co07`, Tesla P100, cuDSS 0.8.0.10 | not recorded |
 
 ## Run
+
+`FebioDiagnosticTests` in `test_contact_potential` is FEBio's `FEBioTest/FEContactDiagnostic.cpp` check.
 
 ```bash
 uv run tools/run_tests.py --tier quick --domain contact
@@ -465,4 +440,5 @@ uv run tools/run_tests.py --tier quick --domain contact
 
 * Kamensky D, Xu F, Lee C-H, Yan J, Bazilevs Y, Hsu M-C. A contact formulation based on a volumetric potential: Application to isogeometric simulations of atrioventricular valves. Comput Methods Appl Mech Eng 2018;330:522-546. doi:10.1016/j.cma.2017.11.007
 * Wu W, Ching S, Maas SA, Lasso A, Sabin P, Weiss JA, Jolley MA. A computational framework for atrioventricular valve modeling using open-source software. J Biomech Eng 2022;144(10):101012. doi:10.1115/1.4054485
+* Aslan S, Mangine NR, Laurence DW, Sabin PM, Wu W, Herz C, Unger JS, Maas SA, Gillespie MJ, Weiss JA, Jolley MA. Simulation of transcatheter therapies for atrioventricular valve regurgitation in an open-source finite element simulation framework. Ann Biomed Eng 2026. doi:10.1007/s10439-025-03959-w
 * Maas SA, Ellis BJ, Ateshian GA, Weiss JA. FEBio: Finite elements for biomechanics. J Biomech Eng 2012;134(1):011005. doi:10.1115/1.4005694

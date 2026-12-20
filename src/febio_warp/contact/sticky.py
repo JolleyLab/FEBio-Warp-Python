@@ -175,7 +175,11 @@ Gradients
     as the forward run found them, and with AUGLAG its multipliers too
     (contact/anchored.py, "Gradients", `set_restart_data`;
     sensitivity/adjoint.py, `hold_history`), and refuses a State without
-    its restart record. The forward sweep refuses the term.
+    its restart record. That is the gradient of the equilibrium with the
+    attachments held, which is not the derivative of the run, since where a
+    node attaches moves with a parameter
+    (tests/test_gradients_through_anchors.py); checked on the penalty form.
+    The forward sweep refuses the term.
 """
 
 from __future__ import annotations
