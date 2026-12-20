@@ -97,7 +97,8 @@ F = 0, L = 1, e = (1, 1, 1) in the force and stiffness, and its plot and log var
 from the nodes without the guard. `PointCurve::derive` takes the slope by a central difference.
 Plot variables `discrete element force`, `signed force`, `stretch`, `elongation`, `percent
 elongation`, `direction`, `length`, `strain energy`; log variables `discrete element force`
-(signed), `elongation`, `stretch`.
+(signed), `elongation`, `stretch`. FEBio's other discrete materials (`experimental spring`,
+`discrete composite`, `Hill`, `torsion spring`) are not read here.
 
 **The two are one case.** With dN/dl = V / l^2 (E - tau) for the truss and E for the spring, both
 stiffness blocks are (dN/dl - N/l) e (x) e + (N/l) I: each FEBio tangent is the exact derivative
@@ -142,12 +143,15 @@ the end.
 | Zero length | Truss: status `NEGATIVE_JACOBIAN`, the attempt fails (row 8). Spring: FEBio's guard in force and stiffness, not in outputs ([output.md](output.md)) |
 | Outputs | FEBio's truss and spring variables; the axial force N in `StateResult.axial_force` and, with `--axial-force`, outside FEBio's files (G1, C12). `force_on(state, weight)`: the resultant chord force on a node set, as a vector kernel |
 | Slack junctions | A free node held only by slack tension-only trusses has no stiffness; nothing regularizes it, and a failed step names the nodes (`slack_junctions`) |
+| Junction nodes | A node only trusses or springs use has one `displacement` entry; at a shell node they act on its front face. FEBio's shell-solid tie (`FindSSI`) looks at solid domains only, so the coverage refusal applies to solids only (`compiled.py`) |
 | Loads | `nodal_load`, `nodal_force` (`FENodalDOFLoad`, `FENodalForce`), one differentiable value per node |
 
 One domain for trusses and springs was rejected: FEBio keeps them apart, and a truss has mass and
-area where a spring has neither.
+area where a spring has neither. `warp.fem` has no line geometry, so both are dedicated kernels;
+Newton holds springs as flat per-spring arrays of the same shape, with a law that carries
+compression; Warp's forward-mode jets, after 1.19.0, are not in the pinned release and not tried.
 
-## 6. What the explorations established
+## 6. What the cases show
 
 - **The suite's stored value is a usable reference.** With `-task=test` FEBio logs
   `solution_norm` (`FELogSolutionNorm`, the L2 norm of the solution at the free degrees of
@@ -170,7 +174,7 @@ area where a spring has neither.
 | Id | Question | Decision | Decides |
 | --- | --- | --- | --- |
 | C1 | Compression in chords: FEBio's `linear truss` has no tension-only form | Both: `linear truss` as FEBio has it, and `tension-only linear truss` (A2). Open: whether it belongs in FEBio, with this name and rule at lambda = 1 | Jeff, Steve |
-| C2 | A nonlinear chord material | (b), a uniaxial law on the `linear-truss` structure: the `Ogden truss` (C13). (a), `elastic-truss`, waits on question 7 of [materials.md](materials.md) | Jeff, Steve |
+| C2 | A nonlinear chord material | (b), a uniaxial law on the `linear-truss` structure: the `Ogden truss` (C13). (a), `elastic-truss`, waits on question 7 of [materials.md](materials.md); with Ogden on one truss it did not converge in FEBio | Jeff, Steve |
 | C3 | Rest length as a parameter | (b): an array per element, defaulting to the node distance; outputs are measured from it, the mass keeps the node distance | Team; Warp team for the gradient path |
 | C4 | Which chord target first | Both exist | MJ |
 | C5 | An open valve input with truss chordae | Project 153 of the FEBio model repository: four inputs with `linear truss` chords; `Parametric_Mitral.feb` is compared with FEBio (`tests/test_model_repository.py`, `test_parametric_mitral_against_febio`) | MJ |
@@ -276,7 +280,7 @@ quick tier, every scalar in the all tier).
 - A slack truss has a gradient of exactly zero in a static step, not in a dynamic run: it carried
   load earlier and its mass follows its area. `v` of the linear laws does not enter the force.
 - Refused, with tested messages (`GradientFunctionRefusalTests`): `chord_tension_gradient` off a
-  truss part, `run_gradient` on a static run or a missing state, `solve_on_tape` inside a tape.
+  truss part, `run_gradient` on a static run or a missing state, `solve_on_tape` inside a tape, an unknown name in `check_parameter_gradients`.
 
 Springs (`test_spring_outputs_and_gradients.py` on `ch_spring_chords`, and
 `test_truss_and_spring_elements.py`): every parameter of the three FEBio laws and the smooth law,
