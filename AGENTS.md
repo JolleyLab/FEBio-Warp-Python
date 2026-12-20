@@ -23,7 +23,7 @@ Workflows that repeat are written as skills in `.agents/skills/`: porting a FEBi
 - `references/` holds FEBio inputs and results. Do not reformat or edit these files.
 - The targets for new work are FEBio's own test suite and the open models in the FEBio model repository, not the pilot data.
 - `findings/` holds one record per result that informed a decision (a setting, a default, a design choice or a rejected option); the rule is in [findings/README.md](findings/README.md).
-- `README.md` keeps its form, and a change of code updates its rows in place. The preset tables say in a line what each preset is and what it is for. Under "Design and status", a short table gives each area's code folders and design note, and the status table after it has three columns: Area (the area's name alone, with no link and no folder names), Built and Next, each a short list by FEBio's names, with Next kept current. Detail belongs in a design note and a result in `findings/`, not in the README.
+- `README.md` keeps its form, and a change of code updates its rows in place. The preset tables say in a line what each preset is and what it is for. The status table under "Design and status" has three columns: Area (the area's name alone), Built (a short list by FEBio's names, of what is on `main` and tested) and Design note. It has no column of plans: what is not built is what `inspect` reports, and plans go in issues or a note's decision points. Detail belongs in a design note and a result in `findings/`, not in the README.
 
 ## Mechanics conventions
 

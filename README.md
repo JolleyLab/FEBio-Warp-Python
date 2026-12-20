@@ -112,7 +112,7 @@ flowchart TB
         bcs["Boundary conditions<br/>and constraints"]:::done
         rigid["Rigid bodies"]:::done
         contact["Contact<br/>potential, sliding,<br/>sticky, tied"]:::done
-        auglag["Augmented Lagrangian<br/>contact"]:::todo
+        auglag["Augmented Lagrangian for<br/>the rigid wall and for<br/>deformable sliding pairs"]:::todo
         joints["Rigid connectors<br/>under load"]:::todo
         mat ~~~ loads ~~~ contact
         elem ~~~ bcs ~~~ auglag
@@ -139,45 +139,28 @@ flowchart TB
 
 Green boxes are on `main` as first implementations. Dashed boxes are not built.
 
-The areas, with the code and the design note of each. Code folders are under `src/febio_warp/`, except
-`tests/` and `references/` at the top of the repository.
-
-| Area | Code | Design note |
-|---|---|---|
-| Model, input and output | `model/`, `io/`, `output/` | [model.md](docs/design/model.md) |
-| Materials | `materials/` | [materials.md](docs/design/materials.md) |
-| Elements | `elements/` | [elements.md](docs/design/elements.md) |
-| Contact | `contact/` | [contact.md](docs/design/contact.md) |
-| Loads | `loads/` | [dynamics.md](docs/design/dynamics.md) |
-| Boundary conditions and constraints | `constraints/` | [constraints.md](docs/design/constraints.md) |
-| Rigid bodies | `constraints/` | [rigid_bodies.md](docs/design/rigid_bodies.md) |
-| Unknowns and assembly | `discretization/`, `assembly/` | [run_path.md](docs/design/run_path.md) |
-| Solvers | `solvers/` | [linear_solve.md](docs/design/linear_solve.md) |
-| Analysis | `analysis/` | [steps.md](docs/design/steps.md) |
-| Sensitivity | `sensitivity/` | [sensitivity.md](docs/design/sensitivity.md) |
-| Verification | `tests/`, `references/` | [verification.md](docs/design/verification.md) |
-
-The next table gives the same picture as the diagram, by area. "Built" means code on `main`, tested on CPU and on a
+The table gives the same picture by area. "Built" means code on `main`, tested on CPU and on a
 GPU, and compared with FEBio where a counterpart exists. It is a first implementation, not a
 settled design. Names are FEBio's; a star marks what FEBio does not have, each listed in
-[ahead of FEBio](docs/design/beyond_febio.md). The design note and the code of each area are in the table above; the
-[index](docs/design/README.md) has the rest. What is open, and who is asked, is on one page:
+[ahead of FEBio](docs/design/beyond_febio.md). Each row names its design note; the
+[index](docs/design/README.md) has the rest. For what an input needs that is not built, run `inspect` on it
+([Try it](#try-it)). What is open, and who is asked, is on one page:
 [open questions and decisions](docs/design/open_questions.md).
 
-| Area | Built | Next |
+| Area | Built | Design note |
 |---|---|---|
-| Model, input and output | `.feb` and `.xplt`, read and write<br/>FEBio log data files<br/>VTKHDF; mesh exchange with 3D Slicer<br/>Coverage report (`inspect`)<br/>Registry of FEBio plot variables<br/>Rigid body and connector data; contact traction<br/>State file for a restart | Results streamed to the writer<br/>Contact force |
-| Materials | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks<br/>HGO, Ogden, Fung orthotropic, Mooney-Rivlin, Veronda-Westmann, Arruda-Boyce, Yeoh<br/>Fibers, transversely isotropic Mooney-Rivlin, solid mixtures<br/>Prestrain, with FEBio's two prestrain constraints<br/>Viscoelastic (history at the integration points)<br/>Material axes and fibers per material or per element<br/>Spring and truss laws, spring force as a `math` function; Ogden truss\*<br/>Uniaxial superelastic law on trusses and beams\*<br/>Effective-modulus nitinol | Redesign after review<br/>Superelastic nitinol on solids<br/>Fiber distributions<br/>A mixture's axes per element<br/>Uncoupled viscoelasticity<br/>History on tet4 |
-| Elements | hex8, penta6, tet4 solids<br/>Three-field solid (hex8, penta6; penalty form)<br/>quad4 and tri3 shells<br/>Trusses: regular, tension-only\*, smooth tension-only\*<br/>Springs<br/>`linear-beam` (line2, line3)<br/>`invariant-beam`\*: two nodes, with gradients<br/>Fiber-integrated beam sections\* | Augmented Lagrangian of the three-field solid |
-| Contact | `contact potential`: FEBio develop's law by default (reference weights, FEBio's `95d1998a`), FEBio 4.13.0's as `contact="febio-4.13"`; a smooth form\*<br/>`edge-to-surface contact potential`: the same two laws (FEBio's `a2a2bdac`); a smooth form with a wire radius\*<br/>`edge-to-surface sliding`\* (penalty, for beams)<br/>`edge-to-surface sliding contact`: FEBio's (nodes of an edge on tri3 and quad4 facets)<br/>`sliding-elastic`: against a rigid target with tension; between two deformable bodies, with friction<br/>`sticky` (penalty and augmented Lagrangian), `tied-node-on-facet`, `tied-elastic`<br/>Smooth contact measures for objectives<br/>Count of intersecting facet pairs | Augmented Lagrangian forms (all but `sticky` are penalty forms)<br/>Step cut on a facet crossing<br/>`sliding-elastic` declared in a later step<br/>`node_reloc` of the tied interface |
-| Loads | Follower pressure (quad4 and tri3 facets), also from a surface map or a math expression<br/>Traction<br/>Nodal loads<br/>Constant body force<br/>Mass damping<br/>Load curves, with FEBio's four extend modes; on mass damping `C`, contact `kc` and chord stiffness | A body force that varies in space |
-| Boundary conditions and constraints | Fixed and prescribed displacements, also per node from a map<br/>`normal displacement`, `prescribed deformation`<br/>`linear constraint` (boundary condition, by elimination)<br/>Linear constraint set, `node distance` (penalty or augmented Lagrangian)<br/>`slide-line`<br/>`rigid_wall` (penalty)<br/>`rigid cylinder`\* (a crimping tool; its radius on a load curve) | Lagrange multipliers as unknowns (`LAGMULT`)<br/>Augmented Lagrangian of the rigid wall |
-| Rigid bodies | Fixed or moved by the input (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`)<br/>Solved for where the input leaves components open, static and dynamic, both in one run<br/>`rigid_force` (`LOAD`, `TARGET`, `FOLLOW`, `relative`), `rigid_moment` (`LOAD`, `TARGET`, `relative`)<br/>Initial velocities<br/>Nodes tied by `rigid`, also declared in a step<br/>Bodies of shell parts (tri3, quad4), alone or with solid parts<br/>Revolute joint with a prescribed rotation<br/>Sticky contact on a rigid body | Connectors under load<br/>`alpha_f` below 1<br/>Clamped shell nodes |
-| Unknowns and assembly | Unknowns by (node, variable)<br/>Full assembly into a block sparse matrix with a fixed pattern<br/>Dependent entries, eliminated after assembly | [How a new term enters the system](docs/design/open_questions.md#4-decisions-for-reviewers)<br/>Timing on a GPU at application size |
-| Solvers | The strategy the input asks for, as FEBio runs it: BFGS, Broyden, full or modified Newton<br/>FEBio's line search<br/>Augmentation loop<br/>CG, BiCGSTAB, GMRES on the device<br/>Sparse LU on the host<br/>cuDSS on the device (the default on a GPU), with reused factors | Preconditioning for shells<br/>Transpose solve from cuDSS factors |
-| Analysis | Static and implicit dynamic steps<br/>FEBio's automatic time stepper<br/>Every `alpha_f` that FEBio's `rhoi` and `alpha` give<br/>Several steps in sequence, with activation by step<br/>Restart from a state<br/>Initial velocities (`velocity`, `shell velocity`) | The `prestrain` initial condition |
-| Sensitivity | Adjoint through one equilibrium solve<br/>Reverse sweep over the steps of a dynamic run<br/>Through self-contact, step boundaries, material history, tied and sticky anchors<br/>Forward sensitivities, all directions solved together<br/>Fits with the Jacobian (Levenberg-Marquardt) | Contact radii and exponent<br/>Mass<br/>Rigid bodies with unknowns; linear constraints by elimination<br/>A static step after a dynamic one; `alpha_f` = 1/2 |
-| Verification | FEBio references: material points, single elements, small meshes, small problems<br/>FEBio test suite problems<br/>Open mitral valve inputs (spring chordae, truss chordae)<br/>Test tiers `ci`, `quick`, `comprehensive` and `all`, by area, on CPU and GPU ([testing](docs/design/testing.md)) | Field comparison against a pinned FEBio build<br/>The open TPVR inputs as tests (the open clip input `Dilation_Mitral.feb` is held against FEBio develop, in the all tier on a GPU) |
+| Model, input and output | `.feb` and `.xplt`, read and write<br/>FEBio log data files<br/>VTKHDF; mesh exchange with 3D Slicer<br/>Coverage report (`inspect`)<br/>Registry of FEBio plot variables<br/>Rigid body and connector data; contact traction and contact force<br/>State file for a restart | [model.md](docs/design/model.md) |
+| Materials | Neo-Hookean, isotropic elastic, isotropic Lee-Sacks<br/>HGO, Ogden, Fung orthotropic, Mooney-Rivlin, Veronda-Westmann, Arruda-Boyce, Yeoh<br/>Fibers, transversely isotropic Mooney-Rivlin, solid mixtures<br/>Prestrain, with FEBio's two prestrain constraints<br/>Viscoelastic (history at the integration points)<br/>Material axes and fibers per material or per element<br/>Spring and truss laws, spring force as a `math` function; Ogden truss\*<br/>Uniaxial superelastic law on trusses and beams\*<br/>Effective-modulus nitinol | [materials.md](docs/design/materials.md) |
+| Elements | hex8, penta6, tet4 solids<br/>Three-field solid (hex8, penta6; penalty or augmented Lagrangian)<br/>quad4 and tri3 shells<br/>Trusses: regular, tension-only\*, smooth tension-only\*<br/>Springs<br/>`linear-beam` (line2, line3)<br/>`invariant-beam`\*: two nodes, with gradients<br/>Fiber-integrated beam sections\* | [elements.md](docs/design/elements.md) |
+| Contact | `contact potential`: FEBio develop's law by default (reference weights, FEBio's `95d1998a`), FEBio 4.13.0's as `contact="febio-4.13"`; a smooth form\*<br/>`edge-to-surface contact potential`: the same two laws (FEBio's `a2a2bdac`); a smooth form with a wire radius\*<br/>`edge-to-surface sliding`\* (penalty, for beams)<br/>`edge-to-surface sliding contact`: FEBio's (nodes of an edge on tri3 and quad4 facets)<br/>`sliding-elastic`: against a rigid target with tension (penalty or augmented Lagrangian); between two deformable bodies, with friction (penalty)<br/>`sticky` (penalty and augmented Lagrangian), `tied-node-on-facet`, `tied-elastic`<br/>Smooth contact measures for objectives<br/>Count of intersecting facet pairs | [contact.md](docs/design/contact.md) |
+| Loads | Follower pressure (quad4 and tri3 facets), also from a surface map or a math expression<br/>Traction<br/>Nodal loads<br/>Constant body force<br/>Mass damping<br/>Load curves, with FEBio's four extend modes; on mass damping `C`, contact `kc` and chord stiffness | [dynamics.md](docs/design/dynamics.md) |
+| Boundary conditions and constraints | Fixed and prescribed displacements, also per node from a map<br/>`normal displacement`, `prescribed deformation`<br/>`linear constraint` (boundary condition, by elimination)<br/>Linear constraint set, `node distance` (penalty or augmented Lagrangian)<br/>`slide-line` (penalty or augmented Lagrangian)<br/>`rigid_wall` (penalty)<br/>`rigid cylinder`\* (a crimping tool; its radius on a load curve) | [constraints.md](docs/design/constraints.md) |
+| Rigid bodies | Fixed or moved by the input (`rigid_fixed`, `rigid_displacement`, `rigid_rotation`)<br/>Solved for where the input leaves components open, static and dynamic, both in one run<br/>`rigid_force` (`LOAD`, `TARGET`, `FOLLOW`, `relative`), `rigid_moment` (`LOAD`, `TARGET`, `relative`)<br/>Initial velocities<br/>Nodes tied by `rigid`, also declared in a step<br/>Bodies of shell parts (tri3, quad4), alone or with solid parts<br/>Rigid lock; revolute joint with a prescribed rotation<br/>Sticky contact on a rigid body | [rigid_bodies.md](docs/design/rigid_bodies.md) |
+| Unknowns and assembly | Unknowns by (node, variable)<br/>Full assembly into a block sparse matrix with a fixed pattern<br/>Dependent entries, eliminated after assembly | [run_path.md](docs/design/run_path.md) |
+| Solvers | The strategy the input asks for, as FEBio runs it: BFGS, Broyden, full or modified Newton<br/>FEBio's line search<br/>Augmentation loop<br/>CG, BiCGSTAB, GMRES on the device<br/>Sparse LU on the host<br/>cuDSS on the device (the default on a GPU), with reused factors | [linear_solve.md](docs/design/linear_solve.md) |
+| Analysis | Static and implicit dynamic steps<br/>FEBio's automatic time stepper<br/>Every `alpha_f` that FEBio's `rhoi` and `alpha` give<br/>Several steps in sequence, with activation by step<br/>Restart from a state<br/>Initial velocities (`velocity`, `shell velocity`) | [steps.md](docs/design/steps.md) |
+| Sensitivity | Adjoint through one equilibrium solve<br/>Reverse sweep over the steps of a dynamic run<br/>Through self-contact, step boundaries, material history, tied and sticky anchors<br/>Forward sensitivities, all directions solved together<br/>Fits with the Jacobian (Levenberg-Marquardt) | [sensitivity.md](docs/design/sensitivity.md) |
+| Verification | FEBio references: material points, single elements, small meshes, small problems<br/>FEBio test suite problems<br/>Open mitral valve inputs (spring chordae, truss chordae)<br/>The open clip input `Dilation_Mitral.feb`, against FEBio develop (the all tier, on a GPU)<br/>Test tiers `ci`, `quick`, `comprehensive` and `all`, by area, on CPU and GPU ([testing](docs/design/testing.md)) | [verification.md](docs/design/verification.md) |
 
 Where to read more:
 
