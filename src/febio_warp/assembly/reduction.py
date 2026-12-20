@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Dependent entries: unknowns that follow other unknowns, eliminated after assembly.
 
-TEMPLATE (Handoff K, thread K1, December 2026). Structure for discussion, not
-final. docs/design/rigid_bodies.md, section 5.2 (rigid_bodies.md R1).
+docs/design/rigid_bodies.md, section 5.2 (rigid_bodies.md R1).
 
 FEBio counterpart
     Two places where FEBio gives a degree of freedom no equation of its own

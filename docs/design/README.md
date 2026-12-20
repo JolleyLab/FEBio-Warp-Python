@@ -74,7 +74,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Dynamics, mass damping, body force | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Built |
 | Several analysis steps | [steps.md](steps.md) | [ST1 to ST6](steps.md#7-decision-points) | Built |
 | Constraints | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Built |
-| Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R9](rigid_bodies.md#10-decision-points) | Built: the wall, the elimination, bodies with open components. Not built: connectors under load |
+| Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R12](rigid_bodies.md#10-decision-points) | Built: the wall, bodies with open components, the lock and revolute joint. Not built: other connectors |
 | Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Template on `main` |
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |

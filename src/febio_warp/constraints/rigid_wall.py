@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The rigid wall: the nodes of a surface held on one side of a plane.
 
-TEMPLATE (Handoff K, thread K1, December 2026). Structure for discussion, not
-final. docs/design/rigid_bodies.md, sections 4.6 and 5.5.
+docs/design/rigid_bodies.md, sections 4.6 and 5.5.
 
 FEBio counterpart
     FERigidWallInterface ("rigid_wall"), a surface constraint of the
@@ -59,9 +58,9 @@ Different, and why
 
 Reserved, not implemented
     Augmented Lagrangian (`laugon` AUGLAG): not built. The multipliers are
-    history of the augmentations; the Newton loop has had augmentations
-    since December 2, 2026 (`System.augmentations`, added with the prestrain
-    constraints), which this term does not use yet. Refused. Facets other than
+    history of the augmentations; the Newton loop has augmentations
+    (`System.augmentations`, `Term.augment`), which this term does not use.
+    Refused. Facets other than
     quad4 and tri3. A wall declared inside a step. The wall force at a
     prescribed component of a surface node is not added to the nodal
     reaction force, as for the contact terms; not compared with FEBio.

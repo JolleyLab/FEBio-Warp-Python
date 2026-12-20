@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `rigid lock` connector: two rigid bodies held as they were at time zero.
 
-Handoff T, piece T2 (December 2026). docs/design/rigid_bodies.md, section 14.
+docs/design/rigid_bodies.md, section 14.
 
 FEBio counterpart
     FERigidLock (FEBioMech/FERigidLock.cpp, source at e4df3f8), with
@@ -17,7 +17,7 @@ Same as FEBio
                 zero, and both bodies carry the same basis. A lock that
                 starts in a later step holds the bodies to their relation at
                 time zero, not to the one they have when it starts
-                (decision of MJ, December 4, 2026: follow FEBio)
+                (rigid_bodies.md R10: follow FEBio)
     gap         with Q the orientation of a body (from time zero) and r its
                 center, za = Qa qa0, zb = Qb qb0, ea_i = Qa e_i,
                 eb_i = Qb e_i:
@@ -53,8 +53,9 @@ Same as FEBio
                 max(|c| / gaptol, 100), and an angle above angtol ups by
                 max(|ksi| / angtol, 100), for the rest of the run
     multipliers L, U and the penalties are kept from one time step to the
-                next, and FEBio does not return to those of the last
-                converged state when a time step is cut: followed
+                next. When a time step is cut FEBio keeps the raised
+                penalties, as here, but its dump restores the multipliers,
+                which are kept here (restart.md D2, open)
 
 Different, and why
     Nothing in what is built. Refused: LAGMULT (Lagrange multipliers, nine

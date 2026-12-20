@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Rigid bodies with unknowns: the update of the bodies, their nodes and their loads.
 
-TEMPLATE (Handoff K, thread K1, December 2026). Structure for discussion, not
-final. docs/design/rigid_bodies.md, sections 4 and 5.
+docs/design/rigid_bodies.md, sections 4 and 5.
 
 FEBio counterpart
     FERigidBody, FERigidSystem and FERigidSolverNew: a rigid body has up to
@@ -118,11 +117,12 @@ Different, and why
     are many, are placed and their arms formed by kernels on the device.
 
 Reserved, not implemented
-    connectors other than the `rigid lock` (constraints/rigid_lock.py, a
-    term of its own on the entries of two bodies), clamped shell nodes, a parent body, the interpolation of the
-    row arm with alpha_f below 1, and the body state in the State (it is
-    held by this term and committed with the time step, as the beam domain
-    holds its rotations).
+    connectors other than the `rigid lock` and the `rigid revolute joint`
+    (constraints/rigid_lock.py, rigid_revolute.py: terms of their own on the
+    entries of two bodies), clamped shell nodes, a parent body, and the
+    interpolation of the row arm with alpha_f below 1. The body state is
+    held by this term, committed with the time step, and carried in the
+    restart record (`restart_data`).
 
 Gradients
     None: `adjoint_ready` is False, and a system with dependent entries is
