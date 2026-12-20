@@ -24,7 +24,9 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 - A note is short: at most 4,000 words, and 5,000 for `linear_solve.md`, `sensitivity.md` and
   `contact.md`; most need 1,500 to 3,000. `tests/test_design_notes.py` holds the cap for a note
   rewritten to it, and holds every other note to its present length until it is rewritten.
-  `deviations.md` and `beyond_febio.md` are registers, limited per row and not by length.
+  `deviations.md` and `beyond_febio.md` are registers, limited per row and not by length. The
+  table of `deviations.md`, section 0, is generated: edit `analysis/choices.py`, then run
+  `uv run tools/render_registers.py`.
 - Tests own their numbers. A number a test asserts lives in that test, with its comment; the note
   does not copy it. The note keeps the one table of standing measurements.
 - What FEBio does stays, with its source file and commit: it cannot be read back from the code,

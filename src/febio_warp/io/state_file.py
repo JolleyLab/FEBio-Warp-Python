@@ -4,7 +4,7 @@
 continue a run.
 
 TEMPLATE (restart draft, November 2026). Structure for discussion, not final.
-Design note: docs/design/restart.md (sections 9 and 12).
+Design note: docs/design/restart.md, section 12.
 
 FEBio counterpart
     The dump file (FEBioModel::DumpData, written with `-dump`; read with

@@ -48,7 +48,7 @@ flowchart TB
 
 ### Linear presets
 
-A run names its linear solve as a whole with a linear preset, beside the physics preset (December 19, 2026; `analysis/choices.py`, `LINEAR_PRESETS`; row 14s of [deviations.md](deviations.md), A31 of [beyond_febio.md](beyond_febio.md)):
+A run names its linear solve as a whole with a linear preset, beside the physics preset (December 19, 2026; `analysis/choices.py`, `LINEAR_PRESETS`; A31 of [beyond_febio.md](beyond_febio.md)):
 
 | Linear preset | `linear_solver` | `contact_pattern` | Factors, refinement | For |
 | --- | --- | --- | --- | --- |

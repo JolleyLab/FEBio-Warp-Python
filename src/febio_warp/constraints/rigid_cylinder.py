@@ -5,7 +5,7 @@ its axis and a radius that may follow a load curve.
 
 DRAFT (crimping a frame, December 2026). FEBio-Warp only and unverified
 against FEBio: docs/design/beams.md, sections 13.4 and 13.6;
-docs/design/deviations.md, row 14k; tests/test_rigid_cylinder.py.
+docs/design/beyond_febio.md, A23; tests/test_rigid_cylinder.py.
 
 FEBio counterpart
     None. The nearest is FERigidWallInterface ("rigid_wall",

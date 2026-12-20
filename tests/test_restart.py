@@ -56,7 +56,6 @@ CUDA = DEVICE.startswith("cuda")
 # its largest value over the run. The same calls are made in the same order,
 # so the difference is round-off; on a device sums over elements are
 # accumulated atomically, so the last bits can move from run to run.
-# Measured November 30, 2026: see docs/design/restart.md, section 9.
 SAME = 1e-9
 # Newton iterations of a continued run against those of the same time steps
 # of the uninterrupted run: the same on the CPU; on a device an iteration

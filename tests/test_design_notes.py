@@ -52,7 +52,6 @@ NOT_YET_CUT = {
     "nitinol": 12118,
     "output": 9333,
     "patch_planning": 16825,
-    "restart": 14361,
     "rigid_bodies": 14372,
     "run_path": 7262,
     "sensitivity": 17771,

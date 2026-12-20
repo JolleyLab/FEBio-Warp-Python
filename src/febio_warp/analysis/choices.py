@@ -64,6 +64,13 @@ class Choice:
         retired: Earlier values that are refused, each with the message
             that says which values replace it, so that no call changes its
             behavior without being looked at.
+        brief: Each value other than the default with a short clause for a
+            reader, the table of docs/design/deviations.md, section 0
+            (tools/render_registers.py).
+        rows: The ids of the rows that describe the area's difference from
+            FEBio, where it has one: an A id is a row of the register of
+            additions, docs/design/beyond_febio.md; any other id is a row of
+            docs/design/deviations.md.
     """
 
     area: str
@@ -76,12 +83,19 @@ class Choice:
     febio_4_13: str | None = None
     changes_model: tuple = ()
     retired: dict | None = None
+    brief: dict | None = None
+    rows: tuple = ()
 
 
 CHOICES = (
     Choice(
         area="contact potential",
         argument="contact",
+        brief={
+            "febio-4.13": "the law of FEBio 4.13.0, weights of the current surface",
+            "smooth": "every contact potential as the smooth form",
+        },
+        rows=("5", "5a", "20a", "A8"),
         default="febio-dev",
         febio="febio-dev",
         febio_4_13="febio-4.13",
@@ -129,6 +143,8 @@ CHOICES = (
     Choice(
         area="contact step limit",
         argument="contact_step_limit",
+        brief={"R_out": "for every contact potential, a step that moves a node farther than R_out is cut"},
+        rows=("6",),
         default="febio",
         febio="febio",
         values={
@@ -150,6 +166,12 @@ CHOICES = (
     Choice(
         area="mass damping tangent",
         argument="damping_tangent",
+        brief={
+            "exact": "the derivative of the damping force on every domain and nothing in a static step, as the adjoint uses",
+            "febio-4.13": "the stiffness of FEBio 4.13.0, C / dt per unit mass",
+            "consistent": "that of 4.13.0 with one sign for every domain",
+        },
+        rows=("1",),
         default="febio",
         febio="febio",
         febio_4_13="febio-4.13",
@@ -180,6 +202,8 @@ CHOICES = (
     Choice(
         area="slide-line tangent",
         argument="slide_line_tangent",
+        brief={"febio-4.13": "the stiffness of FEBio 4.13.0, w eps (I - t t^T)"},
+        rows=("8a",),
         default="exact",
         febio="exact",
         febio_4_13="febio-4.13",
@@ -201,6 +225,11 @@ CHOICES = (
     Choice(
         area="nonlinear strategy",
         argument="nonlinear",
+        brief={
+            "newton": "full Newton whatever the input asks",
+            "reuse": "full Newton, an earlier tangent's factors preconditioning a Krylov solve (cuDSS)",
+        },
+        rows=("2",),
         default="input",
         febio="input",
         values={
@@ -223,6 +252,8 @@ CHOICES = (
     Choice(
         area="material tangent",
         argument="material_tangent",
+        brief={"exact": "the derivative of the stress, with no tangent_scale applied"},
+        rows=("3",),
         default="febio",
         febio="febio",
         febio_warp="exact",
@@ -244,6 +275,8 @@ CHOICES = (
     Choice(
         area="tension-only springs",
         argument="springs",
+        brief={"smooth": "the slack corner rounded over spring_smoothing_length, which must be given"},
+        rows=("A4",),
         default="febio",
         febio="febio",
         changes_model=("smooth",),
@@ -259,6 +292,11 @@ CHOICES = (
     Choice(
         area="trusses in compression",
         argument="trusses",
+        brief={
+            "tension-only": "every linear truss carries nothing in compression",
+            "smooth": "tension-only with the corner rounded over truss_smoothing_strain",
+        },
+        rows=("A2", "A3"),
         default="febio",
         febio="febio",
         changes_model=("tension-only", "smooth"),
@@ -281,6 +319,8 @@ CHOICES = (
     Choice(
         area="beam points after a failed time step",
         argument="beam_retry",
+        brief={"restored": "beam integration points return to the last converged state after a failed time step"},
+        rows=("8l",),
         default="febio",
         febio="febio",
         changes_model=("restored",),
@@ -307,6 +347,8 @@ CHOICES = (
     Choice(
         area="beam element",
         argument="beams",
+        brief={"invariant": "every line2 beam part as this code's invariant-beam"},
+        rows=("A20",),
         default="febio",
         febio="febio",
         febio_warp="invariant",
@@ -335,6 +377,8 @@ CHOICES = (
     Choice(
         area="edge-to-surface sliding contact",
         argument="edge_contact",
+        brief={"closest": "every edge-to-surface sliding contact as this code's closest-point form"},
+        rows=("A22",),
         default="febio",
         febio="febio",
         febio_warp="closest",
@@ -357,7 +401,7 @@ CHOICES = (
         },
         why=(
             "FEBio's interface is the default, so an input runs as FEBio runs it. The closest-point form is "
-            "that of this code's preset (December 6, 2026): on the remeshed TPVR baseline a wire node "
+            "that of this code's preset (December 6, 2026): on the remeshed baseline of model repository project 152 a wire node "
             "came to rest in the valley between two vessel facets and FEBio's form stalled there with either beam "
             "(docs/design/beams.md, 'Robustness'); a converged state of the continuous form is a root of the "
             "residual, which the adjoint needs"
@@ -366,6 +410,10 @@ CHOICES = (
     Choice(
         area="line search",
         argument="line_search",
+        brief={
+            "edge-contact": '"bracket" in a model with an edge-to-surface sliding contact, "febio" elsewhere',
+            "bracket": "brackets the root of the work where the full step overshoots, to the same converged states",
+        },
         default="febio",
         febio="febio",
         febio_warp="edge-contact",
@@ -400,6 +448,7 @@ CHOICES = (
     Choice(
         area="edge contact pattern",
         argument="contact_pattern",
+        brief={"neighbours": 'the same values on a wider pattern, so that "cudss-lazy" keeps its analysis'},
         default="pairs",
         febio="pairs",
         values={
@@ -416,7 +465,7 @@ CHOICES = (
         },
         why=(
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
-            'only with "cudss-lazy": on the TPVR baseline of model repository project 152, 0.37 of the wall time '
+            'only with "cudss-lazy": on the baseline of model repository project 152, 0.37 of the wall time '
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
             "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
@@ -427,6 +476,7 @@ CHOICES = (
     Choice(
         area="hex8 and tet4 solids",
         argument="solids",
+        brief={"warp.fem": "the same elements through warp.fem, the implementation that cross-checks"},
         default="dedicated",
         febio="dedicated",
         values={
