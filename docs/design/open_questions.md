@@ -2,7 +2,7 @@
 
 One page that lists what is open and who is asked. It is an index: each question is stated once, in the note that has its evidence, and this page links there. The page is kept current with the code, so a link to it stays valid: a pull request that raises, answers or settles a question updates its row here in the same change.
 
-**How to answer.** Comment on the pinned issue "Open questions and decisions" of the repository, or open an issue or a pull request against the note a row links to. An answer is recorded in the note, and the row here moves to "answered" with the date and the outcome.
+**How to answer.** Comment on the pinned issue "Open questions and decisions" of the repository, or open an issue or a pull request against the note a row links to. An answer is recorded where the design is described (a row of [deviations.md](deviations.md) or a comment in the code, with the issue number), and its row here is removed.
 
 **How to read the rows.** Statements about FEBio are our reading of its source at commit `e4df3f8`, with runs of FEBio 4.13.0 built from that commit where a run is named. Statements about cuDSS, nvmath-python and Warp are our reading of their documentation and of what we measured. All of it is open to correction. None of these questions blocks the work: in each case the code follows FEBio's behavior unless the linked note says otherwise, and no existing default was changed.
 
