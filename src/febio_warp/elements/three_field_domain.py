@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """FEBio's three-field solid, "three-field-solid", on hex8 and penta6.
 
-TEMPLATE (device foundations, November 2026). Design note:
-docs/design/elements.md, sections 5 and 6.
+Design note: docs/design/elements.md, sections 5 and 6.
 
 FEBio counterpart
     FE3FieldElasticSolidDomain, which FESolidDomainFactory chooses for an
@@ -42,7 +41,7 @@ ElementDilatationalStiffness)
     note).
 
 Same as FEBio
-    All of the above, without augmentation.
+    All of the above, and the augmented Lagrangian below.
 
 alpha_f below 1 (a dynamic step with rhoi above 0)
     FEBio evaluates the whole domain at alpha_f x + (1 - alpha_f) x_n: the
@@ -108,7 +107,7 @@ SHELL_TYPE = "three-field-shell"
 #: default (FESolidDomainFactory), of those this code has.
 ELEMENTS = ("hex8", "penta6")
 #: Settings of the domain record that are read. All four belong to the
-#: augmented Lagrangian, which must be off.
+#: augmented Lagrangian, off by FEBio's default.
 SETTINGS = ("laugon", "atol", "minaug", "maxaug")
 
 _KERNELS = {}

@@ -1,7 +1,7 @@
 """The central model abstraction (host side).
 
 FEBio counterpart: FEModel and FEMesh.
-Status (November 2026): draft. See docs/design/model.md.
+See docs/design/model.md.
 """
 
 from .model import (

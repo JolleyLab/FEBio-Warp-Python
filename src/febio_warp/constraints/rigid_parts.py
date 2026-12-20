@@ -23,7 +23,7 @@ What is read here
     image-derived target surfaces of the FEBio FINESSE inputs are written
     (FEBio model repository, project 137).
 
-    Moved by the input (decision W1 (a) of docs/design/valve_workflow.md):
+    Moved by the input (decision W1 of docs/design/valve_workflow.md):
     in every analysis step each of the six components is fixed
     ("rigid_fixed"), prescribed ("rigid_displacement" for x, y, z,
     "rigid_rotation" for Ru, Rv, Rw: value times load curve, plus the
@@ -37,8 +37,8 @@ What is read here
     whose rotations are all known), and c the center of mass: the
     `center_of_mass` of the material if given, otherwise the centroid of
     the part's volume (FERigidBody::UpdateCOM), computed here for tet4 and
-    hex8 parts. This is how the clip of the open mitral dilation input moves
-    in its published step (FEBio model repository, project 134).
+    hex8 parts. A body that a connector joins has unknowns instead, even
+    where its motion is fully given (rigid_system.py).
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/RigidBC.cpp
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidSolver.cpp
     https://github.com/febiosoftware/FEBio/blob/develop/FEBioMech/FERigidRevoluteJoint.cpp
@@ -114,7 +114,7 @@ Nodes tied to a body (`rigid`, FERigidNodeSet)
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
     body (`merged_materials`; refused). Initial conditions, the other load types, connectors other
-    than the `rigid lock` and the `rigid revolute joint` (decision W1 (b)), a rigid shell part that moves and shares
+    than the `rigid lock` and the `rigid revolute joint` (decision W1), a rigid shell part that moves and shares
     nodes with a deformable shell (a clamped director), and dropping the nodes of
     a rigid body from the field table.
 """

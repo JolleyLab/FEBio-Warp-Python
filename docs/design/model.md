@@ -1,298 +1,299 @@
 # Central model and FEBio input and output
 
-Scope: the model object and the files that go in and out of it. Elements, assembly, solvers, time stepping, contact and materials are separate designs, each with its own note. A minimal static path (`compiled.py`, `analysis/static.py`) is kept so the model can be exercised end to end; section 7 says what it is.
-
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (sections 8 and 9). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
+The model object and the files that go in and out of it: the `.feb` reader and writer, records,
+part lists, the coverage report, the plot file, VTKHDF and the VTK adapter for 3D Slicer. What a
+run writes is in [output.md](output.md). The form and its rules are in
+[README.md](README.md#the-form-of-a-note).
 
 ## 1. Summary
 
-- **One model object in the middle.** A host-side `Model` holds what a FEBio input means, with FEBio's names and IDs. The reader fills it, compile reads it, the writers take results back out through it. Nothing else passes data between these parts.
-- **FEBio's files are the fixed standard.** A spec 4.0 `.feb` is read as written and written back so FEBio runs it. Results are written as `.xplt` in the layout FEBio writes today.
-- **Our own reader and writers,** as Steve recommended: no third-party library in the path, and only the standard library and NumPy for `.feb` and `.xplt`, so they load in 3D Slicer.
-- **Nothing is dropped.** A feature the code does not yet interpret is carried, written back unchanged, and listed by a coverage report that decides whether a model can run.
-- **Input is needed on seven points** in section 6: two for the FEBio team, two for the Warp and Newton team, three for Andras on the Slicer side.
+- **One model object in the middle.** A host-side `Model` holds what a FEBio input means, with
+  FEBio's names and IDs. The reader fills it, the run path builds its system from it, and the
+  writers take results back out through it.
+- **FEBio's files are the standard:** spec 4.0 `.feb` in and out, `.xplt` in FEBio's layout. Our
+  own reader and writers, as Steve recommended, need only NumPy, so they load in 3D Slicer.
+- **Nothing is dropped.** A feature the code does not interpret is carried as a record, written
+  back unchanged, and listed by the coverage report, which refuses a model it cannot run.
+- **Refused:** a spec other than 4.0, included files, compressed plot files, and inputs FEBio
+  itself stops on (section 4).
 
 ## 2. Big picture
 
 ```mermaid
 flowchart TB
-    feb([".feb, spec 4.0"]) --> reader["read_feb"]
-    slicer["3D Slicer / SlicerHeart<br/>VTK mesh"] <--> adapter["VTK adapter"]
-    code["Model built in code"] --> model
-    reader --> model
-    adapter <--> model
+    feb([".feb, spec 4.0"]) --> reader["read_feb"] --> model
+    slicer["3D Slicer<br/>VTK mesh"] <--> adapter["VTK adapter"] <--> model
     model["<b>Model</b><br/>host, NumPy, FEBio names and IDs"]
-    model --> writer["write_feb"] --> feb2([".feb that FEBio or FEBio-Warp runs"])
-    model --> cov["Coverage report<br/>runnable, or the list of what is missing"]
-    cov --> compiled["CompiledModel and State<br/>device, Warp<br/><i>the system of the run path attaches here</i>"]
-    compiled --> results["<b>Results</b><br/>host, keyed by FEBio plot-variable names"]
-    results --> registry["Output registry<br/>plot variables, log data"]
-    registry --> xplt([".xplt for FEBio Studio"])
-    registry --> hdf(["VTKHDF for Slicer and ParaView"])
-    registry --> log(["Log file and data files"])
-    xplt ~~~ log
-    results --> adapter
-    later["Later: Newton, OpenUSD"] -.- model
+    model --> writer["write_feb"] --> feb2([".feb"])
+    model --> cov["Coverage report"] --> system["System and State<br/>device, Warp"]
+    system --> results["<b>Results</b><br/>host, by plot-variable name"]
+    results --> registry["Output registry"]
+    registry --> xplt([".xplt"])
+    registry --> hdf(["VTKHDF"])
+    registry --> log(["Log and data files"])
 ```
 
 | Object | Lives on | Holds | FEBio counterpart |
 | --- | --- | --- | --- |
-| `Model` | Host, NumPy | Everything the input file defines | `FEModel`, `FEMesh` |
-| `CompiledModel` | Device, Warp | Numbering and device arrays built from a `Model` | `FEModel::Init`, domains |
-| `State` | Device, Warp | The solution at one time | Node and material-point data |
-| `Results` | Host, NumPy | Output states, by FEBio plot-variable name | What `FEBioPlotFile` writes |
+| `Model` (`model/model.py`) | Host, NumPy | Everything the input defines | `FEModel`, `FEMesh` |
+| `System` (`assembly/system.py`, built by `build_system`) | Device, Warp | Field table and terms built from a `Model` | `FEModel::Init`, domains |
+| `State` (`assembly/system.py`) | Device, Warp | The solution at one time | Node and material-point data |
+| `Results` (`results.py`) | Host, NumPy | Output states, by FEBio plot-variable name | What `FEBioPlotFile` writes |
 
-Data moves host to device once, when a `Model` is compiled, and device to host at output steps.
+Data moves to the device once, when the system is built, and back at output steps. `compiled.py`
+holds the coverage function `inspect`, which the run path extends (`inspect_model`), and the
+minimal static path of section 7.
 
 ## 3. The model
 
-### What it holds
-
 | Part | Stored as | From `.feb` section |
 | --- | --- | --- |
-| Nodes | `(N, 3)` float64 coordinates and the FEBio node IDs; the `Nodes` blocks by name | `Mesh/Nodes` |
-| Element blocks | Per part: element type string, `(E, k)` int32 zero-based connectivity, FEBio element IDs | `Mesh/Elements` |
-| Node sets, element sets | Index or ID arrays by name | `Mesh/NodeSet`, `Mesh/ElementSet` |
-| Surfaces | Facets as node-index arrays with their type and ID | `Mesh/Surface` |
-| Other mesh items | Records (see below): edges, surface pairs, discrete sets; read through methods of the mesh (`edge`, `surface_pair`) | `Mesh/Edge`, `SurfacePair`, `DiscreteSet` |
-| Part lists | Part names by list name, and the element set `@part_list:Name` FEBio makes of each | `Mesh/PartList` |
-| Materials | ID, name, type string, and a record of parameters | `Material` |
-| Domains | Part, material, kind (solid, shell, beam), and a record of settings | `MeshDomains` |
-| Mesh data | Arrays where the rows are regular (shell thickness); records otherwise | `MeshData` |
-| Boundary conditions, loads, contact | Records | `Boundary`, `Loads`, `Contact` |
-| Load controllers | ID, type, points as an `(n, 2)` array, and FEBio's interpolation | `LoadData` |
-| Steps | Control settings as a record, and the features each step adds | `Control`, `Step` |
-| Output requests | Record | `Output` |
-| Anything else | Records, in file order | `Globals`, `Initial`, `Rigid`, `Constraints`, `Discrete`, ... |
+| Nodes | `(N, 3)` float64, FEBio node IDs, the `Nodes` blocks by name | `Mesh/Nodes` |
+| Element blocks | Per part: type, `(E, k)` int32 zero-based connectivity, element IDs | `Mesh/Elements` |
+| Node sets, element sets | Node indices; element IDs, since a set can span parts | `Mesh/NodeSet`, `ElementSet` |
+| Surfaces | Facets as node-index arrays with their types, and facet IDs | `Mesh/Surface` |
+| Part lists | Part names by list, and the element set `@part_list:Name` | `Mesh/PartList` |
+| Other mesh items | Records, read through `Mesh.edge` and `Mesh.surface_pair` | `Edge`, `SurfacePair`, `DiscreteSet` |
+| Materials, domains | ID or kind, name, type or material, and a record | `Material`, `MeshDomains` |
+| Mesh data | An `(n, k)` array where the rows are one per item, `lid` 1 to n in order; else a record | `MeshData` |
+| Load controllers | ID, type, record, points as `(n, 2)` in file order | `LoadData` |
+| Steps | Control as a record, and the features each step adds | `Control`, `Step` |
+| Everything else | Records, in file order | `Boundary`, `Loads`, `Contact`, `Output`, `Rigid`, ... |
 
-### Three rules
+IDs round-trip: arrays use zero-based indices, with the file's IDs beside them. Type strings and
+parameter tags are kept exactly, and code looks features up by them. What the reader cannot place
+becomes an `Issue`, which the coverage report lists as not supported.
 
-- **IDs round-trip.** Arrays use zero-based contiguous indices. The file's node and element IDs are kept beside them and used again on output.
-- **FEBio's vocabulary.** Type strings (`neo-Hookean`, `zero displacement`, `elastic-shell`) and parameter tags (`E`, `v`, `shell_thickness`) are kept exactly. Code looks features up by these names.
-- **Unknown is reported, never dropped.** A section the reader cannot place is recorded as an issue and blocks a run.
+**Records.** Every feature that is not mesh is a `Record`: tag, attributes, parsed value and
+children, with the text as written, which is written back while the value is unchanged (`0.10`
+stays `0.10`). It loses nothing, so modules FEBio-Warp does not implement round-trip. It is not
+validated when read: a parameter tag a material does not know is refused by the coverage report
+(`materials/febio.py`). Records or typed features is question 1.
 
-### Mesh as arrays, everything else as records
+**Load controllers.** `LoadController.value(t)` follows `PointCurve::value` and `ExtendValue`
+(`FECore/PointCurve.cpp`, `e4df3f8`) with FEBio's arithmetic: `LINEAR`, `STEP`, `SMOOTH`,
+`SMOOTH STEP`, the four extend modes, points in file order under FEBio's binary search
+([deviations.md](deviations.md), section 4). A `math` controller is a function of `t`
+(`model/math_expression.py`); `var` entries and other interpolations are refused.
 
-The mesh is bulk data and becomes arrays. Every other feature is kept as a `Record`: a small tree with the tag, attributes, value and children exactly as in the file, with numbers parsed.
-
-```python
-Record(
-    tag="material",
-    attrs={"id": "1", "name": "Valve", "type": "isotropic Lee-Sacks"},
-    children=[Record("density", value=1e-9), Record("c0", value=...), ...],
-)
-```
-
-A record also keeps the text as it stood in the file and writes it back while the value is unchanged. It loses nothing, which is what lets every input in section 7 read and write back equal, including features and modules FEBio-Warp will not implement for a long time. The cost is that a record is not validated when it is read: a misspelled parameter is caught later, by the coverage report. Whether features should be typed classes in the model is question 1.
-
-### Where FEBio-Warp differs from FEBio, and why
+**Where it differs from FEBio.** None of these changes a result.
 
 | FEBio | Here | Reason |
 | --- | --- | --- |
 | Objects per node, element, material point | Flat arrays | Warp kernels operate on arrays |
-| The model carries the current solution | `State` is separate from `Model` | Several states per model: output history, and reverse-mode differentiation. Newton makes the same split |
-| The model changes as it runs | `Model` is frozen once built; time-dependent values are evaluated from it | One source of truth on the host; see section 6 |
-| Parameters default in constructors | A parameter missing from the file is refused for materials, apart from the few defaults a material records (`param_defaults`) | No table of FEBio defaults exists here yet; see question 2 |
+| The model carries the current solution | `State` is separate | Several states per model: output, restart, the adjoint. Newton makes the same split |
+| The model changes as it runs | A run does not change the `Model`; time-dependent values are evaluated from it | One source of truth on the host; a user may edit it between runs ([restart.md](restart.md)) |
+| Parameters default in constructors | A missing material parameter is refused, apart from the few a material records (`param_defaults`) | No table of FEBio's defaults here (question 2) |
 
-### How the parts use it
 
-```python
-from febio_warp.io import read_feb, write_feb, write_xplt
+Lookups go by FEBio's names (`Model.material`, `Mesh.find_element_set`, `Model.plot_variables`), and the model layer imports only NumPy (`tests/test_io_model.py`, `WithoutWarp`).
 
-model = read_feb("valve.feb")  # reader fills the model
-
-model.mesh.nodes  # (N, 3) float64
-model.mesh.block("Part3").connectivity  # (E, 4) int32, zero-based
-model.mesh.node_set_indices("@surface:Pressure1")  # FEBio's set references resolve here
-model.mesh.find_element_set("@part_list:Chordae")  # a part, an element set, or the set of a part list
-model.material("Valve").value("c0")  # by FEBio tag
-model.load_controller(1).value(0.5)  # FEBio's interpolation and extend modes, points in file order
-model.plot_variables()  # what the file asks to be written
-
-write_feb(model, "valve_copy.feb")  # a file FEBio runs
-write_xplt(model, results, "valve.xplt")  # results, through the model's IDs and sets
-```
-
-The model layer imports only NumPy, so it is the attachment point for Slicer, for tests, and later for other platforms, without Warp or a GPU.
+**Gradients.** The model and the files are host data and carry none. Parameters and positions
+enter device arrays when the system is built, and gradients attach there
+([sensitivity.md](sensitivity.md)); the separate `State` is what the adjoint relies on.
 
 ## 4. Input and output
 
-| Piece | Follows | Depends on |
+| Piece | Follows | Needs |
 | --- | --- | --- |
-| `.feb` reader | FEBio spec 4.0 only | Standard library, NumPy |
-| `.feb` writer | Spec 4.0, section order of FEBio Studio's exporter | Standard library, NumPy |
-| `.xplt` reader and writer | `FEBioPlotFile`, plot version 0x0035, single precision | Standard library, NumPy |
-| VTKHDF writer | VTKHDF 2.0, one file for all steps, double precision | h5py |
-| VTK adapter | `vtkUnstructuredGrid` to and from the model | VTK |
+| `.feb` reader and writer (`io/feb.py`) | Spec 4.0; section order of FEBio Studio's `FEBioExport4` | Standard library, NumPy |
+| `.xplt` reader and writer (`io/xplt.py`) | `FEBioPlotFile`, plot version 0x0035, single precision | Standard library, NumPy |
+| VTKHDF writer (`io/vtkhdf.py`) | VTKHDF 2.0, all steps in one file, double precision | h5py |
+| VTK adapter (`io/vtk_adapter.py`) | `vtkUnstructuredGrid` to and from the model | VTK |
+| State file (`io/state_file.py`) | This package's `.npz` ([restart.md](restart.md), section 12) | NumPy, Warp |
 
-- **Reader.** Mesh blocks are converted in bulk, not row by row. Older spec versions are refused with a message; FEBio Studio converts them.
-- **XPLT.** There is no written specification, so the writer follows `FEBioPlotFile.cpp` and was checked against files FEBio wrote. Mesh, sets, parts and the dictionary are laid out as FEBio lays them out, so a FEBio-Warp file lines up item for item with FEBio's for the same input.
-- **Element sets and node sets.** Node sets and surfaces hold node indices; element sets hold FEBio element IDs, since a set can span parts.
-- **References with a prefix.** Where a node set is expected FEBio also takes `@surface:Name`, `@edge:Name`, `@elem_set:Name` and `@part_list:Name` (`FEModelBuilder::FindNodeSet`); `Mesh.node_set_indices` resolves all four. No other prefix of this kind is in FEBio's reader at `e4df3f8`.
-- **Part lists.** Kept as FEBio keeps them, by our reading of `FEBioMeshSection4::ParsePartListSection` and `FEBModel::BuildPart` at `e4df3f8`. `<PartList name="N">A,B</PartList>` is a name and its part names, cut at the commas and trimmed (`Mesh.part_lists`, FEBio's `FEBModel::PartList`). Of each list FEBio makes a domain list called `N` and an element set called `@part_list:N`, prefix included, with the elements of the parts in the order of the list; `Mesh.add_part_list` does both (`Mesh.domain_list`, and an entry of `Mesh.element_sets` under that full name). Nothing resolves the prefix: an `elem_set` attribute finds the set by plain lookup, as with `FEMesh::FindElementSet`, so body loads, log data and the plot file have it with no code of their own, and the list is not reached by its bare name. A `<SurfacePair>` may name `@part_list:N` where a surface is expected; FEBio's reader then makes a surface called `N`, the boundary of the parts (`FEBModel::Part::FindSurface`, `FEMesh::DomainBoundary`): every face that no other element has, or that only an element outside the list has, where a shell element is its own one face and a truss has none. The reader adds that surface to the mesh (`Mesh.add_part_list_surfaces`, with FEBio's face numbering for hex8, penta6, tet4, quad4 and tri3), so a log request can name it as in FEBio. The writer writes the list, not the set or the surface made of it. Each case below was run in FEBio 4.13.0 (`tests/test_part_lists.py`, `tests/test_part_list_surfaces.py`). One is not followed: a name in a list that is not a part. FEBio's source asserts on it, and a build without assertions leaves the name out of the set without a message, so a body load on the list misses that part, or acts on every part when no name is left. The mesh holds what FEBio would (`Mesh.unknown_parts`), and the coverage report refuses the model, with the list and the name, whether or not anything uses the list ([deviations.md](deviations.md), row 8g). An empty name, which a comma before the closing line break gives, is no misspelling and is left out as FEBio leaves it out; a list left with no part at all is refused. Refused too, where FEBio stops reading: a list defined twice, a list without a name in it, a reference to a list that is not there, a list named by a surface pair that stands before it in the file, and, as a surface, a list with a name that is not a part or with no facet. One difference in a corner: where three or more elements share a face, FEBio takes the first neighbor it finds at the first node of the face, and this code the first in mesh order.
-- **Slicer.** `model_to_vtk` gives a grid with FEBio IDs and, for a result, displacement and stress. `model_from_vtk` turns a mesh made in Slicer into a model that `write_feb` saves. The VTKHDF file holds the plot variables the input requests, under FEBio's names ([output.md](output.md), section 3.4). The SlicerHeart modules themselves are not written yet.
-- **Coverage report.** `python -m febio_warp inspect model.feb` lists every feature in a model by its FEBio name and whether it is implemented. It is the contract between the model and whatever runs it: one unsupported feature and the model is refused, with the list.
+**Reader.** Older specs are refused; FEBio Studio converts them. Reported as issues: a section with
+a `from` attribute, `Include`, an unknown top-level section (all carried), a material or part name
+used twice (FEBio refuses both), a set name used twice, an attribute the model has no place for, a
+top-level `Control` beside `Step`. A node ID not in the mesh, duplicate node IDs, or an element
+with the wrong number of nodes stop the reader with `FebFormatError`, naming the item.
+
+**Writer.** Top-level sections go where FEBio Studio writes them, so their order may differ from
+the input's; their content does not. A repeated section is written each time; extra attributes on
+`Elements` and `step` are kept; XML comments are not. A changed number is written with `repr`, the
+shortest text that reads back to the same double.
+
+**Plot file.** With no written specification, the writer follows `FEBioPlotFile.cpp` and
+`PltArchive.h`: one domain per part with the material ID as part ID, surfaces also as facet sets,
+sets, parts and dictionary as `WriteMeshSection` lays them out, so a file lines up item for item
+with FEBio's. Variables come from the output registry. Units are not written from a model (FEBio writes
+them into the header and dictionary); a plot file read and written again keeps its own.
+
+**References with a prefix.** Where a node set is expected FEBio also takes `@surface:Name`,
+`@edge:Name`, `@elem_set:Name` and `@part_list:Name` (`FEModelBuilder::FindNodeSet`, `e4df3f8`);
+`Mesh.node_set_indices` resolves all four, to the nodes of the item once each. No other prefix of
+this kind is in FEBio's reader at that commit.
+
+**Part lists.** As FEBio keeps them, by our reading of `FEBioMeshSection4::ParsePartListSection`
+and `FEBModel::BuildPart` at `e4df3f8`:
+
+- `<PartList name="N">A,B</PartList>` is a name and part names, cut at the commas and trimmed of
+  spaces, tabs and line ends (`Mesh.split_part_list`, after `XMLTag::value`).
+- FEBio makes of each list a domain list `N` and an element set named `@part_list:N`, prefix
+  included, with the elements of the parts in list order, each part once; `Mesh.add_part_list`
+  does both. Nothing resolves the prefix: `elem_set` finds the set by plain lookup, as
+  `FEMesh::FindElementSet` does, so body loads, log data and the plot file need no code of their
+  own, and the bare name does not reach the list. A body load on a list acts on whole parts
+  ([dynamics.md](dynamics.md)).
+- A `<SurfacePair>` may name `@part_list:N` where a surface is expected. FEBio then makes a surface
+  `N`, the boundary of the parts (`FEBModel::Part::FindSurface`, `FEMesh::DomainBoundary`): every
+  face no other element has, or only an element outside the list has; a shell is its own one face,
+  a truss has none. `Mesh.add_part_list_surfaces` adds it, with FEBio's face numbering
+  (`FEElement::GetFace`), so a log request can name it. The writer writes the list only.
+- **Not followed:** a name in a list that is not a part. FEBio's source asserts on it, and a build
+  without assertions leaves the name out silently, so a body load on the list misses that part,
+  or acts on every part when no name is left. The mesh holds what FEBio would
+  (`Mesh.unknown_parts`), and the coverage report refuses the model, naming list and name, whether
+  or not anything uses the list ([deviations.md](deviations.md), row 8g). An empty name, from a
+  comma before the closing line break, is left out as in FEBio; a list left with no part is
+  refused.
+- **Refused, where FEBio stops reading:** a list defined twice, a list without a name, a reference
+  to a list that is not there, a list named by a surface pair before it in the file, and, as a
+  surface, a list naming something that is not a part or with no facet.
+- **A corner:** where three or more elements share a face, FEBio takes the first neighbor it finds
+  at the face's first node; this code the first in mesh order.
+
+Each case was run in FEBio 4.13.0 (`tests/test_part_lists.py`, `tests/test_part_list_surfaces.py`).
+
+**Slicer.** `model_to_vtk` gives one grid with `node_id`, `element_id` and `part` arrays and, for a
+result, displacement and stress. `model_from_vtk` makes a model with one material and one part per
+cell type, which `write_feb` saves. FEBio's node order for hex8, penta6, tet4, quad4, tri3 and
+line2 is VTK's. The VTKHDF file holds the requested plot variables under FEBio's names
+([output.md](output.md), section 3.4). The SlicerHeart modules are not written.
+
+**Coverage report.** `python -m febio_warp inspect model.feb` lists every feature by its FEBio name
+as implemented, no effect here, not written, or not yet supported (`coverage.py`). One feature not
+yet supported and the model is refused, with the list.
 
 ## 5. What is deliberately left open
 
-- **The device side.** The layout of `CompiledModel` and `State` follows the element, assembly and solver designs; this note does not set it.
-- **Typed access to features.** Compile currently reads records directly. If records stay (question 1), small typed views can be added per feature as each is implemented.
-- **Mesh data beyond shell thickness.** Per-element material axes, which the TPVR inputs carry, are read from their records into one frame per element when a part is built (`materials/febio.py`, `element_axes`). The records stay as read, so a file is written back unchanged.
-- **FEBio's defaults** (question 2).
-- **Units in the plot file.** FEBio writes the model's units into the plot file header and dictionary; the writer here does not yet.
-- **Comments.** XML comments in an input are not kept when it is written back.
-- **Results beyond displacement and stress.** The results store and the XPLT dictionary take any variable. The plot file writer takes its variables from the output registry, which holds the plot variables listed in [output.md](output.md), and FEBio's log data is written.
+Typed access to features (question 1); FEBio's defaults (question 2); units in a plot file written
+from a model; comments in a written `.feb`; line3 edges (`Mesh.edge` refuses them).
 
-### Newton and OpenUSD
-
-Both attach to the model layer, so neither needs changes to the reader or the writers. This note does not design them; the reference is kept so the model stays compatible.
-
-| Platform | How it attaches | Known limits |
-| --- | --- | --- |
-| Newton | A Newton model is built from the model's arrays. `compile` and `state` already follow Newton's `finalize` and `Model.state` calls. | Newton's builder has particles, springs, edges, triangles and tetrahedra, and its arrays are single precision (questions 3 and 4). |
-| OpenUSD | Mesh and results are written from the model and the results store, with FEBio IDs and parameters as attributes. | `UsdGeom.TetMesh` is the volumetric prim we found; hex8, wedge and shells with thickness have no direct counterpart. |
-
-Earlier trials, reported in the I/O proposal (section 9) and not repeated here: tetrahedra, triangles and springs from `.feb` files built Newton models, tetrahedra round-tripped through `UsdGeom.TetMesh`, and results were written as time-sampled meshes. The model keeps the original connectivity and IDs for every element type, which leaves each route open.
+**Newton and OpenUSD** would attach to the model layer, which keeps every element type's
+connectivity and IDs; this note does not design them. Newton's builder has particles, springs,
+edges, triangles and tetrahedra in single precision (questions 3 and 4); OpenUSD's one volumetric
+prim is `UsdGeom.TetMesh`.
 
 ## 6. Input needed
 
-Questions were kept to those we could not settle ourselves. Each was checked against the FEBio source (`552138d`), a FEBio run, Newton (`fc9d2db`), SlicerHeart (`9de69e7`) or the installed Warp before being written, and what was found is stated with it. Points we could settle are listed after the questions.
+Each question was checked against the FEBio source (`552138d`), a FEBio run, Newton (`fc9d2db`),
+SlicerHeart (`9de69e7`) or the installed Warp.
 
 **For Steve and Jeff (FEBio)**
 
-1. **Records or typed features.** FEBio builds a typed object per feature with declared parameters. The code stores features as generic records under FEBio's names and interprets them at compile. With records, all 538 suite inputs and the open application inputs read and write back equal, including modules we do not implement. Would you keep records as the stored form and add typed access where a feature is implemented, or declare typed features in the model from the start, as FEBio does?
-2. **Parameter defaults.** An input need not list every parameter; FEBio fills the rest from its constructors. Our plan is to generate a table of defaults from FEBio itself, with a small program that walks `FECoreKernel`'s factory list and each class's parameter list, rather than transcribe constructors by hand. Is there already an export of that registry we should use instead? We found none among the command-line options in `FEBioApp.cpp`.
+1. **Records or typed features.** FEBio builds a typed object per feature; the code keeps records
+   under FEBio's names, interpreted when the system is built, and with them every suite model input
+   writes back equal (section 8). Keep records and add typed access per implemented feature, or
+   declare typed features from the start?
+2. **Parameter defaults.** FEBio fills omitted parameters from its constructors. We would generate a
+   table of defaults by walking `FECoreKernel`'s factory list and each class's parameters. Is there
+   an export of that registry? We found none among the options in `FEBioApp.cpp`.
 
-One request, restated. FEBio Studio's own reader loads our plot files and sees in them what it sees in FEBio's (section 7, "Results in FEBio Studio"), so the reader-level check is done. What remains is the window: if `hex8_neo_hookean_warp.xplt` and `quad4_shell_neo_hookean_warp.xplt` in `references/single_element/febio_warp/` display as FEBio's own in `references/single_element/febio/` do, that closes the last check on the writer. Two points came up with the `fbs` module that may be of use to you; both are our reading of FEBio Studio at `6838094` and may be wrong:
-
-- In `xpltFileReader::Load` (`XPLTLib/xpltFileReader.cpp`), the local `FileStream fs(m_fp, false)` of line 75 is still alive when `Close()` on line 117 closes the same `FILE`, and its destructor then flushes it. valgrind reports reads and writes inside the freed block from that call, on every plot file, FEBio's included. In the `fbs` module this ended the Python process on some files, depending on what had been allocated before. Ending the scope of `fs` before `Close()` would be the smallest change we can see; we have not made it.
-- `post.ReadPlotFile` (`PyLib/PyFBSPost.cpp`) does not look at what `Load` returns, so a file that is cut short gives a model with fewer states and no error. A field's class, type and format are not exposed either. Neither blocks us.
+**A request.** FEBio Studio's reader sees in our plot files what it sees in FEBio's (section 7,
+"Results in FEBio Studio"); what remains is whether `hex8_neo_hookean_warp.xplt` and
+`quad4_shell_neo_hookean_warp.xplt` in `references/single_element/febio_warp/` display as FEBio's
+in `references/single_element/febio/` do. Two points from FEBio Studio at `6838094`, our reading:
+in `xpltFileReader::Load` (`XPLTLib/xpltFileReader.cpp`, lines 75 and 117) the local `FileStream fs` is still alive when `Close()` closes the same
+`FILE`, and its destructor flushes it, a use after free that valgrind shows on every plot file and
+that can end the `fbs` process; and `post.ReadPlotFile` (`PyLib/PyFBSPost.cpp`) ignores what `Load` returns, so a file cut
+short gives fewer states and no error.
 
 **For the Warp team (Warp and Newton)**
 
-3. **Precision where a FEBio-Warp model meets Newton.** The model and state here are float64, which the comparison with FEBio needs. Newton's model and state arrays are `wp.vec3`, single precision (`particle_q` in `newton/_src/sim/model.py`). Would you cast at the boundary each step, or is there a double-precision path in Newton we should target?
-4. **Elements Newton does not have.** Newton's builder adds particles, springs, edges, triangles and tetrahedra. The valve and device models need hex8, wedge and quad4 shells with thickness. We see two extension points, `SolverBase` and `ModelBuilder.add_custom_attribute`. For a FEBio-Warp body in a Newton scene, would you have FEBio-Warp run as its own solver and expose only its surface and nodes to Newton for contact and display, or carry the extra element data in the Newton model as custom attributes?
+3. **Precision where a model meets Newton.** Model and state here are float64, which the comparison
+   with FEBio needs; Newton's are `wp.vec3`, single precision (`particle_q`,
+   `newton/_src/sim/model.py`). Cast at the boundary each step, or is there a double path?
+4. **Elements Newton does not have:** hex8, wedge, quad4 shells with thickness. Should FEBio-Warp
+   run as its own solver (`SolverBase`) and expose only its surface and nodes, or carry the extra
+   element data as custom attributes (`ModelBuilder.add_custom_attribute`)?
 
 **For Andras (Slicer and SlicerHeart)**
 
-5. **How SlicerHeart gets the code.** The model and file layers need only NumPy and the standard library, and the package now installs them without Warp (Warp is an optional extra; installed, it is about 380 MB). SlicerHeart already installs packages on demand (`slicer.util.pip_install('geomdl')` in ValveFemExport). Would you install the package by pip from the module, or keep a copy of the model and I/O files inside SlicerHeart?
-6. **Units and coordinate system.** ImportExportSimulationModel converts between LPS and RAS and between unit systems, and stores the units with the imported model. The VTK adapter here passes coordinates through unchanged. FEBio inputs can declare units in `Module` (the open TPVR inputs say `mm-kg-s`); the model carries that string. Should a FEBio model enter Slicer through ImportExportSimulationModel, with the adapter supplying the grid and the declared units, so conversion stays in one place?
-7. **A FEBio model in the scene.** The adapter gives one `vtkUnstructuredGrid` with a `part` cell array, FEBio node and element IDs as arrays, and shells as surface cells. Node sets, surfaces, shell thickness and boundary conditions are not put in the scene yet. What scene representation would you want for those (arrays on the one model node, a node per part, markups), given how FEBioMeshIO and ValveFemExport work today?
+5. **How SlicerHeart gets the code.** The package installs without Warp, and SlicerHeart installs
+   packages on demand (`slicer.util.pip_install` in ValveFemExport). Pip, or a copy of the files?
+6. **Units and coordinates.** ImportExportSimulationModel converts LPS to RAS and between unit
+   systems; the adapter passes coordinates through, and the model carries the `Module` record with
+   its units (`mm-kg-s` in most open inputs). Should a model enter Slicer through
+   ImportExportSimulationModel, so conversion stays in one place?
+7. **A FEBio model in the scene.** The adapter gives one grid with a `part` array and FEBio IDs.
+   How should node sets, surfaces, shell thickness and boundary conditions appear: arrays on one
+   model node, a node per part, markups?
 
-**For Ryan, for information.** The 15 test inputs in FEBioMFEMiFSI (`e50d0ae`) read and write back equal. The plugin's module, solver, materials and boundary conditions are carried as records. From its source, the plugin takes nodes, domains and facet sets from FEBio's mesh, all of which the model holds, and three path parameters (`folder_path`, `final_state_folder`, `file_name`) that point outside the input file. No question for now.
+**Settled without asking.** The model need not change during a run: the mesh adaptor does that,
+and no open application input uses one. The device mesh is plain arrays per block: a `warp.fem`
+geometry has one cell type, and the project 152 inputs of the FEBio model repository mix four. The
+15 test inputs of FEBioMFEMiFSI (`e50d0ae`) write back equal, the plugin's module and settings
+carried as records; for Ryan, no question.
 
-**Settled without asking**
+**Reported, no reply needed.** FEBio 4.13.0 plot files from our source build carry uninitialized
+bytes in name fields and facet padding, so we compare parsed content. Suite `sh48` and `sh50`
+attach shells to solids (`FESSIShellDomain::FindSSI`), which the coverage report refuses.
 
-- **A frozen model is enough for the applications.** The FEBio feature that changes the mesh during a run is the mesh adaptor. Nine suite inputs use one; none of the eight open valve and TPVR inputs do.
-- **Device form of the mesh: plain arrays per block.** Every `warp.fem` geometry in 1.19.0 has a single cell type (`Hexmesh`, `Tetmesh`, `Quadmesh3D`, `Trimesh3D`, grids), and the TPVR input mixes four. A `warp.fem` geometry can be built from a block where one exists.
-- **Newton's calling conventions.** `compile(model, device)` plays the role of `ModelBuilder.finalize(device)`, and `CompiledModel.state(requires_grad=...)` follows `Model.state(requires_grad=...)`.
-- **Files that point at other files.** FEBio has an `Include` section, and its older geometry sections accept a `from` attribute. The reader does not follow either; it reports them and the model does not run. None of the inputs in section 7 uses either.
+## 7. How it is tested
 
-**Reported, no reply needed**
+FEBio references are from FEBio 4.13.0, the builds named in each `references/` folder's README.
+Tolerances are in the tests; none needs FEBio, and those that need VTK run with the dev extra.
 
-- FEBio 4.13.0 plot files from our source build carry uninitialized bytes after the terminator of the 64-byte name fields and in facet padding, so two runs of one input are not byte-identical. The FEBio 4.9 files in the repository have zeros there. We compare parsed content.
-- The log file `format` attribute prints values at 6 digits; without it FEBio prints 12.
-- When a shell part has both a domain `shell_thickness` and thickness element data, FEBio uses the element data (found by running each case).
-- Suite inputs `sh48` and `sh50` attach shells to solid elements; FEBio ties them through `FESSIShellDomain::FindSSI`. The open valve and TPVR inputs do not have this.
+| Test | What it compares |
+| --- | --- |
+| `test_io_model.py`, `FebReadWrite`, `NothingDroppedUnseen` | Every `.feb` under `references/` reads with no issue and writes back equal (`Model.equals`); IDs and text kept; what is reported or refused (section 4) |
+| `test_io_model.py`, `PlotFiles` | FEBio 4.9 plot files rewritten byte for byte; values against FEBio's log data |
+| `test_io_model.py`, `LoadCurves`; `test_load_curve_extend.py`; `test_math_controller.py` | Load controllers against `PointCurve` and FEBio runs |
+| `test_io_model.py`, `SingleElement`, `Coverage`, `VtkOutput` | The minimal static path against FEBio; the coverage report; VTKHDF read back in double by `vtkHDFReader`; VTK grid to `.feb` |
+| `test_part_lists.py`, `test_part_list_surfaces.py` | Part lists and their surfaces against FEBio runs, and the refused cases |
+| `test_febio_studio_plot_files.py` | "Results in FEBio Studio", below |
+| `test_model_repository.py` | The project 153 inputs, which name part lists, build; one runs against FEBio (skipped without `FEBIO_MODEL_REPOSITORY`); `Project134` runs `Dilation_Mitral` of project 134 against FEBio develop (GPU, cuDSS) |
 
-## 7. How it was tested
+**The minimal static path** (`compiled.py`, `analysis/static.py`: hex8 and quad4 shells,
+`neo-Hookean`, a static Newton solve) is a test fixture showing the model carries what a run needs;
+the run path is [run_path.md](run_path.md).
 
-The tests run on CPU and on a GPU with the same results. The FEBio references are from FEBio 4.13.0 builds from source, named in the README of each folder under `references/`.
+### Results in FEBio Studio
 
-**Reading and writing inputs**
+FEBio Studio's Python module `fbs` reads plot files with the window's reader (`post.ReadPlotFile`,
+`xpltFileReader`). `tests/test_febio_studio_plot_files.py` writes the plot file of each input it
+lists, from one hex8 to springs, trusses and contact output, loads it and FEBio's file with that
+reader, and compares node and element IDs, connectivity, parts, faces, names, surfaces, sets,
+states and times, fields and every value `Evaluate` returns. Class, type and format, which `fbs`
+does not expose, are compared through our reader. Structure is compared exactly, values at the
+test's single-precision tolerance.
 
-| Inputs | Count | Read | Write and re-read equal |
-| --- | --- | --- | --- |
-| FEBio test suite, model inputs (`986005f`) | 538 | 538 | 538 |
-| Open TPVR inputs (FEBio model repository, 60,256 to 90,138 nodes) | 6 | 6 | 6 |
-| Open mitral inputs | 2 | 2 | 2 |
-| FEBioMFEMiFSI test inputs | 15 | 15 | 15 |
-| Reference inputs in this repository | 11 | 11 | 11 |
+- `fbs` is not a package: `tools/build_fbs.sh` builds it (FEBio Studio `6838094` with FEBio
+  `32ae206`, both `master`), found through `FEBIO_WARP_FBS_MODULE` or an installed `fbs`; without it
+  the tests skip, as in CI. The FEBio team has said it will look into publishing it.
+- Since a failed load does not raise, counts are checked against FEBio's file and our reader, and
+  tests of the compare show that each kind of damage fails with a message naming it. The load runs
+  in a child process with an allocator setting (`tests/studio_support.py`), a stopgap for the
+  reader fault of section 6.
+- Not covered: several steps, many dynamic states, rigid parts, `.feb` files from `write_feb`.
+  Nothing has been opened in the FEBio Studio window or in 3D Slicer: that is a check by a person.
 
-- The suite covers solid, biphasic, multiphasic, fluid, fluid-FSI and solute modules; all are read and carried.
-- "Equal" compares everything the reader stores. The writer places top-level sections where FEBio Studio writes them, so their order can differ from the input; six suite inputs are written in a different section order (`ar08`, `ar09`, `cr04`, `mp06`, `mp07`, `mp08`) with the same content.
-- A section that appears more than once is written each time, and extra attributes on `Elements` and `step` are kept. An attribute the model has no place for, or a set name used twice, is reported as an issue. None of the 538 suite inputs raises one.
-- FEBio ran inputs written by `write_feb`, including ones built from VTK meshes, and produced log output identical to its runs of the originals.
+## 8. Standing measurements
 
-**Plot files**
+Round trips no test repeats: read, `write_feb`, read again, compare with `Model.equals`. Six
+suite inputs (`ar08`, `ar09`, `cr04`, `mp06`, `mp07`, `mp08`) come back in another section order.
 
-- Five FEBio 4.9 plot files in the repository, read and written again, are identical byte for byte.
-- For the same input, a FEBio-Warp plot file equals FEBio's in every non-float field (nodes, domains, sets, surfaces, parts, dictionary, state times and flags) and in size apart from the software name.
-- VTKHDF files read back in double precision with VTK 9.7.2's `vtkHDFReader`, every step.
-
-**The model, exercised end to end.** To check that the model carries what a run needs, the package keeps a minimal path behind it: hex8 solids and quad4 `elastic-shell` elements, `neo-Hookean`, fixed and prescribed displacements, and a static Newton solve. This path is a test fixture, not a proposed design for those parts.
-
-| Input | Compared with FEBio through | Largest relative difference |
-| --- | --- | --- |
-| One hex8; one quad4 shell | Log data, 12 digits | 2e-12 |
-| 8-element hex block; 9-element curved shell patch | Log data | 4e-12 |
-| Six suite inputs (`sh52`, `mi06`, `mi24`, `oi06`, `mi25`, `oi10`) | Plot file, single precision | Equal in single precision for three; 1e-5 for three at FEBio's default tolerances, and equal once FEBio's tolerances are tightened |
-
-- The same results were obtained with materials taken from the material layer (pull request 2) and with Warp's own linear solvers (`warp.optim.linear`).
-- The coverage report lists, for each input, what the code cannot yet run; `tools/suite_scoreboard.py --no-run` counts the suite inputs it accepts.
-
-**Automated tests.** The tests of `tests/test_io_model.py` cover the above. All run; the two that need VTK run where the dev extra is installed. They do not need FEBio, since its outputs are stored under `references/`.
-
-**Results in FEBio Studio.** FEBio Studio has a Python module, `fbs`, whose `post.ReadPlotFile` uses the reader of the FEBio Studio window (`xpltFileReader`). `tests/test_febio_studio_plot_files.py` runs each input below, writes its plot file, loads it and FEBio's file for the same input with that reader, and compares what the reader reports: node and element IDs, connectivity, the part of each element, faces, material and part names, surfaces, node and element sets, the states and their times, the data fields with their components, and every component of every field at every state as `Evaluate` returns it, at nodes, elements and faces. The class, type and format of each variable, which `fbs` does not expose, are compared through our own reader.
-
-| Input | Adds | Result (CPU and GPU) |
-| --- | --- | --- |
-| `single_element/hex8_neo_hookean` (also the stored `febio_warp` file) | One hex8, one material | Same |
-| `single_element/quad4_shell_neo_hookean` (also the stored file) | One quad4 shell | Same |
-| `single_element/hex8_pressure` | A surface | Same |
-| `single_element/hex8_pressure_autostep` | States at the automatic time stepper's times | Same |
-| `small_meshes/tet4_block` | tet4 | Same |
-| `small_meshes/hex_block`, `shell_patch` | Several elements | Same |
-| `small_meshes/two_material_pressure` | Two parts and materials, named sets | Same |
-| `small_problems/vo_fold_with_chords`, on FEBio's path | Springs as discrete domains, a contact surface with gap, pressure and area, shell thickness, reaction forces: 21 fields | Same |
-| `small_problems/ch_truss_chords`, on FEBio's path | Truss elements, `truss stretch` | Same |
-
-- "Same" is exact for structure. Values are compared at rtol 1e-5 and atol 1e-7, since a plot file is single precision; on CPU every value was equal bit for bit except stress in the initial state, where FEBio writes 0 and we write round-off near 1e-16.
-- The module is not available as a package. `tools/build_fbs.sh` builds it from source beside the repository (FEBio Studio `6838094`, `master`, with FEBio `32ae206`, `master`; FEBio Studio's `master` does not build against the FEBio `develop` commit of our references), and the tests find it through `FEBIO_WARP_FBS_MODULE` and are skipped without it. CI does not have it, so these tests run on a workstation. The FEBio team has said it will look into publishing the module as a package. The tests already look for an installed `fbs` when the variable is not set, so once a package exists they run wherever it is installed, CI included, and the build script can go.
-- A failed load does not raise in `fbs`, so the compare checks counts against FEBio's file and against our own reader. Tests of the compare itself show that a truncated file, a wrong chunk size, a wrong variable type, a changed value and a missing variable each fail with a message that names the difference.
-- The reader has a fault that can end the process (see the request to the FEBio team in section 6). The load therefore runs in a child process, with an allocator setting that kept it from failing on the thirteen FEBio plot files it was first tried on. That setting is a stopgap.
-- Not covered yet: several steps, dynamics with many states, rigid parts, and the valve closure. Each is a row to add to the test once FEBio's plot file for the input is stored. `.feb` files written by `write_feb` are not covered: `fbs` has no model reader outside the FEBio Studio program at this commit.
-
-**Not checked**
-
-- Nothing was opened in the FEBio Studio window or in 3D Slicer. FEBio Studio's reader was run on the plot files (above); that does not show how the window draws them.
-- The tests have been run on a GPU; no timing has been taken there.
-- Most FEBio references are from a source build without MKL.
-
-## 8. Initial explorations
-
-A summary of section 7, in the form used across the design notes.
-
-| Explored | Result | Where |
-| --- | --- | --- |
-| Reading and writing back every model input of the FEBio test suite | 538 of 538 equal | Section 7 |
-| The open user project models: six TPVR inputs, two mitral inputs | Read and written back equal | Section 7 |
-| FEBio running inputs written by `write_feb` | Log output identical to its runs of the originals | Section 7 |
-| Plot files: FEBio 4.9 files read and written again | Identical byte for byte | Section 7 |
-| A minimal run behind the model (hex8, quad4 shell, static) against FEBio | 2e-12 to 4e-12 from log data; six suite inputs through the plot file | Section 7 |
-| Building Newton models and OpenUSD meshes from the model | Earlier trials, section 5 | I/O proposal |
-| Plot files loaded by FEBio Studio's reader (`fbs`, FEBio Studio `6838094`) | Ten inputs, among them springs, trusses and contact output: same mesh, parts, sets, states and values as FEBio's files | Section 7 |
-| Opening results in the FEBio Studio window or 3D Slicer | Not explored | |
-| A GPU run | The tests pass on a GPU; no timing | |
+| Setting | Value | Input | Device class | Versions | Commit | Finding |
+| --- | --- | --- | --- | --- | --- | --- |
+| Round trip, FEBio test suite | 538 of 538 model inputs equal, no issues (11 `febio_optimize` files are not models) | TestSuite `986005f` | CPU | Python 3.12, NumPy 2.5 | `c2db2c3`, December 20, 2026 | |
+| Round trip, FEBio model repository | 18 of 18 equal, no issues: projects 134 (2), 136 (6), 137 (3), 152 (3), 153 (4) | As downloaded | CPU | Python 3.12, NumPy 2.5 | `c2db2c3`, December 20, 2026 | |
 
 ## 9. Decision points
 
-Each row summarizes a question of section 6, where the full text and what was checked are given. IDs follow the scheme of the design set (M for the model and I/O).
-
-| ID | Decision | Options | Proposed | For | Detail |
+| ID | Decision | Options | Today | Decides | Detail |
 | --- | --- | --- | --- | --- | --- |
-| M1 | How features are stored in the model | (a) Generic records under FEBio's names, with typed access added where a feature is implemented. (b) Typed feature classes from the start, as FEBio | (a). It is what lets every suite input round-trip, including modules not implemented | Steve, Jeff | Question 1 |
-| M2 | Where FEBio's parameter defaults come from | (a) A table generated from FEBio's own registry by a small program. (b) Transcribed by hand. (c) An existing export, if there is one | (a), unless (c) exists | Steve | Question 2 |
-| M3 | Precision where a FEBio-Warp model meets Newton | (a) Double here, cast at the boundary each step. (b) A double-precision path in Newton | (a) is the working assumption | Warp team | Question 3 |
-| M4 | Elements Newton does not have | (a) FEBio-Warp runs as its own solver and exposes nodes and surfaces. (b) Extra element data carried in the Newton model | (a) is the working assumption; the run path's step has that shape | Warp team | Question 4 |
-| M5 | How SlicerHeart gets the code | (a) Installed by pip from the module. (b) A copy of the model and I/O files inside SlicerHeart | Open | Andras | Question 5 |
-| M6 | Units and coordinate system on the way into Slicer | (a) Through ImportExportSimulationModel, so conversion stays in one place. (b) In the adapter | (a) | Andras | Question 6 |
-| M7 | A FEBio model in the Slicer scene | Arrays on one model node, a node per part, or markups for sets and conditions | Open | Andras | Question 7 |
-| M8 | The test fixture of section 7 | The run path draft found two places where the fixture differs from FEBio (the iteration count given to the time step controller, and the reformation limit). (a) Correct the fixture here. (b) Leave it, since the run path replaces it | Decided: (a). The fixture was corrected, so it steps as FEBio does while it remains | Steve, MJ | Run path note, section 8 |
-| M9 | How a suite problem is compared with FEBio | Plot file from a pinned build, or a copy of the input with log data added | See decision O1 in the [output note](output.md#5-decision-points) | Steve | |
-
-For gradients: the model is frozen once built and `State` is separate from it. That split is what the adjoint of the run path relies on, and it is the reason for the fourth row of the table in section 3.
+| M1 | How features are stored | (a) Records, typed access where implemented. (b) Typed classes | (a): every suite input round-trips | Steve, Jeff | Question 1 |
+| M2 | Where FEBio's parameter defaults come from | (a) Generated from FEBio's registry. (b) By hand. (c) An existing export | (a), unless (c) exists | Steve | Question 2 |
+| M3 | Precision where a model meets Newton | (a) Double here, cast at the boundary. (b) A double path in Newton | (a), working assumption | Warp team | Question 3 |
+| M4 | Elements Newton does not have | (a) Own solver, exposing nodes and surfaces. (b) Element data in the Newton model | (a), working assumption | Warp team | Question 4 |
+| M5 | How SlicerHeart gets the code | (a) pip. (b) A copy | Open | Andras | Question 5 |
+| M6 | Units and coordinates into Slicer | (a) ImportExportSimulationModel. (b) The adapter | (a) | Andras | Question 6 |
+| M7 | A FEBio model in the Slicer scene | Arrays on one node, a node per part, markups | Open | Andras | Question 7 |
+| M8 | The minimal static path | Corrected to step as FEBio does (iterations to the time step controller, reformation limit) | Closed | Steve, MJ | [run_path.md](run_path.md) |
+| M9 | How a suite problem is compared with FEBio | O1 of [output.md](output.md#5-decision-points) | | Steve | |
 
 ## 10. Depends on, and what depends on it
 
-Nothing in the package comes before the model. Everything after it reads the model through binding functions: materials, contact, the run path and the comparison runner.
+Nothing in the package comes before the model. Everything after it reads the model: materials,
+contact, the run path, output and the comparison runner.

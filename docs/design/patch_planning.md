@@ -70,8 +70,6 @@ Basis: **I** an `inspect` run for this note, **S** reading FEBio-Warp's source, 
 5. The FEBio-Warp side of the HGO row: an axis in template coordinates has to pass through F0 on the prestrain route.
 6. The offset is built by thread S in its step S3 (decision P5, MJ, December 4, 2026), merged as pull request 136, with an offset on a load curve and a `node distance` target on a load curve, checked against FEBio 4.13.0 on a suture ring ([constraints.md](constraints.md), section 10). X2 keeps only the two patch cases.
 
-[materials.md](materials.md) still lists "the other prestrain generators (`in-situ stretch`) and FEBio's `prestrain` constraint" as deferred; both are on `main` since December 2 ([prestrain_constraints.md](prestrain_constraints.md)). That line is out of date; it is left for a change to that note.
-
 ## 4. Holding the rim, tying a seam
 
 A shell node here has two variables: the `displacement` u of the front face and the `shell displacement` w of the back face (the back face is the node less its director; [elements.md](elements.md), "As built: tri3 shell"). Through the thickness the shell is interpolated between the faces, so the point halfway through the thickness moves by (u + w) / 2. A membrane pin holds that point and leaves the rotation free. Clamping both faces also holds the rotation.

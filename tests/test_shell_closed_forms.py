@@ -50,8 +50,9 @@ Against the closed form: the biaxial stretch is exact for both elements
 (the patch test), and Hencky's membrane at t = 0.1 is within 1 percent on
 both. The bending cases are far below their closed forms in FEBio too (the
 element locks at these h / t); their ratios are held through the agreement
-with FEBio, not here. The table of every ratio is in docs/design/elements.md,
-section 6, "Shells against closed forms".
+with FEBio, not here; on quad4 tests/test_shell_eas_ans.py holds them (TABLE).
+The reading is in docs/design/elements.md, section 6, "Shells against closed
+forms".
 
 Gradient: the clamped plate on tri3 has the adjoint of a static run with
 respect to E, v and the pressure, against central differences. A model with

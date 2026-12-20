@@ -4,7 +4,7 @@
 
 A rigid body whose six components are fixed or prescribed in every step has
 no unknowns: its nodes are prescribed to the displacement its motion gives
-them (decision W1 (a) of docs/design/valve_workflow.md). What is covered:
+them (decision W1 of docs/design/valve_workflow.md). What is covered:
 
     moved       `bk_rigid_lid_moved` of references/small_problems against
                 FEBio 4.13.0: a rigid lid on an elastic block, moved through

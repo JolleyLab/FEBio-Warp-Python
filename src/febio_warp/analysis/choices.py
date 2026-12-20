@@ -267,7 +267,7 @@ CHOICES = (
         why=(
             "FEBio's value: a tangent_scale the input states is applied, and one it does not state is 1, with "
             "which the two tangents are one. Where it was measured the setting costs iterations (the shell patch: "
-            "1,397 with the exact tangent and 1,702 with tangent_scale 2, docs/design/materials.md, T14 as built; "
+            "1,397 with the exact tangent and 1,702 with tangent_scale 2, tests/test_tangent_scale.py; "
             "the valve closure with 10: about ten iterations a step and nearly twice the time, "
             "docs/design/linear_solve.md, section 6), so a model of our own leaves it at 1"
         ),

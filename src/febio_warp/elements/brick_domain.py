@@ -1,6 +1,5 @@
 """Brick domain: hex8, penta6 and tet4 solids and quad4 and tri3 shells as one term.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
 The element mathematics is that of the fixture in elements/brick8.py, which
 documents how a FEBio quad4 "elastic-shell" is the same trilinear brick as a
 hex8. What changes here is the structure around it.
@@ -1306,7 +1305,7 @@ class BrickDomain(Term):
         return out
 
     def shell_thickness(self, state: State):
-        """Current thickness at the four nodes of every shell element of
+        """Current thickness at the corner nodes of every shell element of
         `state`, on the device: (E, 4) for quad4, (E, 3) for tri3. Shell
         parts only."""
         if not self.shell:
@@ -1369,7 +1368,7 @@ class BrickDomain(Term):
         "principal Lagrange strain", (E, Q, 3) in descending order, at
         `state`; "right stretch", (E, Q, 3, 3), at `state`; "principal
         stress", (E, Q, 3) descending, at the last update; "relative
-        volume", (E, Q), and for a shell part "shell thickness", (E, 4), at
+        volume", (E, Q), and for a shell part "shell thickness", (E, 4) or (E, 3), at
         `state`."""
         if variable == "stress":
             return self.sigma.numpy()
