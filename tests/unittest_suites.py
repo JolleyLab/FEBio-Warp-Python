@@ -192,6 +192,7 @@ DOMAINS = {
         "test_cudss_scaling.py",
         "test_cudss_settings.py",
         "test_cudss_precision.py",
+        "test_linear_presets.py",
         "test_line_search.py",
         "test_quasi_newton.py",
         "test_tangent_coloring.py",
@@ -319,6 +320,7 @@ CI = (
     # solvers
     "test_linear_solvers.Methods.test_methods_agree_with_a_host_solve",
     "test_quasi_newton.AgainstFebio.test_iterations_and_reformations_of_the_first_steps",
+    "test_linear_presets.Precedence",
     # analysis
     "test_dynamics.FebioAgreementTests.test_solid_with_mass_damping",
     # sensitivity

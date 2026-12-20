@@ -13,6 +13,7 @@ an edge-to-surface sliding contact matrix, in both forms.
     guard      a point taken as far that has a nonzero block keeps its
                blocks: the matrix is unchanged, the count and a warning say so
     run        the same run with either value (steps, iterations, states)
+    gradients  the same adjoint gradient with either value, every parameter
 """
 
 import pathlib
@@ -29,6 +30,8 @@ from febio_warp.contact import pattern
 from febio_warp.contact.edge_sliding import EdgeSliding
 from febio_warp.contact.edge_to_surface_sliding import EdgeToSurfaceSliding
 from febio_warp.io import read_feb
+from febio_warp.sensitivity.adjoint import parameter_gradient
+from febio_warp.solvers.linear.warp_linear import cudss_installed
 
 INPUTS = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 CASE = INPUTS / "es_e3_beam_on_tri3_plate.feb"
@@ -162,6 +165,42 @@ class Run(unittest.TestCase):
                 u = np.stack([s.displacement for s in got.states])
                 u_want = np.stack([s.displacement for s in want.states])
                 self.assertLessEqual(abs(u - u_want).max(), 1e-10 * abs(u_want).max())
+
+
+class Gradients(unittest.TestCase):
+    """The adjoint gradient (sensitivity/adjoint.py, parameter_gradient) of a
+    fixed random weighting of the end displacement of E3 is the same with
+    either pattern: the adjoint solves with the transpose of the same matrix,
+    only stored on a wider pattern. Every parameter array of the system, for
+    FEBio's form and the closest-point form. That the gradient of the pairs'
+    pattern is right is checked against differences elsewhere
+    (test_edge_to_surface_sliding.py, TestGradients; test_edge_contact_choice.py).
+    With cuDSS on a CUDA device also with the linear solver "cudss-lazy", the
+    one the wider pattern is for (the linear preset fp64-lazy)."""
+
+    def gradients(self, edge_contact, contact_pattern, linear_solver):
+        system = build_system(
+            read_feb(CASE), device=DEVICE, beams="invariant", edge_contact=edge_contact, contact_pattern=contact_pattern
+        )
+        _, states = run(system, keep_states=True, linear_solver=linear_solver)
+        weights = np.random.default_rng(0).standard_normal((system.n, 3))
+        gradients, _ = parameter_gradient(system, states[-1], weights, linear_solver=linear_solver)
+        return {key: np.asarray(value) for key, value in gradients.items()}
+
+    def test_neighbours_gives_the_gradient_of_pairs(self):
+        solvers = ["auto"]
+        if wp.get_device(DEVICE).is_cuda and cudss_installed():
+            solvers.append("cudss-lazy")
+        for linear_solver in solvers:
+            for edge_contact in ("febio", "closest"):
+                with self.subTest(edge_contact=edge_contact, linear_solver=linear_solver):
+                    want = self.gradients(edge_contact, "pairs", linear_solver)
+                    got = self.gradients(edge_contact, "neighbours", linear_solver)
+                    self.assertEqual(set(got), set(want))
+                    self.assertTrue(any(abs(v).max() > 0.0 for v in want.values()), "a gradient that is not zero")
+                    for key in want:
+                        scale = max(abs(want[key]).max(), 1e-300)
+                        np.testing.assert_allclose(got[key], want[key], rtol=0.0, atol=1e-9 * scale, err_msg=key)
 
 
 if __name__ == "__main__":

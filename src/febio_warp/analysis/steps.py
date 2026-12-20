@@ -113,7 +113,7 @@ from ..solvers.nonlinear.newton import (
     strategy_from_settings,
 )
 from . import initial
-from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
+from .choices import DEFAULTS, FEBIO, FEBIO_4_13, LinearSettings, line_search_in_use, linear_line
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
@@ -1434,6 +1434,10 @@ def build_system(
     )
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
+    #: The linear solve the system is run with, where a caller set one up
+    #: (choices.LinearSettings: a linear preset of the command line or a
+    #: tool); `run` checks its arguments against it and names it in its log.
+    system.linear_settings = None
     # The step limit of the contact potentials (a rule of this code, row 6 of
     # docs/design/deviations.md): each interface has its own, on for the
     # smooth form and off for FEBio's; "R_out" turns it on for all.
@@ -1877,6 +1881,47 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     return chosen
 
 
+def check_linear_settings(system: System, linear_solver: str, factor_dtype, refine) -> None:
+    """Raise ValueError where a run's linear solve is not the one its system
+    says it was built for. A caller that ran a linear preset sets
+    `system.linear_settings` (choices.LinearSettings; the command line and
+    the tools do) and passes its `run_arguments()`: other arguments would
+    make the log line name what did not run. Also refuses a linear preset
+    beside nonlinear="reuse" (LinearSettings.check)."""
+    settings = getattr(system, "linear_settings", None)
+    if settings is None:
+        return
+    given = {"linear_solver": linear_solver, "factor_dtype": factor_dtype, "refine": refine}
+    if settings.run_arguments() != given:
+        raise ValueError(
+            f"run: the system was set up for the linear solve {settings.run_arguments()} "
+            f"(system.linear_settings), and run was given {given}"
+        )
+    pattern = getattr(system, "choices", {}).get("contact_pattern", DEFAULTS["contact_pattern"])
+    if pattern != settings.contact_pattern:
+        raise ValueError(
+            f'run: the system was built with contact_pattern "{pattern}", and system.linear_settings has '
+            f'"{settings.contact_pattern}"'
+        )
+    settings.check(getattr(system, "nonlinear", DEFAULTS["nonlinear"]))
+
+
+def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine) -> str:
+    """The run's one line on its linear solve (choices.linear_line): the
+    linear preset with its settings and any given over it, or the settings
+    and "no linear preset" where the system has none (`linear_settings`)."""
+    from ..solvers.linear import cudss
+
+    settings = getattr(system, "linear_settings", None) or LinearSettings(
+        preset=None,
+        linear_solver=asked,
+        contact_pattern=getattr(system, "choices", {}).get("contact_pattern", DEFAULTS["contact_pattern"]),
+        factor_dtype=factor_dtype,
+        refine=refine,
+    )
+    return linear_line(settings, used, *cudss.resolve_factor_options(factor_dtype, refine))
+
+
 def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
     """The Strategy object of a run, from the system's choice `nonlinear`
     (analysis/choices.py), and the linear solver it runs with."""
@@ -2096,10 +2141,13 @@ def run(
     counts of a continued run can differ from those of the run it continues
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
+    asked = linear_solver
+    check_linear_settings(system, linear_solver, factor_dtype, refine)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
     used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
     check_cudss_factors(used, factor_dtype, refine)
+    say(linear_solve_line(system, asked, used, factor_dtype, refine))
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.

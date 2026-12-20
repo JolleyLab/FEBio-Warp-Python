@@ -418,7 +418,10 @@ CHOICES = (
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
             'only with "cudss-lazy": on the TPVR baseline of model repository project 152, 0.37 of the wall time '
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
-            "(docs/design/linear_solve.md, section 6). Not in a preset until the gradient tests run with it"
+            "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
+            'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
+            "largest entry of each array). In no physics preset; the linear presets fp64-lazy and "
+            "fp32-copy-fp64-refine have it (LINEAR_PRESETS)"
         ),
     ),
     Choice(
@@ -454,9 +457,12 @@ FEBIO_4_13 = {c.argument: c.febio_4_13 or c.febio for c in CHOICES}
 DEFAULTS = {c.argument: c.default for c in CHOICES}
 #: The preset of this code: build_system(model, **FEBIO_WARP), or
 #: `--preset febio_warp` of the runner. The values that suit this code where
-#: they are not FEBio's: the smooth contact potential, and the exact material
-#: tangent in place of a `tangent_scale`. Not "the best": which settings are
-#: best depends on the model (Steve Maas, issue 70).
+#: they are not the defaults (each Choice's `febio_warp`): the smooth contact
+#: potential, the exact tangents of the material and of mass damping, the
+#: invariant beam, the closest-point edge contact, and the bracketing line
+#: search where the model has an edge contact. Not "the best": which settings
+#: are best depends on the model (Steve Maas, issue 70). The linear solve is
+#: not in it: that is a linear preset (LINEAR_PRESETS).
 FEBIO_WARP = {c.argument: c.febio_warp or c.default for c in CHOICES}
 #: The model types of an edge-to-surface sliding contact: FEBio's interface
 #: and this code's (contact/edge_to_surface_sliding.py, contact/edge_sliding.py).
@@ -475,6 +481,159 @@ def line_search_in_use(value: str, types) -> str:
 
 #: The named sets a run can ask for.
 PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
+
+#: The settings of the linear solve that a linear preset sets, in the order
+#: the run's log names them. `contact_pattern` is an argument of
+#: `build_system`; the other three are arguments of `run`.
+LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine")
+#: The named linear-solve bundles a run can ask for beside the physics preset
+#: (`--linear-preset`, the run-file key `linear_preset`). None changes the
+#: model or the converged solution: they choose how the tangent is factored
+#: (docs/design/linear_solve.md, "Linear presets"). A run that names none
+#: runs as before them: "auto", the contact pattern of its physics preset,
+#: and the module's factor settings (FP64, no refinement unless changed).
+#:
+#:     fp64                    the default solve: "auto" (cuDSS on a GPU where
+#:                             it is installed, SciPy's sparse LU on the CPU),
+#:                             the pairs' pattern, FP64 factors. For results
+#:                             to report; runs on a CPU as well
+#:     fp64-lazy               cuDSS with the analysis kept while the pattern
+#:                             holds ("cudss-lazy") on the wider contact
+#:                             pattern ("neighbours"), FP64 factors. The same
+#:                             matrix and run; a CUDA device with cuDSS
+#:     fp32-copy-fp64-refine   the same with FP32 factors of a copy of the
+#:                             matrix and one refinement with an FP64
+#:                             residual. For exploration, not for a result to
+#:                             report
+#:
+#: A later name (an automatic refinement) is meant to come in beside these.
+LINEAR_PRESETS = {
+    "fp64": {"linear_solver": "auto", "contact_pattern": "pairs", "factor_dtype": "float64", "refine": 0},
+    "fp64-lazy": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float64",
+        "refine": 0,
+    },
+    "fp32-copy-fp64-refine": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float32",
+        "refine": 1,
+    },
+}
+
+
+def expand(name: str) -> dict:
+    """The settings of the linear preset `name`, a new dict with the keys of
+    LINEAR_KEYS. For a call from Python, which gives them where they go::
+
+        lp = expand("fp64-lazy")
+        system = build_system(model, contact_pattern=lp["contact_pattern"])
+        run(system, linear_solver=lp["linear_solver"], factor_dtype=lp["factor_dtype"], refine=lp["refine"])
+
+    Raises ValueError for a name that is not one, with the names."""
+    if name not in LINEAR_PRESETS:
+        raise ValueError(f"linear preset {name!r} is not one of {', '.join(LINEAR_PRESETS)}")
+    return dict(LINEAR_PRESETS[name])
+
+
+@dataclass(frozen=True)
+class LinearSettings:
+    """The linear solve of a run as it was asked for (`linear_settings`).
+
+    Args:
+        preset: The linear preset named, or None.
+        linear_solver: The linear solver asked for ("auto" stands for the
+            method of the device, which `run` names).
+        contact_pattern: The block pattern of an edge-to-surface sliding contact.
+        factor_dtype: The precision of a cuDSS solver's factors; None: not
+            given (the module's setting, FP64 unless changed).
+        refine: The refinement steps of every cuDSS back-solve; None: not
+            given (1 with FP32 factors, 0 with FP64).
+        overrides: The settings given one by one over the preset, as
+            ((key, value), ...) in the order of LINEAR_KEYS; () without a preset.
+    """
+
+    preset: str | None
+    linear_solver: str
+    contact_pattern: str
+    factor_dtype: str | None
+    refine: int | None
+    overrides: tuple = ()
+
+    def run_arguments(self) -> dict:
+        """The arguments of `run`: linear_solver, factor_dtype, refine."""
+        return {"linear_solver": self.linear_solver, "factor_dtype": self.factor_dtype, "refine": self.refine}
+
+    def check(self, nonlinear: str) -> None:
+        """Raise ValueError where the Newton strategy `nonlinear` would set
+        the linear solver aside without a word: nonlinear="reuse" solves with
+        "cudss-reuse" whatever the run asks, so a linear preset beside it is
+        refused unless "cudss-reuse" is given over it."""
+        if nonlinear == "reuse" and self.preset is not None and self.linear_solver != "cudss-reuse":
+            raise ValueError(
+                f'nonlinear="reuse" solves with the linear solver "cudss-reuse", not the "{self.linear_solver}" '
+                f'of the linear preset {self.preset}. Choose one: no linear preset with nonlinear="reuse", or '
+                'nonlinear="newton" or "input" with the preset'
+            )
+
+
+def linear_settings(
+    preset: str | None = None, given: dict | None = None, contact_pattern: str = "pairs"
+) -> LinearSettings:
+    """The linear solve of a run from what it was asked for, by precedence:
+    the physics preset < the linear preset < a setting given by itself.
+
+    Args:
+        preset: The linear preset named, or None.
+        given: The settings given one by one (keys of LINEAR_KEYS); a value
+            None is not given. Within a level the caller puts the command
+            line over the run file.
+        contact_pattern: The pattern of the physics preset (or the default),
+            the one a run without a linear preset or a pattern given keeps.
+
+    A precision given over a preset without a refinement takes the
+    refinement that goes with it (1 with "float32", 0 with "float64"), not
+    the preset's: FP32 factors without refinement are asked for by name.
+    Raises ValueError for an unknown preset or key, or a value that is not
+    one of the area's (contact_pattern)."""
+    given = {key: value for key, value in (given or {}).items() if value is not None}
+    unknown = set(given) - set(LINEAR_KEYS)
+    if unknown:
+        raise ValueError(f"{sorted(unknown)} are not settings of the linear solve; they are {', '.join(LINEAR_KEYS)}")
+    if "contact_pattern" in given:
+        check("contact_pattern", given["contact_pattern"])
+    if preset is None:
+        values = {"linear_solver": "auto", "contact_pattern": contact_pattern, "factor_dtype": None, "refine": None}
+        overrides = ()
+    else:
+        values = expand(preset)
+        if "factor_dtype" in given and "refine" not in given:
+            values["refine"] = None
+        overrides = tuple((key, given[key]) for key in LINEAR_KEYS if key in given)
+    values.update(given)
+    return LinearSettings(preset=preset, overrides=overrides, **values)
+
+
+def linear_line(settings: LinearSettings, solver_in_use: str, factor_dtype: str, refine: int) -> str:
+    """The one line of a run's log on its linear solve: the preset, what it
+    stands for and the settings given over it, or the settings with "no
+    linear preset". `solver_in_use` is the method the run solves with ("auto"
+    as the device makes it, "cudss-reuse" with nonlinear="reuse"), said
+    beside the one asked for where it is another; `factor_dtype` and
+    `refine` are those in use, the defaults resolved."""
+    solver = f'linear_solver "{settings.linear_solver}"'
+    if solver_in_use != settings.linear_solver:
+        solver += f' ("{solver_in_use}" in use)'
+    precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
+    body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}, refine {refine}'
+    if settings.preset is None:
+        return f"linear solve: {body} (no linear preset)"
+    said = ", ".join(
+        f'{key} "{value}"' if isinstance(value, str) else f"{key} {value}" for key, value in settings.overrides
+    )
+    return f"linear preset: {settings.preset} \u2192 {body} (overrides: {said or 'none'})"
 
 
 def choice(argument: str) -> Choice:
