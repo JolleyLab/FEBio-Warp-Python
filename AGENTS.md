@@ -67,6 +67,8 @@ The rule, its reasons and the measurements are in [docs/design/testing.md](docs/
 4. **Shared code** (`assembly`, `analysis`, `solvers`, `io`, `output`, `tests/support.py`, `tools/run_tests.py`, a dependency pin), **or when unsure**: at step 3, the whole comprehensive tier on CPU and on a GPU (one command on a workstation with two GPUs: `--tier comprehensive --require-data --devices cpu,cuda:0,cuda:1`, with `--balance` and a `--times` file of an earlier round), and the suite scoreboard compare on the device the change reaches.
 5. **Documents, comments or tests only**: pre-commit and `ci`, and a changed test file by name on the devices it runs on.
 
+When a sweep of the small inputs is the evidence (a solver setting, a retry rule, a pin), use `tools/ab_sweep.py`: `run` each arm with `--devices cuda:0,cuda:1`, then `compare A B --repeats 2`; not a script written for the change.
+
 Before starting a comprehensive run, answer three questions. If one answer is no, run less:
 
 - Is this the final commit, or has shared code changed since the last whole run passed?
