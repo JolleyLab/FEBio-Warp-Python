@@ -23,7 +23,7 @@ others of their arm, so the fastest run is the figure.
 
 **Measured on.**
 
-- Commit: `7e69161` (errors), `5412e91` (timing, host quiet), `8f79977` ("auto")
+- Commit: `67aae47` (errors), `5412e91` (timing, host quiet), `8f79977` ("auto")
 - Inputs: the four applications, `febio_warp` preset, `"cudss"`; one warm round, then three
   interleaved rounds, the card alone
 - Device: Quadro RTX 8000

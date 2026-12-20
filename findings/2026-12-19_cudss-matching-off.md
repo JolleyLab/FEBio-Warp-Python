@@ -17,7 +17,8 @@ displacements agree to ten digits. The default became `NONE`.
 On the small inputs of `references/small_problems` the counts that differed between the arms stayed
 within the spread from run to run. With the matching off an analysis made on a singular matrix
 serves the regular matrices of its pattern, so a failed time step attempt keeps its solvers: one
-analysis fewer per failed attempt (Dilation_Mitral 396 analyses to 147, 74.4 s to 56.1 s).
+analysis fewer per failed attempt (Dilation_Mitral 396 analyses to 147, 74.4 s to 56.1 s; the solvers kept over a failed attempt:
+`9a25aad`, three runs each).
 
 **Measured on.**
 

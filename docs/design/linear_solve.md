@@ -95,13 +95,14 @@ Pardiso ([verification.md](verification.md)).
 
 ## 4. What Warp and cuDSS provide
 
-From Warp 1.19.0's `warp.optim.linear`: `cg`, `cr`, `bicgstab`, `gmres`; `preconditioner(A, "diag")`,
+From Warp 1.20.1's `warp.optim.linear`: `cg`, `cr`, `bicgstab`, `gmres`; `preconditioner(A, "diag")`,
 scalar Jacobi, which the Krylov methods here use; three block-Jacobi variants, not tried; `FSAI`, a
 factorized sparse approximate inverse of a symmetric positive definite matrix that refits values on
 a fixed support, run once on a plate and not studied; no sparse factorization. Contact, a scaled
 material tangent and chordae in compression ([trusses_and_springs.md](trusses_and_springs.md), C1)
 can make the tangent indefinite, against `FSAI`'s precondition. A direct solve suited a thin plate
-and Krylov methods a large compact solid, as far as those two runs showed.
+and Krylov methods a large compact solid, as far as those two runs showed
+([record](../../findings/2026-11-27_cg-against-cudss.md)).
 
 ### A direct solver on the device: cuDSS
 
@@ -278,8 +279,8 @@ For this package and any built on it (`cudss.FactorOptions`, the base of both so
 4. Each solver class has the read-back test (`cudss.assert_pinned`) and the checks of
    `tests/test_cudss_guard.py`, `test_cudss_scaling.py` and `test_cudss_failure.py`.
 5. At every move of the Warp, cuDSS, nvmath-python or CuPy pin and every change to this sequence:
-   the read-back test, and the applications timed alone against the previous pin
-   ([testing.md](testing.md), section 8).
+   the read-back test, and the applications timed alone, with analysis seconds and counts, against
+   the previous pin or commit ([testing.md](testing.md), section 8).
 6. A stand-alone probe of cuDSS may build a solver directly; it states its settings, and its numbers
    are not quoted as a solver's.
 
@@ -320,8 +321,7 @@ it was not faster than FP64 on the applications (same record). Tests:
 `symmetric=True` of the three solver classes: cuDSS's SYMMETRIC type with the LOWER view (LDL^T).
 Only the lower triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
 20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`),
-where FEBio mirrors the lower triangle (A30). The cuDSS team expects about half the memory and a
-factorization 1.5 to 2 times faster than GENERAL. No run uses it (L3).
+where FEBio mirrors the lower triangle (A30). No run uses it (L3).
 
 ### FEBio's quasi-Newton strategy
 
@@ -384,7 +384,8 @@ gave 435 every time. The test's CUDA allowance comes from this (`tests/test_febi
 of [deviations.md](deviations.md)). Both switches cost a third to a half more time on the closure.
 
 Every kernel compiles in Warp's mode, which refuses an array that both takes atomic sums and is read
-or written directly: such kernels write each slot once from local sums, or form terms in one kernel
+or written directly, and refuses a backward pass whose atomic sums it cannot bound, so the pair
+enumeration of `contact/search.py` runs off the tape. Such kernels write each slot once from local sums, or form terms in one kernel
 and add them in the next (`tests/test_deterministic_kernels.py`, which also compares two runs bit for
 bit).
 
@@ -393,9 +394,9 @@ bit).
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
 | Matching off | Analyses about half the time; runs 19 to 23 % less | Three valve closures | Quadro RTX 8000 | cuDSS 1.0.0, nvmath-python 1.1.0 | `c049ec9` | [record](../../findings/2026-12-19_cudss-matching-off.md) |
-| `fp64-lazy` | 0.76 to 0.87 of `"cudss"`; 0.43, and 99 of 1,088 analyses | Two valve closures; project 152 baseline | Tesla P100 | cuDSS 0.8.0.10 | `6a872e6` | [record](../../findings/2026-12-07_cudss-lazy-neighbours.md) |
+| `fp64-lazy` | 0.76 to 0.87 of `"cudss"`; 0.43, and 99 of 1,088 analyses | Two valve closures; project 152 baseline | Tesla P100 | cuDSS 0.8.0.10 | not recorded | [record](../../findings/2026-12-07_cudss-lazy-neighbours.md) |
 | FP32 factors, 1 refinement | 3 to 11 % faster, the same counts | Four applications | Quadro RTX 8000 | cuDSS 1.0.0 | `5412e91` | [record](../../findings/2026-12-19_cudss-fp32-factors.md) |
-| Pair-list margin 0.2 `R_out` | The closure 77 s against 118 s without | `P2Prolapse_Mitral`, smooth form | Quadro RTX 8000 | Warp 1.19.0, cuDSS 0.8.0 | not recorded | |
+| Pair-list margin 0.2 `R_out` | The closure 77 s against 118 s without | `P2Prolapse_Mitral`, smooth form | Quadro RTX 8000 | Warp 1.19.0, cuDSS 0.8.0 | `386b929` | [record](../../findings/2026-11-28_contact-pair-list-margin.md) |
 | Several right-hand sides | 0.9, 2.3, 10.6 and 68 ms for 1, 16, 144 and 1,024 columns | A shell-like matrix, 30,000 unknowns | Quadro RTX 8000 | cuDSS 0.8.0.10, nvmath-python 1.0.1 | not recorded | |
 | Strategy and tangent | `"input"`, `"exact"` 52 s; `"newton"` 75 s; FEBio's path 93 s | `P2Prolapse_Mitral` to 0.02 | Quadro RTX 8000 | Warp 1.19.0, cuDSS 0.8.0.10 | `c58038c` | [record](../../findings/2026-11-29_newton-strategies-gpu.md) |
 
