@@ -37,6 +37,7 @@ small matrices with it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import time
 import warnings
@@ -404,6 +405,63 @@ class CudssFactors(Factors):
             return self.solver.back_solve_many(B, self.columns)
         except self.errors as err:
             raise SolveError(str(err)) from err
+
+
+#: The methods that `factor_dtype` and `refine` of a run apply to.
+CUDSS_METHODS = ("cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
+
+
+def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | None) -> None:
+    """Raise ValueError unless `factor_dtype` and `refine` (None: as
+    cudss.resolve_factor_options makes them) are valid values
+    (cudss.check_factor_options) and, where either is not the default
+    ("float64", 0), `method`, the method a run solves with, is one of the
+    cuDSS methods: the other solvers have no factors of their own
+    precision. Imports nothing beyond cudss.py, which needs no GPU package."""
+    from . import cudss
+
+    factor_dtype, refine = cudss.resolve_factor_options(factor_dtype, refine)
+    cudss.check_factor_options(factor_dtype, refine)
+    if (factor_dtype, refine) != ("float64", 0) and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"factor_dtype={factor_dtype!r} and refine={refine} are choices of the cuDSS linear solvers "
+            f"({', '.join(CUDSS_METHODS)}); the run solves with {method!r}"
+        )
+
+
+@contextlib.contextmanager
+def cudss_factors(factor_dtype: str | None = None, refine: int | None = None):
+    """The cuDSS solvers made in the block have factors of `factor_dtype`
+    and `refine` steps of refinement (cudss.FACTOR_DTYPE, cudss.REFINE);
+    None leaves a setting as it is, except a refinement not given with a
+    precision given, which follows it (cudss.default_refine: 1 with
+    "float32"). Restored after the block. The settings are the module's, so
+    runs of one process are made one after the other, not in threads at
+    once. A solver is
+    kept per setting (cudss.settings_key), so one made under another is not
+    handed out in the block. Yields cudss.precision_label of the settings.
+    The run's refinement counters (cudss.RUN_REFINEMENT) start anew."""
+    from . import cudss
+
+    before = (cudss.FACTOR_DTYPE, cudss.REFINE)
+    chosen = cudss.resolve_factor_options(factor_dtype, refine)
+    cudss.check_factor_options(*chosen)
+    cudss.RUN_REFINEMENT.update(contraction_max=0.0, slow_refinements=0, said=False)
+    cudss.FACTOR_DTYPE, cudss.REFINE = chosen
+    try:
+        yield cudss.precision_label(*chosen)
+    finally:
+        cudss.FACTOR_DTYPE, cudss.REFINE = before
+
+
+def cudss_refinement_summary() -> str | None:
+    """The line of a run's log on its refinement on FP32 factors
+    (cudss.refinement_summary), or None: also where no cuDSS module was
+    imported, so a run that used none imports nothing."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    return None if cudss is None else cudss.refinement_summary()
 
 
 def drop_cudss_solvers(device, n: int) -> None:

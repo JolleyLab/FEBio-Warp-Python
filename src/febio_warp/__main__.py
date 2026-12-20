@@ -167,6 +167,22 @@ def main(argv=None):
             )
             p.add_argument("--device", default=None, help='a Warp device, or "auto" (the first GPU, else the CPU)')
             p.add_argument(
+                "--factor-dtype",
+                choices=["float64", "float32"],
+                default=None,
+                help="the precision of the factors of a cuDSS linear solver (default: the run file's, else "
+                "float64). float32 factors a float32 copy of the scaled matrix and keeps the residual and the "
+                "backward error test in float64; for exploration, not for a result to report",
+            )
+            p.add_argument(
+                "--refine",
+                type=int,
+                choices=[0, 1],
+                default=None,
+                help="steps of refinement with a float64 residual after every cuDSS back-solve (default: the "
+                "run file's, else 1 with float32 factors and 0 with float64)",
+            )
+            p.add_argument(
                 "--dump",
                 nargs="?",
                 type=int,
@@ -287,6 +303,16 @@ def main(argv=None):
     if linear_solver not in methods():
         print(f"run file {run_file.path}: linear_solver {linear_solver!r} is not one of {methods()}")
         return 2
+    factor_dtype = args.factor_dtype or (run_file.factor_dtype if run_file is not None else None)
+    refine = args.refine if args.refine is not None else (run_file.refine if run_file is not None else None)
+    if linear_solver != "auto":
+        from .solvers.linear.warp_linear import check_cudss_factors
+
+        try:
+            check_cudss_factors(linear_solver, factor_dtype, refine)
+        except ValueError as err:
+            print(err)
+            return 2
     try:
         device = args.device or (run_file.device if run_file is not None else None)
         system = build_system(model, device=resolve_device(device) if device else None, **chosen)
@@ -401,7 +427,16 @@ def main(argv=None):
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
-        results = run(system, log=print, linear_solver=linear_solver, start=start, on_state=on_state, results=results)
+        results = run(
+            system,
+            log=print,
+            linear_solver=linear_solver,
+            start=start,
+            on_state=on_state,
+            results=results,
+            factor_dtype=factor_dtype,
+            refine=refine,
+        )
     except BaseException as err:
         # FEBio writes each state as it converges, so a failed run leaves a
         # plot file of the states before the failure. Here they are written

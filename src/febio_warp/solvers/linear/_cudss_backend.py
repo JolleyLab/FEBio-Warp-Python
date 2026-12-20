@@ -34,8 +34,10 @@ from __future__ import annotations
 
 import numpy as np
 
-#: float64 in CUDA's cudaDataType enum (library_types.h: CUDA_R_64F = 1).
+#: float64 and float32 in CUDA's cudaDataType enum (library_types.h:
+#: CUDA_R_64F = 1, CUDA_R_32F = 0).
 CUDA_R_64F = 1
+CUDA_R_32F = 0
 
 
 def _bindings():
@@ -51,8 +53,10 @@ def solve_columns(solver, B):
         solver: An nvmath-python `DirectSolver` that has been planned and
             factored; the shape of the right-hand side it was made with does
             not matter.
-        B: CuPy array (n, k) of float64 on the solver's device, column-major
-            (`cupy.asfortranarray`); it is not changed.
+        B: CuPy array (n, k) on the solver's device, column-major
+            (`cupy.asfortranarray`), of the precision of the solver's
+            factors (float64, or float32 for FP32 factors); it is not
+            changed.
 
     Returns:
         X, a new CuPy array (n, k), column-major. It is complete when this
@@ -67,10 +71,16 @@ def solve_columns(solver, B):
         raise ValueError("solve_columns takes a column-major right-hand side")
     X = cp.empty_like(B, order="F")
     stream = cp.cuda.get_current_stream()
-    # CUDA_R_64F of CUDA's cudaDataType (library_types.h), which cuDSS takes for
-    # the values. nvmath-python 1.0.1 named it bindings.DataType.R_64F; 1.1.0
-    # has no such enum in its cuDSS bindings, so the value itself is passed.
-    data_type = CUDA_R_64F
+    # CUDA_R_64F or CUDA_R_32F of CUDA's cudaDataType (library_types.h),
+    # which cuDSS takes for the values. nvmath-python 1.0.1 named them
+    # bindings.DataType.R_64F and R_32F; 1.1.0 has no such enum in its cuDSS
+    # bindings, so the value itself is passed.
+    if B.dtype == cp.float64:
+        data_type = CUDA_R_64F
+    elif B.dtype == cp.float32:
+        data_type = CUDA_R_32F
+    else:
+        raise ValueError(f"solve_columns takes float64 or float32, not {B.dtype}")
     layout = bindings.Layout.COL_MAJOR
     mb = bindings.matrix_create_dn(n, k, n, B.data.ptr, data_type, layout)
     try:
