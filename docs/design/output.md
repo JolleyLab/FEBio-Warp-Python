@@ -145,7 +145,7 @@ Not done: no file written here has been opened in FEBio Studio itself. The check
 
 ### 3.6 Shell outputs: what FEBio writes and what is written here
 
-December 4, 2026, step 4 of the order in [patch_planning.md](patch_planning.md) (decision P2). Read from FEBio's source at `e4df3f8` (4.13.0): the plot classes registered in `FEBioMech/FEBioMechModule.cpp`, their `Save` in `FEBioMech/FEBioMechPlot.cpp`, and the log classes in `FEBioMech/FEBioMechData.cpp`. Both shell domains FEBio-Warp follows, `elastic-shell` (`FEElasticShellDomain`) and `three-field-shell` (`FE3FieldElasticShellDomain`, derived from it), are `FESSIShellDomain`s, and a tri3 and a quad4 shell use FEBio's `FE_SHELL_TRI3G6` and `FE_SHELL_QUAD4G8` rules, two points through the thickness. Nothing in this table has been run against FEBio yet; it is a reading of the source.
+December 4, 2026, step 4 of the order in [patch_planning.md](patch_planning.md) (patch_planning.md P2). Read from FEBio's source at `e4df3f8` (4.13.0): the plot classes registered in `FEBioMech/FEBioMechModule.cpp`, their `Save` in `FEBioMech/FEBioMechPlot.cpp`, and the log classes in `FEBioMech/FEBioMechData.cpp`. Both shell domains FEBio-Warp follows, `elastic-shell` (`FEElasticShellDomain`) and `three-field-shell` (`FE3FieldElasticShellDomain`, derived from it), are `FESSIShellDomain`s, and a tri3 and a quad4 shell use FEBio's `FE_SHELL_TRI3G6` and `FE_SHELL_QUAD4G8` rules, two points through the thickness. Nothing in this table has been run against FEBio yet; it is a reading of the source.
 
 | Name | Kind | What FEBio writes for these shells | Here |
 | --- | --- | --- | --- |
