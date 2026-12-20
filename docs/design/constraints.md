@@ -25,8 +25,9 @@ step) and [run_path.md](run_path.md) (the augmentation hook). The form and its r
 - **The `linear constraint` boundary condition eliminates its parent** on the table of dependent
   entries the rigid bodies use; **the `linear constraint` set and the `node distance` are terms**
   with FEBio's augmentation (sections 7, 8).
-- **Refused**, with the reason in the coverage report: what sections 4, 8 and 10 list, and
-  `fixed normal displacement` (section 3).
+- **Refused**, with the reason in the coverage report: what sections 4, 8 and 10 list.
+  `fixed normal displacement` (section 3) is refused as a constraint type the reading does not know
+  (no reason given; `constraint_support` returns None, `compiled.py`).
 
 ## 2. How a constrained component is handled
 
@@ -57,6 +58,9 @@ Our reading of the source at `e4df3f8`, not a statement of the FEBio team.
 | Normals | With `surface_hint` 0, at activation: at each corner of each facet, the cross product of the edge to the next corner with the edge to the corner before, in the reference configuration, is added to the node; the sums are normalized, so a node weights its facets by the area those edges span. Another `surface_hint`: the unit vector from the node to the origin |
 | Value | The normal times `scale`, on all three displacement components; not the `shell displacement` |
 | `relative` | The displacement at activation is added (`FEPrescribedSurface::Activate`, `m_rval`) |
+
+The public inputs with `normal displacement` are model repository project 136, file 3599
+(`RVOT1_TPV25.feb`: two, on tri3 tubes, `scale` 22), and project 152 (four per file).
 
 **`prescribed deformation`** (`FEBioMech/FEBCPrescribedDeformation.cpp`): on a node set,
 u = scale (F X - X) (`GetNodalValues`), F read row by row, the identity and `scale` 1 unless given.
@@ -118,8 +122,8 @@ step read the state it starts from: the sweep passes that back (`over_steps.run_
 ## 6. Rigid bodies moved by the input
 
 A body whose six components are fixed or prescribed in every step has no unknowns
-(`constraints/rigid_parts.py`, `constraints/rigid.py`; [valve_workflow.md](valve_workflow.md) W1
-(a)). Its nodes are prescribed to u = d(t) + Q(t) (X - c) - (X - c), c the `center_of_mass` if
+(`constraints/rigid_parts.py`, `constraints/rigid.py`; [valve_workflow.md](valve_workflow.md)
+W1). Its nodes are prescribed to u = d(t) + Q(t) (X - c) - (X - c), c the `center_of_mass` if
 given, else the centroid of a tet4 or hex8 part (`FERigidBody::UpdateCOM`), Q that of the rotation
 vector (`FERigidSolverNew::UpdateRigidBodies`); fixed in all six, they are fixed. The term adds no
 force, stiffness or mass.
@@ -132,7 +136,7 @@ translation and a rotation:
 | --- | --- |
 | Prescribed by the model with `relative` | Translation: reference taken once, at the start. Rotation: an error unless all three are `relative`; refused with FEBio's reason |
 | Prescribed in step 1, then fixed, or fixed by the model and prescribed in step 1, then fixed | Kept |
-| Prescribed in step 1, `relative` in step 2 | Translation continues; rotation increments add to the rotation vector |
+| Prescribed in step 1, `relative` in step 2 | Translation continues. Rotation: an error unless all three are `relative`, refused; then the increments add to the rotation vector |
 | Prescribed in step 1, without `relative` in step 2 | The second curve, from zero |
 | Left open in step 2 after a step condition ends, also over a fixed condition of the model (`FERigidFixedBCNew::Deactivate`) | Open: here the body then has unknowns ([rigid_bodies.md](rigid_bodies.md), section 5.6) |
 | Prescribed by the model, fixed by step 1 | The fixed condition does nothing |
@@ -151,6 +155,8 @@ body's nodes (`rigid_parts.tied_nodes`); shell nodes are refused (FEBio clamps t
 **Gradients.** The nodes are prescribed entries, which the adjoint holds; the motion is not a
 parameter (B2). A revolute joint gives its bodies unknowns, which the adjoint refuses
 ([rigid_bodies.md](rigid_bodies.md), section 8).
+
+A contact potential with a surface on a moved body is not compared with FEBio.
 
 **Tests.** `tests/test_rigid_moved.py` and `tests/test_rigid_refusals.py` (section 9).
 
@@ -306,6 +312,6 @@ S until 3 apart; then 3 kPa with the suture held. Cases `sh_two_step_suture_ring
 | `pinned_distance_tied` | Also T's front face follows E's back face, T's back face E's by a constraint set |
 
 `tests/test_suture_ring.py` holds each against FEBio 4.13.0's log at all 21 states, the iteration
-counts, and what each form holds; the pinned cases also that no shell degree of freedom is a parent
+counts, within 2 per step, and what each form holds; the pinned cases also that no shell degree of freedom is a parent
 and that S stays. With S free the forms hold different things; with S pinned the linear form is a
 prescribed u_E ([finding](../../findings/2026-12-04_suture-forms-on-a-ring.md)).

@@ -1,4 +1,4 @@
-# Three ways to hold a suture on a ring hold different things unless the start node is pinned
+# Three ways to hold a suture on a ring hold different things; with the start node pinned, the prescribed draw and the linear constraint agree
 
 **Question.** A suture draws its end node E toward its start node S and holds it while a pressure
 loads the ring. Do a prescribed draw of E, `linear constraint` boundary conditions
@@ -25,7 +25,7 @@ because the line from S to E barely turns here. The annulus polygon lengthens in
 (2.7 to 3.3 percent): a closed polygon through pinned nodes can only shorten by straightening, so
 the reduction of a suture is better reported as the span drawn in over the perimeter.
 
-With E's back face written as the parent of a `linear constraint`, FEBio 4.13.0 stopped the linear
+With S pinned and T (the annulus node past E) tied to E, and E's back face written as the parent of a `linear constraint`, FEBio 4.13.0 stopped the linear
 form at t 0.7 and failed the node distance form in its first time step; written with front-face
 parents, all agree.
 
