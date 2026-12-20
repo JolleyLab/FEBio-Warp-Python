@@ -1029,9 +1029,10 @@ class System:
             # which is not the derivative of its force, C gamma / (beta dt),
             # and the shell domain adds it with the opposite sign. FEBio's
             # commit 95263fa (develop, December 1, 2026) made it the
-            # derivative, with one sign. "exact", the default, is that;
-            # "febio-4.13" follows 4.13.0 in both; exact=True gives the
-            # derivative whatever the choice (decision D4).
+            # derivative, with one sign, except on trusses at alpha_f below 1.
+            # "febio", the default, follows that commit; "exact" is the
+            # derivative; "febio-4.13" follows 4.13.0 in both; exact=True
+            # gives the derivative whatever the choice (decision D4).
             ti = self.time_integration
             mass_scale = ti.alpha_m / (ti.beta * state.dt**2)
             choice = "exact" if exact else self.damping_tangent
@@ -1103,11 +1104,11 @@ class System:
             # step of FEBio 4.13.0 has it, with its sign per domain, and its
             # iteration counts follow: on sh_two_step_pressure 48 iterations
             # in the static step with it and 33 without, in FEBio 4.13.0 as
-            # here. The converged state is the same. Only for "febio-4.13":
-            # the other two choices are derivatives or near it, and the
-            # derivative of a zero force is zero. FEBio at e71ed38 still
-            # adds a stiffness there, now C gamma / (beta dt), and takes 54
+            # here. The converged state is the same. FEBio at e71ed38 still adds a
+            # stiffness there, now C gamma / (beta dt), and takes 54
             # iterations in that static step; `"febio"` follows it (below).
+            # "exact" and "consistent" add nothing: the derivative of a zero
+            # force is zero.
             # "febio" follows develop: C gamma / (beta dt) with one sign, the
             # gamma and beta of the static step's own solver (FETimeInfo is
             # set from them in every analysis type), and alpha_f 1.

@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A dynamic step with alpha_f below 1 (FEBio's `rhoi` above 0), against FEBio.
 
-DRAFT (Handoff K, December 2026). Design note: docs/design/dynamics.md,
-section 12.
+Design note: docs/design/dynamics.md, section 12.
 
 With alpha_f below 1 FEBio evaluates its elastic domains and its trusses at
 alpha_f x + (1 - alpha_f) x_n, a body force at the velocity interpolated the
@@ -17,12 +16,13 @@ References, all from FEBio 4.13.0 at e4df3f8:
     suite dy10, dy11, dy13, dy14   one hex8 and one quad4 shell at rhoi = 1
                                    under a constant body force: the suite's
                                    stored steps, iterations and solution norm
-    references/small_problems      nine inputs written by generate_alpha_f.py,
+    references/small_problems      eleven inputs written by generate_alpha_f.py,
                                    existing inputs of that folder with rhoi
                                    0.5 (alpha_f = 2/3) and 1 (alpha_f = 1/2):
                                    a hex8 with a pressure and mass damping, a
                                    three-field hex8, a block on trusses, a
-                                   Lee-Sacks shell patch, a tet4 block
+                                   Lee-Sacks shell patch, a tet4 block, and a
+                                   viscoelastic block at 0.5
 
 FEBio has no adjoint: the gradients are checked against central differences
 of this code, and the exact tangent against differences of the residual.

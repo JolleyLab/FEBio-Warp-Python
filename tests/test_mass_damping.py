@@ -3,7 +3,7 @@
 """The mass damping load, in small: a closed form, and what the coverage
 report accepts.
 
-DRAFT (dynamics template, November 2026). The comparisons with FEBio runs
+The comparisons with FEBio runs
 (bk_mass_damping, sh_lee_sacks_pressure) are in test_dynamics.py.
 """
 

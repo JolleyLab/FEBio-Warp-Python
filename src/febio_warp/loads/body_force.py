@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A constant body force, as a term: FEBio's `const` and `body force`.
 
-DRAFT (loads, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     FEConstBodyForceOld (body_load type "const": `x`, `y`, `z`, each with a
     load curve of its own) and FEGenericBodyForce (type "body force": the

@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which parts a body load acts on: the element set of a `body_load`.
 
-DRAFT (loads, November 2026).
-
 FEBio counterpart
     FEBodyLoad, the base of FEBodyForce (so of `const`, `body force` and
     `mass damping`). Init: without an element set the load acts on every
@@ -29,7 +27,7 @@ Same as FEBio
     since a reader of the input may expect the load on the named elements
     only.
 
-Not built, and how it would be (decided November 28, 2026)
+Not built, and how it would be
     The meaning of `elem_set` stays FEBio's: an input gives the same model
     in both codes. A load on some elements only is not to be had by reading
     the set name differently. The form for it is one value per element in a
@@ -44,7 +42,7 @@ Not built, and how it would be (decided November 28, 2026)
     in docs/design/deviations.md. The place for either is `lumped_mass` of
     loads/body_force.py and the coefficients of `System.set_dynamics`, whose
     blocks are already ordered by element. To be built when an input needs
-    it, after the work on several steps has landed in `build_system`.
+    it.
 """
 
 from __future__ import annotations
