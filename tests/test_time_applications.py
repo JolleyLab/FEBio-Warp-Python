@@ -18,7 +18,9 @@ runs nothing.
 
 import importlib.util
 import pathlib
+import subprocess
 import unittest
+from unittest import mock
 
 TOOL = pathlib.Path(__file__).resolve().parents[1] / "tools" / "time_applications.py"
 _spec = importlib.util.spec_from_file_location("time_applications", TOOL)
@@ -107,6 +109,22 @@ class Compare(unittest.TestCase):
     def test_a_missing_record_is_a_clear_exit(self):
         with self.assertRaisesRegex(SystemExit, "no record"):
             tool.main(["compare", "/nonexistent/before.json", "/nonexistent/after.json"])
+
+    def test_a_linear_preset_goes_to_each_run(self):
+        """--linear-preset NAME takes the place of the linear solver "cudss"
+        in measure_newton.py's command, and without it the command is as before."""
+        done = subprocess.CompletedProcess([], 0, stdout='{"wall": 1.0}\n', stderr="")
+        with (
+            mock.patch.object(tool, "input_path", return_value=pathlib.Path("x.feb")),
+            mock.patch.object(tool.subprocess, "run", return_value=done) as called,
+        ):
+            tool.run_one("tv_small_deploy", "cuda:0", "fp64-lazy")
+            tool.run_one("tv_small_deploy", "cuda:0")
+        with_preset, without = (c.args[0][4:] for c in called.call_args_list)
+        self.assertEqual(with_preset, ["input", "--linear-preset", "fp64-lazy", "--preset", "febio_warp"])
+        self.assertEqual(without, ["input", "cudss", "--preset", "febio_warp"])
+        with self.assertRaises(SystemExit):
+            tool.main(["run", "out.json", "--linear-preset", "fp16"])
 
     def test_every_input_is_public(self):
         for name, (where, path) in tool.INPUTS.items():

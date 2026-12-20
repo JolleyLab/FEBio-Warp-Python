@@ -11,7 +11,14 @@
 (`tools/gradient_sweep.py` runs the same.) IN may be a run file
 (febio_warp/runfile.py): its input, preset, choices, device and [control]
 are used, and the options given here come after them (`--tol` over its dtol
-and etol, `--preset`, `--choice`, `--device`).
+and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
+
+The linear solve is the run file's (`linear_preset`, `linear_solver`,
+`factor_dtype`, `refine`, a [choices] `contact_pattern`), by the precedence of
+a run (analysis/choices.py, linear_settings), with `--linear-preset` over the
+file's preset and a `--choice contact_pattern=...` over both. The forward run
+solves with it; the reverse sweeps with its linear solver and the module's
+factor settings (FP64 unless changed).
 
 Each output is the sum of |u| over a node set at the end of the run. `grad` runs
 forward with the States kept, checks the residual on the free rows at some of
@@ -48,7 +55,7 @@ import time
 import numpy as np
 import warp as wp
 
-from febio_warp.analysis.choices import PRESETS
+from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESETS, PRESETS, linear_settings
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -109,6 +116,9 @@ def main(argv=None):
     )
     parser.add_argument("--keep-steppers", action="store_true", help="keep the input's time steppers")
     parser.add_argument("--preset", choices=sorted(PRESETS), default=None, help="required unless a run file names one")
+    parser.add_argument(
+        "--linear-preset", choices=list(LINEAR_PRESETS), default=None, help="default: the run file's, else none"
+    )
     parser.add_argument("--choice", action="append", default=[], metavar="ARG=VALUE", help="one area (repeat)")
     parser.add_argument("--parameter", action="append", default=[], help="report keys containing this (repeat)")
     parser.add_argument("--output", action="append", required=True, help="a node set (repeat)")
@@ -145,18 +155,6 @@ def main(argv=None):
         raise SystemExit(str(err)) from err
     for line in said:
         print(line)
-    linear_solver = run_file.linear_solver if run_file is not None else "auto"
-    # The precision of a cuDSS solver's factors of the forward run, from the
-    # run file (FP64 by default); the gradients after it are solved with the
-    # module's setting, FP64 unless changed.
-    factor_dtype = (run_file.factor_dtype if run_file is not None else None) or "float64"
-    refine = (
-        run_file.refine
-        if run_file is not None and run_file.refine is not None
-        else 1
-        if factor_dtype == "float32"
-        else 0
-    )
     chosen = dict(PRESETS[preset])
     if run_file is not None:
         chosen.update(run_file.choices)
@@ -168,7 +166,26 @@ def main(argv=None):
             chosen[name] = check_choice(name, value)
         except ValueError as err:
             raise SystemExit(f"--choice {item!r}: {err}") from err
+    # The linear solve of the forward run: the physics preset < the linear
+    # preset < a setting given by itself (a --choice contact_pattern over the
+    # run file's). The gradients after it are solved with its linear solver
+    # and the module's factor settings, FP64 unless changed.
+    given = {key: getattr(run_file, key) for key in ("linear_solver", "factor_dtype", "refine")} if run_file else {}
+    pattern = next((v for n, v in (i.partition("=")[::2] for i in args.choice) if n == "contact_pattern"), None)
+    pattern = pattern or (run_file.choices.get("contact_pattern") if run_file is not None else None)
+    try:
+        settings = linear_settings(
+            args.linear_preset or (run_file.linear_preset if run_file is not None else None),
+            {**given, "contact_pattern": pattern},
+            PRESETS[preset]["contact_pattern"],
+        )
+        settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
+    except ValueError as err:
+        raise SystemExit(str(err)) from err
+    chosen["contact_pattern"] = settings.contact_pattern
+    linear_solver = settings.linear_solver
     system = build_system(model, device=device, **chosen)
+    system.linear_settings = settings
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)
@@ -177,9 +194,10 @@ def main(argv=None):
         "model input": str(run_file.input if run_file is not None else args.input),
         "tol": args.tol,
         "control": control,
+        "linear_preset": settings.preset,
         "linear_solver": linear_solver,
-        "factor_dtype": factor_dtype,
-        "refine": refine,
+        "factor_dtype": settings.factor_dtype or "float64",
+        "refine": settings.refine if settings.refine is not None else int(settings.factor_dtype == "float32"),
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,
@@ -200,10 +218,14 @@ def main(argv=None):
         params[key].assign(a)
     info["moved"] = args.move
 
+    def log_linear_line(text):
+        """The run's line on its linear solve, printed and kept; the rest of its log is not."""
+        if text.startswith(("linear preset:", "linear solve:")):
+            info["linear solve"] = text
+            print(text, flush=True)
+
     t0 = time.time()
-    results, states = run(
-        system, keep_states=True, linear_solver=linear_solver, factor_dtype=factor_dtype, refine=refine
-    )
+    results, states = run(system, keep_states=True, log=log_linear_line, **settings.run_arguments())
     wp.synchronize()
     info["forward s"] = time.time() - t0
     info["time steps"] = len(states) - 1

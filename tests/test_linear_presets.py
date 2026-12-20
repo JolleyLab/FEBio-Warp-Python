@@ -1,0 +1,362 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The linear presets (analysis/choices.py, LINEAR_PRESETS): named sets of
+the linear solve, beside the physics preset.
+
+    expand      each name gives its four settings, as a new dict; "fp64" is
+                "auto", which runs on a CPU; an unknown name is refused
+    precedence  the physics preset < the linear preset < a setting given by
+                itself; a precision given over a preset brings its own
+                refinement; without a preset a run is as before
+    refused     a cuDSS preset on a CPU run, a preset beside
+                nonlinear="reuse", FP32 factors with a solver that is not
+                cuDSS, run arguments other than the preset's
+    run file    the key `linear_preset`, checked; `linear_solver` not given
+                is None, so a preset can supply it
+    command     --linear-preset and --linear-solver, the command line over
+                the run file, and the one line every run logs
+"""
+
+import contextlib
+import io
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+import warp as wp
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
+
+from febio_warp.__main__ import main
+from febio_warp.analysis.choices import (
+    DEFAULTS,
+    LINEAR_KEYS,
+    LINEAR_PRESETS,
+    LinearSettings,
+    expand,
+    linear_line,
+    linear_settings,
+)
+from febio_warp.analysis.steps import build_system, run
+from febio_warp.io import read_feb
+from febio_warp.runfile import RunFileError, load
+from febio_warp.solvers.linear import cudss, warp_linear
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PRESSURE = ROOT / "references" / "single_element" / "hex8_pressure.feb"
+wp.config.quiet = True
+
+
+def call(argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(argv)
+    return code, out.getvalue()
+
+
+def lines_of(text, start=("linear preset:", "linear solve:")):
+    return [line for line in text.splitlines() if line.startswith(start)]
+
+
+def has_cudss_here() -> bool:
+    return wp.get_device(DEVICE).is_cuda and warp_linear.cudss_installed()
+
+
+class Expand(unittest.TestCase):
+    def test_the_table(self):
+        self.assertEqual(list(LINEAR_PRESETS), ["fp64", "fp64-lazy", "fp32-copy-fp64-refine"])
+        self.assertEqual(
+            expand("fp64"),
+            {"linear_solver": "auto", "contact_pattern": "pairs", "factor_dtype": "float64", "refine": 0},
+        )
+        self.assertEqual(
+            expand("fp64-lazy"),
+            {"linear_solver": "cudss-lazy", "contact_pattern": "neighbours", "factor_dtype": "float64", "refine": 0},
+        )
+        self.assertEqual(
+            expand("fp32-copy-fp64-refine"),
+            {"linear_solver": "cudss-lazy", "contact_pattern": "neighbours", "factor_dtype": "float32", "refine": 1},
+        )
+        for name in LINEAR_PRESETS:
+            self.assertEqual(tuple(expand(name)), LINEAR_KEYS)
+
+    def test_a_new_dict(self):
+        settings = expand("fp64")
+        settings["linear_solver"] = "cudss"
+        self.assertEqual(expand("fp64")["linear_solver"], "auto")
+
+    def test_fp64_is_the_solve_without_a_preset(self):
+        """fp64 is "auto" (not "cudss", which would refuse a CPU run) and the
+        defaults of a run without a preset, once resolved."""
+        without = linear_settings(None)
+        resolved = cudss.resolve_factor_options(without.factor_dtype, without.refine)
+        self.assertEqual(
+            {**without.run_arguments(), "contact_pattern": without.contact_pattern, "factor_dtype": resolved[0]}
+            | {"refine": resolved[1]},
+            expand("fp64"),
+        )
+
+    def test_unknown(self):
+        with self.assertRaisesRegex(ValueError, "fp64-lazy"):
+            expand("fp16")
+
+
+class Precedence(unittest.TestCase):
+    def test_without_a_preset_as_before(self):
+        settings = linear_settings(None, {"linear_solver": None, "refine": None})
+        self.assertEqual(settings, LinearSettings(None, "auto", "pairs", None, None, ()))
+        # The pattern of the physics preset stays where nothing else is given.
+        self.assertEqual(linear_settings(None, contact_pattern="neighbours").contact_pattern, "neighbours")
+
+    def test_the_preset_over_the_physics_preset(self):
+        self.assertEqual(linear_settings("fp64-lazy", contact_pattern="pairs").contact_pattern, "neighbours")
+        self.assertEqual(linear_settings("fp64", contact_pattern="neighbours").contact_pattern, "pairs")
+
+    def test_a_setting_given_over_the_preset(self):
+        settings = linear_settings("fp64-lazy", {"linear_solver": "cudss", "contact_pattern": "pairs"})
+        self.assertEqual((settings.linear_solver, settings.contact_pattern), ("cudss", "pairs"))
+        self.assertEqual(settings.overrides, (("linear_solver", "cudss"), ("contact_pattern", "pairs")))
+        self.assertEqual((settings.factor_dtype, settings.refine), ("float64", 0))
+        self.assertEqual(linear_settings("fp64-lazy").overrides, ())
+
+    def test_a_precision_brings_its_refinement(self):
+        """FP32 over fp64-lazy refines once (not the preset's 0); FP64 over
+        the FP32 preset does not refine (not its 1); a refinement given is kept."""
+        up = linear_settings("fp64-lazy", {"factor_dtype": "float32"})
+        self.assertEqual((up.factor_dtype, up.refine), ("float32", None))
+        self.assertEqual(cudss.resolve_factor_options(up.factor_dtype, up.refine), ("float32", 1))
+        down = linear_settings("fp32-copy-fp64-refine", {"factor_dtype": "float64"})
+        self.assertEqual(cudss.resolve_factor_options(down.factor_dtype, down.refine), ("float64", 0))
+        kept = linear_settings("fp64-lazy", {"factor_dtype": "float32", "refine": 0})
+        self.assertEqual((kept.factor_dtype, kept.refine), ("float32", 0))
+        only = linear_settings("fp32-copy-fp64-refine", {"refine": 0})
+        self.assertEqual((only.factor_dtype, only.refine), ("float32", 0))
+
+    def test_refused(self):
+        with self.assertRaisesRegex(ValueError, "not settings of the linear solve"):
+            linear_settings("fp64", {"solver": "cudss"})
+        with self.assertRaisesRegex(ValueError, "contact_pattern must be one of"):
+            linear_settings("fp64", {"contact_pattern": "union"})
+        with self.assertRaises(ValueError):
+            linear_settings("fp16")
+
+
+class Refused(unittest.TestCase):
+    def test_a_preset_beside_reuse(self):
+        """nonlinear="reuse" solves with "cudss-reuse" whatever is asked: a
+        preset beside it is refused, unless "cudss-reuse" is given over it;
+        without a preset the run is as before."""
+        for name in LINEAR_PRESETS:
+            with self.assertRaisesRegex(ValueError, 'nonlinear="reuse"'):
+                linear_settings(name).check("reuse")
+            linear_settings(name).check("newton")
+            linear_settings(name, {"linear_solver": "cudss-reuse"}).check("reuse")
+        linear_settings(None).check("reuse")
+
+    def test_a_preset_beside_reuse_in_run(self):
+        system = build_system(read_feb(PRESSURE), device=DEVICE, nonlinear="reuse")
+        system.linear_settings = linear_settings("fp64")
+        with self.assertRaisesRegex(ValueError, 'nonlinear="reuse"'):
+            run(system, **system.linear_settings.run_arguments())
+
+    def test_fp32_with_a_solver_that_is_not_cudss(self):
+        for method in ("direct", "cg", "mine"):
+            with self.assertRaisesRegex(ValueError, "choices of the cuDSS linear solvers"):
+                warp_linear.check_cudss_factors(method, "float32", 1)
+        code, text = call(
+            ["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", "fp32-copy-fp64-refine"]
+            + ["--linear-solver", "direct", "-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("choices of the cuDSS linear solvers", text)
+
+    def test_a_cudss_preset_on_a_cpu_run(self):
+        """On the CPU device, cuDSS installed or not, before the run."""
+        for name in ("fp64-lazy", "fp32-copy-fp64-refine"):
+            code, text = call(
+                ["run", str(PRESSURE), "--device", "cpu", "--linear-preset", name]
+                + ["-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
+            )
+            self.assertEqual(code, 2, text)
+            self.assertIn('the "cudss" linear solvers', text)
+            self.assertEqual(lines_of(text), [], "refused before the run")
+
+    def test_a_cudss_preset_where_cudss_is_not_installed(self):
+        missing = cudss.CudssUnavailable("cuDSS is not installed")
+        with mock.patch.object(cudss, "check_installed", side_effect=missing):
+            code, text = call(
+                ["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", "fp64-lazy"]
+                + ["-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn("cuDSS is not installed", text)
+
+    def test_run_arguments_other_than_the_preset(self):
+        system = build_system(read_feb(PRESSURE), device=DEVICE)
+        system.linear_settings = linear_settings("fp64")
+        with self.assertRaisesRegex(ValueError, "system.linear_settings"):
+            run(system, linear_solver="direct", factor_dtype="float64", refine=0)
+        system.linear_settings = linear_settings("fp64-lazy")
+        with self.assertRaisesRegex(ValueError, 'contact_pattern "pairs"'):
+            run(system, **system.linear_settings.run_arguments())
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+
+class RunFile(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, body: str) -> pathlib.Path:
+        path = pathlib.Path(self.tmp.name) / "r.toml"
+        path.write_text(f'input = "{PRESSURE}"\noutput = "out/r.xplt"\n{body}')
+        return path
+
+    def test_the_key(self):
+        run_file = load(self.write('linear_preset = "fp64-lazy"\n'))
+        self.assertEqual((run_file.linear_preset, run_file.linear_solver), ("fp64-lazy", None))
+        self.assertEqual((load(self.write("")).linear_preset, load(self.write("")).linear_solver), (None, None))
+
+    def test_refused(self):
+        with self.assertRaisesRegex(RunFileError, "linear_preset 'fp16' is not one of"):
+            load(self.write('linear_preset = "fp16"\n'))
+        with self.assertRaisesRegex(RunFileError, "linear_preset must be a string"):
+            load(self.write("linear_preset = 1\n"))
+
+    def test_the_command_line_over_the_run_file(self):
+        """The run file's preset gives way to the command line's; its
+        linear_solver and [choices] contact_pattern, given by themselves,
+        come over either preset; the command line's --linear-solver over
+        the run file's."""
+        path = self.write(
+            'linear_preset = "fp64-lazy"\nlinear_solver = "direct"\n[choices]\ncontact_pattern = "pairs"\n'
+        )
+        code, text = call(["run", str(path), "--device", DEVICE, "--linear-preset", "fp64"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(
+            lines_of(text),
+            [
+                'linear preset: fp64 \u2192 linear_solver "direct", contact_pattern "pairs", FP64 factors, refine 0 '
+                '(overrides: linear_solver "direct", contact_pattern "pairs")'
+            ],
+        )
+        code, text = call(["run", str(path), "--device", DEVICE, "--linear-preset", "fp64", "--linear-solver", "auto"])
+        self.assertEqual(code, 0, text)
+        resolved = warp_linear.resolve("auto", DEVICE, warn=False)
+        self.assertEqual(
+            lines_of(text),
+            [
+                f'linear preset: fp64 \u2192 linear_solver "auto" ("{resolved}" in use), contact_pattern "pairs", '
+                'FP64 factors, refine 0 (overrides: linear_solver "auto", contact_pattern "pairs")'
+            ],
+        )
+
+
+class CommandLine(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = str(pathlib.Path(self.tmp.name) / "p.xplt")
+
+    def test_no_preset_says_so(self):
+        """A run without a preset logs the line too, with the solver "auto"
+        stands for on its device."""
+        code, text = call(["run", str(PRESSURE), "--device", DEVICE, "-o", self.out])
+        self.assertEqual(code, 0, text)
+        resolved = warp_linear.resolve("auto", DEVICE, warn=False)
+        self.assertEqual(
+            lines_of(text),
+            [
+                f'linear solve: linear_solver "auto" ("{resolved}" in use), contact_pattern "pairs", FP64 factors, '
+                "refine 0 (no linear preset)"
+            ],
+        )
+
+    def test_linear_solver_flag(self):
+        code, text = call(["run", str(PRESSURE), "--device", DEVICE, "--linear-solver", "direct", "-o", self.out])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(
+            lines_of(text),
+            [
+                'linear solve: linear_solver "direct", contact_pattern "pairs", FP64 factors, refine 0 (no linear preset)'
+            ],
+        )
+        code, text = call(["run", str(PRESSURE), "--device", DEVICE, "--linear-solver", "bogus", "-o", self.out])
+        self.assertEqual(code, 2)
+        self.assertIn("linear_solver 'bogus' is not one of", text)
+
+    def test_the_physics_preset_beside(self):
+        """--preset febio_warp and a linear preset: each sets its own."""
+        code, text = call(
+            ["run", str(PRESSURE), "--device", DEVICE, "--preset", "febio_warp", "--linear-preset", "fp64"]
+            + ["-o", self.out]
+        )
+        self.assertEqual(code, 0, text)
+        self.assertIn("Settings of this run: preset febio_warp.", text)
+        self.assertEqual(len(lines_of(text, "linear preset: fp64 \u2192")), 1)
+
+    @unittest.skipUnless(has_cudss_here(), "needs a CUDA device and cuDSS (the gpu extra)")
+    def test_cudss_presets_on_the_device(self):
+        """fp64-lazy and fp32-copy-fp64-refine run, and say so, and
+        a refinement given over a preset is named among the overrides."""
+        for argv, line in (
+            (
+                ["--linear-preset", "fp64-lazy"],
+                'linear preset: fp64-lazy \u2192 linear_solver "cudss-lazy", contact_pattern "neighbours", '
+                "FP64 factors, refine 0 (overrides: none)",
+            ),
+            (
+                ["--linear-preset", "fp32-copy-fp64-refine"],
+                'linear preset: fp32-copy-fp64-refine \u2192 linear_solver "cudss-lazy", contact_pattern '
+                '"neighbours", FP32 factors, refine 1 (overrides: none)',
+            ),
+            (
+                ["--linear-preset", "fp64-lazy", "--factor-dtype", "float32"],
+                'linear preset: fp64-lazy \u2192 linear_solver "cudss-lazy", contact_pattern "neighbours", '
+                'FP32 factors, refine 1 (overrides: factor_dtype "float32")',
+            ),
+        ):
+            with self.subTest(argv=argv):
+                code, text = call(["run", str(PRESSURE), "--device", DEVICE, "-o", self.out, *argv])
+                self.assertEqual(code, 0, text)
+                self.assertEqual(lines_of(text), [line])
+
+
+class Line(unittest.TestCase):
+    def test_text(self):
+        self.assertEqual(
+            linear_line(linear_settings("fp64-lazy"), "cudss-lazy", "float64", 0),
+            'linear preset: fp64-lazy \u2192 linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, '
+            "refine 0 (overrides: none)",
+        )
+        self.assertEqual(
+            linear_line(linear_settings("fp64", {"refine": 1, "linear_solver": "cudss"}), "cudss", "float64", 1),
+            'linear preset: fp64 \u2192 linear_solver "cudss", contact_pattern "pairs", FP64 factors, refine 1 '
+            '(overrides: linear_solver "cudss", refine 1)',
+        )
+        self.assertEqual(
+            linear_line(linear_settings(None), "cudss-reuse", "float64", 0),
+            'linear solve: linear_solver "auto" ("cudss-reuse" in use), contact_pattern "pairs", FP64 factors, '
+            "refine 0 (no linear preset)",
+        )
+
+    def test_a_run_from_python_logs_it(self):
+        """run() without linear_settings on the system: the line with "no
+        linear preset", the settings it was given."""
+        system = build_system(read_feb(PRESSURE), device=DEVICE)
+        said = []
+        run(system, log=said.append, linear_solver="direct")
+        self.assertEqual(
+            lines_of("\n".join(str(s) for s in said)),
+            [
+                'linear solve: linear_solver "direct", contact_pattern "pairs", FP64 factors, refine 0 (no linear preset)'
+            ],
+        )
+        self.assertEqual(DEFAULTS["contact_pattern"], "pairs")
+
+
+if __name__ == "__main__":
+    unittest.main()

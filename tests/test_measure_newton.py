@@ -60,6 +60,26 @@ class MeasureNewton(unittest.TestCase):
         self.assertEqual(out["updates"], 0)
         self.assertGreater(out["displacement_norm"], 0.0)
 
+    def test_a_linear_preset(self):
+        """--linear-preset fills LINEAR_SOLVER left out, and the flags given
+        by themselves come over it; the record names both, with the run's
+        line on its linear solve. Beside nonlinear "reuse" it is refused."""
+        out = measure("newton", "--linear-preset", "fp64")
+        self.assertEqual(
+            (out["linear_preset"], out["linear_solver"], out["factor_dtype"], out["refine"]),
+            ("fp64", "auto", "float64", 0),
+        )
+        self.assertEqual(out["choices"]["contact_pattern"], "pairs")
+        self.assertTrue(out["linear_solve"].startswith('linear preset: fp64 \u2192 linear_solver "auto"'))
+        out = measure("newton", "sparse", "--linear-preset", "fp64")
+        self.assertEqual(out["linear_solver"], "sparse")
+        self.assertTrue(out["linear_solve"].endswith('(overrides: linear_solver "sparse")'), out["linear_solve"])
+        out = measure("newton", "sparse")
+        self.assertEqual((out["linear_preset"], out["factor_dtype"], out["refine"]), (None, "float64", 0))
+        self.assertTrue(out["linear_solve"].endswith("(no linear preset)"))
+        with self.assertRaisesRegex(ValueError, 'nonlinear="reuse"'):
+            measure("reuse", "--linear-preset", "fp64")
+
     def test_the_input_strategy_with_a_setting_changed(self):
         """FEBio's counts for this input with BFGS and max_ups 10 (40
         iterations in 10 steps, one reformation each;

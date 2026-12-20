@@ -206,7 +206,10 @@ def check_available(method: str, device=None) -> None:
     it starts (analysis/steps.py).
 
     "auto" is checked as the method it stands for on `device`. Without a
-    device it passes if either of its two methods is installed."""
+    device it passes if either of its two methods is installed. A cuDSS
+    method on a device that is not a CUDA device (a run on the CPU, as a
+    linear preset of cuDSS asks on a machine without a GPU) raises
+    cudss.CudssUnavailable now, not at the first solve."""
     if method not in methods():
         raise ValueError(f"linear solver must be one of {methods()}")
     if method in _REGISTERED:
@@ -221,6 +224,11 @@ def check_available(method: str, device=None) -> None:
         from . import cudss
 
         cudss.check_installed()
+        if device is not None and not wp.get_device(device).is_cuda:
+            raise cudss.CudssUnavailable(
+                f'the "cudss" linear solvers run on a CUDA device; this run is on {wp.get_device(device)}. '
+                'On the CPU: linear_solver "auto" or "direct" (the linear preset fp64)'
+            )
 
 
 def dense(A) -> np.ndarray:
