@@ -688,7 +688,7 @@ class RigidSystem(Term):
                 # FEBio with MKL Pardiso stores a symmetric matrix as its
                 # lower triangle (CompactSymmMatrix::Assemble), so of this
                 # block, which is not symmetric, the solve sees the lower
-                # triangle mirrored (rigid_bodies.md, section 17).
+                # triangle mirrored (rigid_bodies.md, section 13 (R12)).
                 K = np.array([np.tril(k) + np.tril(k, -1).T for k in K])
             blocks[1::2] = K
         wp.copy(self.rows, self._block_rows)

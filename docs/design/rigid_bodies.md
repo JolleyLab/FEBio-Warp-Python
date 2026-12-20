@@ -220,13 +220,14 @@ gimbal lock (`FERigidBody::SetRotation`), and the Euler outputs read them. No fo
 | R3 | Bodies with no open component | Geometry; `TwoPathTests` checks both paths agree | No cost | MJ |
 | R4 | The augmentation loop | The hook `Term.augment(state, naug)` on Newton's loop ([run_path.md](run_path.md)) | One loop for every augmented term | MJ |
 | R5 | `LAGMULT` | Refused | Unknowns of a third kind; no input needs it | MJ |
-| R6 | A gradient through a body with unknowns | Later; the reduction does not stand in the way | | MJ, Warp team |
+| R6 | A gradient through a body with unknowns | **Proposed:** later; the reduction does not stand in the way | | MJ, Warp team |
 | R7 | Parent bodies, the older solver | Refused | No suite input named uses them | Steve |
-| R8 | Two free rotations beside a fixed one | Follow FEBio | Raised only if a case shows an effect | Steve |
-| R9 | The tangent of a body | FEBio's for Newton; the derivative only under `exact=True`, with R6 | FEBio's iterations | Steve |
+| R8 | Two free rotations beside a fixed one | **Proposed:** follow FEBio | Raised only if a case shows an effect | Steve |
+| R9 | The tangent of a body | **Proposed:** FEBio's for Newton. The derivative is not built; it would come under `exact=True` with R6 (today `exact` only skips the triangle mirroring) | FEBio's iterations | Steve |
 | R10 | A lock declared in a later step | Referenced to time zero, as FEBio | Align with FEBio | MJ |
 | R11 | The revolute joint with `prescribed_rotation` | FEBio's term between two bodies with unknowns ([deviations.md](deviations.md), row 8d) | Placing the body at the angle left FEBio's iterations | MJ |
 | R12 | The triangle a symmetric matrix keeps | MKL Pardiso's lower; references from FEBio built with MKL Pardiso | FEBio's release solver | MJ |
+| R13 | A clip surface from SlicerHeart as rigid tri3 parts, which FEBio reads with no tetrahedral fill | **Open.** The clip generator is unchanged until MJ decides | Thickness and density then set mass and inertia by section 16's rule | MJ |
 
 ## 11. Tests
 
@@ -242,7 +243,7 @@ The notes named in the opening paragraph, and [restart.md](restart.md) for the r
 
 ## 13. What FEBio does that is easy to miss
 
-Each is followed, since FEBio's iterations depend on it.
+The first three are followed, since FEBio's iterations depend on them.
 
 - **A symmetric matrix keeps one triangle.** With `symmetric_stiffness` symmetric (the default)
   FEBio stores the lower triangle with MKL Pardiso (`CompactSymmMatrix::Assemble`) and the upper
@@ -253,8 +254,26 @@ Each is followed, since FEBio's iterations depend on it.
 - **The initial angular acceleration is scaled by beta dt^2**: the mass matrix of the initial
   accelerations sets 1 / (beta dt^2) to 1 for translations, not for the rotation block.
 - **The solution vector starts each step from the nodes** (`FESolidSolver2::Init` zeroes `m_Ut`), so
-  a body's equation holds its displacement since the step began; FEBio's norm counts that
-  (`ms04`).
+  a body's equation holds its displacement since the step began, and FEBio's norm counts that.
+
+The fourth is not: the state counts the total, and `test_ms04` counts from the start of step 2 to
+meet the suite's norm; displacements are unaffected ([deviations.md](deviations.md), row 8r).
+
+Other readings, one line each:
+
+- Nodal loads use the current arm, not the interpolated one (`FERigidSolver::AssembleResidual`).
+- A clamped shell node's back face has the arm b = z - d, d the director; `RigidStiffnessShell`
+  carries the shell blocks with it.
+- `rigid_axial_force` has a stiffness that assumes its points are the centers of mass.
+- `FERigidFollowerForce` (`follower force`, `follower moment`) are other entries; not read.
+- The wall's stiffness is the derivative only for a unit plane vector; otherwise it lacks a factor
+  |a|^2. Half the shell thickness offsets the wall only for the old shell domain.
+- The lock with `auto_penalty` under BFGS fails in FEBio 4.13.0 on the small case (negative
+  Jacobian after the first augmentation raises the penalties).
+- With the mini clip's arms turned by `rigid_rotation` in place of the joints, FEBio fails in step 4
+  at every density and thread count tried; the cause is not known.
+- `TARGET` loads in a static step after a dynamic one stop FEBio on a negative Jacobian (they start
+  from a reaction that holds inertia), and this code with it.
 
 ## 14. The `rigid lock`
 

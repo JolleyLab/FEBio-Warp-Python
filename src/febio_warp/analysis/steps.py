@@ -463,8 +463,7 @@ def rigid_body_rows(model) -> list:
     """Coverage rows for what a rigid body with unknowns
     (constraints/rigid_system.py) is not built for in time: refused.
 
-    Static and dynamic steps in one run are built since December 6, 2026
-    (Handoff AG, 4b): FEBio's rigid solver updates the velocities and
+    Static and dynamic steps in one run are built: FEBio's rigid solver updates the velocities and
     accelerations of a body by Newmark in every step, static ones included
     (FERigidSolverNew::UpdateRigidBodies), with the static step's own beta
     and gamma, and the rigid system does the same.
@@ -1960,7 +1959,7 @@ def enter_step(system: System, state: State) -> State:
         zeros = lambda: wp.zeros(system.n, dtype=wp.vec3d, device=system.device)
         state = State(state.time, state.u, v=zeros(), a=zeros(), a_mass=zeros(), dt=0.0, step=state.step)
         # A rigid body with unknowns does have a velocity: FEBio updates
-        # its bodies by Newmark in a static step too (Handoff AG, 4b).
+        # its bodies by Newmark in a static step too (rigid_bodies.md, section 17).
         for term in system.all_terms:
             if hasattr(term, "enter_dynamic"):
                 term.enter_dynamic(state)

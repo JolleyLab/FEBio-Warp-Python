@@ -452,11 +452,10 @@ class GradientTests(unittest.TestCase):
         self.displacement_driven("bk_rigid_lid_top_level")
 
     def test_a_joint(self):
-        """Since December 2026 the joint is a term between two bodies with
-        unknowns (constraints/rigid_revolute.py), and the rigid system is
-        not followed by the adjoint: the gradient is refused, as for every
-        body with unknowns. Before, the body was placed at the joint's angle
-        and the gradient was taken."""
+        """The joint is a term between two bodies with unknowns
+        (constraints/rigid_revolute.py), and the rigid system is not
+        followed by the adjoint: the gradient is refused, as for every body
+        with unknowns."""
         model = load("bk_rigid_lid_joint")
         system = build_system(model, device=DEVICE)
         _, states = run(system, keep_states=True)
