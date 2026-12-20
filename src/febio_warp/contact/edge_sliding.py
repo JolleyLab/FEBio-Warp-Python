@@ -108,6 +108,7 @@ import numpy as np
 import warp as wp
 import warp.sparse
 
+from ..assembly.refill import TripletRefill
 from ..assembly.system import State, Term
 from ..coverage import IMPLEMENTED, NOT_SUPPORTED
 from ..materials.status import OK
@@ -582,6 +583,11 @@ class EdgeSliding(Term):
         self._rows = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
         self._cols = wp.zeros(P * SLOTS * SLOTS, dtype=wp.int32, **dev)
         self._vals = wp.zeros(P * SLOTS * SLOTS, dtype=mat33d, **dev)
+        #: The contact matrix and the unconstrained one of `apply_own_tangent`,
+        #: kept with their triplet maps: refilled while the pattern holds
+        #: (assembly/refill.py), rebuilt when the facets of the pairs move.
+        self._K = dict.fromkeys((False, True))
+        self._refill = {own: TripletRefill(device) for own in (False, True)}
         #: The block pattern of the contact matrix (contact/pattern.py): the
         #: run choice contact_pattern, set by build_system.
         self.pattern = "pairs"
@@ -699,7 +705,7 @@ class EdgeSliding(Term):
             self._rows, self._cols, self._vals, SLOTS * SLOTS, press, far, self._face, self._pt_nodes, self._own_count
         )
 
-    def _matrix(self, free: wp.array, neighbours: bool):
+    def _matrix(self, free: wp.array, neighbours: bool, own: bool = False):
         if self.pairs == 0:
             return None
         dev = dict(device=self.device)
@@ -721,8 +727,13 @@ class EdgeSliding(Term):
             **dev,
         )
         triplets = self._neighbour_triplets() if neighbours else (self._rows, self._cols, self._vals)
-        K = warp.sparse.bsr_from_triplets(self.n, self.n, *triplets, prune_numerical_zeros=False)
-        nnz = K.nnz_sync()
+        # The matrix of these triplets, as bsr_from_triplets builds it: its
+        # pattern is compared with that of the last call on the device, and
+        # kept, with only the values summed again, while it holds.
+        K = self._K[own]
+        if K is None:
+            K = self._K[own] = warp.sparse.bsr_zeros(self.n, self.n, block_type=mat33d, device=self.device)
+        nnz = self._refill[own].fill(K, *triplets)
         if nnz == 0:
             return None
         wp.launch(
@@ -744,7 +755,7 @@ class EdgeSliding(Term):
         load from the surface's move in the first iteration."""
         if self.pairs == 0:
             return
-        K = self._matrix(wp.ones(self.n, dtype=vec3d, device=self.device), False)
+        K = self._matrix(wp.ones(self.n, dtype=vec3d, device=self.device), False, own=True)
         if K is not None:
             warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 

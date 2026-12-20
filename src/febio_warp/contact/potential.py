@@ -54,6 +54,7 @@ import numpy as np
 import warp as wp
 import warp.sparse as wps
 
+from ..assembly.refill import TripletRefill
 from .points import ContactPoints
 from .search import PairSearch, interpolate_points, scatter_to_nodes
 
@@ -503,6 +504,9 @@ class ContactPotential:
         self._active = wp.zeros(1, dtype=int, device=device)
         self._trip_rows = self._trip_cols = self._trip_vals = None
         self._trip_count = wp.zeros(1, dtype=int, device=device)
+        # Per matrix kept by a caller (`dest`): its triplet map, refilled while
+        # the pair list holds (assembly/refill.py).
+        self._refills = {}
         self.H = wp.zeros(self.search.capacity, dtype=mat33d, device=device)
         self._v_pts = wp.zeros(points.count, dtype=vec3d, device=device)
         self._o_pts = wp.zeros(points.count, dtype=vec3d, device=device)
@@ -710,13 +714,26 @@ class ContactPotential:
         )
         if dest is None:
             dest = wps.bsr_zeros(self.n_nodes, self.n_nodes, block_type=mat33d, device=self.device)
+        if s.skin > 0.0:
+            # The triplets' pattern is that of the pair list, which changes
+            # only when the search builds it again (s.builds): while it holds,
+            # the blocks are summed again through the map of the last build,
+            # to the same bits. With skin 0 the zeros are pruned, so the
+            # pattern follows the values, and the matrix is built anew.
+            held = self._refills.get(id(dest))
+            if held is None or held[0] is not dest:
+                held = self._refills[id(dest)] = (dest, TripletRefill(self.device))
+            held[1].fill(
+                dest, self._trip_rows, self._trip_cols, self._trip_vals, count=self._trip_count, generation=s.builds
+            )
+            return dest
         wps.bsr_set_from_triplets(
             dest,
             self._trip_rows,
             self._trip_cols,
             self._trip_vals,
             count=self._trip_count,
-            prune_numerical_zeros=s.skin <= 0.0,
+            prune_numerical_zeros=True,
         )
         return dest
 

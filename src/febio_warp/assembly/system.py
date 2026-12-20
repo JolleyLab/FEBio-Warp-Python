@@ -46,6 +46,7 @@ import warp.sparse
 
 from ..discretization.fields import FieldTable
 from ..materials.status import NEGATIVE_JACOBIAN, OK
+from .refill import SumRefill
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -713,6 +714,7 @@ class System:
             offset = end
         self._A = warp.sparse.bsr_zeros(n, n, mat33d, device=device)
         self._map = None  # triplet-to-block map, built at the first assembly
+        self._sum = None  # the map of the sum with the contact matrices (assembly/refill.py)
         self._blocks_placed = False  # the terms have written their (row, column) pairs
         # Dynamics (analysis/dynamics.py): None for a static model.
         self.time_integration = None
@@ -1182,11 +1184,12 @@ class System:
             extra = [self.reduction.transform(K, self.free) for K in extra]
         if not extra or not with_contact:
             return self._A
-        total = warp.sparse.bsr_copy(self._A)
-        for K in extra:
-            warp.sparse.bsr_axpy(K, total)
-        total.nnz_sync()
-        return total
+        # The sum's pattern moves only with the contact matrices': kept, with
+        # a map, while it holds, and the values summed block by block as
+        # bsr_copy and bsr_axpy sum them (assembly/refill.py).
+        if self._sum is None:
+            self._sum = SumRefill(self.device)
+        return self._sum.total(self._A, extra)
 
     def mass_matrix(self):
         """The constrained mass matrix, for the initial accelerations. It
