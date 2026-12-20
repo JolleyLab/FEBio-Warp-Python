@@ -36,7 +36,7 @@ flowchart TB
 | Object | Lives on | Holds | FEBio counterpart |
 | --- | --- | --- | --- |
 | `Model` (`model/model.py`) | Host, NumPy | Everything the input defines | `FEModel`, `FEMesh` |
-| `System` (`build_system`, `analysis/steps.py`) | Device, Warp | Field table and terms built from a `Model` | `FEModel::Init`, domains |
+| `System` (`assembly/system.py`, built by `build_system`) | Device, Warp | Field table and terms built from a `Model` | `FEModel::Init`, domains |
 | `State` (`assembly/system.py`) | Device, Warp | The solution at one time | Node and material-point data |
 | `Results` (`results.py`) | Host, NumPy | Output states, by FEBio plot-variable name | What `FEBioPlotFile` writes |
 
@@ -194,9 +194,9 @@ SlicerHeart (`9de69e7`) or the installed Warp.
 "Results in FEBio Studio"); what remains is whether `hex8_neo_hookean_warp.xplt` and
 `quad4_shell_neo_hookean_warp.xplt` in `references/single_element/febio_warp/` display as FEBio's
 in `references/single_element/febio/` do. Two points from FEBio Studio at `6838094`, our reading:
-in `xpltFileReader::Load` the local `FileStream fs` is still alive when `Close()` closes the same
+in `xpltFileReader::Load` (`XPLTLib/xpltFileReader.cpp`, lines 75 and 117) the local `FileStream fs` is still alive when `Close()` closes the same
 `FILE`, and its destructor flushes it, a use after free that valgrind shows on every plot file and
-that can end the `fbs` process; and `post.ReadPlotFile` ignores what `Load` returns, so a file cut
+that can end the `fbs` process; and `post.ReadPlotFile` (`PyLib/PyFBSPost.cpp`) ignores what `Load` returns, so a file cut
 short gives fewer states and no error.
 
 **For the Warp team (Warp and Newton)**
@@ -243,7 +243,7 @@ Tolerances are in the tests; none needs FEBio, and those that need VTK run with 
 | `test_io_model.py`, `SingleElement`, `Coverage`, `VtkOutput` | The minimal static path against FEBio; the coverage report; VTKHDF read back in double by `vtkHDFReader`; VTK grid to `.feb` |
 | `test_part_lists.py`, `test_part_list_surfaces.py` | Part lists and their surfaces against FEBio runs, and the refused cases |
 | `test_febio_studio_plot_files.py` | "Results in FEBio Studio", below |
-| `test_model_repository.py` | The project 153 inputs, which name part lists, build; one runs against FEBio (skipped without `FEBIO_MODEL_REPOSITORY`) |
+| `test_model_repository.py` | The project 153 inputs, which name part lists, build; one runs against FEBio (skipped without `FEBIO_MODEL_REPOSITORY`); `Project134` runs `Dilation_Mitral` of project 134 against FEBio develop (GPU, cuDSS) |
 
 **The minimal static path** (`compiled.py`, `analysis/static.py`: hex8 and quad4 shells,
 `neo-Hookean`, a static Newton solve) is a test fixture showing the model carries what a run needs;
@@ -277,7 +277,7 @@ suite inputs (`ar08`, `ar09`, `cr04`, `mp06`, `mp07`, `mp08`) come back in anoth
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
 | Round trip, FEBio test suite | 538 of 538 model inputs equal, no issues (11 `febio_optimize` files are not models) | TestSuite `986005f` | CPU | Python 3.12, NumPy 2.5 | `c2db2c3`, December 20, 2026 | |
-| Round trip, FEBio model repository | 15 of 15 equal, no issues: projects 134 (2), 136 (6), 152 (3), 153 (4) | As downloaded | CPU | Python 3.12, NumPy 2.5 | `c2db2c3`, December 20, 2026 | |
+| Round trip, FEBio model repository | 18 of 18 equal, no issues: projects 134 (2), 136 (6), 137 (3), 152 (3), 153 (4) | As downloaded | CPU | Python 3.12, NumPy 2.5 | `c2db2c3`, December 20, 2026 | |
 
 ## 9. Decision points
 
