@@ -41,6 +41,12 @@ An existing FEBio input is run as FEBio would run it. A preset of the run choose
 | `--preset febio_4_13` | The same, with the tangents of mass damping and of the slide-line and the contact potentials as FEBio 4.13.0 has them. |
 | `--preset febio_warp` | The settings that suit FEBio-Warp where they are not FEBio's. |
 
+The linear solve has presets of its own, beside these: `--linear-preset fp64` (the solve of a run
+without one: `"auto"`, FP64), `fp64-lazy` (cuDSS with the analysis kept, on a GPU) and
+`fp32-copy-fp64-refine` (the same with FP32 factors, for exploration only). `--linear-solver`,
+`--factor-dtype`, `--refine` and `--contact-pattern` given beside one come first, and the run logs
+which it used ([linear solve](docs/design/linear_solve.md#linear-presets)).
+
 `run` prints the settings in use before it starts, and says so in a line of its own when the contact
 model is not FEBio's; see
 [where this code differs from FEBio](docs/design/deviations.md#0-defaults-and-febios-value-for-each).
@@ -54,8 +60,8 @@ uv run -m febio_warp run examples/tpvr/small_deploy.toml                   # a s
 
 Its keys are `input` (a path relative to the file, or `model_repository:project_<n>/<file>` for a file of
 the [FEBio model repository](https://repo.febio.org/modelRepo/UserProjects), found under
-`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `[choices]`, `device` (`"auto"`: the
-first GPU, else the CPU), `linear_solver`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
+`FEBIO_MODEL_REPOSITORY` and checked by `input_sha256`), `preset`, `linear_preset`, `[choices]`, `device`
+(`"auto"`: the first GPU, else the CPU), `linear_solver`, `factor_dtype`, `refine`, `output`, and `[control]` (`dtol`, `etol`, `dtmax`, and
 `fixed_grid` for the input's step size throughout, `last_step` to end with that step) applied to every
 step, and `reference`, a FEBio plot file of the input that the run is compared with at the end; options on
 the command line come after it. `src/febio_warp/runfile.py` has the format.
@@ -197,7 +203,7 @@ everything the tests use on the CPU, including Warp. The ways to install the pac
 | `pip install -e .` | NumPy only | The model and the FEBio file readers and writers (`febio_warp.model`, `febio_warp.io`), also inside 3D Slicer |
 | `pip install -e ".[warp]"`, `uv sync --extra warp` | Warp and SciPy | Compiling and running a model on the CPU |
 | `pip install -e ".[gpu]"`, `uv sync --extra gpu` | The same, and NVIDIA cuDSS through nvmath-python and CuPy (about 4 GB of CUDA 13 libraries; Linux and Windows) | Running a model on a GPU |
-| `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | The CUDA 12 libraries, at the newest releases that also pass on older cards | An older driver or card, or a comparison with one; one of the two per environment |
+| `pip install -e ".[gpu-cu12]"`, `uv sync --extra gpu-cu12` | The CUDA 12 libraries, at the same releases; older cards last checked December 13, 2026 | An older driver or card, or a comparison with one; one of the two per environment |
 
 The default linear solver of a run (`"auto"`) is the direct solve that suits the device: cuDSS on
 a GPU, SciPy's sparse LU on the CPU.

@@ -92,9 +92,9 @@ def hold_history(system: System, state: State) -> None:
     history a State carries (HISTORY_HELD). For those, `state` must be a
     State that `run(system, keep_states=True)` kept, or one that has its
     record (`equilibrate`, `read_state`), and is refused otherwise: the
-    anchors are read from
-    `state.restart.terms[term.name]` and given to the term by the call a
-    restart uses (`Term.set_restart_data`). The record is read and not
+    anchors are read from `state.restart.terms[key]`, by the term's key of
+    `System.restart_keys`, and given to the term by the call a restart uses
+    (`Term.set_restart_data`). The record is read and not
     changed. Also refused: a tied interface with `offset_shells`, whose
     stiffness is not the derivative of its force.
     """

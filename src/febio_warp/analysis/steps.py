@@ -95,7 +95,16 @@ from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
 from ..results import Results, StateResult, StepCounts
-from ..solvers.linear.warp_linear import check_available, is_registered, resolve
+from ..solvers.linear.warp_linear import (
+    CUDSS_METHODS,
+    check_available,
+    check_cudss_factors,
+    cudss_factors,
+    cudss_refinement_summary,
+    is_registered,
+    registered_precision,
+    resolve,
+)
 from ..solvers.nonlinear.newton import (
     QN_METHODS,
     STATS,
@@ -105,7 +114,7 @@ from ..solvers.nonlinear.newton import (
     strategy_from_settings,
 )
 from . import initial
-from .choices import DEFAULTS, FEBIO, FEBIO_4_13, line_search_in_use
+from .choices import DEFAULTS, FEBIO, FEBIO_4_13, LinearSettings, line_search_in_use, linear_line
 from .choices import check as check_choice
 from .dynamics import TimeIntegration, initial_state, is_dynamic
 from .static import TimeStepController
@@ -1426,6 +1435,10 @@ def build_system(
     )
     system.damping_tangent = damping_tangent
     system.nonlinear = nonlinear
+    #: The linear solve the system is run with, where a caller set one up
+    #: (choices.LinearSettings: a linear preset of the command line or a
+    #: tool); `run` checks its arguments against it and names it in its log.
+    system.linear_settings = None
     # The step limit of the contact potentials (a rule of this code, row 6 of
     # docs/design/deviations.md): each interface has its own, on for the
     # smooth form and off for FEBio's; "R_out" turns it on for all.
@@ -1516,13 +1529,24 @@ def _surface_owners(system: System) -> dict:
     those of each step (a surface load before a contact interface, as the
     sections come in a FEBio 4 file), and FEMesh::FindSurface returns the
     first of a name. A contact interface is matched to its term by its name
-    (or its surface pair where it has none), the first term of that name.
-    Names no record gives are left to the term that has them."""
+    (or its surface pair where it has none): the k-th interface of a name to
+    the k-th contact term of that name, in the order both are made, or to
+    the first where there are fewer terms of the name than interfaces. Names
+    no record gives are left to the term that has them.
+
+    By name alone (the first term of the name for every interface), a second
+    interface of one name on a surface pair of its own gave its surfaces to
+    the first interface, which has no values on them, and they had none.
+    FEBio finds the values of a surface through the interface that made it.
+    Several interfaces of one name on one surface pair (one per step, as
+    FEBio Studio writes the mini clip) are matched as before: the surfaces
+    go to the first of them, the first claim of a surface name."""
     cached = getattr(system, "_owners_of_surfaces", None)
     if cached is not None:
         return cached
     model = system.model
     claims = []
+    seen = {}  # interface name -> how many interfaces of the name came before
     for section in [(model.boundary, model.loads, model.contact)] + [
         (s.boundary, s.loads, s.contact) for s in model.steps
     ]:
@@ -1531,16 +1555,24 @@ def _surface_owners(system: System) -> dict:
             if r.attrs.get("surface"):
                 claims.append((r.attrs["surface"], None))
         for r in contact:
+            interface = r.name or r.attrs.get("surface_pair", "")
+            k = seen.get(interface, 0)
+            seen[interface] = k + 1
             for name in model.mesh.surface_pair(r.attrs.get("surface_pair")) or ():
-                claims.append((name, r.name or r.attrs.get("surface_pair", "")))
+                claims.append((name, (interface, k)))
     by_name = {}
     contact_terms = [t for t in system.all_terms if getattr(t, "element_type", "") == "contact"]
     for term in contact_terms:
-        by_name.setdefault(getattr(term, "name", None), term)
+        by_name.setdefault(getattr(term, "name", None), []).append(term)
+
+    def term_of(interface, k):
+        terms = by_name.get(interface)
+        return None if not terms else terms[k] if k < len(terms) else terms[0]
+
     owners = {}
     for surface, interface in claims:
         if surface not in owners:
-            owners[surface] = None if interface is None else by_name.get(interface)
+            owners[surface] = None if interface is None else term_of(*interface)
     for term in contact_terms:
         for name in getattr(term, "surface_names", ()) or ():
             owners.setdefault(name, term)
@@ -1650,6 +1682,7 @@ def collect(system: System, state: State, iterations: int = 0, initial: bool = F
     # on a surface of the same name acts (seen in FEBio develop a2a2bdac on
     # the mini clip).
     owner = _surface_owners(system)
+    keys = system.restart_keys()
     for term in system.terms:
         if getattr(term, "element_type", "") == "contact":
             # FEBio's surface outputs of the interface, by surface name,
@@ -1661,7 +1694,10 @@ def collect(system: System, state: State, iterations: int = 0, initial: bool = F
                 for name, values in term.surface_data(state).items():
                     if owner.get(name, term) is term:  # see _surface_owners
                         out.surface.setdefault(name, {}).update(values)
-            out.contact[term.name] = term.results()
+            # By restart key: the interface's name, numbered from the second
+            # of one name (System.restart_keys). By name alone, two
+            # interfaces of one name that act together kept one entry.
+            out.contact[keys[id(term)]] = term.results()
             continue
         if isinstance(term, rigid.FixedRigidPart):
             # A rigid part has no stress or strain in FEBio's plot file
@@ -1846,6 +1882,52 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     return chosen
 
 
+def check_linear_settings(system: System, linear_solver: str, factor_dtype, refine) -> None:
+    """Raise ValueError where a run's linear solve is not the one its system
+    says it was built for. A caller that ran a linear preset sets
+    `system.linear_settings` (choices.LinearSettings; the command line and
+    the tools do) and passes its `run_arguments()`: other arguments would
+    make the log line name what did not run. Also refuses a linear preset
+    beside nonlinear="reuse" (LinearSettings.check)."""
+    settings = getattr(system, "linear_settings", None)
+    if settings is None:
+        return
+    given = {"linear_solver": linear_solver, "factor_dtype": factor_dtype, "refine": refine}
+    if settings.run_arguments() != given:
+        raise ValueError(
+            f"run: the system was set up for the linear solve {settings.run_arguments()} "
+            f"(system.linear_settings), and run was given {given}"
+        )
+    pattern = getattr(system, "choices", {}).get("contact_pattern", DEFAULTS["contact_pattern"])
+    if pattern != settings.contact_pattern:
+        raise ValueError(
+            f'run: the system was built with contact_pattern "{pattern}", and system.linear_settings has '
+            f'"{settings.contact_pattern}"'
+        )
+    settings.check(getattr(system, "nonlinear", DEFAULTS["nonlinear"]))
+
+
+def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine) -> str:
+    """The run's one line on its linear solve (choices.linear_line): the
+    linear preset with its settings and any given over it, or the settings
+    and "no linear preset" where the system has none (`linear_settings`).
+    With a solver added by name (warp_linear.register) the precision is the
+    one it declares (warp_linear.registered_precision), or said to be its
+    own: the run's `factor_dtype` and `refine` do not reach it."""
+    from ..solvers.linear import cudss
+
+    settings = getattr(system, "linear_settings", None) or LinearSettings(
+        preset=None,
+        linear_solver=asked,
+        contact_pattern=getattr(system, "choices", {}).get("contact_pattern", DEFAULTS["contact_pattern"]),
+        factor_dtype=factor_dtype,
+        refine=refine,
+    )
+    if is_registered(used):
+        return linear_line(settings, used, *(registered_precision(used) or (None, None)), registered=True)
+    return linear_line(settings, used, *cudss.resolve_factor_options(factor_dtype, refine))
+
+
 def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
     """The Strategy object of a run, from the system's choice `nonlinear`
     (analysis/choices.py), and the linear solver it runs with."""
@@ -1977,6 +2059,8 @@ def run(
     start: State | None = None,
     on_state=None,
     results: Results | None = None,
+    factor_dtype: str | None = None,
+    refine: int | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -2036,6 +2120,19 @@ def run(
     CudssUnavailable); no method falls back on a dense matrix. To ask before
     the model is built: `check_linear_solver(None, linear_solver, nonlinear)`.
 
+    factor_dtype, refine: the precision of the factors of a cuDSS linear
+    solver ("float64", or "float32" for exploration) and the steps of
+    refinement with an FP64 residual of every back-solve (0 or 1, or "auto"
+    with "float32": refined until the forward error estimate is within 1e-6,
+    and FP64 factors for the rest of the run where the refinement stalls), for the
+    solves of this run (warp_linear.cudss_factors; solvers/linear/cudss.py,
+    FACTOR_DTYPE and REFINE). None keeps the module's setting: "float64"
+    and 0 unless changed; a refinement not given with "float32" given is 1
+    (cudss.default_refine), so FP32 without refinement is asked for by name. Other than those defaults, the linear solver must
+    be a cuDSS method, and the log says which ("FP32 factors, no
+    refinement"). FP32 factors are for exploration: a result to report is
+    made with FP64 (docs/design/linear_solve.md, "FP32 factors").
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -2052,8 +2149,13 @@ def run(
     counts of a continued run can differ from those of the run it continues
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
+    asked = linear_solver
+    check_linear_settings(system, linear_solver, factor_dtype, refine)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
+    used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
+    check_cudss_factors(used, factor_dtype, refine)
+    say(linear_solve_line(system, asked, used, factor_dtype, refine))
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.
@@ -2075,7 +2177,14 @@ def run(
     resumed = check_start(system, start) if start is not None else None
     run_state = {"last": start, "attempt": None}
     try:
-        _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
+        with cudss_factors(factor_dtype, refine) as label:
+            if used in CUDSS_METHODS and label != "FP64 factors, no refinement":
+                say(f'linear solver "{used}": {label}')
+            _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
+            if used in CUDSS_METHODS:
+                summary = cudss_refinement_summary()
+                if summary is not None:
+                    say(f'linear solver "{used}": {summary}')
     except BaseException as exc:
         # Every exit that is not a normal end hands back the last converged
         # State and what the run had, and the exception goes on.

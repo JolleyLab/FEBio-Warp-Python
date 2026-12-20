@@ -37,6 +37,7 @@ small matrices with it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import time
 import warnings
@@ -85,6 +86,18 @@ def register(name: str, factory) -> None:
     reaches it only in a process that has imported the module that registers
     it.
 
+    Two optional attributes of `factory` are read (`registered_precision`,
+    `_drop_fallen_back_solvers`). `factor_dtype` ("float64" or "float32")
+    and `refine` (steps of refinement, or "auto") declare the precision of
+    its factors, which the run's log line names (a run's own
+    `factor_dtype` and `refine` are choices of the cuDSS methods and do not
+    reach a registered solver); without `factor_dtype` the line says the
+    precision is the registered solver's own. `drop_fallen_back()` is called
+    at the start of every run (`cudss_factors`): a solver that keeps its
+    own solvers made with refine="auto" drops there those that fell back
+    to FP64 factors (`fell_back`), as this package drops its own, so that
+    the run starts on FP32 factors.
+
     Args:
         name: the solver's name.
         factory: callable (A, columns) -> Factors.
@@ -113,6 +126,41 @@ def methods() -> tuple:
         `METHODS`, then the names added by `register`, in the order added.
     """
     return METHODS + tuple(_REGISTERED)
+
+
+def registered_precision(method: str) -> tuple | None:
+    """The precision a registered solver declares for its factors: the
+    attributes `factor_dtype` and `refine` of its factory (`register`).
+
+    Returns:
+        (factor_dtype, refine), refine as cudss.default_refine makes it of
+        the precision where the factory declares none; None where `method`
+        is not registered or its factory declares no `factor_dtype`.
+
+    Raises:
+        ValueError: the factory declares a `factor_dtype` that is not
+            "float64" or "float32", or a `refine` that is not a count of
+            steps (0 or more) or "auto".
+    """
+    from . import cudss
+
+    factory = _REGISTERED.get(method)
+    factor_dtype = getattr(factory, "factor_dtype", None)
+    if factor_dtype is None:
+        return None
+    if factor_dtype not in cudss.FACTOR_DTYPES:
+        raise ValueError(
+            f"the registered linear solver {method!r} declares factor_dtype={factor_dtype!r}; "
+            f"it is one of {', '.join(cudss.FACTOR_DTYPES)}"
+        )
+    refine = getattr(factory, "refine", None)
+    if refine is None:
+        refine = cudss.default_refine(factor_dtype)
+    if refine != "auto" and (isinstance(refine, bool) or not isinstance(refine, int) or refine < 0):
+        raise ValueError(
+            f'the registered linear solver {method!r} declares refine={refine!r}; it is a count of steps or "auto"'
+        )
+    return factor_dtype, refine
 
 
 def is_registered(method: str) -> bool:
@@ -205,7 +253,10 @@ def check_available(method: str, device=None) -> None:
     it starts (analysis/steps.py).
 
     "auto" is checked as the method it stands for on `device`. Without a
-    device it passes if either of its two methods is installed."""
+    device it passes if either of its two methods is installed. A cuDSS
+    method on a device that is not a CUDA device (a run on the CPU, as a
+    linear preset of cuDSS asks on a machine without a GPU) raises
+    cudss.CudssUnavailable now, not at the first solve."""
     if method not in methods():
         raise ValueError(f"linear solver must be one of {methods()}")
     if method in _REGISTERED:
@@ -220,6 +271,11 @@ def check_available(method: str, device=None) -> None:
         from . import cudss
 
         cudss.check_installed()
+        if device is not None and not wp.get_device(device).is_cuda:
+            raise cudss.CudssUnavailable(
+                f'the "cudss" linear solvers run on a CUDA device; this run is on {wp.get_device(device)}. '
+                'On the CPU: linear_solver "auto" or "direct" (the linear preset fp64)'
+            )
 
 
 def dense(A) -> np.ndarray:
@@ -406,20 +462,105 @@ class CudssFactors(Factors):
             raise SolveError(str(err)) from err
 
 
+#: The methods that `factor_dtype` and `refine` of a run apply to.
+CUDSS_METHODS = ("cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
+
+
+def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | str | None) -> None:
+    """Raise ValueError unless `factor_dtype` and `refine` (None: as
+    cudss.resolve_factor_options makes them) are valid values
+    (cudss.check_factor_options) and, where either is not the default
+    ("float64", 0), `method`, the method a run solves with, is one of the
+    cuDSS methods: the other solvers have no factors of their own
+    precision. Imports nothing beyond cudss.py, which needs no GPU package."""
+    from . import cudss
+
+    factor_dtype, refine = cudss.resolve_factor_options(factor_dtype, refine)
+    cudss.check_factor_options(factor_dtype, refine)
+    if (factor_dtype, refine) != ("float64", 0) and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"factor_dtype={factor_dtype!r} and refine={refine} are choices of the cuDSS linear solvers "
+            f"({', '.join(CUDSS_METHODS)}); the run solves with {method!r}"
+        )
+
+
+@contextlib.contextmanager
+def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = None):
+    """The cuDSS solvers made in the block have factors of `factor_dtype`
+    and `refine` steps of refinement (cudss.FACTOR_DTYPE, cudss.REFINE);
+    None leaves a setting as it is, except a refinement not given with a
+    precision given, which follows it (cudss.default_refine: 1 with
+    "float32"). Restored after the block. The settings are the module's, so
+    runs of one process are made one after the other, not in threads at
+    once. A solver is
+    kept per setting (cudss.settings_key), so one made under another is not
+    handed out in the block. Yields cudss.precision_label of the settings.
+    The run's refinement counters (cudss.RUN_REFINEMENT) start anew, and a
+    solver kept from an earlier run that fell back from FP32 to FP64
+    factors (refine="auto"; its key still says FP32) is dropped, so that the
+    run starts on FP32 factors."""
+    from . import cudss
+
+    before = (cudss.FACTOR_DTYPE, cudss.REFINE)
+    chosen = cudss.resolve_factor_options(factor_dtype, refine)
+    cudss.check_factor_options(*chosen)
+    cudss.reset_run_refinement()
+    _drop_fallen_back_solvers()
+    cudss.FACTOR_DTYPE, cudss.REFINE = chosen
+    try:
+        yield cudss.precision_label(*chosen)
+    finally:
+        cudss.FACTOR_DTYPE, cudss.REFINE = before
+
+
+def _drop_fallen_back_solvers() -> None:
+    """Drop every kept cuDSS solver that fell back to FP64 factors
+    (`fell_back`; cudss.FactorOptions._fall_back), in cudss.py's cache and
+    in cudss_reuse.py's where it is imported, and call the optional
+    `drop_fallen_back()` of every registered factory (`register`), for the
+    solvers it keeps itself."""
+    import sys
+
+    from . import cudss
+
+    caches = [cudss._SOLVERS]
+    reuse = sys.modules.get(__package__ + ".cudss_reuse")
+    if reuse is not None:
+        caches.append(reuse._SOLVERS)
+    for solvers in caches:
+        for solver in list(solvers.values()):
+            if getattr(solver, "fell_back", False):
+                cudss.discard(solver, solvers)
+    for factory in list(_REGISTERED.values()):
+        drop = getattr(factory, "drop_fallen_back", None)
+        if callable(drop):
+            drop()
+
+
+def cudss_refinement_summary() -> str | None:
+    """The line of a run's log on its refinement on FP32 factors
+    (cudss.refinement_summary), or None: also where no cuDSS module was
+    imported, so a run that used none imports nothing."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    return None if cudss is None else cudss.refinement_summary()
+
+
 def drop_cudss_solvers(device, n: int) -> None:
     """Drop every cuDSS solver kept for `device` and systems of `n` block
-    rows (cudss.py and cudss_reuse.py), so that the next call plans anew.
+    rows (cudss.py and cudss_reuse.py), whatever their matching and mode,
+    so that the next call plans anew; the solvers of other sizes and
+    devices, and the counters, stay (`cudss.reset` drops them all).
 
-    Called by `solve_step` when a time step attempt fails, whatever failed.
-    A failed factorization or solve drops its solver itself
-    (cudss.discard), but cuDSS can also return a finite, wrong solution for
-    a singular matrix, and the attempt then fails in Newton (no convergence,
-    a step too large), where the solver is not seen. Its analysis may have
-    been made on that matrix, and cuDSS's analysis reads the values
-    (docs/design/linear_solve.md, the paragraph on factors and back-solves):
-    one new analysis per failed attempt is the price of not keeping it.
-    Nothing is imported here that was not imported before, so a run that
-    has used no cuDSS solver is untouched."""
+    For a reference that starts its linear solver anew at a given point of a
+    run, as a restart does (the GPU procedure for a restart's reference, to
+    come in docs/design/restart.md). Until December 2026
+    `solve_step` called it after every failed attempt, when cuDSS's
+    matching made an analysis depend on the matrix it saw; with the
+    matching off it does not, and a failed factorization or solve drops
+    its own solver (cudss.discard). Nothing is imported here that was not
+    imported before, so a run that has used no cuDSS solver is untouched."""
     import sys
 
     device = wp.get_device(device)

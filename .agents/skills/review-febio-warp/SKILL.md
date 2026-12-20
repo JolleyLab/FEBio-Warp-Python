@@ -12,6 +12,6 @@ The standards are in `AGENTS.md`, `CONTRIBUTING.md` and the design notes; a revi
 3. **Each claim rests on a run that happened**: agreement with FEBio, a timing, "passes on CPU and GPU". Find the run (the pull request text, a log, a test). Run a small one again where it is cheap, for example the new test: `uv run tools/run_tests.py --domain AREA`.
 4. **The FEBio reference** is named with its version or commit, the quantity and the tolerance, and the tolerance was measured, not chosen to pass.
 5. **FEBio's behavior stays one value and the default.** Departures are in `docs/design/deviations.md` and, past FEBio, in the register (`AGENTS.md`, "Mechanics conventions").
-6. **Tests**: did the areas run cover what the change reaches (`AGENTS.md`, "Tests"), including the callers of any shared code it changes? Does a new test fill a gap, in which tier, and what runtime does it add?
+6. **Tests**: did the areas run cover what the change reaches (`AGENTS.md`, "Tests"), including the callers of any shared code it changes? Does a new test fill a gap, in which tier, and what runtime does it add? Was anything run wider or more often than section 8 of `docs/design/testing.md` asks?
 7. **Documents**: the design note is updated; no host names; modest wording about Warp, cuDSS and FEBio; questions for others only in `docs/design/open_questions.md`.
 8. **Report concerns in order of weight**, each with its location (`file:line`), the problem and the evidence. Keep a demonstrated fault apart from a question. Post nothing on GitHub unless asked.

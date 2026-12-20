@@ -188,6 +188,12 @@ DOMAINS = {
         "test_linear_solvers.py",
         "test_cudss_reuse.py",
         "test_cudss_failure.py",
+        "test_cudss_guard.py",
+        "test_cudss_scaling.py",
+        "test_cudss_settings.py",
+        "test_cudss_precision.py",
+        "test_cudss_refine_auto.py",
+        "test_linear_presets.py",
         "test_line_search.py",
         "test_quasi_newton.py",
         "test_tangent_coloring.py",
@@ -215,6 +221,7 @@ DOMAINS = {
         "test_idle_dynamic_step.py",
         "test_initial_conditions.py",
         "test_rigid_dynamics.py",
+        "test_name_keys.py",
     ),
     "sensitivity": (
         "test_finesse_gradients.py",
@@ -268,6 +275,9 @@ DOMAINS = {
         "test_gradient_sweep.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
+        "test_run_tests.py",
+        "test_time_applications.py",
+        "test_ab_sweep.py",
         "test_compare_with_reference.py",
         "test_warp_alignment.py",
     ),
@@ -279,6 +289,7 @@ CI = (
     "test_docs_links",
     "test_beyond_febio",
     "test_suites",
+    "test_run_tests",
     "test_warp_alignment",
     # model: reading and writing, and the choice of FEBio's value everywhere
     "test_io_model.FebReadWrite",
@@ -311,6 +322,7 @@ CI = (
     # solvers
     "test_linear_solvers.Methods.test_methods_agree_with_a_host_solve",
     "test_quasi_newton.AgainstFebio.test_iterations_and_reformations_of_the_first_steps",
+    "test_linear_presets.Precedence",
     # analysis
     "test_dynamics.FebioAgreementTests.test_solid_with_mass_damping",
     # sensitivity

@@ -300,6 +300,13 @@ def _read_materials(sec, model):
             model.issues.append(Issue(f"Material/{m.tag}", "not a <material>; skipped"))
             continue
         rec = _record(m)
+        # FEBio refuses a material name used twice (FEBioMaterialSection.cpp,
+        # Parse: FindMaterial, then InvalidAttributeValue "name"). Here every
+        # lookup of a material by name (Model.material, the rigid bodies,
+        # which are keyed by material) would find the first and leave the
+        # second unused, so the input is refused as FEBio refuses it.
+        if m.get("name") is not None and any(x.name == m.get("name") for x in model.materials):
+            model.issues.append(Issue(f"Material {m.get('name')!r}", "material name used more than once"))
         model.materials.append(Material(id=int(m.get("id")), name=m.get("name"), type=m.get("type"), params=rec))
 
 
@@ -358,6 +365,13 @@ def _read_mesh(sec, model):
         etype = item.get("type")
         elems = list(item)
         where = f"Mesh/Elements {item.get('name')!r}"
+        # FEBio refuses a part name used twice ("Duplicate part name found",
+        # FEBioMeshSection4.cpp, ParseElementSection). Everything here that
+        # is kept per part is keyed by its name (the domain of a part, the
+        # results by part, the parts a load names), so two parts of one name
+        # would give one the other's stress and leave one out of a load.
+        if any(b.name == item.get("name") for b in mesh.blocks):
+            model.issues.append(Issue(where, "part name used more than once"))
         _note_row_attributes(elems, where + "/elem", model)
         conn = _rows(elems, np.int64)
         if etype in ELEMENT_NODES and conn.size and conn.shape[1] != ELEMENT_NODES[etype]:

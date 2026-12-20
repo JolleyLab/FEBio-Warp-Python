@@ -73,6 +73,20 @@ class Load(unittest.TestCase):
         with self.assertRaisesRegex(RunFileError, "restart must be a string"):
             load(self.write(f'input = "{RETRY}"\nrestart = 3\n'))
 
+    def test_factor_dtype_and_refine(self):
+        """The precision of a cuDSS solver's factors and its refinement: read
+        when given, None when not, refused when not one of the values."""
+        run = load(self.write(f'input = "{RETRY}"\nfactor_dtype = "float32"\nrefine = 1\n'))
+        self.assertEqual((run.factor_dtype, run.refine), ("float32", 1))
+        run = load(self.write(f'input = "{RETRY}"\n'))
+        self.assertEqual((run.factor_dtype, run.refine), (None, None))
+        for text in ('factor_dtype = "float16"\n', "factor_dtype = 32\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "factor_dtype must be"):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+        for text in ("refine = 2\n", "refine = true\n", 'refine = "1"\n', 'refine = "Auto"\n'):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, 'refine must be 0, 1 or "auto"'):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)

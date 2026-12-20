@@ -2,10 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Measure one run of an input with a chosen Newton strategy and linear solver.
 
-    uv run tools/measure_newton.py INPUT.feb DEVICE NONLINEAR LINEAR_SOLVER [options]
+    uv run tools/measure_newton.py INPUT.feb DEVICE NONLINEAR [LINEAR_SOLVER] [options]
 
     NONLINEAR       "input", "newton" or "reuse" (analysis/choices.py)
-    LINEAR_SOLVER   a method of solvers/linear/warp_linear.py
+    LINEAR_SOLVER   a method of solvers/linear/warp_linear.py; left out: the
+                    linear preset's, else "auto"
+    --linear-preset NAME   a linear preset of analysis/choices.py ("fp64",
+                    "fp64-lazy", "fp32-copy-fp64-refine" or
+                    "fp32-copy-fp64-auto", as
+                    `--linear-preset` of a run); LINEAR_SOLVER,
+                    --contact-pattern, --factor-dtype and --refine given
+                    explicitly override it
+    --contact-pattern   "pairs" or "neighbours" (analysis/choices.py)
     --preset NAME   the settings of a preset of analysis/choices.py
                     ("febio", "febio_4_13" or "febio_warp", as `--preset` of
                     a run), with NONLINEAR and any flag below given
@@ -36,6 +44,12 @@
                     a contact point writes to the nodes of its facet in a
                     loop, which Warp cannot bound when it compiles the kernel)
     --cudss-deterministic   cuDSS's deterministic mode
+    --factor-dtype D  the precision of a cuDSS solver's factors: "float64"
+                    (the default without a linear preset) or "float32"
+                    (`run(factor_dtype=...)`)
+    --refine N      steps of refinement in FP64 of every cuDSS back-solve,
+                    0, 1 or auto (`run(refine=...)`); by default 1 with float32
+                    factors and 0 with float64
     --max-records N see --deterministic
     --save FILE     the final displacement, stresses and principal strains,
                     and the iterations per step (.npz)
@@ -60,13 +74,15 @@ import time
 import numpy as np
 import warp as wp
 
+from febio_warp.analysis.choices import LINEAR_PRESETS, choice
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("input")
     parser.add_argument("device")
     parser.add_argument("nonlinear")
-    parser.add_argument("linear_solver")
+    parser.add_argument("linear_solver", nargs="?", default=None)
     parser.add_argument("--contact", default=None)
     parser.add_argument("--solids", default=None)
     preset = parser.add_mutually_exclusive_group()
@@ -79,6 +95,10 @@ def main(argv=None):
     parser.add_argument("--deterministic", action="store_true")
     parser.add_argument("--max-records", type=int, default=8)
     parser.add_argument("--cudss-deterministic", action="store_true")
+    parser.add_argument("--linear-preset", default=None, choices=list(LINEAR_PRESETS))
+    parser.add_argument("--contact-pattern", default=None, choices=list(choice("contact_pattern").values))
+    parser.add_argument("--factor-dtype", default=None, choices=["float64", "float32"])
+    parser.add_argument("--refine", type=lambda v: v if v == "auto" else int(v), default=None, choices=[0, 1, "auto"])
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
     args = parser.parse_args(argv)
@@ -90,16 +110,31 @@ def main(argv=None):
         wp.config.deterministic_max_records = args.max_records
 
     from febio_warp.analysis import steps
-    from febio_warp.analysis.choices import FEBIO, PRESETS
+    from febio_warp.analysis.choices import DEFAULTS, FEBIO, PRESETS, linear_settings
     from febio_warp.analysis.steps import build_system, check_linear_solver, run
     from febio_warp.assembly.system import SolveError
     from febio_warp.io import read_feb
     from febio_warp.solvers.linear import warp_linear
     from febio_warp.solvers.nonlinear import newton
 
-    check_linear_solver(None, args.linear_solver, args.nonlinear)  # before the model is built
+    # The linear solve: the linear preset, under LINEAR_SOLVER and the flags
+    # given by themselves (analysis/choices.py, linear_settings). The pattern
+    # of the physics preset is the default one in every preset.
+    settings = linear_settings(
+        args.linear_preset,
+        {
+            "linear_solver": args.linear_solver,
+            "contact_pattern": args.contact_pattern,
+            "factor_dtype": args.factor_dtype,
+            "refine": args.refine,
+        },
+        DEFAULTS["contact_pattern"],
+    )
+    settings.check(args.nonlinear)
+    linear_solver = settings.linear_solver
+    check_linear_solver(None, linear_solver, args.nonlinear)  # before the model is built
     cudss = cudss_reuse = None
-    if args.linear_solver.startswith("cudss") or args.nonlinear == "reuse":
+    if linear_solver.startswith("cudss") or args.nonlinear == "reuse":
         from febio_warp.solvers.linear import cudss, cudss_reuse
 
         cudss.DETERMINISTIC = args.cudss_deterministic
@@ -125,12 +160,13 @@ def main(argv=None):
     else:
         chosen = dict(FEBIO) if args.febio else {}
         chosen.update(contact=args.contact or "smooth")
-    chosen.update(nonlinear=args.nonlinear)
+    chosen.update(nonlinear=args.nonlinear, contact_pattern=settings.contact_pattern)
     if args.material_tangent is not None:
         chosen.update(material_tangent=args.material_tangent)
     if args.solids is not None:
         chosen.update(solids=args.solids)
     system = build_system(model, device=args.device, **chosen)
+    system.linear_settings = settings
     tangent_scale = sorted(
         {t.tangent_scale for t in system.terms if getattr(t, "apply_tangent_scale", False) and t.tangent_scale != 1.0}
     )
@@ -158,9 +194,13 @@ def main(argv=None):
 
         steps.collect = timed_collect
     failed = [0]
+    linear_line = [None]
 
     def log(*message):
         text = " ".join(str(m) for m in message)
+        if text.startswith(("linear preset:", "linear solve:")):
+            linear_line[0] = text
+            print(text, file=sys.stderr, flush=True)
         failed[0] += "failed" in text
         if args.log and ("converged" in text or "failed" in text or "reformed" in text):
             print(f"{time.perf_counter() - start:8.1f} {text[:140]}", file=sys.stderr, flush=True)
@@ -169,7 +209,7 @@ def main(argv=None):
     stopped = None
     results = None
     try:
-        results = run(system, log=log, linear_solver=args.linear_solver)
+        results = run(system, log=log, **settings.run_arguments())
     except (SolveError, RuntimeError, NotImplementedError) as err:
         # A run that stops is a result too: a step that fails at the smallest
         # step size, or a kernel Warp's deterministic mode refuses.
@@ -187,7 +227,9 @@ def main(argv=None):
         nonlinear=args.nonlinear,
         material_tangent=system.choices["material_tangent"],
         solids=system.choices["solids"],
-        linear_solver=args.linear_solver,
+        linear_solver=linear_solver,
+        linear_preset=settings.preset,
+        linear_solve=linear_line[0],
         contact=system.choices["contact"],
         preset=args.preset,
         choices=dict(system.choices),
@@ -196,6 +238,8 @@ def main(argv=None):
         timing=args.timing,
         deterministic=args.deterministic,
         cudss_deterministic=args.cudss_deterministic,
+        factor_dtype=settings.factor_dtype or "float64",
+        refine=settings.refine if settings.refine is not None else int(settings.factor_dtype == "float32"),
         wall=round(wall, 2),
         failed_steps=failed[0],
         stopped=stopped,

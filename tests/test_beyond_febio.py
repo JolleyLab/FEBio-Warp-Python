@@ -8,6 +8,7 @@ FEBio cannot leave the register behind:
     a value of a `build_system` choice that is not FEBio's value
     an argument of `build_system` that is not a choice
     a material type marked FEBio-Warp only
+    a linear preset (a named set of the linear solve)
 
 It checks that the name is on the page, not what the row says.
 """
@@ -79,6 +80,13 @@ class RegisterTests(unittest.TestCase):
                 self.assertTrue(f"`{febio_type}`" in self.text, MISSING)
         # Every truss type string but FEBio's own is in that list.
         self.assertEqual(set(TRUSS_LAWS) - {"linear truss"}, set(FEBIO_WARP_ONLY_TYPES) & set(TRUSS_LAWS))
+
+    def test_every_linear_preset_is_named(self):
+        from febio_warp.analysis.choices import LINEAR_PRESETS
+
+        for name in LINEAR_PRESETS:
+            with self.subTest(linear_preset=name):
+                self.assertTrue(f"`{name}`" in self.text, MISSING)
 
     def test_the_output_of_our_own_is_named(self):
         self.assertTrue(f"`{AXIAL_FORCE}`" in self.text, MISSING)

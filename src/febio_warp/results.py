@@ -132,6 +132,9 @@ class StateResult:
     truss_stretch: dict = field(default_factory=dict)
     axial_force: dict = field(default_factory=dict)
     discrete: dict = field(default_factory=dict)
+    #: The results of each contact interface that acts, by its key of
+    #: System.restart_keys: its name, and for the second and later
+    #: interfaces of one name the name with " #2", " #3" and so on.
     contact: dict = field(default_factory=dict)
     surface: dict = field(default_factory=dict)
     #: Rigid bodies by material name: {"position": (3,), "quaternion": (4,),
