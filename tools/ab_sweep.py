@@ -302,8 +302,17 @@ def _tool(name):
     return module
 
 
-#: The pin gate's rules for time (tools/time_applications.py): host_load, LOADED and SLOWER.
-time_applications = _tool("time_applications")
+_TIME = []
+
+
+def _time():
+    """The pin gate's rules for time (tools/time_applications.py): host_load,
+    LOADED and SLOWER. Loaded on first use, in the parent only: the child that
+    runs an input may be another checkout, whose package that tool need not
+    match."""
+    if not _TIME:
+        _TIME.append(_tool("time_applications"))
+    return _TIME[0]
 
 
 def _split(names, devices, balance):
@@ -348,7 +357,7 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
         for name in shares[device]:
             with lock:
                 company = gpu_processes(ours)
-            load = time_applications.host_load()
+            load = _time().host_load()
             state = states / f"{name}.npz"
             command = [
                 python,
@@ -384,7 +393,7 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
                 process_seconds=round(time.perf_counter() - began, 2),
                 gpu_processes_before=company,
                 host_load_before=load,
-                host_load_after=time_applications.host_load(),
+                host_load_after=_time().host_load(),
             )
             with lock:
                 if record["versions"] is None and "versions" in result:
@@ -509,7 +518,7 @@ def spread(runs, a_runs, b_runs, name):
     out["gained"] = len(fb) < len(rb)
     wa, wb = [r["wall"] for r in fa], [r["wall"] for r in fb]
     if wa and wb:
-        allowance = min(max(wa) - min(wa), time_applications.SLOWER * statistics.median(wa))
+        allowance = min(max(wa) - min(wa), _time().SLOWER * statistics.median(wa))
         out["slower"] = statistics.median(wb) - statistics.median(wa) > allowance
     ua = [_state(p, name) for p, r in zip(a_runs, ra) if r["outcome"] == "finished"]
     ub = [_state(p, name) for p, r in zip(b_runs, rb) if r["outcome"] == "finished"]
@@ -598,15 +607,14 @@ def table(a_record, b_record, rows, judged=None):
     slower = sorted(n for n, j in judged.items() if j.get("slower"))
     if slower:
         lines.append(f"slower in B beyond A's spread (capped at 5 %), of the inputs run again: {', '.join(slower)}")
+    loaded_any = set()
     for record, label in ((a_record, "A"), (b_record, "B")):
         loaded = sorted(
             n
             for n, r in record["inputs"].items()
-            if any(
-                x is not None and x > time_applications.LOADED
-                for x in (r.get("host_load_before"), r.get("host_load_after"))
-            )
+            if any(x is not None and x > _time().LOADED for x in (r.get("host_load_before"), r.get("host_load_after")))
         )
+        loaded_any.update(loaded)
         if loaded:
             more = ", ..." if len(loaded) > 8 else ""
             lines.append(
@@ -614,13 +622,17 @@ def table(a_record, b_record, rows, judged=None):
                 "their times do not count"
             )
     shared = " (shared: more than one card at a time)" if a_record.get("shared") or b_record.get("shared") else ""
-    wa = sum(a_record["inputs"][n]["wall"] for n in both)
-    wb = sum(b_record["inputs"][n]["wall"] for n in both)
-    sa = sum(a_record["inputs"][n].get("seconds_analysis") or 0 for n in both)
-    sb = sum(b_record["inputs"][n].get("seconds_analysis") or 0 for n in both)
+    # A loaded host's times do not count: the totals leave out an input
+    # loaded in either arm.
+    timed = [n for n in both if n not in loaded_any]
+    wa = sum(a_record["inputs"][n]["wall"] for n in timed)
+    wb = sum(b_record["inputs"][n]["wall"] for n in timed)
+    sa = sum(a_record["inputs"][n].get("seconds_analysis") or 0 for n in timed)
+    sb = sum(b_record["inputs"][n].get("seconds_analysis") or 0 for n in timed)
+    left_out = f", leaving out {len(both) - len(timed)} run on a loaded host" if len(timed) < len(both) else ""
     lines += [
         "",
-        f"total time of the {len(both)} inputs finished in both{shared}: A {wa:.1f} s, B {wb:.1f} s"
+        f"total time of the {len(timed)} inputs finished in both{left_out}{shared}: A {wa:.1f} s, B {wb:.1f} s"
         + (f" ({100 * (wb / wa - 1):+.1f} %)" if wa else "")
         + f"; analysis A {sa:.1f} s, B {sb:.1f} s",
         f"sweep wall time: A {a_record.get('seconds')} s, B {b_record.get('seconds')} s",

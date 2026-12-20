@@ -153,7 +153,7 @@ class Load(unittest.TestCase):
     def test_inputs_on_a_loaded_host_are_named(self):
         folder = tempfile.mkdtemp()
         u = np.ones((2, 3))
-        busy = finished(host_load_before=0.1, host_load_after=ab_sweep.time_applications.LOADED + 0.1)
+        busy = finished(host_load_before=0.1, host_load_after=ab_sweep._time().LOADED + 0.1)
         a = write(
             folder, "a", {"one": busy, "two": finished(host_load_before=0.1, host_load_after=0.1)}, {"one": u, "two": u}
         )
@@ -162,6 +162,21 @@ class Load(unittest.TestCase):
         lines, _ = ab_sweep.table(ra, rb, ab_sweep.classify(ra, rb, str(a), str(b)))
         self.assertIn("A: the host was loaded during 1 inputs (one); their times do not count", "\n".join(lines))
         self.assertNotIn("B: the host was loaded", "\n".join(lines))
+        total = [line for line in lines if line.startswith("total time")]
+        self.assertEqual(len(total), 1)
+        self.assertIn("of the 1 inputs finished in both, leaving out 1 run on a loaded host", total[0])
+
+    def test_the_timing_rules_load_in_the_parent_only(self):
+        # The child that runs an input may be another checkout, whose package
+        # tools/time_applications.py need not match: importing the tool must
+        # not load it.
+        code = (
+            "import importlib.util, sys; "
+            f"spec = importlib.util.spec_from_file_location('s', {str(TOOL)!r}); "
+            "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+            "sys.exit(1 if m._TIME else 0)"
+        )
+        self.assertEqual(subprocess.run([sys.executable, "-c", code]).returncode, 0)
 
 
 class Spread(unittest.TestCase):
