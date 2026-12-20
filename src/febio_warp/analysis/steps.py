@@ -102,6 +102,7 @@ from ..solvers.linear.warp_linear import (
     cudss_factors,
     cudss_refinement_summary,
     is_registered,
+    registered_precision,
     resolve,
 )
 from ..solvers.nonlinear.newton import (
@@ -1909,7 +1910,10 @@ def check_linear_settings(system: System, linear_solver: str, factor_dtype, refi
 def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine) -> str:
     """The run's one line on its linear solve (choices.linear_line): the
     linear preset with its settings and any given over it, or the settings
-    and "no linear preset" where the system has none (`linear_settings`)."""
+    and "no linear preset" where the system has none (`linear_settings`).
+    With a solver added by name (warp_linear.register) the precision is the
+    one it declares (warp_linear.registered_precision), or said to be its
+    own: the run's `factor_dtype` and `refine` do not reach it."""
     from ..solvers.linear import cudss
 
     settings = getattr(system, "linear_settings", None) or LinearSettings(
@@ -1919,6 +1923,8 @@ def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refin
         factor_dtype=factor_dtype,
         refine=refine,
     )
+    if is_registered(used):
+        return linear_line(settings, used, *(registered_precision(used) or (None, None)), registered=True)
     return linear_line(settings, used, *cudss.resolve_factor_options(factor_dtype, refine))
 
 

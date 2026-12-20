@@ -86,6 +86,18 @@ def register(name: str, factory) -> None:
     reaches it only in a process that has imported the module that registers
     it.
 
+    Two optional attributes of `factory` are read (`registered_precision`,
+    `_drop_fallen_back_solvers`). `factor_dtype` ("float64" or "float32")
+    and `refine` (steps of refinement, or "auto") declare the precision of
+    its factors, which the run's log line names (a run's own
+    `factor_dtype` and `refine` are choices of the cuDSS methods and do not
+    reach a registered solver); without `factor_dtype` the line says the
+    precision is the registered solver's own. `drop_fallen_back()` is called
+    at the start of every run (`cudss_factors`): a solver that keeps its
+    own solvers made with refine="auto" drops there those that fell back
+    to FP64 factors (`fell_back`), as this package drops its own, so that
+    the run starts on FP32 factors.
+
     Args:
         name: the solver's name.
         factory: callable (A, columns) -> Factors.
@@ -114,6 +126,41 @@ def methods() -> tuple:
         `METHODS`, then the names added by `register`, in the order added.
     """
     return METHODS + tuple(_REGISTERED)
+
+
+def registered_precision(method: str) -> tuple | None:
+    """The precision a registered solver declares for its factors: the
+    attributes `factor_dtype` and `refine` of its factory (`register`).
+
+    Returns:
+        (factor_dtype, refine), refine as cudss.default_refine makes it of
+        the precision where the factory declares none; None where `method`
+        is not registered or its factory declares no `factor_dtype`.
+
+    Raises:
+        ValueError: the factory declares a `factor_dtype` that is not
+            "float64" or "float32", or a `refine` that is not a count of
+            steps (0 or more) or "auto".
+    """
+    from . import cudss
+
+    factory = _REGISTERED.get(method)
+    factor_dtype = getattr(factory, "factor_dtype", None)
+    if factor_dtype is None:
+        return None
+    if factor_dtype not in cudss.FACTOR_DTYPES:
+        raise ValueError(
+            f"the registered linear solver {method!r} declares factor_dtype={factor_dtype!r}; "
+            f"it is one of {', '.join(cudss.FACTOR_DTYPES)}"
+        )
+    refine = getattr(factory, "refine", None)
+    if refine is None:
+        refine = cudss.default_refine(factor_dtype)
+    if refine != "auto" and (isinstance(refine, bool) or not isinstance(refine, int) or refine < 0):
+        raise ValueError(
+            f'the registered linear solver {method!r} declares refine={refine!r}; it is a count of steps or "auto"'
+        )
+    return factor_dtype, refine
 
 
 def is_registered(method: str) -> bool:
@@ -469,7 +516,9 @@ def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = No
 def _drop_fallen_back_solvers() -> None:
     """Drop every kept cuDSS solver that fell back to FP64 factors
     (`fell_back`; cudss.FactorOptions._fall_back), in cudss.py's cache and
-    in cudss_reuse.py's where it is imported."""
+    in cudss_reuse.py's where it is imported, and call the optional
+    `drop_fallen_back()` of every registered factory (`register`), for the
+    solvers it keeps itself."""
     import sys
 
     from . import cudss
@@ -482,6 +531,10 @@ def _drop_fallen_back_solvers() -> None:
         for solver in list(solvers.values()):
             if getattr(solver, "fell_back", False):
                 cudss.discard(solver, solvers)
+    for factory in list(_REGISTERED.values()):
+        drop = getattr(factory, "drop_fallen_back", None)
+        if callable(drop):
+            drop()
 
 
 def cudss_refinement_summary() -> str | None:
