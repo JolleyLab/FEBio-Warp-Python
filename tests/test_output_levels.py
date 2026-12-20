@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
 """`plot_level` and `output_level` of each step: which states go to the plot
-file and which to the log (analysis/steps.py, `run`; Results.log_states;
-Handoff AD3).
+file and which to the log (analysis/steps.py, `run`; Results.log_states).
 
 FEBio (our reading of FEBioModel::WritePlot and WriteData,
 FEBioLib/FEBioModel.cpp, at e4df3f8): each event reads the level of the step
@@ -129,7 +128,7 @@ class FebioAgreementTests(unittest.TestCase):
         """FEBio's isMustPoint needs a time controller, so PLOT_MUST_POINTS
         and OUTPUT_MUST_POINTS write nothing in a step without one: the
         plot has the state at time zero only, and the log no record (seen
-        with FEBio 4.13.0 by the review of December 6, 2026). The
+        with FEBio 4.13.0). The
         iterations of every time step are counted all the same."""
         _, model = load("bk_levels_final")
         for step in model.steps:

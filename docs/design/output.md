@@ -17,9 +17,10 @@ levels of each step in [steps.md](steps.md), the contact outputs of a run in
   is not the smallest distance (section 3.2); the log's `Ux`, `Uy`, `Uz` are stretches (section
   3.3).
 - **Nothing of ours goes into a FEBio file** (section 3.5).
-- **Refused**: `PLOT_MINOR_ITRS`, `PLOT_AUGMENTATIONS`, `PLOT_NEVER`, `OUTPUT_MINOR_ITRS`,
-  `output_stride` other than 1, and a `plot_range` FEBio would apply. A name without a producer is
-  "not written" in the coverage report, and the run proceeds.
+- **Refused**: `PLOT_MINOR_ITRS`, `PLOT_AUGMENTATIONS`, `PLOT_NEVER`, and a `plot_range` FEBio
+  would apply. Reported as not followed, and the run proceeds: `OUTPUT_MINOR_ITRS`, `output_stride`
+  other than 1. A name without a producer is "not written" in the coverage report, and the run
+  proceeds.
 
 ## 2. From a State to a file
 
@@ -46,7 +47,8 @@ first step is activated, whatever those settings.
 
 The run (`analysis/steps.py`, `run`) selects `Results.states` and `Results.log_states` by these
 rules; the single-step runner (`compiled.py`, `analysis/static.py`) follows the same levels. The
-States kept for a restart or the adjoint are every converged time step whatever the level.
+States kept for a restart or the adjoint are every converged time step whatever the level, except under `PLOT_MUST_POINTS`, which keeps time
+zero and the must points.
 `Results.iterations` holds the iterations of every time step, for `tools/measure_newton.py` and
 `tools/suite_scoreboard.py`. `tests/test_output_levels.py` compares the `bk_levels_*` cases of
 `generate_tpvr_readers.py` (readers for the model repository's project 152 inputs) with FEBio.
@@ -58,29 +60,18 @@ refuses one FEBio would apply (`tests/test_plot_range.py`).
 ### 3.1 Plot variables
 
 Type and format are FEBio's, read from each class's constructor in `FEBioMech/FEBioMechPlot.h` and
-checked against a FEBio 4.13.0 plot file (`tests/test_output_registry.py`). The open mitral closure
-input requests the first eight rows and `discrete element force`; file 3599 of model repository
-project 152 requests the first eight and `reaction forces`.
+checked against a FEBio 4.13.0 plot file (`tests/test_output_registry.py`). The 42 variables are in
+`output/registry.py`, each with its FEBio class, type, format and a comment on its producer. Nodal:
+displacement, reaction forces, nodal velocity and acceleration, rotation. Element means: stress,
+strains, relative volume, energies, velocity. Per facet: contact gap, pressure, traction. One per
+surface or rigid part (`FMT_REGION`): contact area and force, surface reaction force, ten rigid
+variables. Plus the spring, truss and beam domain variables. `shell thickness` at time zero is the
+input's thickness.
 
-| Plot variable | Per | Produced by |
-| --- | --- | --- |
-| `displacement` | node | The State |
-| `stress`, `relative volume` | element | Means over the points; solids and shells |
-| `Lagrange strain` | element | Brick domain (hex8, penta6, tet4, shells); not for solids through `warp.fem` |
-| `shell thickness` | element node | Current director length; the input's thickness at time zero |
-| `contact gap`, `contact pressure` | facet | The contact term (sections 3.2, 3.10) |
-| `contact traction` | facet | The contact term (sections 3.7, 3.10) |
-| `contact area`, `contact force` | surface | The contact term |
-| `reaction forces` | node | Minus the internal force at free and prescribed components, zero at fixed ones (`collect`) |
-| `surface reaction force` | surface | Sum of `reaction forces` over the surface's nodes |
-| `discrete element force`, and its `signed force`, `stretch`, `elongation`, `percent elongation`, `length`, `direction` | spring | Spring domain |
-| `truss stretch` | element | Truss domain |
-| `right stretch` | element | Mean over the points of U |
-| `nodal velocity`, `nodal acceleration` | node | The State |
-| `rotation` and four beam variables | node, element | Beam domain ([beams.md](beams.md)) |
-| `element strain energy`, `strain energy density` | element | Section 3.6 |
-| `velocity`, `acceleration` | element | Section 3.9 |
-| Ten rigid body variables | body | Section 3.7 |
+The open mitral closure input asks for `displacement`, `stress`, `relative volume`, `Lagrange
+strain`, `shell thickness`, `contact gap`, `contact pressure` and `discrete element force`; file
+3599 of model repository project 152 for the same seven without the spring force, plus `reaction
+forces`.
 
 Followed from FEBio's file:
 
@@ -116,7 +107,8 @@ points and pairs, so its values are not FEBio's.
 Two areas are kept: `results.surface[surface]["contact area"]`, FEBio's, which is written; and
 `results.contact[interface]["reference contact area"]`, reference areas over both surfaces, the
 limit of the soft area of `contact/objectives.py`. The mitral closure's areas against FEBio's are in
-[contact_in_run.md](contact_in_run.md), section 8.
+[contact_in_run.md](contact_in_run.md), section 8; open: with `contact="febio-4.13"` the area written here,
+from current areas as FEBio's, is 93.9 against FEBio's 89.7, and the difference is not explained.
 
 ### 3.3 Log data
 
@@ -143,8 +135,12 @@ names:
   closed form (`mat3ds::exact_eigen`).
 - **`discrete element force` is the signed scalar**; the plot variable is the vector. `effective
   stress` is the von Mises norm of the mean stress. `J` of a linear truss is 1.
-- **A spring of zero length has FEBio's unguarded values**, inf and NaN included; FEBio prints
-  `-nan` where this code prints `nan` (`tests/test_spring_outputs_and_gradients.py`).
+- **A spring of zero length has FEBio's unguarded values.** FEBio guards zero current length in its
+  stiffness only; its plot and log variables use the node positions unguarded
+  (`FEBioMechPlot.cpp`, `FEBioMechData.cpp`). A collapsed spring has length 0, elongation -L0,
+  stretch 0, percent elongation -1, direction (0, 0, 0); one of zero rest length a stretch of inf,
+  NaN while its length is zero too. FEBio prints `-nan` where this code prints `nan`
+  (`tests/test_spring_outputs_and_gradients.py`).
 - **`contact_traction` (face data) is not the plot variable**: the stress of the solid element under
   the facet times the normal (`FEContactSurface::GetSurfaceTraction`), zero on a shell or rigid
   facet, as built; refused on a facet of a solid part.
@@ -152,7 +148,7 @@ names:
 | Record | Names |
 | --- | --- |
 | `node_data` | `x`, `ux`, `vx`, `ax`, `Rx` and their `y`, `z` |
-| `element_data` | `sx` to `sxz`, `s1` to `s3`, `Ex` to `Exz`, `E1` to `E3`, `Ux` to `Uxz`, `Fxx` to `Fzz`, `x`, `y`, `z`, `J`, `sed`, `devsed`, `effective stress`, `discrete element force`, `elongation`, `stretch` |
+| `element_data` | `sx` to `sxz`, `s1` to `s3`, `Ex` to `Exz`, `E1` to `E3`, `Ux` to `Uxz`, `Fxx` to `Fzz`, `x`, `y`, `z`, `J`, `sed`, `devsed`, `effective stress`, `discrete element force`, `discrete element elongation`, `discrete element stretch` |
 | `face_data` | `contact gap`, `contact pressure`, `contact_traction` (`.x`, `.y`, `.z`, `.norm`) |
 | `surface_data` | `contact area` |
 | `rigid_body_data`, `rigid_connector_data` | Section 3.7 |
@@ -204,9 +200,16 @@ Read at `e4df3f8`: the plot classes of `FEBioMech/FEBioMechModule.cpp`, their `S
   (`_writeIntegratedElementValueT`, `FESSIShellDomain.cpp`); `sed` and `devsed` (the deviatoric
   energy of an uncoupled material, 0 for any other). `strain energy density` is listed with no
   value for a shell part: its `Save` returns false for a domain that is not solid.
-- **Not written**: `shell strain`, `shell relative volume`, the directors, `shell displacement`,
-  the top and bottom face values, `deviatoric strain energy density`, `specific strain energy`,
-  and `current element strain energy` (the integral of `m_Wt`, set only at alpha_f 1/2).
+- **Not written**, with FEBio's definitions:
+  - `shell strain`, `shell relative volume`: the same numbers as `Lagrange strain` and `relative
+    volume` for these domains (the EAS and ANS domains write their own `m_E`);
+  - `shell director`: per element node, `d0 + u - s`; `nodal shell director`: `FENode::m_dt`;
+    `shell displacement`: the `sx`, `sy`, `sz` degrees of freedom;
+  - `shell top` and `bottom` `stress` and `strain`: extrapolated linearly from the two points
+    through the thickness to the face (`writeShellElementValues`), then the mid-surface mean; their
+    four `nodal` forms projected to the nodes (`writeShellNodalProjectedElementValues`);
+  - `deviatoric strain energy density`, `specific strain energy`; `current element strain energy`,
+    the integral of `m_Wt`, set only at alpha_f 1/2.
 
 FEBio's `StrainEnergyDensity` is 0 for `viscoelastic` (`FEViscoElasticMaterial.h`) and `prestrain
 elastic` (the base class), and so it is here, although this code defines an energy for `prestrain
@@ -229,11 +232,11 @@ Read in FEBio develop at `a2a2bda` (`FEBioMechPlot.cpp`, `FERigidBody.cpp`, `FEB
 `FECore/FEMesh.cpp`); built in `output/rigid_data.py`; compared with that build on the `ou_*` cases
 (`tests/test_clip_outputs.py`).
 
-- **Plot, one vector per body**: `rigid position` (center of mass), `rigid velocity`, `rigid
+- **Plot, one vector per rigid part** (that of its body): `rigid position` (center of mass), `rigid velocity`, `rigid
   acceleration`, `rigid angular position` and `rigid rotation vector` (both the rotation vector),
   `rigid angular velocity`, `rigid angular acceleration`, `Euler angle` (unwrapped once per output
   state, where FEBio unwraps at every update), `rigid force` and `rigid torque` (the reaction).
-- **Log**: `rigid_body_data`, 40 names `x` ... `EulerZ`, items the material IDs;
+- **Log**: `rigid_body_data`, 40 names `x` ... `R33`, items the material IDs;
   `rigid_connector_data`, 12 names `RCFx` ... `RCthz`, items the places among the nonlinear
   constraints, refused for a model with a Constraints section.
 - **`contact traction`** (plot): compared for `contact potential`, `sticky` and frictionless
@@ -276,9 +279,17 @@ Read in FEBio develop at `a2a2bda`: `FELogElemDeformationGradientXX`, `FELogElem
   dynamic one.
 - **`strain energy density`**: the log's `sed`, on solid parts only.
 
-Followed: a rigid part's points are never updated (`FERigidSolidDomain::Update`), so its F is the
-identity and its position the reference one; at time zero no update has run; a linear truss never
-sets `m_F`. Not built: F and position on a beam or spring, where FEBio has values; such a record is
+Followed:
+
+- a rigid part's points are never updated (`FERigidSolidDomain::Update`): F the identity, position
+  the reference one;
+- `m_v`, `m_a` are set only when `m_update_dynamic` is on, a dynamic step;
+- `FELinearTrussDomain::Update` sets `m_rt`, `m_v`, `m_a` and never `m_F` or `m_J`: F the identity,
+  `J` 1, position the middle of the ends;
+- at time zero no update has run, and a shell's position is that of `CreateMaterialPointData`, the
+  mean of its nodes, not of its points through the thickness.
+
+Not built: F and position on a beam or spring, where FEBio has values; such a record is
 not written. Solids through `warp.fem` have none of these. Compared on the `oe_` cases and suite
 `dy10`, `dy14` (`tests/test_element_outputs.py`). **Gradient**: F and position are kernels with
 declared inputs and outputs, as the strain is (`tests/test_strain_and_contact_output.py`
@@ -316,7 +327,8 @@ files of the inputs of [shape_enforcement.md](shape_enforcement.md), section 7).
 - **Every kept state collects every output the terms hold**, asked for or not, since the cost is
   small ([finding](../../findings/2026-11-29_output-collecting-cost.md)).
 - **Unknown names** are listed by the coverage report as "not written" and the run proceeds.
-- **The registry, the writers and the coverage report need only NumPy**, not Warp.
+- **The registry, the writers and the coverage report need only NumPy** (and h5py for VTKHDF), not
+  Warp.
 
 
 ## 5. Decision points

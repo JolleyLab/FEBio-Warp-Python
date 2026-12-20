@@ -8,7 +8,7 @@ FEBio (our reading of FEBioModel::Write, FEBioLib/FEBioModel.cpp, at e4df3f8)
     time stepper every converged step is written, and the initial state too.
 
 Seen with the pinned build (FEBio 4.13.0 from source at e4df3f8, GCC 11.5,
-no MKL; November 30, 2026) on `vl_fold_truss_chords` of
+no MKL) on `vl_fold_truss_chords` of
 references/small_problems (60 steps of 1e-4) with these lines added to its
 <Control>; the states are those of FEBio's plot file:
 

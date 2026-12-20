@@ -25,7 +25,7 @@ Pardiso at e4df3f8:
     se_al_plot_patch_to_target  se_al_patch_to_target with them (augmented,
                                 `smooth_aug` 0, `tolerance` 0.1)
 
-FEBio's plot file is in single precision. Measured December 8, 2026 on CPU:
+FEBio's plot file is in single precision. Measured on CPU:
 the penalty form within 2e-8 of the largest value of each variable (the
 contact force the same in single precision); the augmented form within
 3e-7, which is the agreement of the run itself (the iterates differ,
@@ -148,7 +148,7 @@ class NodalForce(unittest.TestCase):
         # entry and not bit for bit: the residual is summed into the nodes
         # by atomic adds, whose order on a GPU changes from run to run, so an
         # entry can move in its last bit (8 of 657 entries by 3.6e-15 of 15,
-        # in 1 run of 30 on a Quadro RTX 8000; Handoff BG5). The override
+        # in 1 run of 30 on a Quadro RTX 8000). The override
         # that is not the default (the augmented test below) differs by more
         # than 1e-3 of the largest entry.
         default = Term.nodal_force(term, last)

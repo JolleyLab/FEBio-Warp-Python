@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Outputs of the material points against FEBio develop (Handoff AG, piece AG1).
+"""Outputs of the material points against FEBio develop.
 
 What is checked (docs/design/output.md, sections 3.1 and 3.3):
 
