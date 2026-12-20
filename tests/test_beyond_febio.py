@@ -30,8 +30,9 @@ REGISTER = ROOT / "docs" / "design" / "beyond_febio.md"
 
 #: Values of a choice that are not FEBio's and are not additions either:
 #: another form of something FEBio has or had (the stiffness of 4.13.0 for
-#: mass damping and the slide-line), listed in docs/design/deviations.md,
-#: section 0. A new entry here needs a row there.
+#: mass damping and the slide-line), listed in the table of
+#: docs/design/deviations.md, section 0, which tools/render_registers.py
+#: generates. A new entry here needs its clause there (`Choice.brief`).
 OTHER_FORMS = {
     ("contact", "febio-4.13"),
     ("damping_tangent", "febio-4.13"),
@@ -76,6 +77,10 @@ class RegisterTests(unittest.TestCase):
         # Names are looked for in the rows of the table, not anywhere on the page.
         cls.text = "\n".join(" | ".join(row) for row in cls.rows)
         cls.deviations = (ROOT / "docs" / "design" / "deviations.md").read_text()
+        # The rows of the generated table of deviations.md, section 0, by argument.
+        cls.defaults = {
+            m.group(1): m.group(0) for m in re.finditer(r"^\| [^|]+ \| `(\w+)`, `--[\w-]+` \|.*$", cls.deviations, re.M)
+        }
 
     def test_the_table_has_its_columns(self):
         self.assertEqual(self.header, COLUMNS)
@@ -112,7 +117,8 @@ class RegisterTests(unittest.TestCase):
                     continue
                 with self.subTest(argument=c.argument, value=value):
                     if (c.argument, value) in OTHER_FORMS:
-                        self.assertTrue(f"`{c.argument}`" in self.deviations, "no row in deviations.md, section 0")
+                        row = self.defaults.get(c.argument, "")
+                        self.assertTrue(f'`"{value}"`:' in row, "no clause in deviations.md, section 0")
                     else:
                         self.assertTrue(f'`{c.argument}="{value}"`' in self.text, MISSING)
 
