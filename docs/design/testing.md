@@ -160,6 +160,8 @@ A change to documents, comments or tests only runs pre-commit and the `ci` tier,
 
 The final run is made once. A review fix after it follows the second row; it does not start the final run again unless it reaches shared code.
 
+A change to the sequence of the cuDSS solvers, or a move of the Warp, cuDSS, nvmath-python or CuPy pin, also takes rule 5 of [linear_solve.md](linear_solve.md), "Rules for every cuDSS solver": the read-back test, and the applications timed alone against the previous commit with analysis seconds and counts.
+
 ### 8.2 A run that counts
 
 A comprehensive run counts toward a merge when the FEBio test suite (`FEBIO_TEST_SUITE`) and the model repository (`FEBIO_MODEL_REPOSITORY`) were found and, on a GPU, cuDSS was installed (the `gpu` extra). Without them the tests that need them are skipped, and the run is a smaller one under the same name. The runner names what it found in the header line (TT8), and `--require-data` stops a run that would not count before any test runs; use it for every run that is to count. A whole round is one command: `--devices cpu,cuda:0,cuda:1` runs the tier on the CPU and on both GPUs at once, each device in a process of its own, the CPU every module and the GPUs a share each, split by module and balanced by the seconds of an earlier `--times` file (`--balance`; without one, by the number of tests), and ends with one line for all of them (TT10). FEBio Studio's `fbs` reader is reported in the header and not required: only `tests/test_febio_studio_plot_files.py` reads it, and its three classes skip without it. The line `skipped:` at the end gives the skips by reason, so a reviewer can see what the run left out.

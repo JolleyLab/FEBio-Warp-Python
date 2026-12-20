@@ -146,6 +146,17 @@ def main(argv=None):
     for line in said:
         print(line)
     linear_solver = run_file.linear_solver if run_file is not None else "auto"
+    # The precision of a cuDSS solver's factors of the forward run, from the
+    # run file (FP64 by default); the gradients after it are solved with the
+    # module's setting, FP64 unless changed.
+    factor_dtype = (run_file.factor_dtype if run_file is not None else None) or "float64"
+    refine = (
+        run_file.refine
+        if run_file is not None and run_file.refine is not None
+        else 1
+        if factor_dtype == "float32"
+        else 0
+    )
     chosen = dict(PRESETS[preset])
     if run_file is not None:
         chosen.update(run_file.choices)
@@ -167,6 +178,8 @@ def main(argv=None):
         "tol": args.tol,
         "control": control,
         "linear_solver": linear_solver,
+        "factor_dtype": factor_dtype,
+        "refine": refine,
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,
@@ -188,7 +201,9 @@ def main(argv=None):
     info["moved"] = args.move
 
     t0 = time.time()
-    results, states = run(system, keep_states=True, linear_solver=linear_solver)
+    results, states = run(
+        system, keep_states=True, linear_solver=linear_solver, factor_dtype=factor_dtype, refine=refine
+    )
     wp.synchronize()
     info["forward s"] = time.time() - t0
     info["time steps"] = len(states) - 1

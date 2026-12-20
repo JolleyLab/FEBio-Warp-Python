@@ -45,15 +45,19 @@ Differentiation
     tangent of the converged state, by whichever method (decision S1 of
     docs/design/sensitivity.md).
 
+Precision
+    FP32 factors with FP64 residuals, refinement and backward error test
+    (cudss.FACTOR_DTYPE, cudss.REFINE) are a choice of a run here as in
+    cudss.py, for every method of this file. With "cudss-reuse" the factors
+    precondition GMRES, whose solution is tested in FP64 against the
+    current matrix as in FP64.
+
 Not here
-    The transpose solve from the same factors; single precision factors
-    with double precision residuals.
+    The transpose solve from the same factors.
 """
 
 from __future__ import annotations
 
-import glob
-import os
 import time
 
 import numpy as np
@@ -106,7 +110,7 @@ STATS = {
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for the one of cudss.SETTINGS (DEFAULT); and the host threads it
 #: may use. The matching is cudss.MATCHING, shared with cudss.py; every
-#: other setting is pinned by cudss.pin_settings.
+#: other setting is pinned by cudss.pin_settings (through cudss.make_solver).
 REORDERING = None
 HOST_THREADS = None
 #: Krylov iterations of a reused solve above which the next solve factors
@@ -118,16 +122,6 @@ STALE = 6
 #: public FINESSE HLHS input it cut the analyses from 129 to 83 but made the
 #: union 2.5 times larger, and the run slower (56 s against 53 s).
 PAD_NEIGHBOURS = False
-
-
-def _threading_layer():
-    """Path of cuDSS's OpenMP threading layer beside nvmath-python, or None.
-    Without it cuDSS plans on one thread and says so."""
-    import nvmath
-
-    site = os.path.dirname(os.path.dirname(nvmath.__file__))
-    found = sorted(glob.glob(os.path.join(site, "nvidia", "cu*", "lib", "libcudss_mtlayer_gomp.so*")))
-    return found[0] if found else None
 
 
 def _scalar_pattern(cp, n, off, col):
@@ -156,17 +150,31 @@ def _scalar_pattern(cp, n, off, col):
     return indptr, indices, gather
 
 
-class PaddedCudssSolver:
+class PaddedCudssSolver(cudss.FactorOptions):
     """One system size on one device: the union pattern, its analysis, the
     current factors, and the matrix those factors belong to. A call that
     fails (`factor`, `back_solve`, `back_solve_many`, `solve`) drops the
-    solver from the cache, as cudss.py does (cudss.discard)."""
+    solver from the cache that keeps it, as cudss.py does (cudss.discard).
 
-    def __init__(self, n: int, device):
+    Args:
+        n: Block rows of the systems.
+        device: The CUDA device.
+        symmetric: The symmetric indefinite type (LDL^T) in place of
+            GENERAL, for symmetric matrices only (cudss.check_symmetry).
+        factor_dtype: "float64" or "float32"; cudss.FACTOR_DTYPE where not
+            given.
+        refine: Steps of refinement of every back-solve, 0 or 1;
+            cudss.REFINE where not given.
+    """
+
+    def __init__(
+        self, n: int, device, symmetric: bool = False, factor_dtype: str | None = None, refine: int | None = None
+    ):
         cp, csp, nsa = _modules()
         if not device.is_cuda:
             raise CudssUnavailable('the "cudss" linear solvers run on a CUDA device')
         self.cp, self.csp, self.nsa = cp, csp, nsa
+        self._set_factor_options(symmetric, factor_dtype, refine)
         self.n = n
         self.device = device
         self.keys = None  # sorted block keys row * n + column of the union
@@ -198,7 +206,7 @@ class PaddedCudssSolver:
 
     def _plan(self, keys):
         """A new analysis for the union pattern `keys`."""
-        cp, csp, nsa = self.cp, self.csp, self.nsa
+        cp, csp = self.cp, self.csp
         if self.solver is not None:
             self.solver.free()
             self.solver = None
@@ -219,15 +227,10 @@ class PaddedCudssSolver:
         # current one, which the Krylov solve multiplies with.
         self.factored_matrix = csp.csr_matrix((data, indices, indptr), shape=(3 * self.n, 3 * self.n))
         self.current = csp.csr_matrix((data.copy(), indices, indptr), shape=(3 * self.n, 3 * self.n))
-        self.rhs = cp.zeros(3 * self.n, dtype=cp.float64)
         self._check_views, self._check_out = {}, {}
-        options = nsa.DirectSolverOptions(
-            sparse_system_type=nsa.DirectSolverMatrixType.GENERAL,
-            blocking=True,
-            multithreading_lib=_threading_layer(),
-        )
-        self.solver = nsa.DirectSolver(self.factored_matrix, self.rhs, options=options, execution=nsa.ExecutionCUDA())
-        cudss.pin_settings(self.solver, REORDERING, HOST_THREADS)
+        # The FP64 `factored_matrix` is the one tested against; the solver
+        # factors it, or a float32 copy of it (cudss.FactorOptions).
+        self._make_solver(self.factored_matrix, REORDERING, HOST_THREADS)
         # The analysis itself is run by `_load`, once the values are in.
         self.planned = False
         self.factored = False
@@ -273,7 +276,9 @@ class PaddedCudssSolver:
             # scaling are kept for every factorization), so it sees the
             # matrix as it will be factored: S M S (cudss.scale_held).
             self.factored_matrix.data[...] = self.current.data
+            cudss.check_symmetry(self, self.factored_matrix, force=True)
             cudss.scale_held(self, self.factored_matrix)
+            self._to_factors()
             t = time.perf_counter()
             self.solver.plan()
             cp.cuda.Stream.null.synchronize()
@@ -287,7 +292,9 @@ class PaddedCudssSolver:
     def _factor(self) -> None:
         # The factors are of S M S, with the scaling of these values.
         self.factored_matrix.data[...] = self.current.data
+        cudss.check_symmetry(self, self.factored_matrix)
         cudss.scale_held(self, self.factored_matrix)
+        self._to_factors()
         t = time.perf_counter()
         self.solver.factorize()
         self.cp.cuda.Stream.null.synchronize()
@@ -305,10 +312,7 @@ class PaddedCudssSolver:
         (`factored_matrix`, cudss.scale_held): y of (S M S) y = s r passes
         the backward error test against it (cudss.check), or raises
         CudssNumericalError, and s y is returned, unscaled."""
-        self.rhs[...] = r * self.scale
-        y = self.solver.solve()
-        cudss.check(self, self.factored_matrix, y, self.rhs)
-        return y * self.scale
+        return cudss.solve_held(self, r * self.scale) * self.scale
 
     def _check_krylov(self, x, b) -> None:
         """The Krylov solution x of A x = b against the current A: finite, and
@@ -335,7 +339,7 @@ class PaddedCudssSolver:
         by this call or by `solve`. Returns their generation number."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
             t = time.perf_counter()
             self._load(A)
             STATS["seconds_load"] += time.perf_counter() - t
@@ -346,7 +350,7 @@ class PaddedCudssSolver:
         """x with A x = b for the A last factored (FEBio: BackSolve)."""
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
             return self._finish(self._substitute(cp.asarray(b).reshape(-1)))
 
     def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
@@ -357,7 +361,8 @@ class PaddedCudssSolver:
         k = B.shape[0]
         wp.synchronize_device(self.device)
         out = wp.empty((k, self.n), dtype=wp.vec3d, device=self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
+            cudss.check_symmetry(self, self.factored_matrix, force=True)
             cudss.solve_columns(
                 self, cp.asarray(B).reshape(k, 3 * self.n), cp.asarray(out).reshape(k, 3 * self.n), chunk
             )
@@ -367,7 +372,7 @@ class PaddedCudssSolver:
     def solve(self, A, b: wp.array, reuse: bool) -> wp.array:
         cp = self.cp
         wp.synchronize_device(self.device)
-        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self, _SOLVERS):
+        with cp.cuda.Device(self.device.ordinal), cudss.discarded_on_failure(self):
             t = time.perf_counter()
             self._load(A)
             STATS["seconds_load"] += time.perf_counter() - t
@@ -447,7 +452,7 @@ class PaddedCudssSolver:
         # dropped after a failure (cudss.discard) is closed in the middle of
         # a run, where a valve-size pattern's arrays would otherwise stay
         # in the pool while cuDSS and Warp allocate outside it.
-        self.blocks = self.factored_matrix = self.current = self.gather = self.structure = None
+        self.blocks = self.factored_matrix = self.factor_matrix = self.current = self.gather = self.structure = None
         self.rhs = self.keys = self.scale = None
         # The views of the scaling point at memory freed with it.
         self._scale_view = self._scale_step = self._scale_step_view = None
@@ -510,14 +515,14 @@ _SOLVERS: dict = {}
 def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     """The solver for the device and size of A, made at the first call: the
     grow-only one, or with lazy=True the lazy one ("cudss-lazy"); one per
-    setting it was made with as well (cudss.MATCHING, cudss.DETERMINISTIC,
-    appended to the key: warp_linear.drop_cudss_solvers reads its first two
-    entries)."""
-    key = (A.values.device.alias, A.nrow, lazy, cudss.MATCHING, cudss.DETERMINISTIC)
+    setting it was made with as well (cudss.settings_key, appended to the
+    key: warp_linear.drop_cudss_solvers reads its first two entries)."""
+    key = (A.values.device.alias, A.nrow, lazy, *cudss.settings_key())
     solver = _SOLVERS.get(key)
     if solver is None:
         kind = LazyCudssSolver if lazy else PaddedCudssSolver
         solver = _SOLVERS[key] = kind(A.nrow, A.values.device)
+        solver.registry = _SOLVERS
     return solver
 
 

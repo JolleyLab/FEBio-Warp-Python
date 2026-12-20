@@ -13,17 +13,41 @@ read back on December 19, 2026, from cuDSS 1.0.0 (nvidia-cudss-cu13
 holds cuDSS's own defaults but for the matching. A new cuDSS or
 nvmath-python release that changes a default, or adds a parameter, fails
 here until the table and docs/design/linear_solve.md say what it is.
+
+The same read-back is made for FP32 factors (the pivot epsilon 1e-5) and the
+symmetric type (no parameter differs), through `cudss.assert_pinned` as
+well, which a class of another package calls on its own solvers; a subclass
+of each solver class here stands for such a class. One source test checks
+that nvmath-python's constructor is called in `cudss.make_solver` only.
+
+    options  a solver class built on cudss_reuse.PaddedCudssSolver outside
+             the package (`Outside`, with a cache of its own), with each of
+             its options: LU and LDL^T (symmetric), FP64 and FP32 factors.
+             Each solves the thin shell's tangent (symmetric to 5e-17) and
+             passes its test; each refuses a zero row with a right-hand side
+             that is not zero, and is dropped from its own cache; each
+             solves the tangent times 1e-14; each serves the regular matrix
+             from an analysis made on the singular one, with one analysis
+             (the behaviour checks of docs/design/linear_solve.md, "Rules
+             for every cuDSS solver", rule 4; written first on a branch of
+             the same date and brought here)
 """
 
+import ast
+import pathlib
 import unittest
+import warnings
 
 import numpy as np
 import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_cudss_failure import METHODS, Matrices, close, forget_solvers, kept, needs_cudss
-from test_cudss_guard import DIRECT, matching, shell_matrix
+from test_cudss_guard import DIRECT, matching, shell_matrix, with_values
 
-from febio_warp.solvers.linear.warp_linear import factor
+from febio_warp.solvers.linear.cudss import CudssNumericalError
+from febio_warp.solvers.linear.warp_linear import cudss_factors, factor
+
+SOURCE = pathlib.Path(__file__).resolve().parents[1] / "src" / "febio_warp"
 
 #: The configuration read back from a factored solver. DEVICE_INDICES reads
 #: 0 on either card (measured on cuda:0 and cuda:1): one device, the one the
@@ -102,6 +126,62 @@ class PinnedSettings(unittest.TestCase):
                 forget_solvers()
                 self.compare(self.read(method), expected())
 
+    def test_fp32_factors_read_back_the_table_with_their_pivot_epsilon(self):
+        from febio_warp.solvers.linear import cudss
+
+        for method in DIRECT:
+            for refine in (0, 1):
+                with self.subTest(method=method, refine=refine), cudss_factors("float32", refine):
+                    forget_solvers()
+                    held = factor(self.A, method)
+                    held.back_solve(self.b)
+                    from febio_warp.solvers.linear import _cudss_backend
+
+                    self.compare(_cudss_backend.read_config(held.solver.solver), expected(PIVOT_EPSILON=1.0e-5))
+                    cudss.assert_pinned(held.solver.solver)
+
+    def test_a_subclass_of_each_class_reads_back_the_table(self):
+        """A class of another package built on these (a subclass with its
+        own options) is held by the same table and by cudss.assert_pinned:
+        GENERAL and SYMMETRIC, FP64 and FP32."""
+        from febio_warp.solvers.linear import _cudss_backend, cudss, cudss_reuse
+
+        class Cudss(cudss.CudssSolver):
+            pass
+
+        class Padded(cudss_reuse.PaddedCudssSolver):
+            pass
+
+        class Lazy(cudss_reuse.LazyCudssSolver):
+            pass
+
+        def made(kind, **options):
+            if kind is Cudss:
+                return Cudss(self.A, **options)
+            return kind(self.A.nrow, self.A.values.device, **options)
+
+        for kind in (Cudss, Padded, Lazy):
+            for symmetric in (False, True):
+                for factor_dtype, epsilon in (("float64", 1.0e-13), ("float32", 1.0e-5)):
+                    with self.subTest(kind=kind.__name__, symmetric=symmetric, factor_dtype=factor_dtype):
+                        solver = made(kind, symmetric=symmetric, factor_dtype=factor_dtype)
+                        try:
+                            solver.factor(self.A)
+                            solver.back_solve(self.b)
+                            self.compare(_cudss_backend.read_config(solver.solver), expected(PIVOT_EPSILON=epsilon))
+                            cudss.assert_pinned(solver.solver)
+                            self.assertEqual(solver.solver.pinned["symmetric"], symmetric)
+                        finally:
+                            solver.close()
+
+    def test_assert_pinned_refuses_a_setting_changed_after_the_pin(self):
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        held = factor(self.A, "cudss")
+        _cudss_backend.set_config(held.solver.solver, "PIVOT_THRESHOLD", 0.5)
+        with self.assertRaisesRegex(AssertionError, "PIVOT_THRESHOLD reads 0.5"):
+            cudss.assert_pinned(held.solver.solver)
+
     def test_a_matching_of_another_name_is_refused_by_name(self):
         from febio_warp.solvers.linear import cudss
 
@@ -126,15 +206,18 @@ class PinnedSettings(unittest.TestCase):
             cudss_reuse.REORDERING = before
 
     def test_a_solver_of_other_settings_is_not_handed_out(self):
-        """A solver is kept per matching and deterministic mode as well as
-        per device and size (cudss.solver_for, cudss_reuse.solver_for):
-        changing either gives a new solver, made with the new setting, and
-        changing it back gives the first again."""
+        """A solver is kept per setting of cudss.settings_key (the matching,
+        the deterministic mode, the precision of the factors and the
+        refinement) as well as per device and size (cudss.solver_for,
+        cudss_reuse.solver_for): changing one gives a new solver, made with
+        the new setting, and changing it back gives the first again."""
         from febio_warp.solvers.linear import _cudss_backend, cudss
 
         settings = (
             ("MATCHING", "NONE", "AUTO", "MATCHING_ALG", 6),
             ("DETERMINISTIC", False, True, "DETERMINISTIC_MODE", 1),
+            ("FACTOR_DTYPE", "float64", "float32", "PIVOT_EPSILON", 1.0e-5),
+            ("REFINE", 0, 1, "PIVOT_EPSILON", 1.0e-13),
         )
         for method in DIRECT:
             for name, first, other, parameter, value in settings:
@@ -148,8 +231,207 @@ class PinnedSettings(unittest.TestCase):
                     finally:
                         setattr(cudss, name, first)
                     self.assertIsNot(changed, held)
-                    self.assertEqual(_cudss_backend.read_config(changed.solver)[parameter], value)
+                    if name in ("FACTOR_DTYPE", "REFINE"):
+                        self.assertEqual(getattr(changed, name.lower()), other)
+                    np.testing.assert_allclose(_cudss_backend.read_config(changed.solver)[parameter], value, rtol=1e-12)
                     self.assertIs(factor(self.A, method).solver, held)
+
+
+@needs_cudss
+class Registry(unittest.TestCase):
+    """A solver is discarded from the registry that keeps it, set on the
+    solver (`solver.registry`): the open caches, or one of another package."""
+
+    def test_a_failure_discards_from_the_solvers_own_registry(self):
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+
+        A, _ = shell_matrix()
+        for kind in ("cudss", "padded"):
+            with self.subTest(kind=kind):
+                own = {}
+                if kind == "cudss":
+                    solver = cudss.CudssSolver(A)
+                else:
+                    solver = cudss_reuse.PaddedCudssSolver(A.nrow, A.values.device)
+                solver.registry = own
+                own["mine"] = solver
+                with self.assertRaises(RuntimeError), cudss.discarded_on_failure(solver):
+                    raise RuntimeError("a failed factorization")
+                self.assertEqual(own, {})
+                self.assertEqual(solver.generation, -1)
+
+    def test_the_open_caches_set_it(self):
+        from febio_warp.solvers.linear import cudss, cudss_reuse
+
+        forget_solvers()
+        A, _ = shell_matrix()
+        self.assertIs(factor(A, "cudss").solver.registry, cudss._SOLVERS)
+        self.assertIs(factor(A, "cudss-lazy").solver.registry, cudss_reuse._SOLVERS)
+        forget_solvers()
+
+
+#: The cuDSS solution against the host solve, relative to the largest entry.
+FORWARD = 1e-8
+#: LU and LDL^T, in FP64 and FP32.
+OPTIONS = [(symmetric, dtype) for symmetric in (False, True) for dtype in ("float64", "float32")]
+
+
+def near(test, value, reference, what):
+    scale = np.abs(reference).max()
+    np.testing.assert_allclose(value, reference, rtol=0.0, atol=FORWARD * scale, err_msg=what)
+
+
+@needs_cudss
+class SolverOptions(unittest.TestCase):
+    """The behaviour checks, for each option of a class built outside the package."""
+
+    @classmethod
+    def setUpClass(cls):
+        import warp.sparse as wps
+
+        from febio_warp.solvers.linear import cudss_reuse
+
+        cls.A, system = shell_matrix()
+        cls.n = cls.A.nrow
+        rng = np.random.default_rng(3)
+        cls.b = wp.array(rng.standard_normal((cls.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        cls.host = factor(cls.A, "direct").back_solve(cls.b).numpy()
+        # Node 5's block row and column zeroed: symmetric and singular.
+        cls.singular = wps.bsr_copy(cls.A)
+        offsets, columns = cls.A.offsets.numpy(), cls.A.columns.numpy()
+        values = cls.A.values.numpy()
+        nnz = int(offsets[cls.n])
+        values[offsets[5] : offsets[6]] = 0.0
+        values[:nnz][columns[:nnz] == 5] = 0.0
+        cls.singular.values.assign(values)
+
+        class Outside(cudss_reuse.PaddedCudssSolver):
+            """A solver class built on the open one, as code outside the
+            package builds one: it adds nothing, and keeps its solvers in a
+            cache of its own."""
+
+        cls.Outside = Outside
+
+    def setUp(self):
+        forget_solvers()
+        self.cache = {}
+
+    def tearDown(self):
+        for solver in list(self.cache.values()):
+            solver.close()
+        forget_solvers()
+
+    def make(self, symmetric, dtype):
+        # refine=0: the measurements below are of FP32 factors without refinement.
+        solver = self.Outside(self.n, self.A.values.device, symmetric=symmetric, factor_dtype=dtype, refine=0)
+        solver.registry = self.cache
+        self.cache[("outside", symmetric, dtype)] = solver
+        return solver
+
+    def solve(self, solver, A):
+        solver.factor(A)
+        return solver.back_solve(self.b).numpy()
+
+    def test_each_option_solves_and_passes_its_test(self):
+        from febio_warp.solvers.linear import cudss
+
+        for symmetric, dtype in OPTIONS:
+            with self.subTest(symmetric=symmetric, dtype=dtype):
+                cudss.reset_stats()
+                x = self.solve(self.make(symmetric, dtype), self.A)
+                self.assertEqual(cudss.STATS["check_failures"], 0)
+                self.assertEqual(cudss.STATS["refined_solves"], 0)
+                if dtype == "float64":
+                    near(self, x, self.host, f"symmetric={symmetric}")
+                    self.assertLess(cudss.STATS["rowwise_max"], 1e-14)
+                else:
+                    # Measured 1.4e-7 and 1.7e-7, where the forward error,
+                    # which the test does not bound, is 0.45 and 0.27 of the
+                    # largest displacement (a condition number near 1e8).
+                    self.assertLess(cudss.STATS["rowwise_max"], 1e-6)
+
+    def test_a_zero_row_is_refused_and_the_solver_dropped(self):
+        for symmetric, dtype in OPTIONS:
+            with self.subTest(symmetric=symmetric, dtype=dtype):
+                solver = self.make(symmetric, dtype)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")  # the perturbed pivots (CudssPivotWarning)
+                    with self.assertRaisesRegex(CudssNumericalError, "backward error test"):
+                        self.solve(solver, self.singular)
+                self.assertEqual(self.cache, {})
+
+    def test_the_matrix_times_1e_minus_14_solves(self):
+        from febio_warp.solvers.linear import cudss
+
+        small = with_values(self.A, self.A.values.numpy() * 1e-14)
+        for symmetric, dtype in OPTIONS:
+            with self.subTest(symmetric=symmetric, dtype=dtype):
+                cudss.reset_stats()
+                x = self.solve(self.make(symmetric, dtype), small)
+                self.assertEqual(cudss.STATS["perturbed_factorizations"], 0)
+                self.assertEqual(cudss.STATS["check_failures"], 0)
+                if dtype == "float64":
+                    near(self, x * 1e-14, self.host, f"symmetric={symmetric}")
+
+    def test_an_analysis_on_the_singular_matrix_serves_the_regular_one(self):
+        from febio_warp.solvers.linear import cudss_reuse
+
+        for symmetric, dtype in OPTIONS:
+            with self.subTest(symmetric=symmetric, dtype=dtype):
+                solver = self.make(symmetric, dtype)
+                before = cudss_reuse.STATS["analyses"]
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    solver.factor(self.singular)
+                x = self.solve(solver, self.A)
+                self.assertEqual(cudss_reuse.STATS["analyses"] - before, 1)
+                if dtype == "float64":
+                    near(self, x, self.host, f"symmetric={symmetric}")
+
+    def test_options_out_of_range_are_refused(self):
+        for options in (dict(factor_dtype="float16"), dict(refine=-1), dict(refine=2), dict(refine=0.5)):
+            with self.subTest(**options), self.assertRaises(ValueError):
+                self.Outside(self.n, self.A.values.device, **options)
+
+
+def constructor_calls(root):
+    """(file, innermost function, line) of every call of a name or an
+    attribute `DirectSolver` in the Python files under `root`: for this
+    package, and for a package built on it."""
+
+    class Calls(ast.NodeVisitor):
+        def __init__(self, where):
+            self.where, self.stack, self.found = where, [None], []
+
+        def visit_FunctionDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Call(self, node):
+            if getattr(node.func, "attr", getattr(node.func, "id", None)) == "DirectSolver":
+                self.found.append((self.where, self.stack[-1], node.lineno))
+            self.generic_visit(node)
+
+    found = []
+    for path in sorted(pathlib.Path(root).rglob("*.py")):
+        calls = Calls(path.relative_to(root).as_posix())
+        calls.visit(ast.parse(path.read_text(encoding="utf-8")))
+        found += calls.found
+    return found
+
+
+class OneConstructor(unittest.TestCase):
+    """nvmath-python's DirectSolver is made in cudss.make_solver only, so
+    that no solver of this package skips the pinned settings. Runs anywhere."""
+
+    def test_direct_solver_is_made_in_make_solver_only(self):
+        calls = constructor_calls(SOURCE)
+        self.assertEqual(
+            [(where, function) for where, function, _ in calls], [("solvers/linear/cudss.py", "make_solver")]
+        )
 
 
 @needs_cudss
