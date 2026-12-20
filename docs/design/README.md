@@ -65,7 +65,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Prestrain constraints | [prestrain_constraints.md](prestrain_constraints.md) | [Decisions](prestrain_constraints.md#6-decision-points) | Built |
 | Patch planning: a flat template on a 3D suture line | [patch_planning.md](patch_planning.md) | [P1 to P5](patch_planning.md#5-decision-points) | Design only: gap survey and steps X1 to X5 |
 | Superelastic nitinol | [nitinol.md](nitinol.md) | [NT1 to NT10](nitinol.md#9-decision-points) | Built: history, its gradients, the uniaxial law on trusses and beams. Not started: the three-dimensional law on solids |
-| Elements: solids and shells | [elements.md](elements.md) | [E1 to E6](elements.md#7-decision-points) | Built |
+| Elements: solids and shells | [elements.md](elements.md) | [E1 to E8](elements.md#7-decision-points) | Built |
 | Trusses and springs, chordae | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points), [C12 to C14](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) | Built |
 | Beams | [beams.md](beams.md) | [BM1 to BM4](beams.md#7-decision-points) | Built: `linear-beam`, `invariant-beam`, fiber sections, contact of an edge with a surface. Design only: friction of a wire |
 | Contact: the laws and interfaces | [contact.md](contact.md) | [N1 to N7](contact.md#decision-points) | Built, in penalty forms |

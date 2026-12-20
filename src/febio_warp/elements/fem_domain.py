@@ -1,7 +1,5 @@
 """Solid domain built on warp.fem: hex8 and tet4.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
-
 Why this exists
     warp.fem already provides what a displacement-based solid element needs:
     the geometry (Hexmesh, Tetmesh), the trilinear and linear spaces, Gauss
@@ -9,9 +7,8 @@ Why this exists
     bilinear form to a block sparse matrix, in double precision, and it is
     differentiable under wp.Tape. This domain uses those pieces and adds only
     the two integrands. For hex8 and for tet4 it is an independent second
-    implementation next to BrickDomain, which is the default for both (tet4
-    since December 2, 2026; until then this was the only tet4): asked for
-    with build_system(model, solids="warp.fem"), and the cross-check of the
+    implementation next to BrickDomain, which is the default for both:
+    asked for with build_system(model, solids="warp.fem"), and the cross-check of the
     dedicated kernels in tests/test_run_path_fem.py and
     tests/test_tet4_dedicated.py.
 

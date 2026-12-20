@@ -16,8 +16,8 @@ domain type changed, sh_cf_<problem>_quad4_<eas|ans>_<t>_<h>. The references
 come from FEBio 4.13.0 at e4df3f8 (the pinned build).
 
 TABLE holds the ratio of FEBio's result to the closed form for each case on
-the three quad4 domains, as docs/design/elements.md (section 5, "EAS and ANS
-shells") prints it, to four decimals: the quantity of shell_closed_forms.json
+the three quad4 domains, to four decimals (docs/design/elements.md, section 5,
+"EAS and ANS shells", gives the reading): the quantity of shell_closed_forms.json
 at the last time step (the mean sigma_xx of the elements for the biaxial
 stretch; -uz at the tip or the centre otherwise). The test recomputes each
 ratio from the stored reference and holds it to the table. One case has no
