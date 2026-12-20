@@ -53,7 +53,8 @@ where this code has a form beside FEBio's (`analysis/choices.py`; `**FEBIO` give
 
 **Run files.** `febio_warp run` also takes a TOML run file (`runfile.py`): input (a path, or a
 model repository file with its sha256), preset, choices, device, solver, output, and `[control]`
-edits. It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
+edits; with `reference`, a FEBio plot file of the input, the run ends with the largest displacement
+difference at each time both hold (`compare_plot_files`). It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
 with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/test_runfile.py`.
 
 ## 3. One Newton iteration
@@ -142,8 +143,9 @@ is analysed once (`bsr_set_from_triplets` with `build_mapping`) and refilled aft
 on type. A kernel cannot throw, so `update` returns a status and `System.update` raises.
 
 **State apart from the model.** Time, `u`, step index, `dt`; dynamic fields; beam totals; history
-references; a restart record ([restart.md](restart.md), section 3). Per iterate only the status and a
-few inner products cross to the host.
+references; a restart record ([restart.md](restart.md), section 3). Per iterate only the status, a few inner
+products and, where a term sets them, the largest move (`R_out`) and rotation (the cap) cross to
+the host.
 
 ## 5. What is taken from Warp
 
@@ -191,7 +193,7 @@ more Newton iterations (`tests/test_run_path_pressure.py`). The reverse sweep: [
 
 | Test | Compares |
 | --- | --- |
-| `test_run_path.py` | Four small inputs against FEBio with each solver; the fixture; K = -dR/du; adjoint |
+| `test_run_path.py` | Four small inputs against FEBio with the direct solves; CG on one (on four in the comprehensive tier), BiCGSTAB and GMRES on two (comprehensive tier); the fixture; K = -dR/du; adjoint |
 | `test_run_path_pressure.py` | Closed form, FEBio, stiffness forms, gradients, the tape |
 | `test_run_path_fem.py` | `warp.fem` against dedicated and FEBio; tet4 force |
 | `test_run_path_checks.py` | Two domains with reactions; FEBio's auto stepper and its failures |
@@ -239,8 +241,9 @@ norms carry on. Here (rigid_bodies.md R4):
 ## 11. Limits
 
 - Refused at build: what the coverage report marks unsupported.
-- Read, not followed: the solver's storage settings (`symmetric_stiffness`, `equation_scheme`), listed
-  in the coverage report.
+- Read, not followed: `equation_scheme`, `equation_order`, `optimize_bw` (coverage report). The
+  solver's `symmetric_stiffness` is followed by the terms whose stiffness is not symmetric: Newton's
+  tangent mirrors the lower triangle, as FEBio's symmetric storage does.
 - `nonlinear="newton"` is full Newton: same solutions, other counts and step sequences.
 - References come from a source build of FEBio ([verification.md](verification.md)).
 

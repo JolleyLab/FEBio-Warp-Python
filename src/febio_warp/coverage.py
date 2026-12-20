@@ -95,12 +95,15 @@ SOLVER_IMPLEMENTED = {
     "lsmin",
     "lsiter",
     "ls_check_jacobians",
+    # Symmetric storage: the terms with a non-symmetric stiffness give Newton
+    # the lower triangle mirrored (contact/tied_elastic.py, sliding_pair.py,
+    # constraints/rigid_system.py, rigid_lock.py).
+    "symmetric_stiffness",
 }
 SOLVER_NO_EFFECT = {
-    "symmetric_stiffness": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "equation_scheme": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "equation_order": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
-    "optimize_bw": "linear solver settings; this draft uses Warp iterative solvers or a direct solve of its own",
+    "equation_scheme": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
+    "equation_order": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
+    "optimize_bw": "matrix storage and equation order of FEBio's linear solver; the solve here (cuDSS or a sparse LU by default, a Warp iterative method on request) orders the equations itself",
     "check_zero_diagonal": "not checked",
     "zero_diagonal_tol": "not checked",
     "force_partition": "single partition",

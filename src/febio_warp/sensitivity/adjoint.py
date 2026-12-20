@@ -364,7 +364,7 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
 
 
 def _active_tape():
-    # Warp 1.19 has no public way to ask whether a tape is recording.
+    # Warp 1.20.1 has no public way to ask whether a tape is recording.
     try:
         return wp._src.context.runtime.tape
     except AttributeError:
