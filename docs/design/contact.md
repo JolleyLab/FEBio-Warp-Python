@@ -4,7 +4,7 @@ Point-based contact for valve leaflets and self-expanding devices: an initial
 exploration, built on Kamensky et al. (2018) and FEBio's `FEContactPotential`.
 This page is the code map and the list of what is and is not equivalent to FEBio.
 
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
+**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 ## At a glance
 
@@ -626,8 +626,6 @@ Each row points to where the detail is. IDs follow the scheme of the design set 
 | N7 | Precision | Double throughout, or single for queries and later for kernels | Double for now; see decision T11 in the [materials note](materials.md) | Warp team | "Not yet implemented" below |
 
 For gradients: the pair list and the gates are selected in a separate step and never differentiated. `kc` per class receives gradients; `R_in`, `R_out`, `p` and the radius offsets are fixed model data.
-
-In the [work plan](work_plan.md) contact in a run is package W5, verified first on the FEBio test suite problem `co62`.
 
 ## Open question for review (Steve Maas and all)
 

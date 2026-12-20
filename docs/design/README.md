@@ -46,13 +46,11 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 
 | Page | What it is |
 |---|---|
-| [overview.md](overview.md) | How the pieces fit, and where the design follows FEBio and where it differs |
+| [overview.md](overview.md) | How the pieces fit, and where the design follows FEBio and where it differs; states [decision P1](overview.md#p1-how-a-new-term-enters-the-system), how a new term enters the system |
 | [open_questions.md](open_questions.md) | What is open and who is asked, on one page, kept current |
 | [deviations.md](deviations.md) | Where the code differs from FEBio, why, and how to get FEBio's behavior back |
 | [beyond_febio.md](beyond_febio.md) | What runs here and is not in FEBio, and how each addition is kept equivalent |
-| [remaining_areas.md](remaining_areas.md) | What stands between the code and the applications; decisions by reviewer |
 | [valve_workflow.md](valve_workflow.md) | The open valve inputs: what runs, and what a repair still needs |
-| [work_plan.md](work_plan.md) | Record of the first work packages and milestones; states [decision P1](work_plan.md#p1-the-first-open-question-how-a-new-term-enters-the-system), how a new term enters the system |
 
 ## By area
 
@@ -77,12 +75,9 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R9](rigid_bodies.md#10-decision-points) | Built: the wall, the elimination, bodies with open components. Not built: connectors under load |
 | Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Template on `main` |
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
-| Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md), [cudss_needs.md](cudss_needs.md), [cudss_settings.md](cudss_settings.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
+| Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
 | Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#11-forward-sensitivities), [G1 to G5](sensitivity.md#12-reach-and-coloring-as-a-shared-tool), [H1 to H3](sensitivity.md#13-a-fit-with-the-jacobian) | Built |
 | Verification against FEBio | [verification.md](verification.md) | [V1 to V6](verification.md#decision-points) | Built: references and suite comparisons. Not built: a runner that compares fields with a pinned FEBio build |
 | Test tiers (`ci`, `quick`, `comprehensive`, `all`) and runs by area | [testing.md](testing.md) | [TT1 to TT8](testing.md#6-decision-points) | Built |
-
-[integration.md](integration.md) is a record: how the first drafts were made to fit together before
-they were merged to `main` on November 27, 2026.
 
 Notes describing the pilot phase are in [`pilots/docs/`](../../pilots/docs/).

@@ -2,7 +2,7 @@
 
 Scope: the model object and the files that go in and out of it. Elements, assembly, solvers, time stepping, contact and materials are separate designs, each with its own note. A minimal static path (`compiled.py`, `analysis/static.py`) is kept so the model can be exercised end to end; section 7 says what it is.
 
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (sections 8 and 9). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
+**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal (sections 8 and 9). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 ## 1. Summary
 
@@ -295,4 +295,4 @@ For gradients: the model is frozen once built and `State` is separate from it. T
 
 ## 10. Depends on, and what depends on it
 
-Nothing in the package comes before the model. Everything after it reads the model through binding functions: materials, contact, the run path and the comparison runner. In the [work plan](work_plan.md) it is item A of the spine.
+Nothing in the package comes before the model. Everything after it reads the model through binding functions: materials, contact, the run path and the comparison runner.

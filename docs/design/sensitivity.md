@@ -1,6 +1,6 @@
 # Sensitivity over steps
 
-First template for discussion, December 2026 (v0.5). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, December 2026 (v0.5). Nothing here is settled.
 
 **Also new in v0.5.** Gradients of a whole TPVR device run, checked against differences of runs (section 15). A fit with the Jacobian: Levenberg-Marquardt steps with the forward sweep's Jacobian, on a small patch and on the closure of the open mitral input (section 13).
 

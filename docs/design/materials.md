@@ -68,7 +68,7 @@ Draft v0.3, November 24, 2026. For Steve Maas, Jeff Weiss, Ryan Black, the Warp 
 - **Evidence** (`tests/test_prestrain.py`, FEBio 4.13.0 at `e4df3f8`, CPU and a Quadro RTX 8000): three material-point inputs (around neo-Hookean, around `Fung-ortho-compressible` with rotated axes and ramp 0.6, and the uncoupled form around `Ogden`), stress and tangent at ten states to 1e-10, and through the run path to 1e-9; `ps_block_held`, twelve hex8 held at both ends with F0 as a map and the ramp on a load curve, displacements and stresses at every state to 1e-9. The wrapper equals the child at F Fp to round-off; tape gradients with respect to the ramp, the child's parameters, the deformation and F0 agree with central differences to 1e-6; the adjoint of a run with respect to the ramp does as well.
 - **Not carried over** on December 1: the generator `in-situ stretch` (added December 2, above) and the `prestrain` constraint (`FEGPAConstraint`), which the suite's `ps02` and `ps04` use.
 
-**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits, [remaining areas](remaining_areas.md) lists every decision by reviewer, and the [work plan](work_plan.md) says what depends on it.
+**Layout.** This note follows the layout of the design set: a flow diagram, what has been explored, and decision points with options and a proposal ("Initial explorations" and "Decision points" below). The [design overview](overview.md) shows where it sits and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 ## For reviewers
 
@@ -300,7 +300,7 @@ Added November 30, 2026. FEBio reads `<ElementData type="mat_axis" elem_set="...
 | Has the property `mat_axis` (`Holzapfel-Gasser-Ogden` and `HGO unconstrained` do) | The frames become a map over the elements of the part, and that map is set as the material's `mat_axis`. It replaces a `<mat_axis>` the material gave | `element_axes` (`materials/febio.py`) builds the (E, 3, 3) frames, and the domain's geometry array gets one row per element in place of one repeated row. The kernels do not change: they already read `geom[e]` |
 | Has no such property (the isotropic materials) | The frame is written to the integration points, where no material reads it | Reported as having no effect |
 
-What is read: one record per part, named by the part, with a row for every element. Refused, each by name in the coverage report: a record with rows missing (FEBio leaves the frame of such an element at zero); the `generator` form and `format="mat_points"`; an element set that is not a part; vectors that give no frame (`a` zero or parallel to `d`; FEBio has no replacement for `d` here, unlike `<mat_axis type="vector">` on a material); and a solid mixture, whose own axes compose with those of its solids (open item 6 of [integration.md](integration.md)).
+What is read: one record per part, named by the part, with a row for every element. Refused, each by name in the coverage report: a record with rows missing (FEBio leaves the frame of such an element at zero); the `generator` form and `format="mat_points"`; an element set that is not a part; vectors that give no frame (`a` zero or parallel to `d`; FEBio has no replacement for `d` here, unlike `<mat_axis type="vector">` on a material); and a solid mixture, whose own axes compose with those of its solids.
 
 The uncoupled `Holzapfel-Gasser-Ogden` takes the first path too, so the frames reach it by the same call once it runs on the three-field solid.
 
@@ -424,8 +424,6 @@ What it does to iteration counts, measured with FEBio 4.13.0 (`e4df3f8`) on the 
 | 10 | BFGS, `max_ups` 10 | 3,029 | 356 |
 
 So on this patch the setting costs iterations: it trades a slower, steadier approach for robustness that this small problem does not need. Whether it helps a hard closure is a question for the application runs.
-
-In the [work plan](work_plan.md) per-element material axes were package W12; they are built ("Per-element material axes", above).
 
 ## Questions for reviewers
 

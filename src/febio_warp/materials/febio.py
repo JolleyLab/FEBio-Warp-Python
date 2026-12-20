@@ -957,8 +957,8 @@ def element_axes(model, block, bound):
         return None, [MaterialIssue("mesh data", f"ElementData {ELEMENT_AXES}, {where}", NO_EFFECT, "isotropic model")]
     if fields != ["mat_axis"]:
         # A mixture: FEBio sets the map on the mixture and composes it with
-        # the axes of each solid, which is not built (integration.md, open
-        # item 6).
+        # the axes of each solid, which is not built (materials.md,
+        # "Per-element material axes").
         return refused("axes of a mixture composed with those of its solids")
     count = block.count
     a = np.full((count, 3), np.nan)

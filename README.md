@@ -94,7 +94,7 @@ The settings every cuDSS solve runs with, and when to leave them:
 
 These are our measurements and our reading of a library that the cuDSS developers know far better than we do;
 corrections are welcome. The detail is in [linear_solve.md](docs/design/linear_solve.md#linear-presets), the
-settings measured in [cudss_settings.md](docs/design/cudss_settings.md), and the versions in
+pinned settings and the measured effect of the matching in [linear_solve.md](docs/design/linear_solve.md#pinned-cudss-settings), and the versions in
 [Compatibility and support](docs/compatibility.md).
 
 ## Design and status
@@ -167,7 +167,6 @@ Where to read more:
 - [Design overview](docs/design/overview.md): how the pieces fit, and where the design follows FEBio and where it differs. Start here.
 - [Open questions and decisions](docs/design/open_questions.md): what is open and who is asked.
 - [Where this code differs from FEBio](docs/design/deviations.md) and [ahead of FEBio](docs/design/beyond_febio.md).
-- [Remaining areas](docs/design/remaining_areas.md): what still stands between the code and the applications.
 - [All design notes](docs/design/README.md), each with a flow diagram and its decision points.
 
 Testing uses the [FEBio test suite](https://github.com/febiosoftware/TestSuite) first, then the

@@ -82,8 +82,8 @@ DETERMINISTIC = False
 #: default here: the scaling of `scale_held` does what the matching's
 #: scaling did for pivots, and the matching's permutation is computed from
 #: the values at each analysis, so with it on a solve depended on the values
-#: the analysis saw (docs/design/cudss_settings.md). "AUTO" is cuDSS 1.0's
-#: own default. With it, a failed time step attempt keeps its solvers all
+#: the analysis saw (docs/design/linear_solve.md, "Pinned cuDSS settings").
+#: "AUTO" is cuDSS 1.0's own default. With it, a failed time step attempt keeps its solvers all
 #: the same (`solve_step`): an analysis made on a singular matrix then makes
 #: the next regular solve fail its backward error test, which drops the
 #: solver, at the cost of one more failed attempt
@@ -99,8 +99,8 @@ MATCHING = "NONE"
 #: to 1e-13; 1e-13 set here gave the same perturbed pivots at every scale
 #: tried (with the matching and the scaling off, a tangent times 1 to
 #: 1e-14: 0, 1, 2, 6, 131 and 573 either way). Names of
-#: nvmath.bindings.cudss.ConfigParam; the table of docs/design/linear_solve.md
-#: says what each is.
+#: nvmath.bindings.cudss.ConfigParam, listed in
+#: docs/design/linear_solve.md, "Pinned cuDSS settings".
 SETTINGS = {
     "REORDERING_ALG": 0,  # ReorderingAlg.DEFAULT
     "PIVOT_TYPE": 0,  # PivotType.PIVOT_AUTO

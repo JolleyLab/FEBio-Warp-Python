@@ -1,6 +1,6 @@
 # Shape enforcement: sliding-elastic with tension, the slide line, and fixed rigid targets
 
-First template for discussion, November 28, 2026 (v0.2). Nothing here is settled. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+First template for discussion, November 28, 2026 (v0.2). Nothing here is settled.
 
 **Scope.** The FEBio features with which FEBio FINESSE (Laurence, Sabin, Sulentic, Daemer, Maas, Weiss, Jolley, Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3) draws a simulated valve onto an image-derived shape: a `sliding-elastic` interface with the tension flag against a fixed rigid surface, the `slide-line` constraint between two edges (FEBio 4.10), a rigid body fixed in all six components, a prescribed displacement with one value per node from a `NodeData` map, and the outputs the method reads. Each is a generic FEBio feature. The open inputs are those of FEBio model repository project 137.
 

@@ -1,6 +1,6 @@
 # Prestrain constraints: correcting a prestrain until the imaged mesh is in equilibrium
 
-December 2, 2026. Built: `constraints/prestrain.py`, the per-point geometry of `elements/brick_domain.py`, and the augmentation step of `solvers/nonlinear/newton.py`. Part of the set introduced in [remaining_areas.md](remaining_areas.md); the materials it acts on are in [materials.md](materials.md).
+December 2, 2026. Built: `constraints/prestrain.py`, the per-point geometry of `elements/brick_domain.py`, and the augmentation step of `solvers/nonlinear/newton.py`. The materials it acts on are in [materials.md](materials.md).
 
 ## 1. Summary
 

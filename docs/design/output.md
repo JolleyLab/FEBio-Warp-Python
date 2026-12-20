@@ -1,6 +1,6 @@
 # Output registry
 
-Decisions O1 to O4 are open; section 5 says what the code does while they are. Part of the set introduced in [remaining_areas.md](remaining_areas.md).
+Decisions O1 to O4 are open; section 5 says what the code does while they are.
 
 **Scope.** How the variables a FEBio input asks for, in its plot file and its log file, are produced from a State and written. The plot file format itself is in [model.md](model.md).
 

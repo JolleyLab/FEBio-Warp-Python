@@ -46,7 +46,7 @@ flowchart TB
 | Run path | From a model to a result: unknowns, terms, the Newton step, the step driver, adjoint gradients. | [run_path.md](run_path.md) | [`assembly/`](../../src/febio_warp/assembly), [`analysis/`](../../src/febio_warp/analysis), [`solvers/`](../../src/febio_warp/solvers), [`sensitivity/`](../../src/febio_warp/sensitivity) |
 | Verification | FEBio-Warp run on FEBio inputs and compared with pinned FEBio results, at four levels: material point, element, small problem, application. | [verification.md](verification.md) | [`tests/`](../../tests), [`references/`](../../references) |
 
-All are on `main`. [integration.md](integration.md) records how the first drafts were made consistent where they meet before the merge.
+All are on `main`.
 
 ## 3. One run
 
@@ -84,9 +84,13 @@ flowchart TB
 | State | What a converged step holds | A step maps one State to the next and does not modify the model, so a run can be differentiated |
 | Gradients | None in FEBio | Adjoint through equilibrium using the transpose of the tangent, a reverse sweep over the steps of a dynamic run, also through material history, forward sensitivities, and `wp.Tape` for the residual. An exact tangent is available where FEBio's is approximate (symmetrized pressure stiffness) |
 
+### P1. How a new term enters the system
+
+Open; asked of Steve, Jeff and the Warp team ([open_questions.md](open_questions.md), sections 3 and 4). Every domain, load, interface or constraint enters a run through shared functions: `select_domain`, `select_load` and `build_system` in `analysis/steps.py`, with a branch per kind, and the coverage functions beside them. FEBio instead registers each class under its type string (`REGISTER_FECORE_CLASS`) and creates it through a factory. The options: (a) a new term adds its own branch to the shared functions; (b) a registry keyed by FEBio's type names, where each term registers its builder, either as each module adds itself or as one list per package in FEBio's manner. The code does (a) today; a move to (b) would be one migration, and what it would touch is in [steps.md](steps.md#8-what-a-later-move-to-a-registry-would-touch).
+
 ## 5. What is built, by area: nothing here is settled
 
-Every area below has a first implementation on `main`, compared with FEBio where FEBio has a counterpart. Each has a design note with a flow diagram, the approach, what was measured and the decision points for the team. The [README table](../../README.md#design-and-status) has the full lists by FEBio name, [deviations.md](deviations.md) lists where the code differs from FEBio, and [remaining_areas.md](remaining_areas.md) orders what is left along the path to the application runs.
+Every area below has a first implementation on `main`, compared with FEBio where FEBio has a counterpart. Each has a design note with a flow diagram, the approach, what was measured and the decision points for the team. The [README table](../../README.md#design-and-status) has the full lists by FEBio name, [deviations.md](deviations.md) lists where the code differs from FEBio, and [open_questions.md](open_questions.md) lists what is open and who is asked.
 
 | Area | Built | Not yet | Design note |
 | --- | --- | --- | --- |
@@ -113,15 +117,14 @@ Kept in view so that nothing built now closes them off: the three-dimensional su
 | Transcatheter pulmonary valve replacement | Six deployments (files 3598 to 3603), for example `RVOT1_TPV25.feb` | Two steps, tet4 device, penta6 vessel with uncoupled HGO, tri3 shell tubes, three contact pairs |
 | Patch and verification problems | Small inputs in `references/` | One feature each |
 
-The shared core both applications need: dynamic analysis, mass damping and the contact potential. Pressure is a valve load; TPVR file 3599 has none ([remaining_areas.md](remaining_areas.md), section 1).
+The shared core both applications need: dynamic analysis, mass damping and the contact potential. Pressure is a valve load; TPVR file 3599 has none.
 
 Checks so far compare with FEBio on the same input, in double precision, on CPU and on a GPU: material points, single elements, small meshes, pressure, two materials in two domains, reaction forces, and the automatic time stepper. Figures are in the notes linked above. Two application inputs run end to end: the closure of the open mitral input, compared with FEBio's stored results ([contact_in_run.md](contact_in_run.md)), and `Parametric_Mitral.feb` of project 153, with truss chordae, compared with a FEBio run at its last state (`tests/test_model_repository.py`); the three public FINESSE inputs also run end to end and are compared with FEBio runs ([shape_enforcement.md](shape_enforcement.md)); what the other open valve input needs is in [valve_workflow.md](valve_workflow.md).
 
 ## 7. Reading order
 
 1. This page.
-2. [integration.md](integration.md): how the four first drafts met (a record).
-3. [model.md](model.md), then [materials.md](materials.md) and [contact.md](contact.md).
-4. [run_path.md](run_path.md): the path through all of them on small cases.
-5. [verification.md](verification.md): how results are compared with FEBio.
-6. [remaining_areas.md](remaining_areas.md): the path to the application inputs as planned on November 26, with one short note per area; and [valve_workflow.md](valve_workflow.md): what the open valve inputs need today.
+2. [model.md](model.md), then [materials.md](materials.md) and [contact.md](contact.md).
+3. [run_path.md](run_path.md): the path through all of them on small cases.
+4. [verification.md](verification.md): how results are compared with FEBio.
+5. [valve_workflow.md](valve_workflow.md): what the open valve inputs need today.

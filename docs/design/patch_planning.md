@@ -104,7 +104,7 @@ Readings.
 | P4 | Planner's minimum Python once it depends on FEBio-Warp | 3.11 for the physics extra only, or for the package. Check the Python of the current 3D Slicer release first | Physics extra only | MJ |
 | P5 | Who builds the nonzero `offset` of the `linear constraint` boundary condition | (a) Thread S, in its step S3 (a suture on a ring needs it too). (b) This thread, in X2 | **Decided (MJ, December 4, 2026): (a). Done:** pull request 136, with FEBio's reading in [constraints.md](constraints.md), section 10. What X2 needed from it is in section 6, X2 | MJ |
 
-These are numbered for this note; [prestrain_constraints.md](prestrain_constraints.md) and [work_plan.md](work_plan.md) have decisions named P1 of their own.
+These are numbered for this note; [prestrain_constraints.md](prestrain_constraints.md) and [overview.md](overview.md) have decisions named P1 of their own.
 
 ### P1 weighed with the gradient first
 
