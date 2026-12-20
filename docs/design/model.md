@@ -116,7 +116,7 @@ shortest text that reads back to the same double.
 **Plot file.** With no written specification, the writer follows `FEBioPlotFile.cpp` and
 `PltArchive.h`: one domain per part with the material ID as part ID, surfaces also as facet sets,
 sets, parts and dictionary as `WriteMeshSection` lays them out, so a file lines up item for item
-with FEBio's. Variables come from the output registry. Units are not written from a model (FEBio writes
+with FEBio's. Variables come from the output registry (`output/registry.py`). Units are not written from a model (FEBio writes
 them into the header and dictionary); a plot file read and written again keeps its own.
 
 **References with a prefix.** Where a node set is expected FEBio also takes `@surface:Name`,

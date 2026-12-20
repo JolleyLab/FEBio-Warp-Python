@@ -542,7 +542,7 @@ def _surface_on_a_body_with_unknowns(record, model, tied_in_a_step: bool = False
     matrix of its own is carried to the entries of the body by the system
     (Reduction.transform). That is compared with FEBio for the sticky
     interface; an interface of another type with a surface on such a body
-    is refused until it is (docs/design/rigid_bodies.md, section 15)."""
+    is refused until it is (docs/design/rigid_bodies.md, section 6)."""
     unknowns = rigid_unknowns(model)
     if not unknowns:
         return ""
