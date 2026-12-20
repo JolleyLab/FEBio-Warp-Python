@@ -65,7 +65,7 @@ non-symmetric stiffness. FEBio sources at `e4df3f8`.
 | Feature | FEBio | Here |
 | --- | --- | --- |
 | Three `rigid body` tet4 parts; `rigid_fixed` on all but x of the base and all but x and the rotation about x of each arm; `rigid_displacement` in x for all three | `FERigidMaterial`, `FERigidFixedBCNew`, `FERigidPrescribedBC` | Bodies with unknowns, since joints connect them ([rigid_bodies.md](rigid_bodies.md)). The pivot is the material's `center_of_mass`, (0, ±1.55, 0), 3.56 in z from the arm mesh's centroid |
-| Two `rigid revolute joint`, augmented Lagrangian, `auto_penalty`, `prescribed_rotation` of 70 degrees on a curve | `FERigidRevoluteJoint` | FEBio's term (`constraints/rigid_revolute.py`; [rigid_bodies.md](rigid_bodies.md), section 15). `rotation` is the base (`body_b`) relative to the arm (`body_a`), so the arm turns by minus it. Both axes are x, which leaves FEBio's e1 and e2 zero, unread by the prescribed form |
+| Two `rigid revolute joint`, augmented Lagrangian, `auto_penalty`, `prescribed_rotation` of 70 degrees on a curve | `FERigidRevoluteJoint` | FEBio's term (`constraints/rigid_revolute.py`; [rigid_bodies.md](rigid_bodies.md), section 5). `rotation` is the base (`body_b`) relative to the arm (`body_a`), so the arm turns by minus it. Both axes are x, which leaves FEBio's e1 and e2 zero, unread by the prescribed form |
 | Two `sticky`: penalty 1000 on a curve, `gap_offset` 0.2, `flip_secondary` 1; primary an arm's tri3 surface, secondary the leaflet | `FEStickyInterface` | Built (`contact/sticky.py`); section 4 |
 | A second `contact potential`, leaflet against one arm, declared in the step, `kc` on a curve | `FEContactPotential`, `FEAnalysis::Activate` | Runs. FEBio puts none of its force on the nodes of a body with unknowns, and neither does this code (`contact/in_run.py`, `add_force_off_rigid_nodes`) |
 | `mass damping`, `C` on a curve; `surface reaction force` | `FEMassDamping`, `FEBioMechPlot` | Read; the surface reaction is written for a named surface (`output/registry.py`) |
@@ -176,7 +176,7 @@ section 10, with the interim choice). Which the authors used joins W2.
 | Operation | State |
 | --- | --- |
 | Steps switching loads, conditions and interfaces; static after dynamic; one run's end as another's start; the `Initial` section | Built ([steps.md](steps.md), [restart.md](restart.md)) |
-| Place, close and release a clip: joints, `sticky`, TARGET loads, `rigid lock` | Built ([rigid_bodies.md](rigid_bodies.md), sections 13 to 17) |
+| Place, close and release a clip: joints, `sticky`, TARGET loads, `rigid lock` | Built, joints and locks under load included ([rigid_bodies.md](rigid_bodies.md), section 5) |
 | Move the annulus or papillary tips by a per-node map on a curve | Built, against FEBio |
 | Replace, shorten or add a chord | Built, with gradients with respect to every chord |
 | Sew an edge or a patch; regions with own material and thickness | Ties built, not tried on a suture line; regions and thickness read |
