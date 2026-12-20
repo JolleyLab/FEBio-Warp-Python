@@ -163,7 +163,8 @@ WHOLE_TURN = 2.0 * np.pi - 0.1
 #: increment is scaled as a whole to it (solvers/nonlinear/newton.py). Path
 #: only; docs/design/beams.md, Robustness. Above what a load step of the
 #: tests asks (a half circle in two steps, a 45-degree bend in three), where
-#: 0.5 stalled the bend; below the faults of the TPVR crimp (1.2 to 17).
+#: 0.5 stalled the bend; below the faults of the project 152
+#: baseline's crimp (1.2 to 17).
 ROTATION_CAP = 1.0
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.

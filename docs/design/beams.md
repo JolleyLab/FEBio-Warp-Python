@@ -26,7 +26,7 @@ robustness settings; and the first pieces of a beam frame deployed in a vessel. 
 
 FEBio's suite inputs `bt02` (five line2) and `bt03` (two line3) roll a cantilever up by an end
 moment; `bt04` spins an arm of four line3 by a `prescribed rotation` on a `math` controller; `bt05`
-loads a line3 cantilever dynamically. They ask for `zero rotation`, a `nodal_load` on a rotation
+loads a line3 cantilever dynamically (suite at `986005f`). They ask for `zero rotation`, a `nodal_load` on a rotation
 component, beam mass, and the plot variables `beam stress`, `beam stress couple`, `beam strain`,
 `beam curvature`, `rotation` and `nodal acceleration`.
 
@@ -44,13 +44,13 @@ of the FEBio team; the docstring of `elements/beam_domain.py` has the expression
 | Section | Gamma = R^T G0 - E3, Kappa = R^T k; N = Q diag(G A1, G A2, E A) Q^T Gamma, M = Q diag(E I1, E I2, G (I1 + I2)) Q^T Kappa |
 | Rotation update | `IncrementalUpdate(ui, final)`: R = exp(dr) R_i R_p, k = T(dr) dr/dS + exp(dr) k_n from the iterate's interpolated increments; `final` false for each line-search trial, true when taken |
 | Prescribed rotation | In the first iteration of a time step only, log(Q_p^T Q_t) |
-| Nodal rotation | Composed within a time step, added to the total; at convergence composed through quaternions, after the plot is written. The quaternion's angle is in [0, 2 pi] with its sign kept, so a turn theta in (2 pi, 4 pi) becomes theta - 4 pi |
+| Nodal rotation | Composed within a time step, added to the total; at convergence composed through quaternions (`UpdateIncrements(m_Ut, m_Ui)` in `Quasin`), after the plot is written. The quaternion's angle is in [0, 2 pi] with its sign kept, so a turn theta in (2 pi, 4 pi) becomes theta - 4 pi |
 | Plotted strain | `beam strain`, `beam curvature` are R Gamma and R Kappa (`FEPlotBeamStrain`, `FEPlotBeamCurvature`) |
 | Dynamics | Translational mass rho A H_a H_b, its inertia at the end-of-step acceleration (`mp.m_dpt = mp.m_at * A_rho`); I alpha + w x I w with I = R I0 R^T, a full mass matrix of the point; angular velocity and acceleration nodal, by Newmark in material form. `InitAccelerations` keeps those of the displacement only |
 | Linear solver | The skyline solver refuses the non-symmetric matrix: beam references come from an MKL (Pardiso) build |
 | A failed time step | `FEElasticBeamMaterialPoint` has no `Serialize` (`e4df3f8`; develop at `a2a2bdac`): the dump read back after a failure leaves `m_Rt`, `m_Ri`, `m_k`, `m_kn` as the failed attempt left them ([deviations.md](deviations.md), row 8l) |
 | Mass damping | `FEElasticBeamDomain::ElementBodyForce` gives `FEMassDamping::force` a point without an `FEElasticMaterialPoint`: a segmentation fault whatever C (question 38 of [open_questions.md](open_questions.md)) |
-| Load curves | `FEModel::EvaluateLoadParameters` before every time step; the section is total, so a step in E acts on the whole strain |
+| Load curves | `FESolver::InitStep` calls `FEModel::EvaluateLoadParameters` before every time step; the section is total, so a step in E acts on the whole strain |
 
 ## 4. Design as built
 
@@ -72,7 +72,7 @@ flowchart LR
 - **Kernels**: one launch each for the point update, resultants, residual and blocks, line2 and
   line3 alike, in double precision. Outputs in `output/registry.py`; line3 in `io/xplt.py`.
 - **`math` controller** (`model/math_expression.py`): a function of `t` as a syntax tree of
-  numbers, `t`, `pi`, operators, the power and thirteen functions; `var` is refused.
+  numbers, `t`, `pi` and `e`, + - * / ^, and fourteen functions; `var` is refused.
 
 ## 5. Line2 and line3
 
@@ -96,8 +96,8 @@ nodal unknowns: BM2, the `invariant-beam` of section 12.
 | BM2 | A beam with gradients | A second element beside FEBio's, the `invariant-beam` | Differentiable superelastic devices. Open to review | MJ, Jeff |
 | BM3 | The initially straight element | As FEBio; a curved wire is a chain | FEBio is the reference | Steve |
 | BM4 | The `invariant-beam`'s rotation rows | Conjugate to the rotation vectors, not moments | A symmetric tangent; the line search holds (section 12) | MJ, Jeff, Steve |
-| BM5 | A beam's points after a failed time step | FEBio's (`beam_retry="febio"`); restored as a choice | FEBio is the reference, also where it looks like an omission (question 36 of [open_questions.md](open_questions.md)) | MJ |
-| BM6 | Beam settings of `--preset febio_warp` | `beams="invariant"`, `edge_contact="closest"`, `line_search="edge-contact"`, the rotation cap of 1 rad; FEBio's values stay the defaults | The project 152 baseline runs to the end ([finding](../../findings/2026-12-07_beam-preset-project-152.md)) | MJ |
+| BM5 | A beam's points after a failed time step | **Proposed:** FEBio's (`beam_retry="febio"`), the points restored as a choice | FEBio is the reference, also where it looks like an omission (question 36 of [open_questions.md](open_questions.md)) | MJ, Steve |
+| BM6 | Beam settings of `--preset febio_warp` | `beams="invariant"`, which brings its 1 rad rotation cap, `edge_contact="closest"`, `line_search="edge-contact"`; FEBio's values stay the defaults | The project 152 baseline runs to the end ([finding](../../findings/2026-12-07_beam-preset-project-152.md)) | MJ |
 
 ## 8. Tests
 
@@ -213,7 +213,7 @@ banner say so (`analysis/choices.py`; `tests/test_invariant_beam.py`, `Binding`)
 
 **Robustness.** On the project 152 baseline of the FEBio model repository, its frame remeshed for
 this element, three faults outside the element's equations stopped runs, and one at far iterates
-inside it. The preset has a setting for each (BM6):
+inside it. The preset meets each (BM6), the last through `beams="invariant"`, which brings its 1 rad rotation cap:
 
 - *FEBio's edge contact at a valley.* FEBio's `edge-to-surface sliding contact` pushes a node along
   one facet's normal; between two facets forming a valley the force jumps as the node changes
@@ -232,7 +232,7 @@ inside it. The preset has a setting for each (BM6):
 - *The element at a far iterate.* The exact tangent's geometric part can be indefinite and the
   solve returns a near-null mode amplified. Newton scales an increment that turns a node of this
   element by more than `ROTATION_CAP` (1 rad) as a whole to it before the line search
-  (`rotation_cap`; `solvers/nonlinear/newton.py`). A capped iterate is never converged; path only
+  (the element's class attribute `rotation_cap`; `solvers/nonlinear/newton.py`). A capped iterate is never converged; path only
   (`tests/test_invariant_beam.py`, `RotationCap`).
 
 Such inputs' accepted states are roots only to their `dtol` and `etol`; an adjoint needs tighter.
@@ -297,7 +297,9 @@ slip, so a steady slide keeps mu t_n. Non-symmetric tangent; gradients refused; 
 | T5 | Vessel material: neo-Hookean, HGO with fibers, prestretch | On `main` for solids |
 | T6 | A dynamic release with mass damping | The beam's dynamics are built |
 | T7 | The cover, then friction | 13.2, 13.3 |
-| T8 | One frame as beams and as tets in one vessel, beside the project 152 inputs | Not built |
+| T8 | One frame as beams and as tets in one vessel, beside the project 152 inputs, the tet frame of effective modulus as reference | Not built; expected to differ where a section deforms, which a beam cannot |
+
+T3 is next.
 
 ### 13.5 The inverse problem on the ring
 
@@ -305,7 +307,17 @@ slip, so a steady slide keeps mu t_n. Non-symmetric tangent; gradients refused; 
 13.1, the target being the model's own result: forward columns for the elastic ring, the reverse
 sweep through the fiber history for the superelastic one (`tests/test_ring_inverse.py`). Every
 parameter moves the ring by a change of radius, so its shape fixes one number, the vessel's modulus
-with the device known. Not checked against FEBio.
+with the device known; it is sensitive where ring and vessel are of comparable stiffness. Not
+checked against FEBio. The forward sweep refuses this run: `run_sensitivity` stops at its first
+state, a suspected false positive of `_require_smooth`, whose floor scales with the residual's
+reactions; use `run_gradient`. The superelastic ring crimped by forces deploys to these radii:
+
+| Vessel modulus | Deployed radius | d(radius)/d(log E), reverse sweep |
+| --- | --- | --- |
+| 1 | 10.857 | -0.129 |
+| 3 | 10.379 | -0.600 |
+| 10 | 9.913 | -0.216 |
+| 30 | 9.767 | -0.075 |
 
 ### 13.6 The crimping tool as an analytic cylinder
 
@@ -313,7 +325,8 @@ The `rigid cylinder` (`constraints/rigid_cylinder.py`; [beyond_febio.md](beyond_
 a node set inside or outside a cylinder by a penalty on the gap from the wire's surface (`offset`);
 its radius follows a load curve, so the crimp is a prescribed motion of the tool, and an extent with
 a `ramp` serves a sheath drawn back. FEBio would crimp with a meshed tool and contact.
-`tests/test_rigid_cylinder.py` holds it. The release from a full crimp takes small steps (about 800
+`tests/test_rigid_cylinder.py` holds it. Crimping the superelastic ring alone shows two plateaus of
+the summed radial force, about 26 to 28 on loading and 12 to 13 on unloading. The release from a full crimp takes small steps (about 800
 time steps for 60 asked), and the ring alone crimped to 3 does not converge in its release: a path
 of the superelastic beam under held displacement, not investigated.
 
@@ -326,5 +339,5 @@ set or shared with another part are kept; sets and Edge lists over the whole fra
 references it cannot rewrite are refused. FEBio weights an edge node by half its listed segments,
 and the published project 152 inputs list four frame elements twice and leave four out, so each new
 segment is listed as often as its original (`--edge frame` lists the frame once). Held by
-`tests/test_remesh_frame.py`; the remeshed small deployments are FEBio references
-(`tests/test_tpvr_small_deploy.py`).
+`tests/test_remesh_frame.py`; the remeshed small deployments of the case `tv_small_deploy` are FEBio
+references.

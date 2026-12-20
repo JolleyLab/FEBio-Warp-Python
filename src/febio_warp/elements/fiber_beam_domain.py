@@ -70,8 +70,8 @@ Not built
     this is a forward piece. The loop over the fibers carries sums, which a
     tape does not follow through a loop that is not unrolled: the form with
     gradients is the fiber section of the invariant beam
-    (elements/invariant_beam_domain.py, piece B3), one launch over fibers. A law for shear or
-    torsion. A warping function.
+    (elements/invariant_beam_domain.py, piece B3), one launch over fibers.
+    A law for shear or torsion. A warping function.
 """
 
 # No `from __future__ import annotations` here: the update kernel is built in a

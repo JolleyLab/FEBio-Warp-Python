@@ -5,7 +5,8 @@ and run as the `invariant-beam`, which settings let the run reach its end, and h
 cap?
 
 **Answer.** All three of: `edge_contact="closest"` with the rounded rim, the bracket line search where
-the model has an edge-to-surface sliding contact, and a cap of 1 rad on a node's rotation per iterate.
+the model has an edge-to-surface sliding contact, and the `invariant-beam`'s own cap of 1 rad on a node's rotation per iterate, which
+`beams="invariant"` brings.
 Then 213 time steps and 794 iterations to t = 3 with no failed time step (the cap acted 5 times, on
 increments of 1.18 to 6.51 rad); at 0.25 mm, 214 and 759 with one failed time step.
 
@@ -22,6 +23,9 @@ vessel facets (t = 1.557), with either beam. The signed rim distance: frame poin
 held behind it, residuals to 1e77 in the crimp. A cap of 0.5 rad: it stalls the 45-degree bend of
 `tests/test_invariant_beam.py` in three steps. The bracket in every model: in a clip's release it made
 the path depend on rounding, so the preset keeps FEBio's search where there is no edge contact.
+
+**Not explained.** Two runs of the input with a patch, with the same code: one stopped at t = 2.4, its
+residual cycling with period three; the runs part at t = 0.9, where the cap acts.
 
 **What would change it.** A hand-derived geometric stiffness, another contact form for the wire, or a
 frame input that turns a node by more per load step.
