@@ -69,8 +69,8 @@ variables. Plus the spring, truss and beam domain variables. `shell thickness` a
 input's thickness.
 
 The open mitral closure input asks for `displacement`, `stress`, `relative volume`, `Lagrange
-strain`, `shell thickness`, `contact gap`, `contact pressure` and `discrete element force`; file
-3599 of model repository project 152 for the same seven without the spring force, plus `reaction
+strain`, `shell thickness`, `contact gap`, `contact pressure` and `discrete element force`; project
+136, file 3599 (`RVOT1_TPV25.feb`) for the same seven without the spring force, plus `reaction
 forces`.
 
 Followed from FEBio's file:

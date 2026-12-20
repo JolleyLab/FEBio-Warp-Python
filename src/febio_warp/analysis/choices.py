@@ -137,7 +137,7 @@ CHOICES = (
             "the preset of this code: a smooth contact energy with an exact tangent, which gradients through "
             "closure need, and the open mitral input closes with it in 58 s on a Tesla P100, where the law of "
             "4.13.0 stops near time 0.0135 in this code as it does in FEBio 4.13.0 "
-            "(docs/design/contact_in_run.md, section 4)"
+            "(findings/2026-12-01_mitral-closure-contact-forms.md)"
         ),
     ),
     Choice(

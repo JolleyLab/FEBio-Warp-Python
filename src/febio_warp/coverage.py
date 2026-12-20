@@ -7,7 +7,7 @@ run; the report lists what is missing. Nothing is skipped silently.
 Status values
     implemented         used as FEBio uses it
     no effect here      a setting FEBio-Warp reads but that does not change the
-                        converged solution of this draft (the note says why)
+                        converged solution here (the note says why)
     not written         an output request that is not produced; the solution is
                         unaffected
     not yet supported   the model cannot run until this is added
@@ -71,7 +71,7 @@ class CoverageError(RuntimeError):
         super().__init__(f"model is not yet runnable in FEBio-Warp: {missing}\n\n{report.table()}")
 
 
-# Control settings and what this draft does with them. Anything not listed is
+# Control settings and what this code does with them. Anything not listed is
 # reported as not yet supported, so an unfamiliar setting cannot pass unseen.
 # FEBio definitions: FEAnalysis, FENewtonSolver, FESolidSolver2
 # (https://github.com/febiosoftware/FEBio/blob/develop/FECore/FEAnalysis.cpp,

@@ -135,7 +135,7 @@ c3 = 0 the uncoupled form takes FEBio's substitute; `<active_contraction>` is no
 
 **Nitinol, effective modulus** (`models/nitinol.py`): an elastic model with a STEP curve on E, as in
 the published valve-frame model (Zelonis et al., arXiv 2507.06337). The open files 3598 to 3603 of
-the FEBio model repository settle what the paper leaves unclear: `isotropic elastic`, E = 4.0e7,
+project 136 of the FEBio model repository settle what the paper leaves unclear: `isotropic elastic`, E = 4.0e7,
 v = 0.33, density 6.45e-6, the curve through (0.998063, 1) and (1, 0.75). The superelastic law is in
 [nitinol.md](nitinol.md).
 

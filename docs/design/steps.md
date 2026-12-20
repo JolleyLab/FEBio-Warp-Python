@@ -206,7 +206,8 @@ Sections 5, 13 and 14 describe what is built. What the comparisons showed:
   converges only by `min_residual`, and an input whose round-off exceeds it fails in both codes. The
   remedy belongs to the input.
 - **Not built:** results hold no entry for an interface in a step where it does not act.
-  `Dilation_Mitral.feb` is read by the coverage report; no test runs it.
+  `Dilation_Mitral.feb` (project 134) is held against FEBio develop by `Project134` in
+  `tests/test_model_repository.py` (all tier, GPU with cuDSS).
 
 ## 13. A static step after a dynamic one
 
