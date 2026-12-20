@@ -10,7 +10,6 @@
  "design_notes_not_yet_cut": {
   "beams": 13374,
   "constraints": 9755,
-  "contact": 18495,
   "contact_in_run": 12328,
   "dynamics": 8919,
   "linear_solve": 22298,
@@ -117,7 +116,6 @@
   "docs/design/assembly.md": 1,
   "docs/design/beams.md": 29,
   "docs/design/constraints.md": 25,
-  "docs/design/contact.md": 42,
   "docs/design/contact_in_run.md": 22,
   "docs/design/deviations.md": 28,
   "docs/design/dynamics.md": 20,
