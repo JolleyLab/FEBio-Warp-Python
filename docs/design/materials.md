@@ -50,10 +50,11 @@ three), the float parameters `p` by FEBio tag, and, with history, the committed 
 what a FEBio material returns in the current configuration (updated Lagrangian with Cauchy stress,
 as Jeff Weiss advised): `energy`, `cauchy`, `spatial_tangent_action` (c : d), and optionally
 `stress_and_tangent`, both at once with the 6x6 in FEBio's `tens4ds` order (`voigt.py` has
-`dyad1s`, `dyad4s` for it). One pass is several times cheaper than six actions
+helpers for FEBio's `dyad1s` and `dyad4s`). One pass is several times cheaper than six actions
 ([finding](../../findings/2026-11-25_tangent-one-pass-and-assembly-routes.md)); the action stays for
 matrix-free use, and the checks compare the two. First Piola stress and its action are on every
-model. The functions are generic in the float type.
+model. The functions are generic in the float type. A vector component is written once, or its
+adjoint is wrong (`examples/material_interface/warp_component_write_gradient.py`).
 
 **Parameters.** Floats sit in an array by region or element, so mapped parameters, load curves
 (`lc`: one array update per time step, `schedule.py`, with FEBio's STEP rule, the value of the
@@ -61,7 +62,8 @@ first point whose time is greater than t) and gradients all work on it. `ParamRa
 `FE_RANGE`, `FE_RANGE_NOT_EQUAL` included (Ogden's exponents); `param_checks` holds FEBio's
 `Validate()` tests across parameters (Fung: v12 <= sqrt(E1 / E2), and companions); `param_defaults`
 holds FEBio's constructor values (Ogden, Yeoh, Arruda-Boyce `N`, the fibers, trans-iso
-Mooney-Rivlin, `g0`); any other missing parameter is reported. Integer, boolean and enumeration
+Mooney-Rivlin, `g0`), and the binding sets prestrain `ramp` 1 and a child `k` of an uncoupled mixture
+0; any other missing parameter is reported. Integer, boolean and enumeration
 parameters select code and are fixed at build (T3). Density is on the `Material`, in no kernel.
 
 **Geometry,** evaluated once at setup (`geometry.py`). `mat_axis` of type `vector` is built as
@@ -118,8 +120,8 @@ since domains keep kernels by name. Other values are refused.
 | `neo-Hookean`, `isotropic elastic` | `neo_hookean.py`, `isotropic_elastic.py` | |
 | `isotropic Lee-Sacks` | `lee_sacks_isotropic.py` | `tangent_scale` (4.2); ranges (T4) |
 | `HGO unconstrained`, `Holzapfel-Gasser-Ogden` | `hgo_unconstrained.py`, `hgo_uncoupled.py` | energy at k2 = 0 (T5); fiber switch (4.3) |
-| `Ogden unconstrained`, `Ogden` | `ogden.py` | six terms; eigenvalues (4.1) |
-| `Fung-ortho-compressible`, `Fung orthotropic` | `fung_orthotropic.py` | `Validate()` checks |
+| `Ogden unconstrained`, `Ogden` | `ogden.py` | six terms; eigenvalues (4.1); for patches (Kizilski et al., Ann Biomed Eng 2025, [doi:10.1007/s10439-025-03870-4](https://doi.org/10.1007/s10439-025-03870-4)) |
+| `Fung-ortho-compressible`, `Fung orthotropic` | `fung_orthotropic.py` | `Validate()` checks; patches with distinct circumferential and axial responses (Kizilski et al.) |
 | `Mooney-Rivlin`, `coupled Mooney-Rivlin`, `Veronda-Westmann`, `coupled Veronda-Westmann`, `Arruda-Boyce`, `Yeoh` | `mooney_rivlin.py`, `veronda_westmann.py`, `arruda_boyce.py`, `yeoh.py` | uncoupled forms share `invariant_dev_stress_and_tangent`; Yeoh (4.1) |
 | `fiber-exp-pow`, `fiber-pow-linear`, and `-uncoupled` | `fiber.py` | in a mixture |
 | `trans iso Mooney-Rivlin`, `coupled trans-iso Mooney-Rivlin` | `trans_iso_mooney_rivlin.py` | fiber energy (4.1) |
@@ -160,7 +162,7 @@ the same values. A State holds the history its time step started from and ended 
 H_i = exp(-dt / t_i) Hp_i + h_i (Se - Sep), h_i = (1 - exp(-dt / t_i)) / (dt / t_i), around a
 coupled child without history; the tangent is the child's times g0 + sum g_i h_i, the exact
 derivative. Terms run to the last nonzero coefficient; a time step of size zero gives zero stress,
-as in FEBio. `g0` as a map is refused.
+as in FEBio. `g0`, `g_i` or `t_i` given as a map is refused.
 
 **Refused:** history on tet4 (no FEBio comparison yet), on `warp.fem`, on the three-field solid
 (hence no `uncoupled viscoelastic`), in a dynamic step with alpha_f = 1/2 (its stress correction
@@ -285,7 +287,7 @@ holds the counts per device, with kappa 0.1, since near 1/3 the frame hardly mat
 
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
-| Build of a composed mixture, first call (T1, T10) | 1.6 s for two components, 3.1 s for eight; 0.03 s from a warm kernel cache | material-point batches | CPU, two cores | Warp 1.19.0 | not recorded (2026-11-25) | |
+| Build of a composed mixture, first call (T1, T10) | 1.6 s for two components, 3.1 s for eight; across processes, the kernels of four models and a mixture 12.8 s cold on two cores, 0.03 s from the cache | material-point batches | CPU | Warp 1.19.0 | not recorded (2026-11-25) | |
 
 ## 6. Tests
 
@@ -306,7 +308,7 @@ FEBio 4.13.0 at `e4df3f8`; tolerances are in the tests.
 
 ## 7. Decision points
 
-Decision Tn answers question n of section 8.
+Decisions T1 to T13 answer questions 1 to 13 of section 8; T14 is section 4.2.
 
 | Id | Question | Decision | Why | Decides |
 | --- | --- | --- | --- | --- |
@@ -362,12 +364,14 @@ papers.
 
 10. One `module="unique"` kernel per tree or a named module per model; and is ahead-of-time
     compilation the deployment route?
-11. `wp.Mesh` and `wp.Bvh` take FP32 points only. For contact between FP64 bodies, is casting to
+11. `wp.Mesh` and `wp.Bvh` take FP32 points only; `wp.HashGrid` accepts FP64. For contact between FP64 bodies, is casting to
     FP32 for the queries intended?
 12. Is storing point data indexed by `s.qp_index` the intended way to avoid evaluating a material
     per trial function in `warp.fem`?
-13. `warp.fem` has `Quadmesh3D` and `Trimesh3D` but no shell with thickness. Shell kinematics in the
-    integrand, or a planned shell element?
+13. The valves use quad4 shells 0.396 mm thick. `warp.fem` has `Quadmesh3D` and `Trimesh3D` but no
+    shell with thickness; a `Quadmesh3D` with two `vec3d` fields and a hand-written rule through the
+    thickness compiled and integrated in FP64. Shell kinematics in the integrand, or a planned shell
+    element?
 
 ## 9. Ids that code and tests cite
 

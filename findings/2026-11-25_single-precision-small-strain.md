@@ -13,9 +13,8 @@ one. At the finite strains of the conformance states the FP32 stress is within 2
 **Measured on.**
 
 - Commit: not recorded; reported in `dfbafd7`, which moved the materials note to `docs/design`
-- Inputs: material-point evaluations of neo-Hookean, isotropic elastic, isotropic Lee-Sacks and
-  HGO unconstrained over uniaxial states of decreasing strain, with and without a rotation; no input
-  file
+- Inputs: material-point evaluations; the models and states are not recorded beyond strains of 1e-3
+  to 1e-5, with and without a 30-degree rotation; no input file
 - Device: CPU
 - Versions: Warp 1.19.0
 
