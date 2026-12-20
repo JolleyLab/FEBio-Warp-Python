@@ -36,7 +36,8 @@ run
     Per input the record has the steps, iterations, failed time steps,
     analyses and factorizations, the wall time of the run and the seconds in
     cuDSS's analysis, the guard's counters (refined solves, check failures,
-    perturbed factorizations, rowwise_max, near_misses), how the run stopped
+    perturbed factorizations, rowwise_max, near_misses, and for FP32 factors
+    the refinement's contraction_max and slow_refinements), how the run stopped
     if it did, and the end state: its norm, largest |u| and a hash, and the
     displacement itself in `A.states/<input>.npz`, for `compare`. The record
     names the commit, the versions and the run choices, and for each input
@@ -97,7 +98,18 @@ INPUTS = ROOT / "references" / "small_problems" / "inputs"
 
 #: The counts compared, and the guard's counters (solvers/linear/cudss.py, STATS).
 COUNTS = ("steps", "iterations", "failed_steps", "analyses", "factorizations")
-GUARD = ("refined_solves", "check_failures", "perturbed_factorizations", "rowwise_max", "near_misses")
+GUARD = (
+    "refined_solves",
+    "check_failures",
+    "perturbed_factorizations",
+    "rowwise_max",
+    "near_misses",
+    "slow_refinements",
+    "contraction_max",
+)
+#: The guard's counters that are measures, not counts: the table gives the largest, and they move in their last
+#: digits from run to run, so an input is not listed for them.
+MEASURES = ("rowwise_max", "contraction_max")
 #: Distributions whose versions are recorded, where installed.
 PACKAGES = (
     "warp-lang",
@@ -457,12 +469,12 @@ def classify(a_record, b_record, a_path=None, b_path=None):
             if difference is None:
                 difference = 0.0 if x.get("sha256") == y.get("sha256") else None
             row["end"] = difference
-            # rowwise_max is a backward error, which moves in its last digits from run to run: the
-            # table gives its largest value, and an input is listed only where a count of the guard differs.
+            # The measures (MEASURES) move in their last digits from run to run: the table gives
+            # their largest value, and an input is listed only where a count of the guard differs.
             row["guard"] = {
                 k: ((x.get("guard") or {}).get(k), (y.get("guard") or {}).get(k))
                 for k in GUARD
-                if k != "rowwise_max" and (x.get("guard") or {}).get(k) != (y.get("guard") or {}).get(k)
+                if k not in MEASURES and (x.get("guard") or {}).get(k) != (y.get("guard") or {}).get(k)
             }
         out[name] = row
     return out
@@ -572,7 +584,7 @@ def table(a_record, b_record, rows, judged=None):
     guards = [n for n in both if rows[n].get("guard")]
     lines += ["", "| Guard counter | A | B |", "| --- | --- | --- |"]
     for key in GUARD:
-        fold = max if key == "rowwise_max" else sum
+        fold = max if key in MEASURES else sum
         va = fold([(a_record["inputs"][n].get("guard") or {}).get(key) or 0 for n in both] or [0])
         vb = fold([(b_record["inputs"][n].get("guard") or {}).get(key) or 0 for n in both] or [0])
         lines.append(f"| {key} | {va:.3g} | {vb:.3g} |")

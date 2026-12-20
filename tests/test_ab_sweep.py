@@ -66,6 +66,19 @@ class Compare(unittest.TestCase):
         self.folder = tempfile.mkdtemp()
         self.u = np.arange(12.0).reshape(4, 3) + 1.0
 
+    def test_refinement_counters(self):
+        """FP32's refinement: slow_refinements is a count of the guard, contraction_max a measure (its largest)."""
+        x, y = finished(), finished()
+        x["guard"].update(slow_refinements=3, contraction_max=0.2)
+        y["guard"].update(slow_refinements=5, contraction_max=0.9)
+        a = write(self.folder, "a", {"one": x}, {"one": self.u})
+        b = write(self.folder, "b", {"one": y}, {"one": self.u})
+        rows, (lines, _) = self.compare(a, b)
+        self.assertEqual(rows["one"]["guard"], {"slow_refinements": (3, 5)})
+        text = "\n".join(lines)
+        self.assertIn("| slow_refinements | 3 | 5 |", text)
+        self.assertIn("| contraction_max | 0.2 | 0.9 |", text)
+
     def compare(self, a, b):
         rows = ab_sweep.classify(json.loads(a.read_text()), json.loads(b.read_text()), str(a), str(b))
         return rows, ab_sweep.table(json.loads(a.read_text()), json.loads(b.read_text()), rows)
