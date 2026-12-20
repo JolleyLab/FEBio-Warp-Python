@@ -4,9 +4,31 @@ One note per development area. A note states the formulation, the FEBio source i
 interfaces it adds to `src/febio_warp/`, and how the implementation will be verified. A note is
 added or updated in the same pull request as the code it describes, or ahead of it for discussion.
 
-State of this index: December 4, 2026. "Built" means a first implementation on `main`, tested and
-compared with FEBio where a counterpart exists; no design here is settled. The
-[README table](../../README.md#design-and-status) lists what is built by area.
+"Built" means a first implementation on `main`, tested and compared with FEBio where a counterpart
+exists; no design here is settled. The [README table](../../README.md#design-and-status) lists what
+is built by area.
+
+## The form of a note
+
+A note says what the code does today. Its parts, in order: a summary; a flow diagram; the design as
+built; the differences from FEBio, with the derivation and the FEBio source kept; the tests; the
+decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
+
+- A note is not a log. When a change makes it wrong, edit the sentence or the row in place. Git
+  keeps the history.
+- No dates in prose. Dates appear only in the one table of standing measurements, one row per
+  current setting: value, input, device class, versions, commit. A row is replaced when it is
+  measured again.
+- A replaced choice keeps at most one line: the reason, its number, and a link to its finding
+  record.
+- A result that informed a decision (a setting, a default, a design choice, a rejected option) is
+  a finding record in `findings/` at the top of the repository, not a paragraph in a note. The
+  measurements themselves go in the pull request and the commit body.
+- Decision and row ids are permanent and unique within their note. A dropped decision keeps a
+  one-line stub, since code cites it. Code and skills cite a note as `note.md, section N`,
+  `note.md ID` (for example `rigid_bodies.md R3`) or `note.md, row N`, not a bare id: some letters
+  are used by two notes.
+- Questions for other teams go only in [open_questions.md](open_questions.md).
 
 ## Start here
 
