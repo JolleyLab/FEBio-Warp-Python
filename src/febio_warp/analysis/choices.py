@@ -467,7 +467,7 @@ CHOICES = (
             "the pattern of the pairs is what FEBio assembles. The wider one is a solver option, exact, and pays "
             'only with "cudss-lazy": on the baseline of model repository project 152, 0.37 of the wall time '
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
-            "(docs/design/linear_solve.md, section 6). The adjoint gradient is the same with either pattern, "
+            "(findings/2026-12-07_cudss-lazy-neighbours.md). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
             "largest entry of each array). In no physics preset; the linear presets fp64-lazy, "
             "fp32-copy-fp64-refine and fp32-copy-fp64-auto have it (LINEAR_PRESETS)"

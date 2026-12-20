@@ -9,7 +9,6 @@
  "design_note_growth": 100,
  "design_notes_not_yet_cut": {
   "dynamics": 8919,
-  "linear_solve": 22298,
   "output": 9298,
   "patch_planning": 16783,
   "run_path": 7244,
@@ -107,7 +106,6 @@
   "docs/design/contact_in_run.md": 3,
   "docs/design/deviations.md": 25,
   "docs/design/dynamics.md": 20,
-  "docs/design/linear_solve.md": 36,
   "docs/design/open_questions.md": 1,
   "docs/design/overview.md": 4,
   "docs/design/patch_planning.md": 48,

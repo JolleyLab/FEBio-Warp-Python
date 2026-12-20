@@ -24,7 +24,7 @@ added or left out, so the solves, the run and the adjoint are the same. With
 any other solver the added zeros only add fill.
 
 Measured on the TPVR baseline of FEBio model repository project 152
-(docs/design/linear_solve.md, section 6): with "cudss-lazy", 0.60 of the wall
+(findings/2026-12-07_cudss-lazy-neighbours.md): with "cudss-lazy", 0.60 of the wall
 time of "cudss" with "pairs" and 0.37 with "neighbours" on 30 time steps of
 step 2, the same steps, iterations and end state.
 

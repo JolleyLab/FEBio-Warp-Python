@@ -37,7 +37,7 @@ cuDSS returns NaN on an indefinite matrix without raising. The symmetric
 indefinite type (LDL^T, SYMMETRIC with the LOWER view) is an option of the
 solver classes (`symmetric=True`), for a caller whose matrices are
 symmetric; the class checks that they are. No method of a run uses it
-(decision L4).
+(decision L3).
 
 The factors are FP64 by default. FP32 factors (FACTOR_DTYPE "float32") are
 a choice of a run, for exploration: the matrix is scaled in FP64 and a
