@@ -12,6 +12,10 @@ add an entry to a list, split a row or a record, or reword to get past a check.
 A maintainer raises a limit with a `Budget-raise:` trailer in the commit, which
 test_limits_only_fall then skips.
 
+CONTRIBUTING.md is project policy: test_contributing_unchanged fails when it
+differs from the merge base unless a commit carries a `Contributing-change:`
+trailer, which only the maintainer adds.
+
 AGENTS.md and the skills have no length limit: they direct the work, and no rule
 should be cut to make room. Only the history check applies to them;
 tests/test_design_notes.py checks that the paths they name exist.
@@ -138,6 +142,22 @@ def rel(path):
     return path.relative_to(ROOT).as_posix()
 
 
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def branch_base(case):
+    """The merge base of HEAD with origin/main, and the bodies of the commits since; skips the test without them."""
+    try:
+        head = git("rev-parse", "HEAD")
+        base = git("merge-base", "HEAD", "origin/main")
+    except (OSError, subprocess.CalledProcessError):
+        case.skipTest("no git, or no origin/main to compare with")
+    if head == base:
+        case.skipTest("HEAD is the merge base with origin/main")
+    return base, git("log", "--format=%B", f"{base}..HEAD")
+
+
 class DocBudget(unittest.TestCase):
     def setUp(self):
         self.b = budget()
@@ -201,18 +221,21 @@ class DocBudget(unittest.TestCase):
         if bad:
             self.fail("\n" + "\n".join(bad))
 
-    def test_limits_only_fall(self):
-        def git(*args):
-            return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    def test_contributing_unchanged(self):
+        base, bodies = branch_base(self)
+        if not git("diff", "--name-only", base, "--", "CONTRIBUTING.md"):
+            return
+        if re.search(r"^Contributing-change:", bodies, re.M):
+            self.skipTest("a maintainer changed CONTRIBUTING.md with a Contributing-change: trailer")
+        self.fail(
+            "CONTRIBUTING.md is project policy and changes only with the maintainer's approval. Put operational "
+            "detail in tests/README.md, docs/design/testing.md or docs/compatibility.md; a maintainer changes this "
+            "file with a `Contributing-change:` trailer."
+        )
 
-        try:
-            head = git("rev-parse", "HEAD")
-            base = git("merge-base", "HEAD", "origin/main")
-        except (OSError, subprocess.CalledProcessError):
-            self.skipTest("no git, or no origin/main to compare tests/doc_budget.json with")
-        if head == base:
-            self.skipTest("HEAD is the merge base with origin/main")
-        if re.search(r"^Budget-raise:", git("log", "--format=%B", f"{base}..HEAD"), re.M):
+    def test_limits_only_fall(self):
+        base, bodies = branch_base(self)
+        if re.search(r"^Budget-raise:", bodies, re.M):
             print(f"\n{BUDGET_FILE}: a commit since {base[:9]} carries a Budget-raise: trailer; limits not compared.")
             self.skipTest("a maintainer raised a limit with a Budget-raise: trailer")
         try:
