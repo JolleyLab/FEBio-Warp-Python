@@ -134,6 +134,23 @@ class Compare(unittest.TestCase):
         )
 
 
+class Load(unittest.TestCase):
+    """The pin gate's rules for time (tools/time_applications.py), in a sweep."""
+
+    def test_inputs_on_a_loaded_host_are_named(self):
+        folder = tempfile.mkdtemp()
+        u = np.ones((2, 3))
+        busy = finished(host_load_before=0.1, host_load_after=ab_sweep.time_applications.LOADED + 0.1)
+        a = write(
+            folder, "a", {"one": busy, "two": finished(host_load_before=0.1, host_load_after=0.1)}, {"one": u, "two": u}
+        )
+        b = write(folder, "b", {"one": finished(), "two": finished()}, {"one": u, "two": u})
+        ra, rb = json.loads(a.read_text()), json.loads(b.read_text())
+        lines, _ = ab_sweep.table(ra, rb, ab_sweep.classify(ra, rb, str(a), str(b)))
+        self.assertIn("A: the host was loaded during 1 inputs (one); their times do not count", "\n".join(lines))
+        self.assertNotIn("B: the host was loaded", "\n".join(lines))
+
+
 class Spread(unittest.TestCase):
     """A difference between the arms against the spread of each arm's own runs."""
 
@@ -174,6 +191,16 @@ class Spread(unittest.TestCase):
             [finished(), finished()], [finished(), finished()], [self.u, self.u], [self.u + 1e-4, self.u + 1e-4]
         )
         self.assertFalse(beyond["end"])
+
+    def test_slower_is_judged_by_the_spread_capped_at_five_percent(self):
+        # A's spread is 1.0 s, but the allowance is capped at 5 % of A's median (0.525 s): 0.75 s slower is slower.
+        self.assertTrue(
+            self.judge([finished(wall=10.0), finished(wall=11.0)], [finished(wall=11.2), finished(wall=11.3)])["slower"]
+        )
+        # Within A's spread (2 %): not slower.
+        self.assertFalse(
+            self.judge([finished(wall=10.0), finished(wall=10.2)], [finished(wall=10.1), finished(wall=10.2)])["slower"]
+        )
 
     def test_a_lost_input_that_also_stops_in_a_is_within_spread(self):
         stopped = dict(outcome="stopped", stopped="SolveError")
@@ -218,7 +245,17 @@ class Run(unittest.TestCase):
         for name, r in record["inputs"].items():
             self.assertEqual(r["outcome"], "finished", r)
             self.assertEqual(r["preset"], "febio_warp")
-            for key in (*ab_sweep.COUNTS, "wall", "norm", "largest_u", "sha256", "guard", "gpu_processes_before"):
+            for key in (
+                *ab_sweep.COUNTS,
+                "wall",
+                "norm",
+                "largest_u",
+                "sha256",
+                "guard",
+                "gpu_processes_before",
+                "host_load_before",
+                "host_load_after",
+            ):
                 self.assertIn(key, r)
             self.assertTrue((pathlib.Path(folder) / "a.states" / f"{name}.npz").exists())
         same = subprocess.run(

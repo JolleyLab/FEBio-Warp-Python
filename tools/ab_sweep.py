@@ -38,7 +38,8 @@ run
     if it did, and the end state: its norm, largest |u| and a hash, and the
     displacement itself in `A.states/<input>.npz`, for `compare`. The record
     names the commit, the versions and the run choices, and for each input
-    the processes that were on a GPU when it started.
+    the processes that were on a GPU when it started and the host's load
+    before and after it, as `tools/time_applications.py` reads them.
 
     --devices LIST    share the inputs out between the devices, one process
                       per device at a time, longest first to the least loaded
@@ -53,7 +54,9 @@ compare
     (largest |u_B - u_A| over largest |u_A|), largest first and flagged over
     1e-9 and over 1e-6, the guard's counters, and the total time of the
     inputs that ran in both. It exits 1 if an input was lost, or its counts
-    differ, or its end state differs by more than 1e-6.
+    differ, or its end state differs by more than 1e-6. Inputs run on a
+    loaded host (`time_applications.LOADED`, before or after the run) are
+    named, and their times do not count.
 
     --repeats N       run each input that differs N times more in each arm
                       (the arm as its record has it), and judge each
@@ -64,7 +67,12 @@ compare
                       A, are "within spread" and not counted against B. A
                       count is a sum of decisions at thresholds, and a GPU
                       run's can move from one run to the next
-                      (docs/design/restart.md, R10).
+                      (docs/design/restart.md, R10). For these inputs the
+                      table also says whether B's median wall time is slower
+                      than A's by more than A's spread, capped at 5 % of A's
+                      median (`time_applications.SLOWER`), as the pin gate
+                      judges time; a note, not a finding, since a sweep's
+                      inputs are small and its timing often shared.
 """
 
 import argparse
@@ -76,6 +84,7 @@ import json
 import os
 import pathlib
 import platform
+import statistics
 import subprocess
 import sys
 import threading
@@ -262,11 +271,21 @@ def select(names, patterns, folder=INPUTS):
     return every
 
 
+def _tool(name):
+    """Another script of tools/, as a module."""
+    spec = importlib.util.spec_from_file_location(f"_{name}", ROOT / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: The pin gate's rules for time (tools/time_applications.py): host_load, LOADED and SLOWER.
+time_applications = _tool("time_applications")
+
+
 def _split(names, devices, balance):
     """{device: [inputs]}: run_tests.py's split, each input one "module", by the walls of `balance`."""
-    spec = importlib.util.spec_from_file_location("_run_tests", ROOT / "tools" / "run_tests.py")
-    run_tests = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(run_tests)
+    run_tests = _tool("run_tests")
     seconds = None
     if balance:
         record = json.loads(pathlib.Path(balance).read_text())
@@ -305,6 +324,7 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
         for name in shares[device]:
             with lock:
                 company = gpu_processes(ours)
+            load = time_applications.host_load()
             state = states / f"{name}.npz"
             command = [
                 python,
@@ -336,7 +356,11 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
                 with lock:
                     ours.discard(process.pid)
             result.update(
-                device=device, process_seconds=round(time.perf_counter() - began, 2), gpu_processes_before=company
+                device=device,
+                process_seconds=round(time.perf_counter() - began, 2),
+                gpu_processes_before=company,
+                host_load_before=load,
+                host_load_after=time_applications.host_load(),
             )
             with lock:
                 if record["versions"] is None and "versions" in result:
@@ -459,6 +483,10 @@ def spread(runs, a_runs, b_runs, name):
     # The lost input: within spread if A also failed to finish in one of its runs.
     out["lost"] = len(fa) < len(ra)
     out["gained"] = len(fb) < len(rb)
+    wa, wb = [r["wall"] for r in fa], [r["wall"] for r in fb]
+    if wa and wb:
+        allowance = min(max(wa) - min(wa), time_applications.SLOWER * statistics.median(wa))
+        out["slower"] = statistics.median(wb) - statistics.median(wa) > allowance
     ua = [_state(p, name) for p, r in zip(a_runs, ra) if r["outcome"] == "finished"]
     ub = [_state(p, name) for p, r in zip(b_runs, rb) if r["outcome"] == "finished"]
     if ua and ub and all(u is not None for u in ua + ub):
@@ -543,6 +571,24 @@ def table(a_record, b_record, rows, judged=None):
                 f"{n} " + ", ".join(f"{k} {x} -> {y}" for k, (x, y) in rows[n]["guard"].items()) for n in guards
             )
         )
+    slower = sorted(n for n, j in judged.items() if j.get("slower"))
+    if slower:
+        lines.append(f"slower in B beyond A's spread (capped at 5 %), of the inputs run again: {', '.join(slower)}")
+    for record, label in ((a_record, "A"), (b_record, "B")):
+        loaded = sorted(
+            n
+            for n, r in record["inputs"].items()
+            if any(
+                x is not None and x > time_applications.LOADED
+                for x in (r.get("host_load_before"), r.get("host_load_after"))
+            )
+        )
+        if loaded:
+            more = ", ..." if len(loaded) > 8 else ""
+            lines.append(
+                f"{label}: the host was loaded during {len(loaded)} inputs ({', '.join(loaded[:8])}{more}); "
+                "their times do not count"
+            )
     shared = " (shared: more than one card at a time)" if a_record.get("shared") or b_record.get("shared") else ""
     wa = sum(a_record["inputs"][n]["wall"] for n in both)
     wb = sum(b_record["inputs"][n]["wall"] for n in both)
