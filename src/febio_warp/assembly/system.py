@@ -1028,10 +1028,11 @@ class System:
             # stiffness is C / dt per unit mass (FEMassDamping::stiffness),
             # which is not the derivative of its force, C gamma / (beta dt),
             # and the shell domain adds it with the opposite sign. FEBio's
-            # commit 95263fa (develop, December 1, 2026) made it the
+            # commit 95263fa (develop) made it the
             # derivative, with one sign, except on trusses at alpha_f below 1.
             # "febio", the default, follows that commit; "exact" is the
-            # derivative; "febio-4.13" follows 4.13.0 in both; exact=True
+            # derivative; "consistent" is C / dt with one sign;
+            # "febio-4.13" follows 4.13.0 in both; exact=True
             # gives the derivative whatever the choice (decision D4).
             ti = self.time_integration
             mass_scale = ti.alpha_m / (ti.beta * state.dt**2)

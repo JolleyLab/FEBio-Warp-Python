@@ -21,8 +21,8 @@ Total iterations, same time steps throughout:
 | `sh_two_step_held_map`, two dynamic | 171 + 277 | 171 + 277 | 40 + 78 | 40 + 79 | 2.9e-12 |
 
 On the shell patch the convergence norms agree to six digits per iterate; in 54 of 100 steps
-FEBio's last residual falls below `min_residual` (2.5e-21) where this code's stays above (1.4e-20).
-FEBio's own results move by 5e-9 to 2e-8 between the two versions, the inputs' `dtol`.
+FEBio's last residual falls below `min_residual` (1e-20), where this code's stays just above it
+(step 60: 2.5e-21 against 1.4e-20). FEBio's results move by 5e-9 to 2e-8 between versions.
 
 **Measured on.**
 

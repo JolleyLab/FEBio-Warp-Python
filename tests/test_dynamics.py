@@ -4,8 +4,8 @@
 
 Small closed-form checks of the pieces are in test_dynamics_units.py and
 test_mass_damping.py. The references here are the two dynamic cases of
-references/small_problems, whose
-FEBio results were stored before this code existed:
+references/small_problems, whose FEBio results were stored before this code
+existed:
 
     bk_mass_damping          one hex8, a pressure stepped on at time zero,
                              mass damping. Exercises the initial

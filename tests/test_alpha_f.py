@@ -16,8 +16,9 @@ References, all from FEBio 4.13.0 at e4df3f8:
     suite dy10, dy11, dy13, dy14   one hex8 and one quad4 shell at rhoi = 1
                                    under a constant body force: the suite's
                                    stored steps, iterations and solution norm
-    references/small_problems      eleven inputs written by generate_alpha_f.py,
-                                   existing inputs of that folder with rhoi
+    references/small_problems      eleven of the inputs written by
+                                   generate_alpha_f.py, existing inputs of
+                                   that folder with rhoi
                                    0.5 (alpha_f = 2/3) and 1 (alpha_f = 1/2):
                                    a hex8 with a pressure and mass damping, a
                                    three-field hex8, a block on trusses, a
@@ -221,6 +222,17 @@ class Beams(unittest.TestCase):
         system = build_system(self.model(0.5), device=DEVICE, **FEBIO_4_13)
         results = run(system)
         self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 585), 3)
+
+    def test_spun_arm_at_rhoi_zero(self):
+        """alpha_f 1, alpha_m 2: runs, and differs from FEBio by the beam's
+        inertia (docs/design/deviations.md, row 8s). Against a FEBio 4.13.0
+        run (e4df3f8, MKL Pardiso) of bm_spun_arm with rhoi 0, made once and
+        not stored: 581 iterations there and here, the end states 7e-3
+        apart. Held to its iteration count; about 2 s on CPU."""
+        system = build_system(self.model(0), device=DEVICE, **FEBIO_4_13)
+        results = run(system)
+        self.assertEqual(len(results.states) - 1, 200)
+        self.assertLessEqual(abs(sum(s.iterations for s in results.states[1:]) - 581), 3)
 
 
 class StateOfAStep(unittest.TestCase):

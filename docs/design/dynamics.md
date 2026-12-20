@@ -87,7 +87,8 @@ adds is in the EAS and ANS shell domains, which this code does not have.
 | Element sets | `loads/body_load.py`: whole parts, as FEBio; a part list is a set of whole parts. The coverage report says so where a set holds part of a part. `elem_set` keeps FEBio's meaning; a load on some elements would be one value per element, not built |
 
 A beam part under mass damping runs C M v on its translations, where FEBio 4.13.0 stops
-([deviations.md](deviations.md), row 8n). The other differences are rows 15, 16, 17, 17a and 23
+([deviations.md](deviations.md), row 8n); a beam where alpha_m is not 1 takes its inertia as every
+domain does, row 8s. The other differences are rows 15, 16, 17, 17a and 23
 (where velocity and mass live; damping and body force through the mass; mass fixed at build except
 trusses) and row 1 (the damping tangent).
 
@@ -140,7 +141,9 @@ The FEBio test suite at `986005f` (`dy01`, `dy02`, `dy07`, `dy10`, `dy11`, `dy13
 `references/small_problems` for what it lacks: mass damping on solids and shells (the suite has it on
 trusses only), tet4, C on a curve, element sets, alpha_f below 1. Suite inputs with BFGS are compared
 on the norm with full Newton and on counts with FEBio's strategy ([run_path.md](run_path.md)).
-**Not covered:** a simple input at `rhoi` 0 (alpha_f 1, alpha_m 2), the valve inputs' setting; a
+Of the suite's 44 dynamic problems in the solid module, 25 use the defaults, eight `rhoi` 1 and four
+`rhoi` 0, all with rigid bodies. `sh_lee_sacks_pressure` with `dtol` 1e-10 in both codes agrees to
+6e-13 (the stored reference stops at 1e-7). **Not covered:** a simple input at `rhoi` 0 (alpha_f 1, alpha_m 2), the valve inputs' setting; a
 copy of `bk_mass_damping` with `rhoi` 0 would do.
 
 ## 9. Gradients
@@ -208,21 +211,22 @@ converges linearly, and three inputs set `max_refs` to 2000.
   `FEViscoElasticMaterial::StrainEnergyDensity`) or through `warp.fem`; alpha_f below 1 with a rigid
   body with unknowns, an invariant beam, or a beam where alpha_m is not 1. The beam's case is its
   inertia, not alpha_f: `bm_spun_arm` agrees at `rhoi` 0.5 and differs at 1 and at 0, which runs
-  (`beam_alpha_rows`, `analysis/steps.py`).
+  (`beam_alpha_rows`, `analysis/steps.py`; [deviations.md](deviations.md), row 8s).
 
 ### Gradients
 
 - **alpha_f other than 1/2:** the tape passes back the configuration, the damping velocity and the
   inertia (`sensitivity/over_steps.py`); history passes to the displacement before too. A State read
   from a file has no `u_alpha` and is refused.
-- **alpha_f = 1/2:** none; the correction is in no tangent and `run_gradient` refuses.
+- **alpha_f = 1/2:** none; the correction is in no tangent and `run_gradient` refuses. The tangent
+  without it is about 1e-5 relative from the derivative on a neo-Hookean block: close, not right.
 - **Forward sensitivities** are not built for alpha_f below 1.
 
 ### Tests
 
 `tests/test_alpha_f.py`: the rules; suite `dy10`, `dy11`, `dy13`, `dy14`; eleven inputs of
 `generate_alpha_f.py` (`SMALL`) on FEBio's counts and logs; exact tangents; alpha_f squared; the
-midpoint gap; reverse sweeps; refusals; `bm_spun_arm` at `rhoi` 0.5.
+midpoint gap; reverse sweeps; refusals; `bm_spun_arm` at `rhoi` 0.5 and 0.
 
 ## 13. A traction, and a pressure that varies over the surface
 

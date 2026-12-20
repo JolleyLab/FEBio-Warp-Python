@@ -195,7 +195,7 @@ CHOICES = (
         why=(
             "FEBio's value, so that a run takes FEBio's iterations and time steps. It differs from the "
             "derivative only where alpha_f < 1 on trusses and in a static step; there the derivative converges "
-            "faster (damped chords at rhoi 0.5: 65 iterations against FEBio's 412), so the preset of this code "
+            "faster (damped chords at rhoi 0.5, C = 100: 65 iterations against FEBio's 406), so the preset of this code "
             'takes "exact" (docs/design/dynamics.md, decision D4)'
         ),
     ),

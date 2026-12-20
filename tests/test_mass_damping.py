@@ -3,8 +3,8 @@
 """The mass damping load, in small: a closed form, and what the coverage
 report accepts.
 
-The comparisons with FEBio runs
-(bk_mass_damping, sh_lee_sacks_pressure) are in test_dynamics.py.
+The comparisons with FEBio runs (bk_mass_damping, sh_lee_sacks_pressure) are
+in test_dynamics.py.
 """
 
 import pathlib
