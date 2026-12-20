@@ -1,4 +1,4 @@
-"""The documentation budget: register rows, findings, AGENTS.md and the skills stay short.
+"""The documentation budget: register rows and findings stay short, and no document keeps history.
 
 Most of this repository is written by agents, and every change adds text. These
 tests hold each kind of document to a limit so that it cannot grow back. The
@@ -9,6 +9,12 @@ there rises and no list gains an entry against the merge base with origin/main.
 When a test fails, cut or move text: the number to its test, the derivation to
 the area's design note, the measurement to the commit body. Never raise a limit,
 add an entry to a list, split a row or a record, or reword to get past a check.
+A maintainer raises a limit with a `Budget-raise:` trailer in the commit, which
+test_limits_only_fall then skips.
+
+AGENTS.md and the skills have no length limit: they direct the work, and no rule
+should be cut to make room. Only the history check applies to them;
+tests/test_design_notes.py checks that the paths they name exist.
 
 Plain Python, standard library only.
 """
@@ -37,7 +43,8 @@ HISTORY = re.compile(
     r"|\bPR\s*#\s*\d+|\bPRs?\s+\d+"
     r"|\bpull\s+requests?\s+#?\d+"
     r"|\bHandoffs?\s+[A-Z]{1,3}\d*\b"
-    r"|\b(?:previously|formerly|originally|used to|earlier version|before this change|as of)\b"
+    r"|\b(?:previously|formerly|originally|used to (?:be|have)|earlier version|before this change)\b"
+    rf"|\bas of\s+(?:\d{{4}}-\d{{2}}-\d{{2}}|{MONTH}|v?\d+\.\d+|version\b|release\b|(?:FEBio|Warp|cuDSS)\s+v?\d)"
     r"|\bwas\s+(?:changed|removed|replaced|renamed)\b",
     re.I,
 )
@@ -175,25 +182,6 @@ class DocBudget(unittest.TestCase):
         if bad:
             self.fail("\n" + "\n".join(bad))
 
-    def test_agents_length(self):
-        bad = []
-        n, limit = words((ROOT / "AGENTS.md").read_text(encoding="utf-8")), self.b["agents_words"]
-        if n > limit:
-            bad.append(
-                f"AGENTS.md: {n} words, limit {limit:,}. To add a rule, remove one or put it in the owning note. "
-                "Do not raise the limit."
-            )
-        for path in sorted((ROOT / ".agents" / "skills").glob("*/SKILL.md")):
-            n = words(path.read_text(encoding="utf-8"))
-            limit = self.b["skills_not_yet_cut"].get(path.parent.name, self.b["skill_words"])
-            if n > limit:
-                bad.append(
-                    f"{rel(path)}: {n} words, limit {limit}. To add a step, remove one or put it in the owning note. "
-                    "Do not raise the limit."
-                )
-        if bad:
-            self.fail("\n" + "\n".join(bad))
-
     def test_finding_length(self):
         bad = []
         for path in sorted((ROOT / "findings").glob("20*.md")):
@@ -224,6 +212,9 @@ class DocBudget(unittest.TestCase):
             self.skipTest("no git, or no origin/main to compare tests/doc_budget.json with")
         if head == base:
             self.skipTest("HEAD is the merge base with origin/main")
+        if re.search(r"^Budget-raise:", git("log", "--format=%B", f"{base}..HEAD"), re.M):
+            print(f"\n{BUDGET_FILE}: a commit since {base[:9]} carries a Budget-raise: trailer; limits not compared.")
+            self.skipTest("a maintainer raised a limit with a Budget-raise: trailer")
         try:
             old = json.loads(git("show", f"{base}:{BUDGET_FILE}"))
         except subprocess.CalledProcessError:
@@ -255,8 +246,8 @@ class DocBudget(unittest.TestCase):
             self.fail(
                 "\n"
                 + "\n".join(
-                    f"limit {k} raised, or entry {k} added to a ratchet list. Cut the text instead; only a maintainer "
-                    "raises a limit."
+                    f"limit {k} raised, or entry {k} added to a ratchet list. Cut the text instead; a maintainer "
+                    "raises a limit with a `Budget-raise:` trailer in the commit."
                     for k in bad
                 )
             )

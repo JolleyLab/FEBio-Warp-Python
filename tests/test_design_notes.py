@@ -64,6 +64,10 @@ FORMS = {
 # A note followed closely by one of these words was meant as a citation.
 CITATION_WORD = re.compile(NOTE.format(g="n") + r"[,\s]{1,3}(?:section|row|decision)s?\b")
 FENCE = re.compile(r"```.*?```", re.S)
+# A repository path, or a test file named alone, in AGENTS.md or a skill.
+AGENT_PATH = re.compile(
+    r"(?<![\w./-])(?:(?:src|tests|tools|docs|references|findings|\.agents|\.github)/[\w./-]*|test_\w+\.py)"
+)
 
 
 def notes():
@@ -157,6 +161,21 @@ class DesignNoteCitations(unittest.TestCase):
                 print("  " + line, file=sys.stderr)
         self.assertGreater(len(found), 0, "no citations found: the patterns no longer match")
         self.assertEqual(broken, [], "citations of a design note that do not resolve:\n" + "\n".join(broken))
+
+    def test_agent_paths_exist(self):
+        """Each repository path and test file named in AGENTS.md and the skills exists."""
+        files = [ROOT / "AGENTS.md", *sorted((ROOT / ".agents" / "skills").glob("*/SKILL.md"))]
+        missing = []
+        for path in files:
+            text = re.sub(r"https?://\S+", " ", path.read_text(encoding="utf-8"))
+            for m in AGENT_PATH.finditer(text):
+                name = m.group(0).rstrip(".,:;")
+                if text[m.end() : m.end() + 1] in ("<", "*", "$") or re.search(r"/[A-Z]+\.feb$", name):
+                    continue  # a pattern or a placeholder, not a path
+                target = ROOT / name if "/" in name else ROOT / "tests" / name
+                if not target.exists():
+                    missing.append(f"{path.relative_to(ROOT)}: {name}")
+        self.assertEqual(missing, [], "paths named in AGENTS.md or a skill that do not exist:\n" + "\n".join(missing))
 
     def test_length(self):
         """Each note at or under its cap, or not longer than when the cap was set."""

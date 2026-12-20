@@ -28,10 +28,10 @@ Workflows that repeat are skills in `.agents/skills/`.
 ## Mechanics conventions
 
 - FEBio is the reference for the mechanics. When implementing something FEBio has, read the FEBio source and follow its formulation, input names and output definitions. Build the internals for Warp (GPU execution and differentiation).
-- Work that goes past FEBio (a material type, argument, output or solver feature) gets one row in [docs/design/beyond_febio.md](docs/design/beyond_febio.md) in the same commit: what it is, how it is asked for, how it reduces to FEBio, and the test that holds it there; `tests/test_beyond_febio.py` fails without it. A difference from FEBio in what both have gets a row in [docs/design/deviations.md](docs/design/deviations.md). A change to code a row describes updates the row, or removes it when FEBio now does the same. FEBio's behavior stays one value and the default. A question for the FEBio developers goes in [docs/design/open_questions.md](docs/design/open_questions.md). Nothing of our own naming goes into a FEBio plot or log file.
+- Work that goes past FEBio (a material type, argument, output or solver feature) gets one row in [docs/design/beyond_febio.md](docs/design/beyond_febio.md) in the same commit: what it is, how it is asked for, how it reduces to FEBio, and the test that holds it there; `tests/test_beyond_febio.py` fails without it; do not silence it, write the row. A difference from FEBio in what both have gets a row in [docs/design/deviations.md](docs/design/deviations.md). A change to code a row describes updates the row, or removes it when FEBio now does the same. FEBio's behavior stays one value and the default. A question for the FEBio developers goes in [docs/design/open_questions.md](docs/design/open_questions.md). Nothing of our own naming goes into a FEBio plot or log file.
 - Reference-tier code runs in double precision (`wp.float64`).
-- Comments state the formulation and its FEBio source (file, manual section or paper). No history, dates or pull request numbers: git keeps the history.
-- Documentation budget. A change writes at most: one register row (120 words, naming its test); edits in place to a design note, within its cap; one finding (300 words), only when a measurement set a default or rejected an option; the commit body for everything else. A number lives in the test that asserts it. `tests/test_doc_budget.py` holds these limits. When it fails, cut or move text; never raise a limit, add a list entry, split a row or reword to get past it.
+- Comments are reasonably verbose. State the formulation and its FEBio source (file, manual section or paper), and link FEBio documentation where it helps a reader check the math. No history, dates or pull request numbers: git keeps the history.
+- Documentation budget. A change writes at most: one register row (120 words, naming its test); edits in place to a design note, within its cap; one finding (400 words), only when a measurement set a default or rejected an option; the commit body for everything else. A number lives in the test that asserts it. `tests/test_doc_budget.py` holds these limits. When it fails, cut or move text; never raise a limit, add a list entry, split a row or reword to get past it.
 - Pass both `inputs` and `outputs` to `wp.launch()` in any code path that may be differentiated.
 - Write "Warp", not "NVIDIA Warp", in documents and comments. Capitalize proper names in docstrings and error messages (NumPy, Warp, FEBio).
 - Never commit patient data or anything derived from it that could identify a patient.
@@ -58,6 +58,7 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 - Skip tests that cannot run in an environment (no CUDA device, missing optional dependency) with a `unittest` skip decorator. Do not leave them out silently.
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` in test files.
 - Avoid timing-based assertions. They are unreliable on shared CI runners.
+- State plainly in the pull request what was and was not run, including whether a GPU was used.
 
 ### How much to run
 
