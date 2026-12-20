@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Smooth measures of contact, for objectives (coaptation of valve leaflets).
 
-TEMPLATE (contact in a run, November 2026). Structure for discussion, not final.
-Design note: docs/design/contact_in_run.md, piece 7 of its plan.
+Design note: docs/design/contact_in_run.md, section 6.
 
 FEBio counterpart
     The surface data "contact area" of FEContactPotential (the rule of Wu et
@@ -47,8 +46,8 @@ Smoothness
 
     All three are zero, with zero gradient, as long as nothing is in
     contact. An objective for a valve that starts open needs a term with a
-    gradient before contact starts (a distance-based one; piece 7b of the
-    plan, not built).
+    gradient before contact starts (a distance-based one; piece 7b of
+    docs/design/contact_in_run.md, section 10: not built).
 
 How Warp is used
     The forward kernels of the potential are recorded on a `wp.Tape` (the

@@ -2,8 +2,6 @@
 
 No Warp here, so the field table can use it; the term is in rigid.py.
 
-TEMPLATE (shape enforcement draft, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     A part whose material is "rigid body" (FERigidMaterial) is one rigid
     body: its nodes have no unknowns of their own and follow the six
@@ -69,15 +67,16 @@ Same as FEBio
     declared in a step ends, its component is open from then on, even if a
     `rigid_fixed` of the model names it (the body is then refused here).
 
-A body with unknowns (December 2026)
+A body with unknowns
     A body with a component that no condition holds in some step is not
     geometry: it is listed by `rigid_unknowns`, with the same replay of
     activation, and solved for by constraints/rigid_system.py
     (docs/design/rigid_bodies.md). `rigid_motions` still names it among the
-    bodies that are not geometry. `rigid_force` and `rigid_moment` with
-    load_type LOAD are read for it.
+    bodies that are not geometry. `rigid_force` (load_type LOAD, TARGET,
+    FOLLOW) and `rigid_moment` (LOAD, TARGET) are read for it, and its
+    initial velocities.
 
-The `rigid lock` (December 2026)
+The `rigid lock`
     Read as a RigidLock (`rigid_locks`), with the steps of its declaration,
     and built by constraints/rigid_lock.py. The two bodies it joins are
     bodies with unknowns even where the input holds all six components of
@@ -86,19 +85,18 @@ The `rigid lock` (December 2026)
     and so are both bodies, as is the other body of a lock one of whose
     bodies is refused.
 
-The `rigid revolute joint` (December 2026)
+The `rigid revolute joint`
     Read as a RigidRevoluteJoint, a connector like the lock (also listed by
     `rigid_locks`), and built by constraints/rigid_revolute.py, with and
     without `prescribed_rotation`. Its two bodies are bodies with unknowns,
     as for the lock. Refused: a prescribed `moment`, damping, a torsion
-    stiffness, LAGMULT. Before December 2026 a joint with a prescribed
-    rotation was read as a prescribed rotation of one body (that body placed
-    at the angle); FEBio enforces it by a penalty, and so does this reading.
+    stiffness, LAGMULT. A prescribed rotation is enforced by a penalty, as
+    in FEBio.
 
 Nodes tied to a body (`rigid`, FERigidNodeSet)
     Declared in the model: the nodes are nodes of the body throughout
-    (`tied_nodes`, `body_nodes`). Declared in a step (December 2026,
-    Handoff AG 4a; `step_ties`, StepTie): the nodes follow the body while
+    (`tied_nodes`, `body_nodes`). Declared in a step (`step_ties`,
+    StepTie): the nodes follow the body while
     that step runs, each from the place it has in the frame of the body
     when the step starts (FERigidNodeSet::Activate: m_ra = r0 + R^T (x - r)),
     and are free again when it ends, with the displacement they have
@@ -113,7 +111,8 @@ Nodes tied to a body (`rigid`, FERigidNodeSet)
 
 Reserved, not implemented
     Rigid materials whose parts share nodes, which FEBio merges into one
-    body (`merged_materials`; refused). Initial conditions, the other load types, connectors other
+    body (`merged_materials`; refused). Initial velocities on a body kept as geometry or declared in a
+    step, rigid loads other than `rigid_force` and `rigid_moment`, connectors other
     than the `rigid lock` and the `rigid revolute joint` (decision W1), a rigid shell part that moves and shares
     nodes with a deformable shell (a clamped director), and dropping the nodes of
     a rigid body from the field table.
@@ -145,7 +144,7 @@ _CENTROID_TYPES = ("tet4", "hex8", "tri3", "quad4")
 
 
 class RigidMotionError(ValueError):
-    """A rigid body this draft cannot move. The message says why."""
+    """A rigid body this code cannot move. The message says why."""
 
 
 def rigid_materials(model) -> list:

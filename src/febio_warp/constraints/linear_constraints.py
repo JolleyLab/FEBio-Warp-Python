@@ -3,7 +3,6 @@
 """The linear constraint that is a boundary condition: a degree of freedom
 that follows others, by elimination.
 
-TEMPLATE (Handoff K, December 2026). Structure for discussion, not final.
 Design note: docs/design/constraints.md, section 8.
 
 FEBio counterpart

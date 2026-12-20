@@ -84,8 +84,9 @@ Not built (refused by the coverage report)
     tri3 and quad4; a load curve on a setting other than the penalty.
 
 Gradients
-    Refused, as for every setting of the anchored-point term
-    (contact/anchored.py, "Gradients"). After activation nothing of this
+    Through the adjoint with the anchors held, as for every setting of the
+    anchored-point term (contact/anchored.py, "Gradients"); refused with
+    `offset_shells`. After activation nothing of this
     interface is an event: without a shell offset it is a fixed set of
     linear springs with an exact, constant tangent.
 """

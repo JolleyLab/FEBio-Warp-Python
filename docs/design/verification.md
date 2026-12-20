@@ -85,8 +85,9 @@ change to shared code runs it before a merge ([testing.md](testing.md), section 
 not `counts` (`di03`, `mi31`, `sh58`, `sh52`; `sh05` on a GPU) is in section 5 and at the test.
 `bt04` differs as far as [beams.md](beams.md), section 9, says it can be held. `ms04` differs on the
 scoreboard only: the suite's norm counts a rigid body's translation from the start of the step, and
-the test compares it so ([rigid_bodies.md](rigid_bodies.md), section 18). `ma61` takes 199
-iterations against FEBio's 195 with the norm 1.4e-6 from FEBio's; the cause is not known.
+the test compares it so ([rigid_bodies.md](rigid_bodies.md), section 13; [deviations.md](deviations.md),
+row 8r). `ma61` takes 199 iterations against FEBio's 195 with the norm 1.4e-6 from FEBio's; the
+cause is not known.
 
 The scoreboard is a tool for the working loop; the lists in the tests are the record of what is
 verified (section 6).

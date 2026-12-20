@@ -445,9 +445,9 @@ def inspect(
         axis_issues = axis_issues + element_maps(model, block, bound)[1]
         if bound is not None and bound.has_history and block.febio_type not in ("hex8", "penta6", "quad4", "tri3"):
             # History at the integration points is in the dedicated kernels
-            # only (elements/brick_domain.py). tet4 runs on them by default
-            # since December 2, 2026, but has no FEBio comparison with
-            # history yet, so it stays refused.
+            # only (elements/brick_domain.py). tet4 runs on them by default,
+            # but has no FEBio comparison with history yet, so it stays
+            # refused.
             rep.add(
                 "material",
                 f"{bound.febio_type} on {block.febio_type}",

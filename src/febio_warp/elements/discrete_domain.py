@@ -1,7 +1,5 @@
 """Discrete domain: two-node springs as a term.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     FEDiscreteElasticDomain ("discrete") with a discrete elastic material
     ("linear spring", "tension-only linear spring", "nonlinear spring"):

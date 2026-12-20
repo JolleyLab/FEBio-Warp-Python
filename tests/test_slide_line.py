@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The slide-line constraint (constraints/slide_line.py).
 
-DRAFT (shape enforcement, November 2026). What is covered:
+What is covered:
 
     force       against an independent NumPy evaluation of the formulas of
                 FESlideLineConstraint (closest point over all segments, gap,

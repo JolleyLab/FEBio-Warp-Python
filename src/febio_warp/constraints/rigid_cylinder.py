@@ -3,7 +3,7 @@
 """The rigid cylinder: nodes held inside (or outside) a cylinder given by
 its axis and a radius that may follow a load curve.
 
-DRAFT (crimping a frame, December 2026). FEBio-Warp only and unverified
+FEBio-Warp only and unverified
 against FEBio: docs/design/beams.md, sections 13.4 and 13.6;
 docs/design/beyond_febio.md, A23; tests/test_rigid_cylinder.py.
 

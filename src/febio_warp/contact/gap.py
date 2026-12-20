@@ -1,6 +1,7 @@
 """FEBio's `contact gap` of a contact potential, per contact point.
 
-TEMPLATE (output registry, November 2026). Design note: docs/design/output.md.
+Design notes: docs/design/output.md, section 3.2, and
+docs/design/contact_in_run.md.
 
 FEBio counterpart
     FEContactPotential::Update, where the gap of a primary integration point
@@ -31,8 +32,8 @@ FEBio's rule, as its source has it
     that passes. A facet whose first point finds every element in range has
     zero at its other points, and the facet value, the mean over the points,
     is about a quarter of a distance. This is followed here because the
-    variable is FEBio's and the published post-processing reads it; it is
-    listed for the FEBio developers in docs/design/open_questions.md.
+    variable is FEBio's and the published post-processing reads it; the
+    rule is stated in docs/design/output.md, section 3.2.
 
     Only the primary surface has a gap: the points of the secondary keep zero.
 

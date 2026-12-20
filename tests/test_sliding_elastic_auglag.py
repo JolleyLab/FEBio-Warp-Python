@@ -33,7 +33,7 @@ not; each time step converges to `dtol` 1e-7 at another iterate than
 FEBio's, and with multipliers the iterate at which a pass is made carries
 into the next pass, which is what the tolerances cover.
 
-Measured December 7, 2026, CPU and an RTX 6000 Ada (cuda:0); iterations here
+Measured on CPU and an RTX 6000 Ada (cuda:0); iterations here
 (CPU, GPU) against FEBio's, the reports' largest relative difference
 (D multiplier, maximum gap), and the logged values' (displacement, stress,
 contact, strain):
@@ -240,7 +240,7 @@ class DynamicAgainstFEBio(unittest.TestCase):
     """The same in a DYNAMIC analysis with the solver settings of the public
     FINESSE inputs, a fixed time step and dtol 1e-7 (generate_sliding_auglag_dynamic.py).
 
-    Measured December 8, 2026, CPU and a Quadro RTX 8000 (the same to the
+    Measured on CPU and a Quadro RTX 8000 (the same to the
     digits shown): the reports' largest relative difference (D multiplier,
     maximum gap) and the logged values' (displacement, contact, strain):
 

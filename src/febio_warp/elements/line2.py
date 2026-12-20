@@ -1,7 +1,5 @@
 """Two-node line elements: what trusses and springs have in common.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
-
 FEBio keeps two domains for two-node elements that carry an axial force:
 
     "linear-truss"   FELinearTrussDomain, elements of a part, a truss material

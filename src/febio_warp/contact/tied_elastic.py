@@ -83,9 +83,10 @@ Not built (refused by the coverage report)
     other than quad4; a load curve on a setting other than the penalty.
 
 Gradients
-    Refused (`adjoint_ready` False), as for the other anchored terms: the
-    anchors are kept for the state being solved, and the reverse sweep does
-    not yet put them back per state. After activation nothing here is an
+    Refused (`adjoint_ready` False): unlike `sticky` and `tied-node-on-facet`
+    (contact/anchored.py), this term is not one whose anchors the adjoint
+    puts back from a kept State (HISTORY_HELD of sensitivity/adjoint.py).
+    After activation nothing here is an
     event, and with `symmetric_stiffness` 0 the stiffness is the exact
     derivative of the force.
 """

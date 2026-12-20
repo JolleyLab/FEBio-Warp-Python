@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prescribed displacement with one value per node, from a NodeData map.
 
-DRAFT (shape enforcement, November 2026). What is covered:
+What is covered:
 
     reader      the rows of a NodeData are read by their "lid", whatever
                 their tag (FEBio Studio writes <node lid="i">), and written

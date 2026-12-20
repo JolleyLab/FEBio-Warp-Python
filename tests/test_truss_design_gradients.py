@@ -2,7 +2,7 @@
 section 13): through a dynamic closure, with respect to where a chord is
 anchored, and with a mass that follows the area.
 
-Thread G, November 2026. FEBio has no adjoint, so the reference for every
+FEBio has no adjoint, so the reference for every
 gradient is a central difference of this code: the whole run twice per
 scalar, on the device of the run (CPU and CUDA). The forward runs these
 gradients are taken on are compared with FEBio 4.13.0 elsewhere

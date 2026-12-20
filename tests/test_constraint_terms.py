@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The node distance and the linear constraint set, and the augmentation loop.
 
-DRAFT (Handoff K, December 2026). Design note: docs/design/constraints.md,
-section 8.
+Design note: docs/design/constraints.md, section 8.
 
 Two nonlinear constraints of FEBio's Constraints section as terms
 (constraints/node_distance.py, constraints/linear_constraint_set.py), with

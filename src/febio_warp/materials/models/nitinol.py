@@ -1,4 +1,4 @@
-"""Nitinol at two levels of fidelity (draft v0.3).
+"""Nitinol at two levels of fidelity.
 
 Level 1: effective modulus
 --------------------------
@@ -25,8 +25,8 @@ constants and no load curve. The load curve is the same in all six files:
 so E is 4.0e7 through t = 0.998063 and 3.0e7 after it (see schedule.LoadCurve
 for FEBio's step rule). `published_tpvr_frame` returns exactly that.
 
-Level 2: superelastic, uniaxial, for beam cross-sections (SHELL)
-----------------------------------------------------------------
+Level 2: superelastic, uniaxial, for trusses and beam cross-sections
+--------------------------------------------------------------------
 This level fixes the interface a superelastic law plugs into (a uniaxial
 model with committed and trial history, a consistent tangent, and gradients
 through the history) and carries the simplest published law, so that the
@@ -48,7 +48,7 @@ Constitutive equations (isothermal, one elastic modulus):
 
 with s_MA_f < s_MA_s < s_AM_s < s_AM_f.
 
-Source, and what was checked against it (December 2, 2026)
+Source, and what was checked against it
     Auricchio and Taylor, "Shape-memory alloys: modelling and numerical
     simulations of the finite-strain superelastic behavior", Comput. Methods
     Appl. Mech. Engrg. 143 (1997) 175-194 (reference 56 of Zelonis et al.),
@@ -105,8 +105,7 @@ where e = |eps| and s_0 is the stress at which the branch becomes active in this
 step: max(|sigma_n|, s_AM_s) on the forward branch, min(|sigma_n|, s_MA_s) on
 the reverse branch.
 
-Simplifications to remove later, in this order: equal moduli for austenite and
-martensite; symmetric tension and compression (the paper's alpha); isothermal.
+The second law has two moduli and the asymmetry; both laws are isothermal.
 There is no FEBio counterpart to verify against. FEBio has no shape-memory
 material, and adding one there is deferred.
 """
@@ -127,7 +126,7 @@ def effective_modulus_nitinol(E, v, density, release_time, release_factor, law="
     E, v, density: as in the FEBio input.
     release_time: E keeps its value through this time.
     release_factor: multiplier applied to E after release_time.
-    law: "isotropic elastic" (what the open TPVR inputs use for the frame) or
+    law: "isotropic elastic" (what the project 136 inputs use for the frame) or
         "neo-Hookean".
     """
     model = {
@@ -169,7 +168,7 @@ def effective_modulus_nitinol_beam(system, part: str, release_time: float, relea
 
 def round_wire(system, part: str, radius: float):
     """The section of a beam part as a round wire of `radius`: A, A1, A2 =
-    pi r^2 (shear areas equal to A, as the baseline TPVR frame has them) and
+    pi r^2 (shear areas equal to A, as the project 152 frame has them) and
     I1, I2 = pi r^4 / 4. On the `invariant-beam` the radius is a parameter
     with a gradient through all five, "<part>.wire_radius" of
     `system.parameters()`. FEBio's form is the five numbers in the input.
@@ -195,7 +194,7 @@ def round_wire(system, part: str, radius: float):
 
 
 def published_tpvr_frame():
-    """The device frame material of the six open TPVR inputs (kPa, mm, kg/mm^3)."""
+    """The device frame material of the six project 136 inputs (kPa, mm, kg/mm^3)."""
     return Material(
         model=isotropic_elastic.ISOTROPIC_ELASTIC,
         params={"E": 4.0e7, "v": 0.33},
@@ -212,10 +211,10 @@ def superelastic_update(strain: Any, p: Any, committed: Any):
     gradient through a strain history against finite differences
     (tests/test_material_architecture.py):
 
-    - The new state is built with a constructor. An earlier version copied the
-      committed state and wrote its components (trial = committed;
-      trial[0] = xi). That gave wrong reverse-mode gradients through the
-      history in Warp 1.19, while forward values were correct.
+    - The new state is built with a constructor. Copying the committed
+      state and writing its components (trial = committed; trial[0] = xi)
+      gives wrong reverse-mode gradients through the history (Warp 1.19 and
+      1.20.1), while forward values are correct.
     - Candidate values for each branch are computed and chosen with wp.where.
       Denominators of branches that are not taken are replaced by 1 so they
       cannot produce infinities in the adjoint.
@@ -298,7 +297,7 @@ def superelastic_two_moduli_update(strain: Any, p: Any, committed: Any):
     austenite and martensite and different behavior in tension and
     compression.
 
-    Sources (both read in full, December 2, 2026)
+    Sources (both read in full)
         AS97  Auricchio and Sacco, Int. J. Non-Linear Mech. 32 (1997)
               1101-1114: the one-dimensional model with two moduli.
         ATL97 Auricchio, Taylor and Lubliner, Comput. Methods Appl. Mech.

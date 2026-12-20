@@ -3,8 +3,7 @@
 """A two-node beam whose state is a function of its nodal unknowns: the form
 of the beam that carries gradients.
 
-TEMPLATE (beams with gradients, December 2026). Structure for discussion,
-not final. Design note: docs/design/beams.md, section 12 (decision BM2), and
+Design note: docs/design/beams.md, section 12 (decision BM2), and
 docs/design/nitinol.md, section 8.1, piece B2.
 
 FEBio counterpart
@@ -56,9 +55,8 @@ The element
     of its energy: the tangent is symmetric, FEBio's line search (which
     follows the work of the residual along the step) is a search on that
     energy, and a symmetric solver serves. With moments in the rotation
-    rows instead, as the element was first built, the tangent was not
-    symmetric and the line search stalled on a loaded frame
-    (docs/design/beams.md, BM4).
+    rows instead the tangent is not symmetric and the line search stalls
+    on a loaded frame (docs/design/beams.md, BM4).
 
     What it changes for an input: a nodal load on a rotation component of
     such a node is the force conjugate to the rotation vector, not a
@@ -93,8 +91,8 @@ The tangent
     of G are six evaluations of the force kernel with unit resultants. The
     second part, the geometric stiffness, is twelve reverse passes over the
     force kernel alone. The fibers are evaluated once and never
-    differentiated, so the cost does not grow with their number as it did
-    when the whole update was on the tape (`linearize_by_tape`, kept as the
+    differentiated, so the cost does not grow with their number as it does
+    with the whole update on a tape (`linearize_by_tape`, kept as the
     check of this one).
 
 A section of fibers with a law and history
@@ -165,7 +163,8 @@ WHOLE_TURN = 2.0 * np.pi - 0.1
 #: increment is scaled as a whole to it (solvers/nonlinear/newton.py). Path
 #: only; docs/design/beams.md, Robustness. Above what a load step of the
 #: tests asks (a half circle in two steps, a 45-degree bend in three), where
-#: 0.5 stalled the bend; below the faults of the TPVR crimp (1.2 to 17).
+#: 0.5 stalled the bend; below the faults of the project 152
+#: baseline's crimp (1.2 to 17).
 ROTATION_CAP = 1.0
 #: Entries of an element, in the order of its blocks: displacement and
 #: rotation of node a, displacement and rotation of node b.

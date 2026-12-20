@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The node distance constraint as a term: two nodes held at a distance.
 
-TEMPLATE (Handoff K, December 2026). Structure for discussion, not final.
 Design note: docs/design/constraints.md, section 8.
 
 FEBio counterpart

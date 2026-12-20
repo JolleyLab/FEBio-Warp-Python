@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The linear constraint that is a boundary condition, by elimination.
 
-DRAFT (Handoff K, December 2026). Design note: docs/design/constraints.md.
+Design note: docs/design/constraints.md, section 8.
 
 FEBio's <bc type="linear constraint"> (FELinearConstraint,
 FELinearConstraintManager) gives the parent degree of freedom no equation

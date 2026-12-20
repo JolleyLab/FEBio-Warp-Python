@@ -1,7 +1,7 @@
 """Sliding-elastic contact with tension against a fixed rigid surface
 (contact/sliding_elastic.py), and fixed rigid parts (constraints/rigid_parts.py).
 
-DRAFT (shape enforcement, November 2026). What is covered:
+What is covered:
 
     rigid       a "rigid body" part held by "rigid_fixed" in all six
                 components is geometry: its nodes are fixed, it has no shell
@@ -321,6 +321,37 @@ class GradientTests(unittest.TestCase):
         self.assertLess(rows[0].relative_error, 1e-6, msg=f"{rows[0].adjoint} against {rows[0].finite_difference}")
 
 
+class ReleaseBeyondSearchRadiusTests(unittest.TestCase):
+    """deviations.md, row 8t. FEBio's ProjectSurface releases a point whose
+    gap exceeds `search_radius` in both forms; here only the augmented form
+    does, and the penalty form keeps the point on its kept facet."""
+
+    def projections(self, augmented):
+        _, model = load()
+        contact(model).set("search_radius", 1.0)
+        if augmented:
+            contact(model).set("laugon", 1)
+            contact(model).set("tolerance", 0.1)
+        system = build_system(model, device=DEVICE)
+        term = interface(system)
+        state, u = bulged_state(system, model)
+        term.update(state)
+        before = term.hit.numpy().copy()
+        # The leaflet lifted through the target, past the search radius.
+        entry = system.fields.entries_of("displacement")
+        u[entry[np.unique(model.mesh.block("Leaflet").connectivity)], 2] += 2.5
+        state.u.assign(u)
+        term.update(state)
+        return before, term.hit.numpy()
+
+    def test_the_penalty_form_keeps_and_the_augmented_form_releases(self):
+        before, penalty = self.projections(False)
+        _, augmented = self.projections(True)
+        kept = (penalty >= 0) & (penalty == before)
+        self.assertGreater(kept.sum(), 0)
+        self.assertTrue((augmented[kept] == -1).all())
+
+
 class CoverageTests(unittest.TestCase):
     def test_report(self):
         _, model = load()
@@ -336,7 +367,7 @@ class CoverageTests(unittest.TestCase):
             ("tension", 0, "tension = 0"),
             ("fric_coeff", 0.1, "fric_coeff"),
             ("two_pass", 1, "two_pass"),
-            # AUGLAG is read since December 2026 (tests/test_sliding_elastic_auglag.py).
+            # AUGLAG is read (tests/test_sliding_elastic_auglag.py).
             ("laugon", "2", "laugon '2'"),
         ):
             _, model = load()
@@ -346,10 +377,9 @@ class CoverageTests(unittest.TestCase):
             self.assertIn(text, report.table())
 
     def test_a_deformable_secondary_surface_is_read_by_the_pair_term(self):
-        """Refused until December 2, 2026. A secondary surface that is not a
-        fixed rigid body is now read by contact/sliding_pair.py
-        (tests/test_sliding_pair.py); the term of this file keeps the fixed
-        rigid target."""
+        """A secondary surface that is not a fixed rigid body is read by
+        contact/sliding_pair.py (tests/test_sliding_pair.py); the term of
+        this file keeps the fixed rigid target."""
         _, model = load()
         pair = next(r for r in model.mesh.other if r.tag == "SurfacePair")
         changed = copy.deepcopy(model)

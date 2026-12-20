@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The `rigid revolute joint` connector: two rigid bodies on a common axis.
 
-Handoff T, piece T4 (December 2026): the joints that turn the arms of the
-clip of the open mitral dilation input. docs/design/rigid_bodies.md,
-section 15.
+The joints that turn the arms of the clip of the open mitral dilation input.
+docs/design/rigid_bodies.md, section 15.
 
 FEBio counterpart
     FERigidRevoluteJoint (FEBioMech/FERigidRevoluteJoint.cpp, the same at

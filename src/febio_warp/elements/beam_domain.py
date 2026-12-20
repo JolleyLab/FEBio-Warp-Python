@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """FEBio's geometrically exact beam, `linear-beam`, on line2 and line3 elements.
 
-TEMPLATE (beams, November 2026). Design note: docs/design/beams.md.
+Design note: docs/design/beams.md.
 
 FEBio counterpart
     FEElasticBeamDomain and FEElasticBeamMaterial, with the beam parts of

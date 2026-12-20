@@ -1,6 +1,5 @@
 """Truss domain: two-node trusses of one part as a term.
 
-DRAFT (chordae elements, November 2026). Structure for discussion, not final.
 In a dynamic step the domain gives its consistent mass (mass_coefficients);
 inertia and mass damping are applied by the system through it
 (analysis/dynamics.py).

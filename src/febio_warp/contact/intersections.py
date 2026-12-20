@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A check for facets that pass through each other.
 
-TEMPLATE (contact in a run, November 2026). Structure for discussion, not final.
 Design note: docs/design/contact_in_run.md, "Do facets pass through each other?".
 
 FEBio counterpart

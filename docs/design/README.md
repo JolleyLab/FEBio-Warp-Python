@@ -66,15 +66,15 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Patch planning: a flat template on a 3D suture line | [patch_planning.md](patch_planning.md) | [P1 to P5](patch_planning.md#5-decision-points) | Design only: gap survey and steps X1 to X5 |
 | Superelastic nitinol | [nitinol.md](nitinol.md) | [NT1 to NT10](nitinol.md#9-decision-points) | Built: history, its gradients, the uniaxial law on trusses and beams. Not started: the three-dimensional law on solids |
 | Elements: solids and shells | [elements.md](elements.md) | [E1 to E8](elements.md#7-decision-points) | Built |
-| Trusses and springs, chordae | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C10](trusses_and_springs.md#7-decision-points), [C12 to C14](trusses_and_springs.md#13-trusses-for-chordae-what-is-next) | Built |
-| Beams | [beams.md](beams.md) | [BM1 to BM4](beams.md#7-decision-points) | Built: `linear-beam`, `invariant-beam`, fiber sections, contact of an edge with a surface. Design only: friction of a wire |
+| Trusses and springs, chordae | [trusses_and_springs.md](trusses_and_springs.md) | [C1 to C14](trusses_and_springs.md#7-decision-points) | Built |
+| Beams | [beams.md](beams.md) | [BM1 to BM6](beams.md#7-decision-points) | Built: `linear-beam`, `invariant-beam`, fiber sections, contact of an edge with a surface, friction of a wire on FEBio's edge contact |
 | Contact: the laws and interfaces | [contact.md](contact.md) | [N1 to N7](contact.md#decision-points) | Built, in penalty forms |
 | Contact in a run | [contact_in_run.md](contact_in_run.md) | [K1 to K10](contact_in_run.md#7-decision-points) | Built |
 | Shape enforcement | [shape_enforcement.md](shape_enforcement.md) | [F1 to F7](shape_enforcement.md#6-decision-points) | Built |
 | Dynamics, mass damping, body force | [dynamics.md](dynamics.md) | [D1 to D5](dynamics.md#7-decision-points) | Built |
 | Several analysis steps | [steps.md](steps.md) | [ST1 to ST6](steps.md#7-decision-points) | Built |
 | Constraints | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Built |
-| Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R9](rigid_bodies.md#10-decision-points) | Built: the wall, the elimination, bodies with open components. Not built: connectors under load |
+| Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R12](rigid_bodies.md#10-decision-points) | Built: the wall, bodies with open components, the lock and revolute joint. Not built: other connectors |
 | Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Template on `main` |
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |

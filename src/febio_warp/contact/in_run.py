@@ -1,6 +1,5 @@
 """The contact potential as a term of the run path.
 
-TEMPLATE (contact in a run, November 2026). Structure for discussion, not final.
 Design note: docs/design/contact_in_run.md.
 
 FEBio counterpart
@@ -22,9 +21,10 @@ Different, and why
     the system adds to the structural matrix before the solve
     (System.constrained_matrix). Only that small matrix is rebuilt.
 
-What is connected here, of the four connections the design note lists
+What is connected here
     Points from the model's SurfacePair; the interface as a Term; its blocks
-    in a matrix of their own; the rule that no node may move farther than
+    in a matrix of their own; with the smooth form, or with
+    contact_step_limit="R_out", the rule that no node may move farther than
     R_out in one iterate (the step is then cut).
 
 `w_tol` and `R0_min`
@@ -42,8 +42,7 @@ What is connected here, of the four connections the design note lists
     (contact/search.py, `flag_pairs_by_element`): 0 or 1 between two
     surfaces; 0, 1 or 2 where one surface is in contact with itself, since
     each of the two ordered element pairs is active by its own normals.
-    Until November 30, 2026 the tests were made per point pair, with either
-    normal. The smooth tier has neither test and is not changed.
+    The smooth tier has neither test.
 
 Not yet
     The projected tangent as a fallback.
@@ -110,12 +109,10 @@ FEBIO_WARP_ONLY = "not a FEBio contact interface: FEBio-Warp only, FEBio will no
 #: contact="smooth", which the preset of this code includes
 #: (`--preset febio_warp`; analysis/choices.py), runs every contact
 #: potential as "smooth". FEBio's law is the default, since an input is run
-#: as FEBio runs it (issue 70). From November 28 to December 1, 2026 a
-#: `contact potential` ran "smooth" unless told otherwise; until December 3,
-#: 2026 FEBio's law was that of 4.13.0.
+#: as FEBio runs it (issue 70).
 #:
-#:   "febio-dev"   FEBio's as on FEBio develop since commit 95d1998a
-#:                 (December 2, 2026): the normal test w_tol, and weights of
+#:   "febio-dev"   FEBio's as on FEBio develop since commit 95d1998a:
+#:                 the normal test w_tol, and weights of
 #:                 the reference surface (FEContactPotential: m_J0 w in place
 #:                 of m_Jt w). For a fixed set of pairs the force is the
 #:                 gradient of an energy and the stiffness is its derivative.
@@ -156,7 +153,7 @@ SMOOTH_SKIN = 0.2
 #: (contact/points.py, quad_facet_points_by_size); the others keep FEBio's
 #: rule. On the open mitral input, facets of opposing leaflets pass through
 #: each other for a short time where elements are three times R_out across,
-#: with FEBio's rule everywhere (docs/design/contact_in_run.md).
+#: with FEBio's rule everywhere (docs/design/contact_in_run.md, section 6).
 SMOOTH_POINT_SPACING = 1.0
 #: Whether the results of every converged state carry the number of facet
 #: pairs of the interface that intersect (contact/intersections.py). A
@@ -223,8 +220,8 @@ def inspect_contact(record, model):
     # number, makes FEBio run one augmentation pass per time step, in which
     # the potential reports itself converged: the same run, cp_patch_laugon).
     # A word is an input error in FEBio ("invalid value"). PENALTY is read
-    # here as 0, as before (deviations.md); another word is refused with
-    # FEBio's message (Handoff AG, piece 4f).
+    # here as 0 (deviations.md, row 5b); another word is refused with
+    # FEBio's message (docs/design/contact_in_run.md, section 9d).
     laugon = str(record.get("laugon", "0")).strip()
     try:
         number = float(laugon)
