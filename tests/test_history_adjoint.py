@@ -327,7 +327,7 @@ class ForwardSweep(unittest.TestCase):
 
 
 class AcrossARestart(unittest.TestCase):
-    """sensitivity.md D9: the reverse sweep over States that span a restart,
+    """D9 of docs/design/restart.md: the reverse sweep over States that span a restart,
     or that came from a file, with a material that has history. A continued
     run starts from history restored by value (`set_restart_data`), so the
     sweep cannot carry the derivative back across the restart, and a State

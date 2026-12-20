@@ -20,7 +20,8 @@ own. It leans on [run_path.md](run_path.md) (the `Term` contract), [steps.md](st
 - **Every term gives its exact tangent**, whatever Newton uses (section 4), checked on whole models
   (section 12).
 - **What each piece has, and what is refused,** is section 3. A refusal raises
-  `NotImplementedError` with the reason and, where there is one, what to use instead.
+  `NotImplementedError` with the reason and, where there is one, what to use instead; States that
+  lack what a sweep needs (a missing state, no `u_alpha`) raise `ValueError`.
 
 ## 2. Forward run and reverse sweep
 
@@ -77,31 +78,36 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | Piece | Parameters with a gradient | Refused, or no gradient |
 | --- | --- | --- |
 | Solids and shells (`brick_domain.py`, `fem_domain.py`, `three_field_domain.py`) | `material`; `prestrain` (F0) on request (section 16) | No density (the mass is a constant). Refused: the three-field solid with `laugon` 1 (multipliers from every augmentation); alpha_f = 1/2 with FEBio's midpoint stress correction, not in the tangent |
-| Materials with history (`viscoelastic`; uniaxial laws of trusses) | As their domain, by the two sweeps only (section 7) | The adjoint or forward sensitivity of one state; States across a restart (D9) |
+| Materials with history (`viscoelastic`; uniaxial laws of trusses; the invariant beam with a `law`) | As their domain, by the two sweeps only (section 7) | The adjoint or forward sensitivity of one state; States across a restart (D9 of restart.md) |
 | Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
 | Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
 | `linear-beam`, fiber beam | None | Refused: point rotations composed from the iterates ([beams.md](beams.md), section 6) |
-| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law` | |
+| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law` | With a `law`, the sweeps only |
+| Prestrain constraints | As the part, with the converged prestrain held fixed | Its fixed-point dependence on p is left out (`constraints/prestrain.py`) |
 | Loads | `pressure` (a map's `values`), traction `traction` and `scale`, body `force`, nodal load `scale`, mass damping `C` | Mass damping acting in a static step after a dynamic one (it reads the velocity left) |
 | Prescribed conditions | `normal displacement` `scale`, adjoint only ([constraints.md](constraints.md), section 4) | Other prescribed values are constants |
 | Contact potential, edge-to-surface, edge sliding | `kc`; edge sliding `penalty`, `radius` | With FEBio's form of the potential the gradient is off; use the smooth tier ([contact_in_run.md](contact_in_run.md), K7) |
 | Tied node on facet, `sticky` (`contact/anchored.py`) | `penalty`, adjoint only, anchors held (section 14) | Tied with `offset_shells`; a State without its restart record |
 | Edge-to-surface sliding contact | `penalty`, adjoint only, pairing held | Friction |
 | `sliding-elastic` against a rigid surface | `penalty` | Augmented ([shape_enforcement.md](shape_enforcement.md), section 8) |
-| Two-body `sliding-elastic`, `tied-elastic` | None | Refused: no exact tangent built; anchors not held |
+| Two-body `sliding-elastic` (`sliding_pair.py`) | None | Refused: no exact tangent is built |
+| `tied-elastic` | None | Refused: its exact linearization is the derivative, but its anchors are not held per State |
 | `slide-line`, rigid wall, rigid cylinder | `penalty`; cylinder `radius`, `offset` | Augmented `slide-line` |
 | `node distance`, `linear constraint` set | `penalty`; `node distance` `target` | Augmented forms ([constraints.md](constraints.md), section 10); a later `relative` `node distance` |
-| Rigid bodies, `rigid lock`, a linear constraint table | None | Refused: dependent entries are not reduced ([rigid_bodies.md](rigid_bodies.md), section 8); a `rigid` condition of a later step |
+| Rigid bodies with unknowns, `rigid lock`, rigid revolute joint, a linear constraint table | None | Refused: dependent entries are not reduced ([rigid_bodies.md](rigid_bodies.md), section 8); a `rigid` condition of a later step. A rigid part kept as geometry (fixed or moved by the input) adds nothing and is not refused |
 
-The forward sweep refuses every term the adjoint holds or refuses, and prescribed-condition
-parameters. A `sticky` interface with AUGLAG is not refused: its multipliers are restored with the
+The forward sweep refuses every term with `adjoint_ready` False (so all the held terms) and
+prescribed-condition parameters. It does not yet refuse three things the adjoint refuses: a
+three-field solid with `laugon` 1, a `relative` condition declared in a later step and a `rigid`
+condition declared in a later step; its results for them are not checked, a known gap that is
+open. A `sticky` interface with AUGLAG is not refused: its multipliers are restored with the
 anchors, and no test checks that gradient.
 
 ## 4. Tangents that are not derivatives
 
 Newton needs only a direction, so FEBio may use a tangent that is not the derivative of its
-residual; the adjoint needs the derivative. Each such term gives both through
-`linearize(exact=...)` (G5). With FEBio's symmetrized pressure stiffness the adjoint and the
+residual; the adjoint needs the derivative. Each such term that is not refused gives both through
+`linearize(exact=...)` (G5); a refused term may have FEBio's tangent only. With FEBio's symmetrized pressure stiffness the adjoint and the
 forward columns are wrong, which `tests/test_run_path_pressure.py` and
 `tests/test_forward_sensitivity.py` assert.
 
@@ -118,6 +124,11 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | Surface traction | None | `loads/traction.py` |
 | Three-field solid, alpha_f below 1 | Dilatational part with alpha_f squared | `tests/test_alpha_f.py` |
 | `elastic-shell`, alpha_f below 1 | Shape gradients at the end of the step | `elements/brick_domain.py` |
+| `tied-elastic`, `symmetric_stiffness` 1 (FEBio's default) | Its second part replaced by the symmetric part | `contact/tied_elastic.py` |
+| Two-body `sliding-elastic` | Leaves out how nu and the projection turn (refused) | `contact/sliding_pair.py` |
+| Tied with `offset_shells` | Leaves out how the facet normal turns (refused) | `contact/anchored.py` |
+| `rigid lock`, revolute joint | `FERigidLock::StiffnessMatrix`, arms at time t (refused) | `constraints/rigid_lock.py` |
+| Rigid arm of a body's nodes | Leaves out how the arm turns (refused) | `constraints/rigid_system.py` |
 | `tied-elastic`, two-body `sliding-elastic`, rigid joints | The lower triangle of a nonsymmetric block, as MKL Pardiso stores it | the three terms |
 
 `sliding-elastic` against a rigid surface uses the exact tangent for Newton too
@@ -138,10 +149,10 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 - **`relative` conditions of a later step** hold their components at o + f(t), o the displacement
   where step s starts. The sweep sums dJ/du_n at those components over step s and adds the sum to
   the start state. The adjoint of one state refuses such a run. Refused: States that start inside
-  such a step; `relative` rigid conditions.
+  such a step; any `rigid` condition declared in a later step.
 - **Every state, in order.** A gap in time is a `ValueError`. With history, each State must start
-  from the array the State before it ended with (`_check_history_passes`). **D9:** States that span
-  a restart or came from a file are refused (`NotImplementedError`): a continued run restores
+  from the array the State before it ended with (`_check_history_passes`). D9 of restart.md: States
+  that span a restart or came from a file are refused (`NotImplementedError`): a continued run restores
   history by value. The forward sweep shares the check ([restart.md](restart.md), R12).
 - A static run without history goes to `parameter_gradient`; `run_gradient` refuses it.
 - Every kept State is stored on the device; no checkpointing (S7).
@@ -152,7 +163,7 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | --- | --- | --- | --- |
 | S1 | How a run is differentiated | Adjoint per converged step; Newton iterations not recorded, so cost does not grow with them | Warp team |
 | S2 | Exact tangents | Every term returns its derivative on `linearize(exact=True)`, checked per term | Steve, Jeff |
-| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors | Warp team, Steve |
+| S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the converged prestrain of a prestrain constraint | Warp team, Steve |
 | S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids and shells, densities, other prescribed values | MJ, team |
 | S5 | Parameter names | FEBio's, as its optimization module writes them. Not built | Steve |
 | S6 | Checking without FEBio | Differences of this code and closed forms, in tests. Not done: differences of FEBio runs; the suite's `op` problems, which need FEBio's Levenberg-Marquardt library | Steve, Warp team |
@@ -161,7 +172,7 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | S9 | A port for other tools | The adjoint is the sensitivity to a nodal force (`loads/nodal_load.py`). A Newton `step` wrapper is not built | Warp and Newton teams |
 | S10 | Tangents by differentiation | Hand-written for Newton; the tape checks them (section 12) | Steve, Jeff, Warp team |
 | S11 | Where history lives | The domain keeps committed and trial arrays; each State holds the pair (`State.history`); anchors in the restart record | Warp team, MJ |
-| S12 | Gradients that depend on the iterates | Sticky anchors: the model's derivative with the anchors found, said so. Augmented multipliers: refused | MJ, Steve |
+| S12 | Gradients that depend on the iterates | Sticky anchors: the model's derivative with the anchors found, said so. Augmented multipliers: refused, but for a sticky interface's, which are restored and held | MJ, Steve |
 | S13 | An anchor's position | A constant; its projection on the tape is not built | MJ |
 | F1 | Forming dR/dp dp | Central difference of the residual at the state (`stencil` 2 or 4), exact where R is linear in p. Warp differentiates kernels in reverse only, by our reading | Warp team |
 | F2 | Which terms are differenced | All by default; `local=True` the direction's own terms, wrong where another reads the array (a truss area under a body force) | MJ, Warp team |
@@ -259,7 +270,7 @@ directions over a per-element array whose stated entries share no free entry are
 evaluation (`disjoint_groups`; Curtis, Powell and Reid 1974): chords meeting at a fixed papillary
 tip share, chords meeting at a free junction do not.
 
-**Refused:** besides section 3, alpha_f below 1, a static step after a dynamic one, dependent
+**Refused:** besides what section 3 says of it, alpha_f below 1, a static step after a dynamic one, dependent
 entries, States across a restart; `parameter_sensitivity` at a dynamic state or with history.
 
 **Cost.** Per state the reverse sweep costs a factorization, one substitution and one tape pass for
@@ -313,7 +324,7 @@ a kept State only with that State's history. Three kinds: a function of earlier 
 an event at a converged state (a tied anchor, an edge-to-surface pairing), held; a function of the
 iterates (sticky attachment, augmented multipliers, beam rotations), whose result depends on the
 Newton path, so a gradient can only be of the model with that history held (S12): sticky anchors
-are held, the others refused.
+and a sticky interface's multipliers are held, the others refused.
 
 **Anchors held.** A kept State carries its anchors in its restart record. `hold_history`
 (`sensitivity/adjoint.py`) gives them back to the term before it linearizes at that State, and
@@ -386,7 +397,7 @@ the template.
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
 | `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
-| `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 |
+| `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
 | `test_tangent_coloring.py` | Sections 4 and 12 |
