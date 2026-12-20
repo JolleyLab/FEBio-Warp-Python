@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Problems of the FEBio test suite, against the values the suite stores.
 
-DRAFT (verification, November 2026).
-
 The suite (https://github.com/febiosoftware/TestSuite) runs FEBio with
 -task=test and stores, for each problem, the number of time steps, the number
 of equilibrium iterations and the L2 norm of the solution vector at the free
@@ -12,8 +10,8 @@ values are read from the checkout that FEBIO_TEST_SUITE points to, so nothing
 of the suite is copied here; the tests are skipped without it.
 
 Of the 549 inputs of the suite at commit 986005f, 374 are of the solid module
-and the coverage report accepts 70 of those (December 2, 2026). Of these, 60
-are compared with FEBio: the 24 of the two groups below here with full Newton, eleven in
+(references/febio_suite/scoreboard_cpu.json lists those the coverage report
+accepts). Compared with FEBio: the two groups below here with full Newton, eleven in
 other test modules (among them co26, tied contact node on facet, in
 tests/test_tied.py, and co07, co41, sh28, co34 and co47, sliding-elastic
 between two surfaces that move, in tests/test_sliding_pair.py, each at its

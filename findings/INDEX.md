@@ -18,3 +18,4 @@ with one line of why. The rule is in [README.md](README.md).
 | 2026-11-29 | Cost of collecting every output on the mitral closure | output | current | [record](2026-11-29_output-collecting-cost.md) |
 | 2026-11-25 | The tangent in one pass with the stress: 89 ms against 191 ms per million HGO points; a dedicated hex8 kernel assembles about four times faster than `warp.fem` | materials, assembly | current | [record](2026-11-25_tangent-one-pass-and-assembly-routes.md) |
 | 2026-11-25 | FP32 stress error grows to 1e-2 at a strain of 1e-5, also under rotation: stiff parts at small strain need FP64 | materials | current | [record](2026-11-25_single-precision-small-strain.md) |
+| 2026-11-24 | The suite's stored values agree across Linux, macOS and Windows in 446 of 563 problems; 8 differ by more than 1 percent; tolerances are never tighter | verification | current | [record](2026-11-24_suite-platform-agreement.md) |

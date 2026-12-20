@@ -79,7 +79,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
 | Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S10](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#11-forward-sensitivities), [G1 to G5](sensitivity.md#12-reach-and-coloring-as-a-shared-tool), [H1 to H3](sensitivity.md#13-a-fit-with-the-jacobian) | Built |
-| Verification against FEBio | [verification.md](verification.md) | [V1 to V6](verification.md#decision-points) | Built: references and suite comparisons. Not built: a runner that compares fields with a pinned FEBio build |
+| Verification against FEBio | [verification.md](verification.md) | [V1 to V6](verification.md#8-decision-points) | Built: references, suite and model-repository comparisons. Not built: a field runner on the run path |
 | Test tiers (`ci`, `quick`, `comprehensive`, `all`) and runs by area | [testing.md](testing.md) | [TT1 to TT8](testing.md#6-decision-points) | Built |
 
 Notes describing the pilot phase are in [`pilots/docs/`](../../pilots/docs/).

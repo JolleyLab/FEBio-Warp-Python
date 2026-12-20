@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The suite scoreboard (tools/suite_scoreboard.py): how it classifies a row.
 
-DRAFT (verification, November 2026).
-
 Without the suite: the five results of a row from made-up numbers, the reading
 of the suite's file of stored values from a file of the same shape, and the
 list of changes between two runs.

@@ -23,8 +23,7 @@
   "shape_enforcement": 5406,
   "steps": 9839,
   "testing": 4855,
-  "trusses_and_springs": 11763,
-  "verification": 5620
+  "trusses_and_springs": 11763
  },
  "registers": [
   "deviations",
@@ -135,8 +134,7 @@
   "docs/design/shape_enforcement.md": 16,
   "docs/design/steps.md": 1,
   "docs/design/testing.md": 13,
-  "docs/design/trusses_and_springs.md": 4,
-  "docs/design/verification.md": 28
+  "docs/design/trusses_and_springs.md": 4
  },
  "finding_words": 400,
  "findings_not_yet_cut": {
