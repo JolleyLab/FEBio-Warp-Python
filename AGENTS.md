@@ -2,14 +2,14 @@
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [README](README.md) before changing code. This file holds the workflow instructions for coding agents; CONTRIBUTING.md is authoritative for style, testing and review. The layout follows the `AGENTS.md` files in [Warp](https://github.com/NVIDIA/warp/blob/main/AGENTS.md) and [Newton](https://github.com/newton-physics/newton/blob/main/AGENTS.md).
 
-Workflows that repeat are written as skills in `.agents/skills/`: porting a FEBio feature, a small case with its FEBio reference, an application run, and a review.
+Workflows that repeat are skills in `.agents/skills/`.
 
 ## Environment and tooling
 
 - Use `uv` for all commands. Prefer `uv run` to run Python (`uv run script.py`, `uv run -m module_name`), or activate `.venv` first. Do not use the system Python directly. Fall back to `venv` and `pip` only if `uv` is unavailable.
   - Set up: `uv sync --extra dev`
   - With additional packages: `uv run --with rich script.py`
-- Lint and format with Ruff through pre-commit: `uvx pre-commit run --files <files>` for changed files, or `uvx pre-commit run -a` for all files. Do not use Black, isort or flake8, and do not add them as dependencies.
+- Lint and format with Ruff through pre-commit: `uvx pre-commit run --files <files>` for changed files, or `uvx pre-commit run -a` for all files. Do not use or add Black, isort or flake8.
 - Let uv take the Python version from `.python-version`.
 - If a change alters dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it. Do not change the Warp pin as part of an unrelated change.
 - Never use `python -c "..."` to run temporary scripts that define `@wp.kernel` functions. Always write to a `.py` file, because Warp's code generation calls `inspect.getsourcelines()`, which fails for code that is not in a file.
@@ -23,15 +23,15 @@ Workflows that repeat are written as skills in `.agents/skills/`: porting a FEBi
 - `references/` holds FEBio inputs and results. Do not reformat or edit these files.
 - The targets for new work are FEBio's own test suite and the open models in the FEBio model repository, not the pilot data.
 - `findings/` holds one record per result that informed a decision (a setting, a default, a design choice or a rejected option); the rule is in [findings/README.md](findings/README.md).
-- `README.md` keeps its form, and a change of code updates its rows in place; do not add a section or a column without a maintainer's word. The preset tables say in a line what each preset is and what it is for. "cuDSS on a GPU" has two tables: the linear presets with what each is for, and the settings every cuDSS solve runs with, each with its baseline and when to use something else; a figure there is one that a design note or a finding holds. The status table under "Design and status" has three columns: Area (the area's name alone, with no link and no folder names), Built (a short list by FEBio's names, of what is on `main` and tested) and Design note. It has no column of plans: what is not built is what `inspect` reports, and plans go in issues or a note's decision points. The diagram's dashed boxes name only what the code still refuses. Detail belongs in a design note and a result in `findings/`, not in the README.
+- `README.md` keeps its form, and a change of code updates its rows in place; do not add a section or a column without a maintainer's word. The preset tables say in a line what each preset is and what it is for. "cuDSS on a GPU" has two tables: the linear presets with what each is for, and the settings every cuDSS solve runs with, each with its baseline and when to use something else; a figure there is one that a design note or a finding holds. The status table under "Design and status" has three columns: Area (the name alone, no link or folder), Built (a short list by FEBio's names, of what is on `main` and tested) and Design note. It has no column of plans: what is not built is what `inspect` reports, and plans go in issues or a note's decision points. The diagram's dashed boxes name only what the code still refuses. Detail belongs in a design note and a result in `findings/`, not in the README.
 
 ## Mechanics conventions
 
 - FEBio is the reference for the mechanics. When implementing something FEBio has, read the FEBio source and follow its formulation, input names and output definitions. Build the internals for Warp (GPU execution and differentiation).
-- Work that goes past FEBio (a material type, an argument, an output or a solver feature FEBio does not have) gets one row in [docs/design/beyond_febio.md](docs/design/beyond_febio.md), in the same commit as the code: how it is asked for, the nearest thing in FEBio, how it reduces to FEBio, the test that holds it there, and its status. Keep FEBio's behavior as one value and the default; where FEBio could adopt it, put the question in [docs/design/open_questions.md](docs/design/open_questions.md). A difference from FEBio in what both have goes in [docs/design/deviations.md](docs/design/deviations.md) instead. `tests/test_beyond_febio.py` fails when an addition has no row; do not silence it, write the row. Nothing of our own naming goes into a FEBio plot or log file.
-- A change to code that a row of [docs/design/deviations.md](docs/design/deviations.md) or [docs/design/beyond_febio.md](docs/design/beyond_febio.md) describes updates that row in the same commit, or removes it when FEBio now does the same.
+- Work that goes past FEBio (a material type, argument, output or solver feature) gets one row in [docs/design/beyond_febio.md](docs/design/beyond_febio.md) in the same commit: what it is, how it is asked for, how it reduces to FEBio, and the test that holds it there; `tests/test_beyond_febio.py` fails without it. A difference from FEBio in what both have gets a row in [docs/design/deviations.md](docs/design/deviations.md). A change to code a row describes updates the row, or removes it when FEBio now does the same. FEBio's behavior stays one value and the default. A question for the FEBio developers goes in [docs/design/open_questions.md](docs/design/open_questions.md). Nothing of our own naming goes into a FEBio plot or log file.
 - Reference-tier code runs in double precision (`wp.float64`).
-- Comments are reasonably verbose. State the formulation and its source (FEBio source file, FEBio manual section, or paper), and link to FEBio documentation where it helps a reader check the math.
+- Comments state the formulation and its FEBio source (file, manual section or paper). No history, dates or pull request numbers: git keeps the history.
+- Documentation budget. A change writes at most: one register row (120 words, naming its test); edits in place to a design note, within its cap; one finding (300 words), only when a measurement set a default or rejected an option; the commit body for everything else. A number lives in the test that asserts it. `tests/test_doc_budget.py` holds these limits. When it fails, cut or move text; never raise a limit, add a list entry, split a row or reword to get past it.
 - Pass both `inputs` and `outputs` to `wp.launch()` in any code path that may be differentiated.
 - Write "Warp", not "NVIDIA Warp", in documents and comments. Capitalize proper names in docstrings and error messages (NumPy, Warp, FEBio).
 - Never commit patient data or anything derived from it that could identify a patient.
@@ -58,7 +58,6 @@ uv run -m unittest discover -s tests -p 'test_material*.py' -v   # a subset; FEB
 - Skip tests that cannot run in an environment (no CUDA device, missing optional dependency) with a `unittest` skip decorator. Do not leave them out silently.
 - Never call `wp.clear_kernel_cache()` or `wp.clear_lto_cache()` in test files.
 - Avoid timing-based assertions. They are unreliable on shared CI runners.
-- State plainly in the pull request what was and was not run, including whether a GPU was used.
 
 ### How much to run
 

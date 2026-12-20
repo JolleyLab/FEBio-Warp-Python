@@ -16,12 +16,13 @@ printed and does not fail.
 
 A note is held to a length (docs/design/README.md, "The form of a note"): a
 note at or under its cap stays there; a note still above it, listed in
-NOT_YET_CUT with its length when the cap was set, may not grow past that
-length, and leaves the list when it is rewritten. The registers are limited
+tests/doc_budget.json with its length when the cap was set, may not grow past
+that length, and leaves the list when it is rewritten. The registers are limited
 per row, not by length. The word count of each note and the anchors cited
 from outside docs/ are printed as information.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -34,36 +35,16 @@ SCOPE = ("src", "tests", "tools", ".agents", "AGENTS.md", "CONTRIBUTING.md", ".g
 SUFFIXES = {".py", ".md", ".yml", ".yaml", ".toml", ".txt"}
 NOT_NOTES = {"README", "TEMPLATE"}
 
-CAP = 4000
-LARGER_CAP = {"linear_solve": 5000, "sensitivity": 5000, "contact": 5000}
-REGISTERS = {"deviations", "beyond_febio"}
-# Notes still above their cap, with their length when the cap was set. A
-# note leaves this list in the pull request that rewrites it to its cap.
-NOT_YET_CUT = {
-    "beams": 13378,
-    "constraints": 9774,
-    "contact": 18524,
-    "contact_in_run": 12376,
-    "dynamics": 8941,
-    "elements": 10863,
-    "linear_solve": 22251,
-    "materials": 12387,
-    "model": 5464,
-    "nitinol": 12118,
-    "output": 9333,
-    "patch_planning": 16825,
-    "rigid_bodies": 14372,
-    "run_path": 7262,
-    "sensitivity": 17771,
-    "shape_enforcement": 5413,
-    "steps": 9857,
-    "testing": 4855,
-    "trusses_and_springs": 11816,
-    "valve_workflow": 8856,
-    "verification": 5676,
-}
-# A correction may add a few words to a note not yet cut.
-GROWTH = 100
+# The caps, and the notes still above them with their length when the cap was
+# set, are in tests/doc_budget.json (tests/test_doc_budget.py keeps its numbers
+# from rising). A note leaves NOT_YET_CUT in the pull request that rewrites it
+# to its cap; until then it may not grow.
+BUDGET = json.loads((ROOT / "tests" / "doc_budget.json").read_text(encoding="utf-8"))
+CAP = BUDGET["design_note_words"]
+LARGER_CAP = BUDGET["design_note_larger_cap"]
+REGISTERS = set(BUDGET["registers"])
+NOT_YET_CUT = BUDGET["design_notes_not_yet_cut"]
+GROWTH = BUDGET["design_note_growth"]
 
 ID = r"[A-Z]{1,3}\d+[a-z]?"
 # A note's name, as a path, a bare name or a Markdown link to it.
