@@ -43,6 +43,10 @@ jobs:
       warp-cache-key-prefix: ${{ steps.warp-cache-key.outputs.prefix }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          # The whole history, so that tests/test_doc_budget.py finds the
+          # merge base with origin/main and compares tests/doc_budget.json.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
         with:
           version: "0.13.6"
