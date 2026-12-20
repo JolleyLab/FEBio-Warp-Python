@@ -21,9 +21,21 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
   measured again.
 - A replaced choice keeps at most one line: the reason, its number, and a link to its finding
   record.
-- A result that informed a decision (a setting, a default, a design choice, a rejected option) is
-  a finding record in `findings/` at the top of the repository, not a paragraph in a note. The
-  measurements themselves go in the pull request and the commit body.
+- A note is short: at most 4,000 words, and 5,000 for `linear_solve.md`, `sensitivity.md` and
+  `contact.md`; most need 1,500 to 3,000. `tests/test_design_notes.py` holds the cap for a note
+  rewritten to it, and holds every other note to its present length until it is rewritten.
+  `deviations.md` and `beyond_febio.md` are registers, limited per row and not by length.
+- Tests own their numbers. A number a test asserts lives in that test, with its comment; the note
+  does not copy it. The note keeps the one table of standing measurements.
+- What FEBio does stays, with its source file and commit: it cannot be read back from the code,
+  and the FEBio developers read it.
+- A result that sets a default or rejects an option, and that no test reproduces, is a finding
+  record in `findings/` at the top of the repository, not a paragraph in a note. Other
+  measurements go in the commit body, which git keeps (a pull request description is not in a
+  clone). Earlier evidence is in git history: the tag `docs-before-distill-2026-12` holds the
+  notes as they were before they were cut.
+- A decision is one row: its id, what was chosen, and one line of why. An open decision keeps its
+  options.
 - Decision and row ids are permanent and unique within their note. A dropped decision keeps a
   one-line stub, since code cites it. Code and skills cite a note as `note.md, section N`,
   `note.md ID` (for example `rigid_bodies.md R3`) or `note.md, row N`, not a bare id: some letters
