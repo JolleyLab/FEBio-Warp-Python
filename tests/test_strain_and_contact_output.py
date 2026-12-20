@@ -1,7 +1,7 @@
 """Outputs that FEBio FINESSE reads: Lagrange strain, its principal values,
 and the gap and pressure of the enforcing interface.
 
-DRAFT (shape enforcement, November 2026). What is covered:
+What is covered:
 
     FEBio       `se_patch_to_target` of references/small_problems against
                 FEBio 4.13.0 (source build at e4df3f8): the log variables

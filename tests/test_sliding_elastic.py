@@ -1,7 +1,7 @@
 """Sliding-elastic contact with tension against a fixed rigid surface
 (contact/sliding_elastic.py), and fixed rigid parts (constraints/rigid_parts.py).
 
-DRAFT (shape enforcement, November 2026). What is covered:
+What is covered:
 
     rigid       a "rigid body" part held by "rigid_fixed" in all six
                 components is geometry: its nodes are fixed, it has no shell

@@ -1,7 +1,5 @@
 """Sliding-elastic contact with the tension flag, against a fixed rigid surface.
 
-TEMPLATE (shape enforcement draft, November 2026). Structure for discussion, not final.
-
 A `sliding-elastic` record whose secondary surface is not a fixed rigid body
 (two deformable bodies, or a rigid body the input moves) is read by
 contact/sliding_pair.py, which has forces on both surfaces, FEBio's
@@ -50,7 +48,7 @@ Same as FEBio
 
 Different, and why
     The tangent. FEBio's slip-branch stiffness is a long expression that
-    this draft does not transcribe. With a fixed target the force depends on
+    this code does not transcribe. With a fixed target the force depends on
     the four nodes of the primary facet only, and its derivative is short:
     with A = nu J (the area vector, with the sign of `flip_primary`),
     dA_l = Gs_l [g1]x - Gr_l [g2]x and P = I - nu nu^T,
@@ -70,7 +68,7 @@ Different, and why
 
     The search. FEBio limits the candidates with an octree and the search
     radius; here a facet is a candidate if its ray parameter lies within the
-    search radius on both sides, which is this draft's reading of that limit
+    search radius on both sides, which is this code's reading of that limit
     and not FEBio's code. The candidates come from Warp's bounding volume
     hierarchy of the fixed target (a wp.Mesh, built once), each tried with
     the same double precision test; `search = "all"` tries every facet

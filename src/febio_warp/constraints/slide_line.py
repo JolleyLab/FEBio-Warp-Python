@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The slide-line constraint as a term: the nodes of one line are drawn onto another.
 
-TEMPLATE (shape enforcement draft, November 2026). Structure for discussion, not final.
-
 FEBio counterpart
     FESlideLineConstraint (type "slide-line", in the Constraints section),
     added in FEBio 4.10. Each node x of the primary edge is projected to its
