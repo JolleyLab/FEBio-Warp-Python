@@ -104,7 +104,8 @@ cuDSS is called. Since December 2026 the cuDSS settings are pinned and checked
 ([linear_solve.md](design/linear_solve.md), "Every cuDSS setting is pinned"), because cuDSS 1.0
 changed a default (the matching) that made the valve runs 24 to 30 % longer (measured against the
 matching off, December 19, 2026) and made a singular solve poison later ones (R11 of [restart.md](design/restart.md), section 13). The pull request that moves
-a pin gives:
+a pin gives what rule 5 of the cuDSS rules asks ([linear_solve.md](design/linear_solve.md),
+"Rules for every cuDSS solver"):
 
 1. The read-back test, `tests/test_cudss_settings.py`, on a GPU with each extra. A release that
    changes a default or adds a parameter fails it until the table and `linear_solve.md` say what
