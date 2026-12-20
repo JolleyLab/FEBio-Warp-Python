@@ -7,9 +7,10 @@ FEBio counterpart: FEModel and FEMesh
 Three objects carry a simulation (see docs/design/model.md):
 
     Model          host, NumPy only. Populated by the .feb reader or by code.
-                   Frozen once built. This file.
-    CompiledModel  device, Warp. Built once from a Model (compiled.py).
-    State          device, Warp. One per time point (compiled.py).
+                   Not changed by a run. This file.
+    System         device, Warp. Built once from a Model (build_system,
+                   analysis/steps.py).
+    State          device, Warp. One per time point (assembly/system.py).
 
 What stays true to FEBio
 ------------------------

@@ -1,7 +1,7 @@
 """Reading FEBio input and reading and writing results.
 
 FEBio counterpart: FEBioXML and FEBioPlot.
-Status (November 2026): draft. See docs/design/model.md.
+See docs/design/model.md.
 
     read_feb, write_feb        FEBio input files, spec 4.0          (feb.py)
     read_xplt, write_xplt      FEBio plot files, version 0x0035     (xplt.py)
