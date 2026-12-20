@@ -29,7 +29,7 @@ The form and its rules are in [README.md](README.md#the-form-of-a-note).
 - **Not built:** a field runner on the run path of `analysis/steps.py`. `tools/compare_with_febio.py`
   runs FEBio and this code on an input and compares displacement and stress from the two plot
   files, but it uses the older static path (`analysis/static.py`: full Newton, no line search), so
-  it does not reach dynamics or contact, and no test holds it.
+  it does not reach dynamics or contact. No test holds it and no module imports it.
 
 ## 2. How it runs
 
@@ -83,6 +83,10 @@ when they are rewritten. `--compare` exits with 1 when a runnable input is refus
 norm agreed no longer does; a move between `counts` and `norm` is listed and is not an error. A
 change to shared code runs it before a merge ([testing.md](testing.md), section 8). Why a row is
 not `counts` (`di03`, `mi31`, `sh58`, `sh52`; `sh05` on a GPU) is in section 5 and at the test.
+`bt04` differs as far as [beams.md](beams.md), section 9, says it can be held. `ms04` differs on the
+scoreboard only: the suite's norm counts a rigid body's translation from the start of the step, and
+the test compares it so ([rigid_bodies.md](rigid_bodies.md), section 18). `ma61` takes 199
+iterations against FEBio's 195 with the norm 1.4e-6 from FEBio's; the cause is not known.
 
 The scoreboard is a tool for the working loop; the lists in the tests are the record of what is
 verified (section 6).
@@ -105,10 +109,10 @@ without it, without the file, or on another hash.
 
 | Project | Paper | Inputs | State here |
 | --- | --- | --- | --- |
-| 134, mitral valve repairs | Aslan et al., arXiv 2509.22865 | `P2Prolapse_Mitral.feb` (closure), `Dilation_Mitral.feb` (step 1 of the edge-to-edge clip) | `Dilation_Mitral` held against FEBio develop (`Project134`); `P2Prolapse_Mitral` runs and is compared with FEBio's stored results up to time 0.0135 ([contact_in_run.md](contact_in_run.md), K9) |
+| 134, mitral valve repairs | Aslan et al., Ann Biomed Eng 2026, doi 10.1007/s10439-025-03959-w (arXiv 2509.22865) | `P2Prolapse_Mitral.feb` (closure), `Dilation_Mitral.feb` (step 1 of the edge-to-edge clip) | `Dilation_Mitral` held against FEBio develop (`Project134`); `P2Prolapse_Mitral` runs and is compared with FEBio's stored results up to time 0.0135 ([contact_in_run.md](contact_in_run.md), K9) |
 | 136, pulmonary valve deployment | Zelonis et al., arXiv 2507.06337 | Six deployments: two devices in three outflow tracts (`RVOT1_TPV25.feb` and others) | Read; not runnable: the coverage report refuses a part with no rows in the material's `ElementData` `mat_axis` record, whose axes FEBio leaves undefined |
-| 137, FINESSE | Laurence et al., Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3 | `FINESSE_Mitral.feb`, `FINESSE_HLHS.feb`, `FINESSE_CAVC.feb` | Agree with FEBio ([shape_enforcement.md](shape_enforcement.md)) |
-| 152, pulmonary valve sensitivity and patch positioning | Maheshwari, Wu et al., arXiv 2601.05410 | `sensitivity_baseline_sim.feb`, `pericardial_patch_location_1_stiffness_1.feb`, `pericardial_patch_location_2_stiffness_1.feb` | Read; no FEBio reference yet ([references/model_repository](../../references/model_repository/README.md)) |
+| 137, FINESSE | Laurence et al., Ann Biomed Eng 2025, doi 10.1007/s10439-024-03637-3 | `FINESSE_Mitral.feb`, `FINESSE_HLHS.feb`, `FINESSE_CAVC.feb` | Agree with FEBio, whose runs are of copies with `laugon` 0 (section 4; [shape_enforcement.md](shape_enforcement.md)) |
+| 152, pulmonary valve sensitivity and patch positioning | Maheshwari, Wu et al., J Mech Behav Biomed Mater 2026, doi 10.1016/j.jmbbm.2026.107642 (arXiv 2601.05410) | `sensitivity_baseline_sim.feb`, `pericardial_patch_location_1_stiffness_1.feb`, `pericardial_patch_location_2_stiffness_1.feb` | Read; no FEBio reference yet ([references/model_repository](../../references/model_repository/README.md)) |
 | 153, atrioventricular valve chordae branching | Mangine, Laurence et al., Ann Biomed Eng 2026, doi 10.1007/s10439-026-04310-7 | `Parametric_Mitral.feb`, `Parametric_Tricuspid.feb`, `Parametric_Annular_Dilation.feb`, `Patient_Mitral.feb` | All four pass the coverage report and build; `Parametric_Mitral` held against FEBio 4.13.0 (`Project153`) |
 
 What each valve input asks for is in [valve_workflow.md](valve_workflow.md), section 1, and the
@@ -147,10 +151,11 @@ and checks nothing.
 - An uncoupled material logs the total stress and tangent; the comparison adds the volumetric part
   as `FEUncoupledMaterial::Stress` and `::Tangent` do.
 - A reaction force is logged for a prescribed degree of freedom, not for a fixed one.
-- `laugon` of a contact potential (`FEContactPotential`) is a hidden integer: FEBio 4.13.0 and
-  develop `a2a2bdac` stop on the word `PENALTY` there with "invalid value", and
-  `P2Prolapse_Mitral.feb` and `Parametric_Annular_Dilation.feb` have that word (FEBio 4.9.0 read
-  it). FEBio develop's commit `be761a8a1` gave each interface its own `laugon`. In
+- `laugon` of a contact potential is a hidden integer (`FEContactPotential.cpp`, line 162 at
+  `e4df3f8`): FEBio 4.13.0 and develop `a2a2bdac` stop on the word `PENALTY` there with "invalid
+  value", and `P2Prolapse_Mitral.feb`, `Parametric_Annular_Dilation.feb` and the three FINESSE
+  inputs of project 137 have that word (FEBio 4.9.0 read it). FEBio's commit `be761a8a1`, before
+  4.13.0, gave each interface its own `laugon`. In
   `Dilation_Mitral.feb` the word is on the two `sticky` interfaces, which read it, so FEBio 4.13.0
   runs that input as published. This code reads `PENALTY` as 0 in a contact potential (row 5b of
   [deviations.md](deviations.md)); FEBio runs of the other inputs are of a copy with `0` there.
@@ -216,9 +221,9 @@ Runs no test repeats.
 
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
-| Linear solver of `Project153`, 2026-12-01 | 159 s with `"cudss-padded"` (157 analyses, 1,119 factorizations), 195 s with `"cudss"`, 1,057 s with `"direct"` (SciPy's sparse LU on one core); the same counts and differences from FEBio with all three | `Parametric_Mitral.feb`, `**FEBIO_4_13` (590 steps, 7,322 iterations) | Quadro RTX 8000 | cuDSS of the `gpu` extra | not recorded | |
-| FEBio's run of the reference, 2026-12-01 | 550 steps, 7,068 iterations, 2 h 42 min | `Parametric_Mitral.feb` | CPU, one thread | FEBio 4.13.0, skyline | `e4df3f8` | |
-| The preset against the reference, 2026-12-04 | 130 steps, 804 iterations (29 retried by the `R_out` rule), 52 s; displacement 0.38 percent of the largest at the reference's nodes, chord force 0.64 and 0.33 percent of the largest of each part | `Parametric_Mitral.feb`, `FEBIO_WARP` | Tesla P100, cuDSS | | `9ae8019` | |
+| Linear solver of `Project153` | 159 s with `"cudss-padded"` (157 analyses, 1,119 factorizations), 195 s with `"cudss"`, 1,057 s with `"direct"` (SciPy's sparse LU on one core); the same counts and differences from FEBio with all three | `Parametric_Mitral.feb`, `**FEBIO_4_13` (590 steps, 7,322 iterations) | Quadro RTX 8000 | cuDSS of the `gpu` extra | not recorded | |
+| FEBio's run of the reference | 550 steps, 7,068 iterations, 2 h 42 min | `Parametric_Mitral.feb` | CPU, one thread | FEBio 4.13.0, skyline | `e4df3f8` | |
+| The preset against the reference | 130 steps, 804 iterations (29 retried by the `R_out` rule), 52 s; displacement 0.38 percent of the largest at the reference's nodes, chord force 0.64 and 0.33 percent of the largest of each part | `Parametric_Mitral.feb`, `FEBIO_WARP` | Tesla P100, cuDSS | | `9ae8019` | |
 
 ## 8. Decision points
 
@@ -226,7 +231,7 @@ Runs no test repeats.
 | --- | --- | --- | --- |
 | V1 | The FEBio build references are pinned to | FEBio 4.13.0 from source at `e4df3f8` with MKL Pardiso, one thread, for new and remade references; FEBio develop at a named commit for what changed after 4.13.0. Open: whether an official binary release should become the reference of record | Steve |
 | V2 | Suite input files | Referenced by commit and read from a checkout, not copied, since the suite repository has no license file ([open_questions.md](open_questions.md), "Suite") | Steve |
-| V3 | Where larger references live | In git as short records: the last state of a model-repository run, and FEBio's plot file beside a few small inputs (`KEEP_FILES` of `make_references.py`). Open: where full fields of large runs go | Steve, MJ |
+| V3 | Where larger references live | In git as short records: the last state of a model-repository run, and FEBio's plot file beside a few small inputs (`KEEP_FILES` of `make_references.py`). Open: where full fields of large runs go. Wanted: a completed FEBio run of `P2Prolapse_Mitral.feb` to make its reference from ([contact_in_run.md](contact_in_run.md), K9) | Steve, MJ |
 | V4 | How a suite problem is compared | The stored steps, iterations and norm; fields where FEBio's plot file of the unmodified input is kept. See decision O1 of [output.md](output.md#5-decision-points) | Steve |
 | V5 | Tolerances | Set per case with a recorded reason, never bitwise, never tighter than FEBio achieves between its own platforms (section 5) | Steve |
 | V6 | Checking gradients, which FEBio does not provide | See decision S6 of [sensitivity.md](sensitivity.md#6-decision-points) | Steve, Warp team |

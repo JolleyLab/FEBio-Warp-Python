@@ -15,6 +15,12 @@ between its own platforms on a problem is not meaningful for that problem.
 - Device: none
 - Versions: the FEBio versions that wrote the suite's stored values, not recorded
 
+**Method.** A problem counts where `code/linuxGoldStandards.py`, `macOSGoldStandards.py` and
+`windowsGoldStandards.py` all have a row (576) and its seventh entry, the solution norm, reads as a
+number on all three (563); 446 of those norms are equal, and the spread is relative to the
+largest. Counting rows another way gives other totals (a re-count at review: 574 and 457); the 28
+and 8 are the same.
+
 **What would change it.** New stored values in the suite, or a suite commit other than `986005f`.
 
 **Where it is used.** `verification.md` V5 and section 5: tolerances are set per case and never

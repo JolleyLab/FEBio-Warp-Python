@@ -35,8 +35,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # Material types FEBio-Warp implements today. Extend this set when a model is
-# added, then re-run the survey so coverage.json and docs/design/verification.md move
-# together. Names are FEBio's own type strings.
+# added, then re-run the survey so coverage.json moves with it. Names are FEBio's
+# own type strings.
 SUPPORTED_MATERIALS = frozenset(
     {
         "neo-Hookean",
@@ -211,7 +211,7 @@ def survey(suite: Path) -> dict:
         "single_material_unlocks": dict(unlocks.most_common()),
         # Features the driving applications rely on. Each entry is
         # [problems in the whole suite, problems within scope, in-scope names
-        # (first few)]. docs/design/verification.md quotes the in-scope numbers.
+        # (first few)].
         "application_features": {
             name: [
                 count(pred),
