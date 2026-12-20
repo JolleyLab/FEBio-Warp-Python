@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gradients of an output through the steps of a dynamic run.
 
-TEMPLATE (sensitivity over steps, November 2026). Structure for discussion,
-not final. Design note: docs/design/sensitivity.md, sections 2 and 7.
+Design note: docs/design/sensitivity.md, sections 2 and 7.
 
 FEBio counterpart: none. FEBio has no adjoint.
 
@@ -148,7 +147,7 @@ def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
 def _check_history_passes(system: System, states: list, with_history: list, sweep: str = "run_gradient") -> None:
     """Refuse a list of States the history does not pass through.
 
-    Shared by the reverse sweep (`run_gradient`, D9 of Handoff BG) and the
+    Shared by the reverse sweep (`run_gradient`, sensitivity.md D9) and the
     forward sweep (`forward.run_sensitivity`, R12 of docs/design/restart.md),
     which carry the history through the same States in the two directions;
     `sweep` is the name the messages give.
@@ -166,7 +165,7 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
       (`RestartRecord.terms`, `set_restart_data`), a new array with the
       values the restart record of the State it continued from holds; a
       State read from a file (`read_state`) holds no history of its own and
-      such a record (D9 of Handoff BG; NotImplementedError);
+      such a record (sensitivity.md D9; NotImplementedError);
     - the first State is not the state at time zero of step 0: a continued
       run, or a State read from a file, from which the sweep would start as
       from virgin material (NotImplementedError).

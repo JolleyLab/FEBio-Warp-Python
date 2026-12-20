@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A least-squares fit with the Jacobian of the forward sensitivities.
 
-TEMPLATE (fits with a Jacobian, December 2026). Structure for discussion,
-not final. Design note: docs/design/sensitivity.md, section 13.
+Design note: docs/design/sensitivity.md, section 13.
 
 FEBio counterpart: the Levenberg-Marquardt method of its optimization
 module (FEBioOpt, `FELMOptimizeMethod`), which builds the Jacobian by

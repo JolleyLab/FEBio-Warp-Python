@@ -3,8 +3,7 @@
 """Forward (tangent) sensitivities: du/dp for a set of parameter directions,
 at a converged state and through the steps of a dynamic run.
 
-TEMPLATE (forward sensitivities, November 2026). Structure for discussion,
-not final. Design note: docs/design/sensitivity.md, section 11.
+Design note: docs/design/sensitivity.md, section 11.
 
 FEBio counterpart: none. FEBio's optimization module (FEBioOpt) builds the
 Jacobian of its Levenberg-Marquardt fit by finite differences of whole runs,

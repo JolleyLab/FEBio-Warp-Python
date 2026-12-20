@@ -3,8 +3,7 @@
 """Derivatives of the residual from few evaluations, by grouping what does
 not overlap.
 
-TEMPLATE (reach and coloring, December 2026). Structure for discussion, not
-final. Design note: docs/design/sensitivity.md, section 12.
+Design note: docs/design/sensitivity.md, section 12.
 
 FEBio counterpart: none. FEBio has a diagnostic that compares an element
 stiffness with a difference of its internal force (the tangent diagnostic of

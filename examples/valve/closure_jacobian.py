@@ -21,7 +21,7 @@ smooth contact tier. Then:
    against the gradient of the reverse sweep), and the singular values of
    the Jacobian are printed.
 
-docs/design/sensitivity.md, section 11, reads these numbers.
+findings/2026-11-30_forward-sweep-cost-closure.md records these numbers.
 
     uv run examples/valve/closure_jacobian.py [device] [largest number of directions]
 

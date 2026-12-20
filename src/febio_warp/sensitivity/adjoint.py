@@ -1,6 +1,6 @@
 """Gradients of an output with respect to parameters, through equilibrium.
 
-TEMPLATE (run path draft, November 2026). Structure for discussion, not final.
+Design note: docs/design/sensitivity.md.
 
 FEBio counterpart: none. This is the addition.
 

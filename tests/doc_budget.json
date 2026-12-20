@@ -12,7 +12,6 @@
   "output": 9298,
   "patch_planning": 16783,
   "run_path": 7244,
-  "sensitivity": 17806,
   "steps": 9839,
   "testing": 4855
  },
@@ -112,7 +111,6 @@
   "docs/design/prestrain_constraints.md": 3,
   "docs/design/restart.md": 2,
   "docs/design/run_path.md": 18,
-  "docs/design/sensitivity.md": 27,
   "docs/design/steps.md": 1,
   "docs/design/testing.md": 13
  },

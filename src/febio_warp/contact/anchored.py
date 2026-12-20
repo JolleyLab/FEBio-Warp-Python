@@ -56,14 +56,16 @@ The anchors and the State
     (decision S3 of docs/design/sensitivity.md).
 
 Gradients
-    `adjoint_ready` is False, and the adjoint takes the term through
-    HISTORY_HELD (sensitivity/adjoint.py, `hold_history`): it puts back the
-    anchors of each kept State before it linearizes there. Between events
-    the term is a set of linear springs with an exact tangent, so that
-    adjoint is exact with the anchors held (tests/test_gradients_through_anchors.py).
-    Two things are not derivatives: the choice and the release of an anchor
-    (events, held as found), and, with the shell offset of a tied interface,
-    the stiffness, in which FEBio leaves out the turning of the facet normal.
+    Between events the term is a set of linear springs with an exact
+    tangent. `adjoint_ready` is False, since the term alone cannot be
+    linearized at an earlier state; the adjoint takes it through
+    HISTORY_HELD (sensitivity/adjoint.py, `hold_history`), which puts back
+    the anchors of each kept State from the State's restart record before
+    it linearizes there, so the gradient is that of the equilibrium with the
+    anchors as found (tests/test_gradients_through_anchors.py). Not
+    derivatives: the choice and the release of an anchor (events, held),
+    and, with the shell offset of a tied interface, the stiffness, in which
+    FEBio leaves out the turning of the facet normal (refused).
 """
 
 from __future__ import annotations
@@ -449,7 +451,7 @@ class AnchoredPoints(Term):
     internal = False
     block_count = 0  # its blocks are in `contact_matrix`, not in the block buffer
     element_type = "contact"
-    #: The adjoint refuses a system with this term (module docstring, "Gradients").
+    #: The adjoint holds this term's anchors from a kept State (module docstring, "Gradients").
     adjoint_ready = False
 
     def __init__(
