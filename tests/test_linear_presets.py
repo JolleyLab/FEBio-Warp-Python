@@ -94,6 +94,8 @@ class Expand(unittest.TestCase):
                 "fp32-refine1",
                 "fp32-auto",
                 "fp32-stagnation-symmetric",
+                "fp32-refine0-gated",
+                "fp32-refine0-gated-symmetric",
             ],
         )
         self.assertEqual(
@@ -157,6 +159,21 @@ class Expand(unittest.TestCase):
                 **UNSET,
             },
         )
+        self.assertEqual(
+            expand("fp32-refine0-gated"),
+            {
+                "linear_solver": "cudss-lazy",
+                "contact_pattern": "neighbours",
+                "factor_dtype": "float32",
+                "refine": 0,
+                "pivot": "AUTO",
+                "symmetric": False,
+                "analysis_gate": 0.1,
+                "pattern_pad": "keep_last",
+                "stagnation_fp64_after": None,
+            },
+        )
+        self.assertEqual(expand("fp32-refine0-gated-symmetric"), {**expand("fp32-refine0-gated"), "symmetric": True})
         for name in LINEAR_PRESETS:
             self.assertEqual(tuple(expand(name)), LINEAR_KEYS)
 

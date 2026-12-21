@@ -559,7 +559,8 @@ LINEAR_OPTIONAL_KEYS = ("analysis_gate", "pattern_pad", "stagnation_fp64_after")
 #: (docs/design/linear_solve.md, "Linear presets"). A run that names none
 #: runs as before them: "auto", the contact pattern of its physics preset,
 #: and the module's factor settings (FP64, no refinement unless changed).
-#: The names are mechanical: a name reads as its keys. Every preset keeps
+#: The names are mechanical: a name reads as its keys ("-gated": an
+#: analysis gate of 0.1 with the "keep_last" padding). Every preset keeps
 #: cuDSS's own pivoting ("AUTO"); another (`pivot`) is given by itself, for
 #: exploration. A name ending in "-symmetric" has the symmetric type (LDL^T,
 #: `symmetric`), a checked claim that the model's stiffness is symmetric;
@@ -615,6 +616,26 @@ LINEAR_PRESETS = {
         "pivot": "AUTO",
         "symmetric": True,
     },
+    "fp32-refine0-gated": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float32",
+        "refine": 0,
+        "pivot": "AUTO",
+        "symmetric": False,
+        "analysis_gate": 0.1,
+        "pattern_pad": "keep_last",
+    },
+    "fp32-refine0-gated-symmetric": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float32",
+        "refine": 0,
+        "pivot": "AUTO",
+        "symmetric": True,
+        "analysis_gate": 0.1,
+        "pattern_pad": "keep_last",
+    },
 }
 
 #: The status a linear preset can have: "default", the solve of a run
@@ -639,7 +660,8 @@ class LinearPresetInfo:
 #: The status and use of each preset of LINEAR_PRESETS, in its order. The
 #: speeds are those of tools/measure_newton.py on the three public mitral
 #: inputs of examples/ (cuDSS 1.0.0), each setting with fp64's Newton
-#: counts and an end state within 2e-12 mm of fp64's.
+#: counts and an end state within 2e-12 mm of fp64's; not the gated ones,
+#: whose factored matrix can differ from the tangent.
 LINEAR_PRESET_INFO = {
     "fp64": LinearPresetInfo("default", "Results to report; runs on a CPU as well. A run without a preset solves so"),
     "fp64-lazy": LinearPresetInfo(
@@ -666,6 +688,17 @@ LINEAR_PRESET_INFO = {
         "exploration only",
         "Measuring speed on a model with a symmetric stiffness; no gradients. Slower than fp64 on one of the "
         "public mitral inputs on every GPU measured",
+    ),
+    "fp32-refine0-gated": LinearPresetInfo(
+        "exploration only",
+        "Screening many forward runs fast where contact changes the pattern often: fewer analyses, by leaving "
+        "small contact blocks out of the factored matrix; no gradients. Check the end state against fp64",
+    ),
+    "fp32-refine0-gated-symmetric": LinearPresetInfo(
+        "exploration only",
+        "fp32-refine0-gated on a model with a symmetric stiffness; LDL^T can cost less than LU where "
+        "factorization dominates the run (a large model). The run checks the matrix and refuses one that is not "
+        "symmetric",
     ),
 }
 

@@ -25,7 +25,7 @@ defaults, `cudss-lazy` is exactly as before. A preset that does not list them le
 
 | Key (flag) | Values (default first) | In cuDSS, or ours | What it does | When to use | Accuracy | Status | Refused when | Test |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `linear_preset` (`--linear-preset`) | none, `fp64`, `fp64-lazy`, `fp64-lazy-symmetric`, `fp32-refine1`, `fp32-auto`, `fp32-stagnation-symmetric`; the old names in [Presets](#presets); a name added by `register_linear_preset` | ours (cuDSS has no presets) | Sets the keys below at once ([Presets](#presets)), the last three where it lists them; none: the solve of a run without one, as `fp64` | To name a whole solve in one word | That of the keys it sets | supported; each preset's own in [Presets](#presets) | The name is not a preset; a cuDSS preset without cuDSS or on the CPU; a preset beside `nonlinear="reuse"`, unless `cudss-reuse` is given over it | `tests/test_linear_presets.py` |
+| `linear_preset` (`--linear-preset`) | none, `fp64`, `fp64-lazy`, `fp64-lazy-symmetric`, `fp32-refine1`, `fp32-auto`, `fp32-stagnation-symmetric`, `fp32-refine0-gated`, `fp32-refine0-gated-symmetric`; the old names in [Presets](#presets); a name added by `register_linear_preset` | ours (cuDSS has no presets) | Sets the keys below at once ([Presets](#presets)), the last three where it lists them; none: the solve of a run without one, as `fp64` | To name a whole solve in one word | That of the keys it sets | supported; each preset's own in [Presets](#presets) | The name is not a preset; a cuDSS preset without cuDSS or on the CPU; a preset beside `nonlinear="reuse"`, unless `cudss-reuse` is given over it | `tests/test_linear_presets.py` |
 | `linear_solver` (`--linear-solver`) | `auto`, `direct`, `sparse`, `cudss`, `cudss-lazy`, `cudss-padded`, `cudss-reuse`, `cg`, `bicgstab`, `gmres`, or a name added by `warp_linear.register` | ours (which solver is called; when the analysis is redone or kept) | `auto`: cuDSS on a GPU where it is installed, SciPy's sparse LU (`direct`, also named `sparse`) elsewhere. `cudss` analyses again at a new pattern; `cudss-lazy` keeps the analysis while the blocks outside it are zero; `cudss-padded` keeps the union of every pattern; `cudss-reuse` preconditions GMRES with earlier factors. `cg`, `bicgstab`, `gmres`: Warp's iterative methods | `auto` for results to report; `cudss-lazy` for contact that changes often; the others for comparing methods and measuring speed | The cuDSS methods: every solve passes the backward error test; `direct`: SciPy's LU as it returns; the iterative ones: their own tolerance | default `auto`; supported: the others | The name is not a method; a method that is not installed (cuDSS, or SciPy for `direct`); a cuDSS method on the CPU | `tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` |
 | `contact_pattern` (`--contact-pattern`) | `pairs`, `neighbours` | ours (the assembled pattern) | The block pattern of an edge-to-surface sliding contact: `pairs`, the blocks of the pairs in hand (FEBio's); `neighbours` adds zero blocks over the facets around each pressing point's facet, so a slide to the next facet keeps the pattern | `neighbours` with `cudss-lazy` for contact that changes often; `pairs` otherwise | The same matrix, run and gradient: only zero blocks are added | default `pairs`; supported: `neighbours` | The value is not one of the two | `tests/test_contact_pattern.py` |
 | `factor_dtype` (`--factor-dtype`) | `float64`, `float32` | both (cuDSS factors in the matrix's type, with `PIVOT_EPSILON` pinned per precision; ours: the float32 copy, the FP64 residual and the test) | The precision of the factors. `float32` factors a float32 copy of the matrix scaled in FP64; the residual, the refinement and the backward error test stay in FP64 | `float64` for results to report; `float32` for measuring speed, most of all on a symmetric stiffness solved with `symmetric` | `float64`: the backward error test at FP64's threshold. `float32`: a looser test, which does not bound the forward error on an ill-conditioned tangent; Newton's FP64 residual holds the run to its equations | default `float64`; exploration only: `float32` | `float32` with a solver that is not cuDSS's | `tests/test_cudss_precision.py`, `tests/test_cudss_run_options.py` |
@@ -56,7 +56,8 @@ on the cuDSS release installed.
 A linear preset sets every key above (the last three only where it lists them); a key given by
 itself overrides the preset. The names are mechanical: a preset's name reads as its keys
 (`fp32-refine1`: FP32 factors, one refinement with an FP64 residual; `-lazy`: `cudss-lazy` on the
-`neighbours` pattern; `-symmetric`: `symmetric=true`).
+`neighbours` pattern; `-symmetric`: `symmetric=true`; `-gated`: `analysis_gate=0.1` with
+`pattern_pad="keep_last"`).
 Every preset keeps `pivot="AUTO"`, which is given by itself. An old name is accepted wherever a
 name is, expands to the same keys, and the run's line names both:
 `linear preset: fp32-copy-fp64-refine (now fp32-refine1), exploration only → ...`. The line of a
@@ -65,7 +66,8 @@ preset whose status is "exploration only" says so.
 The table is rendered from `LINEAR_PRESETS` and `LINEAR_PRESET_INFO` of `analysis/choices.py` by
 `uv run tools/render_registers.py`; edit those, not the table. The speeds in it were measured with
 `tools/measure_newton.py` on the three public mitral inputs of `examples/` (cuDSS 1.0.0): every
-setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's.
+setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's, but the gated ones,
+whose factored matrix can differ from the tangent and which have no speeds in the table yet.
 
 | Preset | Expands to | Status | When to use | Old name |
 | --- | --- | --- | --- | --- |
@@ -75,6 +77,8 @@ setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's.
 | `fp32-refine1` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=1`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed. FP32 factors pay on GPUs with low FP64 throughput (1.22-1.36 times as fast as fp64 on the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy) | `fp32-copy-fp64-refine` |
 | `fp32-auto` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="auto"`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls | `fp32-copy-fp64-auto` |
 | `fp32-stagnation-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="stagnation"`, `pivot="AUTO"`, `symmetric=true` | exploration only | Measuring speed on a model with a symmetric stiffness; no gradients. Slower than fp64 on one of the public mitral inputs on every GPU measured | `fp32-copy-fp64-stagnation-symmetric` |
+| `fp32-refine0-gated` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=0`, `pivot="AUTO"`, `symmetric=false`, `analysis_gate=0.1`, `pattern_pad="keep_last"` | exploration only | Screening many forward runs fast where contact changes the pattern often: fewer analyses, by leaving small contact blocks out of the factored matrix; no gradients. Check the end state against fp64 |  |
+| `fp32-refine0-gated-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=0`, `pivot="AUTO"`, `symmetric=true`, `analysis_gate=0.1`, `pattern_pad="keep_last"` | exploration only | fp32-refine0-gated on a model with a symmetric stiffness; LDL^T can cost less than LU where factorization dominates the run (a large model). The run checks the matrix and refuses one that is not symmetric |  |
 
 A package built on this one adds a preset of its own with `register_linear_preset(name, base,
 overrides, status=..., when=...)`: a name `<prefix>-<rest>` not starting with `fp32` or `fp64` in any case,
@@ -94,6 +98,8 @@ dominates the run (large models), but on the public mitral inputs the symmetric 
 0.95 to 1.01 times as fast as `fp64`, no gain. FP32 factors pay on
 GPUs with low FP64 throughput, where `fp32-refine1` was the fastest on the public mitral inputs; on
 a GPU with high FP64 throughput `fp64-lazy` was faster. Every FP32 preset is exploration only, and
-refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. Pivoting
-other than `AUTO` is exploration only, and gradients are refused with it. The measurements, on three
-GPUs: [finding](../findings/2026-12-21_linear-presets-mitral-gpus.md).
+refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. For
+screening many forward runs where contact changes the pattern often, `fp32-refine0-gated` redoes
+fewer analyses by leaving small contact blocks out of the factored matrix; check its end state
+against `fp64`. Pivoting other than `AUTO` is exploration only, and gradients are refused with it.
+The measurements, on three GPUs: [finding](../findings/2026-12-21_linear-presets-mitral-gpus.md).

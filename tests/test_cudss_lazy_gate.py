@@ -14,8 +14,9 @@ What is covered:
                 factors after that many failed attempts
     gradients   refused while a gate or a padding is in force, and several
                 right-hand sides on factors made with one
-    presets     a key given over a preset, a registered preset and the
-                command line are checked as the others are
+    presets     fp32-refine0-gated and its symmetric form expand to their
+                keys; a key given over a preset, a registered preset and
+                the command line are checked as the others are
     gate 0      (GPU) the defaults load the same pattern and the same
                 matrix as the lazy rule did before the gate, to the last
                 bit, and solve to the same bits in cuDSS's deterministic
@@ -26,6 +27,8 @@ What is covered:
                 pattern before in the new one
     a failure   (GPU) a solver dropped after a failure is replaced by one
                 that gates against the same first pattern
+    a run       (GPU) the hex block with fp32-refine0-gated ends where
+                fp64-lazy does, to FP32's accuracy, and says so in its log
 
 The CPU tests need no GPU package; the GPU ones need nvmath-python, CuPy and
 FEBIO_WARP_TEST_DEVICE=cuda:N.
@@ -48,10 +51,11 @@ from febio_warp.__main__ import main
 from febio_warp.analysis.choices import (
     _unregister_linear_preset,
     expand,
+    linear_line,
     linear_settings,
     register_linear_preset,
 )
-from febio_warp.solvers.linear import cudss
+from febio_warp.solvers.linear import cudss, warp_linear
 from febio_warp.solvers.linear.warp_linear import check_cudss_factors, cudss_factors
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -172,12 +176,38 @@ class ARunsBlock(unittest.TestCase):
 class Presets(unittest.TestCase):
     """Run anywhere: the gated presets and the keys beside a preset."""
 
+    def test_the_gated_presets(self):
+        gated = expand("fp32-refine0-gated")
+        self.assertEqual(
+            {k: gated[k] for k in ("linear_solver", "factor_dtype", "refine", "analysis_gate", "pattern_pad")},
+            {
+                "linear_solver": "cudss-lazy",
+                "factor_dtype": "float32",
+                "refine": 0,
+                "analysis_gate": 0.1,
+                "pattern_pad": "keep_last",
+            },
+        )
+        self.assertEqual(expand("fp32-refine0-gated-symmetric"), {**gated, "symmetric": True})
+        for name in ("fp64", "fp64-lazy"):
+            values = expand(name)
+            self.assertEqual(
+                (values["analysis_gate"], values["pattern_pad"], values["stagnation_fp64_after"]), (None, None, None)
+            )
+        settings = linear_settings("fp32-refine0-gated")
+        settings.check_factors("newton")
+        self.assertEqual(settings.run_arguments()["analysis_gate"], 0.1)
+
     def test_a_key_over_a_preset(self):
         settings = linear_settings("fp64-lazy", {"analysis_gate": 0.05})
         self.assertEqual(settings.overrides, (("analysis_gate", 0.05),))
         settings.check_factors("newton")
         with self.assertRaisesRegex(ValueError, '"cudss-lazy"'):
             linear_settings("fp64", {"analysis_gate": 0.05}).check_factors("newton")
+        with self.assertRaisesRegex(ValueError, '"cudss-lazy"'):
+            linear_settings("fp32-refine0-gated", {"linear_solver": "cudss"}).check_factors("newton")
+        with self.assertRaisesRegex(ValueError, '"cudss-lazy"'):
+            linear_settings("fp32-refine0-gated").check_factors("reuse")
         with self.assertRaisesRegex(ValueError, "stagnation"):
             linear_settings("fp32-refine1", {"stagnation_fp64_after": 3}).check_factors("newton")
         linear_settings("fp32-stagnation-symmetric", {"stagnation_fp64_after": 3}).check_factors("newton")
@@ -196,6 +226,22 @@ class Presets(unittest.TestCase):
             "gatetest-screen", "fp64-lazy", {"analysis_gate": 0.2}, status="exploration only", when="a test"
         )
         self.assertEqual(expand("gatetest-screen")["analysis_gate"], 0.2)
+
+    def test_the_line_of_the_log(self):
+        settings = linear_settings("fp32-refine0-gated")
+        line = linear_line(settings, "cudss-lazy", "float32", 0, analysis_gate=0.1, pattern_pad="keep_last")
+        self.assertIn('analysis gate 0.1, pattern pad "keep_last"', line)
+        self.assertTrue(line.startswith("linear preset: fp32-refine0-gated, exploration only"))
+        self.assertEqual(line.count("exploration only"), 1, "said once, by the preset's label")
+        line = linear_line(linear_settings(None), "cudss-lazy", "float64", 0, analysis_gate=0.1)
+        self.assertIn("analysis gate 0.1, exploration only", line)
+        # The defaults add nothing: the line of fp64-lazy is as before.
+        lazy = linear_settings("fp64-lazy")
+        self.assertEqual(
+            linear_line(lazy, "cudss-lazy", "float64", 0, analysis_gate=0.0, pattern_pad="none"),
+            linear_line(lazy, "cudss-lazy", "float64", 0),
+        )
+        self.assertNotIn("gate", linear_line(lazy, "cudss-lazy", "float64", 0))
 
     def test_the_command_line_refuses_a_gate_without_cudss_lazy(self):
         out = io.StringIO()
@@ -476,6 +522,35 @@ class TheGate(unittest.TestCase):
         with cudss_factors("float32", 0):
             plain = cudss_reuse.solver_for(A, lazy=True)
             self.assertEqual((plain.analysis_gate, plain.pattern_pad, plain.first_keys), (0.0, "none", None))
+
+
+@needs_cudss
+class ARun(unittest.TestCase):
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def test_the_hex_block_with_the_gated_preset(self):
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.io import read_feb
+
+        ends, logs = {}, {}
+        for preset in ("fp64-lazy", "fp32-refine0-gated"):
+            settings = linear_settings(preset)
+            system = build_system(read_feb(HEX_BLOCK), device=DEVICE, contact_pattern=settings.contact_pattern)
+            system.linear_settings = settings
+            lines = []
+            _, states = run(system, keep_states=True, log=lines.append, **settings.run_arguments())
+            ends[preset], logs[preset] = states[-1].u.numpy(), lines
+        reference = ends["fp64-lazy"]
+        self.assertGreater(np.abs(reference).max(), 0.0)
+        np.testing.assert_allclose(ends["fp32-refine0-gated"], reference, rtol=0, atol=1e-5 * np.abs(reference).max())
+        said = "\n".join(str(line) for line in logs["fp32-refine0-gated"])
+        self.assertIn('analysis gate 0.1, pattern pad "keep_last", exploration only', said)
+        self.assertNotIn("analysis gate", "\n".join(str(line) for line in logs["fp64-lazy"]))
+        self.assertTrue(warp_linear.cudss_installed())
 
 
 if __name__ == "__main__":

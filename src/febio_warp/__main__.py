@@ -180,7 +180,9 @@ def main(argv=None):
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
                 "fp32-stagnation-symmetric: the same with LDL^T, refined until the row-wise backward error "
                 "stops improving, a stalled solve redone on FP64 factors; exploration only, no gradients. "
-                "The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
+                "fp32-refine0-gated: fp64-lazy with FP32 factors, no refinement, an analysis gate of 0.1 and "
+                'the "keep_last" padding; fp32-refine0-gated-symmetric: the same with LDL^T; exploration only, '
+                "no gradients. The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
                 "are accepted, and a preset added by register_linear_preset. --linear-solver, "
                 "--contact-pattern, --factor-dtype, --refine, --pivot, --symmetric, --analysis-gate, --pattern-pad "
                 "and --stagnation-fp64-after given beside it come first. Default: the run "
