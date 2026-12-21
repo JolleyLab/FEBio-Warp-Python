@@ -52,6 +52,7 @@ from febio_warp.analysis.choices import (
     linear_preset_names,
     linear_settings,
     register_linear_preset,
+    registered_linear_presets,
 )
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -617,12 +618,14 @@ class Registration(unittest.TestCase):
 
     def test_refused(self):
         for args, kwargs, message in (
-            (("fp64-direct", "fp64"), {}, "prefixes fp32, fp64 are those of the built-in names"),
+            (("fp64-direct", "fp64"), {}, "starting with fp32, fp64 are those of the built-in names"),
             (("fp32x", "fp64"), {}, "named <prefix>-<rest>"),
             (("testpkg", "fp64"), {}, "named <prefix>-<rest>"),
             (("testpkg-", "fp64"), {}, "named <prefix>-<rest>"),
-            (("fp32-copy-fp64-refine", "fp64"), {}, "prefixes fp32, fp64"),
-            (("testpkg-x", "fp32-copy-fp64-refine"), {}, "the base of linear preset"),
+            (("fp32-copy-fp64-refine", "fp64"), {}, "starting with fp32, fp64"),
+            (("fp64x-a", "fp64"), {}, "starting with fp32, fp64"),
+            (("FP64-a", "fp64"), {}, "starting with fp32, fp64"),
+            (("fp32_gated-a", "fp64"), {}, "starting with fp32, fp64"),
             (("testpkg-x", "testpkg-y"), {}, "the base of linear preset"),
             (("testpkg-x", "fp64"), {"status": "reported"}, "status is 'reported'; it is one of default"),
             (("testpkg-x", "fp64"), {"when": " "}, "says when to use it"),
@@ -638,13 +641,60 @@ class Registration(unittest.TestCase):
         self.assertNotIn("testpkg-x", linear_preset_names())
 
     def test_the_line_says_what_it_stands_for(self):
+        """ "exploration only" is said once, by the preset's label, not again
+        by the pivoting."""
         self.register("testpkg-reported", "fp64-lazy-symmetric", {"pivot": "NONE"}, status="exploration only")
         self.assertEqual(
             linear_line(linear_settings("testpkg-reported"), "cudss-lazy", "float64", 0, pivot="NONE", symmetric=True),
             'linear preset: testpkg-reported = fp64-lazy-symmetric + pivot="NONE", exploration only \u2192 '
             'linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, refine 0, no pivoting, '
-            "exploration only, symmetric LDL^T (overrides: none)",
+            "symmetric LDL^T (overrides: none)",
         )
+        line = linear_line(linear_settings("fp32-refine1", {"pivot": "NONE"}), "cudss-lazy", "float32", 1, pivot="NONE")
+        self.assertEqual(line.count("exploration only"), 1, line)
+        line = linear_line(linear_settings("fp64-lazy", {"pivot": "NONE"}), "cudss-lazy", "float64", 0, pivot="NONE")
+        self.assertEqual(line.count("exploration only"), 1, line)
+
+    def test_the_status(self):
+        """Not "default"; not above the base's; "exploration only" where the
+        keys make it so (FP32 factors, a pivot other than AUTO)."""
+        for base, overrides, status, message in (
+            ("fp64", {}, "default", 'status "default" is the solve of a run without a preset'),
+            ("fp32-refine1", {}, "supported", 'status "supported" is above its base fp32-refine1\'s'),
+            ("fp32-refine1", {"factor_dtype": "float64"}, "supported", "is above its base fp32-refine1's"),
+            ("fp64-lazy", {"pivot": "NONE"}, "supported", 'make it "exploration only", not "supported"'),
+            ("fp64-lazy", {"pivot": "GLOBAL_ROW"}, "supported", 'make it "exploration only"'),
+            ("fp64-lazy", {"factor_dtype": "float32"}, "supported", 'make it "exploration only"'),
+        ):
+            with self.subTest(base=base, overrides=overrides), self.assertRaisesRegex(ValueError, message):
+                register_linear_preset("testpkg-x", base, overrides, status=status, when="the tests")
+        self.assertNotIn("testpkg-x", linear_preset_names())
+        self.register("testpkg-sym", "fp64-lazy", {"symmetric": True}, status="supported")
+        self.register("testpkg-lower", "fp64", {"linear_solver": "direct"}, status="exploration only")
+        self.register("testpkg-nopivot", "fp64-lazy", {"pivot": "NONE"}, status="exploration only")
+        self.register("testpkg-auto", "fp64-lazy", {"pivot": "AUTO"}, status="supported")
+
+    def test_an_old_name_as_the_base(self):
+        self.register("testpkg-old", "fp32-copy-fp64-refine", {}, status="exploration only")
+        self.assertEqual(expand("testpkg-old"), expand("fp32-refine1"))
+        self.assertEqual(registered_linear_presets()["testpkg-old"].base, "fp32-refine1")
+
+    def test_a_precision_means_what_it_means_by_itself(self):
+        """factor_dtype without refine takes the refinement that goes with
+        it, as on the command line, not the base's."""
+        for base, dtype in (("fp64-lazy", "float32"), ("fp32-refine1", "float64"), ("fp32-auto", "float64")):
+            name = f"testpkg-{dtype}-over-{base}"
+            self.register(name, base, {"factor_dtype": dtype}, status="exploration only")
+            given = linear_settings(base, {"factor_dtype": dtype})
+            settings = linear_settings(name)
+            with self.subTest(base=base, dtype=dtype):
+                self.assertEqual(
+                    (settings.factor_dtype, settings.refine),
+                    cudss.resolve_factor_options(given.factor_dtype, given.refine),
+                )
+        self.assertEqual(expand("testpkg-float32-over-fp64-lazy")["refine"], 1)
+        self.register("testpkg-kept", "fp64-lazy", {"factor_dtype": "float32", "refine": 0}, status="exploration only")
+        self.assertEqual(expand("testpkg-kept")["refine"], 0)
 
     def test_on_the_command_line_and_in_a_run_file(self):
         """A parser made before the preset is registered takes it: the

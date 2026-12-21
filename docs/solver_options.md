@@ -62,22 +62,27 @@ setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's.
 | --- | --- | --- | --- | --- |
 | `fp64` | `linear_solver="auto"`, `contact_pattern="pairs"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | default | Results to report; runs on a CPU as well. A run without a preset solves so |  |
 | `fp64-lazy` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | supported | The same results, faster where contact changes the pattern often; 1.16-1.23 times as fast as fp64 on the public mitral inputs on a GPU with high FP64 throughput, 0.94-1.21 on GPUs with low |  |
-| `fp64-lazy-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=true` | supported | fp64-lazy on a model with a symmetric stiffness: LDL^T costs less than LU. The run checks the matrix and refuses one that is not symmetric |  |
+| `fp64-lazy-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=true` | supported | fp64-lazy on a model with a symmetric stiffness; LDL^T can cost less than LU where factorization dominates the run (a large model). On the public mitral inputs the symmetric type alone was 0.95-1.01 times as fast as fp64, no gain. The run checks the matrix and refuses one that is not symmetric |  |
 | `fp32-refine1` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=1`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed. FP32 factors pay on GPUs with low FP64 throughput (1.22-1.36 times as fast as fp64 on the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy) | `fp32-copy-fp64-refine` |
 | `fp32-auto` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="auto"`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls | `fp32-copy-fp64-auto` |
 | `fp32-stagnation-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="stagnation"`, `pivot="AUTO"`, `symmetric=true` | exploration only | Measuring speed on a model with a symmetric stiffness; no gradients. Slower than fp64 on one of the public mitral inputs on every GPU measured | `fp32-copy-fp64-stagnation-symmetric` |
 
 A package built on this one adds a preset of its own with `register_linear_preset(name, base,
-overrides, status=..., when=...)`: a name `<prefix>-<rest>` whose prefix is not `fp32` or `fp64`, a
-built-in preset as its base, and keys of the table above over it, checked as keys given by
-themselves. It is then asked for as a built-in one is, and the run's line says what it stands for:
+overrides, status=..., when=...)`: a name `<prefix>-<rest>` not starting with `fp32` or `fp64` in any case,
+a built-in preset as its base, and keys of the table above over it, each meaning what it means
+given by itself. Its status is not above its base's, and is "exploration only" with FP32 factors or
+a `pivot` other than `AUTO`. It is then asked for as a built-in one is, and the run's line says what it stands for:
 `linear preset: myproject-reported = fp64-lazy-symmetric + pivot="NONE", exploration only → ...`.
+The package must be imported before the command line parses, by a wrapper that then calls
+`febio_warp.__main__.main`: the stock `python -m febio_warp` loads none.
 
 ## Choosing
 
 For results to report, use `fp64`, or `fp64-lazy` on a GPU where contact changes often: both give
-the same results. On a model with a symmetric stiffness, `fp64-lazy-symmetric` gives them for less:
-LDL^T costs less than LU, and the run refuses a matrix that is not symmetric. FP32 factors pay on
+the same results. On a model with a symmetric stiffness, `fp64-lazy-symmetric` gives them too, and
+the run refuses a matrix that is not symmetric: LDL^T can cost less than LU where factorization
+dominates the run (large models), but on the public mitral inputs the symmetric type alone measured
+0.95 to 1.01 times as fast as `fp64`, no gain. FP32 factors pay on
 GPUs with low FP64 throughput, where `fp32-refine1` was the fastest on the public mitral inputs; on
 a GPU with high FP64 throughput `fp64-lazy` was faster. Every FP32 preset is exploration only, and
 refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. Pivoting

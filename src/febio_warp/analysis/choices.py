@@ -632,8 +632,9 @@ LINEAR_PRESET_INFO = {
     ),
     "fp64-lazy-symmetric": LinearPresetInfo(
         "supported",
-        "fp64-lazy on a model with a symmetric stiffness: LDL^T costs less than LU. The run checks the matrix "
-        "and refuses one that is not symmetric",
+        "fp64-lazy on a model with a symmetric stiffness; LDL^T can cost less than LU where factorization "
+        "dominates the run (a large model). On the public mitral inputs the symmetric type alone was 0.95-1.01 "
+        "times as fast as fp64, no gain. The run checks the matrix and refuses one that is not symmetric",
     ),
     "fp32-refine1": LinearPresetInfo(
         "exploration only",
@@ -660,8 +661,20 @@ LINEAR_PRESET_ALIASES = {
     "fp32-copy-fp64-stagnation-symmetric": "fp32-stagnation-symmetric",
 }
 
-#: The prefixes of the built-in names, which a registered preset may not have.
+#: The prefixes of the built-in names, which the name of a registered preset,
+#: in any case, may not start with.
 RESERVED_PREFIXES = ("fp32", "fp64")
+
+#: The order of the statuses, highest first: a registered preset may not
+#: claim one above its base's.
+_STATUS_RANK = {status: rank for rank, status in enumerate(LINEAR_PRESET_STATUSES)}
+
+
+def _exploration_only(values: dict) -> bool:
+    """Whether the keys `values` (all of LINEAR_KEYS) make a solve that is
+    exploration only by themselves: FP32 factors (and so a refinement rule),
+    or pivoting other than cuDSS's own "AUTO"."""
+    return values["factor_dtype"] == "float32" or values["pivot"] != "AUTO"
 
 
 @dataclass(frozen=True)
@@ -671,7 +684,8 @@ class RegisteredPreset:
 
     Args:
         base: The built-in preset it starts from (a key of LINEAR_PRESETS).
-        overrides: ((key, value), ...) in the order of LINEAR_KEYS.
+        overrides: ((key, value), ...) in the order of LINEAR_KEYS, a
+            `refine` resolved where only `factor_dtype` was given.
         info: Its status and use.
     """
 
@@ -734,41 +748,70 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
     A run's line names it with what it stands for:
     `linear preset: myproject-reported = fp64-lazy-symmetric + pivot="NONE", exploration only → ...`.
 
+    The package that registers it must be imported before the command line
+    parses its arguments, for example by a wrapper of its own that imports
+    it and then calls `febio_warp.__main__.main`. The stock
+    `python -m febio_warp` loads no such package.
+
     Args:
-        name: `<prefix>-<rest>`, the prefix not "fp32" or "fp64" (those of
-            the built-in names), and not a built-in name or old name.
-        base: A built-in preset (a key of LINEAR_PRESETS).
+        name: `<prefix>-<rest>`, not starting with "fp32" or "fp64" in any
+            case (those of the built-in names), and not a built-in name or
+            old name.
+        base: A built-in preset (a key of LINEAR_PRESETS); an old name is
+            taken as its new one.
         overrides: Keys of LINEAR_KEYS over the base, each checked as a
             setting given by itself is, and the factor options together.
-        status: One of LINEAR_PRESET_STATUSES.
+            Each means what the same key given by itself means: a
+            `factor_dtype` without a `refine` brings the refinement that goes
+            with it (1 with "float32", 0 with "float64"), not the base's.
+        status: "supported" or "exploration only", not above the base's
+            status (default > supported > exploration only); "exploration
+            only" where the keys make the solve so (FP32 factors, or a
+            `pivot` other than "AUTO"). "default" is the solve of a run
+            without a preset, `fp64`'s alone.
         when: When to use it, in a sentence.
 
     Registering a name again with the same content does nothing; with other
     content it raises ValueError, as every refusal here does."""
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+-[A-Za-z0-9_.-]*[A-Za-z0-9_]", name):
         raise ValueError(f"a registered linear preset is named <prefix>-<rest>, got {name!r}")
-    prefix = name.split("-", 1)[0]
-    if prefix in RESERVED_PREFIXES:
+    if name.lower().startswith(RESERVED_PREFIXES):
         raise ValueError(
-            f"linear preset {name!r}: the prefixes {', '.join(RESERVED_PREFIXES)} are those of the built-in names; "
-            "name it after the package or task that adds it"
+            f"linear preset {name!r}: names starting with {', '.join(RESERVED_PREFIXES)} are those of the "
+            "built-in names; name it after the package or task that adds it"
         )
     if name in LINEAR_PRESETS or name in LINEAR_PRESET_ALIASES:
         raise ValueError(f"linear preset {name!r} is a built-in name")
+    base = LINEAR_PRESET_ALIASES.get(base, base)
     if base not in LINEAR_PRESETS:
         raise ValueError(f"the base of linear preset {name!r} is {base!r}; it is one of {', '.join(LINEAR_PRESETS)}")
     if status not in LINEAR_PRESET_STATUSES:
         raise ValueError(f"status is {status!r}; it is one of {', '.join(LINEAR_PRESET_STATUSES)}")
+    if status == "default":
+        raise ValueError(
+            f'linear preset {name!r}: status "default" is the solve of a run without a preset, fp64\'s alone; '
+            'a registered preset is "supported" or "exploration only"'
+        )
     if not isinstance(when, str) or not when.strip():
         raise ValueError(f"linear preset {name!r}: `when` says when to use it")
     overrides = dict(overrides or {})
     _check_given(overrides)
+    from ..solvers.linear.cudss import check_factor_options, default_refine
+
+    if "factor_dtype" in overrides and "refine" not in overrides:
+        overrides["refine"] = default_refine(overrides["factor_dtype"])
     values = {**LINEAR_PRESETS[base], **overrides}
     if not isinstance(values["linear_solver"], str):
         raise ValueError(f"linear_solver is {values['linear_solver']!r}; it is the name of a method")
-    from ..solvers.linear.cudss import check_factor_options
-
     check_factor_options(values["factor_dtype"], values["refine"])
+    base_status = LINEAR_PRESET_INFO[base].status
+    if _STATUS_RANK[status] < _STATUS_RANK[base_status]:
+        raise ValueError(f'linear preset {name!r}: status "{status}" is above its base {base}\'s, "{base_status}"')
+    if _exploration_only(values) and status != "exploration only":
+        raise ValueError(
+            f'linear preset {name!r}: its keys (FP32 factors, or a pivot other than "AUTO") make it '
+            f'"exploration only", not "{status}"'
+        )
     entry = RegisteredPreset(
         base, tuple((key, overrides[key]) for key in LINEAR_KEYS if key in overrides), LinearPresetInfo(status, when)
     )
@@ -1035,7 +1078,10 @@ def linear_line(
         if not registered:
             from ..solvers.linear.cudss import pivot_label, symmetric_label
 
-            precision += pivot_label(pivot) + symmetric_label(symmetric)
+            pivoting = pivot_label(pivot)
+            if settings.preset is not None and linear_preset_info(settings.preset).status == "exploration only":
+                pivoting = pivoting.removesuffix(", exploration only")  # the preset's label says it
+            precision += pivoting + symmetric_label(symmetric)
         if registered:
             precision += " (as the registered solver declares)"
     body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}'

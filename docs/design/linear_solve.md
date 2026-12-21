@@ -47,7 +47,7 @@ table of every preset is rendered from them in the [solver options](../solver_op
 `fp64` and `fp64-lazy` for results to report, `fp64-lazy-symmetric` for the same on a symmetric
 stiffness ("The symmetric type"), and the FP32 ones (`fp32-refine1`, `fp32-auto`,
 `fp32-stagnation-symmetric`) for exploration. `register_linear_preset` adds a package's own: a
-built-in base with keys over it, under a name whose prefix is not `fp32` or `fp64`.
+built-in base with keys over it, under a name not starting with `fp32` or `fp64`.
 
 Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expand(name)`. Without
 one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
