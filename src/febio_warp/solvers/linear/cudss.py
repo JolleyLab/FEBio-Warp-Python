@@ -323,8 +323,35 @@ EPS64 = 2.220446049250313e-16
 #: uses them whatever the count. 1 moves the retries to FP64 after the
 #: first failed attempt. A retry on FP32 factors keeps the run's FP32
 #: solvers, analysis included, where FP32 retries converge; a step that
-#: fails on them twice is one whose retries want FP64 factors.
+#: fails on them twice is one whose retries want FP64 factors. The default
+#: of a run's `stagnation_fp64_after` (`stagnation_fp64_after_in_force`),
+#: which sets it for that run only; a large value moves a step to FP64
+#: factors on its last retry only.
 STAGNATION_FP64_AFTER = 2
+
+#: The analysis gate of "cudss-lazy" (cudss_reuse.LazyCudssSolver), a
+#: choice of a run (`analysis_gate`), held for the run only
+#: (`gate_in_force`). 0, the default, is the lazy rule itself: the analysis
+#: is kept while every block of the matrix outside its pattern is zero, and
+#: the matrix factored is the matrix given. A gate g > 0 keeps the analysis
+#: as well where the blocks outside the pattern are not zero but small: the
+#: Frobenius norm of those blocks is at most g times the norm of every block
+#: outside the solver's first pattern (the blocks that contact added since
+#: the start). They are then left out of the factored matrix, which is no
+#: longer the tangent: Newton's residual is untouched, so a run converges to
+#: the same equations within its tolerances, by other iterates. Exploration
+#: only: gradients and several right-hand sides on such factors are refused
+#: (`refuse_many_without_pivoting`, `refuse_gradient_without_pivoting`).
+ANALYSIS_GATE = 0.0
+#: How "cudss-lazy" pads the pattern of a new analysis, a choice of a run
+#: (`pattern_pad`): "none", the default, analyses the matrix's own
+#: pattern; "keep_last" its pattern united with the matrix's own pattern
+#: at the analysis before (once, not accumulated), so that a contact pair
+#: that moves back finds its blocks still there. The padded blocks are
+#: zero, so the factored matrix is still the tangent: alone it is supported,
+#: gradients included; beside a gate above 0, exploration only as the gate.
+PATTERN_PAD = "none"
+PATTERN_PADS = ("none", "keep_last")
 
 
 def _fresh_refinement() -> dict:
@@ -340,7 +367,9 @@ def _fresh_refinement() -> dict:
     being solved retries on FP64 factors, the time steps that did, and
     whether that was warned of (`attempt_failed`); the failed attempts of
     the time step being solved, and the contraction stalls and redos of the
-    attempt being made (`attempt_failed`, `step_converged`)."""
+    attempt being made (`attempt_failed`, `step_converged`); and for an
+    analysis gate (ANALYSIS_GATE), the loads whose analysis the gate kept
+    and the largest ratio it left out (cudss_reuse.LazyCudssSolver)."""
     return {
         "contraction_max": 0.0,
         "slow_refinements": 0,
@@ -361,6 +390,8 @@ def _fresh_refinement() -> dict:
         "stagnation_failed_attempts": 0,
         "stagnation_attempt_stalls": 0,
         "stagnation_attempt_redos": 0,
+        "gate_kept": 0,
+        "gate_ratio_max": 0.0,
     }
 
 
@@ -398,11 +429,26 @@ class RunOptions:
 
     `pivot` is the run's pivoting (a name of PIVOTS); None leaves PIVOT in
     force (`pivot_in_force`). `symmetric` is the run's matrix type: True
-    for the symmetric indefinite type (LDL^T), False for GENERAL."""
+    for the symmetric indefinite type (LDL^T), False for GENERAL.
+    `analysis_gate` and `pattern_pad` are the run's gate and padding of
+    "cudss-lazy" (ANALYSIS_GATE, PATTERN_PAD; `gate_in_force`), and
+    `stagnation_fp64_after` its count of refine="stagnation" (None:
+    STAGNATION_FP64_AFTER; `stagnation_fp64_after_in_force`)."""
 
-    def __init__(self, factor_dtype: str, refine, pivot: str | None = None, symmetric: bool = False):
+    def __init__(
+        self,
+        factor_dtype: str,
+        refine,
+        pivot: str | None = None,
+        symmetric: bool = False,
+        analysis_gate: float = ANALYSIS_GATE,
+        pattern_pad: str = PATTERN_PAD,
+        stagnation_fp64_after: int | None = None,
+    ):
         self.factor_dtype, self.refine, self.pivot = factor_dtype, refine, pivot
         self.symmetric = bool(symmetric)
+        self.analysis_gate, self.pattern_pad = float(analysis_gate), pattern_pad
+        self.stagnation_fp64_after = stagnation_fp64_after
         self.refinement = _fresh_refinement()
         self.active = True
 
@@ -441,6 +487,81 @@ def symmetric_in_force() -> bool:
     run's in progress (`current_run`), else False, GENERAL."""
     run = _RUN.get()
     return False if run is None else run.symmetric
+
+
+def gate_in_force() -> tuple:
+    """(analysis_gate, pattern_pad) of the "cudss-lazy" solvers made now:
+    the run's in progress (`current_run`), else ANALYSIS_GATE and
+    PATTERN_PAD."""
+    run = _RUN.get()
+    return (ANALYSIS_GATE, PATTERN_PAD) if run is None else (run.analysis_gate, run.pattern_pad)
+
+
+def stagnation_fp64_after_in_force() -> int:
+    """The failed attempts of a time step after which refine="stagnation"
+    retries it on FP64 factors (`attempt_failed`): the run's in progress,
+    where it gives one, else STAGNATION_FP64_AFTER."""
+    run = _RUN.get()
+    return STAGNATION_FP64_AFTER if run is None or run.stagnation_fp64_after is None else run.stagnation_fp64_after
+
+
+def is_gated(analysis_gate, pattern_pad) -> bool:
+    """Whether a gate and a padding are other than the lazy rule's (a gate
+    above 0, or a padding other than "none"): choices of "cudss-lazy"
+    only. Of the two, only a gate above 0 is exploration only
+    (`leaves_out_blocks`); a padding alone adds zero blocks."""
+    return analysis_gate != 0.0 or pattern_pad != "none"
+
+
+def leaves_out_blocks(analysis_gate) -> bool:
+    """Whether the factored matrix can leave out blocks of the tangent: an
+    analysis gate above 0. The padding adds zero blocks only, so with a
+    gate of 0 the factored matrix is the tangent, as with "cudss-lazy",
+    "cudss-padded" and contact_pattern="neighbours"."""
+    return analysis_gate > 0.0
+
+
+def check_gate(analysis_gate, pattern_pad, name: str = "analysis_gate") -> None:
+    """Raise ValueError unless `analysis_gate` is a finite number >= 0 (not
+    a bool) and `pattern_pad` one of PATTERN_PADS; `name` is what the
+    message calls the gate."""
+    if isinstance(analysis_gate, bool) or not isinstance(analysis_gate, (int, float)):
+        raise ValueError(f"{name} is {analysis_gate!r}; it is a number >= 0")
+    if not (math.isfinite(analysis_gate) and analysis_gate >= 0.0):
+        raise ValueError(f"{name} is {analysis_gate!r}; it is a number >= 0")
+    if pattern_pad not in PATTERN_PADS:
+        raise ValueError(f"pattern_pad is {pattern_pad!r}; it is one of {', '.join(PATTERN_PADS)}")
+
+
+def check_stagnation_fp64_after(value, name: str = "stagnation_fp64_after") -> None:
+    """Raise ValueError unless `value` is an int >= 1 (not a bool)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} is {value!r}; it is a whole number >= 1")
+
+
+def check_lazy_options(method: str, refine, analysis_gate=None, pattern_pad=None, stagnation_fp64_after=None) -> None:
+    """Raise ValueError where the gate, the padding or the count of
+    refine="stagnation" of a run (None: not given) are out of range
+    (`check_gate`, `check_stagnation_fp64_after`), or given where they do
+    nothing: a gate above 0 or a padding other than "none" with a linear
+    solver other than "cudss-lazy" (`method`, the one the run solves
+    with), and a `stagnation_fp64_after` with a refinement (`refine`,
+    resolved) other than "stagnation"."""
+    if analysis_gate is not None or pattern_pad is not None:
+        gate = ANALYSIS_GATE if analysis_gate is None else analysis_gate
+        pad = PATTERN_PAD if pattern_pad is None else pattern_pad
+        check_gate(gate, pad)
+        if is_gated(gate, pad) and method != "cudss-lazy":
+            raise ValueError(
+                f'analysis_gate={gate!r} and pattern_pad="{pad}" are choices of the linear solver "cudss-lazy"; '
+                f"the run solves with {method!r}"
+            )
+    if stagnation_fp64_after is not None:
+        check_stagnation_fp64_after(stagnation_fp64_after)
+        if refine != "stagnation":
+            raise ValueError(
+                f'stagnation_fp64_after is a choice of refine "stagnation"; the run refines with {refine!r}'
+            )
 
 
 def check_symmetric(symmetric, name: str = "symmetric") -> None:
@@ -488,6 +609,21 @@ def _refuse_stagnation(what: str, refine) -> None:
         )
 
 
+def _refuse_gate(what: str, analysis_gate, pattern_pad) -> None:
+    """Raise CudssNumericalError where an analysis gate above 0 is in use
+    (`leaves_out_blocks`): the matrix factored may then leave out blocks of
+    the tangent, so a gradient or several right-hand sides on its factors
+    are refused; `what` names the solve in the message. A padding alone
+    (`pattern_pad`, with a gate of 0) adds zero blocks only and is not
+    refused."""
+    if leaves_out_blocks(analysis_gate):
+        raise CudssNumericalError(
+            f"{what} is refused with analysis_gate {analysis_gate:g}: the matrix factored may leave out the "
+            "blocks outside the analysed pattern that the gate let pass; a gate above 0 is for exploration of "
+            "the forward run"
+        )
+
+
 def refuse_many_without_pivoting(owner) -> None:
     """Raise CudssNumericalError unless the factors of `owner` were made
     with cuDSS's AUTO pivoting (`_pinned_pivot`): several right-hand sides
@@ -496,11 +632,17 @@ def refuse_many_without_pivoting(owner) -> None:
     exploration of the forward run only until a gradient check passes
     without pivoting. A solver with no record of its pivoting is refused
     as well: it fails closed. Refused as well on a solver made with
-    refine="stagnation" (`_refuse_stagnation`)."""
+    refine="stagnation" (`_refuse_stagnation`), and on one with an analysis
+    gate above 0 (`_refuse_gate`; a padding alone is allowed)."""
     pivot = _pinned_pivot(owner)
     if pivot != "AUTO":
         raise _unpivoted_refusal("back_solve_many on factors", pivot)
     _refuse_stagnation("back_solve_many on factors", getattr(owner, "refine", None))
+    _refuse_gate(
+        "back_solve_many on factors",
+        getattr(owner, "analysis_gate", ANALYSIS_GATE),
+        getattr(owner, "pattern_pad", PATTERN_PAD),
+    )
 
 
 def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> None:
@@ -518,12 +660,17 @@ def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> No
     `refuse_many_without_pivoting` does not see. A run's `pivot` does not
     reach a gradient taken after the run, outside its context.
 
-    The same for refine="stagnation" (`_refuse_stagnation`): that of the solver at
-    hand, else the one in force (`factor_options`)."""
+    The same for refine="stagnation" (`_refuse_stagnation`), and for an
+    analysis gate above 0 (`_refuse_gate`; a padding alone is allowed): those of the solver at
+    hand, else those in force (`factor_options`, `gate_in_force`)."""
     pivot = pivot_in_force() if owner is None else _pinned_pivot(owner)
     if pivot != "AUTO":
         raise _unpivoted_refusal(what, pivot)
     _refuse_stagnation(what, factor_options()[1] if owner is None else getattr(owner, "refine", None))
+    if owner is None:
+        _refuse_gate(what, *gate_in_force())
+    else:
+        _refuse_gate(what, getattr(owner, "analysis_gate", ANALYSIS_GATE), getattr(owner, "pattern_pad", PATTERN_PAD))
 
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
@@ -546,14 +693,18 @@ def settings_key() -> tuple:
     (`symmetric_in_force`: the run's, else GENERAL), MATCHING, the
     pivoting in force (`pivot_in_force`: the run's, else PIVOT),
     DETERMINISTIC, and the factor options in force (`factor_options`: the
-    run's, else FACTOR_DTYPE and REFINE). A new setting is added here,
-    once. A registry makes its solvers of the type in force; one that makes
-    them of another type adds `symmetric` to its own key."""
-    return (symmetric_in_force(), MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
+    run's, else FACTOR_DTYPE and REFINE); first of all, the analysis gate
+    and padding in force (`gate_in_force`), so that a "cudss-lazy" solver
+    made with one gate is not handed out under another. A new setting is
+    added here, once, at the front, so that the entries counted from the
+    end keep their places. A registry makes its solvers of the type in
+    force; one that makes them of another type adds `symmetric` to its own
+    key."""
+    return (*gate_in_force(), symmetric_in_force(), MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
 
 
 #: The number of entries `settings_key` appends to a cache's key.
-SETTINGS_KEY_LENGTH = 6
+SETTINGS_KEY_LENGTH = 8
 
 
 def evict_other_settings(solvers: dict, key: tuple) -> None:
@@ -663,14 +814,55 @@ def symmetric_label(symmetric: bool) -> str:
     return ", symmetric LDL^T" if symmetric else ""
 
 
-def precision_label(factor_dtype: str, refine, pivot: str = "AUTO", symmetric: bool = False) -> str:
+def gate_label(analysis_gate=ANALYSIS_GATE, pattern_pad=PATTERN_PAD, stagnation_fp64_after=None) -> str:
+    """What a run's log adds for the analysis gate and padding of
+    "cudss-lazy" and the count of refine="stagnation": nothing for the
+    defaults (gate 0, padding "none", count not given); else ", analysis
+    gate 0.1", ', pattern pad "keep_last"', ", exploration only" with a
+    gate above 0 (a padding alone adds zero blocks), and
+    ", FP64 retries after 3 failed attempts"."""
+    said = ""
+    if analysis_gate != 0.0:
+        said += f", analysis gate {analysis_gate:g}"
+    if pattern_pad != "none":
+        said += f', pattern pad "{pattern_pad}"'
+    if leaves_out_blocks(analysis_gate):
+        said += ", exploration only"
+    if stagnation_fp64_after is not None:
+        said += f", FP64 retries after {stagnation_fp64_after} failed attempts"
+    return said
+
+
+def gate_summary() -> str | None:
+    """The line of a run's log on its analysis gate (`run_refinement`), or
+    None where no load was kept by it."""
+    run = run_refinement()
+    if not run["gate_kept"]:
+        return None
+    return (
+        f"analysis gate: {run['gate_kept']} loads kept their analysis with nonzero blocks left out; largest "
+        f"ratio left out {run['gate_ratio_max']:.3g}"
+    )
+
+
+def precision_label(
+    factor_dtype: str,
+    refine,
+    pivot: str = "AUTO",
+    symmetric: bool = False,
+    analysis_gate=ANALYSIS_GATE,
+    pattern_pad=PATTERN_PAD,
+    stagnation_fp64_after=None,
+) -> str:
     """How a run's log names its factors: "FP32 factors, no refinement",
     "FP32 factors, 1 refinement in FP64", the same for FP64, and "FP32
     factors, refinement in FP64 to 1e-06, FP64 factors on a stall", and
     'FP32 factors, refine "stagnation" in FP64, an FP64 redo of a stalled
     solve'; then
-    the pivoting where it is not "AUTO" (`pivot_label`) and the symmetric
-    type where it is asked for (`symmetric_label`)."""
+    the pivoting where it is not "AUTO" (`pivot_label`), the symmetric
+    type where it is asked for (`symmetric_label`), and the gate, padding
+    and count of "stagnation" where they are not the defaults
+    (`gate_label`)."""
     if refine == "auto":
         head = f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
     elif refine == "stagnation":
@@ -678,7 +870,8 @@ def precision_label(factor_dtype: str, refine, pivot: str = "AUTO", symmetric: b
     else:
         head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
         head += ", no refinement" if refine == 0 else f", {refine} refinement in FP64"
-    return head + pivot_label(pivot) + symmetric_label(symmetric)
+    tail = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after)
+    return head + pivot_label(pivot) + symmetric_label(symmetric) + tail
 
 
 #: Set once the one-column path of the deterministic mode has been reported.
@@ -1533,7 +1726,8 @@ def _solve_stagnation(owner, b):
 def attempt_failed(reason: str, last_retry: bool = False) -> bool:
     """A time step attempt of the run in progress failed (analysis/steps.py,
     before its retry). With refine="stagnation" on FP32 factors, the failed
-    attempt is counted, and once STAGNATION_FP64_AFTER attempts of the time
+    attempt is counted, and once `stagnation_fp64_after_in_force` (the
+    run's `stagnation_fp64_after`, else STAGNATION_FP64_AFTER) attempts of the time
     step have failed, or where the retry about to be made is the last the
     time stepper allows (`last_retry`), the retries of that time step solve
     on FP64 factors: the run's record says so ("stagnation_fp64_step"), so
@@ -1560,7 +1754,7 @@ def attempt_failed(reason: str, last_retry: bool = False) -> bool:
     record["stagnation_attempt_stalls"] = record["stagnation_attempt_redos"] = 0
     if record["stagnation_fp64_step"]:
         return False
-    if record["stagnation_failed_attempts"] < STAGNATION_FP64_AFTER and not last_retry:
+    if record["stagnation_failed_attempts"] < stagnation_fp64_after_in_force() and not last_retry:
         return False
     record["stagnation_fp64_step"] = True
     record["stagnation_fp64_steps"] += 1

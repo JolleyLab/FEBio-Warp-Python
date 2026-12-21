@@ -157,6 +157,40 @@ class Load(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
                 load(self.write(f'input = "{RETRY}"\n' + text))
 
+    def test_the_gate_keys(self):
+        """analysis_gate, pattern_pad and stagnation_fp64_after: read when
+        given, None when not, each checked by itself as on the command line,
+        and refused at load where the run would refuse them (a gate or
+        padding without "cudss-lazy", a count without refine "stagnation")."""
+        from febio_warp.analysis.choices import LINEAR_KEYS
+        from febio_warp.runfile import LINEAR_FILE_KEYS
+
+        # Every key of the linear solve is a key of a run file ([choices] has contact_pattern).
+        self.assertEqual(set(LINEAR_FILE_KEYS), set(LINEAR_KEYS) - {"contact_pattern"})
+        head = f'input = "{RETRY}"\n'
+        run = load(self.write(head))
+        self.assertEqual((run.analysis_gate, run.pattern_pad, run.stagnation_fp64_after), (None, None, None))
+        run = load(self.write(head + 'linear_preset = "fp64-lazy"\nanalysis_gate = 0.1\npattern_pad = "keep_last"\n'))
+        self.assertEqual((run.analysis_gate, run.pattern_pad), (0.1, "keep_last"))
+        run = load(self.write(head + 'linear_preset = "fp32-stagnation-symmetric"\nstagnation_fp64_after = 3\n'))
+        self.assertEqual(run.stagnation_fp64_after, 3)
+        # The defaults given by themselves are the lazy rule: any solver takes them.
+        run = load(self.write(head + 'linear_solver = "direct"\nanalysis_gate = 0\npattern_pad = "none"\n'))
+        self.assertEqual((run.analysis_gate, run.pattern_pad), (0, "none"))
+        for text, message in (
+            ("analysis_gate = -0.1\n", "analysis_gate is -0.1; it is a number >= 0"),
+            ('analysis_gate = "0.1"\n', "analysis_gate is '0.1'; it is a number >= 0"),
+            ("analysis_gate = true\n", "analysis_gate is True"),
+            ('pattern_pad = "all"\n', "pattern_pad is 'all'; it is one of none, keep_last"),
+            ("stagnation_fp64_after = 0\n", "stagnation_fp64_after is 0; it is a whole number >= 1"),
+            ("stagnation_fp64_after = 1.5\n", "stagnation_fp64_after is 1.5"),
+            ('linear_preset = "fp64"\nanalysis_gate = 0.1\n', 'choices of the linear solver "cudss-lazy"'),
+            ('linear_preset = "fp64-lazy"\nlinear_solver = "cudss"\npattern_pad = "keep_last"\n', '"cudss-lazy"'),
+            ('linear_preset = "fp32-refine1"\nstagnation_fp64_after = 3\n', 'a choice of refine "stagnation"'),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, message):
+                load(self.write(head + text))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)
@@ -302,6 +336,26 @@ class Command(unittest.TestCase):
             code, text = call(["run", str(path)])
             self.assertEqual(code, 2)
             self.assertIn("bogus", text)
+
+    def test_the_gate_keys_under_the_command_line(self):
+        """The command line's --analysis-gate comes over the run file's
+        analysis_gate, as every key of the linear solve: the file's gate is
+        refused beside the command line's linear solver, and taken back to
+        0 it runs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "p.toml"
+            path.write_text(
+                f'input = "{PRESSURE}"\ndevice = "{DEVICE}"\noutput = "p.xplt"\n'
+                'linear_preset = "fp64-lazy"\nanalysis_gate = 0.1\n'
+            )
+            code, text = call(["run", str(path), "--linear-solver", "direct"])
+            self.assertEqual(code, 2)
+            self.assertIn('choices of the linear solver "cudss-lazy"', text)
+            code, text = call(["run", str(path), "--linear-solver", "direct", "--analysis-gate", "0"])
+            self.assertEqual(code, 0, text)
+            line = next(s for s in text.splitlines() if s.startswith("linear preset:"))
+            self.assertIn("analysis_gate 0.0", line)
+            self.assertNotIn("analysis gate", line)
 
     def test_inspect_takes_the_files_beam(self):
         with tempfile.TemporaryDirectory() as tmp:

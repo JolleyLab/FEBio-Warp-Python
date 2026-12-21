@@ -372,11 +372,23 @@ class Eviction(unittest.TestCase):
     """Run anywhere: cudss.evict_other_settings on a cache of stand-ins."""
 
     def test_other_settings_of_the_size_go(self):
-        fp64 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float64", 0)
-        fp32 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
-        other_size = ("cuda:0", 11, False, "AUTO", "AUTO", False, "float32", 1)
-        other_device = ("cuda:1", 10, False, "AUTO", "AUTO", False, "float32", 1)
-        lazy = ("cuda:0", 10, True, False, "AUTO", "AUTO", False, "float32", 1)  # cudss_reuse's key: `lazy` third
+        fp64 = ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float64", 0)
+        fp32 = ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
+        other_size = ("cuda:0", 11, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
+        other_device = ("cuda:1", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
+        lazy = (
+            "cuda:0",
+            10,
+            True,
+            0.0,
+            "none",
+            False,
+            "AUTO",
+            "AUTO",
+            False,
+            "float32",
+            1,
+        )  # cudss_reuse's key: `lazy` third
         solvers = {k: _Kept() for k in (fp32, other_size, other_device, lazy)}
         kept = dict(solvers)
         cudss.evict_other_settings(solvers, fp64)
@@ -386,8 +398,8 @@ class Eviction(unittest.TestCase):
         self.assertFalse(kept[other_size].closed)
 
     def test_same_settings_stay(self):
-        fp32 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
-        fp32_lazy = ("cuda:0", 10, True, False, "AUTO", "AUTO", False, "float32", 1)
+        fp32 = ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
+        fp32_lazy = ("cuda:0", 10, True, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
         solvers = {fp32: _Kept()}
         cudss.evict_other_settings(solvers, fp32_lazy)
         self.assertIn(fp32, solvers)
@@ -395,10 +407,10 @@ class Eviction(unittest.TestCase):
     def test_a_live_runs_solvers_stay(self):
         live, ended = cudss.RunOptions("float32", 1), cudss.RunOptions("float32", "auto")
         ended.active = False
-        a = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
-        b = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", "auto")
+        a = ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float32", 1)
+        b = ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float32", "auto")
         solvers = {a: _Kept(run=live), b: _Kept(run=ended)}
-        cudss.evict_other_settings(solvers, ("cuda:0", 10, False, "AUTO", "AUTO", False, "float64", 0))
+        cudss.evict_other_settings(solvers, ("cuda:0", 10, 0.0, "none", False, "AUTO", "AUTO", False, "float64", 0))
         self.assertEqual(set(solvers), {a})
 
     def test_a_live_runs_fallen_back_solver_stays_at_another_runs_start(self):
@@ -408,8 +420,8 @@ class Eviction(unittest.TestCase):
         cudss._SOLVERS.clear()
         try:
             a, b = (
-                ("x", 1, False, "AUTO", "AUTO", False, "float32", "auto"),
-                ("y", 1, False, "AUTO", "AUTO", False, "float32", "auto"),
+                ("x", 1, 0.0, "none", False, "AUTO", "AUTO", False, "float32", "auto"),
+                ("y", 1, 0.0, "none", False, "AUTO", "AUTO", False, "float32", "auto"),
             )
             cudss._SOLVERS.update({a: _Kept(run=live, fell_back=True), b: _Kept(run=ended, fell_back=True)})
             with cudss_factors("float32", "auto"):

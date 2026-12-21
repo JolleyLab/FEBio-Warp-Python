@@ -38,9 +38,11 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 
 from febio_warp.__main__ import main
+from febio_warp.analysis import choices
 from febio_warp.analysis.choices import (
     DEFAULTS,
     LINEAR_KEYS,
+    LINEAR_OPTIONAL_KEYS,
     LINEAR_PRESET_ALIASES,
     LINEAR_PRESET_INFO,
     LINEAR_PRESET_STATUSES,
@@ -62,6 +64,8 @@ from febio_warp.solvers.linear import cudss, warp_linear
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PRESSURE = ROOT / "references" / "single_element" / "hex8_pressure.feb"
 wp.config.quiet = True
+#: The keys a preset leaves unset unless it lists them: None in `expand`.
+UNSET = dict.fromkeys(LINEAR_OPTIONAL_KEYS)
 
 
 def call(argv):
@@ -90,6 +94,8 @@ class Expand(unittest.TestCase):
                 "fp32-refine1",
                 "fp32-auto",
                 "fp32-stagnation-symmetric",
+                "fp32-refine0-gated",
+                "fp32-refine0-gated-symmetric",
             ],
         )
         self.assertEqual(
@@ -101,6 +107,7 @@ class Expand(unittest.TestCase):
                 "refine": 0,
                 "pivot": "AUTO",
                 "symmetric": False,
+                **UNSET,
             },
         )
         self.assertEqual(
@@ -112,6 +119,7 @@ class Expand(unittest.TestCase):
                 "refine": 0,
                 "pivot": "AUTO",
                 "symmetric": False,
+                **UNSET,
             },
         )
         self.assertEqual(expand("fp64-lazy-symmetric"), {**expand("fp64-lazy"), "symmetric": True})
@@ -124,6 +132,7 @@ class Expand(unittest.TestCase):
                 "refine": 1,
                 "pivot": "AUTO",
                 "symmetric": False,
+                **UNSET,
             },
         )
         self.assertEqual(
@@ -135,6 +144,7 @@ class Expand(unittest.TestCase):
                 "refine": "auto",
                 "pivot": "AUTO",
                 "symmetric": False,
+                **UNSET,
             },
         )
         self.assertEqual(
@@ -146,8 +156,24 @@ class Expand(unittest.TestCase):
                 "refine": "stagnation",
                 "pivot": "AUTO",
                 "symmetric": True,
+                **UNSET,
             },
         )
+        self.assertEqual(
+            expand("fp32-refine0-gated"),
+            {
+                "linear_solver": "cudss-lazy",
+                "contact_pattern": "neighbours",
+                "factor_dtype": "float32",
+                "refine": 0,
+                "pivot": "AUTO",
+                "symmetric": False,
+                "analysis_gate": 0.1,
+                "pattern_pad": "keep_last",
+                "stagnation_fp64_after": None,
+            },
+        )
+        self.assertEqual(expand("fp32-refine0-gated-symmetric"), {**expand("fp32-refine0-gated"), "symmetric": True})
         for name in LINEAR_PRESETS:
             self.assertEqual(tuple(expand(name)), LINEAR_KEYS)
 
@@ -178,8 +204,39 @@ class Expand(unittest.TestCase):
                 self.assertIn(info.status, LINEAR_PRESET_STATUSES)
                 self.assertTrue(info.when)
                 self.assertEqual(info.status == "exploration only", name.startswith("fp32"))
+                # The rule a registered preset is held to holds for the built-in ones.
+                if choices._exploration_only(LINEAR_PRESETS[name]):
+                    self.assertEqual(info.status, "exploration only")
         self.assertEqual(LINEAR_PRESET_INFO["fp64"].status, "default")
         self.assertEqual(LINEAR_PRESET_INFO["fp64-lazy-symmetric"].status, "supported")
+
+    def test_the_exploration_keys_are_inert_unless_listed(self):
+        """A preset that does not list analysis_gate, pattern_pad or
+        stagnation_fp64_after leaves them None, and a run takes None as the
+        defaults: gate 0 and "none" (the lazy rule, exact) and the module's
+        count; the line says nothing of them, and the key of a kept solver
+        is that of a run that never names them."""
+        for name in LINEAR_PRESETS:
+            settings = linear_settings(name)
+            for key in LINEAR_OPTIONAL_KEYS:
+                if key in LINEAR_PRESETS[name]:
+                    continue
+                with self.subTest(name=name, key=key):
+                    self.assertIsNone(expand(name)[key])
+                    self.assertIsNone(settings.run_arguments()[key])
+            gate = LINEAR_PRESETS[name].get("analysis_gate")
+            pad = LINEAR_PRESETS[name].get("pattern_pad")
+            if gate is None and pad is None:
+                with self.subTest(name=name):
+                    self.assertEqual(cudss.gate_label(), "")
+                    self.assertNotIn("gate", linear_line(settings, "cudss-lazy", "float64", 0))
+        self.assertEqual(cudss.gate_in_force(), (cudss.ANALYSIS_GATE, cudss.PATTERN_PAD))
+        self.assertEqual((cudss.ANALYSIS_GATE, cudss.PATTERN_PAD), (0.0, "none"))
+        self.assertEqual(
+            linear_line(linear_settings("fp64"), "auto", "float64", 0),
+            'linear preset: fp64 \u2192 linear_solver "auto", contact_pattern "pairs", FP64 factors, refine 0 '
+            "(overrides: none)",
+        )
 
     def test_a_new_dict(self):
         settings = expand("fp64")
@@ -673,6 +730,47 @@ class Registration(unittest.TestCase):
         self.register("testpkg-lower", "fp64", {"linear_solver": "direct"}, status="exploration only")
         self.register("testpkg-nopivot", "fp64-lazy", {"pivot": "NONE"}, status="exploration only")
         self.register("testpkg-auto", "fp64-lazy", {"pivot": "AUTO"}, status="supported")
+
+    def test_the_gate_keys(self):
+        """analysis_gate, pattern_pad and stagnation_fp64_after over a base
+        are each checked as given by themselves, and a gate above 0 or the
+        "keep_last" padding make the preset "exploration only"."""
+        for base, overrides, message in (
+            ("fp64-lazy", {"analysis_gate": -1.0}, "analysis_gate is -1.0; it is a number >= 0"),
+            ("fp64-lazy", {"analysis_gate": True}, "analysis_gate is True"),
+            ("fp64-lazy", {"pattern_pad": "all"}, "pattern_pad is 'all'; it is one of none, keep_last"),
+            ("fp64-lazy", {"stagnation_fp64_after": 0}, "stagnation_fp64_after is 0; it is a whole number >= 1"),
+            ("fp64", {"analysis_gate": 0.1}, 'choices of the linear solver "cudss-lazy"'),
+            ("fp64-lazy", {"stagnation_fp64_after": 3}, 'a choice of refine "stagnation"'),
+        ):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
+                register_linear_preset("testpkg-x", base, overrides, status="exploration only", when="the tests")
+        for overrides in ({"analysis_gate": 0.1}, {"analysis_gate": 0.1, "pattern_pad": "keep_last"}):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, 'make it "exploration only"'):
+                register_linear_preset("testpkg-x", "fp64-lazy", overrides, status="supported", when="the tests")
+        self.assertNotIn("testpkg-x", linear_preset_names())
+        self.register("testpkg-exact", "fp64-lazy", {"analysis_gate": 0.0, "pattern_pad": "none"}, status="supported")
+        # The padding alone adds zero blocks: the tangent still, so not exploration only.
+        self.register("testpkg-padded", "fp64-lazy", {"pattern_pad": "keep_last"}, status="supported")
+        line = linear_line(linear_settings("testpkg-padded"), "cudss-lazy", "float64", 0, pattern_pad="keep_last")
+        self.assertNotIn("exploration only", line)
+        self.register("testpkg-gated", "fp64-lazy", {"analysis_gate": 0.1}, status="exploration only")
+        self.assertEqual(expand("testpkg-gated"), {**expand("fp64-lazy"), "analysis_gate": 0.1})
+        self.register(
+            "testpkg-count", "fp32-stagnation-symmetric", {"stagnation_fp64_after": 3}, status="exploration only"
+        )
+        line = linear_line(linear_settings("testpkg-gated"), "cudss-lazy", "float64", 0, analysis_gate=0.1)
+        self.assertEqual(line.count("exploration only"), 1, line)
+        self.assertIn("analysis gate 0.1", line)
+        line = linear_line(
+            linear_settings("fp64-lazy", {"pivot": "NONE", "analysis_gate": 0.1}),
+            "cudss-lazy",
+            "float64",
+            0,
+            pivot="NONE",
+            analysis_gate=0.1,
+        )
+        self.assertEqual(line.count("exploration only"), 1, line)
 
     def test_an_old_name_as_the_base(self):
         self.register("testpkg-old", "fp32-copy-fp64-refine", {}, status="exploration only")

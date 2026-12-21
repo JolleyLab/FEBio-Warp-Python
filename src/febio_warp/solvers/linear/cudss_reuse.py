@@ -58,6 +58,7 @@ Not here
 
 from __future__ import annotations
 
+import math
 import time
 
 import numpy as np
@@ -90,7 +91,8 @@ KRYLOV_NORMWISE_TOL = 1.0e-7
 #: Counters, for measurements: analyses, factorizations, solves, Krylov
 #: iterations; the largest normwise error of a Krylov solution accepted, and
 #: the reused solves whose Krylov solve failed a backward error test and
-#: were solved again on new factors (`krylov_refused`).
+#: were solved again on new factors (`krylov_refused`); the loads of
+#: "cudss-lazy" whose analysis an analysis gate kept (`gate_kept`).
 STATS = {
     "analyses": 0,
     "factorizations": 0,
@@ -106,6 +108,7 @@ STATS = {
     "lazy_reanalysed": 0,
     "krylov_normwise_max": 0.0,
     "krylov_refused": 0,
+    "gate_kept": 0,
 }
 #: cuDSS reordering for the analysis: a name of nvmath.bindings.cudss.ReorderingAlg,
 #: or None for the one of cudss.SETTINGS (DEFAULT); and the host threads it
@@ -483,23 +486,111 @@ class LazyCudssSolver(PaddedCudssSolver):
     inputs with smooth contact, 0.76-0.87 of the wall time of "cudss"; on the
     project 152 baseline of the FEBio model repository, with the
     "neighbours" contact pattern, 99 analyses in place of 1,088 and 0.43 of
-    the wall time, with the same steps, iterations and end state."""
+    the wall time, with the same steps, iterations and end state.
+
+    Two choices of a run widen the rule (cudss.ANALYSIS_GATE, cudss.PATTERN_PAD; by default those in force,
+    cudss.gate_in_force). With `analysis_gate` g > 0, nonzero blocks
+    outside the pattern are left out as well where their Frobenius norm is
+    at most g times that of every block of A outside the solver's first
+    pattern (`first_keys`): the matrix factored is then not A, so a gate
+    above 0 is exploration only. With `pattern_pad` "keep_last", a new
+    analysis is on A's own pattern united with A's own pattern at the
+    analysis before: zero blocks only, so the matrix factored is still A.
+    The first pattern is kept per settings for the life of the process,
+    not reset per run: a gated run's iterates can depend on gated runs
+    before it in the same process. With the defaults, gate 0
+    and "none", the solver is the lazy rule above, to the last bit: no norm
+    is taken and no pattern kept beyond the one analysed.
+
+    Args:
+        n, device, symmetric, factor_dtype, refine: as PaddedCudssSolver.
+        analysis_gate: The gate, a number >= 0; None: the one in force.
+        pattern_pad: "none" or "keep_last"; None: the one in force.
+        first_keys: The first pattern of a solver this one replaces after a
+            failure (the gate's reference), or None: its own first.
+    """
+
+    def __init__(
+        self,
+        n: int,
+        device,
+        symmetric: bool = False,
+        factor_dtype: str | None = None,
+        refine: int | None = None,
+        analysis_gate: float | None = None,
+        pattern_pad: str | None = None,
+        first_keys=None,
+    ):
+        gate, pad = cudss.gate_in_force()
+        gate = gate if analysis_gate is None else analysis_gate
+        pad = pad if pattern_pad is None else pattern_pad
+        cudss.check_gate(gate, pad)
+        super().__init__(n, device, symmetric=symmetric, factor_dtype=factor_dtype, refine=refine)
+        self.analysis_gate, self.pattern_pad = float(gate), pad
+        #: The first pattern the solver analysed (the gate's reference), kept
+        #: only with a gate above 0; `first_patterns[where]` keeps it for a
+        #: solver made after a failure, where the cache sets them.
+        self.first_keys = first_keys if self.analysis_gate > 0.0 else None
+        self.first_patterns, self.where = None, None
+        #: A's own pattern at the last analysis, kept only with "keep_last".
+        self._last_own = None
+
+    def _new_pattern(self, own):
+        """The pattern of a new analysis for A's own sorted, unique block
+        keys `own`: `own` itself, or with "keep_last" its union with A's own
+        pattern at the analysis before."""
+        if self.pattern_pad != "keep_last":
+            return own
+        new = own if self._last_own is None else self.cp.union1d(own, self._last_own)
+        self._last_own = own
+        return new
+
+    def _gate_keeps(self, keys, values, inside) -> bool:
+        """Whether the gate keeps the analysis for A, whose blocks outside
+        the pattern (`~inside`) are not all zero: their norm is at most
+        `analysis_gate` times the norm of A's blocks outside the first
+        pattern. Counted (cudss_reuse.STATS and the run's record)."""
+        if self.analysis_gate <= 0.0:
+            return False
+        cp = self.cp
+        out_norm = float(cp.sqrt((values[~inside] ** 2).sum()))
+        first = self.first_keys
+        position = cp.searchsorted(first, keys)
+        structural = position < first.shape[0]
+        structural &= first[cp.minimum(position, first.shape[0] - 1)] == keys
+        contact = float(cp.sqrt((values[~structural] ** 2).sum()))
+        ratio = out_norm / contact if contact > 0.0 else math.inf
+        if not ratio <= self.analysis_gate:
+            return False
+        STATS["gate_kept"] += 1
+        record = cudss.run_refinement()
+        record["gate_kept"] += 1
+        record["gate_ratio_max"] = max(record["gate_ratio_max"], ratio)
+        return True
 
     def _load(self, A) -> None:
         cp = self.cp
         keys, nnz = self._block_keys(A)
         values = cp.asarray(A.values)[:nnz]
         if self.keys is None:
-            self._plan(cp.unique(keys))
+            own = cp.unique(keys)
+            self._plan(self._new_pattern(own))
+            if self.analysis_gate > 0.0 and self.first_keys is None:
+                self.first_keys = own
+                if self.first_patterns is not None:
+                    self.first_patterns[self.where] = own
         position = cp.searchsorted(self.keys, keys)
         inside = position < self.keys.shape[0]
         inside &= self.keys[cp.minimum(position, self.keys.shape[0] - 1)] == keys
         keep = None
         if not bool(inside.all()):
             if bool(cp.any(values[~inside] != 0.0)):
-                self._plan(cp.unique(keys))
-                position = cp.searchsorted(self.keys, keys)
-                STATS["lazy_reanalysed"] += 1
+                if self._gate_keeps(keys, values, inside):
+                    keep = inside
+                else:
+                    self._plan(self._new_pattern(cp.unique(keys)))
+                    position = cp.searchsorted(self.keys, keys)
+                    STATS["lazy_reanalysed"] += 1
             else:
                 keep = inside
                 STATS["lazy_kept"] += 1
@@ -510,10 +601,18 @@ class LazyCudssSolver(PaddedCudssSolver):
             self.blocks[position[keep]] = values[keep]
         self._finish_load()
 
+    def close(self) -> None:
+        super().close()
+        self.first_keys = self._last_own = None
+
 
 # A solver whose analysis, factorization or solve fails leaves the cache
 # (cudss.discard): the next call makes a new one.
 _SOLVERS: dict = {}
+# The first pattern of each gated "cudss-lazy" solver, by the key of
+# `_SOLVERS`: the gate's reference, kept for the solver made after a
+# failure drops the one before (LazyCudssSolver.first_keys).
+_FIRST_PATTERNS: dict = {}
 
 
 def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
@@ -528,8 +627,16 @@ def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     solver = _SOLVERS.get(key)
     if solver is None:
         cudss.evict_other_settings(_SOLVERS, key)
-        kind = LazyCudssSolver if lazy else PaddedCudssSolver
-        solver = _SOLVERS[key] = kind(A.nrow, A.values.device, symmetric=cudss.symmetric_in_force())
+        if lazy:
+            for kept in [k for k in _FIRST_PATTERNS if k[:2] == key[:2] and k != key]:
+                del _FIRST_PATTERNS[kept]
+            solver = LazyCudssSolver(
+                A.nrow, A.values.device, symmetric=cudss.symmetric_in_force(), first_keys=_FIRST_PATTERNS.get(key)
+            )
+            solver.first_patterns, solver.where = _FIRST_PATTERNS, key
+        else:
+            solver = PaddedCudssSolver(A.nrow, A.values.device, symmetric=cudss.symmetric_in_force())
+        _SOLVERS[key] = solver
         solver.registry = _SOLVERS
     return solver
 
@@ -548,5 +655,6 @@ def reset() -> None:
         solver.generation = -1  # factors handed out are no longer valid
         solver.close()
     _SOLVERS.clear()
+    _FIRST_PATTERNS.clear()
     for k in STATS:
         STATS[k] = 0

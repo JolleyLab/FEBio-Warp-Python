@@ -136,6 +136,35 @@ class Arguments(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "symmetric=True .* is a choice of the cuDSS linear solvers"):
                 main(["fd", str(out / "r.toml"), str(out / "a.json"), "--device", "cpu", *common])
 
+    def test_the_gate_keys_of_the_run_file(self):
+        """The run file's analysis_gate, pattern_pad and
+        stagnation_fp64_after reach the sweep as its other keys of the
+        linear solve: refused where the run would refuse them, here where
+        --linear-preset takes the solve off "cudss-lazy"."""
+        main = tool().main
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
+            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\nanalysis_gate = 0.1\n')
+            with self.assertRaisesRegex(SystemExit, 'choices of the linear solver "cudss-lazy"'):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
+            (out / "r.toml").write_text(
+                f'input = "{INPUT}"\npreset = "febio"\nlinear_preset = "fp64-lazy"\npattern_pad = "keep_last"\n'
+            )
+            with self.assertRaisesRegex(SystemExit, 'choices of the linear solver "cudss-lazy"'):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
+            (out / "r.toml").write_text(
+                f'input = "{INPUT}"\npreset = "febio"\nlinear_preset = "fp32-refine1"\nstagnation_fp64_after = 2\n'
+            )
+            with self.assertRaisesRegex(SystemExit, 'a choice of refine "stagnation"'):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
+            (out / "r.toml").write_text(
+                f'input = "{INPUT}"\npreset = "febio"\nlinear_solver = "direct"\nanalysis_gate = 0\n'
+            )
+            main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
+            info = json.loads((out / "a.json").read_text())
+        self.assertEqual((info["analysis_gate"], info["pattern_pad"], info["stagnation_fp64_after"]), (0, None, None))
+
     def test_keep_steppers_over_the_run_file(self):
         """--keep-steppers keeps a time stepper that the run file's fixed_grid would remove."""
         retry = INPUT.parent / "bm_retry_one_element.feb"

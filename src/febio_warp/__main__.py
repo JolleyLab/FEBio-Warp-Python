@@ -180,9 +180,12 @@ def main(argv=None):
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
                 "fp32-stagnation-symmetric: the same with LDL^T, refined until the row-wise backward error "
                 "stops improving, a stalled solve redone on FP64 factors; exploration only, no gradients. "
-                "The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
+                "fp32-refine0-gated: fp64-lazy with FP32 factors, no refinement, an analysis gate of 0.1 and "
+                'the "keep_last" padding; fp32-refine0-gated-symmetric: the same with LDL^T; exploration only, '
+                "no gradients. The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
                 "are accepted, and a preset added by register_linear_preset. --linear-solver, "
-                "--contact-pattern, --factor-dtype, --refine, --pivot and --symmetric given beside it come first. Default: the run "
+                "--contact-pattern, --factor-dtype, --refine, --pivot, --symmetric, --analysis-gate, --pattern-pad "
+                "and --stagnation-fp64-after given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one). Every option: docs/solver_options.md",
             )
             p.add_argument(
@@ -229,6 +232,32 @@ def main(argv=None):
                 help="factor with cuDSS's symmetric indefinite type (LDL^T of the lower triangle) in place of LU, "
                 "for a model whose stiffness is symmetric; a cuDSS linear solver only. A tangent that is not "
                 "symmetric ends the run with an error (default: the run file's, else --no-symmetric)",
+            )
+            p.add_argument(
+                "--analysis-gate",
+                type=float,
+                default=None,
+                metavar="GATE",
+                help='the analysis gate of the linear solver "cudss-lazy", a number >= 0: the analysis is kept '
+                "where the blocks outside its pattern have a norm at most GATE times that of the blocks contact "
+                "added since the start, and those blocks are left out of the factored matrix. 0, the default, "
+                "keeps it only where they are zero (exact). Above 0 exploration only, no gradients",
+            )
+            p.add_argument(
+                "--pattern-pad",
+                choices=["none", "keep_last"],
+                default=None,
+                help='how "cudss-lazy" pads the pattern of a new analysis: none, the default, its own pattern; '
+                "keep_last, united with the pattern of the analysis before (zero blocks: the same matrix and "
+                "gradients; exploration only beside --analysis-gate above 0)",
+            )
+            p.add_argument(
+                "--stagnation-fp64-after",
+                type=int,
+                default=None,
+                metavar="N",
+                help="with --refine stagnation: the failed attempts of a time step after which its retries "
+                "solve on float64 factors (default 2; a step's last retry always does). Exploration only",
             )
             p.add_argument(
                 "--dump",
@@ -363,6 +392,12 @@ def main(argv=None):
             (PRESETS[preset] if preset else DEFAULTS)["contact_pattern"],
         )
         settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
+        if any(value is not None for value in (settings.analysis_gate, settings.pattern_pad)) or (
+            settings.stagnation_fp64_after is not None
+        ):
+            # Refused here, before the model is built, whatever the method:
+            # "auto" as well, which the check below leaves to the run.
+            settings.check_factors(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
     except ValueError as err:
         print(err)
         return 2
@@ -378,7 +413,16 @@ def main(argv=None):
         from .solvers.linear.warp_linear import check_cudss_factors
 
         try:
-            check_cudss_factors(linear_solver, factor_dtype, refine, pivot, symmetric)
+            check_cudss_factors(
+                linear_solver,
+                factor_dtype,
+                refine,
+                pivot,
+                symmetric,
+                settings.analysis_gate,
+                settings.pattern_pad,
+                settings.stagnation_fp64_after,
+            )
         except ValueError as err:
             print(err)
             return 2

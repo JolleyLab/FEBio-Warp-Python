@@ -13,8 +13,8 @@
 are used, and the options given here come after them (`--tol` over its dtol
 and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
-The linear solve is the run file's (`linear_preset`, `linear_solver`,
-`factor_dtype`, `refine`, a [choices] `contact_pattern`), by the precedence of
+The linear solve is the run file's (`linear_preset`, the keys of
+runfile.LINEAR_FILE_KEYS, a [choices] `contact_pattern`), by the precedence of
 a run (analysis/choices.py, linear_settings), with `--linear-preset` over the
 file's preset and a `--choice contact_pattern=...` over both. The forward run
 solves with it; the reverse sweeps with its linear solver and the module's
@@ -59,7 +59,7 @@ from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESET_CHOICES, PRESETS
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
-from febio_warp.runfile import RunFileError, apply_control, load, resolve_device
+from febio_warp.runfile import LINEAR_FILE_KEYS, RunFileError, apply_control, load, resolve_device
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
 from febio_warp.solvers.linear.cudss import pivot_in_force
@@ -171,9 +171,9 @@ def main(argv=None):
     # preset < a setting given by itself (a --choice contact_pattern over the
     # run file's). The gradients after it are solved with its linear solver
     # and the module's factor settings and pivoting, FP64 and AUTO unless
-    # changed: a run's `pivot` and `symmetric` hold for the forward run only.
-    keys = ("linear_solver", "factor_dtype", "refine", "pivot", "symmetric")
-    given = {key: getattr(run_file, key) for key in keys} if run_file else {}
+    # changed: a run's `pivot`, `symmetric`, `analysis_gate`, `pattern_pad`
+    # and `stagnation_fp64_after` hold for the forward run only.
+    given = {key: getattr(run_file, key) for key in LINEAR_FILE_KEYS} if run_file else {}
     pattern = None
     for item in args.choice:  # the last one given, as in `chosen`
         name, _, value = item.partition("=")
@@ -187,6 +187,10 @@ def main(argv=None):
             PRESETS[preset]["contact_pattern"],
         )
         settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
+        if any(getattr(settings, key) is not None for key in ("analysis_gate", "pattern_pad", "stagnation_fp64_after")):
+            # As the command line: refused before the model is built, here
+            # where --linear-preset changes the run file's solve.
+            settings.check_factors(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
     except ValueError as err:
         raise SystemExit(str(err)) from err
     chosen["contact_pattern"] = settings.contact_pattern
@@ -209,6 +213,10 @@ def main(argv=None):
         "pivot": settings.pivot if settings.pivot is not None else pivot_in_force(),
         # The forward run's type: True for cuDSS's LDL^T, else GENERAL.
         "symmetric": bool(settings.symmetric),
+        # The forward run's gate, padding and count of "stagnation"; None: not given (the defaults).
+        "analysis_gate": settings.analysis_gate,
+        "pattern_pad": settings.pattern_pad,
+        "stagnation_fp64_after": settings.stagnation_fp64_after,
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,

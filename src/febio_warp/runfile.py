@@ -14,6 +14,11 @@ A run file is TOML::
     refine = 0  # refinement in FP64 of every cuDSS back-solve: 0, 1, "auto" or "stagnation" (float32); unset: 1 with float32; --refine
     pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, exploration only (no gradients); --pivot
     symmetric = false  # true: cuDSS's LDL^T, for a model with a symmetric stiffness; --symmetric
+    analysis_gate = 0.0  # "cudss-lazy" keeps its analysis over small blocks; above 0 exploration only; --analysis-gate
+    pattern_pad = "none"  # "keep_last": "cudss-lazy" pads with the pattern before (zero blocks only); --pattern-pad
+    stagnation_fp64_after = (
+        2  # refine "stagnation": FP64 retries after this many failed attempts; --stagnation-fp64-after
+    )
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -30,8 +35,8 @@ A run file is TOML::
     last_step = 1  # the run ends with this analysis step of the input
 
 The linear solve goes by precedence: the physics preset, then the linear
-preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric` and a `contact_pattern`
-of [choices] given by themselves; at each level the command line comes first
+preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric`, `analysis_gate`,
+`pattern_pad`, `stagnation_fp64_after` and a `contact_pattern` of [choices] given by themselves; at each level the command line comes first
 (analysis/choices.py, linear_settings). Every key: docs/solver_options.md.
 
 A file names nothing else (the smoothing lengths of the command line
@@ -76,6 +81,9 @@ KEYS = {
     "refine",
     "pivot",
     "symmetric",
+    "analysis_gate",
+    "pattern_pad",
+    "stagnation_fp64_after",
     "output",
     "reference",
     "choices",
@@ -110,6 +118,12 @@ class RunFile:
     pivot: str | None = None
     #: cuDSS's symmetric type (LDL^T), true or false; None: not given.
     symmetric: bool | None = None
+    #: The analysis gate and padding of "cudss-lazy" (cudss.ANALYSIS_GATE,
+    #: cudss.PATTERN_PAD) and the count of refine "stagnation"
+    #: (cudss.STAGNATION_FP64_AFTER); None: not given.
+    analysis_gate: float | None = None
+    pattern_pad: str | None = None
+    stagnation_fp64_after: int | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -169,7 +183,16 @@ def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, hel
 
 #: The keys of a run file that set the linear solve (choices.LINEAR_KEYS
 #: but `contact_pattern`, which is in [choices]).
-LINEAR_FILE_KEYS = ("linear_solver", "factor_dtype", "refine", "pivot", "symmetric")
+LINEAR_FILE_KEYS = (
+    "linear_solver",
+    "factor_dtype",
+    "refine",
+    "pivot",
+    "symmetric",
+    "analysis_gate",
+    "pattern_pad",
+    "stagnation_fp64_after",
+)
 
 
 def _check_linear_solve(path, data: dict, preset, linear_preset, choices: dict) -> None:
@@ -242,6 +265,19 @@ def load(path) -> RunFile:
             raise RunFileError(f"{path}: {err}") from err
     if "symmetric" in data and not isinstance(data["symmetric"], bool):
         raise RunFileError(f"{path}: symmetric must be true or false")
+    if any(name in data for name in ("analysis_gate", "pattern_pad", "stagnation_fp64_after")):
+        from .solvers.linear import cudss
+
+        try:
+            # Each by itself, as the command line and a preset's keys are.
+            if "analysis_gate" in data:
+                cudss.check_gate(data["analysis_gate"], cudss.PATTERN_PAD)
+            if "pattern_pad" in data:
+                cudss.check_gate(cudss.ANALYSIS_GATE, data["pattern_pad"])
+            if "stagnation_fp64_after" in data:
+                cudss.check_stagnation_fp64_after(data["stagnation_fp64_after"])
+        except ValueError as err:
+            raise RunFileError(f"{path}: {err}") from err
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")
@@ -308,6 +344,9 @@ def load(path) -> RunFile:
         refine=data.get("refine"),
         pivot=data.get("pivot"),
         symmetric=data.get("symmetric"),
+        analysis_gate=data.get("analysis_gate"),
+        pattern_pad=data.get("pattern_pad"),
+        stagnation_fp64_after=data.get("stagnation_fp64_after"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,
