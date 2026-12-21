@@ -86,4 +86,5 @@ dominates the run (large models), but on the public mitral inputs the symmetric 
 GPUs with low FP64 throughput, where `fp32-refine1` was the fastest on the public mitral inputs; on
 a GPU with high FP64 throughput `fp64-lazy` was faster. Every FP32 preset is exploration only, and
 refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. Pivoting
-other than `AUTO` is exploration only, and gradients are refused with it.
+other than `AUTO` is exploration only, and gradients are refused with it. The measurements, on three
+GPUs: [finding](../findings/2026-12-21_linear-presets-mitral-gpus.md).
