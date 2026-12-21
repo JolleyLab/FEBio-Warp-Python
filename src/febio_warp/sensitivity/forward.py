@@ -109,6 +109,7 @@ import warp as wp
 from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
+from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import factor
 from .over_steps import _check_history_passes
 
@@ -735,6 +736,8 @@ def parameter_sensitivity(
     Returns:
         A host array (n_directions, n_entries, 3).
     """
+    # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
+    refuse_gradient_without_pivoting("parameter_sensitivity")
     if state.v is not None:
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
@@ -800,6 +803,8 @@ def run_sensitivity(
         ValueError: For States that are not every converged State of the
             run, in order.
     """
+    # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
+    refuse_gradient_without_pivoting("run_sensitivity")
     with_history = _history_terms(system)
     if all(s.v is None for s in states) and not with_history:
         raise ValueError(

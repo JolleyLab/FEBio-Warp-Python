@@ -95,6 +95,11 @@ class Load(unittest.TestCase):
         for text in ('pivot = "PIVOT_NONE"\n', "pivot = 0\n"):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "pivot is .*; it is one of AUTO"):
                 load(self.write(f'input = "{RETRY}"\n' + text))
+        # Other than AUTO with FP32 factors: not offered yet (cudss.check_pivot).
+        text = f'input = "{RETRY}"\nfactor_dtype = "float32"\n'
+        self.assertEqual(load(self.write(text + 'pivot = "AUTO"\n')).pivot, "AUTO")
+        with self.assertRaisesRegex(RunFileError, "'NONE' with float32 factors is not offered yet"):
+            load(self.write(text + 'pivot = "NONE"\n'))
 
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')

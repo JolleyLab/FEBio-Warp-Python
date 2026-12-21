@@ -682,7 +682,8 @@ def linear_settings(
     refinement that goes with it (1 with "float32", 0 with "float64"), not
     the preset's: FP32 factors without refinement are asked for by name.
     Raises ValueError for an unknown preset or key, or a value that is not
-    one of the area's (contact_pattern) or of cudss.PIVOTS (pivot)."""
+    one of the area's (contact_pattern) or of cudss.PIVOTS (pivot), or a
+    pivoting other than "AUTO" with FP32 factors (cudss.check_pivot)."""
     given = {key: value for key, value in (given or {}).items() if value is not None}
     unknown = set(given) - set(LINEAR_KEYS)
     if unknown:
@@ -708,6 +709,13 @@ def linear_settings(
             values["refine"] = None
         overrides = tuple((key, given[key]) for key in LINEAR_KEYS if key in given)
     values.update(given)
+    if values["pivot"] is not None:
+        # A pivoting other than AUTO with FP32 factors is refused here as
+        # well as by the run (cudss.check_pivot), so the command line and
+        # the sweep stop before building the model.
+        from ..solvers.linear.cudss import check_pivot
+
+        check_pivot(values["pivot"], factor_dtype=values["factor_dtype"])
     return LinearSettings(preset=preset, overrides=overrides, **values)
 
 

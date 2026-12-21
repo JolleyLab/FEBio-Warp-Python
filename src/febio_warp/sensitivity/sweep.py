@@ -62,6 +62,7 @@ from febio_warp.io import read_feb
 from febio_warp.runfile import RunFileError, apply_control, load, resolve_device
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.solvers.linear.cudss import pivot_in_force
 
 
 def prepared_model(path, tol, fixed_grid, control=None):
@@ -204,7 +205,8 @@ def main(argv=None):
         "linear_solver": linear_solver,
         "factor_dtype": settings.factor_dtype or "float64",
         "refine": settings.refine if settings.refine is not None else int(settings.factor_dtype == "float32"),
-        "pivot": settings.pivot or "AUTO",
+        # The forward run's pivoting: the one given, else the module's in force.
+        "pivot": settings.pivot if settings.pivot is not None else pivot_in_force(),
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,

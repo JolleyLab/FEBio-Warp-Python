@@ -202,7 +202,7 @@ def load(path) -> RunFile:
         from .solvers.linear.cudss import check_pivot
 
         try:
-            check_pivot(data["pivot"])
+            check_pivot(data["pivot"], factor_dtype=data.get("factor_dtype"))
         except ValueError as err:
             raise RunFileError(f"{path}: {err}") from err
     for name in ("choices", "control"):

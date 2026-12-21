@@ -6,7 +6,9 @@ outside every run, and a solver kept under other settings of the same size
 is dropped when a new one is made (cudss.evict_other_settings). The
 pivoting (`pivot`, cudss.pivot_in_force) is the run's in the same way:
 under "NONE" the solver reads back PIVOT_TYPE 1, solves, and refuses
-several right-hand sides, and the module's PIVOT is unchanged after.
+several right-hand sides, and the module's PIVOT is unchanged after. A
+pivoting other than AUTO is refused with FP32 factors, and every entry of a
+gradient is refused while one is in force (refuse_gradient_without_pivoting).
 
 The CPU tests need no GPU package; the GPU ones need nvmath-python, CuPy and
 FEBIO_WARP_TEST_DEVICE=cuda:N. There is no GPU test of two runs in threads:
@@ -17,14 +19,22 @@ that imported it (a thread-local made at import).
 
 import threading
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_cudss_failure import forget_solvers, needs_cudss
 from test_cudss_precision import FP32_AGREEMENT, SHELL, SOLID, flat, solid_matrix
 
-from febio_warp.solvers.linear import cudss
-from febio_warp.solvers.linear.warp_linear import check_cudss_factors, cudss_factors, factor, sparse_host_solve
+from febio_warp.assembly.system import SolveError
+from febio_warp.solvers.linear import cudss, cudss_reuse
+from febio_warp.solvers.linear.warp_linear import (
+    CudssFactors,
+    check_cudss_factors,
+    cudss_factors,
+    factor,
+    sparse_host_solve,
+)
 
 #: How long a thread waits at a barrier before the test fails, in seconds.
 WAIT = 60.0
@@ -82,7 +92,7 @@ class Context(unittest.TestCase):
             self.assertEqual(label, "FP64 factors, no refinement, no pivoting")
             self.assertEqual(cudss.pivot_in_force(), "NONE")
             self.assertEqual(cudss.settings_key()[-4], "NONE")
-            with cudss_factors("float32"):
+            with cudss_factors("float64", 1):
                 self.assertEqual(cudss.pivot_in_force(), "NONE")
             with cudss_factors(pivot="AUTO") as inner:
                 self.assertEqual(inner, "FP64 factors, no refinement")
@@ -114,6 +124,79 @@ class Context(unittest.TestCase):
             check_cudss_factors("direct", None, None, "NONE")
         with self.assertRaisesRegex(ValueError, "it is one of"):
             check_cudss_factors("cudss", None, None, "none")
+
+    def test_fp32_factors_without_auto_pivoting_are_refused(self):
+        """FP32 factors with a pivoting other than "AUTO" are not offered
+        (their accuracy is unmeasured): refused by check_cudss_factors,
+        cudss_factors and a linear setting, for every refinement."""
+        from febio_warp.analysis.choices import linear_settings
+
+        message = "'NONE' with float32 factors is not offered yet: its accuracy is unmeasured"
+        for refine in (1, 0, "auto"):
+            with self.subTest(refine=refine):
+                with self.assertRaisesRegex(ValueError, message):
+                    check_cudss_factors("cudss", "float32", refine, "NONE")
+                with self.assertRaisesRegex(ValueError, message):
+                    with cudss_factors("float32", refine, "NONE"):
+                        pass
+                check_cudss_factors("cudss", "float32", refine, "AUTO")
+        self.assertIsNone(cudss.current_run())
+        with self.assertRaisesRegex(ValueError, "'GLOBAL_ROW' with float32 factors"):
+            check_cudss_factors("cudss-lazy", "float32", None, "GLOBAL_ROW")
+        with self.assertRaisesRegex(ValueError, message):
+            linear_settings("fp32-copy-fp64-refine", {"pivot": "NONE"})
+        with self.assertRaisesRegex(ValueError, message):
+            linear_settings(None, {"factor_dtype": "float32", "pivot": "NONE"})
+        # The pivoting in force without one given, and FP32 factors in force.
+        before = (cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE)
+        try:
+            cudss.PIVOT = "NONE"
+            with self.assertRaisesRegex(ValueError, message):
+                check_cudss_factors("cudss", "float32", "auto")
+            cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE = "NONE", "float32", 1
+            with self.assertRaisesRegex(ValueError, message):
+                with cudss_factors():
+                    pass
+        finally:
+            cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE = before
+
+    def test_several_right_hand_sides_refused_on_stand_ins(self):
+        """refuse_many_without_pivoting reads the pivoting a solver was
+        pinned with, and fails closed where there is none."""
+        owner = lambda pinned: SimpleNamespace(solver=SimpleNamespace(pinned=pinned))
+        cudss.refuse_many_without_pivoting(owner({"pivot": "AUTO"}))
+        for case in (
+            owner({"pivot": "NONE"}),
+            owner({"pivot": "GLOBAL_ROW"}),
+            owner({}),
+            SimpleNamespace(solver=SimpleNamespace()),
+            SimpleNamespace(solver=None),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(cudss.CudssNumericalError, "until a gradient check passes"):
+                    cudss.refuse_many_without_pivoting(case)
+
+    def test_several_right_hand_sides_refused_through_the_factors(self):
+        """Factors.back_solve_many, the entry a user calls, refuses factors
+        made without AUTO pivoting as a SolveError, for the solver classes'
+        own back_solve_many (on stand-ins of their state, no GPU)."""
+        import warp as wp
+
+        B = wp.zeros((2, 3), dtype=wp.vec3d, device="cpu")
+        for cls in (cudss.CudssSolver, cudss_reuse.PaddedCudssSolver):
+            for pivot in ("NONE", "DIAGONAL"):
+                with self.subTest(cls=cls.__name__, pivot=pivot):
+                    stand_in = type(
+                        "StandIn",
+                        (),
+                        {"back_solve_many": cls.back_solve_many, "factor": lambda self, A: 1, "generation": 1},
+                    )()
+                    stand_in.solver = SimpleNamespace(pinned={"pivot": pivot})
+                    held = CudssFactors(stand_in, None)
+                    with self.assertRaisesRegex(
+                        SolveError, f"back_solve_many on factors is refused with pivot '{pivot}'"
+                    ):
+                        held.back_solve_many(B)
 
     def test_record_is_the_runs_and_copied_at_the_end(self):
         cudss.RUN_REFINEMENT["slow_refinements"] = 7  # what an earlier run left
@@ -284,6 +367,63 @@ class Solvers(unittest.TestCase):
         self.assertEqual(cudss.STATS["analyses"], analyses)
 
 
+class GradientsWithoutPivoting(unittest.TestCase):
+    """Run anywhere: every entry of a gradient or a sensitivity is refused
+    while a pivoting other than AUTO is in force (cudss.PIVOT, or inside a
+    run's block), before it solves; a run's own `pivot` ends with the run,
+    so a gradient after it solves."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        cls.system = build_system(model(), device=DEVICE)
+        cls.states = run(cls.system, linear_solver="direct", keep_states=True)[1]
+        cls.seed = np.ones((cls.system.n, 3))
+
+    def entries(self):
+        from febio_warp.sensitivity import adjoint, forward, over_steps
+
+        system, states, seed = self.system, self.states, self.seed
+        # (what the refusal names, the call); parameter_gradient and
+        # equilibrium_gradient reach it through adjoint_solve.
+        return [
+            ("the adjoint solve", lambda: adjoint.adjoint_solve(system, states[-1], seed, "direct")),
+            ("the adjoint solve", lambda: adjoint.parameter_gradient(system, states[-1], seed, "direct")),
+            ("the adjoint solve", lambda: adjoint.equilibrium_gradient(system, states[-1], seed, "direct")),
+            ("solve_on_tape", lambda: adjoint.solve_on_tape(system, None, "direct")),
+            ("run_gradient", lambda: over_steps.run_gradient(system, states, {-1: seed}, "direct")),
+            ("parameter_sensitivity", lambda: forward.parameter_sensitivity(system, states[-1], None, "direct")),
+            ("run_sensitivity", lambda: forward.run_sensitivity(system, states, None, "direct")),
+        ]
+
+    def test_refused_under_the_module_setting(self):
+        before = cudss.PIVOT
+        try:
+            for pivot in ("NONE", "GLOBAL_COL"):
+                cudss.PIVOT = pivot
+                for index, (what, call) in enumerate(self.entries()):
+                    with self.subTest(entry=index, pivot=pivot):
+                        with self.assertRaisesRegex(
+                            cudss.CudssNumericalError,
+                            f"{what} is refused with pivot '{pivot}'.*until a gradient check passes",
+                        ):
+                            call()
+        finally:
+            cudss.PIVOT = before
+
+    def test_refused_inside_a_runs_block_and_solved_after_it(self):
+        from febio_warp.sensitivity.adjoint import parameter_gradient
+
+        with cudss_factors(pivot="NONE"):
+            with self.assertRaises(cudss.CudssNumericalError):
+                parameter_gradient(self.system, self.states[-1], self.seed, "direct")
+        gradients, _ = parameter_gradient(self.system, self.states[-1], self.seed, "direct")
+        self.assertTrue(gradients)
+
+
 @needs_cudss
 class NoPivoting(unittest.TestCase):
     """On a GPU: a run without pivoting (run(pivot="NONE")) pins it, solves,
@@ -341,6 +481,39 @@ class NoPivoting(unittest.TestCase):
                 held = factor(A, method)
                 self.assertEqual(held.solver.solver.pinned["pivot"], "AUTO", "a new solver after the run")
                 held.solver.back_solve_many(B)
+
+    def test_several_right_hand_sides_refused_through_the_factors(self):
+        """Factors.back_solve_many, the entry a user calls, raises a
+        SolveError on factors without pivoting."""
+        import warp as wp
+
+        A, _ = solid_matrix(SOLID)
+        B = wp.array(np.random.default_rng(4).standard_normal((2, A.nrow, 3)), dtype=wp.vec3d, device=DEVICE)
+        for method in ("cudss", "cudss-lazy"):
+            with self.subTest(method=method):
+                forget_solvers()
+                with cudss_factors(pivot="NONE"):
+                    held = factor(A, method, columns=2)
+                    with self.assertRaisesRegex(SolveError, "back_solve_many on factors is refused with pivot 'NONE'"):
+                        held.back_solve_many(B)
+                factor(A, method, columns=2).back_solve_many(B)
+
+    def test_a_run_after_another_pivoting_makes_its_own_solver(self):
+        """A run with pivot "NONE", then one with "AUTO", then "NONE"
+        again: each is pinned with its own pivoting, not handed the
+        solver of the run before."""
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        pinned = []
+        for pivot in ("NONE", "AUTO", "NONE"):
+            run(build_system(model(), device=DEVICE), linear_solver="cudss", pivot=pivot)
+            [kept] = cudss._SOLVERS.values()
+            pinned.append((kept.solver.pinned["pivot"], kept.solver))
+        self.assertEqual([p for p, _ in pinned], ["NONE", "AUTO", "NONE"])
+        self.assertIsNot(pinned[0][1], pinned[1][1])
+        self.assertIsNot(pinned[1][1], pinned[2][1])
 
 
 if __name__ == "__main__":

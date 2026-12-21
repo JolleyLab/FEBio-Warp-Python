@@ -103,7 +103,10 @@ MATCHING = "NONE"
 #: as with AUTO). A choice of a run as well (`run(pivot=...)`, `pivot` of a
 #: run file, `--pivot`), which holds for that run only (`pivot_in_force`).
 #: Several right-hand sides on factors without AUTO pivoting are refused
-#: (`refuse_many_without_pivoting`). Set before the analysis
+#: (`refuse_many_without_pivoting`), and so is a gradient while the
+#: pivoting in force is not AUTO (`refuse_gradient_without_pivoting`); so
+#: is a pivoting other than AUTO with FP32 factors, whose accuracy is
+#: unmeasured (`check_pivot`). Set before the analysis
 #: (`pin_settings`, PIVOT_TYPE) and part of `settings_key`.
 PIVOT = "AUTO"
 
@@ -371,26 +374,57 @@ def pivot_in_force() -> str:
     return PIVOT if run is None or run.pivot is None else run.pivot
 
 
-def check_pivot(pivot: str, name: str = "pivot") -> None:
-    """Raise ValueError unless `pivot` is one of PIVOTS; `name` is what the
-    message calls it."""
+def check_pivot(pivot: str, name: str = "pivot", factor_dtype: str | None = None) -> None:
+    """Raise ValueError unless `pivot` is one of PIVOTS and, where
+    `factor_dtype` is given, it is "AUTO" or the factors are FP64: a
+    pivoting other than AUTO with FP32 factors is not offered until its
+    accuracy is measured. `name` is what the message calls it. The one
+    check of a pivoting: a run, a run file, the command line, the sweep,
+    `cudss_factors` and the settings of a solver all come here."""
     if pivot not in PIVOTS:
         raise ValueError(f"{name} is {pivot!r}; it is one of {', '.join(PIVOTS)}")
+    if factor_dtype == "float32" and pivot != "AUTO":
+        raise ValueError(
+            f"{name} {pivot!r} with float32 factors is not offered yet: its accuracy is unmeasured; "
+            'use pivot "AUTO" or factor_dtype "float64"'
+        )
+
+
+def _unpivoted_refusal(what: str, pivot) -> CudssNumericalError:
+    """The error of `refuse_many_without_pivoting` and
+    `refuse_gradient_without_pivoting`."""
+    return CudssNumericalError(
+        f"{what} is refused with pivot {pivot!r}: a pivoting other than "
+        '"AUTO" is for exploration of the forward run until a gradient check passes without pivoting'
+    )
 
 
 def refuse_many_without_pivoting(owner) -> None:
-    """Raise CudssNumericalError where the factors of `owner` (its nvmath
-    DirectSolver `owner.solver`, `pinned` by `make_solver`) were made
-    without cuDSS's AUTO pivoting: several right-hand sides are an adjoint
-    or a sensitivity, with no Newton iteration after them to correct a
+    """Raise CudssNumericalError unless the factors of `owner` (its nvmath
+    DirectSolver `owner.solver`, `pinned` by `make_solver`) were made with
+    cuDSS's AUTO pivoting: several right-hand sides are an adjoint or a
+    sensitivity, with no Newton iteration after them to correct a
     solution, so a pivoting other than AUTO is for exploration of the
-    forward run only until a gradient check passes without pivoting."""
-    pivot = getattr(owner.solver, "pinned", {}).get("pivot", "AUTO")
+    forward run only until a gradient check passes without pivoting. A
+    solver with no record of its pivoting (not made by `make_solver`, or
+    no solver yet) is refused as well: it fails closed."""
+    pinned = getattr(getattr(owner, "solver", None), "pinned", None)
+    pivot = pinned.get("pivot") if isinstance(pinned, dict) else None
     if pivot != "AUTO":
-        raise CudssNumericalError(
-            f'back_solve_many is refused on factors made with pivot "{pivot}": a pivoting other than '
-            '"AUTO" is for exploration of the forward run until a gradient check passes without pivoting'
-        )
+        raise _unpivoted_refusal("back_solve_many on factors", pivot)
+
+
+def refuse_gradient_without_pivoting(what: str = "a gradient") -> None:
+    """Raise CudssNumericalError where the pivoting in force
+    (`pivot_in_force`) is not AUTO: the entries of a gradient (the adjoint,
+    the sweep over steps) solve one right-hand side at a time, which
+    `refuse_many_without_pivoting` does not see, on factors that would be
+    made under that pivoting. `what` names the entry in the message. A
+    run's `pivot` does not reach a gradient taken after the run, outside
+    its context."""
+    pivot = pivot_in_force()
+    if pivot != "AUTO":
+        raise _unpivoted_refusal(what, pivot)
 
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
@@ -579,7 +613,8 @@ NEAR_TOL = 1.0e-9
 #: the rows that passed above NEAR_TOL, the largest finite row-wise error
 #: and the largest normwise error (recorded only), and the seconds in the
 #: test; the factorizations in which cuDSS perturbed pivots and the most it
-#: perturbed in one, and those made without pivoting (`count_pivots`); the tests that refined once and
+#: perturbed in one, and those made with a pivoting other than AUTO
+#: (unpivoted_factorizations, `count_pivots`); the tests that refined once and
 #: their columns, and the largest row-wise error before the refinement.
 #: check_failures counts the raises; near_misses and rowwise_max are of the
 #: solution accepted; the factorizations scaled (`scale_held`) and the
@@ -950,9 +985,9 @@ def count_pivots(solver) -> None:
     (December 19, 2026, cuDSS 1.0.0): factorizations with one perturbed pivot gave
     solutions with row-wise errors of 2e-16; those with three, on matrices
     with zero rows, failed the test. A factorization of a solver made
-    without pivoting (pivot "NONE") is counted as well
-    (STATS["unpivoted_factorizations"])."""
-    if getattr(solver, "pinned", {}).get("pivot") == "NONE":
+    with a pivoting other than "AUTO" ("NONE" or another) is counted as
+    well (STATS["unpivoted_factorizations"]: not AUTO)."""
+    if getattr(solver, "pinned", {}).get("pivot", "AUTO") != "AUTO":
         STATS["unpivoted_factorizations"] += 1
     npivots = int(solver.factorization_info.npivots)
     if npivots > 0:
@@ -974,7 +1009,7 @@ def _pinned_values(pinned: dict) -> dict:
     names = [m.name for m in bindings.MatchingAlg]
     if pinned["matching"] not in names:
         raise ValueError(f"cudss.MATCHING is {pinned['matching']!r}; it is one of {', '.join(names)}")
-    check_pivot(pinned["pivot"], "the pivoting (cudss.PIVOT or the run's)")
+    check_pivot(pinned["pivot"], "the pivoting (cudss.PIVOT or the run's)", pinned["precision"])
     values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[pinned["matching"]]))
     values["PIVOT_TYPE"] = int(bindings.PivotType["PIVOT_" + pinned["pivot"]])
     if pinned["precision"] == "float32":

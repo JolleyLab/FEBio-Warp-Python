@@ -472,7 +472,8 @@ def check_cudss_factors(
     """Raise ValueError unless `factor_dtype` and `refine` (None: as
     cudss.resolve_factor_options makes them) are valid values
     (cudss.check_factor_options), `pivot` (None: cudss.pivot_in_force) is
-    one of cudss.PIVOTS (cudss.check_pivot), and, where the factor options
+    one of cudss.PIVOTS and not other than "AUTO" with FP32 factors
+    (cudss.check_pivot), and, where the factor options
     are not the default ("float64", 0) or the pivoting is not "AUTO",
     `method`, the method a run solves with, is one of the cuDSS methods:
     the other solvers have no factors of their own precision or pivoting.
@@ -487,7 +488,7 @@ def check_cudss_factors(
             f"({', '.join(CUDSS_METHODS)}); the run solves with {method!r}"
         )
     pivot = cudss.pivot_in_force() if pivot is None else pivot
-    cudss.check_pivot(pivot)
+    cudss.check_pivot(pivot, factor_dtype=factor_dtype)
     if pivot != "AUTO" and method not in CUDSS_METHODS:
         raise ValueError(
             f"pivot={pivot!r} is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
@@ -520,7 +521,7 @@ def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = No
     chosen = cudss.resolve_factor_options(factor_dtype, refine)
     cudss.check_factor_options(*chosen)
     pivot = cudss.pivot_in_force() if pivot is None else pivot
-    cudss.check_pivot(pivot)
+    cudss.check_pivot(pivot, factor_dtype=chosen[0])
     _drop_fallen_back_solvers()
     run = cudss.RunOptions(*chosen, pivot)
     token = cudss._RUN.set(run)

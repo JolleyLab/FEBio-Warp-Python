@@ -68,6 +68,7 @@ import warp.sparse
 from ..assembly.system import State, System
 from ..contact.anchored import AnchoredPoints
 from ..contact.edge_to_surface_sliding import EdgeToSurfaceSliding
+from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
 
 #: Terms with history that a kept State carries in its restart record in a
@@ -166,6 +167,8 @@ def adjoint_solve(
     gradient. Constrained components carry no sensitivity through
     equilibrium: their rows are identity and the right-hand side is masked.
     """
+    # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
+    refuse_gradient_without_pivoting("the adjoint solve")
     if system.fields.relative_in_a_step() and not through_history:
         # The target of such a condition is the state its step starts from
         # plus its value: a dependence on an earlier state that the adjoint
@@ -390,6 +393,8 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
     Call it outside a `with tape:` block, so the forward iterations are not
     recorded.
     """
+    # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
+    refuse_gradient_without_pivoting("solve_on_tape")
     from ..analysis.steps import run
 
     if _active_tape() is not None:
