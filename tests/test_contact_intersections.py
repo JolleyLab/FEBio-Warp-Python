@@ -156,11 +156,12 @@ class SearchAgainstEveryPairTests(unittest.TestCase):
     every pair with the same crossing function. Every mesh here has crossings,
     so agreement is not agreement on zeros."""
 
-    def compare(self, nodes, triangles, calls=1):
+    def compare(self, nodes, triangles, calls=1, scales=None):
         check = FacetIntersections(np.asarray(triangles), DEVICE)
         reference = wp.zeros(check.n, dtype=int, device=DEVICE)
-        for k in range(calls):  # later calls at moved positions, as in a run
-            x = wp.array(np.asarray(nodes, dtype=np.float64) * (1.0 + 0.3 * k), dtype=wp.vec3d, device=DEVICE)
+        # Later calls at moved positions, as in a run; the grid's cell is set at the first.
+        for scale in scales or [1.0 + 0.3 * k for k in range(calls)]:
+            x = wp.array(np.asarray(nodes, dtype=np.float64) * scale, dtype=wp.vec3d, device=DEVICE)
             wp.launch(_every_pair, dim=check.n, inputs=[x, check.tri], outputs=[reference], device=DEVICE)
             found = check.per_triangle(x)
             want = reference.numpy()
@@ -180,6 +181,16 @@ class SearchAgainstEveryPairTests(unittest.TestCase):
         nodes = np.concatenate(corners)
         triangles = np.arange(len(nodes)).reshape(-1, 3)
         self.compare(nodes, triangles, calls=3)
+
+    def test_the_size_changes_after_the_first_call(self):
+        """The cell of the grid is set at the first call. A crimp and a
+        deployment change a mesh's size many times over: twenty times larger,
+        then twenty times smaller than at the first call, the crossings are
+        the same as a test of every pair."""
+        rng = np.random.default_rng(11)
+        corners = [rng.uniform(0.0, 3.0, 3) + rng.normal(0.0, 0.2, (3, 3)) for _ in range(300)]
+        nodes = np.concatenate(corners)
+        self.compare(nodes, np.arange(len(nodes)).reshape(-1, 3), scales=[1.0, 20.0, 0.05, 1.0])
 
     def test_crossings_at_the_reach_bound(self):
         """Pairs of slivers whose centroids are as far apart as two crossing
