@@ -5,6 +5,7 @@ variable FEBIO_WARP_TEST_DEVICE (default "cpu"); set it to "cuda:0" to run
 the same checks on a GPU. Tolerances are stated at each assertion.
 """
 
+import gc
 import unittest
 
 import numpy as np
@@ -909,6 +910,91 @@ class DifferentiabilityTests(unittest.TestCase):
         # E is linear in kc per class: sum_c kc_c dE/dkc_c = E (kc = [1, 2])
         self.assertAlmostEqual((g_kc[0] * 1.0 + g_kc[1] * 2.0) / float(E2.numpy()[0]), 1.0, places=10)
         tape.zero()
+
+
+def _bits(M):
+    """A compact matrix as (rows, columns, the 64-bit patterns of the values)."""
+    nnz = M.nnz_sync()
+    return M.uncompress_rows().numpy()[:nnz], M.columns.numpy()[:nnz], M.values.numpy()[:nnz].view(np.uint64)
+
+
+class MappedTangentTests(unittest.TestCase):
+    """`hessian_bsr` into a matrix the caller keeps (`dest`), with a margin
+    on the list: refilled through a triplet map while the pair list holds
+    (assembly/refill.py), to the same bits as a new matrix built from the
+    triplets (`dest=None`, the unmapped build)."""
+
+    def setUp(self):
+        self.P = PotentialParams(kc=1.0, p=4.0, r_in=0.2, r_out=0.5)
+        self.nodes, self.pts = two_plates(gap=0.3)
+        self.n = len(self.nodes)
+        self.cp = ContactPotential(
+            self.pts, self.P, np.array([[0, 0], [0, 0]]), self.nodes, self.n, device=DEVICE, skin=0.2
+        )
+
+    def at(self, nodes):
+        x = wp_nodes(nodes)
+        self.cp.build_pairs(x)
+        self.cp.energy_force(x, wp.zeros(self.n, dtype=vec3d, device=DEVICE))
+
+    def assert_same(self, K):
+        for a, b in zip(_bits(K), _bits(self.cp.hessian_bsr())):
+            np.testing.assert_array_equal(a, b)
+
+    def test_a_new_matrix_holds_no_map(self):
+        """Without `dest` nothing is kept, however many calls; a kept
+        matrix's map goes with the matrix."""
+        self.at(self.nodes)
+        for _ in range(5):
+            self.cp.hessian_bsr()
+        self.assertEqual(len(self.cp._refills), 0)
+        K = self.cp.hessian_bsr()
+        for _ in range(5):
+            K = self.cp.hessian_bsr(dest=K)
+        self.assertEqual(len(self.cp._refills), 1)
+        del K
+        gc.collect()
+        self.assertEqual(len(self.cp._refills), 0)
+
+    def test_refilled_while_the_list_holds_rebuilt_when_it_moves(self):
+        """A walk in small moves: the list is kept for some, built again for
+        others (the pair search's builds advancing between calls)."""
+        rng = np.random.default_rng(5)
+        nodes = self.nodes.copy()
+        K = None
+        for _ in range(10):
+            nodes = nodes + 0.03 * rng.normal(size=nodes.shape)
+            self.at(nodes)
+            for project in (False, True):
+                K = self.cp.hessian_bsr(project=project, dest=K)
+                for a, b in zip(_bits(K), _bits(self.cp.hessian_bsr(project=project))):
+                    np.testing.assert_array_equal(a, b)
+        refill = self.cp._refills[id(K)][1]
+        self.assertGreater(refill.refills, 0)
+        self.assertGreater(refill.builds, 1)
+        self.assertGreater(self.cp.search.reuses, 0)
+
+    def test_an_overflow_regrow_is_a_new_list(self):
+        """An overflow regrows the pair buffer and empties the list without
+        a build (search.check_overflow): the kept matrix follows."""
+        self.at(self.nodes)
+        K = self.cp.hessian_bsr(dest=None)
+        K = self.cp.hessian_bsr(dest=K)
+        K = self.cp.hessian_bsr(dest=K)
+        self.assertGreater(K.nnz_sync(), 0)
+        s = self.cp.search
+        builds = s.builds
+        s.capacity = 1
+        self.assertTrue(s.check_overflow())
+        self.assertEqual(s.builds, builds)
+        K = self.cp.hessian_bsr(dest=K)
+        self.assertEqual(K.nnz_sync(), 0)
+        self.assert_same(K)
+        s.invalidate()
+        self.at(self.nodes)
+        K = self.cp.hessian_bsr(dest=K)
+        self.assertGreater(K.nnz_sync(), 0)
+        self.assert_same(K)
 
 
 if __name__ == "__main__":

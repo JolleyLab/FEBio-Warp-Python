@@ -260,5 +260,61 @@ class Kernel(unittest.TestCase):
             self.assertTrue(np.isfinite([E, gap]).all() and np.isfinite(F).all() and np.isfinite(K).all(), rim)
 
 
+class KeptMatrixTests(unittest.TestCase):
+    """EdgeSliding keeps its contact matrices (`_K`) from call to call and
+    refills them through a triplet map (assembly/refill.py), where before
+    each call built a new one."""
+
+    def test_adjoint_solves_give_the_gradients_of_new_matrices(self):
+        """Adjoint solves in a row through the kept matrices, at the last
+        state, at one between and at the last again, against those with a
+        new matrix at every call (the unmapped build): the same gradients,
+        to the last bit on the CPU. On a GPU the adjoint solve varies from
+        run to run (about 1e-13 of the largest entry, with new matrices or
+        kept, Warp's deterministic mode or not), so there the bound is 1e-10
+        of it, far below the difference between the two states."""
+        system = beside(1.2, force=0.9)
+        _, states = run(system, keep_states=True)
+        t = term(system)
+        self.assertGreater(t.pairs, 0)
+        weights = np.random.default_rng(0).standard_normal((system.n, 3))
+        middle = next(i for i in range(len(states) // 2, len(states)) if (t.update(states[i]), t.pairs)[1])
+        order = [len(states) - 1, middle, len(states) - 1]
+        kept_runs = [parameter_gradient(system, states[i], weights)[0] for i in order]
+        self.assertGreater(sum(r.refills for r in t._refill.values()), 0)
+        kept = t._matrix
+
+        def new_each_call(*args, **kwargs):
+            t._K = dict.fromkeys((False, True))
+            return kept(*args, **kwargs)
+
+        t._matrix = new_each_call
+        try:
+            fresh = {i: parameter_gradient(system, states[i], weights)[0] for i in set(order)}
+        finally:
+            del t._matrix
+        exact = DEVICE == "cpu"
+
+        def scale(key, i):
+            return np.abs(np.asarray(fresh[i][key])).max()
+
+        between = max(
+            np.abs(np.asarray(fresh[order[0]][k]) - np.asarray(fresh[middle][k])).max() / max(scale(k, middle), 1e-300)
+            for k in fresh[middle]
+        )
+        self.assertGreater(between, 1e-6)
+        for i, found in zip(order, kept_runs):
+            self.assertEqual(sorted(found), sorted(fresh[i]))
+            for key in found:
+                a, b = np.asarray(found[key]), np.asarray(fresh[i][key])
+                self.assertEqual(a.shape, b.shape, key)
+                if exact:
+                    self.assertTrue(np.array_equal(a.view(np.uint64), b.view(np.uint64)), f"{key} at state {i}")
+                else:
+                    np.testing.assert_allclose(
+                        a, b, rtol=0.0, atol=1e-10 * scale(key, i), err_msg=f"{key} at state {i}"
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

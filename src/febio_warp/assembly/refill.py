@@ -19,7 +19,7 @@ stores, for every block, the triplets in the order Warp's accumulation sums
 them; the refill is a kernel of this module over whole 3x3 blocks in that
 order, as `warp.sparse` sums its triplets (`_bsr_accumulate_triplet_value`:
 the first, then each next one added). Whether the pattern holds is told by
-a generation the caller keeps (a pair list's builds), or else found on the
+a generation the caller keeps (a pair list's builds and capacity), or else found on the
 device by comparing the triplets' rows and columns with those the map was
 built from, at the cost of one host read, the one `nnz_sync` of the
 unmapped path.
@@ -37,6 +37,8 @@ its own copy of the pattern (a structure-only `bsr_copy`, no sort): a
 matrix a caller holds (the factors of a reformation, an adjoint solve) is
 never written again.
 """
+
+import weakref
 
 import warp as wp
 import warp.sparse as wps
@@ -85,6 +87,9 @@ class TripletRefill:
         self.device = device
         self._map = None
         self._key = None
+        # The matrix the map was built into, by a weak reference: a new matrix
+        # that takes the id of one freed is not taken for it.
+        self._dest = None
         self._rows = None
         self._cols = None
         self._differs = None
@@ -93,7 +98,7 @@ class TripletRefill:
         self.refills = 0
 
     def invalidate(self) -> None:
-        self._key = None
+        self._dest = None
 
     def _same_pattern(self, rows, cols) -> bool:
         if self._rows is None or self._rows.shape[0] != rows.shape[0]:
@@ -113,13 +118,14 @@ class TripletRefill:
         cols, values, count=count, prune_numerical_zeros=False)` does, and
         return its block count. `generation`: a key that changes whenever
         the triplets' rows, columns or count may have (a pair list's
-        builds); without it the rows and columns are compared on the device."""
+        builds and capacity); without it the rows and columns are compared on the device."""
+        same = self._dest is not None and self._dest() is dest
         if generation is not None:
-            key = (generation, rows.shape[0], id(dest))
-            hold = self._key == key
+            key = (generation, rows.shape[0])
+            hold = same and self._key == key
         else:
-            key = id(dest)
-            hold = self._key == key and self._same_pattern(rows, cols)
+            key = None
+            hold = same and self._same_pattern(rows, cols)
         if hold:
             nnz = dest.nnz
             if nnz:
@@ -148,6 +154,7 @@ class TripletRefill:
             if self._differs is None:
                 self._differs = wp.zeros(1, dtype=wp.int32, device=self.device)
         self._key = key
+        self._dest = weakref.ref(dest)
         self.builds += 1
         return nnz
 

@@ -49,6 +49,7 @@ full tangent fails to give a descent direction).
 from __future__ import annotations
 
 import warnings
+import weakref
 
 import numpy as np
 import warp as wp
@@ -504,8 +505,9 @@ class ContactPotential:
         self._active = wp.zeros(1, dtype=int, device=device)
         self._trip_rows = self._trip_cols = self._trip_vals = None
         self._trip_count = wp.zeros(1, dtype=int, device=device)
-        # Per matrix kept by a caller (`dest`): its triplet map, refilled while
-        # the pair list holds (assembly/refill.py).
+        # Per matrix a caller keeps and passes as `dest`: a weak reference to
+        # it and its triplet map, refilled while the pair list holds
+        # (assembly/refill.py).
         self._refills = {}
         self.H = wp.zeros(self.search.capacity, dtype=mat33d, device=device)
         self._v_pts = wp.zeros(points.count, dtype=vec3d, device=device)
@@ -712,28 +714,38 @@ class ContactPotential:
             ],
             device=self.device,
         )
-        if dest is None:
-            dest = wps.bsr_zeros(self.n_nodes, self.n_nodes, block_type=mat33d, device=self.device)
-        if s.skin > 0.0:
+        if dest is not None and s.skin > 0.0:
             # The triplets' pattern is that of the pair list, which changes
-            # only when the search builds it again (s.builds): while it holds,
-            # the blocks are summed again through the map of the last build,
-            # to the same bits. With skin 0 the zeros are pruned, so the
-            # pattern follows the values, and the matrix is built anew.
-            held = self._refills.get(id(dest))
-            if held is None or held[0] is not dest:
-                held = self._refills[id(dest)] = (dest, TripletRefill(self.device))
+            # only when the search builds it again (s.builds) or regrows its
+            # buffer on an overflow (s.capacity), which empties the list:
+            # while both hold, the blocks are summed again through the map
+            # of the last build, to the same bits. One map per matrix the
+            # caller keeps, held by a weak reference and dropped with it.
+            key = id(dest)
+            held = self._refills.get(key)
+            if held is None or held[0]() is not dest:
+                held = self._refills[key] = (weakref.ref(dest), TripletRefill(self.device))
+                weakref.finalize(dest, self._refills.pop, key, None)
             held[1].fill(
-                dest, self._trip_rows, self._trip_cols, self._trip_vals, count=self._trip_count, generation=s.builds
+                dest,
+                self._trip_rows,
+                self._trip_cols,
+                self._trip_vals,
+                count=self._trip_count,
+                generation=(s.builds, s.capacity),
             )
             return dest
+        # A new matrix, or skin 0, where the zero blocks are pruned and the
+        # pattern follows the values: built anew.
+        if dest is None:
+            dest = wps.bsr_zeros(self.n_nodes, self.n_nodes, block_type=mat33d, device=self.device)
         wps.bsr_set_from_triplets(
             dest,
             self._trip_rows,
             self._trip_cols,
             self._trip_vals,
             count=self._trip_count,
-            prune_numerical_zeros=True,
+            prune_numerical_zeros=s.skin <= 0.0,
         )
         return dest
 
