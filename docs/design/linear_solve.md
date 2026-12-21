@@ -64,12 +64,13 @@ Gradients).
 
 ### Pinned cuDSS settings
 
-Set before every analysis (`cudss.pin_settings`, from `SETTINGS`, `MATCHING`, `PIVOT_EPSILON_FP32`)
+Set before every analysis (`cudss.pin_settings`, from `SETTINGS`, `MATCHING`, `PIVOT`, `PIVOT_EPSILON_FP32`)
 and read back by `tests/test_cudss_settings.py`; why, in section 6, "Every cuDSS setting is pinned".
 
 | cuDSS parameter | Set | cuDSS 1.0.0 default | Why |
 | --- | --- | --- | --- |
 | `MATCHING_ALG` | `NONE` | `AUTO` | The scaling does what its scaling did; the analysis then depends on the pattern alone |
+| `PIVOT_TYPE` | `AUTO`; `NONE` with `cudss.PIVOT = "NONE"` | `AUTO` | For exploration: no pivoting factors faster, and the backward error test guards each solve |
 | `PIVOT_EPSILON` | 1e-13 (FP64 factors), 1e-5 (FP32) | -1, resolved to those | cuDSS's value per precision, fixed; absolute, so the scaling makes it mean the same on every model |
 | `IR_N_STEPS` | 0 | 0 | The backward error test refines |
 | `DETERMINISTIC_MODE` | 0; 1 with `cudss.DETERMINISTIC` | 0 | "Repeatability from run to run" |

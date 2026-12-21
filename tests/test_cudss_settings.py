@@ -188,6 +188,30 @@ class PinnedSettings(unittest.TestCase):
         with matching("OFF"), self.assertRaisesRegex(ValueError, r"'OFF'; it is one of NONE, .*AUTO"):
             cudss.pin_settings(None)
 
+    def test_a_pivoting_of_another_name_is_refused_by_name(self):
+        from febio_warp.solvers.linear import cudss
+
+        before = cudss.PIVOT
+        cudss.PIVOT = "PIVOT_NONE"
+        try:
+            with self.assertRaisesRegex(ValueError, r"'PIVOT_NONE'; it is one of AUTO, NONE, "):
+                cudss.pin_settings(None)
+        finally:
+            cudss.PIVOT = before
+
+    def test_no_pivoting_changes_only_itself(self):
+        from febio_warp.solvers.linear import cudss
+
+        before = cudss.PIVOT
+        for method in DIRECT:
+            with self.subTest(method=method, pivot="NONE"):
+                forget_solvers()
+                cudss.PIVOT = "NONE"
+                try:
+                    self.compare(self.read(method), expected(PIVOT_TYPE=1))
+                finally:
+                    cudss.PIVOT = before
+
     def test_the_matching_and_the_reordering_change_only_themselves(self):
         from febio_warp.solvers.linear import cudss_reuse
 
@@ -207,7 +231,7 @@ class PinnedSettings(unittest.TestCase):
 
     def test_a_solver_of_other_settings_is_not_handed_out(self):
         """A solver is kept per setting of cudss.settings_key (the matching,
-        the deterministic mode, the precision of the factors and the
+        the pivoting, the deterministic mode, the precision of the factors and the
         refinement) as well as per device and size (cudss.solver_for,
         cudss_reuse.solver_for): changing one gives a new solver, made with
         the new setting, which drops the first (cudss.evict_other_settings:
@@ -217,6 +241,7 @@ class PinnedSettings(unittest.TestCase):
 
         settings = (
             ("MATCHING", "NONE", "AUTO", "MATCHING_ALG", 6),
+            ("PIVOT", "AUTO", "NONE", "PIVOT_TYPE", 1),
             ("DETERMINISTIC", False, True, "DETERMINISTIC_MODE", 1),
             ("FACTOR_DTYPE", "float64", "float32", "PIVOT_EPSILON", 1.0e-5),
             ("REFINE", 0, 1, "PIVOT_EPSILON", 1.0e-13),

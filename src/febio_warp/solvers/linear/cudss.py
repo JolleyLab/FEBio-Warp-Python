@@ -93,6 +93,17 @@ DETERMINISTIC = False
 #: (tests/test_cudss_failure.py, OneAnalysis).
 MATCHING = "NONE"
 
+#: cuDSS's pivoting for solvers made from here on, in this module and in
+#: cudss_reuse.py: a name of nvmath.bindings.cudss.PivotType without its
+#: "PIVOT_" prefix. "AUTO", the default and cuDSS 1.0's own. "NONE" factors
+#: without pivoting, which can be faster. It is for exploration: without
+#: pivoting a matrix with small or zero pivots (an indefinite one, or one
+#: with zero diagonal entries) can lose accuracy, and the backward error test
+#: is then the only guard (a failure drops the solver and fails the attempt,
+#: as with AUTO). Set before the analysis (`pin_settings`, PIVOT_TYPE) and
+#: part of `settings_key`.
+PIVOT = "AUTO"
+
 #: Every cuDSS setting of a solver of this package, set before its analysis
 #: (`pin_settings`), so that a solve does not depend on the defaults of the
 #: cuDSS or nvmath-python release installed. The values are cuDSS 1.0.0's
@@ -356,18 +367,18 @@ def settings_key() -> tuple:
     """The settings a kept solver was made with, appended to the key of
     every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
     any of a package built on them), so that a solver made under one
-    setting is not handed out under another: MATCHING, DETERMINISTIC, and
+    setting is not handed out under another: MATCHING, PIVOT, DETERMINISTIC, and
     the factor options in force (`factor_options`: the run's, else
     FACTOR_DTYPE and REFINE). A new setting is added here, once. The
     symmetric type is not a module setting but an argument of the solver
     classes, which this package's registries never give (their solvers are
     all GENERAL); a registry that keeps solvers of both types adds
     `symmetric` to its own key."""
-    return (MATCHING, DETERMINISTIC, *factor_options())
+    return (MATCHING, PIVOT, DETERMINISTIC, *factor_options())
 
 
 #: The number of entries `settings_key` appends to a cache's key.
-SETTINGS_KEY_LENGTH = 4
+SETTINGS_KEY_LENGTH = 5
 
 
 def evict_other_settings(solvers: dict, key: tuple) -> None:
@@ -900,12 +911,16 @@ def count_pivots(solver) -> None:
 def _pinned_values(pinned: dict) -> dict:
     """The cuDSS settings, by name of ConfigParam, of a solver made with
     `pinned` (what `make_solver` records): SETTINGS, the matching, the
-    pivot epsilon of the precision, and the overrides."""
+    pivoting, the pivot epsilon of the precision, and the overrides."""
     bindings = _cudss_backend._bindings()
     names = [m.name for m in bindings.MatchingAlg]
     if pinned["matching"] not in names:
         raise ValueError(f"cudss.MATCHING is {pinned['matching']!r}; it is one of {', '.join(names)}")
+    pivots = [m.name.removeprefix("PIVOT_") for m in bindings.PivotType]
+    if pinned["pivot"] not in pivots:
+        raise ValueError(f"cudss.PIVOT is {pinned['pivot']!r}; it is one of {', '.join(pivots)}")
     values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[pinned["matching"]]))
+    values["PIVOT_TYPE"] = int(bindings.PivotType["PIVOT_" + pinned["pivot"]])
     if pinned["precision"] == "float32":
         values["PIVOT_EPSILON"] = PIVOT_EPSILON_FP32
     if pinned["reordering"] is not None:
@@ -921,7 +936,7 @@ def pin_settings(
     solver, reordering: str | None = None, host_threads: int | None = None, precision: str = "float64"
 ) -> dict:
     """Set every cuDSS setting of an nvmath DirectSolver (SETTINGS, the
-    matching MATCHING, the deterministic mode with DETERMINISTIC), before
+    matching MATCHING, the pivoting PIVOT, the deterministic mode with DETERMINISTIC), before
     its analysis. `reordering` (a name of ReorderingAlg) and `host_threads`
     replace the reordering and cuDSS's host threads where given
     (cudss_reuse.REORDERING, HOST_THREADS). `precision` is that of the
@@ -929,6 +944,7 @@ def pin_settings(
     by `make_solver`; returns what was asked, as `make_solver` records it."""
     pinned = dict(
         matching=MATCHING,
+        pivot=PIVOT,
         deterministic=DETERMINISTIC,
         reordering=reordering,
         host_threads=host_threads,
