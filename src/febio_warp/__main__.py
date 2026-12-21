@@ -382,7 +382,7 @@ def main(argv=None):
     def given(name):
         value = getattr(args, name)
         if value is None and run_file is not None:
-            value = run_file.choices.get(name) if name == "contact_pattern" else getattr(run_file, name, None)
+            value = run_file.choices.get(name) if name == "contact_pattern" else getattr(run_file, name)
         return value
 
     try:
