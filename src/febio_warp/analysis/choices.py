@@ -534,8 +534,25 @@ PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 
 #: The settings of the linear solve that a linear preset sets, in the order
 #: the run's log names them. `contact_pattern` is an argument of
-#: `build_system`; the other five are arguments of `run`.
-LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pivot", "symmetric")
+#: `build_system`; the others are arguments of `run`. The last three,
+#: `analysis_gate` and `pattern_pad` of "cudss-lazy" and
+#: `stagnation_fp64_after` of refine "stagnation", are for exploration; a
+#: preset that does not list them leaves them unset (LINEAR_OPTIONAL_KEYS).
+LINEAR_KEYS = (
+    "linear_solver",
+    "contact_pattern",
+    "factor_dtype",
+    "refine",
+    "pivot",
+    "symmetric",
+    "analysis_gate",
+    "pattern_pad",
+    "stagnation_fp64_after",
+)
+#: The keys of LINEAR_KEYS a preset may leave out: `expand` gives them as
+#: None, not set, which `run` takes as their defaults (cudss.ANALYSIS_GATE
+#: 0, cudss.PATTERN_PAD "none", cudss.STAGNATION_FP64_AFTER).
+LINEAR_OPTIONAL_KEYS = ("analysis_gate", "pattern_pad", "stagnation_fp64_after")
 #: The named linear-solve bundles a run can ask for beside the physics preset
 #: (`--linear-preset`, the run-file key `linear_preset`). None changes the
 #: model or the converged solution: they choose how the tangent is factored
@@ -671,10 +688,19 @@ _STATUS_RANK = {status: rank for rank, status in enumerate(LINEAR_PRESET_STATUSE
 
 
 def _exploration_only(values: dict) -> bool:
-    """Whether the keys `values` (all of LINEAR_KEYS) make a solve that is
-    exploration only by themselves: FP32 factors (and so a refinement rule),
-    or pivoting other than cuDSS's own "AUTO"."""
-    return values["factor_dtype"] == "float32" or values["pivot"] != "AUTO"
+    """Whether the keys `values` (all of LINEAR_KEYS; one of
+    LINEAR_OPTIONAL_KEYS may be absent or None, unset) make a solve that is
+    exploration only by themselves: FP32 factors (and so a refinement rule,
+    and `stagnation_fp64_after` with it), pivoting other than cuDSS's own
+    "AUTO", or the analysis gate or padding of "cudss-lazy" other than its
+    defaults (`analysis_gate` above 0, `pattern_pad` "keep_last")."""
+    gate, pad = values.get("analysis_gate"), values.get("pattern_pad")
+    return (
+        values["factor_dtype"] == "float32"
+        or values["pivot"] != "AUTO"
+        or (gate is not None and gate > 0)
+        or (pad is not None and pad != "none")
+    )
 
 
 @dataclass(frozen=True)
@@ -730,6 +756,14 @@ def _check_given(given: dict) -> None:
         from ..solvers.linear.cudss import check_symmetric
 
         check_symmetric(given["symmetric"])
+    if "analysis_gate" in given or "pattern_pad" in given:
+        from ..solvers.linear import cudss
+
+        cudss.check_gate(given.get("analysis_gate", cudss.ANALYSIS_GATE), given.get("pattern_pad", cudss.PATTERN_PAD))
+    if "stagnation_fp64_after" in given:
+        from ..solvers.linear.cudss import check_stagnation_fp64_after
+
+        check_stagnation_fp64_after(given["stagnation_fp64_after"])
 
 
 def register_linear_preset(name: str, base: str, overrides: dict | None = None, *, status: str, when: str) -> None:
@@ -766,8 +800,9 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
             with it (1 with "float32", 0 with "float64"), not the base's.
         status: "supported" or "exploration only", not above the base's
             status (default > supported > exploration only); "exploration
-            only" where the keys make the solve so (FP32 factors, or a
-            `pivot` other than "AUTO"). "default" is the solve of a run
+            only" where the keys make the solve so (FP32 factors, a `pivot`
+            other than "AUTO", an `analysis_gate` above 0 or `pattern_pad`
+            "keep_last"). "default" is the solve of a run
             without a preset, `fp64`'s alone.
         when: When to use it, in a sentence.
 
@@ -796,7 +831,7 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
         raise ValueError(f"linear preset {name!r}: `when` says when to use it")
     overrides = dict(overrides or {})
     _check_given(overrides)
-    from ..solvers.linear.cudss import check_factor_options, default_refine
+    from ..solvers.linear.cudss import check_factor_options, check_lazy_options, default_refine
 
     if "factor_dtype" in overrides and "refine" not in overrides:
         overrides["refine"] = default_refine(overrides["factor_dtype"])
@@ -804,13 +839,20 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
     if not isinstance(values["linear_solver"], str):
         raise ValueError(f"linear_solver is {values['linear_solver']!r}; it is the name of a method")
     check_factor_options(values["factor_dtype"], values["refine"])
+    check_lazy_options(
+        values["linear_solver"],
+        values["refine"],
+        values.get("analysis_gate"),
+        values.get("pattern_pad"),
+        values.get("stagnation_fp64_after"),
+    )
     base_status = LINEAR_PRESET_INFO[base].status
     if _STATUS_RANK[status] < _STATUS_RANK[base_status]:
         raise ValueError(f'linear preset {name!r}: status "{status}" is above its base {base}\'s, "{base_status}"')
     if _exploration_only(values) and status != "exploration only":
         raise ValueError(
-            f'linear preset {name!r}: its keys (FP32 factors, or a pivot other than "AUTO") make it '
-            f'"exploration only", not "{status}"'
+            f'linear preset {name!r}: its keys (FP32 factors, a pivot other than "AUTO", an analysis_gate above 0 '
+            f'or pattern_pad "keep_last") make it "exploration only", not "{status}"'
         )
     entry = RegisteredPreset(
         base, tuple((key, overrides[key]) for key in LINEAR_KEYS if key in overrides), LinearPresetInfo(status, when)
@@ -878,18 +920,25 @@ def expand(name: str) -> dict:
             refine=lp["refine"],
             pivot=lp["pivot"],
             symmetric=lp["symmetric"],
+            analysis_gate=lp["analysis_gate"],
+            pattern_pad=lp["pattern_pad"],
+            stagnation_fp64_after=lp["stagnation_fp64_after"],
         )
 
-    An old name (LINEAR_PRESET_ALIASES) gives its new one's settings, a
+    A key of LINEAR_OPTIONAL_KEYS the preset does not list is None. An old name (LINEAR_PRESET_ALIASES) gives its new one's settings, a
     registered preset its base's with its keys over them. Raises ValueError
     for a name that is not one, with the names."""
     if name in LINEAR_PRESET_ALIASES:
         name = LINEAR_PRESET_ALIASES[name]
     if name in LINEAR_PRESETS:
-        return dict(LINEAR_PRESETS[name])
-    if name in _REGISTERED:
+        values = LINEAR_PRESETS[name]
+    elif name in _REGISTERED:
         entry = _REGISTERED[name]
-        return {**LINEAR_PRESETS[entry.base], **dict(entry.overrides)}
+        values = {**LINEAR_PRESETS[entry.base], **dict(entry.overrides)}
+    else:
+        values = None
+    if values is not None:
+        return {key: values.get(key) for key in LINEAR_KEYS}
     raise ValueError(f"linear preset {name!r} is not one of {', '.join([*LINEAR_PRESETS, *_REGISTERED])}")
 
 
@@ -944,7 +993,13 @@ class LinearSettings:
             setting, "AUTO" unless changed). After the others, so that
             the fields before it keep their places.
         symmetric: cuDSS's symmetric type (LDL^T) for a model with a
-            symmetric stiffness; None: not given (GENERAL, LU). Last.
+            symmetric stiffness; None: not given (GENERAL, LU).
+        analysis_gate, pattern_pad: the analysis gate and padding of
+            "cudss-lazy"; None: not given (0 and "none", exact).
+        stagnation_fp64_after: the failed attempts of a time step after
+            which refine "stagnation" retries it on FP64 factors; None: not
+            given (cudss.STAGNATION_FP64_AFTER). The last three after the
+            others, so that the fields before them keep their places.
     """
 
     preset: str | None
@@ -955,16 +1010,23 @@ class LinearSettings:
     overrides: tuple = ()
     pivot: str | None = None
     symmetric: bool | None = None
+    analysis_gate: float | None = None
+    pattern_pad: str | None = None
+    stagnation_fp64_after: int | None = None
 
     def run_arguments(self) -> dict:
         """The arguments of `run`: linear_solver, factor_dtype, refine,
-        pivot, symmetric."""
+        pivot, symmetric, analysis_gate, pattern_pad,
+        stagnation_fp64_after."""
         return {
             "linear_solver": self.linear_solver,
             "factor_dtype": self.factor_dtype,
             "refine": self.refine,
             "pivot": self.pivot,
             "symmetric": self.symmetric,
+            "analysis_gate": self.analysis_gate,
+            "pattern_pad": self.pattern_pad,
+            "stagnation_fp64_after": self.stagnation_fp64_after,
         }
 
     def check(self, nonlinear: str) -> None:
@@ -992,10 +1054,13 @@ class LinearSettings:
         from ..solvers.linear.warp_linear import check_cudss_factors
 
         method = "cudss-reuse" if nonlinear == "reuse" else self.linear_solver
+        lazy = (self.analysis_gate, self.pattern_pad, self.stagnation_fp64_after)
         if method == "auto":
-            cudss.check_factor_options(*cudss.resolve_factor_options(self.factor_dtype, self.refine))
+            options = cudss.resolve_factor_options(self.factor_dtype, self.refine)
+            cudss.check_factor_options(*options)
+            cudss.check_lazy_options(method, options[1], *lazy)
             return
-        check_cudss_factors(method, self.factor_dtype, self.refine, self.pivot, self.symmetric)
+        check_cudss_factors(method, self.factor_dtype, self.refine, self.pivot, self.symmetric, *lazy)
 
 
 def linear_settings(
@@ -1029,6 +1094,9 @@ def linear_settings(
             "refine": None,
             "pivot": None,
             "symmetric": None,
+            "analysis_gate": None,
+            "pattern_pad": None,
+            "stagnation_fp64_after": None,
         }
         overrides = ()
     else:
@@ -1048,6 +1116,9 @@ def linear_line(
     registered: bool = False,
     pivot: str = "AUTO",
     symmetric: bool = False,
+    analysis_gate: float = 0.0,
+    pattern_pad: str = "none",
+    stagnation_fp64_after: int | None = None,
 ) -> str:
     """The one line of a run's log on its linear solve: the preset (with its
     new name, what a registered one stands for, and "exploration only" where
@@ -1059,7 +1130,9 @@ def linear_line(
     `refine` are those in use, the defaults resolved, `pivot` the
     pivoting in use, said where it is not "AUTO" ("no pivoting"), and
     `symmetric` the type in use, said where it is the symmetric one
-    ("symmetric LDL^T").
+    ("symmetric LDL^T"), and the analysis gate, padding and count of
+    "stagnation" in use, said where they are not the defaults
+    (cudss.gate_label: "analysis gate 0.1, ..., exploration only").
 
     With `registered` (the solver in use was added by name,
     warp_linear.register) they are what that solver declares
@@ -1076,12 +1149,18 @@ def linear_line(
         precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
         precision += f', refine "{refine}"' if isinstance(refine, str) else f", refine {refine}"
         if not registered:
-            from ..solvers.linear.cudss import pivot_label, symmetric_label
+            from ..solvers.linear.cudss import gate_label, pivot_label, symmetric_label
 
             pivoting = pivot_label(pivot)
-            if settings.preset is not None and linear_preset_info(settings.preset).status == "exploration only":
-                pivoting = pivoting.removesuffix(", exploration only")  # the preset's label says it
-            precision += pivoting + symmetric_label(symmetric)
+            gating = gate_label(analysis_gate, pattern_pad, stagnation_fp64_after)
+            # "exploration only" is said once: by the preset's label where it
+            # is so, else by the pivoting before the gate.
+            by_preset = settings.preset is not None and linear_preset_info(settings.preset).status == "exploration only"
+            if by_preset:
+                pivoting = pivoting.removesuffix(", exploration only")
+            if by_preset or pivoting.endswith(", exploration only"):
+                gating = gating.replace(", exploration only", "")
+            precision += pivoting + symmetric_label(symmetric) + gating
         if registered:
             precision += " (as the registered solver declares)"
     body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}'

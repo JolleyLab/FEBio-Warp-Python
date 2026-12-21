@@ -100,6 +100,7 @@ from ..solvers.linear.warp_linear import (
     check_cudss_factors,
     cudss_attempt_failed,
     cudss_factors,
+    cudss_gate_summary,
     cudss_refinement_summary,
     cudss_step_converged,
     is_registered,
@@ -1881,7 +1882,17 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     return chosen
 
 
-def check_linear_settings(system: System, linear_solver: str, factor_dtype, refine, pivot=None, symmetric=None) -> None:
+def check_linear_settings(
+    system: System,
+    linear_solver: str,
+    factor_dtype,
+    refine,
+    pivot=None,
+    symmetric=None,
+    analysis_gate=None,
+    pattern_pad=None,
+    stagnation_fp64_after=None,
+) -> None:
     """Raise ValueError where a run's linear solve is not the one its system
     says it was built for. A caller that ran a linear preset sets
     `system.linear_settings` (choices.LinearSettings; the command line and
@@ -1897,6 +1908,9 @@ def check_linear_settings(system: System, linear_solver: str, factor_dtype, refi
         "refine": refine,
         "pivot": pivot,
         "symmetric": symmetric,
+        "analysis_gate": analysis_gate,
+        "pattern_pad": pattern_pad,
+        "stagnation_fp64_after": stagnation_fp64_after,
     }
     if settings.run_arguments() != given:
         raise ValueError(
@@ -1912,7 +1926,18 @@ def check_linear_settings(system: System, linear_solver: str, factor_dtype, refi
     settings.check(getattr(system, "nonlinear", DEFAULTS["nonlinear"]))
 
 
-def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine, pivot=None, symmetric=None) -> str:
+def linear_solve_line(
+    system: System,
+    asked: str,
+    used: str,
+    factor_dtype,
+    refine,
+    pivot=None,
+    symmetric=None,
+    analysis_gate=None,
+    pattern_pad=None,
+    stagnation_fp64_after=None,
+) -> str:
     """The run's one line on its linear solve (choices.linear_line): the
     linear preset with its settings and any given over it, or the settings
     and "no linear preset" where the system has none (`linear_settings`).
@@ -1920,8 +1945,10 @@ def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refin
     one it declares (warp_linear.registered_precision), or said to be its
     own: the run's `factor_dtype`, `refine`, `pivot` and `symmetric` do
     not reach it. The pivoting (None: cudss.pivot_in_force) is said where
-    it is not "AUTO", and the type (None: cudss.symmetric_in_force) where
-    it is the symmetric one."""
+    it is not "AUTO", the type (None: cudss.symmetric_in_force) where
+    it is the symmetric one, and the gate, padding (None:
+    cudss.gate_in_force) and count of "stagnation" where they are not the
+    defaults."""
     from ..solvers.linear import cudss
 
     settings = getattr(system, "linear_settings", None) or LinearSettings(
@@ -1932,13 +1959,24 @@ def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refin
         refine=refine,
         pivot=pivot,
         symmetric=symmetric,
+        analysis_gate=analysis_gate,
+        pattern_pad=pattern_pad,
+        stagnation_fp64_after=stagnation_fp64_after,
     )
     if is_registered(used):
         return linear_line(settings, used, *(registered_precision(used) or (None, None)), registered=True)
     pivot = cudss.pivot_in_force() if pivot is None else pivot
     symmetric = cudss.symmetric_in_force() if symmetric is None else symmetric
+    gate, pad = cudss.gate_in_force()
     return linear_line(
-        settings, used, *cudss.resolve_factor_options(factor_dtype, refine), pivot=pivot, symmetric=symmetric
+        settings,
+        used,
+        *cudss.resolve_factor_options(factor_dtype, refine),
+        pivot=pivot,
+        symmetric=symmetric,
+        analysis_gate=gate if analysis_gate is None else analysis_gate,
+        pattern_pad=pad if pattern_pad is None else pattern_pad,
+        stagnation_fp64_after=stagnation_fp64_after,
     )
 
 
@@ -2077,6 +2115,9 @@ def run(
     refine: int | None = None,
     pivot: str | None = None,
     symmetric: bool | None = None,
+    analysis_gate: float | None = None,
+    pattern_pad: str | None = None,
+    stagnation_fp64_after: int | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -2170,6 +2211,19 @@ def run(
     matrix that is not symmetric (to cudss.SYMMETRY_TOL) is refused with a
     ValueError, which ends the run (cudss.check_symmetry), not solved.
 
+    analysis_gate, pattern_pad: the analysis gate (a number >= 0) and the
+    padding ("none" or "keep_last") of the linear solver "cudss-lazy" for
+    this run, held for the run only as pivot is (cudss.ANALYSIS_GATE,
+    cudss.PATTERN_PAD); None: 0 and "none", the lazy rule, exact. Other
+    values need "cudss-lazy" and are exploration only: the matrix factored
+    can leave out small blocks of the tangent, so gradients and several
+    right-hand sides on its factors are refused, and the log says so.
+
+    stagnation_fp64_after: with refine="stagnation", the failed attempts of
+    a time step after which its retries solve on FP64 factors, a whole
+    number >= 1; None: cudss.STAGNATION_FP64_AFTER (2). Refused with any
+    other refinement. Exploration only, as "stagnation" is.
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -2187,12 +2241,13 @@ def run(
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
     asked = linear_solver
-    check_linear_settings(system, linear_solver, factor_dtype, refine, pivot, symmetric)
+    lazy = (analysis_gate, pattern_pad, stagnation_fp64_after)
+    check_linear_settings(system, linear_solver, factor_dtype, refine, pivot, symmetric, *lazy)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
     used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
-    check_cudss_factors(used, factor_dtype, refine, pivot, symmetric)
-    say(linear_solve_line(system, asked, used, factor_dtype, refine, pivot, symmetric))
+    check_cudss_factors(used, factor_dtype, refine, pivot, symmetric, *lazy)
+    say(linear_solve_line(system, asked, used, factor_dtype, refine, pivot, symmetric, *lazy))
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.
@@ -2214,14 +2269,14 @@ def run(
     resumed = check_start(system, start) if start is not None else None
     run_state = {"last": start, "attempt": None}
     try:
-        with cudss_factors(factor_dtype, refine, pivot, symmetric) as label:
+        with cudss_factors(factor_dtype, refine, pivot, symmetric, *lazy) as label:
             if used in CUDSS_METHODS and label != "FP64 factors, no refinement":
                 say(f'linear solver "{used}": {label}')
             _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)
             if used in CUDSS_METHODS:
-                summary = cudss_refinement_summary()
-                if summary is not None:
-                    say(f'linear solver "{used}": {summary}')
+                for summary in (cudss_refinement_summary(), cudss_gate_summary()):
+                    if summary is not None:
+                        say(f'linear solver "{used}": {summary}')
     except BaseException as exc:
         # Every exit that is not a normal end hands back the last converged
         # State and what the run had, and the exception goes on.

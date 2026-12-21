@@ -1,7 +1,7 @@
 """The analysis gate and padding of "cudss-lazy" (cudss.ANALYSIS_GATE,
 cudss.PATTERN_PAD; cudss_reuse.LazyCudssSolver) and the count of
-refine="stagnation" (cudss.STAGNATION_FP64_AFTER), as choices of a run's
-block (warp_linear.cudss_factors).
+refine="stagnation" (cudss.STAGNATION_FP64_AFTER), as keys of a run:
+`analysis_gate`, `pattern_pad` and `stagnation_fp64_after`.
 
 What is covered:
 
@@ -14,6 +14,8 @@ What is covered:
                 factors after that many failed attempts
     gradients   refused while a gate or a padding is in force, and several
                 right-hand sides on factors made with one
+    presets     a key given over a preset, a registered preset and the
+                command line are checked as the others are
     gate 0      (GPU) the defaults load the same pattern and the same
                 matrix as the lazy rule did before the gate, to the last
                 bit, and solve to the same bits in cuDSS's deterministic
@@ -29,6 +31,8 @@ The CPU tests need no GPU package; the GPU ones need nvmath-python, CuPy and
 FEBIO_WARP_TEST_DEVICE=cuda:N.
 """
 
+import contextlib
+import io
 import pathlib
 import unittest
 import warnings
@@ -40,6 +44,13 @@ import warp.sparse
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 from test_cudss_failure import forget_solvers, needs_cudss
 
+from febio_warp.__main__ import main
+from febio_warp.analysis.choices import (
+    _unregister_linear_preset,
+    expand,
+    linear_settings,
+    register_linear_preset,
+)
 from febio_warp.solvers.linear import cudss
 from febio_warp.solvers.linear.warp_linear import check_cudss_factors, cudss_factors
 
@@ -156,6 +167,47 @@ class ARunsBlock(unittest.TestCase):
                 cudss.refuse_many_without_pivoting(owner(gate, pad))
             with self.assertRaises(cudss.CudssNumericalError):
                 cudss.refuse_gradient_without_pivoting("a sensitivity", owner(gate, pad))
+
+
+class Presets(unittest.TestCase):
+    """Run anywhere: the gated presets and the keys beside a preset."""
+
+    def test_a_key_over_a_preset(self):
+        settings = linear_settings("fp64-lazy", {"analysis_gate": 0.05})
+        self.assertEqual(settings.overrides, (("analysis_gate", 0.05),))
+        settings.check_factors("newton")
+        with self.assertRaisesRegex(ValueError, '"cudss-lazy"'):
+            linear_settings("fp64", {"analysis_gate": 0.05}).check_factors("newton")
+        with self.assertRaisesRegex(ValueError, "stagnation"):
+            linear_settings("fp32-refine1", {"stagnation_fp64_after": 3}).check_factors("newton")
+        linear_settings("fp32-stagnation-symmetric", {"stagnation_fp64_after": 3}).check_factors("newton")
+        with self.assertRaises(ValueError):
+            linear_settings("fp64-lazy", {"pattern_pad": "all"})
+        with self.assertRaises(ValueError):
+            linear_settings(None, {"stagnation_fp64_after": 0})
+
+    def test_a_registered_preset_is_checked(self):
+        self.addCleanup(_unregister_linear_preset, "gatetest-screen")
+        with self.assertRaisesRegex(ValueError, '"cudss-lazy"'):
+            register_linear_preset(
+                "gatetest-screen", "fp64", {"analysis_gate": 0.2}, status="exploration only", when="a test"
+            )
+        register_linear_preset(
+            "gatetest-screen", "fp64-lazy", {"analysis_gate": 0.2}, status="exploration only", when="a test"
+        )
+        self.assertEqual(expand("gatetest-screen")["analysis_gate"], 0.2)
+
+    def test_the_command_line_refuses_a_gate_without_cudss_lazy(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["run", str(PRESSURE), "--linear-solver", "direct", "--analysis-gate", "0.1"])
+        self.assertEqual(code, 2)
+        self.assertIn('"cudss-lazy"', out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["run", str(PRESSURE), "--linear-preset", "fp64", "--stagnation-fp64-after", "3"])
+        self.assertEqual(code, 2)
+        self.assertIn("stagnation", out.getvalue())
 
 
 # -- on a GPU ------------------------------------------------------------------
