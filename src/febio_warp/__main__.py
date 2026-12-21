@@ -177,6 +177,8 @@ def main(argv=None):
                 'fp64-lazy: "cudss-lazy" on the "neighbours" contact pattern, FP64 factors. fp32-copy-fp64-refine: '
                 "the same with FP32 factors and one FP64 refinement, for exploration. fp32-copy-fp64-auto: the "
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
+                "fp32-copy-fp64-stagnation-symmetric: the same with LDL^T, refined until the row-wise backward error "
+                "stops improving, a stalled solve redone on FP64 factors; exploration only, no gradients. "
                 "--linear-solver, "
                 "--contact-pattern, --factor-dtype, --refine, --pivot and --symmetric given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one). Every option: docs/solver_options.md",
@@ -197,12 +199,15 @@ def main(argv=None):
             )
             p.add_argument(
                 "--refine",
-                type=lambda v: v if v == "auto" else int(v),
-                choices=[0, 1, "auto"],
+                type=lambda v: v if v in ("auto", "stagnation") else int(v),
+                choices=[0, 1, "auto", "stagnation"],
                 default=None,
                 help="steps of refinement with a float64 residual after every cuDSS back-solve, or auto with "
                 "float32 factors: refined until the forward error estimate is within 1e-6, and float64 factors "
-                "for the rest of the run where the refinement stalls (default: the run file's, else 1 with "
+                "for the rest of the run where the refinement stalls, or stagnation with float32 factors: refined "
+                "until the row-wise backward error stops improving, a stalled solve redone on float64 factors, "
+                "the retries of a failed time step on float64 factors; exploration only, no gradients (default: the "
+                "run file's, else 1 with "
                 "float32 factors and 0 with float64)",
             )
             p.add_argument(

@@ -156,7 +156,7 @@ def registered_precision(method: str) -> tuple | None:
     refine = getattr(factory, "refine", None)
     if refine is None:
         refine = cudss.default_refine(factor_dtype)
-    if refine != "auto" and (isinstance(refine, bool) or not isinstance(refine, int) or refine < 0):
+    if refine not in cudss.REFINE_RULES and (isinstance(refine, bool) or not isinstance(refine, int) or refine < 0):
         raise ValueError(
             f'the registered linear solver {method!r} declares refine={refine!r}; it is a count of steps or "auto"'
         )
@@ -579,6 +579,48 @@ def _drop_fallen_back_solvers() -> None:
         drop = getattr(factory, "drop_fallen_back", None)
         if callable(drop):
             drop()
+
+
+def _drop_run_solvers(cudss, factor_dtype: str) -> None:
+    """Drop the cuDSS solvers the run in progress made and keeps, in
+    cudss.py's cache and cudss_reuse.py's, whose factors are of
+    `factor_dtype`."""
+    import sys
+
+    run = cudss.current_run()
+    caches = [cudss._SOLVERS]
+    reuse = sys.modules.get(__package__ + ".cudss_reuse")
+    if reuse is not None:
+        caches.append(reuse._SOLVERS)
+    for solvers in caches:
+        for solver in list(solvers.values()):
+            if getattr(solver, "run", None) is run and getattr(solver, "factor_dtype", None) == factor_dtype:
+                cudss.discard(solver, solvers)
+
+
+def cudss_attempt_failed(reason: str) -> None:
+    """A time step attempt failed and is about to be retried (analysis/steps.py):
+    with refine="stagnation" on FP32 factors the retries of that step solve
+    on FP64 factors (cudss.attempt_failed), and the FP32 solvers the run
+    keeps are dropped, so that the retries make one FP64 solver per
+    pattern, analysed once and kept until the step converges. Nothing where
+    no cuDSS module was imported, or for any other setting."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    if cudss is not None and cudss.attempt_failed(reason):
+        _drop_run_solvers(cudss, "float32")
+
+
+def cudss_step_converged() -> None:
+    """A time step converged (analysis/steps.py): where its retries were on
+    FP64 factors (cudss.step_converged), the FP64 solvers the run made for
+    them are dropped, so that the next step solves on FP32 factors again."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    if cudss is not None and cudss.step_converged():
+        _drop_run_solvers(cudss, "float64")
 
 
 def cudss_refinement_summary() -> str | None:

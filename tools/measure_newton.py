@@ -98,7 +98,12 @@ def main(argv=None):
     parser.add_argument("--linear-preset", default=None, choices=list(LINEAR_PRESETS))
     parser.add_argument("--contact-pattern", default=None, choices=list(choice("contact_pattern").values))
     parser.add_argument("--factor-dtype", default=None, choices=["float64", "float32"])
-    parser.add_argument("--refine", type=lambda v: v if v == "auto" else int(v), default=None, choices=[0, 1, "auto"])
+    parser.add_argument(
+        "--refine",
+        type=lambda v: v if v in ("auto", "stagnation") else int(v),
+        default=None,
+        choices=[0, 1, "auto", "stagnation"],
+    )
     parser.add_argument("--save", default=None)
     parser.add_argument("--log", action="store_true")
     args = parser.parse_args(argv)

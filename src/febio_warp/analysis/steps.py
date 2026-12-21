@@ -98,8 +98,10 @@ from ..solvers.linear.warp_linear import (
     CUDSS_METHODS,
     check_available,
     check_cudss_factors,
+    cudss_attempt_failed,
     cudss_factors,
     cudss_refinement_summary,
+    cudss_step_converged,
     is_registered,
     registered_precision,
     resolve,
@@ -2138,7 +2140,10 @@ def run(
     solver ("float64", or "float32" for exploration) and the steps of
     refinement with an FP64 residual of every back-solve (0 or 1, or "auto"
     with "float32": refined until the forward error estimate is within 1e-6,
-    and FP64 factors for the rest of the run where the refinement stalls), for the
+    and FP64 factors for the rest of the run where the refinement stalls; or
+    "stagnation" with "float32": refined until the row-wise backward error stops
+    improving, a stalled solve redone on FP64 factors, and the retries of a
+    failed time step on FP64 factors; gradients refused), for the
     solves of this run, held for the run only (warp_linear.cudss_factors;
     solvers/linear/cudss.py, RunOptions). None keeps the setting in force,
     the module's FACTOR_DTYPE and REFINE outside another run: "float64"
@@ -2430,6 +2435,8 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 roll_back(system)
                 rest.append(at_rest(err))
                 if controller is not None and controller.retries < controller.max_retries:
+                    # refine="stagnation": the retries of this time step on FP64 factors.
+                    cudss_attempt_failed(str(err))
                     dt = controller.retry(dt)
                     counts.retries += 1
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
@@ -2459,6 +2466,8 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 raise
             counts.iterations += STATS["iterations"] - before
             run_state["attempt"] = None
+            # refine="stagnation": back to FP32 factors after retries on FP64.
+            cudss_step_converged()
             rest = []
             if first_time_step:
                 first_time_step = False

@@ -11,9 +11,7 @@ A run file is TOML::
     device = "auto"  # Warp's default device: the first GPU, else the CPU
     linear_solver = "auto"  # over the linear preset's; --linear-solver
     factor_dtype = "float64"  # "float32": FP32 factors of a cuDSS solver, for exploration; --factor-dtype
-    refine = (
-        0  # refinement in FP64 of every cuDSS back-solve: 0, 1 or "auto" (float32); unset: 1 with float32; --refine
-    )
+    refine = 0  # refinement in FP64 of every cuDSS back-solve: 0, 1, "auto" or "stagnation" (float32); unset: 1 with float32; --refine
     pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, exploration only (no gradients); --pivot
     symmetric = false  # true: cuDSS's LDL^T, for a model with a symmetric stiffness; --symmetric
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
@@ -232,8 +230,8 @@ def load(path) -> RunFile:
             raise RunFileError(f"{path}: {name} must be a string")
     if "factor_dtype" in data and data["factor_dtype"] not in ("float64", "float32"):
         raise RunFileError(f'{path}: factor_dtype must be "float64" or "float32"')
-    if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1, "auto")):
-        raise RunFileError(f'{path}: refine must be 0, 1 or "auto"')
+    if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1, "auto", "stagnation")):
+        raise RunFileError(f'{path}: refine must be 0, 1, "auto" or "stagnation"')
     if "pivot" in data:
         from .solvers.linear.cudss import check_pivot
 

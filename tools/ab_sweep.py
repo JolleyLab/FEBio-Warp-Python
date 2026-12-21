@@ -38,7 +38,7 @@ run
     cuDSS's analysis, the guard's counters (refined solves, check failures,
     perturbed factorizations, rowwise_max, near_misses, and for FP32 factors
     the refinement's contraction_max and slow_refinements, and with
-    refine="auto" its steps, step_ratio_max and fallbacks), how the run stopped
+    refine="auto" its steps, step_ratio_max and fallbacks, with "stagnation" its solves and stalls), how the run stopped
     if it did, and the end state: its norm, largest |u| and a hash, and the
     displacement itself in `A.states/<input>.npz`, for `compare`. The record
     names the commit, the versions and the run choices, and for each input
@@ -110,6 +110,10 @@ GUARD = (
     "auto_steps",
     "fallbacks",
     "step_ratio_max",
+    "stagnation_solves",
+    "stagnation_contraction_stalls",
+    "stagnation_residual_stalls",
+    "stagnation_attempt_fallbacks",
 )
 #: The guard's counters that are measures, not counts: the table gives the largest, and they move in their last
 #: digits from run to run, so an input is not listed for them.

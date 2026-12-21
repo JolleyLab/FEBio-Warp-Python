@@ -5,7 +5,7 @@ the linear solve, beside the physics preset.
 
     expand      each name gives its six settings, as a new dict, each with
                 cuDSS's own pivoting ("AUTO") and the general type
-                (symmetric False); "fp64" is
+                (symmetric False) but the one named symmetric; "fp64" is
                 "auto", which runs on a CPU; an unknown name is refused
     precedence  the physics preset < the linear preset < a setting given by
                 itself; a precision given over a preset brings its own
@@ -69,7 +69,16 @@ def has_cudss_here() -> bool:
 
 class Expand(unittest.TestCase):
     def test_the_table(self):
-        self.assertEqual(list(LINEAR_PRESETS), ["fp64", "fp64-lazy", "fp32-copy-fp64-refine", "fp32-copy-fp64-auto"])
+        self.assertEqual(
+            list(LINEAR_PRESETS),
+            [
+                "fp64",
+                "fp64-lazy",
+                "fp32-copy-fp64-refine",
+                "fp32-copy-fp64-auto",
+                "fp32-copy-fp64-stagnation-symmetric",
+            ],
+        )
         self.assertEqual(
             expand("fp64"),
             {
@@ -112,6 +121,17 @@ class Expand(unittest.TestCase):
                 "refine": "auto",
                 "pivot": "AUTO",
                 "symmetric": False,
+            },
+        )
+        self.assertEqual(
+            expand("fp32-copy-fp64-stagnation-symmetric"),
+            {
+                "linear_solver": "cudss-lazy",
+                "contact_pattern": "neighbours",
+                "factor_dtype": "float32",
+                "refine": "stagnation",
+                "pivot": "AUTO",
+                "symmetric": True,
             },
         )
         for name in LINEAR_PRESETS:
@@ -182,14 +202,15 @@ class Precedence(unittest.TestCase):
 
     def test_the_symmetric_type_given_over_the_preset(self):
         """symmetric is given by itself over any preset, named among the
-        overrides, and passed to run; every preset has False; without a
+        overrides, and passed to run; every preset but the one named
+        symmetric has False; without a
         preset it is None (not given)."""
         settings = linear_settings("fp32-copy-fp64-refine", {"symmetric": True})
         self.assertIs(settings.symmetric, True)
         self.assertEqual(settings.overrides, (("symmetric", True),))
         self.assertIs(settings.run_arguments()["symmetric"], True)
         for name in LINEAR_PRESETS:
-            self.assertIs(linear_settings(name).symmetric, False)
+            self.assertIs(linear_settings(name).symmetric, name == "fp32-copy-fp64-stagnation-symmetric")
         self.assertIsNone(linear_settings(None).symmetric)
         self.assertIs(linear_settings(None, {"symmetric": True}).run_arguments()["symmetric"], True)
 
