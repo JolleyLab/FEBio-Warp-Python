@@ -120,51 +120,82 @@ class TripletRefillTests(unittest.TestCase):
                 _assert_same(self, dest, ref)
 
 
+def _moved(rng, n, rows, cols):
+    """The triplets with one moved to a column its row has none in: a new
+    pattern with the same block count."""
+    cols = cols.copy()
+    for k in rng.permutation(rows.shape[0]):
+        free = sorted(set(range(n)) - set(cols[rows == rows[k]].tolist()))
+        if free and np.count_nonzero((rows == rows[k]) & (cols == cols[k])) == 1:
+            cols[k] = free[0]
+            return cols
+    raise AssertionError("no triplet to move")
+
+
 class SumRefillTests(unittest.TestCase):
-    def test_sum(self):
+    def check(self, device, tagged):
         """A + K1 + K2 through the map equals bsr_copy and bsr_axpy, with
         blocks in A only, K only and both, and signed zeros, as the Ks'
-        values change and their patterns move."""
+        values change and their patterns move: to other block counts, and
+        to the same count with one block moved, which only the tag (a K a
+        TripletRefill built) or the comparison on the device (any other K)
+        tells."""
         rng = np.random.default_rng(11)
+        n = 15
+        rows, cols = _triplets(rng, n, 120)
+        A = wps.bsr_zeros(n, n, block_type=mat33d, device=device)
+        a_map = wps.bsr_set_from_triplets(
+            A,
+            wp.array(rows, device=device),
+            wp.array(cols, device=device),
+            wp.array(_values(rng, 120), dtype=mat33d, device=device),
+            prune_numerical_zeros=False,
+            build_mapping=True,
+        )
+        A.nnz_sync()
+        sums = SumRefill(device)
+        Ks = [TripletRefill(device), TripletRefill(device)]
+        K_dest = [wps.bsr_zeros(n, n, block_type=mat33d, device=device) for _ in Ks]
+        patterns = [[_triplets(rng, n, 60) for _ in Ks]]
+        patterns.append([(r, _moved(rng, n, r, c)) for r, c in patterns[0]])
+        patterns.append([_triplets(rng, n, 80) for _ in Ks])
+        held = []
+        for host in patterns:
+            trip = [(wp.array(r, device=device), wp.array(c, device=device)) for r, c in host]
+            for _ in range(3):
+                wps.bsr_set_from_mapped_values(A, a_map, wp.array(_values(rng, 120), dtype=mat33d, device=device))
+                for refill, dest, (r, c) in zip(Ks, K_dest, trip):
+                    v = wp.array(_values(rng, r.shape[0]), dtype=mat33d, device=device)
+                    if tagged:
+                        refill.fill(dest, r, c, v)
+                    else:
+                        wps.bsr_set_from_triplets(dest, r, c, v, prune_numerical_zeros=False)
+                        dest.nnz_sync()
+                total = sums.total(A, K_dest)
+                ref = wps.bsr_copy(A)
+                for K in K_dest:
+                    wps.bsr_axpy(K, ref)
+                _assert_same(self, total, ref)
+                held.append((total, _bits(total)))
+        self.assertEqual(sums.builds, 3)
+        self.assertEqual(sums.refills, 6)
+        # Tagged, no pattern is read back; untagged, each call that passes the
+        # host's checks compares on the device (the moved block's included).
+        self.assertEqual(sums.compares, 0 if tagged else 7)
+        # A matrix returned earlier is not written by a later refill.
+        for total, bits in held:
+            for a, b in zip(_bits(total), bits):
+                self.assertTrue(np.array_equal(a, b))
+
+    def test_sum_of_refilled_matrices(self):
         for device in DEVICES:
             with self.subTest(device=device):
-                n = 15
-                rows, cols = _triplets(rng, n, 120)
-                A = wps.bsr_zeros(n, n, block_type=mat33d, device=device)
-                a_map = wps.bsr_set_from_triplets(
-                    A,
-                    wp.array(rows, device=device),
-                    wp.array(cols, device=device),
-                    wp.array(_values(rng, 120), dtype=mat33d, device=device),
-                    prune_numerical_zeros=False,
-                    build_mapping=True,
-                )
-                A.nnz_sync()
-                sums = SumRefill(device)
-                Ks = [TripletRefill(device), TripletRefill(device)]
-                K_dest = [wps.bsr_zeros(n, n, block_type=mat33d, device=device) for _ in Ks]
-                held = []
-                for pattern in range(3):
-                    trip = [_triplets(rng, n, 60 + 10 * pattern) for _ in Ks]
-                    trip = [(wp.array(r, device=device), wp.array(c, device=device)) for r, c in trip]
-                    for _ in range(3):
-                        wps.bsr_set_from_mapped_values(
-                            A, a_map, wp.array(_values(rng, 120), dtype=mat33d, device=device)
-                        )
-                        for refill, dest, (r, c) in zip(Ks, K_dest, trip):
-                            refill.fill(dest, r, c, wp.array(_values(rng, r.shape[0]), dtype=mat33d, device=device))
-                        total = sums.total(A, K_dest)
-                        ref = wps.bsr_copy(A)
-                        for K in K_dest:
-                            wps.bsr_axpy(K, ref)
-                        _assert_same(self, total, ref)
-                        held.append((total, _bits(total)))
-                self.assertEqual(sums.builds, 3)
-                self.assertEqual(sums.refills, 6)
-                # A matrix returned earlier is not written by a later refill.
-                for total, bits in held:
-                    for a, b in zip(_bits(total), bits):
-                        self.assertTrue(np.array_equal(a, b))
+                self.check(device, True)
+
+    def test_sum_of_other_matrices(self):
+        for device in DEVICES:
+            with self.subTest(device=device):
+                self.check(device, False)
 
 
 if __name__ == "__main__":

@@ -967,7 +967,10 @@ class MappedTangentTests(unittest.TestCase):
             self.at(nodes)
             for project in (False, True):
                 K = self.cp.hessian_bsr(project=project, dest=K)
-                for a, b in zip(_bits(K), _bits(self.cp.hessian_bsr(project=project))):
+                fresh = self.cp.hessian_bsr(project=project)
+                # The block count on the host, without a read where K is mapped.
+                self.assertEqual(self.cp.nnz_of(K), fresh.nnz_sync())
+                for a, b in zip(_bits(K), _bits(fresh)):
                     np.testing.assert_array_equal(a, b)
         refill = self.cp._refills[id(K)][1]
         self.assertGreater(refill.refills, 0)

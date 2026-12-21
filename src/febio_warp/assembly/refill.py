@@ -25,10 +25,13 @@ built from, at the cost of one host read, the one `nnz_sync` of the
 unmapped path.
 
 `SumRefill` is the sum's part: for every block of the sum, the block of the
-structural matrix and of each contact matrix it takes, or none. Whether the
-contact matrices' patterns hold is found on the device (their offsets and
-columns against those the map was built from), with one host read in place
-of the `nnz_sync` of the unmapped sum, so any contact term is served. Its refill
+structural matrix and of each contact matrix it takes, or none. A contact
+matrix a `TripletRefill` built carries the tag of that build
+(`pattern_tag`), new at every build and kept while the values are refilled,
+so its pattern is known to hold without a host read; any other contact
+matrix is compared on the device (offsets and columns against those the map
+was built from), with one host read in place of the `nnz_sync` of the
+unmapped sum, so any contact term is served. Its refill
 repeats what `bsr_copy` and `bsr_axpy(K, total)` do to a block: `bsr_axpy`
 zeroes the sum and adds beta * y, then alpha * x, with alpha = beta = 1, so a
 block is (0 + y) + x, and 0 + y is y but for the sign of a zero, which the
@@ -38,12 +41,40 @@ matrix a caller holds (the factors of a reformation, an adjoint solve) is
 never written again.
 """
 
+import itertools
 import weakref
 
 import warp as wp
 import warp.sparse as wps
 
 mat33d = wp.mat33d
+
+
+#: Tags of the patterns TripletRefill builds: a matrix it builds gets a new one,
+#: kept while it refills the values, so that SumRefill can tell a pattern that
+#: holds without reading the device. By id, with a weak reference to the matrix
+#: (a Warp struct takes no attribute of ours), dropped with it.
+_TAGS = itertools.count(1)
+_tag_of = {}
+
+
+def _set_tag(M, tag) -> None:
+    key = id(M)
+    held = _tag_of.get(key)
+    if held is None or held[0]() is not M:
+        weakref.finalize(M, _tag_of.pop, key, None)
+    _tag_of[key] = (weakref.ref(M), tag)
+
+
+def pattern_tag(M):
+    """The tag of the last pattern a TripletRefill built into M, or None."""
+    held = _tag_of.get(id(M))
+    return held[1] if held is not None and held[0]() is M else None
+
+
+def forget_pattern(M) -> None:
+    """For a pattern written into M by other means than a TripletRefill."""
+    _tag_of.pop(id(M), None)
 
 
 @wp.kernel
@@ -155,6 +186,7 @@ class TripletRefill:
                 self._differs = wp.zeros(1, dtype=wp.int32, device=self.device)
         self._key = key
         self._dest = weakref.ref(dest)
+        _set_tag(dest, next(_TAGS))
         self.builds += 1
         return nnz
 
@@ -253,6 +285,8 @@ class SumRefill:
         self._differs = wp.zeros(1, dtype=wp.int32, device=device)
         self.builds = 0
         self.refills = 0
+        #: Calls that compared a pattern on the device (an untagged K).
+        self.compares = 0
 
     def invalidate(self) -> None:
         self._pattern = None
@@ -260,11 +294,19 @@ class SumRefill:
     def _holds(self, A, Ks) -> bool:
         if self._pattern is None or A is not self._A or len(Ks) != len(self._K_patterns):
             return False
-        for K, (nnz, offsets, _columns) in zip(Ks, self._K_patterns):
-            if K.nrow != offsets.shape[0] - 1 or K.nnz != nnz or K.row_counts is not None:
+        for K, (tag, nnz, nrow, _offsets, _columns) in zip(Ks, self._K_patterns):
+            if K.nrow != nrow or K.nnz != nnz or K.row_counts is not None:
                 return False
+            if tag is not None and pattern_tag(K) != tag:
+                return False
+        # A K built by a TripletRefill holds while its tag does; any other
+        # is compared with the pattern kept, on the device (one host read).
+        untagged = [(K, p) for K, p in zip(Ks, self._K_patterns) if p[0] is None]
+        if not untagged:
+            return True
+        self.compares += 1
         self._differs.zero_()
-        for K, (nnz, offsets, columns) in zip(Ks, self._K_patterns):
+        for K, (_tag, nnz, _nrow, offsets, columns) in untagged:
             wp.launch(
                 _array_differs,
                 dim=offsets.shape[0],
@@ -296,9 +338,7 @@ class SumRefill:
             self._present = wp.zeros(max(nnz, 1), dtype=wp.int32, device=self.device)
             self._A_index = self._positions(A)
             self._K_index = [self._positions(K) for K in Ks]
-            self._K_patterns = [
-                (K.nnz, wp.clone(K.offsets[: K.nrow + 1]), wp.clone(K.columns[: K.nnz]) if K.nnz else None) for K in Ks
-            ]
+            self._K_patterns = [self._kept_pattern(K) for K in Ks]
             self.builds += 1
             return total
         nnz = self._pattern.nnz
@@ -317,6 +357,16 @@ class SumRefill:
             )
         self.refills += 1
         return out
+
+    @staticmethod
+    def _kept_pattern(K):
+        """(tag, nnz, nrow, offsets, columns): a tagged K is known by its tag,
+        any other by a copy of its pattern."""
+        tag = pattern_tag(K)
+        if tag is not None:
+            return tag, K.nnz, K.nrow, None, None
+        columns = wp.clone(K.columns[: K.nnz]) if K.nnz else None
+        return None, K.nnz, K.nrow, wp.clone(K.offsets[: K.nrow + 1]), columns
 
     def _positions(self, src):
         P = self._pattern

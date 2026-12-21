@@ -55,7 +55,7 @@ import numpy as np
 import warp as wp
 import warp.sparse as wps
 
-from ..assembly.refill import TripletRefill
+from ..assembly.refill import TripletRefill, forget_pattern
 from .points import ContactPoints
 from .search import PairSearch, interpolate_points, scatter_to_nodes
 
@@ -747,7 +747,17 @@ class ContactPotential:
             count=self._trip_count,
             prune_numerical_zeros=s.skin <= 0.0,
         )
+        forget_pattern(dest)  # a pattern no map knows (assembly/refill.py)
         return dest
+
+    def nnz_of(self, K) -> int:
+        """The block count of K after `hessian_bsr(dest=K)`: on the host where
+        K went through the map (its build read it, a refill keeps it), read
+        from the device otherwise."""
+        held = self._refills.get(id(K))
+        if held is not None and held[0]() is K:
+            return K.nnz
+        return K.nnz_sync()
 
     def min_distance(self, node_x: wp.array) -> float:
         """Smallest effective pair distance over the current pair list (r_min guard)."""

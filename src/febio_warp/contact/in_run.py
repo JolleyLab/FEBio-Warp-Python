@@ -558,7 +558,7 @@ class ContactPotentialInRun(Term):
             return None
         self.potential.search.update_points(self.x)
         self._K = K = self.potential.hessian_bsr(dest=self._K)
-        nnz = K.nnz_sync()
+        nnz = self.potential.nnz_of(K)
         if nnz == 0:
             return None
         wp.launch(
@@ -583,7 +583,7 @@ class ContactPotentialInRun(Term):
             return
         self.potential.search.update_points(self.x)
         self._K_unmasked = K = self.potential.hessian_bsr(dest=self._K_unmasked)
-        if K.nnz_sync() == 0:
+        if self.potential.nnz_of(K) == 0:
             return
         warp.sparse.bsr_mv(K, x, y, alpha=alpha, beta=1.0)
 
