@@ -16,7 +16,7 @@ import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.steps import build_system, run
-from febio_warp.contact import in_run
+from febio_warp.contact import in_run, intersections
 from febio_warp.contact.intersections import FacetIntersections
 from febio_warp.contact.points import quad_facet_points, quad_facet_points_by_size, quad_points_per_edge
 from febio_warp.io import read_feb
@@ -129,6 +129,111 @@ class FacetIntersectionTests(unittest.TestCase):
         tilted[:, 2] = (upper[:, 0] - 2.87) * 0.4
         crossing = self.count(np.concatenate([grid, tilted]), both)
         self.assertGreater(crossing, n)
+
+
+@wp.kernel
+def _every_pair(x: wp.array(dtype=wp.vec3d), tri: wp.array(dtype=wp.vec3i), hits: wp.array(dtype=int)):
+    """hits[i] = triangles j > i that share no node with i and cross it,
+    by testing every pair: the reference for the search's candidates."""
+    i = wp.tid()
+    ti = tri[i]
+    n = int(0)
+    for j in range(i + 1, tri.shape[0]):
+        tj = tri[j]
+        shared = False
+        for a in range(3):
+            for b in range(3):
+                if ti[a] == tj[b]:
+                    shared = True
+        if not shared:
+            if intersections.triangles_cross(x[ti[0]], x[ti[1]], x[ti[2]], x[tj[0]], x[tj[1]], x[tj[2]]):
+                n += 1
+    hits[i] = n
+
+
+class SearchAgainstEveryPairTests(unittest.TestCase):
+    """The search finds the same crossings, triangle by triangle, as a test of
+    every pair with the same crossing function. Every mesh here has crossings,
+    so agreement is not agreement on zeros."""
+
+    def compare(self, nodes, triangles, calls=1, scales=None):
+        check = FacetIntersections(np.asarray(triangles), DEVICE)
+        reference = wp.zeros(check.n, dtype=int, device=DEVICE)
+        # Later calls at moved positions, as in a run; the grid's cell is set at the first.
+        for scale in scales or [1.0 + 0.3 * k for k in range(calls)]:
+            x = wp.array(np.asarray(nodes, dtype=np.float64) * scale, dtype=wp.vec3d, device=DEVICE)
+            wp.launch(_every_pair, dim=check.n, inputs=[x, check.tri], outputs=[reference], device=DEVICE)
+            found = check.per_triangle(x)
+            want = reference.numpy()
+            self.assertGreater(want.sum(), 0)
+            np.testing.assert_array_equal(found, want)
+            self.assertEqual(check.count(x), int(want.sum()))
+
+    def test_a_soup_of_triangles_of_mixed_sizes(self):
+        """Many small triangles and a few up to 40 times larger, in one box:
+        a search radius set by one triangle's size must still find the
+        crossings of the others."""
+        rng = np.random.default_rng(7)
+        corners = []
+        for size in [0.05] * 400 + [0.5] * 40 + [2.0] * 5:
+            centre = rng.uniform(0.0, 3.0, 3)
+            corners.append(centre + rng.normal(0.0, size, (3, 3)))
+        nodes = np.concatenate(corners)
+        triangles = np.arange(len(nodes)).reshape(-1, 3)
+        self.compare(nodes, triangles, calls=3)
+
+    def test_the_size_changes_after_the_first_call(self):
+        """The cell of the grid is set at the first call. A crimp and a
+        deployment change a mesh's size many times over: twenty times larger,
+        then twenty times smaller than at the first call, the crossings are
+        the same as a test of every pair."""
+        rng = np.random.default_rng(11)
+        corners = [rng.uniform(0.0, 3.0, 3) + rng.normal(0.0, 0.2, (3, 3)) for _ in range(300)]
+        nodes = np.concatenate(corners)
+        self.compare(nodes, np.arange(len(nodes)).reshape(-1, 3), scales=[1.0, 20.0, 0.05, 1.0])
+
+    def test_crossings_at_the_reach_bound(self):
+        """Pairs of slivers whose centroids are as far apart as two crossing
+        triangles can be, nearly: the tip of one passes through the other
+        just short of that one's tip, the two pointing away from each other
+        (centroid distance 0.9925 to 0.99993 of the sum of the reaches). The
+        search may reject a pair on that distance and must keep these."""
+        nodes, triangles = [], []
+        length, width = 10.0, 1e-3
+        for k, (eps, drop) in enumerate([(e, d) for e in (1e-1, 1e-2, 1e-3) for d in (1e-6, 1e-8)]):
+            shift = np.array([0.0, 3.0 * k, 0.0])
+            t = (eps / 2) / (length + eps)  # the second's edges meet the first's plane at x = length - eps / 2
+            rise = drop * (1 / t - 1)
+            a = [[0.0, -width, 0.0], [0.0, width, 0.0], [length, 0.0, 0.0]]
+            b = [[length - eps, 0.0, -drop], [2 * length, -width / 4, rise], [2 * length, width / 4, rise]]
+            base = len(nodes)
+            nodes += [np.array(p) + shift for p in a + b]
+            triangles += [[base, base + 1, base + 2], [base + 3, base + 4, base + 5]]
+        check = FacetIntersections(np.array(triangles), DEVICE)
+        self.assertEqual(check.count(wp.array(np.array(nodes), dtype=wp.vec3d, device=DEVICE)), 6)
+        self.compare(np.array(nodes), np.array(triangles))
+
+    def test_two_plates_with_shared_nodes(self):
+        """Neighbors that share nodes are never tested; plates of different
+        sizes cross along a line."""
+
+        def plate(n, h, origin):
+            g = np.array([[i * h, j * h, 0.0] for i in range(n + 1) for j in range(n + 1)]) + origin
+            q = np.array(
+                [
+                    [i * (n + 1) + j, (i + 1) * (n + 1) + j, (i + 1) * (n + 1) + j + 1, i * (n + 1) + j + 1]
+                    for i in range(n)
+                    for j in range(n)
+                ]
+            )
+            return g, np.concatenate([q[:, :3], q[:, [0, 2, 3]]])
+
+        fine, t_fine = plate(30, 0.1, [0.0, 0.0, 0.0])
+        coarse, t_coarse = plate(3, 1.1, [0.07, 0.11, 0.0])
+        coarse[:, 2] = (coarse[:, 0] - 1.537) * 0.7  # tilted through the fine plate
+        nodes = np.concatenate([fine, coarse])
+        triangles = np.concatenate([t_fine, t_coarse + len(fine)])
+        self.compare(nodes, triangles, calls=2)
 
 
 class InRunTests(unittest.TestCase):

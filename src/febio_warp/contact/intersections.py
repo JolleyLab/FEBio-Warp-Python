@@ -35,8 +35,8 @@ How Warp is used
     Each facet is one or two triangles. A `wp.HashGrid` in double precision
     on the triangle centroids gives the candidates (two triangles can only
     intersect if their centroids are closer than the sum of their reaches),
-    and a kernel in double precision tests the six edges of each pair. One
-    launch and one host read per call.
+    and a kernel in double precision tests the six edges of each pair that
+    is close enough. One host read per call.
 """
 
 from __future__ import annotations
@@ -53,17 +53,20 @@ def _centroids(
     x: wp.array(dtype=vec3d),
     tri: wp.array(dtype=wp.vec3i),
     centroid: wp.array(dtype=vec3d),
+    own: wp.array(dtype=f64),
     reach: wp.array(dtype=f64),
 ):
-    """Centroid of each triangle, and the largest distance of a corner from
-    its centroid over all triangles."""
+    """Centroid of each triangle and its reach, the largest distance of a
+    corner from the centroid, and the largest reach over all triangles."""
     t = wp.tid()
     a = x[tri[t][0]]
     b = x[tri[t][1]]
     c = x[tri[t][2]]
     m = (a + b + c) / f64(3.0)
     centroid[t] = m
-    wp.atomic_max(reach, 0, wp.max(wp.length(a - m), wp.max(wp.length(b - m), wp.length(c - m))))
+    r = wp.max(wp.length(a - m), wp.max(wp.length(b - m), wp.length(c - m)))
+    own[t] = r
+    wp.atomic_max(reach, 0, r)
 
 
 @wp.func
@@ -104,27 +107,46 @@ def _count(
     x: wp.array(dtype=vec3d),
     tri: wp.array(dtype=wp.vec3i),
     centroid: wp.array(dtype=vec3d),
-    radius: f64,
+    own: wp.array(dtype=f64),
+    reach: wp.array(dtype=f64),
     hits: wp.array(dtype=int),
+    total: wp.array(dtype=int),
 ):
-    """hits[i] = triangles j > i that share no node with i and intersect it."""
+    """hits[i] = triangles j > i that share no node with i and intersect it;
+    total[0] += their sum.
+
+    Every point of a triangle is within its reach of its centroid, so two
+    triangles that intersect have centroids no farther apart than the sum of
+    their reaches. The query of triangle i covers its reach plus the largest
+    one, and a pair farther apart than its two reaches (with a margin far
+    above rounding) is skipped before the edge tests: both are necessary
+    conditions, so the count is the same as testing every pair."""
     i = wp.tid()
     ti = tri[i]
+    ci = centroid[i]
+    ri = own[i]
     n = int(0)
-    q = wp.hash_grid_query(grid, centroid[i], radius)
+    q = wp.hash_grid_query(grid, ci, ri + reach[0])
     j = int(0)
     while wp.hash_grid_query_next(q, j):
-        if j > i:
-            tj = tri[j]
-            shared = False
-            for a in range(3):
-                for b in range(3):
-                    if ti[a] == tj[b]:
-                        shared = True
-            if not shared:
-                if triangles_cross(x[ti[0]], x[ti[1]], x[ti[2]], x[tj[0]], x[tj[1]], x[tj[2]]):
-                    n += 1
+        if j <= i:
+            continue
+        bound = (ri + own[j]) * f64(1.0 + 1.0e-9)
+        d = centroid[j] - ci
+        if wp.dot(d, d) > bound * bound:
+            continue
+        tj = tri[j]
+        shared = False
+        for a in range(3):
+            for b in range(3):
+                if ti[a] == tj[b]:
+                    shared = True
+        if not shared:
+            if triangles_cross(x[ti[0]], x[ti[1]], x[ti[2]], x[tj[0]], x[tj[1]], x[tj[2]]):
+                n += 1
     hits[i] = n
+    if n > 0:
+        wp.atomic_add(total, 0, n)
 
 
 class FacetIntersections:
@@ -146,28 +168,50 @@ class FacetIntersections:
         self.device = device
         self.tri = wp.array(triangles, dtype=wp.vec3i, device=device)
         self.centroid = wp.zeros(self.n, dtype=vec3d, device=device)
+        self.own = wp.zeros(self.n, dtype=f64, device=device)
         self.reach = wp.zeros(1, dtype=f64, device=device)
         self.hits = wp.zeros(self.n, dtype=int, device=device)
+        self.total = wp.zeros(1, dtype=int, device=device)
         self.grid = wp.HashGrid(grid_dim, grid_dim, grid_dim, device=device, dtype=f64)
+        # The grid's cell size, set from the triangles at the first call and
+        # kept: the queries carry their own radius, so a cell size that no
+        # longer fits the deformed surface only costs time.
+        self.cell = 0.0
+
+    def _search(self, x: wp.array):
+        """Count into `hits` and `total` at positions `x`."""
+        self.reach.zero_()
+        self.total.zero_()
+        wp.launch(
+            _centroids,
+            dim=self.n,
+            inputs=[x, self.tri],
+            outputs=[self.centroid, self.own, self.reach],
+            device=self.device,
+        )
+        if self.cell <= 0.0:
+            self.cell = 2.0 * float(self.reach.numpy()[0])
+            if self.cell <= 0.0:  # every triangle a point: none can cross
+                self.hits.zero_()
+                self.cell = 0.0
+                return
+        self.grid.build(self.centroid, self.cell)
+        wp.launch(
+            _count,
+            dim=self.n,
+            inputs=[self.grid.id, x, self.tri, self.centroid, self.own, self.reach],
+            outputs=[self.hits, self.total],
+            device=self.device,
+        )
 
     def per_triangle(self, x: wp.array) -> np.ndarray:
         """For each triangle, how many triangles after it in the list
         intersect it at positions `x` (host array)."""
-        self.reach.zero_()
-        wp.launch(_centroids, dim=self.n, inputs=[x, self.tri], outputs=[self.centroid, self.reach], device=self.device)
-        radius = 2.0 * float(self.reach.numpy()[0]) * (1.0 + 1e-9)
-        if radius <= 0.0:
-            return np.zeros(self.n, dtype=int)
-        self.grid.build(self.centroid, radius)
-        wp.launch(
-            _count,
-            dim=self.n,
-            inputs=[self.grid.id, x, self.tri, self.centroid, f64(radius)],
-            outputs=[self.hits],
-            device=self.device,
-        )
+        self._search(x)
         return self.hits.numpy()
 
     def count(self, x: wp.array) -> int:
-        """The number of intersecting triangle pairs at positions `x`."""
-        return int(self.per_triangle(x).sum())
+        """The number of intersecting triangle pairs at positions `x`: one
+        host read."""
+        self._search(x)
+        return int(self.total.numpy()[0])
