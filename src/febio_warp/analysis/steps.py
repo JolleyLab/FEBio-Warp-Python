@@ -2152,8 +2152,9 @@ def run(
     cudss.PIVOTS ("NONE": no pivoting), held for the run only as
     factor_dtype is. None keeps the pivoting in force, the module's PIVOT
     ("AUTO" unless changed). Other than "AUTO", the linear solver must be
-    a cuDSS method, and the log says so ("no pivoting"). For exploration:
-    the backward error test is then the only guard of a solve, and
+    a cuDSS method, and the log says so ("no pivoting, exploration only").
+    Exploration only, with FP64 or FP32 factors and any refinement: the
+    backward error test is then the only guard of a solve, and
     several right-hand sides on such factors (an adjoint, a sensitivity)
     are refused (docs/design/linear_solve.md, "Pinned cuDSS settings").
 

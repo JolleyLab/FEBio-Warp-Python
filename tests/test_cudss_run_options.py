@@ -7,8 +7,9 @@ is dropped when a new one is made (cudss.evict_other_settings). The
 pivoting (`pivot`, cudss.pivot_in_force) is the run's in the same way:
 under "NONE" the solver reads back PIVOT_TYPE 1, solves, and refuses
 several right-hand sides, and the module's PIVOT is unchanged after. A
-pivoting other than AUTO is refused with FP32 factors, and every entry of a
-gradient is refused while one is in force (refuse_gradient_without_pivoting).
+pivoting other than AUTO goes with FP32 factors as well, exploration only,
+and every entry of a gradient is refused while one is in force, or on a
+solver at hand made with one (refuse_gradient_without_pivoting).
 The matrix type (`symmetric`, cudss.symmetric_in_force) is the run's as
 well: the symmetric type (LDL^T) is part of every solver's key, so a run of
 one type is not handed a solver of the other, it is refused without cuDSS,
@@ -95,7 +96,7 @@ class Context(unittest.TestCase):
         default outside and is not changed."""
         self.assertEqual((cudss.PIVOT, cudss.pivot_in_force()), ("AUTO", "AUTO"))
         with cudss_factors(pivot="NONE") as label:
-            self.assertEqual(label, "FP64 factors, no refinement, no pivoting")
+            self.assertEqual(label, "FP64 factors, no refinement, no pivoting, exploration only")
             self.assertEqual(cudss.pivot_in_force(), "NONE")
             self.assertEqual(cudss.settings_key()[-4], "NONE")
             with cudss_factors("float64", 1):
@@ -131,38 +132,33 @@ class Context(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "it is one of"):
             check_cudss_factors("cudss", None, None, "none")
 
-    def test_fp32_factors_without_auto_pivoting_are_refused(self):
-        """FP32 factors with a pivoting other than "AUTO" are not offered
-        (their accuracy is unmeasured): refused by check_cudss_factors,
-        cudss_factors and a linear setting, for every refinement."""
+    def test_fp32_factors_without_auto_pivoting_are_offered(self):
+        """FP32 factors with a pivoting other than "AUTO", for every
+        refinement: taken by check_cudss_factors, cudss_factors and a linear
+        setting, labelled exploration only, and held by the FP32 thresholds
+        of the backward error test; still a cuDSS method's only."""
         from febio_warp.analysis.choices import linear_settings
 
-        message = "'NONE' with float32 factors is not offered yet: its accuracy is unmeasured"
-        for refine in (1, 0, "auto"):
+        for refine, steps in ((1, "1 refinement in FP64"), (0, "no refinement")):
             with self.subTest(refine=refine):
-                with self.assertRaisesRegex(ValueError, message):
-                    check_cudss_factors("cudss", "float32", refine, "NONE")
-                with self.assertRaisesRegex(ValueError, message):
-                    with cudss_factors("float32", refine, "NONE"):
-                        pass
-                check_cudss_factors("cudss", "float32", refine, "AUTO")
+                check_cudss_factors("cudss", "float32", refine, "NONE")
+                with cudss_factors("float32", refine, "NONE") as label:
+                    self.assertEqual(label, f"FP32 factors, {steps}, no pivoting, exploration only")
+                    self.assertEqual(cudss.settings_key()[-4:], ("NONE", False, "float32", refine))
+        with cudss_factors("float32", "auto", "GLOBAL_ROW") as label:
+            self.assertTrue(label.endswith(', pivot "GLOBAL_ROW", exploration only'), label)
         self.assertIsNone(cudss.current_run())
-        with self.assertRaisesRegex(ValueError, "'GLOBAL_ROW' with float32 factors"):
-            check_cudss_factors("cudss-lazy", "float32", None, "GLOBAL_ROW")
-        with self.assertRaisesRegex(ValueError, message):
-            linear_settings("fp32-copy-fp64-refine", {"pivot": "NONE"})
-        with self.assertRaisesRegex(ValueError, message):
-            linear_settings(None, {"factor_dtype": "float32", "pivot": "NONE"})
+        self.assertEqual(linear_settings("fp32-copy-fp64-refine", {"pivot": "NONE"}).pivot, "NONE")
+        self.assertEqual(linear_settings(None, {"factor_dtype": "float32", "pivot": "NONE"}).pivot, "NONE")
+        with self.assertRaisesRegex(ValueError, "pivot='NONE' is a choice of the cuDSS linear solvers"):
+            check_cudss_factors("direct", "float64", 0, "NONE")
         # The pivoting in force without one given, and FP32 factors in force.
         before = (cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE)
         try:
-            cudss.PIVOT = "NONE"
-            with self.assertRaisesRegex(ValueError, message):
-                check_cudss_factors("cudss", "float32", "auto")
-            cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE = "NONE", "float32", 1
-            with self.assertRaisesRegex(ValueError, message):
-                with cudss_factors():
-                    pass
+            cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE = "NONE", "float32", 0
+            check_cudss_factors("cudss", None, None)
+            with cudss_factors() as label:
+                self.assertEqual(label, "FP32 factors, no refinement, no pivoting, exploration only")
         finally:
             cudss.PIVOT, cudss.FACTOR_DTYPE, cudss.REFINE = before
 
@@ -305,8 +301,8 @@ class SymmetricType(unittest.TestCase):
             self.assertEqual(label, "FP32 factors, 1 refinement in FP64, symmetric LDL^T")
 
     def test_refused(self):
-        """Without cuDSS, a value that is not a bool, and FP32 factors
-        with the symmetric type and no pivoting (the FP32 rule)."""
+        """Without cuDSS and a value that is not a bool; FP32 factors
+        with the symmetric type and no pivoting are taken."""
         check_cudss_factors("cudss", None, None, None, True)
         check_cudss_factors("cudss-lazy", "float32", 1, "AUTO", True)
         check_cudss_factors("direct", None, None, None, False)
@@ -317,8 +313,7 @@ class SymmetricType(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symmetric is 1; it is true or false"):
             with cudss_factors(symmetric=1):
                 pass
-        with self.assertRaisesRegex(ValueError, "with float32 factors is not offered yet"):
-            check_cudss_factors("cudss", "float32", 1, "NONE", True)
+        check_cudss_factors("cudss", "float32", 1, "NONE", True)
         self.assertIsNone(cudss.current_run())
 
     def test_the_caches_make_the_type_in_force_and_do_not_share(self):
@@ -527,6 +522,44 @@ class GradientsWithoutPivoting(unittest.TestCase):
         gradients, _ = parameter_gradient(self.system, self.states[-1], self.seed, "direct")
         self.assertTrue(gradients)
 
+    def test_a_solver_at_hand_is_judged_by_its_own_pivoting(self):
+        """With a solver at hand, refuse_gradient_without_pivoting reads the
+        pivoting its factors were made with, not the one in force, and
+        fails closed without a record; without one, the one in force."""
+        owner = lambda pinned: SimpleNamespace(solver=SimpleNamespace(pinned=pinned))
+        before = cudss.PIVOT
+        try:
+            cudss.PIVOT = "NONE"
+            cudss.refuse_gradient_without_pivoting("x", owner({"pivot": "AUTO"}))
+            with self.assertRaisesRegex(cudss.CudssNumericalError, "x is refused with pivot 'NONE'"):
+                cudss.refuse_gradient_without_pivoting("x")
+        finally:
+            cudss.PIVOT = before
+        cudss.refuse_gradient_without_pivoting("x")
+        for case in (owner({"pivot": "NONE"}), owner({}), SimpleNamespace(solver=None)):
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(cudss.CudssNumericalError, "x is refused with pivot"):
+                    cudss.refuse_gradient_without_pivoting("x", case)
+
+    def test_a_sensitivity_refuses_the_factors_it_was_handed(self):
+        """parameter_sensitivity and run_sensitivity refuse cuDSS factors
+        made without AUTO pivoting by the solver's own pivoting, though AUTO
+        is in force (a stand-in solver of the factors, no GPU)."""
+        import warp as wp
+
+        from febio_warp.sensitivity import forward
+
+        stand_in = SimpleNamespace(factor=lambda A: 1, generation=1, solver=SimpleNamespace(pinned={"pivot": "NONE"}))
+        held = CudssFactors(stand_in, None)
+        B = wp.zeros((1, self.system.n), dtype=wp.vec3d, device=self.system.device)
+        with mock.patch.object(forward, "factor", lambda *args, **kwargs: held):
+            with self.assertRaisesRegex(
+                cudss.CudssNumericalError, "the sensitivity solve is refused with pivot 'NONE'"
+            ):
+                forward._solve_columns(self.system, self.states[-1], B, "cudss", True, 1)
+            stand_in.solver.pinned["pivot"] = "AUTO"
+            self.assertIs(forward._gradient_factors(None, "cudss", 1, "x"), held)
+
 
 @needs_cudss
 class NoPivoting(unittest.TestCase):
@@ -553,8 +586,10 @@ class NoPivoting(unittest.TestCase):
         results, states = run(system, log=said.append, linear_solver="cudss", pivot="NONE", keep_states=True)
         self.assertEqual(cudss.PIVOT, "AUTO", "the module's pivoting is not changed")
         self.assertIsNone(cudss.current_run())
-        self.assertIn('linear solver "cudss": FP64 factors, no refinement, no pivoting', said)
-        self.assertTrue(any(str(s).endswith("refine 0, no pivoting (no linear preset)") for s in said), said)
+        self.assertIn('linear solver "cudss": FP64 factors, no refinement, no pivoting, exploration only', said)
+        self.assertTrue(
+            any(str(s).endswith("refine 0, no pivoting, exploration only (no linear preset)") for s in said), said
+        )
         self.assertGreater(cudss.STATS["unpivoted_factorizations"], 0)
         [kept] = cudss._SOLVERS.values()
         self.assertEqual(kept.solver.pinned["pivot"], "NONE")
@@ -620,6 +655,71 @@ class NoPivoting(unittest.TestCase):
         self.assertIsNot(pinned[1][1], pinned[2][1])
 
 
+#: FP32 factors without pivoting against FP64 with AUTO, the end state
+#: relative to its largest displacement: Newton's FP64 residual holds both
+#: runs, which converged in the same iterations to round-off (measured
+#: 5e-15 without refinement, 9e-16 with one, December 2026, cuDSS 1.0.0).
+FP32_UNPIVOTED_END_STATE = 1e-8
+
+
+@needs_cudss
+class Fp32WithoutPivoting(unittest.TestCase):
+    """On a GPU: a run with FP32 factors and no pivoting (exploration only),
+    with one refinement and without, ends where the FP64 run with AUTO
+    pivoting does, every solve passing the backward error test at the FP32
+    thresholds, and is not handed the other run's solver."""
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def test_end_state_against_fp64_auto(self):
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        for method, cache in (("cudss", cudss._SOLVERS), ("cudss-lazy", cudss_reuse._SOLVERS)):
+            forget_solvers()
+            reference = run(build_system(model(), device=DEVICE), linear_solver=method, keep_states=True)[1]
+            [auto] = cache.values()
+            u_ref = reference[-1].u.numpy()
+            for refine, steps, tol in (
+                (1, "1 refinement in FP64", cudss.FP32_ROWWISE_TOL),
+                (0, "no refinement", cudss.FP32_ROWWISE_TOL_UNREFINED),
+            ):
+                with self.subTest(method=method, refine=refine):
+                    cudss.reset_stats()
+                    said = []
+                    states = run(
+                        build_system(model(), device=DEVICE),
+                        log=said.append,
+                        linear_solver=method,
+                        factor_dtype="float32",
+                        refine=refine,
+                        pivot="NONE",
+                        keep_states=True,
+                    )[1]
+                    self.assertIn(
+                        f'linear solver "{method}": FP32 factors, {steps}, no pivoting, exploration only', said
+                    )
+                    [kept] = cache.values()
+                    self.assertIsNot(kept, auto, "not the FP64 AUTO run's solver")
+                    self.assertEqual((kept.solver.pinned["pivot"], kept.factor_dtype), ("NONE", "float32"))
+                    self.assertEqual(kept.rowwise_tol, tol)
+                    self.assertEqual(cudss.STATS["check_failures"], 0)
+                    self.assertGreater(cudss.STATS["unpivoted_factorizations"], 0)
+                    self.assertEqual(len(states), len(reference))
+                    u = states[-1].u.numpy()
+                    np.testing.assert_allclose(u, u_ref, atol=FP32_UNPIVOTED_END_STATE * np.abs(u_ref).max(), rtol=0)
+            # An FP64 AUTO run after them makes its own solver again.
+            run(build_system(model(), device=DEVICE), linear_solver=method)
+            [after] = cache.values()
+            self.assertEqual((after.solver.pinned["pivot"], after.factor_dtype), ("AUTO", "float64"))
+            self.assertIsNot(after, kept)
+
+
 @needs_cudss
 class SymmetricRuns(unittest.TestCase):
     """On a GPU: a run of a symmetric model with symmetric=True (LDL^T)
@@ -673,6 +773,26 @@ class SymmetricRuns(unittest.TestCase):
                 self.assertIsNone(cudss.current_run())
                 self.assertEqual(len(cudss._SOLVERS) + len(cudss_reuse._SOLVERS), 0, "the solver is dropped")
                 run(build_system(model, device=DEVICE), linear_solver=method)
+
+    def test_a_symmetric_model_under_nonlinear_reuse(self):
+        """nonlinear="reuse" (the run solves with "cudss-reuse", reusing
+        factors across Newton's iterations) with symmetric=True runs with
+        LDL^T and ends where the GENERAL run does."""
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        reference = run(build_system(model(), device=DEVICE, nonlinear="reuse"), keep_states=True)[1]
+        forget_solvers()
+        said = []
+        system = build_system(model(), device=DEVICE, nonlinear="reuse")
+        states = run(system, log=said.append, symmetric=True, keep_states=True)[1]
+        self.assertIn('linear solver "cudss-reuse": FP64 factors, no refinement, symmetric LDL^T', said)
+        [kept] = cudss_reuse._SOLVERS.values()
+        self.assertTrue(kept.symmetric and kept.solver.pinned["symmetric"])
+        self.assertEqual(len(states), len(reference))
+        u, u_ref = states[-1].u.numpy(), reference[-1].u.numpy()
+        np.testing.assert_allclose(u, u_ref, atol=1e-10 * np.abs(u_ref).max(), rtol=0)
 
     def test_runs_of_the_two_types_do_not_share_a_solver(self):
         from test_cudss_failure import model

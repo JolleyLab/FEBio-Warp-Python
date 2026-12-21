@@ -119,17 +119,22 @@ class Arguments(unittest.TestCase):
         self.assertTrue(info["linear solve"].startswith("linear preset: fp64 \u2192"), info["linear solve"])
 
     def test_the_symmetric_type_of_the_run_file(self):
-        """The run file's symmetric reaches the forward run, which refuses
-        it with a linear solver that is not cuDSS."""
+        """The run file's symmetric with a linear solver that is not cuDSS
+        is refused when the file is read; without one named it reaches the
+        forward run, which refuses it on the CPU ("auto" is the sparse LU
+        there)."""
         main = tool().main
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
+            common = ["--tol", "1e-10", "--output", "y0"]
             (out / "r.toml").write_text(
                 f'input = "{INPUT}"\npreset = "febio"\nlinear_solver = "direct"\nsymmetric = true\n'
             )
-            common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
+            with self.assertRaisesRegex(SystemExit, "symmetric=True .* is a choice of the cuDSS linear solvers"):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), "--device", DEVICE, *common])
+            (out / "r.toml").write_text(f'input = "{INPUT}"\npreset = "febio"\nsymmetric = true\n')
             with self.assertRaisesRegex(ValueError, "symmetric=True .* is a choice of the cuDSS linear solvers"):
-                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), "--device", "cpu", *common])
 
     def test_keep_steppers_over_the_run_file(self):
         """--keep-steppers keeps a time stepper that the run file's fixed_grid would remove."""

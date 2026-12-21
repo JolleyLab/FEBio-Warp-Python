@@ -675,6 +675,24 @@ class LinearSettings:
                 'nonlinear="newton" or "input" with the preset'
             )
 
+    def check_factors(self, nonlinear: str) -> None:
+        """Raise ValueError where `run` would refuse these settings before
+        it solves on any device (warp_linear.check_cudss_factors): the
+        factor options, the pivoting and the type against the method the
+        run solves with, "cudss-reuse" under nonlinear="reuse", else the
+        one asked for. "auto" is the device's method, which the run
+        decides: only the factor options themselves are checked then
+        (cudss.check_factor_options). For a run file, which is refused at
+        `load` for what its run would refuse."""
+        from ..solvers.linear import cudss
+        from ..solvers.linear.warp_linear import check_cudss_factors
+
+        method = "cudss-reuse" if nonlinear == "reuse" else self.linear_solver
+        if method == "auto":
+            cudss.check_factor_options(*cudss.resolve_factor_options(self.factor_dtype, self.refine))
+            return
+        check_cudss_factors(method, self.factor_dtype, self.refine, self.pivot, self.symmetric)
+
 
 def linear_settings(
     preset: str | None = None, given: dict | None = None, contact_pattern: str = "pairs"
@@ -695,7 +713,6 @@ def linear_settings(
     the preset's: FP32 factors without refinement are asked for by name.
     Raises ValueError for an unknown preset or key, or a value that is not
     one of the area's (contact_pattern) or of cudss.PIVOTS (pivot), or a
-    pivoting other than "AUTO" with FP32 factors (cudss.check_pivot), or a
     `symmetric` that is not a bool."""
     given = {key: value for key, value in (given or {}).items() if value is not None}
     unknown = set(given) - set(LINEAR_KEYS)
@@ -727,13 +744,6 @@ def linear_settings(
             values["refine"] = None
         overrides = tuple((key, given[key]) for key in LINEAR_KEYS if key in given)
     values.update(given)
-    if values["pivot"] is not None:
-        # A pivoting other than AUTO with FP32 factors is refused here as
-        # well as by the run (cudss.check_pivot), so the command line and
-        # the sweep stop before building the model.
-        from ..solvers.linear.cudss import check_pivot
-
-        check_pivot(values["pivot"], factor_dtype=values["factor_dtype"])
     return LinearSettings(preset=preset, overrides=overrides, **values)
 
 

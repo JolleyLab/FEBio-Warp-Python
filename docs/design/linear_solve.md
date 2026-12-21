@@ -54,8 +54,9 @@ Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expan
 one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
 `--contact-pattern`, `--factor-dtype`, `--refine`, `--pivot`, `--symmetric`, or the run file's keys) comes over the preset, and
 the preset over the physics preset. Refused: a cuDSS preset without cuDSS or on the CPU, a preset
-beside `nonlinear="reuse"`, FP32 factors without cuDSS, a `pivot` other than AUTO without cuDSS or with
-FP32 factors, `symmetric` without cuDSS (`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`). Every run
+beside `nonlinear="reuse"`, FP32 factors without cuDSS, a `pivot` other than AUTO without cuDSS,
+`symmetric` without cuDSS; a run file that asks for one is refused when it is read
+(`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`, `tests/test_runfile.py`). Every run
 logs one line:
 
     linear preset: fp64-lazy → linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, refine 0 (overrides: none)
@@ -71,7 +72,7 @@ and read back by `tests/test_cudss_settings.py`; why, in section 6, "Every cuDSS
 | cuDSS parameter | Set | cuDSS 1.0.0 default | Why |
 | --- | --- | --- | --- |
 | `MATCHING_ALG` | `NONE` | `AUTO` | The scaling does what its scaling did; the analysis then depends on the pattern alone |
-| `PIVOT_TYPE` | `AUTO`; another with a run's `pivot` (`run(pivot="NONE")`, the run-file key `pivot`, `--pivot NONE`; every preset `AUTO`) or `cudss.PIVOT` | `AUTO` | For exploration: no pivoting can factor faster, and the backward error test guards each solve. `back_solve_many` on such factors, and every gradient entry while one is in force, are refused (`CudssNumericalError`) until a gradient check passes without pivoting; FP32 factors take `AUTO` only |
+| `PIVOT_TYPE` | `AUTO`; another with a run's `pivot` (`run(pivot="NONE")`, the run-file key `pivot`, `--pivot NONE`; every preset `AUTO`) or `cudss.PIVOT` | `AUTO` | Exploration only, with FP64 or FP32 factors and any refinement: no pivoting can factor faster, and the backward error test guards each solve, at the FP32 thresholds with FP32 factors; the log says "exploration only". `back_solve_many` on such factors, and every gradient entry while one is in force or on a solver made with one, are refused (`CudssNumericalError`) until a gradient check passes without pivoting |
 | `PIVOT_EPSILON` | 1e-13 (FP64 factors), 1e-5 (FP32) | -1, resolved to those | cuDSS's value per precision, fixed; absolute, so the scaling makes it mean the same on every model |
 | `IR_N_STEPS` | 0 | 0 | The backward error test refines |
 | `DETERMINISTIC_MODE` | 0; 1 with `cudss.DETERMINISTIC` | 0 | "Repeatability from run to run" |

@@ -110,7 +110,7 @@ from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
-from ..solvers.linear.warp_linear import factor
+from ..solvers.linear.warp_linear import CudssFactors, factor
 from .over_steps import _check_history_passes
 
 vec3d = wp.vec3d
@@ -675,6 +675,19 @@ class _HistoryColumns:
         _timed(system, "seconds_columns", start)
 
 
+def _gradient_factors(A, linear_solver: str, columns: int, what: str):
+    """`factor(A, linear_solver, columns=columns)` for a sensitivity, with
+    the solver at hand: cuDSS factors made with a pivoting other than AUTO
+    are refused by the pivoting they were made with, not the one in force
+    (cudss.refuse_gradient_without_pivoting with the solver); `what` names
+    the solve in the message. The other methods have no pivoting of their
+    own."""
+    held = factor(A, linear_solver, columns=columns)
+    if isinstance(held, CudssFactors):
+        refuse_gradient_without_pivoting(what, held.solver)
+    return held
+
+
 def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str, exact: bool, batch: int) -> wp.array:
     """X with K X = B for the exact tangent at `state`: one factorization,
     all the rows of B. Constrained components carry no sensitivity."""
@@ -682,7 +695,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     system.update(state)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
-    X = factor(A, linear_solver, columns=min(B.shape[0], batch)).back_solve_many(B)
+    X = _gradient_factors(A, linear_solver, min(B.shape[0], batch), "the sensitivity solve").back_solve_many(B)
     wp.launch(_mask_rows, dim=X.shape, inputs=[X, system.free], device=system.device)
     _timed(system, "seconds_solve", start)
     return X
@@ -879,7 +892,7 @@ def run_sensitivity(
         dirs.derivative(unbalanced, B)
         system.update(first)
         system.tangent(first)
-        dA = factor(system.mass_matrix(), linear_solver, columns=min(k, batch)).back_solve_many(B)
+        dA = _gradient_factors(system.mass_matrix(), linear_solver, min(k, batch), "the mass solve").back_solve_many(B)
         wp.launch(_mask_rows, dim=dA.shape, inputs=[dA, system.free], device=device)
     if 0 in wanted:
         out[wanted[0]] = dU.numpy()

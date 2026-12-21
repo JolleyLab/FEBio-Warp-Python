@@ -211,8 +211,9 @@ def main(argv=None):
                 metavar="PIVOT",
                 help="cuDSS's pivoting of a cuDSS linear solver: AUTO, cuDSS's own, or another name of its "
                 "PivotType without the PIVOT_ prefix, such as NONE, no pivoting (default: the run file's, else "
-                "AUTO). For exploration: the backward error test is then the only guard of a solve, and "
-                "gradients (several right-hand sides) are refused",
+                "AUTO). Other than AUTO it is exploration only, with float64 or float32 factors: the backward "
+                "error test is then the only guard of a solve, and gradients (several right-hand sides) are "
+                "refused",
             )
             p.add_argument(
                 "--symmetric",

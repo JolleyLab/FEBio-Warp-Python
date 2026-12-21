@@ -324,17 +324,21 @@ class RunFile(unittest.TestCase):
             load(self.write('pivot = "off"\n'))
 
     def test_the_symmetric_key(self):
-        """symmetric: read when given, None when not, a bool only; the
-        command line's --no-symmetric comes over the run file's true."""
+        """symmetric: read when given, None when not, a bool only; refused
+        at load beside a linear solver that is not cuDSS, which the run
+        would refuse; the command line's --no-symmetric comes over the run
+        file's true."""
         self.assertIs(load(self.write("symmetric = true\n")).symmetric, True)
         self.assertIsNone(load(self.write("")).symmetric)
         with self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
             load(self.write('symmetric = "yes"\n'))
-        path = self.write('symmetric = true\nlinear_solver = "direct"\n')
-        code, text = call(["run", str(path), "--device", DEVICE])
+        with self.assertRaisesRegex(RunFileError, "symmetric=True .* is a choice of the cuDSS linear solvers"):
+            load(self.write('symmetric = true\nlinear_solver = "direct"\n'))
+        path = self.write("symmetric = true\n")
+        code, text = call(["run", str(path), "--device", DEVICE, "--linear-solver", "direct"])
         self.assertEqual(code, 2)
         self.assertIn("symmetric=True (LDL^T) is a choice of the cuDSS linear solvers", text)
-        code, text = call(["run", str(path), "--device", DEVICE, "--no-symmetric"])
+        code, text = call(["run", str(path), "--device", DEVICE, "--linear-solver", "direct", "--no-symmetric"])
         self.assertEqual(code, 0, text)
         self.assertEqual(
             lines_of(text),
@@ -444,7 +448,7 @@ class CommandLine(unittest.TestCase):
             (
                 ["--linear-preset", "fp64-lazy", "--pivot", "NONE"],
                 'linear preset: fp64-lazy \u2192 linear_solver "cudss-lazy", contact_pattern "neighbours", '
-                'FP64 factors, refine 0, no pivoting (overrides: pivot "NONE")',
+                'FP64 factors, refine 0, no pivoting, exploration only (overrides: pivot "NONE")',
             ),
             (
                 ["--linear-preset", "fp32-copy-fp64-refine", "--symmetric"],
@@ -473,12 +477,12 @@ class Line(unittest.TestCase):
         self.assertEqual(
             linear_line(linear_settings(None, {"pivot": "NONE"}), "cudss", "float64", 0, pivot="NONE"),
             'linear solve: linear_solver "auto" ("cudss" in use), contact_pattern "pairs", FP64 factors, '
-            "refine 0, no pivoting (no linear preset)",
+            "refine 0, no pivoting, exploration only (no linear preset)",
         )
         self.assertEqual(
             linear_line(linear_settings(None), "cudss", "float32", 1, pivot="GLOBAL_ROW"),
             'linear solve: linear_solver "auto" ("cudss" in use), contact_pattern "pairs", FP32 factors, '
-            'refine 1, pivot "GLOBAL_ROW" (no linear preset)',
+            'refine 1, pivot "GLOBAL_ROW", exploration only (no linear preset)',
         )
         self.assertEqual(
             linear_line(linear_settings(None, {"symmetric": True}), "cudss", "float64", 0, symmetric=True),
