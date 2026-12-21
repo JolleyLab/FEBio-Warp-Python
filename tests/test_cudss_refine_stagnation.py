@@ -193,14 +193,16 @@ class Plumbing(unittest.TestCase):
             pass
 
     def test_the_preset(self):
-        self.assertIn("fp32-copy-fp64-stagnation-symmetric", LINEAR_PRESETS)
-        lp = expand("fp32-copy-fp64-stagnation-symmetric")
+        self.assertIn("fp32-stagnation-symmetric", LINEAR_PRESETS)
+        lp = expand("fp32-stagnation-symmetric")
         self.assertEqual(
             (lp["factor_dtype"], lp["refine"], lp["linear_solver"], lp["symmetric"]),
             ("float32", "stagnation", "cudss-lazy", True),
         )
+        # The old name is the same preset.
+        self.assertEqual(expand("fp32-copy-fp64-stagnation-symmetric"), lp)
         for name, values in LINEAR_PRESETS.items():
-            if name != "fp32-copy-fp64-stagnation-symmetric":
+            if name != "fp32-stagnation-symmetric":
                 self.assertNotEqual(values["refine"], "stagnation")
 
     def test_thresholds_and_labels(self):

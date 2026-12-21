@@ -5,6 +5,7 @@ with one line of why. The rule is in [README.md](README.md).
 
 | Date | Finding | Area | Status | Record |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | Linear presets on the public mitral inputs, three GPUs: the same runs; `fp32-refine1` fastest with low FP64 throughput, `fp64-lazy` on an H100; the symmetric type alone no gain | linear solve | current | [record](2026-12-21_linear-presets-mitral-gpus.md) |
 | 2026-12-20 | cuDSS's transpose solve in the adjoint: the same gradient (3e-13), no speed-up on the closure's reverse sweep (159 analyses either way); built on a branch, not merged | linear solve, gradients | current | [record](2026-12-20_cudss-transpose-adjoint.md) |
 | 2026-12-20 | A Woodbury correction for blocks outside the analysed pattern would remove a third to a half of the closure's analyses and save an estimated 1 to 5 s of 54 s; shelved | linear solve | current | [record](2026-12-20_woodbury-out-of-pattern.md) |
 | 2026-12-19 | The plot-file tests took a third of a whole round because the `fbs` reader's OpenMP threads spin on busy cores; on one thread the module took 17 s, not 639 s; kept below `all` | tests | current | [record](2026-12-19_plot-file-tests-thread-spin.md) |

@@ -74,12 +74,14 @@ solution, and the run logs which it used.
 |---|---|---|
 | `fp64` | The solve of a run without one: `"auto"` (cuDSS on a GPU where it is installed, SciPy's sparse LU on the CPU), FP64 factors. | Results to report. Runs on a CPU as well. |
 | `fp64-lazy` | cuDSS with the analysis kept while every block outside its pattern is zero (`"cudss-lazy"`), on the wider contact pattern (`"neighbours"`), FP64 factors. Exact: the same matrix and the same run. | The same results, faster where contact changes the pattern often: the baseline of model repository project 152 ran in 0.43 of the time of `"cudss"`. |
-| `fp32-copy-fp64-refine` | The same with FP32 factors of a copy of the matrix, and one refinement step with an FP64 residual. | Exploration only: a little faster than FP64, and the backward error test does not bound the forward error on an ill-conditioned tangent. |
-| `fp32-copy-fp64-auto` | The same with the refinement repeated until its error estimate meets a tolerance, and FP64 factors for the rest of the run where it stalls. | Exploration only. It guards accuracy, not speed. |
-| `fp32-copy-fp64-stagnation-symmetric` | The same refined until the row-wise backward error stops improving; a solve whose refinement stalls is redone on FP64 factors, and a time step's retries after its second failed attempt run on them; the symmetric type (LDL^T). | Exploration only, for models where FP32 factorization saves the most (a symmetric stiffness). Gradients are refused. |
+| `fp64-lazy-symmetric` | The same with cuDSS's symmetric type (LDL^T), for a model with a symmetric stiffness; the run checks the matrix and refuses one that is not symmetric. | The same results on a symmetric stiffness. LDL^T can cost less than LU where factorization dominates the run (large models); on the public mitral examples the symmetric type alone measured 0.95 to 1.01 times as fast as `fp64`, no gain. |
+| `fp32-refine1` | `fp64-lazy` with FP32 factors of a copy of the matrix, and one refinement step with an FP64 residual. Old name `fp32-copy-fp64-refine`, still accepted. | Exploration only: FP32 factors pay on GPUs with low FP64 throughput, and the backward error test does not bound the forward error on an ill-conditioned tangent. |
+| `fp32-auto` | The same with the refinement repeated until its error estimate meets a tolerance, and FP64 factors for the rest of the run where it stalls. Old name `fp32-copy-fp64-auto`. | Exploration only. It guards accuracy, not speed. |
+| `fp32-stagnation-symmetric` | The same refined until the row-wise backward error stops improving; a solve whose refinement stalls is redone on FP64 factors, and a time step's retries after its second failed attempt run on them; the symmetric type (LDL^T). Old name `fp32-copy-fp64-stagnation-symmetric`. | Exploration only, for large models with a symmetric stiffness, where FP32 factorization saves the most; on the public mitral examples `fp32-refine1` is faster. Gradients are refused. |
 
 A setting given by itself comes over the preset: `--linear-solver`, `--contact-pattern`, `--factor-dtype` and
-`--refine`, or the same keys in a run file. The other cuDSS methods (`"cudss"`, `"cudss-padded"`,
+`--refine`, or the same keys in a run file. A package built on this one adds a preset with
+`register_linear_preset`. The other cuDSS methods (`"cudss"`, `"cudss-padded"`,
 `"cudss-reuse"`) are asked for with `--linear-solver`. Every key, preset and fixed setting, and which
 are cuDSS's and which ours: [solver options](docs/solver_options.md).
 

@@ -166,20 +166,22 @@ def main(argv=None):
                 "beside the plot file, and as a cell array of the VTKHDF file if one is written; not a FEBio output",
             )
             p.add_argument("--device", default=None, help='a Warp device, or "auto" (the first GPU, else the CPU)')
-            from .analysis.choices import LINEAR_PRESETS
+            from .analysis.choices import LINEAR_PRESET_CHOICES
 
             p.add_argument(
                 "--linear-preset",
-                choices=list(LINEAR_PRESETS),
+                choices=LINEAR_PRESET_CHOICES,
                 default=None,
                 help="a named set of the linear solve, beside --preset (analysis/choices.py, LINEAR_PRESETS). "
                 'fp64: "auto" (cuDSS on a GPU, SciPy on the CPU), the pairs\' contact pattern, FP64 factors. '
-                'fp64-lazy: "cudss-lazy" on the "neighbours" contact pattern, FP64 factors. fp32-copy-fp64-refine: '
-                "the same with FP32 factors and one FP64 refinement, for exploration. fp32-copy-fp64-auto: the "
+                'fp64-lazy: "cudss-lazy" on the "neighbours" contact pattern, FP64 factors. fp64-lazy-symmetric: '
+                "the same with LDL^T, for a model with a symmetric stiffness (checked). fp32-refine1: fp64-lazy "
+                "with FP32 factors and one FP64 refinement, for exploration. fp32-auto: the "
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
-                "fp32-copy-fp64-stagnation-symmetric: the same with LDL^T, refined until the row-wise backward error "
+                "fp32-stagnation-symmetric: the same with LDL^T, refined until the row-wise backward error "
                 "stops improving, a stalled solve redone on FP64 factors; exploration only, no gradients. "
-                "--linear-solver, "
+                "The old names fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric "
+                "are accepted, and a preset added by register_linear_preset. --linear-solver, "
                 "--contact-pattern, --factor-dtype, --refine, --pivot and --symmetric given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one). Every option: docs/solver_options.md",
             )

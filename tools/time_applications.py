@@ -55,7 +55,7 @@ import statistics
 import subprocess
 import sys
 
-from febio_warp.analysis.choices import LINEAR_PRESETS, expand
+from febio_warp.analysis.choices import LINEAR_PRESET_CHOICES, expand
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -278,7 +278,7 @@ def main(argv=None) -> int:
     r.add_argument("--input", action="append", default=[], help="one of the inputs (default: all four); may repeat")
     r.add_argument(
         "--linear-preset",
-        choices=list(LINEAR_PRESETS),
+        choices=LINEAR_PRESET_CHOICES,
         default=None,
         help='a linear preset of analysis/choices.py for every run, in place of the linear solver "cudss"',
     )

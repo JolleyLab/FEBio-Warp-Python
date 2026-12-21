@@ -8,8 +8,7 @@
     LINEAR_SOLVER   a method of solvers/linear/warp_linear.py; left out: the
                     linear preset's, else "auto"
     --linear-preset NAME   a linear preset of analysis/choices.py ("fp64",
-                    "fp64-lazy", "fp32-copy-fp64-refine" or
-                    "fp32-copy-fp64-auto", as
+                    "fp64-lazy", "fp32-refine1", ..., as
                     `--linear-preset` of a run); LINEAR_SOLVER,
                     --contact-pattern, --factor-dtype and --refine given
                     explicitly override it
@@ -74,7 +73,7 @@ import time
 import numpy as np
 import warp as wp
 
-from febio_warp.analysis.choices import LINEAR_PRESETS, choice
+from febio_warp.analysis.choices import LINEAR_PRESET_CHOICES, choice
 
 
 def main(argv=None):
@@ -95,7 +94,7 @@ def main(argv=None):
     parser.add_argument("--deterministic", action="store_true")
     parser.add_argument("--max-records", type=int, default=8)
     parser.add_argument("--cudss-deterministic", action="store_true")
-    parser.add_argument("--linear-preset", default=None, choices=list(LINEAR_PRESETS))
+    parser.add_argument("--linear-preset", default=None, choices=LINEAR_PRESET_CHOICES)
     parser.add_argument("--contact-pattern", default=None, choices=list(choice("contact_pattern").values))
     parser.add_argument("--factor-dtype", default=None, choices=["float64", "float32"])
     parser.add_argument(
