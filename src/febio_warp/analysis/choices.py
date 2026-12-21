@@ -667,7 +667,7 @@ LINEAR_PRESET_INFO = {
     "fp64-lazy": LinearPresetInfo(
         "supported",
         "The same results, faster where contact changes the pattern often; 1.16-1.23 times as fast as fp64 on "
-        "the public mitral inputs on a GPU with high FP64 throughput, 0.94-1.21 on GPUs with low",
+        "the public mitral inputs on a GPU with high FP64 throughput, 1.03-1.31 on GPUs with low",
     ),
     "fp64-lazy-symmetric": LinearPresetInfo(
         "supported",
