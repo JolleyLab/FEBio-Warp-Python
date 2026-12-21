@@ -34,7 +34,7 @@ A run file is TOML::
 The linear solve goes by precedence: the physics preset, then the linear
 preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric` and a `contact_pattern`
 of [choices] given by themselves; at each level the command line comes first
-(analysis/choices.py, linear_settings).
+(analysis/choices.py, linear_settings). Every key: docs/solver_options.md.
 
 A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is

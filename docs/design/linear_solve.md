@@ -41,7 +41,8 @@ flowchart TB
 
 ### Linear presets
 
-`analysis/choices.py`, `LINEAR_PRESETS`; A31 of [beyond_febio.md](beyond_febio.md).
+`analysis/choices.py`, `LINEAR_PRESETS`; A31 of [beyond_febio.md](beyond_febio.md). Every key and
+preset for users: [solver options](../solver_options.md).
 
 | Linear preset | `linear_solver` | `contact_pattern` | Factors, refinement | For |
 | --- | --- | --- | --- | --- |

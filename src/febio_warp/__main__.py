@@ -179,7 +179,7 @@ def main(argv=None):
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
                 "--linear-solver, "
                 "--contact-pattern, --factor-dtype, --refine, --pivot and --symmetric given beside it come first. Default: the run "
-                "file's, else none (the linear solve of a run without one)",
+                "file's, else none (the linear solve of a run without one). Every option: docs/solver_options.md",
             )
             p.add_argument(
                 "--linear-solver",

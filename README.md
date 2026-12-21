@@ -79,7 +79,8 @@ solution, and the run logs which it used.
 
 A setting given by itself comes over the preset: `--linear-solver`, `--contact-pattern`, `--factor-dtype` and
 `--refine`, or the same keys in a run file. The other cuDSS methods (`"cudss"`, `"cudss-padded"`,
-`"cudss-reuse"`) are asked for with `--linear-solver`.
+`"cudss-reuse"`) are asked for with `--linear-solver`. Every key, preset and fixed setting, and which
+are cuDSS's and which ours: [solver options](docs/solver_options.md).
 
 The settings every cuDSS solve runs with, and when to leave them:
 

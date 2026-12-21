@@ -1,0 +1,65 @@
+# Options of the linear solve
+
+Every option of the linear solve that a run can ask for, every setting that holds for every cuDSS
+solve, and the linear presets, on one page, with what belongs to NVIDIA cuDSS and what is ours. What
+is said of cuDSS here is our reading of a library that the cuDSS developers know far better than we
+do; corrections are welcome. The design and the measurements behind it are in
+[linear_solve.md](design/linear_solve.md#linear-presets); `tests/test_solver_options_doc.py` keeps
+this page in step with the code.
+
+A key is set on the command line (the flag), in a run file (the key), or as an argument of `run`
+(`contact_pattern` is an argument of `build_system`). The order of precedence: the physics preset,
+then the linear preset, then a key given by itself; at each level the command line comes before
+the run file.
+
+## Keys
+
+"In cuDSS, or ours" says whose code does the work: cuDSS's, with the configuration parameter
+named; ours, in this package; or both. "Exploration only" means a result made so is not one to
+report.
+
+| Key (flag) | Values (default first) | In cuDSS, or ours | What it does | When to use | Accuracy | Status | Refused when | Test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `linear_preset` (`--linear-preset`) | none, `fp64`, `fp64-lazy`, `fp32-copy-fp64-refine`, `fp32-copy-fp64-auto` | ours (cuDSS has no presets) | Sets the six keys below at once ([Presets](#presets)); none: the solve of a run without one, as `fp64` | To name a whole solve in one word | That of the keys it sets | supported; each preset's own in [Presets](#presets) | The name is not a preset; a cuDSS preset without cuDSS or on the CPU; a preset beside `nonlinear="reuse"`, unless `cudss-reuse` is given over it | `tests/test_linear_presets.py` |
+| `linear_solver` (`--linear-solver`) | `auto`, `direct`, `sparse`, `cudss`, `cudss-lazy`, `cudss-padded`, `cudss-reuse`, `cg`, `bicgstab`, `gmres`, or a name added by `warp_linear.register` | ours (which solver is called; when the analysis is redone or kept) | `auto`: cuDSS on a GPU where it is installed, SciPy's sparse LU (`direct`, also named `sparse`) elsewhere. `cudss` analyses again at a new pattern; `cudss-lazy` keeps the analysis while the blocks outside it are zero; `cudss-padded` keeps the union of every pattern; `cudss-reuse` preconditions GMRES with earlier factors. `cg`, `bicgstab`, `gmres`: Warp's iterative methods | `auto` for results to report; `cudss-lazy` for contact that changes often; the others for comparing methods and measuring speed | The cuDSS methods: every solve passes the backward error test; `direct`: SciPy's LU as it returns; the iterative ones: their own tolerance | default `auto`; supported: the others | The name is not a method; a method that is not installed (cuDSS, or SciPy for `direct`); a cuDSS method on the CPU | `tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` |
+| `contact_pattern` (`--contact-pattern`) | `pairs`, `neighbours` | ours (the assembled pattern) | The block pattern of an edge-to-surface sliding contact: `pairs`, the blocks of the pairs in hand (FEBio's); `neighbours` adds zero blocks over the facets around each pressing point's facet, so a slide to the next facet keeps the pattern | `neighbours` with `cudss-lazy` for contact that changes often; `pairs` otherwise | The same matrix, run and gradient: only zero blocks are added | default `pairs`; supported: `neighbours` | The value is not one of the two | `tests/test_contact_pattern.py` |
+| `factor_dtype` (`--factor-dtype`) | `float64`, `float32` | both (cuDSS factors in the matrix's type, with `PIVOT_EPSILON` pinned per precision; ours: the float32 copy, the FP64 residual and the test) | The precision of the factors. `float32` factors a float32 copy of the matrix scaled in FP64; the residual, the refinement and the backward error test stay in FP64 | `float64` for results to report; `float32` for measuring speed, most of all on a symmetric stiffness solved with `symmetric` | `float64`: the backward error test at FP64's threshold. `float32`: a looser test, which does not bound the forward error on an ill-conditioned tangent; Newton's FP64 residual holds the run to its equations | default `float64`; exploration only: `float32` | `float32` with a solver that is not cuDSS's | `tests/test_cudss_precision.py`, `tests/test_cudss_run_options.py` |
+| `refine` (`--refine`) | unset (`0` with `float64`, `1` with `float32`), `0`, `1`, `auto` | ours (cuDSS's own `IR_N_STEPS` pinned at 0; the loop, stopping rules and fallback are ours) | Steps of refinement after every cuDSS back-solve, x += M^-1 (b - M x) with an FP64 residual. `auto`: refined until the forward error estimate is within `cudss.AUTO_TOL`; where it stalls, FP64 factors for the rest of the run | Leave unset; `auto` where FP32 factors should guard their own accuracy | `1` reduces the forward error of FP32 factors by orders on an ill-conditioned tangent; `auto` estimates it and falls back to FP64 | default: unset; supported: `1` with `float64`; exploration only: every value with `float32` | Not `0` with a solver that is not cuDSS's; `auto` without `float32` | `tests/test_cudss_refine_auto.py`, `tests/test_cudss_precision.py` |
+| `pivot` (`--pivot`) | `AUTO`, `NONE`, `GLOBAL_COL`, `GLOBAL_ROW`, `DIAGONAL`, `LOCAL_BLOCK`, `BUNCH_KAUFMAN` | both (cuDSS `PIVOT_TYPE`; ours: the refusals and the read-back) | cuDSS's pivoting, by its PivotType name without the `PIVOT_` prefix; `NONE` factors without pivoting, which can be faster | `AUTO` always; another for measuring speed, with no gradient | `AUTO`: cuDSS's own. Another: small or zero pivots can lose accuracy, and the backward error test is the only guard; the log says "exploration only" | default `AUTO`; exploration only: the others | Not `AUTO` with a solver that is not cuDSS's; a gradient (the adjoint, a sensitivity, several right-hand sides) on factors made without `AUTO` | `tests/test_cudss_run_options.py`, `tests/test_cudss_settings.py` |
+| `symmetric` (`--symmetric`, `--no-symmetric`) | `false`, `true` | both (cuDSS matrix type, `GENERAL` or `SYMMETRIC` with the `LOWER` view; ours: the symmetry check) | `true` factors LDL^T of the lower triangle in place of LU, and checks that the matrix is symmetric at each analysis, every few factorizations and before several right-hand sides | A symmetric stiffness; the run checks the matrix, not the input's `symmetric_stiffness` | The same solution on a symmetric matrix; one that is not symmetric is refused, not solved wrong | default `false`; supported: `true` | `true` with a solver that is not cuDSS's; a tangent that is not symmetric (ends the run) | `tests/test_cudss_run_options.py`, `tests/test_cudss_precision.py` |
+
+## Always on
+
+Not keys of a run: every cuDSS solve has them. The cuDSS settings are pinned before every analysis
+(`cudss.pin_settings`) and read back by `tests/test_cudss_settings.py`, so a solve does not depend
+on the cuDSS release installed.
+
+| What | In cuDSS, or ours | Note |
+| --- | --- | --- |
+| The backward error test of every solve, row by row in FP64 | ours | A failing solution is refined once on the same factors; failing again, it is refused and Newton cuts the step (`cudss.check`; `tests/test_cudss_guard.py`) |
+| The scaling before factoring | ours | A symmetric equilibration of the matrix in FP64 before every analysis and factorization (`cudss.scale_held`; `tests/test_cudss_scaling.py`) |
+| Matching | cuDSS (`MATCHING_ALG`), pinned by us | `NONE`, where cuDSS's own default is `AUTO`: the scaling does its work, and the analysis then depends on the pattern alone. `cudss.MATCHING = "AUTO"` restores it |
+| Reordering | cuDSS (`REORDERING_ALG`), pinned by us | cuDSS's `DEFAULT`; `cudss_reuse.REORDERING` changes it |
+| Deterministic mode | cuDSS (`DETERMINISTIC_MODE`), pinned by us | Off, cuDSS's default: two runs can differ in the last digits. `cudss.DETERMINISTIC = True` for runs that must repeat exactly; it solves one right-hand side at a time |
+| Every other setting of `cudss.SETTINGS` | cuDSS (`PIVOT_THRESHOLD`, `PIVOT_EPSILON_ALG`, `USE_SUPERPANELS`, `HYBRID_MEMORY_MODE`, `HYBRID_EXECUTE_MODE`, `DOWNCAST_FACTORS`, `EMULATION_MANTISSA_BIT_COUNT`, `MEMORY_OPTIMIZATION_SETTING`, `FORCE_NONSYMMETRIC_MATCHING`, `FACTORIZATION_ALG`, `SOLVE_ALG`), pinned by us | cuDSS 1.0.0's defaults. `PIVOT_TYPE`, `PIVOT_EPSILON` and `IR_N_STEPS` are under the keys above |
+
+## Presets
+
+A linear preset sets every key above; a key given by itself overrides the preset. The names are
+mechanical: a preset's name reads as its keys (`fp32-copy-fp64-refine`: FP32 factors of a copy of
+the matrix, refined with an FP64 residual). Every preset keeps `pivot="AUTO"` and
+`symmetric=false`; those are given by themselves.
+
+| Preset | Expands to | Status | When to use |
+| --- | --- | --- | --- |
+| `fp64` | `linear_solver="auto"`, `contact_pattern="pairs"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | default (a run without a preset solves so) | Results to report; runs on a CPU as well |
+| `fp64-lazy` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | supported | The same results, faster where contact changes often |
+| `fp32-copy-fp64-refine` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=1`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed |
+| `fp32-copy-fp64-auto` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="auto"`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed with the accuracy guarded; it falls back to FP64 factors where refinement stalls |
+
+## Choosing
+
+For results to report, use `fp64`, or `fp64-lazy` on a GPU where contact changes often: both give
+the same results. FP32 factors with refinement gain most on a model with a symmetric stiffness solved
+with `symmetric`, and little on a model whose stiffness is not symmetric. Pivoting other than `AUTO`
+is exploration only, and gradients are refused with it.
