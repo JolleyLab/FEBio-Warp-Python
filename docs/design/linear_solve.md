@@ -50,6 +50,7 @@ preset for users: [solver options](../solver_options.md).
 | `fp64-lazy` | "cudss-lazy" | "neighbours" | FP64, 0 | The same results, faster where contact changes the pattern |
 | `fp32-copy-fp64-refine` | "cudss-lazy" | "neighbours" | FP32, 1 | Exploration only ("FP32 factors") |
 | `fp32-copy-fp64-auto` | "cudss-lazy" | "neighbours" | FP32, "auto" | Exploration only ("Automatic refinement") |
+| `fp32-copy-fp64-stagnation-symmetric` | "cudss-lazy" | "neighbours" | FP32, "stagnation" | Exploration only ("Refinement to stagnation") |
 
 Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expand(name)`. Without
 one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
@@ -94,25 +95,21 @@ unchanged ([record](../../findings/2026-12-19_cudss-matching-off.md)).
 | Line search; `max_refs` | `lstol` 0.9, `lsiter` 5; 15 | `lstol` 0.9; 50 |
 | Hard because | Thin shells, self-contact, `tangent_scale` 10 | A stiff device against a soft vessel; contact |
 
-FEBio solves both with a sparse direct solver; the non-symmetric one needs a FEBio build with
-Pardiso ([verification.md](verification.md)).
+FEBio solves both with a sparse direct solver.
 
 ## 4. What Warp and cuDSS provide
 
 From Warp 1.20.1's `warp.optim.linear`: `cg`, `cr`, `bicgstab`, `gmres`; `preconditioner(A, "diag")`,
 scalar Jacobi, which the Krylov methods here use; three block-Jacobi variants, not tried; `FSAI`, a
 factorized sparse approximate inverse of a symmetric positive definite matrix that refits values on
-a fixed support, run once on a plate and not studied; no sparse factorization. Contact, a scaled
-material tangent and chordae in compression ([trusses_and_springs.md](trusses_and_springs.md), C1)
-can make the tangent indefinite, against `FSAI`'s precondition. A direct solve suited a thin plate
-and Krylov methods a large compact solid, as far as those two runs showed
+a fixed support, run once on a plate and not studied; no sparse factorization. A direct solve suited a thin plate
+and Krylov methods a large compact solid
 ([record](../../findings/2026-11-27_cg-against-cudss.md)).
 
 ### A direct solver on the device: cuDSS
 
 NVIDIA's sparse direct solver for the GPU, reached through nvmath-python 1.1.0 and CuPy at the
-versions the `gpu` extra pins (`gpu-cu12` for CUDA 12; [compatibility](../compatibility.md)). Our
-reading, with the cuDSS team's answers; they know it far better than we do.
+versions the `gpu` extra pins (`gpu-cu12` for CUDA 12; [compatibility](../compatibility.md)).
 
 | Point | cuDSS | Here |
 | --- | --- | --- |
@@ -131,7 +128,7 @@ reading, with the cuDSS team's answers; they know it far better than we do.
 
 | Method | `factor` | `back_solve` |
 | --- | --- | --- |
-| `"direct"`, `"sparse"` | SciPy's SuperLU on the host, ordered by minimum degree of A + A^T (a quarter of COLAMD's fill on a tangent) | On the host |
+| `"direct"`, `"sparse"` | SciPy's SuperLU on the host, ordered by minimum degree of A + A^T | On the host |
 | `"cudss"` | Analysis where the pattern is new, then factorization (`CudssSolver`) | cuDSS's solve phase |
 | `"cudss-padded"`, `"cudss-reuse"`, `"cudss-lazy"` | On the grown or lazy pattern (`cudss_reuse.py`); reuse of older factors belongs to `solve` | The same |
 | `"cg"`, `"bicgstab"`, `"gmres"` | Matrix and diagonal preconditioner kept | A Krylov solve, as FEBio's iterative solvers in `BackSolve` |
@@ -197,9 +194,7 @@ built for the pairs in hand, and the smooth form's pair list holds the pairs wit
 margin of 0.2 `R_out` (`contact/in_run.py`, `SMOOTH_SKIN`), kept while no point has moved half the
 margin (a neighbour list with a margin: Verlet, Phys Rev 1967;159:98-103); its extra pairs are zero
 blocks that keep the pattern. FEBio's form takes it as an option (`FEBIO_SKIN`, 0 by default;
-[contact_in_run.md](contact_in_run.md)). The contact matrix is still sorted from its triplets at
-each assembly; a sum through a map made once per list would spare it (question 2 of
-[open_questions.md](open_questions.md), section 3).
+[contact_in_run.md](contact_in_run.md)).
 
 ### Lazy analysis and the neighbour pattern
 
@@ -226,7 +221,7 @@ cuDSS allocates by plain `cudaMalloc` while CuPy's pool keeps every block freed 
 reading), and a pattern of a new size cannot reuse them: on the project 152 baseline the pool filled
 a 16 GB card. So a replaced solver frees its analysis and arrays and empties its device's CuPy pool
 (`CudssSolver.close`; the padded solvers before each analysis), for a few percent of a reformation.
-One pool shared through a device memory handler was not adopted. Test:
+Test:
 `test_a_new_pattern_frees_the_old_analysis` in `tests/test_cudss_reuse.py`.
 
 ### Every direct back-solve is tested
@@ -314,16 +309,29 @@ largest ratio seen (`cudss._refine_auto`). It stops when the estimate is within 
 after at least two steps (`AUTO_MIN_STEPS`, so a slow part of the error is seen), or at a correction
 below 1e-12 of the solution. It stalls at a ratio above 0.1, a correction not finite, or 6 steps
 (`AUTO_MAX_STEPS`): the solver then factors the same scaled matrix in FP64 through `make_solver`,
-and every cuDSS solve of the run after it is FP64, with a `CudssFallbackWarning`. A run's choice
-and record live in a `cudss.RunOptions` in a context variable (`warp_linear.cudss_factors`), copied
-to `cudss.RUN_REFINEMENT` at its end; a solver that fell back is dropped at the next run's start. "auto" is for safety, not speed:
+and every cuDSS solve of the run after it is FP64, with a `CudssFallbackWarning`. A solver
+that fell back is dropped at the next run's start. "auto" is for safety, not speed:
 it was not faster than FP64 on the applications (same record). Tests:
 `tests/test_cudss_refine_auto.py`, `tests/test_cudss_run_options.py`.
+
+### Refinement to stagnation
+
+`refine="stagnation"`, FP32 factors and cuDSS only (`fp32-copy-fp64-stagnation-symmetric`, with
+LDL^T; `--refine stagnation`); exploration only (A33). Each back-solve is refined in FP64 while its
+residual is above FP64 round-off or its row-wise backward error above `NEAR_TOL`, and while each step
+halves one of them, up to `STAGNATION_MAX_STEPS` (`cudss.refine_to_stagnation`). A first step that
+contracts the residual by less than `STAGNATION_STALL` stalls: that solve is redone on FP64 factors
+made for it and freed; the FP32 factors stay. Each solve is tested at FP64's thresholds. Where
+"auto" moves the rest of the run to FP64 after a stall, this value moves only the retries of a failed
+time step (one FP64 solver per pattern), and returns to FP32 once it converges. It pays on large
+models with a symmetric stiffness. Gradients and several
+right-hand sides are refused. Counters `STATS["stagnation_*"]`;
+`tests/test_cudss_refine_stagnation.py`.
 
 ### The symmetric type
 
 `symmetric=True` of the three solver classes, and a run's `symmetric` (`run(symmetric=True)`, the
-run-file key, `--symmetric`; False by default and in every preset; cuDSS methods only): cuDSS's
+run-file key, `--symmetric`; False by default and in every preset but `fp32-copy-fp64-stagnation-symmetric`; cuDSS methods only): cuDSS's
 SYMMETRIC type with the LOWER view (LDL^T), for a model whose stiffness is symmetric. Only the lower
 triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
 20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`)
@@ -422,7 +430,7 @@ bit).
 
 ## 8. Measurements to make
 
-For the iterative methods; all open but 7.
+For the iterative methods; all open.
 
 | # | Question | Case and measure |
 | --- | --- | --- |
@@ -432,7 +440,6 @@ For the iterative methods; all open but 7.
 | 4 | What does contact do to it? | `sh_self_contact_fold`, with and without contact blocks in the preconditioner |
 | 5 | What do slack trusses do to it? | A quad4 patch with a truss network: does CG with `FSAI` converge; the smallest eigenvalue |
 | 6 | What does the adjoint solve cost? | The run path's pressure gradient case: transpose against forward iterations |
-| 7 | How does a factorization on the device compare? | Done: cuDSS adopted (L2) |
 
 ## 9. Reserved
 

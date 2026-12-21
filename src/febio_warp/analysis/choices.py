@@ -470,7 +470,7 @@ CHOICES = (
             "(findings/2026-12-07_cudss-lazy-neighbours.md). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
             "largest entry of each array). In no physics preset; the linear presets fp64-lazy, "
-            "fp32-copy-fp64-refine and fp32-copy-fp64-auto have it (LINEAR_PRESETS)"
+            "fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric have it (LINEAR_PRESETS)"
         ),
     ),
     Choice(
@@ -543,9 +543,10 @@ LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pi
 #: runs as before them: "auto", the contact pattern of its physics preset,
 #: and the module's factor settings (FP64, no refinement unless changed).
 #: Every preset keeps cuDSS's own pivoting ("AUTO"); another (`pivot`) is
-#: given by itself, for exploration. Every preset keeps the general type
-#: (LU); the symmetric type (LDL^T, `symmetric`), for a model with a
-#: symmetric stiffness, is given by itself.
+#: given by itself, for exploration. Every preset but
+#: fp32-copy-fp64-stagnation-symmetric keeps the general type (LU); the
+#: symmetric type (LDL^T, `symmetric`), for a model with a symmetric
+#: stiffness, is given by itself over the others.
 #:
 #:     fp64                    the default solve: "auto" (cuDSS on a GPU where
 #:                             it is installed, SciPy's sparse LU on the CPU),
@@ -563,6 +564,14 @@ LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pi
 #:                             forward error estimate is within 1e-6, and FP64
 #:                             factors for the rest of the run where it stalls
 #:                             (refine="auto"). For exploration
+#:     fp32-copy-fp64-stagnation-symmetric
+#:                             the same with the symmetric type (LDL^T), for a
+#:                             model with a symmetric stiffness, refined until
+#:                             the row-wise backward error stops improving, a
+#:                             stalled solve redone on FP64 factors, and the
+#:                             retries of a failed time step on FP64 factors
+#:                             (refine="stagnation"). Exploration only;
+#:                             gradients are refused
 LINEAR_PRESETS = {
     "fp64": {
         "linear_solver": "auto",
@@ -595,6 +604,14 @@ LINEAR_PRESETS = {
         "refine": "auto",
         "pivot": "AUTO",
         "symmetric": False,
+    },
+    "fp32-copy-fp64-stagnation-symmetric": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float32",
+        "refine": "stagnation",
+        "pivot": "AUTO",
+        "symmetric": True,
     },
 }
 
@@ -631,7 +648,7 @@ class LinearSettings:
         contact_pattern: The block pattern of an edge-to-surface sliding contact.
         factor_dtype: The precision of a cuDSS solver's factors; None: not
             given (the module's setting, FP64 unless changed).
-        refine: The refinement steps of every cuDSS back-solve, or "auto";
+        refine: The refinement steps of every cuDSS back-solve, "auto" or "stagnation";
             None: not given (1 with FP32 factors, 0 with FP64).
         overrides: The settings given one by one over the preset, as
             ((key, value), ...) in the order of LINEAR_KEYS; () without a preset.
@@ -779,7 +796,7 @@ def linear_line(
         precision = "the registered solver's own precision (not declared)"
     else:
         precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
-        precision += ', refine "auto"' if refine == "auto" else f", refine {refine}"
+        precision += f', refine "{refine}"' if isinstance(refine, str) else f", refine {refine}"
         if not registered:
             from ..solvers.linear.cudss import pivot_label, symmetric_label
 

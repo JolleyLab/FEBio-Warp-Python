@@ -163,7 +163,7 @@ class PaddedCudssSolver(cudss.FactorOptions):
             GENERAL, for symmetric matrices only (cudss.check_symmetry).
         factor_dtype: "float64" or "float32"; where not given, the run's
             (cudss.factor_options), else cudss.FACTOR_DTYPE.
-        refine: Steps of refinement of every back-solve, 0 or 1, or "auto"
+        refine: Steps of refinement of every back-solve, 0 or 1, or "auto" or "stagnation"
             with FP32 factors; where not given, as
             cudss.resolve_factor_options makes it.
     """
@@ -460,6 +460,7 @@ class PaddedCudssSolver(cudss.FactorOptions):
         # The views of the scaling point at memory freed with it.
         self._scale_view = self._scale_step = self._scale_step_view = None
         self._check_views, self._check_out = {}, {}
+        self._abs_matrix = None  # |M| of refine="stagnation" (cudss._abs_held)
         with self.cp.cuda.Device(self.device.ordinal):
             self.cp.get_default_memory_pool().free_all_blocks()
 

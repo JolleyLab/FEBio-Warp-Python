@@ -83,9 +83,20 @@ class Load(unittest.TestCase):
         for text in ('factor_dtype = "float16"\n', "factor_dtype = 32\n"):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "factor_dtype must be"):
                 load(self.write(f'input = "{RETRY}"\n' + text))
-        for text in ("refine = 2\n", "refine = true\n", 'refine = "1"\n', 'refine = "Auto"\n'):
-            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, 'refine must be 0, 1 or "auto"'):
+        for text in (
+            "refine = 2\n",
+            "refine = true\n",
+            'refine = "1"\n',
+            'refine = "Auto"\n',
+            'refine = "Stagnation"\n',
+        ):
+            with (
+                self.subTest(text=text),
+                self.assertRaisesRegex(RunFileError, 'refine must be 0, 1, "auto" or "stagnation"'),
+            ):
                 load(self.write(f'input = "{RETRY}"\n' + text))
+        run = load(self.write(f'input = "{RETRY}"\nfactor_dtype = "float32"\nrefine = "stagnation"\n'))
+        self.assertEqual((run.factor_dtype, run.refine), ("float32", "stagnation"))
 
     def test_pivot(self):
         """cuDSS's pivoting: read when given, None when not, refused when not

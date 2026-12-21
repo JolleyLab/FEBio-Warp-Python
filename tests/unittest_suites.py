@@ -193,6 +193,7 @@ DOMAINS = {
         "test_cudss_settings.py",
         "test_cudss_precision.py",
         "test_cudss_refine_auto.py",
+        "test_cudss_refine_stagnation.py",
         "test_cudss_run_options.py",
         "test_linear_presets.py",
         "test_line_search.py",
