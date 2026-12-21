@@ -745,11 +745,15 @@ class Registration(unittest.TestCase):
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
                 register_linear_preset("testpkg-x", base, overrides, status="exploration only", when="the tests")
-        for overrides in ({"analysis_gate": 0.1}, {"pattern_pad": "keep_last"}):
+        for overrides in ({"analysis_gate": 0.1}, {"analysis_gate": 0.1, "pattern_pad": "keep_last"}):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, 'make it "exploration only"'):
                 register_linear_preset("testpkg-x", "fp64-lazy", overrides, status="supported", when="the tests")
         self.assertNotIn("testpkg-x", linear_preset_names())
         self.register("testpkg-exact", "fp64-lazy", {"analysis_gate": 0.0, "pattern_pad": "none"}, status="supported")
+        # The padding alone adds zero blocks: the tangent still, so not exploration only.
+        self.register("testpkg-padded", "fp64-lazy", {"pattern_pad": "keep_last"}, status="supported")
+        line = linear_line(linear_settings("testpkg-padded"), "cudss-lazy", "float64", 0, pattern_pad="keep_last")
+        self.assertNotIn("exploration only", line)
         self.register("testpkg-gated", "fp64-lazy", {"analysis_gate": 0.1}, status="exploration only")
         self.assertEqual(expand("testpkg-gated"), {**expand("fp64-lazy"), "analysis_gate": 0.1})
         self.register(

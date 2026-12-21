@@ -248,8 +248,8 @@ def main(argv=None):
                 choices=["none", "keep_last"],
                 default=None,
                 help='how "cudss-lazy" pads the pattern of a new analysis: none, the default, its own pattern; '
-                "keep_last, united with the pattern of the analysis before (zero blocks). keep_last is "
-                "exploration only, no gradients",
+                "keep_last, united with the pattern of the analysis before (zero blocks: the same matrix and "
+                "gradients; exploration only beside --analysis-gate above 0)",
             )
             p.add_argument(
                 "--stagnation-fp64-after",

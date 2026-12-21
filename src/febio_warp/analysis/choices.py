@@ -725,15 +725,10 @@ def _exploration_only(values: dict) -> bool:
     LINEAR_OPTIONAL_KEYS may be absent or None, unset) make a solve that is
     exploration only by themselves: FP32 factors (and so a refinement rule,
     and `stagnation_fp64_after` with it), pivoting other than cuDSS's own
-    "AUTO", or the analysis gate or padding of "cudss-lazy" other than its
-    defaults (`analysis_gate` above 0, `pattern_pad` "keep_last")."""
-    gate, pad = values.get("analysis_gate"), values.get("pattern_pad")
-    return (
-        values["factor_dtype"] == "float32"
-        or values["pivot"] != "AUTO"
-        or (gate is not None and gate > 0)
-        or (pad is not None and pad != "none")
-    )
+    "AUTO", or an `analysis_gate` of "cudss-lazy" above 0. The padding
+    (`pattern_pad`) alone adds zero blocks only, and is not."""
+    gate = values.get("analysis_gate")
+    return values["factor_dtype"] == "float32" or values["pivot"] != "AUTO" or (gate is not None and gate > 0)
 
 
 @dataclass(frozen=True)
@@ -834,8 +829,7 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
         status: "supported" or "exploration only", not above the base's
             status (default > supported > exploration only); "exploration
             only" where the keys make the solve so (FP32 factors, a `pivot`
-            other than "AUTO", an `analysis_gate` above 0 or `pattern_pad`
-            "keep_last"). "default" is the solve of a run
+            other than "AUTO" or an `analysis_gate` above 0). "default" is the solve of a run
             without a preset, `fp64`'s alone.
         when: When to use it, in a sentence.
 
@@ -884,8 +878,8 @@ def register_linear_preset(name: str, base: str, overrides: dict | None = None, 
         raise ValueError(f'linear preset {name!r}: status "{status}" is above its base {base}\'s, "{base_status}"')
     if _exploration_only(values) and status != "exploration only":
         raise ValueError(
-            f'linear preset {name!r}: its keys (FP32 factors, a pivot other than "AUTO", an analysis_gate above 0 '
-            f'or pattern_pad "keep_last") make it "exploration only", not "{status}"'
+            f'linear preset {name!r}: its keys (FP32 factors, a pivot other than "AUTO" or an analysis_gate above '
+            f'0) make it "exploration only", not "{status}"'
         )
     entry = RegisteredPreset(
         base, tuple((key, overrides[key]) for key in LINEAR_KEYS if key in overrides), LinearPresetInfo(status, when)

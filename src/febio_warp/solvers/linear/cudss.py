@@ -348,7 +348,8 @@ ANALYSIS_GATE = 0.0
 #: pattern; "keep_last" its pattern united with the matrix's own pattern
 #: at the analysis before (once, not accumulated), so that a contact pair
 #: that moves back finds its blocks still there. The padded blocks are
-#: zero; exploration only, as the gate.
+#: zero, so the factored matrix is still the tangent: alone it is supported,
+#: gradients included; beside a gate above 0, exploration only as the gate.
 PATTERN_PAD = "none"
 PATTERN_PADS = ("none", "keep_last")
 
@@ -506,8 +507,18 @@ def stagnation_fp64_after_in_force() -> int:
 
 def is_gated(analysis_gate, pattern_pad) -> bool:
     """Whether a gate and a padding are other than the lazy rule's (a gate
-    above 0, or a padding other than "none"): exploration only."""
+    above 0, or a padding other than "none"): choices of "cudss-lazy"
+    only. Of the two, only a gate above 0 is exploration only
+    (`leaves_out_blocks`); a padding alone adds zero blocks."""
     return analysis_gate != 0.0 or pattern_pad != "none"
+
+
+def leaves_out_blocks(analysis_gate) -> bool:
+    """Whether the factored matrix can leave out blocks of the tangent: an
+    analysis gate above 0. The padding adds zero blocks only, so with a
+    gate of 0 the factored matrix is the tangent, as with "cudss-lazy",
+    "cudss-padded" and contact_pattern="neighbours"."""
+    return analysis_gate > 0.0
 
 
 def check_gate(analysis_gate, pattern_pad, name: str = "analysis_gate") -> None:
@@ -599,15 +610,17 @@ def _refuse_stagnation(what: str, refine) -> None:
 
 
 def _refuse_gate(what: str, analysis_gate, pattern_pad) -> None:
-    """Raise CudssNumericalError where an analysis gate or a padding other
-    than the lazy rule's is in use (`is_gated`): the matrix factored may
-    then not be the tangent, so a gradient or several right-hand sides on
-    its factors are refused; `what` names the solve in the message."""
-    if is_gated(analysis_gate, pattern_pad):
+    """Raise CudssNumericalError where an analysis gate above 0 is in use
+    (`leaves_out_blocks`): the matrix factored may then leave out blocks of
+    the tangent, so a gradient or several right-hand sides on its factors
+    are refused; `what` names the solve in the message. A padding alone
+    (`pattern_pad`, with a gate of 0) adds zero blocks only and is not
+    refused."""
+    if leaves_out_blocks(analysis_gate):
         raise CudssNumericalError(
-            f'{what} is refused with analysis_gate {analysis_gate:g} and pattern_pad "{pattern_pad}": the matrix '
-            "factored may leave out blocks of the tangent; the gate and the padding are for exploration of the "
-            "forward run"
+            f"{what} is refused with analysis_gate {analysis_gate:g}: the matrix factored may leave out the "
+            "blocks outside the analysed pattern that the gate let pass; a gate above 0 is for exploration of "
+            "the forward run"
         )
 
 
@@ -805,14 +818,15 @@ def gate_label(analysis_gate=ANALYSIS_GATE, pattern_pad=PATTERN_PAD, stagnation_
     """What a run's log adds for the analysis gate and padding of
     "cudss-lazy" and the count of refine="stagnation": nothing for the
     defaults (gate 0, padding "none", count not given); else ", analysis
-    gate 0.1", ', pattern pad "keep_last"' and ", exploration only", and
+    gate 0.1", ', pattern pad "keep_last"', ", exploration only" with a
+    gate above 0 (a padding alone adds zero blocks), and
     ", FP64 retries after 3 failed attempts"."""
     said = ""
     if analysis_gate != 0.0:
         said += f", analysis gate {analysis_gate:g}"
     if pattern_pad != "none":
         said += f', pattern pad "{pattern_pad}"'
-    if said:
+    if leaves_out_blocks(analysis_gate):
         said += ", exploration only"
     if stagnation_fp64_after is not None:
         said += f", FP64 retries after {stagnation_fp64_after} failed attempts"

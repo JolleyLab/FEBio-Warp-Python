@@ -12,8 +12,10 @@ What is covered:
                 the first entries of the solvers' key; the log says them,
                 and nothing for the defaults; the count moves a step to FP64
                 factors after that many failed attempts
-    gradients   refused while a gate or a padding is in force, and several
-                right-hand sides on factors made with one
+    gradients   refused while a gate above 0 is in force, and several
+                right-hand sides on factors made with one; a padding alone
+                is not refused, and (GPU) gives the adjoint and several
+                right-hand sides of no padding
     presets     fp32-refine0-gated and its symmetric form expand to their
                 keys; a key given over a preset, a registered preset and
                 the command line are checked as the others are
@@ -151,13 +153,16 @@ class ARunsBlock(unittest.TestCase):
                 self.assertTrue(cudss.attempt_failed("a test", last_retry=True), "the last retry always moves")
 
     def test_gradients_are_refused_while_a_gate_is_in_force(self):
+        """A gate above 0 is refused, with or without the padding; the
+        padding alone adds zero blocks only and is not."""
         cudss.refuse_gradient_without_pivoting("the adjoint solve")
-        for options in (dict(analysis_gate=0.1), dict(pattern_pad="keep_last")):
-            with self.subTest(**options), cudss_factors("float32", 0, **options):
-                with self.assertRaisesRegex(cudss.CudssNumericalError, "analysis_gate"):
+        for options in (dict(analysis_gate=0.1), dict(analysis_gate=0.1, pattern_pad="keep_last")):
+            with self.subTest(**options), cudss_factors("float64", 0, **options):
+                with self.assertRaisesRegex(cudss.CudssNumericalError, "analysis_gate 0.1"):
                     cudss.refuse_gradient_without_pivoting("the adjoint solve")
-        with cudss_factors("float32", 0, analysis_gate=0.0, pattern_pad="none"):
-            cudss.refuse_gradient_without_pivoting("the adjoint solve")
+        for options in (dict(analysis_gate=0.0, pattern_pad="none"), dict(pattern_pad="keep_last")):
+            with self.subTest(**options), cudss_factors("float64", 0, **options):
+                cudss.refuse_gradient_without_pivoting("the adjoint solve")
 
     def test_several_right_hand_sides_are_refused_on_gated_factors(self):
         def owner(gate, pad):
@@ -165,9 +170,11 @@ class ARunsBlock(unittest.TestCase):
                 solver=SimpleNamespace(pinned={"pivot": "AUTO"}), refine=0, analysis_gate=gate, pattern_pad=pad
             )
 
-        cudss.refuse_many_without_pivoting(owner(0.0, "none"))
-        for gate, pad in ((0.1, "none"), (0.0, "keep_last")):
-            with self.subTest(gate=gate, pad=pad), self.assertRaisesRegex(cudss.CudssNumericalError, "pattern_pad"):
+        for gate, pad in ((0.0, "none"), (0.0, "keep_last")):
+            cudss.refuse_many_without_pivoting(owner(gate, pad))
+            cudss.refuse_gradient_without_pivoting("a sensitivity", owner(gate, pad))
+        for gate, pad in ((0.1, "none"), (0.1, "keep_last")):
+            with self.subTest(gate=gate, pad=pad), self.assertRaisesRegex(cudss.CudssNumericalError, "analysis_gate"):
                 cudss.refuse_many_without_pivoting(owner(gate, pad))
             with self.assertRaises(cudss.CudssNumericalError):
                 cudss.refuse_gradient_without_pivoting("a sensitivity", owner(gate, pad))
@@ -477,7 +484,8 @@ class TheGate(unittest.TestCase):
             (dict(), True),
             (dict(analysis_gate=0.0, pattern_pad="none"), True),
             (dict(analysis_gate=0.1), False),
-            (dict(pattern_pad="keep_last"), False),
+            (dict(pattern_pad="keep_last"), True),
+            (dict(analysis_gate=0.1, pattern_pad="keep_last"), False),
         ):
             with self.subTest(**options):
                 s = self.solver(**options)
@@ -522,6 +530,61 @@ class TheGate(unittest.TestCase):
         with cudss_factors("float32", 0):
             plain = cudss_reuse.solver_for(A, lazy=True)
             self.assertEqual((plain.analysis_gate, plain.pattern_pad, plain.first_keys), (0.0, "none", None))
+
+
+@needs_cudss
+class PaddingKeepsGradients(unittest.TestCase):
+    """pattern_pad="keep_last" with a gate of 0 adds zero blocks only: on E5
+    (a beam sliding over a plate, edge contact on the pairs' pattern, which
+    changes as it slides: three analyses) the adjoint gradient of a fixed weighting of the
+    end displacement and several right-hand sides on the end tangent are
+    those of no padding to round-off. That the gradient itself is right is
+    checked against differences elsewhere (test_contact_pattern.py,
+    Gradients, and the tests it names)."""
+
+    CASE = ROOT / "references" / "small_problems" / "inputs" / "es_e5_beam_slid_tol_0p3.feb"
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def solve(self, pad):
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.io import read_feb
+        from febio_warp.sensitivity.adjoint import parameter_gradient
+        from febio_warp.solvers.linear import cudss_reuse
+
+        forget_solvers()
+        system = build_system(
+            read_feb(self.CASE), device=DEVICE, beams="invariant", edge_contact="closest", contact_pattern="pairs"
+        )
+        rng = np.random.default_rng(0)
+        weights = rng.standard_normal((system.n, 3))
+        B = wp.array(rng.standard_normal((2, system.n, 3)), dtype=wp.vec3d, device=DEVICE)
+        with cudss_factors("float64", 0, pattern_pad=pad):
+            _, states = run(system, keep_states=True, linear_solver="cudss-lazy")
+            (solver,) = [s for s in cudss_reuse._SOLVERS.values() if getattr(s, "pattern_pad", None) == pad]
+            blocks = int(solver.keys.shape[0])
+            gradients, _ = parameter_gradient(system, states[-1], weights, linear_solver="cudss-lazy")
+            system.tangent(states[-1])
+            A = system.constrained_matrix()
+            many = cudss_reuse.solver_for(A, lazy=True)
+            many.factor(A)
+            X = many.back_solve_many(B).numpy()
+        return {key: np.asarray(value) for key, value in gradients.items()}, X, blocks
+
+    def test_the_adjoint_and_several_right_hand_sides_of_no_padding(self):
+        want, X_want, blocks_want = self.solve("none")
+        got, X_got, blocks_got = self.solve("keep_last")
+        self.assertGreater(blocks_got, blocks_want, "the padding added blocks: the pattern changed in the run")
+        self.assertEqual(set(got), set(want))
+        self.assertTrue(any(abs(v).max() > 0.0 for v in want.values()), "a gradient that is not zero")
+        for key in want:
+            scale = max(abs(want[key]).max(), 1e-300)
+            np.testing.assert_allclose(got[key], want[key], rtol=0.0, atol=1e-9 * scale, err_msg=key)
+        np.testing.assert_allclose(X_got, X_want, rtol=0.0, atol=1e-9 * abs(X_want).max())
 
 
 @needs_cudss
