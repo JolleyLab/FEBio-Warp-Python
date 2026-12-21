@@ -3,8 +3,9 @@
 """The linear presets (analysis/choices.py, LINEAR_PRESETS): named sets of
 the linear solve, beside the physics preset.
 
-    expand      each name gives its five settings, as a new dict, each with
-                cuDSS's own pivoting ("AUTO"); "fp64" is
+    expand      each name gives its six settings, as a new dict, each with
+                cuDSS's own pivoting ("AUTO") and the general type
+                (symmetric False); "fp64" is
                 "auto", which runs on a CPU; an unknown name is refused
     precedence  the physics preset < the linear preset < a setting given by
                 itself; a precision given over a preset brings its own
@@ -77,6 +78,7 @@ class Expand(unittest.TestCase):
                 "factor_dtype": "float64",
                 "refine": 0,
                 "pivot": "AUTO",
+                "symmetric": False,
             },
         )
         self.assertEqual(
@@ -87,6 +89,7 @@ class Expand(unittest.TestCase):
                 "factor_dtype": "float64",
                 "refine": 0,
                 "pivot": "AUTO",
+                "symmetric": False,
             },
         )
         self.assertEqual(
@@ -97,6 +100,7 @@ class Expand(unittest.TestCase):
                 "factor_dtype": "float32",
                 "refine": 1,
                 "pivot": "AUTO",
+                "symmetric": False,
             },
         )
         self.assertEqual(
@@ -107,6 +111,7 @@ class Expand(unittest.TestCase):
                 "factor_dtype": "float32",
                 "refine": "auto",
                 "pivot": "AUTO",
+                "symmetric": False,
             },
         )
         for name in LINEAR_PRESETS:
@@ -124,7 +129,7 @@ class Expand(unittest.TestCase):
         resolved = cudss.resolve_factor_options(without.factor_dtype, without.refine)
         self.assertEqual(
             {**without.run_arguments(), "contact_pattern": without.contact_pattern, "factor_dtype": resolved[0]}
-            | {"refine": resolved[1], "pivot": cudss.pivot_in_force()},
+            | {"refine": resolved[1], "pivot": cudss.pivot_in_force(), "symmetric": cudss.symmetric_in_force()},
             expand("fp64"),
         )
 
@@ -175,7 +180,22 @@ class Precedence(unittest.TestCase):
         self.assertIsNone(linear_settings(None).pivot)
         self.assertEqual(linear_settings(None, {"pivot": "NONE"}).run_arguments()["pivot"], "NONE")
 
+    def test_the_symmetric_type_given_over_the_preset(self):
+        """symmetric is given by itself over any preset, named among the
+        overrides, and passed to run; every preset has False; without a
+        preset it is None (not given)."""
+        settings = linear_settings("fp32-copy-fp64-refine", {"symmetric": True})
+        self.assertIs(settings.symmetric, True)
+        self.assertEqual(settings.overrides, (("symmetric", True),))
+        self.assertIs(settings.run_arguments()["symmetric"], True)
+        for name in LINEAR_PRESETS:
+            self.assertIs(linear_settings(name).symmetric, False)
+        self.assertIsNone(linear_settings(None).symmetric)
+        self.assertIs(linear_settings(None, {"symmetric": True}).run_arguments()["symmetric"], True)
+
     def test_refused(self):
+        with self.assertRaisesRegex(ValueError, "symmetric is 'yes'; it is true or false"):
+            linear_settings("fp64", {"symmetric": "yes"})
         with self.assertRaisesRegex(ValueError, "pivot is 'PIVOT_NONE'; it is one of AUTO, NONE"):
             linear_settings("fp64", {"pivot": "PIVOT_NONE"})
         with self.assertRaisesRegex(ValueError, "not settings of the linear solve"):
@@ -260,6 +280,14 @@ class Refused(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("pivot is 'SOME'; it is one of AUTO, NONE", text)
 
+    def test_the_symmetric_type_with_a_solver_that_is_not_cudss(self):
+        system = build_system(read_feb(PRESSURE), device=DEVICE)
+        with self.assertRaisesRegex(ValueError, r"symmetric=True \(LDL\^T\) is a choice of the cuDSS linear solvers"):
+            run(system, linear_solver="direct", symmetric=True)
+        code, text = call(["run", str(PRESSURE), "--device", DEVICE, "--linear-solver", "direct", "--symmetric"])
+        self.assertEqual(code, 2)
+        self.assertIn("symmetric=True (LDL^T) is a choice of the cuDSS linear solvers", text)
+
     def test_run_arguments_other_than_the_preset(self):
         system = build_system(read_feb(PRESSURE), device=DEVICE)
         system.linear_settings = linear_settings("fp64")
@@ -294,6 +322,26 @@ class RunFile(unittest.TestCase):
         self.assertIsNone(load(self.write("")).pivot)
         with self.assertRaisesRegex(RunFileError, "pivot is 'off'; it is one of AUTO, NONE"):
             load(self.write('pivot = "off"\n'))
+
+    def test_the_symmetric_key(self):
+        """symmetric: read when given, None when not, a bool only; the
+        command line's --no-symmetric comes over the run file's true."""
+        self.assertIs(load(self.write("symmetric = true\n")).symmetric, True)
+        self.assertIsNone(load(self.write("")).symmetric)
+        with self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
+            load(self.write('symmetric = "yes"\n'))
+        path = self.write('symmetric = true\nlinear_solver = "direct"\n')
+        code, text = call(["run", str(path), "--device", DEVICE])
+        self.assertEqual(code, 2)
+        self.assertIn("symmetric=True (LDL^T) is a choice of the cuDSS linear solvers", text)
+        code, text = call(["run", str(path), "--device", DEVICE, "--no-symmetric"])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(
+            lines_of(text),
+            [
+                'linear solve: linear_solver "direct", contact_pattern "pairs", FP64 factors, refine 0 (no linear preset)'
+            ],
+        )
 
     def test_refused(self):
         with self.assertRaisesRegex(RunFileError, "linear_preset 'fp16' is not one of"):
@@ -398,6 +446,11 @@ class CommandLine(unittest.TestCase):
                 'linear preset: fp64-lazy \u2192 linear_solver "cudss-lazy", contact_pattern "neighbours", '
                 'FP64 factors, refine 0, no pivoting (overrides: pivot "NONE")',
             ),
+            (
+                ["--linear-preset", "fp32-copy-fp64-refine", "--symmetric"],
+                'linear preset: fp32-copy-fp64-refine \u2192 linear_solver "cudss-lazy", contact_pattern '
+                '"neighbours", FP32 factors, refine 1, symmetric LDL^T (overrides: symmetric True)',
+            ),
         ):
             with self.subTest(argv=argv):
                 code, text = call(["run", str(PRESSURE), "--device", DEVICE, "-o", self.out, *argv])
@@ -426,6 +479,11 @@ class Line(unittest.TestCase):
             linear_line(linear_settings(None), "cudss", "float32", 1, pivot="GLOBAL_ROW"),
             'linear solve: linear_solver "auto" ("cudss" in use), contact_pattern "pairs", FP32 factors, '
             'refine 1, pivot "GLOBAL_ROW" (no linear preset)',
+        )
+        self.assertEqual(
+            linear_line(linear_settings(None, {"symmetric": True}), "cudss", "float64", 0, symmetric=True),
+            'linear solve: linear_solver "auto" ("cudss" in use), contact_pattern "pairs", FP64 factors, '
+            "refine 0, symmetric LDL^T (no linear preset)",
         )
         self.assertEqual(
             linear_line(linear_settings(None), "cudss-reuse", "float64", 0),

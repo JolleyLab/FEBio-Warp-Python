@@ -101,6 +101,14 @@ class Load(unittest.TestCase):
         with self.assertRaisesRegex(RunFileError, "'NONE' with float32 factors is not offered yet"):
             load(self.write(text + 'pivot = "NONE"\n'))
 
+    def test_symmetric(self):
+        """cuDSS's symmetric type: read when given, None when not, a bool only."""
+        self.assertIs(load(self.write(f'input = "{RETRY}"\nsymmetric = false\n')).symmetric, False)
+        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).symmetric)
+        for text in ('symmetric = "true"\n', "symmetric = 1\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)

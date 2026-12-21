@@ -171,8 +171,8 @@ def main(argv=None):
     # preset < a setting given by itself (a --choice contact_pattern over the
     # run file's). The gradients after it are solved with its linear solver
     # and the module's factor settings and pivoting, FP64 and AUTO unless
-    # changed: a run's `pivot` holds for the forward run only.
-    keys = ("linear_solver", "factor_dtype", "refine", "pivot")
+    # changed: a run's `pivot` and `symmetric` hold for the forward run only.
+    keys = ("linear_solver", "factor_dtype", "refine", "pivot", "symmetric")
     given = {key: getattr(run_file, key) for key in keys} if run_file else {}
     pattern = None
     for item in args.choice:  # the last one given, as in `chosen`
@@ -207,6 +207,8 @@ def main(argv=None):
         "refine": settings.refine if settings.refine is not None else int(settings.factor_dtype == "float32"),
         # The forward run's pivoting: the one given, else the module's in force.
         "pivot": settings.pivot if settings.pivot is not None else pivot_in_force(),
+        # The forward run's type: True for cuDSS's LDL^T, else GENERAL.
+        "symmetric": bool(settings.symmetric),
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,

@@ -114,8 +114,22 @@ class Arguments(unittest.TestCase):
             info = json.loads((out / "a.json").read_text())
         self.assertEqual((info["linear_preset"], info["linear_solver"]), ("fp64", "auto"))
         self.assertEqual(info["pivot"], "AUTO")
+        self.assertIs(info["symmetric"], False)
         self.assertEqual(info["choices"]["contact_pattern"], "pairs")
         self.assertTrue(info["linear solve"].startswith("linear preset: fp64 \u2192"), info["linear solve"])
+
+    def test_the_symmetric_type_of_the_run_file(self):
+        """The run file's symmetric reaches the forward run, which refuses
+        it with a linear solver that is not cuDSS."""
+        main = tool().main
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            (out / "r.toml").write_text(
+                f'input = "{INPUT}"\npreset = "febio"\nlinear_solver = "direct"\nsymmetric = true\n'
+            )
+            common = ["--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
+            with self.assertRaisesRegex(ValueError, "symmetric=True .* is a choice of the cuDSS linear solvers"):
+                main(["fd", str(out / "r.toml"), str(out / "a.json"), *common])
 
     def test_keep_steppers_over_the_run_file(self):
         """--keep-steppers keeps a time stepper that the run file's fixed_grid would remove."""

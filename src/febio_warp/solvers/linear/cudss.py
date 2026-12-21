@@ -35,9 +35,11 @@ The matrix type is GENERAL: the tangent can be non-symmetric (follower
 pressure) and indefinite (slack or compressed chords), and with the SPD type
 cuDSS returns NaN on an indefinite matrix without raising. The symmetric
 indefinite type (LDL^T, SYMMETRIC with the LOWER view) is an option of the
-solver classes (`symmetric=True`), for a caller whose matrices are
-symmetric; the class checks that they are. No method of a run uses it
-(decision L3).
+solver classes (`symmetric=True`), for matrices that are symmetric (a
+model with a symmetric stiffness); the class checks that they are. A run
+asks for it with `symmetric` (`run(symmetric=True)`, the run-file key, or
+`--symmetric`), which holds for that run only (`symmetric_in_force`);
+GENERAL is the default (decision L3).
 
 The factors are FP64 by default. FP32 factors (FACTOR_DTYPE "float32") are
 a choice of a run, for exploration: the matrix is scaled in FP64 and a
@@ -337,10 +339,12 @@ class RunOptions:
     run.
 
     `pivot` is the run's pivoting (a name of PIVOTS); None leaves PIVOT in
-    force (`pivot_in_force`)."""
+    force (`pivot_in_force`). `symmetric` is the run's matrix type: True
+    for the symmetric indefinite type (LDL^T), False for GENERAL."""
 
-    def __init__(self, factor_dtype: str, refine, pivot: str | None = None):
+    def __init__(self, factor_dtype: str, refine, pivot: str | None = None, symmetric: bool = False):
         self.factor_dtype, self.refine, self.pivot = factor_dtype, refine, pivot
+        self.symmetric = bool(symmetric)
         self.refinement = _fresh_refinement()
         self.active = True
 
@@ -372,6 +376,20 @@ def pivot_in_force() -> str:
     it gives one, else the module's PIVOT."""
     run = _RUN.get()
     return PIVOT if run is None or run.pivot is None else run.pivot
+
+
+def symmetric_in_force() -> bool:
+    """Whether the solvers made now are of the symmetric type (LDL^T): the
+    run's in progress (`current_run`), else False, GENERAL."""
+    run = _RUN.get()
+    return False if run is None else run.symmetric
+
+
+def check_symmetric(symmetric, name: str = "symmetric") -> None:
+    """Raise ValueError unless `symmetric` is a bool; `name` is what the
+    message calls it."""
+    if not isinstance(symmetric, bool):
+        raise ValueError(f"{name} is {symmetric!r}; it is true or false")
 
 
 def check_pivot(pivot: str, name: str = "pivot", factor_dtype: str | None = None) -> None:
@@ -432,8 +450,9 @@ def refuse_gradient_without_pivoting(what: str = "a gradient") -> None:
 #: symmetry ||M - M^T||_F / ||M||_F is checked at each analysis, at every
 #: SYMMETRY_EVERY-th factorization and before several right-hand sides on
 #: the same factors, and a matrix above SYMMETRY_TOL is refused
-#: (ValueError). The backward error test, against the full matrix, catches
-#: a larger asymmetry at every solve as well.
+#: (ValueError), which ends a run: it is not a failed attempt to retry. The
+#: backward error test, against the full matrix, catches a larger asymmetry
+#: at every solve as well.
 SYMMETRY_TOL = 1.0e-10
 SYMMETRY_EVERY = 20
 
@@ -442,19 +461,18 @@ def settings_key() -> tuple:
     """The settings a kept solver was made with, appended to the key of
     every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
     any of a package built on them), so that a solver made under one
-    setting is not handed out under another: MATCHING, the pivoting in
-    force (`pivot_in_force`: the run's, else PIVOT), DETERMINISTIC, and the
-    factor options in force (`factor_options`: the run's, else
-    FACTOR_DTYPE and REFINE). A new setting is added here, once. The
-    symmetric type is not a module setting but an argument of the solver
-    classes, which this package's registries never give (their solvers are
-    all GENERAL); a registry that keeps solvers of both types adds
-    `symmetric` to its own key."""
-    return (MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
+    setting is not handed out under another: the type in force
+    (`symmetric_in_force`: the run's, else GENERAL), MATCHING, the
+    pivoting in force (`pivot_in_force`: the run's, else PIVOT),
+    DETERMINISTIC, and the factor options in force (`factor_options`: the
+    run's, else FACTOR_DTYPE and REFINE). A new setting is added here,
+    once. A registry makes its solvers of the type in force; one that makes
+    them of another type adds `symmetric` to its own key."""
+    return (symmetric_in_force(), MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
 
 
 #: The number of entries `settings_key` appends to a cache's key.
-SETTINGS_KEY_LENGTH = 5
+SETTINGS_KEY_LENGTH = 6
 
 
 def evict_other_settings(solvers: dict, key: tuple) -> None:
@@ -548,17 +566,24 @@ def pivot_label(pivot: str) -> str:
     return ", no pivoting" if pivot == "NONE" else f', pivot "{pivot}"'
 
 
-def precision_label(factor_dtype: str, refine, pivot: str = "AUTO") -> str:
+def symmetric_label(symmetric: bool) -> str:
+    """What a run's log adds for its matrix type: nothing for GENERAL,
+    ", symmetric LDL^T" for the symmetric type."""
+    return ", symmetric LDL^T" if symmetric else ""
+
+
+def precision_label(factor_dtype: str, refine, pivot: str = "AUTO", symmetric: bool = False) -> str:
     """How a run's log names its factors: "FP32 factors, no refinement",
     "FP32 factors, 1 refinement in FP64", the same for FP64, and "FP32
     factors, refinement in FP64 to 1e-06, FP64 factors on a stall"; then
-    the pivoting where it is not "AUTO" (`pivot_label`)."""
+    the pivoting where it is not "AUTO" (`pivot_label`) and the symmetric
+    type where it is asked for (`symmetric_label`)."""
     if refine == "auto":
         head = f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
     else:
         head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
         head += ", no refinement" if refine == 0 else f", {refine} refinement in FP64"
-    return head + pivot_label(pivot)
+    return head + pivot_label(pivot) + symmetric_label(symmetric)
 
 
 #: Set once the one-column path of the deterministic mode has been reported.
@@ -1373,7 +1398,7 @@ def check_symmetry(owner, matrix, force: bool = False) -> None:
     if not asymmetry <= SYMMETRY_TOL:
         raise ValueError(
             f"a cuDSS solver of the symmetric type was given a matrix with ||M - M^T|| / ||M|| = {asymmetry:.3g} "
-            f"(above {SYMMETRY_TOL:g}); use the general type (symmetric=False)"
+            f"(above {SYMMETRY_TOL:g}); use the general type (symmetric=False, a run's default)"
         )
 
 
@@ -1746,7 +1771,8 @@ def solver_for(A) -> CudssSolver:
     pattern: the one at hand while the pattern stays, a new one otherwise.
     It serves one vector and any number of columns alike. A solver is kept
     per setting it was made with as well (`settings_key`), so that one made
-    with other settings is not handed out (appended to the key:
+    with other settings is not handed out, and is of the type in force
+    (`symmetric_in_force`) (appended to the key:
     warp_linear.drop_cudss_solvers reads its first two entries); a new one
     drops those of its size kept under other settings first, unless a run
     in progress made them (`evict_other_settings`)."""
@@ -1760,7 +1786,7 @@ def solver_for(A) -> CudssSolver:
             # Factors handed out from the old solver are no longer valid.
             solver.generation = -1
             solver.close()
-        solver = _SOLVERS[key] = CudssSolver(A)
+        solver = _SOLVERS[key] = CudssSolver(A, symmetric=symmetric_in_force())
         solver.registry = _SOLVERS
     return solver
 

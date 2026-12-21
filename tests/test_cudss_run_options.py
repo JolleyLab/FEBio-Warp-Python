@@ -9,6 +9,11 @@ under "NONE" the solver reads back PIVOT_TYPE 1, solves, and refuses
 several right-hand sides, and the module's PIVOT is unchanged after. A
 pivoting other than AUTO is refused with FP32 factors, and every entry of a
 gradient is refused while one is in force (refuse_gradient_without_pivoting).
+The matrix type (`symmetric`, cudss.symmetric_in_force) is the run's as
+well: the symmetric type (LDL^T) is part of every solver's key, so a run of
+one type is not handed a solver of the other, it is refused without cuDSS,
+and on a GPU a symmetric model solves as with GENERAL while a tangent that
+is not symmetric ends the run with the symmetry check's ValueError.
 
 The CPU tests need no GPU package; the GPU ones need nvmath-python, CuPy and
 FEBIO_WARP_TEST_DEVICE=cuda:N. There is no GPU test of two runs in threads:
@@ -20,6 +25,7 @@ that imported it (a thread-local made at import).
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
@@ -259,6 +265,104 @@ class Context(unittest.TestCase):
         self.assertEqual((cudss.FACTOR_DTYPE, cudss.REFINE), module)
 
 
+class _Made:
+    """A stand-in for a solver class: records the type it was made with."""
+
+    def __init__(self, *args, symmetric=False, **kwargs):
+        self.symmetric, self.generation, self.closed, self.run = symmetric, 0, False, cudss.current_run()
+
+    def same_pattern(self, A):
+        return True
+
+    def close(self):
+        self.closed = True
+
+
+class SymmetricType(unittest.TestCase):
+    """Run anywhere: the run's matrix type (`symmetric`) in its block, in
+    the solvers' key and in the solvers the caches make, its refusals, and
+    the symmetry check on a stand-in."""
+
+    def setUp(self):
+        cudss.reset_run_refinement()
+
+    def test_the_type_is_the_runs(self):
+        self.assertFalse(cudss.symmetric_in_force())
+        self.assertIs(cudss.settings_key()[-6], False)
+        with cudss_factors(symmetric=True) as label:
+            self.assertEqual(label, "FP64 factors, no refinement, symmetric LDL^T")
+            self.assertTrue(cudss.symmetric_in_force())
+            self.assertIs(cudss.settings_key()[-6], True)
+            self.assertEqual(cudss.settings_key()[-4], "AUTO")
+            with cudss_factors("float32"):
+                self.assertTrue(cudss.symmetric_in_force(), "None inherits the enclosing type")
+            with cudss_factors(symmetric=False) as inner:
+                self.assertEqual(inner, "FP64 factors, no refinement")
+                self.assertFalse(cudss.symmetric_in_force())
+        self.assertFalse(cudss.symmetric_in_force())
+        self.assertFalse(cudss.RunOptions("float64", 0).symmetric)
+        with cudss_factors("float32", 1, symmetric=True) as label:
+            self.assertEqual(label, "FP32 factors, 1 refinement in FP64, symmetric LDL^T")
+
+    def test_refused(self):
+        """Without cuDSS, a value that is not a bool, and FP32 factors
+        with the symmetric type and no pivoting (the FP32 rule)."""
+        check_cudss_factors("cudss", None, None, None, True)
+        check_cudss_factors("cudss-lazy", "float32", 1, "AUTO", True)
+        check_cudss_factors("direct", None, None, None, False)
+        with self.assertRaisesRegex(ValueError, r"symmetric=True \(LDL\^T\) is a choice of the cuDSS linear solvers"):
+            check_cudss_factors("direct", None, None, None, True)
+        with self.assertRaisesRegex(ValueError, "symmetric is 'yes'; it is true or false"):
+            check_cudss_factors("cudss", None, None, None, "yes")
+        with self.assertRaisesRegex(ValueError, "symmetric is 1; it is true or false"):
+            with cudss_factors(symmetric=1):
+                pass
+        with self.assertRaisesRegex(ValueError, "with float32 factors is not offered yet"):
+            check_cudss_factors("cudss", "float32", 1, "NONE", True)
+        self.assertIsNone(cudss.current_run())
+
+    def test_the_caches_make_the_type_in_force_and_do_not_share(self):
+        """cudss.solver_for and cudss_reuse.solver_for make their solvers
+        of the type in force; a run of one type after a run of the other
+        gets a new solver, and the other is dropped."""
+        A = SimpleNamespace(values=SimpleNamespace(device=SimpleNamespace(alias="stand-in")), nrow=7)
+        for cache, solver_for, patched in (
+            (cudss._SOLVERS, cudss.solver_for, (cudss, "CudssSolver")),
+            (cudss_reuse._SOLVERS, lambda A: cudss_reuse.solver_for(A, lazy=True), (cudss_reuse, "LazyCudssSolver")),
+        ):
+            with self.subTest(cache=patched[1]), mock.patch.object(*patched, _Made):
+                saved = dict(cache)
+                cache.clear()
+                try:
+                    made = []
+                    for symmetric in (True, False, True):
+                        with cudss_factors(symmetric=symmetric):
+                            made.append(solver_for(A))
+                            self.assertIs(solver_for(A), made[-1], "the same run keeps its solver")
+                    self.assertEqual([m.symmetric for m in made], [True, False, True])
+                    self.assertIsNot(made[0], made[1])
+                    self.assertIsNot(made[1], made[2])
+                    self.assertTrue(made[0].closed and made[1].closed, "the other type's solver is dropped")
+                    self.assertEqual(list(cache.values()), [made[2]])
+                finally:
+                    cache.clear()
+                    cache.update(saved)
+
+    def test_a_matrix_that_is_not_symmetric_is_refused(self):
+        """cudss.check_symmetry on a stand-in with NumPy in place of CuPy:
+        a matrix that is not symmetric raises the ValueError that ends a
+        run; a symmetric one, and any matrix of GENERAL, pass."""
+        import scipy.sparse as sp
+
+        symmetric = sp.csr_matrix(np.array([[4.0, 1.0, 0.0], [1.0, 3.0, 2.0], [0.0, 2.0, 5.0]]))
+        other = sp.csr_matrix(np.array([[4.0, 1.0, 0.0], [0.5, 3.0, 2.0], [0.0, 2.0, 5.0]]))
+        owner = SimpleNamespace(symmetric=True, cp=np)
+        cudss.check_symmetry(owner, symmetric, force=True)
+        with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix .* a run's default"):
+            cudss.check_symmetry(owner, other, force=True)
+        cudss.check_symmetry(SimpleNamespace(symmetric=False, cp=np), other, force=True)
+
+
 class _Kept:
     """A stand-in for a kept solver: what `discard` and the eviction read."""
 
@@ -273,11 +377,11 @@ class Eviction(unittest.TestCase):
     """Run anywhere: cudss.evict_other_settings on a cache of stand-ins."""
 
     def test_other_settings_of_the_size_go(self):
-        fp64 = ("cuda:0", 10, "AUTO", "AUTO", False, "float64", 0)
-        fp32 = ("cuda:0", 10, "AUTO", "AUTO", False, "float32", 1)
-        other_size = ("cuda:0", 11, "AUTO", "AUTO", False, "float32", 1)
-        other_device = ("cuda:1", 10, "AUTO", "AUTO", False, "float32", 1)
-        lazy = ("cuda:0", 10, True, "AUTO", "AUTO", False, "float32", 1)  # cudss_reuse's key: `lazy` third
+        fp64 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float64", 0)
+        fp32 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
+        other_size = ("cuda:0", 11, False, "AUTO", "AUTO", False, "float32", 1)
+        other_device = ("cuda:1", 10, False, "AUTO", "AUTO", False, "float32", 1)
+        lazy = ("cuda:0", 10, True, False, "AUTO", "AUTO", False, "float32", 1)  # cudss_reuse's key: `lazy` third
         solvers = {k: _Kept() for k in (fp32, other_size, other_device, lazy)}
         kept = dict(solvers)
         cudss.evict_other_settings(solvers, fp64)
@@ -287,8 +391,8 @@ class Eviction(unittest.TestCase):
         self.assertFalse(kept[other_size].closed)
 
     def test_same_settings_stay(self):
-        fp32 = ("cuda:0", 10, "AUTO", "AUTO", False, "float32", 1)
-        fp32_lazy = ("cuda:0", 10, True, "AUTO", "AUTO", False, "float32", 1)
+        fp32 = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
+        fp32_lazy = ("cuda:0", 10, True, False, "AUTO", "AUTO", False, "float32", 1)
         solvers = {fp32: _Kept()}
         cudss.evict_other_settings(solvers, fp32_lazy)
         self.assertIn(fp32, solvers)
@@ -296,10 +400,10 @@ class Eviction(unittest.TestCase):
     def test_a_live_runs_solvers_stay(self):
         live, ended = cudss.RunOptions("float32", 1), cudss.RunOptions("float32", "auto")
         ended.active = False
-        a = ("cuda:0", 10, "AUTO", "AUTO", False, "float32", 1)
-        b = ("cuda:0", 10, "AUTO", "AUTO", False, "float32", "auto")
+        a = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", 1)
+        b = ("cuda:0", 10, False, "AUTO", "AUTO", False, "float32", "auto")
         solvers = {a: _Kept(run=live), b: _Kept(run=ended)}
-        cudss.evict_other_settings(solvers, ("cuda:0", 10, "AUTO", "AUTO", False, "float64", 0))
+        cudss.evict_other_settings(solvers, ("cuda:0", 10, False, "AUTO", "AUTO", False, "float64", 0))
         self.assertEqual(set(solvers), {a})
 
     def test_a_live_runs_fallen_back_solver_stays_at_another_runs_start(self):
@@ -309,8 +413,8 @@ class Eviction(unittest.TestCase):
         cudss._SOLVERS.clear()
         try:
             a, b = (
-                ("x", 1, "AUTO", "AUTO", False, "float32", "auto"),
-                ("y", 1, "AUTO", "AUTO", False, "float32", "auto"),
+                ("x", 1, False, "AUTO", "AUTO", False, "float32", "auto"),
+                ("y", 1, False, "AUTO", "AUTO", False, "float32", "auto"),
             )
             cudss._SOLVERS.update({a: _Kept(run=live, fell_back=True), b: _Kept(run=ended, fell_back=True)})
             with cudss_factors("float32", "auto"):
@@ -514,6 +618,76 @@ class NoPivoting(unittest.TestCase):
         self.assertEqual([p for p, _ in pinned], ["NONE", "AUTO", "NONE"])
         self.assertIsNot(pinned[0][1], pinned[1][1])
         self.assertIsNot(pinned[1][1], pinned[2][1])
+
+
+@needs_cudss
+class SymmetricRuns(unittest.TestCase):
+    """On a GPU: a run of a symmetric model with symmetric=True (LDL^T)
+    gives the GENERAL run's solution, a tangent that is not symmetric is
+    refused through the run, and runs of the two types do not share a
+    solver."""
+
+    def setUp(self):
+        forget_solvers()
+
+    def tearDown(self):
+        forget_solvers()
+
+    def test_a_symmetric_model_solves_as_with_general(self):
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        for method, cache in (("cudss", cudss._SOLVERS), ("cudss-lazy", cudss_reuse._SOLVERS)):
+            with self.subTest(method=method):
+                forget_solvers()
+                reference = run(build_system(model(), device=DEVICE), linear_solver=method, keep_states=True)[1]
+                forget_solvers()
+                said = []
+                system = build_system(model(), device=DEVICE)
+                states = run(system, log=said.append, linear_solver=method, symmetric=True, keep_states=True)[1]
+                self.assertIsNone(cudss.current_run())
+                self.assertIn(f'linear solver "{method}": FP64 factors, no refinement, symmetric LDL^T', said)
+                self.assertTrue(any(str(s).endswith("refine 0, symmetric LDL^T (no linear preset)") for s in said))
+                [kept] = cache.values()
+                self.assertTrue(kept.solver.pinned["symmetric"])
+                u, u_ref = states[-1].u.numpy(), reference[-1].u.numpy()
+                np.testing.assert_allclose(u, u_ref, atol=1e-10 * np.abs(u_ref).max(), rtol=0)
+
+    def test_a_tangent_that_is_not_symmetric_is_refused(self):
+        """The single hexahedron under a follower pressure with
+        symmetric_stiffness 0 (the exact, non-symmetric form): the run
+        ends with the symmetry check's ValueError at its first analysis."""
+        from test_run_path_pressure import CASE, set_load
+
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.io import read_feb
+
+        model = read_feb(CASE)
+        set_load(model, "symmetric_stiffness", 0)
+        for method in ("cudss", "cudss-lazy"):
+            with self.subTest(method=method):
+                forget_solvers()
+                with self.assertRaisesRegex(ValueError, "symmetric type was given a matrix with"):
+                    run(build_system(model, device=DEVICE), linear_solver=method, symmetric=True)
+                self.assertIsNone(cudss.current_run())
+                self.assertEqual(len(cudss._SOLVERS) + len(cudss_reuse._SOLVERS), 0, "the solver is dropped")
+                run(build_system(model, device=DEVICE), linear_solver=method)
+
+    def test_runs_of_the_two_types_do_not_share_a_solver(self):
+        from test_cudss_failure import model
+
+        from febio_warp.analysis.steps import build_system, run
+
+        kept = []
+        for symmetric in (True, False, True):
+            run(build_system(model(), device=DEVICE), linear_solver="cudss", symmetric=symmetric)
+            [solver] = cudss._SOLVERS.values()
+            kept.append(solver)
+        self.assertEqual([k.symmetric for k in kept], [True, False, True])
+        self.assertEqual([k.solver.pinned["symmetric"] for k in kept[2:]], [True])
+        self.assertIsNot(kept[0], kept[1])
+        self.assertIsNot(kept[1], kept[2])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ A run file is TOML::
         0  # refinement in FP64 of every cuDSS back-solve: 0, 1 or "auto" (float32); unset: 1 with float32; --refine
     )
     pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, for exploration (no gradients); --pivot
+    symmetric = false  # true: cuDSS's LDL^T, for a model with a symmetric stiffness; --symmetric
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -31,7 +32,7 @@ A run file is TOML::
     last_step = 1  # the run ends with this analysis step of the input
 
 The linear solve goes by precedence: the physics preset, then the linear
-preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot` and a `contact_pattern`
+preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric` and a `contact_pattern`
 of [choices] given by themselves; at each level the command line comes first
 (analysis/choices.py, linear_settings).
 
@@ -76,6 +77,7 @@ KEYS = {
     "factor_dtype",
     "refine",
     "pivot",
+    "symmetric",
     "output",
     "reference",
     "choices",
@@ -107,6 +109,8 @@ class RunFile:
     refine: int | str | None = None
     #: cuDSS's pivoting, a name of cudss.PIVOTS (cudss.PIVOT); None: not given.
     pivot: str | None = None
+    #: cuDSS's symmetric type (LDL^T), true or false; None: not given.
+    symmetric: bool | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -205,6 +209,8 @@ def load(path) -> RunFile:
             check_pivot(data["pivot"], factor_dtype=data.get("factor_dtype"))
         except ValueError as err:
             raise RunFileError(f"{path}: {err}") from err
+    if "symmetric" in data and not isinstance(data["symmetric"], bool):
+        raise RunFileError(f"{path}: symmetric must be true or false")
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")
@@ -269,6 +275,7 @@ def load(path) -> RunFile:
         factor_dtype=data.get("factor_dtype"),
         refine=data.get("refine"),
         pivot=data.get("pivot"),
+        symmetric=data.get("symmetric"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,

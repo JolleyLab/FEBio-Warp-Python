@@ -178,7 +178,7 @@ def main(argv=None):
                 "the same with FP32 factors and one FP64 refinement, for exploration. fp32-copy-fp64-auto: the "
                 "same refined until the forward error estimate is within 1e-6, FP64 factors after a stall. "
                 "--linear-solver, "
-                "--contact-pattern, --factor-dtype, --refine and --pivot given beside it come first. Default: the run "
+                "--contact-pattern, --factor-dtype, --refine, --pivot and --symmetric given beside it come first. Default: the run "
                 "file's, else none (the linear solve of a run without one)",
             )
             p.add_argument(
@@ -213,6 +213,14 @@ def main(argv=None):
                 "PivotType without the PIVOT_ prefix, such as NONE, no pivoting (default: the run file's, else "
                 "AUTO). For exploration: the backward error test is then the only guard of a solve, and "
                 "gradients (several right-hand sides) are refused",
+            )
+            p.add_argument(
+                "--symmetric",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="factor with cuDSS's symmetric indefinite type (LDL^T of the lower triangle) in place of LU, "
+                "for a model whose stiffness is symmetric; a cuDSS linear solver only. A tangent that is not "
+                "symmetric ends the run with an error (default: the run file's, else --no-symmetric)",
             )
             p.add_argument(
                 "--dump",
@@ -332,7 +340,7 @@ def main(argv=None):
     # The linear solve, by precedence: the physics preset < the linear
     # preset < a setting given by itself; within each, the command line
     # over the run file (analysis/choices.py, linear_settings).
-    from .analysis.choices import DEFAULTS, linear_settings
+    from .analysis.choices import DEFAULTS, LINEAR_KEYS, linear_settings
 
     def given(name):
         value = getattr(args, name)
@@ -343,7 +351,7 @@ def main(argv=None):
     try:
         settings = linear_settings(
             args.linear_preset or (run_file.linear_preset if run_file is not None else None),
-            {name: given(name) for name in ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pivot")},
+            {name: given(name) for name in LINEAR_KEYS},
             (PRESETS[preset] if preset else DEFAULTS)["contact_pattern"],
         )
         settings.check(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
@@ -352,7 +360,7 @@ def main(argv=None):
         return 2
     chosen["contact_pattern"] = settings.contact_pattern
     linear_solver, factor_dtype, refine = settings.linear_solver, settings.factor_dtype, settings.refine
-    pivot = settings.pivot
+    pivot, symmetric = settings.pivot, settings.symmetric
     from .solvers.linear.warp_linear import methods
 
     if linear_solver not in methods():
@@ -362,7 +370,7 @@ def main(argv=None):
         from .solvers.linear.warp_linear import check_cudss_factors
 
         try:
-            check_cudss_factors(linear_solver, factor_dtype, refine, pivot)
+            check_cudss_factors(linear_solver, factor_dtype, refine, pivot, symmetric)
         except ValueError as err:
             print(err)
             return 2

@@ -52,10 +52,10 @@ flowchart TB
 
 Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expand(name)`. Without
 one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
-`--contact-pattern`, `--factor-dtype`, `--refine`, `--pivot`, or the run file's keys) comes over the preset, and
+`--contact-pattern`, `--factor-dtype`, `--refine`, `--pivot`, `--symmetric`, or the run file's keys) comes over the preset, and
 the preset over the physics preset. Refused: a cuDSS preset without cuDSS or on the CPU, a preset
 beside `nonlinear="reuse"`, FP32 factors without cuDSS, a `pivot` other than AUTO without cuDSS or with
-FP32 factors (`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`). Every run
+FP32 factors, `symmetric` without cuDSS (`tests/test_linear_presets.py`, `tests/test_cudss_run_options.py`). Every run
 logs one line:
 
     linear preset: fp64-lazy → linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, refine 0 (overrides: none)
@@ -320,10 +320,15 @@ it was not faster than FP64 on the applications (same record). Tests:
 
 ### The symmetric type
 
-`symmetric=True` of the three solver classes: cuDSS's SYMMETRIC type with the LOWER view (LDL^T).
-Only the lower triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
-20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`),
-where FEBio mirrors the lower triangle (A30). No run uses it (L3).
+`symmetric=True` of the three solver classes, and a run's `symmetric` (`run(symmetric=True)`, the
+run-file key, `--symmetric`; False by default and in every preset; cuDSS methods only): cuDSS's
+SYMMETRIC type with the LOWER view (LDL^T), for a model whose stiffness is symmetric. Only the lower
+triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
+20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`)
+with a ValueError that ends the run, where FEBio mirrors the lower triangle (A30). The input's
+`symmetric_stiffness` is not read for it: each term reads its own, so the matrix check decides. The
+type is in `settings_key`; a gradient after the run is GENERAL. A symmetric model gains most with
+FP32 factors and refinement beside it.
 
 ### FEBio's quasi-Newton strategy
 
@@ -408,7 +413,7 @@ bit).
 | --- | --- | --- | --- | --- |
 | L1 | Order of work | (a) `FSAI` and block Jacobi first. (b) A direct solver first | cuDSS first; preconditioners not studied. Open | MJ, then Warp team |
 | L2 | Iterative or direct at application size | (a) Preconditioned Krylov. (b) A factorization on the device (cuDSS, or Newton's Kamino routines). (c) A host direct solver | (b) cuDSS on a GPU and (c) on the CPU, through "auto"; (a) not measured at that size. Open | Warp team |
-| L3 | Symmetry | (a) Follow `symmetric_stiffness`. (b) Always general | (b), for Newton as for the adjoint, whose matrix is not symmetric; the symmetric type ran 4 to 8 % faster on two valves and was not adopted ([record](../../findings/2026-12-04_cudss-symmetric-type.md)) | Steve |
+| L3 | Symmetry | (a) Follow `symmetric_stiffness`. (b) Always general | (b) by default; LDL^T a run's choice (`symmetric`). For Newton as for the adjoint, whose matrix is not symmetric; the symmetric type ran 4 to 8 % faster on two valves and was not adopted ([record](../../findings/2026-12-04_cudss-symmetric-type.md)) | Steve |
 | L4 | Indefinite tangents | (a) Mass and damping. (b) Methods that need no positive definite matrix. (c) A tension-only chord (C1) | The direct solves take an indefinite matrix; for iterative ones, measurement 5. Open | Steve, Warp team |
 | L5 | The adjoint solve | The transposed exact tangent factored; or cuDSS's transpose solve on Newton's factors | The first; the second gave no gain ([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)) | Warp team |
 | L6 | Quasi-Newton | (a) BFGS and Broyden as FEBio. (b) Full Newton | (a): `nonlinear="input"` and `material_tangent="febio"` are the defaults, on Steve Maas's proposal (issue 70); `"newton"`, `"reuse"` and `"exact"` stay as values | Steve, MJ |
