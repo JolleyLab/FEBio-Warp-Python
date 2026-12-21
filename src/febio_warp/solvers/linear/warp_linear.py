@@ -473,6 +473,9 @@ def check_cudss_factors(
     refine: int | str | None,
     pivot: str | None = None,
     symmetric: bool | None = None,
+    analysis_gate: float | None = None,
+    pattern_pad: str | None = None,
+    stagnation_fp64_after: int | None = None,
 ) -> None:
     """Raise ValueError unless `factor_dtype` and `refine` (None: as
     cudss.resolve_factor_options makes them) are valid values
@@ -483,8 +486,10 @@ def check_cudss_factors(
     `method`, the method a run solves with, is one of the cuDSS methods:
     the other solvers have no factors of their own precision or pivoting.
     So with `symmetric` True (None: cudss.symmetric_in_force), the
-    symmetric type, which is cuDSS's. Imports nothing beyond cudss.py,
-    which needs no GPU package."""
+    symmetric type, which is cuDSS's. The analysis gate and padding (None:
+    not given) are "cudss-lazy"'s, and `stagnation_fp64_after` (None: not
+    given) refine="stagnation"'s (cudss.check_lazy_options). Imports
+    nothing beyond cudss.py, which needs no GPU package."""
     from . import cudss
 
     factor_dtype, refine = cudss.resolve_factor_options(factor_dtype, refine)
@@ -508,6 +513,7 @@ def check_cudss_factors(
             f"symmetric=True (LDL^T) is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
             f"the run solves with {method!r}"
         )
+    cudss.check_lazy_options(method, refine, analysis_gate, pattern_pad, stagnation_fp64_after)
 
 
 @contextlib.contextmanager
@@ -516,6 +522,9 @@ def cudss_factors(
     refine: int | str | None = None,
     pivot: str | None = None,
     symmetric: bool | None = None,
+    analysis_gate: float | None = None,
+    pattern_pad: str | None = None,
+    stagnation_fp64_after: int | None = None,
 ):
     """The cuDSS solvers made in the block have factors of `factor_dtype`
     and `refine` steps of refinement, made with cuDSS's pivoting `pivot`
@@ -528,8 +537,14 @@ def cudss_factors(
     context variable for the block (cudss.current_run), not the module's
     settings: a run in another thread does not see them, and they end with
     the block. A solver is kept per setting (cudss.settings_key), so one
-    made under another is not handed out in the block. Yields
-    cudss.precision_label of the settings, the pivoting and type with them.
+    made under another is not handed out in the block. The "cudss-lazy"
+    solvers made in the block have the analysis gate `analysis_gate` and
+    the padding `pattern_pad`, and refine="stagnation" moves a time step
+    to FP64 factors after `stagnation_fp64_after` failed attempts; None
+    leaves the gate and padding in force (cudss.gate_in_force) and the
+    count at cudss.STAGNATION_FP64_AFTER.
+    Yields cudss.precision_label of the settings, the pivoting, type, gate,
+    padding and count with them.
 
     The run's record of refinement starts anew and, at the end of the
     block, is copied into cudss.RUN_REFINEMENT, where the run's caller
@@ -544,11 +559,17 @@ def cudss_factors(
     cudss.check_pivot(pivot)
     symmetric = cudss.symmetric_in_force() if symmetric is None else symmetric
     cudss.check_symmetric(symmetric)
+    gate, pad = cudss.gate_in_force()
+    gate = gate if analysis_gate is None else analysis_gate
+    pad = pad if pattern_pad is None else pattern_pad
+    cudss.check_gate(gate, pad)
+    if stagnation_fp64_after is not None:
+        cudss.check_stagnation_fp64_after(stagnation_fp64_after)
     _drop_fallen_back_solvers()
-    run = cudss.RunOptions(*chosen, pivot, symmetric)
+    run = cudss.RunOptions(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after)
     token = cudss._RUN.set(run)
     try:
-        yield cudss.precision_label(*chosen, pivot, symmetric)
+        yield cudss.precision_label(*chosen, pivot, symmetric, gate, pad, stagnation_fp64_after)
     finally:
         run.active = False
         cudss._RUN.reset(token)
@@ -609,7 +630,7 @@ def _drop_run_solvers(cudss, factor_dtype: str) -> None:
 def cudss_attempt_failed(reason: str, last_retry: bool = False) -> bool:
     """A time step attempt failed and is about to be retried (analysis/steps.py):
     with refine="stagnation" on FP32 factors, after the
-    cudss.STAGNATION_FP64_AFTER-th failed attempt of that step, or where
+    cudss.stagnation_fp64_after_in_force()-th failed attempt of that step, or where
     the retry is its last (`last_retry`), the retries of that step solve on
     FP64 factors (cudss.attempt_failed), and the FP32 solvers the run
     keeps are dropped, so that the retries make one FP64 solver per
@@ -659,6 +680,16 @@ def cudss_refinement_summary() -> str | None:
 
     cudss = sys.modules.get(__package__ + ".cudss")
     return None if cudss is None else cudss.refinement_summary()
+
+
+def cudss_gate_summary() -> str | None:
+    """The line of a run's log on the analysis gate of "cudss-lazy"
+    (cudss.gate_summary), or None: also where no cuDSS module was
+    imported."""
+    import sys
+
+    cudss = sys.modules.get(__package__ + ".cudss")
+    return None if cudss is None else cudss.gate_summary()
 
 
 def drop_cudss_solvers(device, n: int) -> None:
