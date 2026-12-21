@@ -633,7 +633,7 @@ def refuse_many_without_pivoting(owner) -> None:
     without pivoting. A solver with no record of its pivoting is refused
     as well: it fails closed. Refused as well on a solver made with
     refine="stagnation" (`_refuse_stagnation`), and on one with an analysis
-    gate or a padding (`_refuse_gate`)."""
+    gate above 0 (`_refuse_gate`; a padding alone is allowed)."""
     pivot = _pinned_pivot(owner)
     if pivot != "AUTO":
         raise _unpivoted_refusal("back_solve_many on factors", pivot)
@@ -661,7 +661,7 @@ def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> No
     reach a gradient taken after the run, outside its context.
 
     The same for refine="stagnation" (`_refuse_stagnation`), and for an
-    analysis gate or a padding (`_refuse_gate`): those of the solver at
+    analysis gate above 0 (`_refuse_gate`; a padding alone is allowed): those of the solver at
     hand, else those in force (`factor_options`, `gate_in_force`)."""
     pivot = pivot_in_force() if owner is None else _pinned_pivot(owner)
     if pivot != "AUTO":

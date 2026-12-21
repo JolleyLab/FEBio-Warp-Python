@@ -488,14 +488,17 @@ class LazyCudssSolver(PaddedCudssSolver):
     "neighbours" contact pattern, 99 analyses in place of 1,088 and 0.43 of
     the wall time, with the same steps, iterations and end state.
 
-    Two choices of a run widen the rule, for exploration only
-    (cudss.ANALYSIS_GATE, cudss.PATTERN_PAD; by default those in force,
+    Two choices of a run widen the rule (cudss.ANALYSIS_GATE, cudss.PATTERN_PAD; by default those in force,
     cudss.gate_in_force). With `analysis_gate` g > 0, nonzero blocks
     outside the pattern are left out as well where their Frobenius norm is
     at most g times that of every block of A outside the solver's first
-    pattern (`first_keys`): the matrix factored is then not A. With
-    `pattern_pad` "keep_last", a new analysis is on A's own pattern united
-    with A's own pattern at the analysis before. With the defaults, gate 0
+    pattern (`first_keys`): the matrix factored is then not A, so a gate
+    above 0 is exploration only. With `pattern_pad` "keep_last", a new
+    analysis is on A's own pattern united with A's own pattern at the
+    analysis before: zero blocks only, so the matrix factored is still A.
+    The first pattern is kept per settings for the life of the process,
+    not reset per run: a gated run's iterates can depend on gated runs
+    before it in the same process. With the defaults, gate 0
     and "none", the solver is the lazy rule above, to the last bit: no norm
     is taken and no pattern kept beyond the one analysed.
 

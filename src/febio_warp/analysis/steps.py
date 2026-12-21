@@ -2215,9 +2215,11 @@ def run(
     padding ("none" or "keep_last") of the linear solver "cudss-lazy" for
     this run, held for the run only as pivot is (cudss.ANALYSIS_GATE,
     cudss.PATTERN_PAD); None: 0 and "none", the lazy rule, exact. Other
-    values need "cudss-lazy" and are exploration only: the matrix factored
-    can leave out small blocks of the tangent, so gradients and several
-    right-hand sides on its factors are refused, and the log says so.
+    values need "cudss-lazy". A gate above 0 is exploration only: the
+    matrix factored can leave out small blocks of the tangent, so
+    gradients and several right-hand sides on its factors are refused, and
+    the log says so. "keep_last" alone adds only zero blocks: the matrix
+    factored is the tangent, and gradients are allowed.
 
     stagnation_fp64_after: with refine="stagnation", the failed attempts of
     a time step after which its retries solve on FP64 factors, a whole

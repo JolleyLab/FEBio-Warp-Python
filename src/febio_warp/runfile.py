@@ -15,7 +15,7 @@ A run file is TOML::
     pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, exploration only (no gradients); --pivot
     symmetric = false  # true: cuDSS's LDL^T, for a model with a symmetric stiffness; --symmetric
     analysis_gate = 0.0  # "cudss-lazy" keeps its analysis over small blocks; above 0 exploration only; --analysis-gate
-    pattern_pad = "none"  # "keep_last": "cudss-lazy" pads with the pattern before, exploration only; --pattern-pad
+    pattern_pad = "none"  # "keep_last": "cudss-lazy" pads with the pattern before (zero blocks only); --pattern-pad
     stagnation_fp64_after = (
         2  # refine "stagnation": FP64 retries after this many failed attempts; --stagnation-fp64-after
     )
