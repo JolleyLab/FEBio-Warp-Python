@@ -140,7 +140,7 @@ def registered_precision(method: str) -> tuple | None:
     Raises:
         ValueError: the factory declares a `factor_dtype` that is not
             "float64" or "float32", or a `refine` that is not a count of
-            steps (0 or more) or "auto".
+            steps (0 or more), "auto" or "stagnation".
     """
     from . import cudss
 
@@ -158,7 +158,7 @@ def registered_precision(method: str) -> tuple | None:
         refine = cudss.default_refine(factor_dtype)
     if refine not in cudss.REFINE_RULES and (isinstance(refine, bool) or not isinstance(refine, int) or refine < 0):
         raise ValueError(
-            f'the registered linear solver {method!r} declares refine={refine!r}; it is a count of steps or "auto"'
+            f'the registered linear solver {method!r} declares refine={refine!r}; it is a count of steps, "auto" or "stagnation"'
         )
     return factor_dtype, refine
 
@@ -584,7 +584,15 @@ def _drop_fallen_back_solvers() -> None:
 def _drop_run_solvers(cudss, factor_dtype: str) -> None:
     """Drop the cuDSS solvers the run in progress made and keeps, in
     cudss.py's cache and cudss_reuse.py's, whose factors are of
-    `factor_dtype`."""
+    `factor_dtype`.
+
+    Unlike `_drop_fallen_back_solvers`, no registered factory is asked to
+    drop the solvers it keeps itself, because none can hold one of these:
+    the caller acts only for a run whose own refine is "stagnation"
+    (cudss.attempt_failed), and a run's factor_dtype and refine other than
+    FP64's are refused unless it solves with one of CUDSS_METHODS
+    (`check_cudss_factors`), so such a run never calls a registered
+    factory."""
     import sys
 
     run = cudss.current_run()
@@ -598,29 +606,47 @@ def _drop_run_solvers(cudss, factor_dtype: str) -> None:
                 cudss.discard(solver, solvers)
 
 
-def cudss_attempt_failed(reason: str) -> None:
+def cudss_attempt_failed(reason: str) -> bool:
     """A time step attempt failed and is about to be retried (analysis/steps.py):
     with refine="stagnation" on FP32 factors the retries of that step solve
     on FP64 factors (cudss.attempt_failed), and the FP32 solvers the run
     keeps are dropped, so that the retries make one FP64 solver per
     pattern, analysed once and kept until the step converges. Nothing where
-    no cuDSS module was imported, or for any other setting."""
+    no cuDSS module was imported, or for any other setting.
+
+    Returns:
+        True where solvers were dropped: factors a Newton strategy keeps
+        from them are refused from here on (CudssFactors), so the caller
+        forces a reformation at the start of the retry.
+    """
     import sys
 
     cudss = sys.modules.get(__package__ + ".cudss")
     if cudss is not None and cudss.attempt_failed(reason):
         _drop_run_solvers(cudss, "float32")
+        return True
+    return False
 
 
-def cudss_step_converged() -> None:
+def cudss_step_converged() -> bool:
     """A time step converged (analysis/steps.py): where its retries were on
     FP64 factors (cudss.step_converged), the FP64 solvers the run made for
-    them are dropped, so that the next step solves on FP32 factors again."""
+    them are dropped, so that the next step solves on FP32 factors again.
+
+    Returns:
+        True where solvers were dropped: factors a Newton strategy keeps
+        from them are refused from here on (CudssFactors), so the caller
+        forces a reformation at the start of the next time step, which
+        with reform_each_time_step 0 and max_ups above 0 would otherwise
+        keep them.
+    """
     import sys
 
     cudss = sys.modules.get(__package__ + ".cudss")
     if cudss is not None and cudss.step_converged():
         _drop_run_solvers(cudss, "float64")
+        return True
+    return False
 
 
 def cudss_refinement_summary() -> str | None:

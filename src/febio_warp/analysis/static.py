@@ -488,6 +488,9 @@ def run(cm: CompiledModel, log=None, linear_solver: str = "cg") -> Results:
         try:
             u_new, iterations = solve_step(cm, u, new_time, settings, linear_solver, say)
         except SolveError as err:
+            # No hook of refine="stagnation" (analysis/steps.py,
+            # cudss_attempt_failed): this path solves with LINEAR_SOLVERS
+            # only, none of them cuDSS, so it never factors in FP32.
             if controller is not None and controller.retries < controller.max_retries:
                 dt = controller.retry(dt)
                 say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")

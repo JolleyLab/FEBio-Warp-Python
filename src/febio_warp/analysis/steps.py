@@ -2435,8 +2435,14 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 roll_back(system)
                 rest.append(at_rest(err))
                 if controller is not None and controller.retries < controller.max_retries:
-                    # refine="stagnation": the retries of this time step on FP64 factors.
-                    cudss_attempt_failed(str(err))
+                    # refine="stagnation": the retries of this time step on
+                    # FP64 factors. The FP32 solvers are dropped, so the
+                    # strategy's factors from them are void: the retry
+                    # reforms, also after an attempt that failed before
+                    # Newton began it (Strategy.begin_step forces a
+                    # reformation only after an attempt it began).
+                    if cudss_attempt_failed(str(err)):
+                        strategy.force_reform = True
                     dt = controller.retry(dt)
                     counts.retries += 1
                     say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
@@ -2466,8 +2472,11 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 raise
             counts.iterations += STATS["iterations"] - before
             run_state["attempt"] = None
-            # refine="stagnation": back to FP32 factors after retries on FP64.
-            cudss_step_converged()
+            # refine="stagnation": back to FP32 factors after retries on
+            # FP64. The FP64 solvers are dropped, so the next time step
+            # reforms, also with reform_each_time_step 0 and max_ups > 0.
+            if cudss_step_converged():
+                strategy.force_reform = True
             rest = []
             if first_time_step:
                 first_time_step = False

@@ -323,8 +323,8 @@ halves one of them, up to `STAGNATION_MAX_STEPS` (`cudss.refine_to_stagnation`).
 contracts the residual by less than `STAGNATION_STALL` stalls: that solve is redone on FP64 factors
 made for it and freed; the FP32 factors stay. Each solve is tested at FP64's thresholds. Where
 "auto" moves the rest of the run to FP64 after a stall, this value moves only the retries of a failed
-time step (one FP64 solver per pattern), and returns to FP32 once it converges. It pays where FP32
-factorization saves the most: a large model with a symmetric stiffness. Gradients and several
+time step (one FP64 solver per pattern), and returns to FP32 once it converges. It pays on large
+models with a symmetric stiffness. Gradients and several
 right-hand sides are refused. Counters `STATS["stagnation_*"]`;
 `tests/test_cudss_refine_stagnation.py`.
 
