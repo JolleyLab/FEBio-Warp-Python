@@ -113,6 +113,7 @@ class Arguments(unittest.TestCase):
             main(["fd", str(out / "r.toml"), str(out / "a.json"), *common, "--linear-preset", "fp64"])
             info = json.loads((out / "a.json").read_text())
         self.assertEqual((info["linear_preset"], info["linear_solver"]), ("fp64", "auto"))
+        self.assertEqual(info["pivot"], "AUTO")
         self.assertEqual(info["choices"]["contact_pattern"], "pairs")
         self.assertTrue(info["linear solve"].startswith("linear preset: fp64 \u2192"), info["linear solve"])
 

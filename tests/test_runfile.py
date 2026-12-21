@@ -87,6 +87,15 @@ class Load(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, 'refine must be 0, 1 or "auto"'):
                 load(self.write(f'input = "{RETRY}"\n' + text))
 
+    def test_pivot(self):
+        """cuDSS's pivoting: read when given, None when not, refused when not
+        a name of cudss.PIVOTS."""
+        self.assertEqual(load(self.write(f'input = "{RETRY}"\npivot = "NONE"\n')).pivot, "NONE")
+        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).pivot)
+        for text in ('pivot = "PIVOT_NONE"\n', "pivot = 0\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "pivot is .*; it is one of AUTO"):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)

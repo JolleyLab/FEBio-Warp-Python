@@ -357,7 +357,9 @@ class PaddedCudssSolver(cudss.FactorOptions):
     def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
         """X with A X = B for the A last factored, B and X (k, n) vec3d, one
         right-hand side per row: in one call of cuDSS's solve phase, or at
-        most `chunk` per call (cudss.solve_columns)."""
+        most `chunk` per call (cudss.solve_columns). Refused on factors
+        made without AUTO pivoting (cudss.refuse_many_without_pivoting)."""
+        cudss.refuse_many_without_pivoting(self)
         cp = self.cp
         k = B.shape[0]
         wp.synchronize_device(self.device)

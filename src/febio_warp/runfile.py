@@ -14,6 +14,7 @@ A run file is TOML::
     refine = (
         0  # refinement in FP64 of every cuDSS back-solve: 0, 1 or "auto" (float32); unset: 1 with float32; --refine
     )
+    pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, for exploration (no gradients); --pivot
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -30,7 +31,7 @@ A run file is TOML::
     last_step = 1  # the run ends with this analysis step of the input
 
 The linear solve goes by precedence: the physics preset, then the linear
-preset, then `linear_solver`, `factor_dtype`, `refine` and a `contact_pattern`
+preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot` and a `contact_pattern`
 of [choices] given by themselves; at each level the command line comes first
 (analysis/choices.py, linear_settings).
 
@@ -74,6 +75,7 @@ KEYS = {
     "linear_solver",
     "factor_dtype",
     "refine",
+    "pivot",
     "output",
     "reference",
     "choices",
@@ -103,6 +105,8 @@ class RunFile:
     #: (solvers/linear/cudss.py, FACTOR_DTYPE and REFINE); None: not given.
     factor_dtype: str | None = None
     refine: int | str | None = None
+    #: cuDSS's pivoting, a name of cudss.PIVOTS (cudss.PIVOT); None: not given.
+    pivot: str | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -194,6 +198,13 @@ def load(path) -> RunFile:
         raise RunFileError(f'{path}: factor_dtype must be "float64" or "float32"')
     if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1, "auto")):
         raise RunFileError(f'{path}: refine must be 0, 1 or "auto"')
+    if "pivot" in data:
+        from .solvers.linear.cudss import check_pivot
+
+        try:
+            check_pivot(data["pivot"])
+        except ValueError as err:
+            raise RunFileError(f"{path}: {err}") from err
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")
@@ -257,6 +268,7 @@ def load(path) -> RunFile:
         linear_solver=data.get("linear_solver"),
         factor_dtype=data.get("factor_dtype"),
         refine=data.get("refine"),
+        pivot=data.get("pivot"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,

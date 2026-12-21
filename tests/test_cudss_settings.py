@@ -199,6 +199,27 @@ class PinnedSettings(unittest.TestCase):
         finally:
             cudss.PIVOT = before
 
+    def test_the_names_of_the_pivoting_are_cudss_own(self):
+        """cudss.PIVOTS, which checks a pivoting without a GPU package, is the
+        bindings' PivotType without its prefix, in order."""
+        from febio_warp.solvers.linear import _cudss_backend, cudss
+
+        bindings = _cudss_backend._bindings()
+        self.assertEqual(cudss.PIVOTS, tuple(m.name.removeprefix("PIVOT_") for m in bindings.PivotType))
+        self.assertEqual([int(bindings.PivotType["PIVOT_" + name]) for name in cudss.PIVOTS], list(range(7)))
+
+    def test_a_runs_pivoting_changes_only_itself(self):
+        """run(pivot="NONE")'s choice (cudss_factors) pins as cudss.PIVOT
+        does, and the module's PIVOT is not changed."""
+        from febio_warp.solvers.linear import cudss
+
+        for method in DIRECT:
+            with self.subTest(method=method, pivot="NONE"):
+                forget_solvers()
+                with cudss_factors(pivot="NONE"):
+                    self.compare(self.read(method), expected(PIVOT_TYPE=1))
+                self.assertEqual(cudss.PIVOT, "AUTO")
+
     def test_no_pivoting_changes_only_itself(self):
         from febio_warp.solvers.linear import cudss
 

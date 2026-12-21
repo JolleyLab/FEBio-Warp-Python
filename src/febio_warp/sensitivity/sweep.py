@@ -169,8 +169,10 @@ def main(argv=None):
     # The linear solve of the forward run: the physics preset < the linear
     # preset < a setting given by itself (a --choice contact_pattern over the
     # run file's). The gradients after it are solved with its linear solver
-    # and the module's factor settings, FP64 unless changed.
-    given = {key: getattr(run_file, key) for key in ("linear_solver", "factor_dtype", "refine")} if run_file else {}
+    # and the module's factor settings and pivoting, FP64 and AUTO unless
+    # changed: a run's `pivot` holds for the forward run only.
+    keys = ("linear_solver", "factor_dtype", "refine", "pivot")
+    given = {key: getattr(run_file, key) for key in keys} if run_file else {}
     pattern = None
     for item in args.choice:  # the last one given, as in `chosen`
         name, _, value = item.partition("=")
@@ -202,6 +204,7 @@ def main(argv=None):
         "linear_solver": linear_solver,
         "factor_dtype": settings.factor_dtype or "float64",
         "refine": settings.refine if settings.refine is not None else int(settings.factor_dtype == "float32"),
+        "pivot": settings.pivot or "AUTO",
         "mode": args.mode,
         "preset": preset,
         "choices": chosen,

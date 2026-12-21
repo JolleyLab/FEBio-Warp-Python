@@ -462,17 +462,21 @@ class CudssFactors(Factors):
             raise SolveError(str(err)) from err
 
 
-#: The methods that `factor_dtype` and `refine` of a run apply to.
+#: The methods that `factor_dtype`, `refine` and `pivot` of a run apply to.
 CUDSS_METHODS = ("cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
 
 
-def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | str | None) -> None:
+def check_cudss_factors(
+    method: str, factor_dtype: str | None, refine: int | str | None, pivot: str | None = None
+) -> None:
     """Raise ValueError unless `factor_dtype` and `refine` (None: as
     cudss.resolve_factor_options makes them) are valid values
-    (cudss.check_factor_options) and, where either is not the default
-    ("float64", 0), `method`, the method a run solves with, is one of the
-    cuDSS methods: the other solvers have no factors of their own
-    precision. Imports nothing beyond cudss.py, which needs no GPU package."""
+    (cudss.check_factor_options), `pivot` (None: cudss.pivot_in_force) is
+    one of cudss.PIVOTS (cudss.check_pivot), and, where the factor options
+    are not the default ("float64", 0) or the pivoting is not "AUTO",
+    `method`, the method a run solves with, is one of the cuDSS methods:
+    the other solvers have no factors of their own precision or pivoting.
+    Imports nothing beyond cudss.py, which needs no GPU package."""
     from . import cudss
 
     factor_dtype, refine = cudss.resolve_factor_options(factor_dtype, refine)
@@ -482,21 +486,29 @@ def check_cudss_factors(method: str, factor_dtype: str | None, refine: int | str
             f"factor_dtype={factor_dtype!r} and refine={refine} are choices of the cuDSS linear solvers "
             f"({', '.join(CUDSS_METHODS)}); the run solves with {method!r}"
         )
+    pivot = cudss.pivot_in_force() if pivot is None else pivot
+    cudss.check_pivot(pivot)
+    if pivot != "AUTO" and method not in CUDSS_METHODS:
+        raise ValueError(
+            f"pivot={pivot!r} is a choice of the cuDSS linear solvers ({', '.join(CUDSS_METHODS)}); "
+            f"the run solves with {method!r}"
+        )
 
 
 @contextlib.contextmanager
-def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = None):
+def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = None, pivot: str | None = None):
     """The cuDSS solvers made in the block have factors of `factor_dtype`
-    and `refine` steps of refinement; None leaves a setting as it is in
-    force (the enclosing block's, else cudss.FACTOR_DTYPE and
-    cudss.REFINE), except a refinement not given with a precision given,
+    and `refine` steps of refinement, made with cuDSS's pivoting `pivot`
+    (a name of cudss.PIVOTS); None leaves a setting as it is in force (the
+    enclosing block's, else cudss.FACTOR_DTYPE, cudss.REFINE and
+    cudss.PIVOT), except a refinement not given with a precision given,
     which follows it (cudss.default_refine: 1 with "float32"). The choice
     and the run's record of refinement are a cudss.RunOptions held in a
     context variable for the block (cudss.current_run), not the module's
     settings: a run in another thread does not see them, and they end with
     the block. A solver is kept per setting (cudss.settings_key), so one
     made under another is not handed out in the block. Yields
-    cudss.precision_label of the settings.
+    cudss.precision_label of the settings, the pivoting with them.
 
     The run's record of refinement starts anew and, at the end of the
     block, is copied into cudss.RUN_REFINEMENT, where the run's caller
@@ -507,11 +519,13 @@ def cudss_factors(factor_dtype: str | None = None, refine: int | str | None = No
 
     chosen = cudss.resolve_factor_options(factor_dtype, refine)
     cudss.check_factor_options(*chosen)
+    pivot = cudss.pivot_in_force() if pivot is None else pivot
+    cudss.check_pivot(pivot)
     _drop_fallen_back_solvers()
-    run = cudss.RunOptions(*chosen)
+    run = cudss.RunOptions(*chosen, pivot)
     token = cudss._RUN.set(run)
     try:
-        yield cudss.precision_label(*chosen)
+        yield cudss.precision_label(*chosen, pivot)
     finally:
         run.active = False
         cudss._RUN.reset(token)
