@@ -321,12 +321,11 @@ LDL^T; `--refine stagnation`); exploration only (A33). Each back-solve is refine
 residual is above FP64 round-off or its row-wise backward error above `NEAR_TOL`, and while each step
 halves one of them, up to `STAGNATION_MAX_STEPS` (`cudss.refine_to_stagnation`). A first step that
 contracts the residual by less than `STAGNATION_STALL` stalls: that solve is redone on FP64 factors
-made for it and freed; the FP32 factors stay. Each solve is tested at FP64's thresholds. Where
-"auto" moves the rest of the run to FP64 after a stall, this value moves only the retries of a failed
-time step (one FP64 solver per pattern), and returns to FP32 once it converges. It pays on large
-models with a symmetric stiffness. Gradients and several
-right-hand sides are refused. Counters `STATS["stagnation_*"]`;
-`tests/test_cudss_refine_stagnation.py`.
+made for it and freed. Each solve is tested at FP64's thresholds. Where "auto" moves the rest of
+the run to FP64 after a stall, this value moves only a time step's retries, after its second failed
+attempt (`STAGNATION_FP64_AFTER`) or on its last retry, one FP64 solver per pattern, FP32 again once
+it converges. It pays on large models of a symmetric stiffness. Gradients and several right-hand
+sides are refused. Counters `STATS["stagnation_*"]`; `tests/test_cudss_refine_stagnation.py`.
 
 ### The symmetric type
 

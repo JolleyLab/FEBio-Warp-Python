@@ -16,9 +16,13 @@ refine_to_stagnation, _solve_stagnation, _redo_fp64, attempt_failed).
                 those of "auto" unchanged
     Refusals    (any device) several right-hand sides and every gradient
                 entry are refused under it, in force or on a solver made
-                with it; a failed attempt moves the retries of its time
-                step to FP64 factors (once a step, counted) and a converged
-                step back to FP32, and nothing under "auto"
+                with it; with STAGNATION_FP64_AFTER 1, a failed attempt
+                moves the retries of its time step to FP64 factors (once a
+                step, counted) and a converged step back to FP32, and
+                nothing under "auto"; with the default, the second failed
+                attempt of a step or its last retry, the count started
+                again at each converged step, each failed attempt's stalls
+                and redos recorded
     Solves      (cuDSS) a symmetric truss model (LDL^T) and a GENERAL solid
                 run on FP32 factors with "stagnation" end within 1e-8 of the
                 largest displacement of FP64's, the rule counted
@@ -26,13 +30,18 @@ refine_to_stagnation, _solve_stagnation, _redo_fp64, attempt_failed).
                 factors made for that solve: FP64's solution, the FP32
                 factors kept, for "cudss" and "cudss-lazy"
     Cache       (cuDSS) a solver of "stagnation" is not one of "auto"
-    Attempt     (cuDSS) a failed attempt: its retry on one FP64 solver per
-                pattern, the steps after it on FP32 factors again (read from
-                each factorization's pinned precision), the end state FP64's,
-                for every cuDSS method; with reform_each_time_step 0 and
-                max_ups 10 the step after the retry, and a retry after an
-                attempt that failed before Newton began it, reform and do
-                not meet the dropped solvers' factors
+    Attempt     (cuDSS) with STAGNATION_FP64_AFTER 1, a failed attempt: its
+                retry on one FP64 solver per pattern, the steps after it on
+                FP32 factors again (read from each factorization's pinned
+                precision), the end state FP64's, for every cuDSS method;
+                with the default, one failed attempt retried on FP32 with
+                nothing dropped, two moving the third attempt to FP64 and
+                the next step back to FP32, the only retry of max_retries 1
+                on FP64, and one failure in each of two steps with no
+                fallback; with reform_each_time_step 0 and max_ups 10 the
+                step after the retry, and a retry after an attempt that
+                failed before Newton began it, reform and do not meet the
+                dropped solvers' factors, with either value
 
 Tolerance 1e-8 of the largest displacement against FP64 (the rule refines
 to the row-wise backward error 1e-9 of NEAR_TOL, and Newton's FP64 residual
@@ -277,6 +286,14 @@ class Refusals(unittest.TestCase):
                     entry(None, None, None)
 
     def test_a_failed_attempt_moves_its_step_to_fp64(self):
+        """With STAGNATION_FP64_AFTER 1: the first failed attempt of a step."""
+        saved, cudss.STAGNATION_FP64_AFTER = cudss.STAGNATION_FP64_AFTER, 1
+        try:
+            self._first_failed_attempt_moves_its_step_to_fp64()
+        finally:
+            cudss.STAGNATION_FP64_AFTER = saved
+
+    def _first_failed_attempt_moves_its_step_to_fp64(self):
         cudss.reset_stats()
         with cudss_factors("float32", "auto"):
             self.assertFalse(cudss.attempt_failed("x"))
@@ -309,6 +326,44 @@ class Refusals(unittest.TestCase):
             self.assertIn("2 time steps retried on FP64 factors", cudss.refinement_summary())
         self.assertEqual(cudss.STATS["stagnation_attempt_fallbacks"], 2)
         self.assertEqual(sum(issubclass(w.category, cudss.CudssFallbackWarning) for w in said), 1, "once a run")
+
+    def test_the_second_failed_attempt_or_the_last_retry(self):
+        """The default STAGNATION_FP64_AFTER 2: a step's first failed
+        attempt keeps FP32 factors, its second moves its retries to FP64; a
+        converged step starts the count again, also where nothing moved; the
+        last retry moves at once. Each failed attempt's contraction stalls
+        and redos are recorded, the count of the attempt that failed."""
+        self.assertEqual(cudss.STAGNATION_FP64_AFTER, 2)
+        cudss.reset_stats()
+        with cudss_factors("float32", "stagnation"), warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            record = cudss.run_refinement()
+            record["stagnation_attempt_stalls"], record["stagnation_attempt_redos"] = 3, 2
+            self.assertFalse(cudss_attempt_failed("x"))
+            self.assertEqual((record["stagnation_failed_attempts"], record["stagnation_fp64_step"]), (1, False))
+            options = cudss.FactorOptions()
+            options._set_factor_options(False, None, None)
+            self.assertEqual((options.factor_dtype, options.fell_back), ("float32", False))
+            self.assertTrue(cudss_attempt_failed("x"))
+            self.assertTrue(record["stagnation_fp64_step"])
+            self.assertFalse(cudss_attempt_failed("x"), "once a time step")
+            self.assertTrue(cudss_step_converged())
+            # One failure in each of two steps: the count starts again.
+            for _ in range(2):
+                self.assertFalse(cudss_attempt_failed("x"))
+                self.assertFalse(cudss_step_converged())
+                self.assertEqual(record["stagnation_failed_attempts"], 0)
+            # The last retry of a step is on FP64 factors after one failure.
+            self.assertTrue(cudss_attempt_failed("x", last_retry=True))
+            self.assertTrue(cudss_step_converged())
+            self.assertEqual(record["stagnation_fp64_steps"], 2)
+        self.assertEqual(cudss.STATS["stagnation_attempt_fallbacks"], 2)
+        self.assertEqual(cudss.STATS["stagnation_failed_attempts_total"], 6)
+        self.assertEqual(cudss.STATS["stagnation_attempt_contraction_stalls"], [3, 0, 0, 0, 0, 0])
+        self.assertEqual(cudss.STATS["stagnation_attempt_redos"], [2, 0, 0, 0, 0, 0])
+        self.assertEqual(sum(issubclass(w.category, cudss.CudssFallbackWarning) for w in said), 1, "once a run")
+        cudss.reset_stats()
+        self.assertEqual(cudss.STATS["stagnation_attempt_redos"], [])
 
 
 def end_displacement(results):
@@ -449,6 +504,36 @@ def factorizations(system):
         cudss.count_pivots = count
 
 
+class Faults(Fault):
+    """A Fault that fails each attempt of `attempts` (counted from 1 over
+    the run), at `iteration` of it, and not only one."""
+
+    def __init__(self, attempts, iteration=1, kind="non-finite"):
+        super().__init__(attempts[0], iteration, kind)
+        self.failing = set(attempts)
+        self.failed = 0
+
+    def arm(self) -> bool:
+        self.attempts += 1
+        if self.attempts in self.failing:
+            self.fired = False
+            self.failed += self.iteration is None  # Newton fails it before it begins
+            return True
+        return False
+
+    def fires(self, kind: str, iteration: int) -> bool:
+        if super().fires(kind, iteration):
+            self.failed += 1
+            return True
+        return False
+
+
+def max_retries(m, n):
+    """`m` with the time stepper's max_retries set to `n`."""
+    m.steps[0].control.child("time_stepper").set("max_retries", n)
+    return m
+
+
 def kept_factors(time_stepper=True):
     """The truss model with BFGS (max_ups 10) and no reformation at the
     start of a time step: Newton keeps its factors from one step to the next."""
@@ -459,16 +544,23 @@ def kept_factors(time_stepper=True):
     return m
 
 
+METHODS = ("cudss", "cudss-padded", "cudss-lazy", "cudss-reuse")
+
+
 @needs_cudss
 class Attempt(unittest.TestCase):
     def setUp(self):
         forget_solvers()
+        self.saved = cudss.STAGNATION_FP64_AFTER
 
     def tearDown(self):
+        cudss.STAGNATION_FP64_AFTER = self.saved
         forget_solvers()
 
     def test_a_failed_attempt_retries_on_fp64_then_returns_to_fp32(self):
-        for method in ("cudss", "cudss-padded", "cudss-lazy", "cudss-reuse"):
+        """With STAGNATION_FP64_AFTER 1: the first failed attempt of a step."""
+        cudss.STAGNATION_FP64_AFTER = 1
+        for method in METHODS:
             with self.subTest(method=method):
                 forget_solvers()
                 reference = build_system(model(time_stepper=True), device=DEVICE, trusses="tension-only")
@@ -513,27 +605,127 @@ class Attempt(unittest.TestCase):
         """BFGS keeps its factors into the next time step; the solvers
         dropped after the retries on FP64 factors, and those dropped after
         an attempt that failed before Newton began it, would leave it
-        factors that are refused (RuntimeError, not SolveError). Each
-        fault: (attempt, iteration) of Fault."""
+        factors that are refused (RuntimeError, not SolveError). With
+        STAGNATION_FP64_AFTER 1; each case (STAGNATION_FP64_AFTER, the
+        attempts that fail, the iteration of Faults they fail at)."""
+        self.kept_factors_cases([(1, (1,), 1), (1, (2,), None)])
+
+    def test_factors_kept_across_time_steps_after_the_second_failed_attempt(self):
+        """The same with the default: one failure keeps the FP32 solvers
+        and Newton's factors from them; two drop them."""
+        self.kept_factors_cases([(2, (1,), 1), (2, (2,), None), (2, (1, 2), 1), (2, (2, 3), None)])
+
+    def kept_factors_cases(self, cases):
         for method in ("cudss", "cudss-lazy"):
-            for attempt, iteration in ((1, 1), (2, None)):
-                with self.subTest(method=method, attempt=attempt, iteration=iteration):
+            for after, attempts, iteration in cases:
+                with self.subTest(method=method, after=after, attempts=attempts, iteration=iteration):
+                    cudss.STAGNATION_FP64_AFTER = after
                     forget_solvers()
                     reference = build_system(kept_factors(), device=DEVICE, trusses="tension-only", nonlinear="input")
-                    reference.fault = Fault(attempt, iteration, "non-finite")
+                    reference.fault = Faults(attempts, iteration)
                     expected = run(reference, linear_solver=method)
                     forget_solvers()
                     system = build_system(kept_factors(), device=DEVICE, trusses="tension-only", nonlinear="input")
-                    system.fault = Fault(attempt, iteration, "non-finite")
+                    system.fault = Faults(attempts, iteration)
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore", cudss.CudssFallbackWarning)
                         results = run(system, linear_solver=method, factor_dtype="float32", refine="stagnation")
-                    self.assertTrue(system.fault.fired)
-                    self.assertEqual(cudss.RUN_REFINEMENT["stagnation_fp64_steps"], 1)
+                    self.assertEqual(system.fault.failed, len(attempts))
+                    fp64_steps = 1 if len(attempts) >= after else 0
+                    self.assertEqual(cudss.RUN_REFINEMENT["stagnation_fp64_steps"], fp64_steps)
                     self.assertGreater(len(results.states), 3, "time steps after the one retried")
-                    self.assertEqual([s.time for s in results.states], [s.time for s in expected.states])
+                    # BFGS on refined FP32 solves takes iteration counts of
+                    # its own, which move the time stepper's next step: the
+                    # times are FP64's up to the step after the retries.
+                    times, times64 = ([s.time for s in r.states] for r in (results, expected))
+                    self.assertEqual(times[: 2 + len(attempts)], times64[: 2 + len(attempts)])
+                    self.assertEqual(times[-1], times64[-1])
                     x64, x = end_displacement(expected), end_displacement(results)
                     np.testing.assert_allclose(x, x64, rtol=0, atol=TOLERANCE * np.abs(x64).max())
+
+    def faulted(self, method, attempts, retries=None):
+        """The truss model run with `method` on FP64 factors and on FP32
+        ones with "stagnation", each with `attempts` failing (Faults):
+        (FP64 run, its analyses, FP32 run, its factorizations by attempt,
+        its warnings)."""
+
+        def make():
+            m = model(time_stepper=True)
+            system = build_system(
+                m if retries is None else max_retries(m, retries), device=DEVICE, trusses="tension-only"
+            )
+            system.fault = Faults(attempts)
+            return system
+
+        forget_solvers()
+        reference = make()
+        expected = run(reference, linear_solver=method)
+        self.assertEqual(reference.fault.failed, len(attempts))
+        fp64_analyses = analyses(method)
+        forget_solvers()
+        system = make()
+        with warnings.catch_warnings(record=True) as said, factorizations(system) as made:
+            warnings.simplefilter("always")
+            results = run(system, linear_solver=method, factor_dtype="float32", refine="stagnation")
+        self.assertEqual(system.fault.failed, len(attempts))
+        self.assertEqual([s.time for s in results.states], [s.time for s in expected.states])
+        x64, x = end_displacement(expected), end_displacement(results)
+        np.testing.assert_allclose(x, x64, rtol=0, atol=TOLERANCE * np.abs(x64).max())
+        self.assertEqual(cudss.STATS["stagnation_failed_attempts_total"], len(attempts))
+        self.assertEqual(len(cudss.STATS["stagnation_attempt_contraction_stalls"]), len(attempts))
+        self.assertEqual(len(cudss.STATS["stagnation_attempt_redos"]), len(attempts))
+        precisions = {a: {p for b, p in made if b == a} for a, _ in made}
+        return fp64_analyses, precisions, made, said
+
+    def assert_no_fallback(self, method, fp64_analyses, made, said):
+        """Every factorization FP32 but a stalled solve's redo, no solver
+        dropped (FP64's analyses), no fallback counted or warned of."""
+        self.assertLessEqual([p for _, p in made].count("float64"), cudss.STATS["stagnation_redo_factorizations"])
+        self.assertEqual(analyses(method), fp64_analyses)
+        self.assertEqual(cudss.STATS["stagnation_attempt_fallbacks"], 0)
+        self.assertEqual(cudss.RUN_REFINEMENT["stagnation_fp64_steps"], 0)
+        self.assertFalse(any(issubclass(w.category, cudss.CudssFallbackWarning) for w in said))
+
+    def test_one_failed_attempt_retries_on_fp32(self):
+        for method in METHODS:
+            with self.subTest(method=method):
+                fp64_analyses, precisions, made, said = self.faulted(method, (1,))
+                self.assertIn("float32", precisions[1])
+                self.assertIn("float32", precisions[2])
+                self.assert_no_fallback(method, fp64_analyses, made, said)
+
+    def test_two_failed_attempts_move_the_third_to_fp64(self):
+        for method in METHODS:
+            with self.subTest(method=method):
+                fp64_analyses, precisions, made, said = self.faulted(method, (1, 2))
+                self.assertIn("float32", precisions[1])
+                self.assertIn("float32", precisions[2])
+                self.assertEqual(precisions[3], {"float64"})
+                self.assertIn("float32", precisions[4], "the next time step")
+                self.assertEqual(cudss.STATS["stagnation_attempt_fallbacks"], 1)
+                self.assertEqual(cudss.RUN_REFINEMENT["stagnation_fp64_steps"], 1)
+                # The FP32 analysis of the failed attempts, one FP64 solver
+                # for the pattern through the retry, and FP32 again after it.
+                self.assertEqual(analyses(method), fp64_analyses + 2)
+                self.assertEqual(sum(issubclass(w.category, cudss.CudssFallbackWarning) for w in said), 1)
+
+    def test_the_only_retry_of_max_retries_1_is_on_fp64(self):
+        for method in METHODS:
+            with self.subTest(method=method):
+                _, precisions, _, _ = self.faulted(method, (1,), retries=1)
+                self.assertIn("float32", precisions[1])
+                self.assertEqual(precisions[2], {"float64"})
+                self.assertIn("float32", precisions[3], "the next time step")
+                self.assertEqual(cudss.RUN_REFINEMENT["stagnation_fp64_steps"], 1)
+
+    def test_one_failure_in_each_of_two_steps_does_not_fall_back(self):
+        """Attempts 1 and 3: the first of step 1 and the first of step 2,
+        whose count starts again once step 1 converges at attempt 2."""
+        for method in METHODS:
+            with self.subTest(method=method):
+                fp64_analyses, precisions, made, said = self.faulted(method, (1, 3))
+                self.assertTrue(all("float32" in precisions[a] for a in (1, 2, 3, 4)))
+                self.assert_no_fallback(method, fp64_analyses, made, said)
 
 
 if __name__ == "__main__":
