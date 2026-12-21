@@ -606,10 +606,12 @@ def _drop_run_solvers(cudss, factor_dtype: str) -> None:
                 cudss.discard(solver, solvers)
 
 
-def cudss_attempt_failed(reason: str) -> bool:
+def cudss_attempt_failed(reason: str, last_retry: bool = False) -> bool:
     """A time step attempt failed and is about to be retried (analysis/steps.py):
-    with refine="stagnation" on FP32 factors the retries of that step solve
-    on FP64 factors (cudss.attempt_failed), and the FP32 solvers the run
+    with refine="stagnation" on FP32 factors, after the
+    cudss.STAGNATION_FP64_AFTER-th failed attempt of that step, or where
+    the retry is its last (`last_retry`), the retries of that step solve on
+    FP64 factors (cudss.attempt_failed), and the FP32 solvers the run
     keeps are dropped, so that the retries make one FP64 solver per
     pattern, analysed once and kept until the step converges. Nothing where
     no cuDSS module was imported, or for any other setting.
@@ -622,7 +624,7 @@ def cudss_attempt_failed(reason: str) -> bool:
     import sys
 
     cudss = sys.modules.get(__package__ + ".cudss")
-    if cudss is not None and cudss.attempt_failed(reason):
+    if cudss is not None and cudss.attempt_failed(reason, last_retry):
         _drop_run_solvers(cudss, "float32")
         return True
     return False

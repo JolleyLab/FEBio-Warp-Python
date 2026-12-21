@@ -318,6 +318,14 @@ STAGNATION_ACCEPT = 1.0e-8
 #: `refine_to_stagnation`.
 EPS64 = 2.220446049250313e-16
 
+#: refine="stagnation": the failed attempts of one time step before its
+#: retries use FP64 factors (`attempt_failed`); a step's last allowed retry
+#: uses them whatever the count. 1 moves the retries to FP64 after the
+#: first failed attempt. A retry on FP32 factors keeps the run's FP32
+#: solvers, analysis included, where FP32 retries converge; a step that
+#: fails on them twice is one whose retries want FP64 factors.
+STAGNATION_FP64_AFTER = 2
+
 
 def _fresh_refinement() -> dict:
     """A record of refinement as at the start of a run: the largest
@@ -330,7 +338,9 @@ def _fresh_refinement() -> dict:
     (each redone on FP64 factors) and the seconds of the redos, the residual
     stalls, the solves capped at STAGNATION_MAX_STEPS, whether the time step
     being solved retries on FP64 factors, the time steps that did, and
-    whether that was warned of (`attempt_failed`)."""
+    whether that was warned of (`attempt_failed`); the failed attempts of
+    the time step being solved, and the contraction stalls and redos of the
+    attempt being made (`attempt_failed`, `step_converged`)."""
     return {
         "contraction_max": 0.0,
         "slow_refinements": 0,
@@ -348,6 +358,9 @@ def _fresh_refinement() -> dict:
         "stagnation_fp64_step": False,
         "stagnation_fp64_steps": 0,
         "stagnation_said": False,
+        "stagnation_failed_attempts": 0,
+        "stagnation_attempt_stalls": 0,
+        "stagnation_attempt_redos": 0,
     }
 
 
@@ -729,9 +742,10 @@ NEAR_TOL = 1.0e-9
 #: solves refined by its rule, their steps in all and the most in one, the
 #: contraction stalls (each redone on FP64 factors), the residual stalls,
 #: the solves capped at STAGNATION_MAX_STEPS, the FP64 factorizations of the
-#: redos and the seconds in the redos, and the runs that went on with FP64
-#: factors after a failed attempt (`attempt_failed`). Shared by both cuDSS
-#: modules.
+#: redos and the seconds in the redos, and the time steps whose retries
+#: went on with FP64 factors (`attempt_failed`); the failed attempts in all,
+#: and of each failed attempt, in order, its contraction stalls and its
+#: redos (lists, recorded only). Shared by both cuDSS modules.
 STATS = {
     "analyses": 0,
     "seconds_analysis": 0.0,
@@ -766,12 +780,15 @@ STATS = {
     "stagnation_redo_factorizations": 0,
     "stagnation_seconds_redo": 0.0,
     "stagnation_attempt_fallbacks": 0,
+    "stagnation_failed_attempts_total": 0,
+    "stagnation_attempt_contraction_stalls": [],
+    "stagnation_attempt_redos": [],
 }
 
 
 def reset_stats() -> None:
     for k, value in STATS.items():
-        STATS[k] = 0 if isinstance(value, int) else 0.0
+        STATS[k] = [] if isinstance(value, list) else 0 if isinstance(value, int) else 0.0
 
 
 class CudssRefinementWarning(RuntimeWarning):
@@ -1475,7 +1492,9 @@ def _redo_fp64(owner, M, b):
     seconds = time.perf_counter() - t
     STATS["stagnation_redo_factorizations"] += 1
     STATS["stagnation_seconds_redo"] += seconds
-    run_refinement()["seconds_stagnation_redo"] += seconds
+    record = run_refinement()
+    record["seconds_stagnation_redo"] += seconds
+    record["stagnation_attempt_redos"] += 1
     return y
 
 
@@ -1500,6 +1519,7 @@ def _solve_stagnation(owner, b):
     if out.kind == "contraction":
         STATS["stagnation_contraction_stalls"] += 1
         record["stagnation_contraction_stalls"] += 1
+        record["stagnation_attempt_stalls"] += 1
         y = _redo_fp64(owner, M, b)
         check(owner, M, y, b, refine=False)
         return y
@@ -1510,25 +1530,37 @@ def _solve_stagnation(owner, b):
     return out.x
 
 
-def attempt_failed(reason: str) -> bool:
+def attempt_failed(reason: str, last_retry: bool = False) -> bool:
     """A time step attempt of the run in progress failed (analysis/steps.py,
-    before its retry). With refine="stagnation" on FP32 factors, the retries
-    of that time step solve on FP64 factors: the run's record says so
-    ("stagnation_fp64_step"), so that every cuDSS solver the run makes
-    until the step converges factors in FP64 (`FactorOptions`), and
-    `step_converged` returns the run to FP32 factors. Newton's iterates on
-    refined FP32 solves can leave FP64's path on a hard step, where FP64's
-    retries recover. Counted (STATS "stagnation_attempt_fallbacks", once
-    per time step) and warned of once per run (CudssFallbackWarning).
-    Returns True where this call moved the step to FP64: the caller then
-    drops the run's kept FP32 solvers (warp_linear.cudss_attempt_failed).
-    Nothing for any other setting: "auto" falls back for the rest of the
-    run, after a stall only (`FactorOptions._fall_back`)."""
+    before its retry). With refine="stagnation" on FP32 factors, the failed
+    attempt is counted, and once STAGNATION_FP64_AFTER attempts of the time
+    step have failed, or where the retry about to be made is the last the
+    time stepper allows (`last_retry`), the retries of that time step solve
+    on FP64 factors: the run's record says so ("stagnation_fp64_step"), so
+    that every cuDSS solver the run makes until the step converges factors
+    in FP64 (`FactorOptions`), and `step_converged` returns the run to FP32
+    factors. Newton's iterates on refined FP32 solves can leave FP64's path
+    on a hard step, where FP64's retries recover; a step that fails once
+    and converges on its FP32 retry keeps the run's FP32 solvers. Counted
+    (STATS "stagnation_attempt_fallbacks", once per time step; each failed
+    attempt's contraction stalls and redos) and warned of once per run
+    (CudssFallbackWarning). Returns True where this call moved the step to
+    FP64: the caller then drops the run's kept FP32 solvers
+    (warp_linear.cudss_attempt_failed). Nothing for any other setting:
+    "auto" falls back for the rest of the run, after a stall only
+    (`FactorOptions._fall_back`)."""
     run = _RUN.get()
     if run is None or run.refine != "stagnation" or run.factor_dtype != "float32":
         return False
     record = run.refinement
+    record["stagnation_failed_attempts"] += 1
+    STATS["stagnation_failed_attempts_total"] += 1
+    STATS["stagnation_attempt_contraction_stalls"].append(record["stagnation_attempt_stalls"])
+    STATS["stagnation_attempt_redos"].append(record["stagnation_attempt_redos"])
+    record["stagnation_attempt_stalls"] = record["stagnation_attempt_redos"] = 0
     if record["stagnation_fp64_step"]:
+        return False
+    if record["stagnation_failed_attempts"] < STAGNATION_FP64_AFTER and not last_retry:
         return False
     record["stagnation_fp64_step"] = True
     record["stagnation_fp64_steps"] += 1
@@ -1536,8 +1568,8 @@ def attempt_failed(reason: str) -> bool:
     if not record["stagnation_said"]:
         record["stagnation_said"] = True
         warnings.warn(
-            f'refine "stagnation": a time step attempt failed ({reason}); its retries solve on FP64 factors, '
-            "and the run returns to FP32 factors once the step converges",
+            f'refine "stagnation": attempt {record["stagnation_failed_attempts"]} of a time step failed ({reason}); '
+            "its retries solve on FP64 factors, and the run returns to FP32 factors once the step converges",
             CudssFallbackWarning,
             stacklevel=3,
         )
@@ -1545,15 +1577,20 @@ def attempt_failed(reason: str) -> bool:
 
 
 def step_converged() -> bool:
-    """A time step of the run in progress converged (analysis/steps.py).
-    Returns True where its retries were on FP64 factors (`attempt_failed`),
-    and ends that: the solvers the run makes from here on factor in FP32
-    again; the caller drops the FP64 ones it kept
-    (warp_linear.cudss_step_converged)."""
+    """A time step of the run in progress converged (analysis/steps.py): its
+    count of failed attempts (`attempt_failed`) starts again from 0.
+    Returns True where its retries were on FP64 factors, and ends that: the
+    solvers the run makes from here on factor in FP32 again; the caller
+    drops the FP64 ones it kept (warp_linear.cudss_step_converged)."""
     run = _RUN.get()
-    if run is None or not run.refinement["stagnation_fp64_step"]:
+    if run is None:
         return False
-    run.refinement["stagnation_fp64_step"] = False
+    record = run.refinement
+    record["stagnation_failed_attempts"] = 0
+    record["stagnation_attempt_stalls"] = record["stagnation_attempt_redos"] = 0
+    if not record["stagnation_fp64_step"]:
+        return False
+    record["stagnation_fp64_step"] = False
     return True
 
 
