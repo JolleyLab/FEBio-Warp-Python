@@ -5,7 +5,9 @@ settings every cuDSS solve runs with, and says of each whether it is cuDSS's
 or ours. This test fails when a key, a preset or a value is added to the code
 and not to the page, when a row names a flag the command line does not have
 or a test file that does not exist, and when a cuDSS parameter it names is
-not one this package pins.
+not one this package pins. The presets table is the one
+`choices.presets_table()` renders from the registry, so a page left stale
+fails here, with the command that renders it again.
 
 Plain Python: the constants of solvers/linear/cudss.py and warp_linear.py are
 read from their source, so that the test runs without Warp.
@@ -19,7 +21,13 @@ import re
 import unittest
 from unittest import mock
 
-from febio_warp.analysis.choices import LINEAR_KEYS, LINEAR_PRESETS, choice
+from febio_warp.analysis.choices import (
+    LINEAR_KEYS,
+    LINEAR_PRESET_ALIASES,
+    LINEAR_PRESETS,
+    choice,
+    presets_table,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "solver_options.md"
@@ -53,10 +61,15 @@ def cells(line):
     return [c.strip() for c in parts[1:-1]]
 
 
+def table_lines(text, heading):
+    """The lines of the tables under `## heading`."""
+    section = text.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    return [line for line in section.splitlines() if line.startswith("|")]
+
+
 def table(text, heading):
     """The header and rows of the first table under `## heading`."""
-    section = text.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
-    lines = [line for line in section.splitlines() if line.startswith("|")]
+    lines = table_lines(text, heading)
     return cells(lines[0]), [cells(line) for line in lines[2:]]
 
 
@@ -142,6 +155,20 @@ class SolverOptionsPage(unittest.TestCase):
             for key, value in values.items():
                 with self.subTest(preset=name, key=key):
                     self.assertIn(f"`{key}={toml(value)}`", expands)
+
+    def test_the_presets_table_is_rendered_from_the_registry(self):
+        self.assertEqual(
+            "\n".join(table_lines(self.text, "Presets")),
+            presets_table(),
+            "the presets table of docs/solver_options.md is not the one LINEAR_PRESETS and LINEAR_PRESET_INFO "
+            "give: run `uv run tools/render_registers.py`",
+        )
+
+    def test_the_old_names_are_in_the_table(self):
+        column = PRESET_COLUMNS.index("Old name")
+        for old, new in LINEAR_PRESET_ALIASES.items():
+            with self.subTest(old=old):
+                self.assertEqual(self.presets[new][column], f"`{old}`")
 
     def test_every_value_is_in_its_row(self):
         values = {

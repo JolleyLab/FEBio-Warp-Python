@@ -53,8 +53,8 @@ name is, expands to the same keys, and the run's line names both:
 `linear preset: fp32-copy-fp64-refine (now fp32-refine1), exploration only → ...`. The line of a
 preset whose status is "exploration only" says so.
 
-The table is `presets_table()` of `analysis/choices.py`, from `LINEAR_PRESETS` and
-`LINEAR_PRESET_INFO`. The speeds in it were measured with
+The table is rendered from `LINEAR_PRESETS` and `LINEAR_PRESET_INFO` of `analysis/choices.py` by
+`uv run tools/render_registers.py`; edit those, not the table. The speeds in it were measured with
 `tools/measure_newton.py` on the three public mitral inputs of `examples/` (cuDSS 1.0.0): every
 setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's.
 

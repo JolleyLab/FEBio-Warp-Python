@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Render the generated part of docs/design/deviations.md from the code.
+"""Render the generated parts of docs/design/deviations.md and docs/solver_options.md from the code.
 
 Section 0 of deviations.md ("Defaults, and FEBio's value for each") is the
 table of the run choices of `src/febio_warp/analysis/choices.py`: one row per
@@ -11,11 +11,16 @@ note plain, ids of the register of additions (beyond_febio.md) as links. It
 sits between two marker comments and is not edited by hand: edit
 `choices.py`, then run this script.
 
+The table of the built-in linear presets under "## Presets" of
+docs/solver_options.md is `choices.presets_table()`, rendered from
+LINEAR_PRESETS and LINEAR_PRESET_INFO: edit those, then run this script.
+
 Usage:
     uv run tools/render_registers.py           # write the file
-    uv run tools/render_registers.py --check   # exit 1, with a diff, if it is not current
+    uv run tools/render_registers.py --check   # exit 1, with a diff, if a file is not current
 
-`tests/test_registers_rendered.py` runs the check in the ci tier.
+`tests/test_registers_rendered.py` runs the check in the ci tier, and
+`tests/test_solver_options_doc.py` compares the presets table.
 """
 
 from __future__ import annotations
@@ -25,10 +30,21 @@ import difflib
 import pathlib
 import sys
 
-from febio_warp.analysis.choices import CHOICES, DEFAULTS, FEBIO, FEBIO_4_13, FEBIO_WARP, LINEAR_PRESETS, PRESETS
+from febio_warp.analysis.choices import (
+    CHOICES,
+    DEFAULTS,
+    FEBIO,
+    FEBIO_4_13,
+    FEBIO_WARP,
+    LINEAR_PRESETS,
+    PRESETS,
+    presets_table,
+)
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVIATIONS = ROOT / "docs" / "design" / "deviations.md"
+SOLVER_OPTIONS = ROOT / "docs" / "solver_options.md"
+PRESETS_HEADING = "\n## Presets\n"
 BEGIN = "<!-- BEGIN GENERATED: choices (tools/render_registers.py; edit analysis/choices.py, not this table) -->"
 END = "<!-- END GENERATED: choices -->"
 
@@ -121,22 +137,39 @@ def render(text: str) -> str:
     return head + render_choices() + tail
 
 
+def render_solver_options(text: str) -> str:
+    """`text`, the contents of solver_options.md, with the table under
+    "## Presets" replaced by `presets_table()`; the rest stays as written."""
+    if text.count(PRESETS_HEADING) != 1:
+        raise SystemExit(f"{SOLVER_OPTIONS}: expected one '## Presets' section")
+    head, section = text.split(PRESETS_HEADING, 1)
+    body, sep, tail = section.partition("\n## ")
+    lines = body.split("\n")
+    rows = [i for i, line in enumerate(lines) if line.startswith("|")]
+    if not rows or rows != list(range(rows[0], rows[-1] + 1)):
+        raise SystemExit(f"{SOLVER_OPTIONS}: expected one table under '## Presets'")
+    lines[rows[0] : rows[-1] + 1] = presets_table().split("\n")
+    return head + PRESETS_HEADING + "\n".join(lines) + sep + tail
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="exit 1 with a diff if the file is not current")
+    parser.add_argument("--check", action="store_true", help="exit 1 with a diff if a file is not current")
     args = parser.parse_args(argv)
-    text = DEVIATIONS.read_text()
-    new = render(text)
-    if args.check:
+    status = 0
+    for path, rendered in ((DEVIATIONS, render), (SOLVER_OPTIONS, render_solver_options)):
+        text = path.read_text()
+        new = rendered(text)
         if new == text:
-            return 0
-        rel = DEVIATIONS.relative_to(ROOT)
-        sys.stdout.writelines(difflib.unified_diff(text.splitlines(True), new.splitlines(True), str(rel), str(rel)))
-        print(f"\n{rel} is not current: run `uv run tools/render_registers.py`.")
-        return 1
-    if new != text:
-        DEVIATIONS.write_text(new)
-    return 0
+            continue
+        if args.check:
+            rel = path.relative_to(ROOT)
+            sys.stdout.writelines(difflib.unified_diff(text.splitlines(True), new.splitlines(True), str(rel), str(rel)))
+            print(f"\n{rel} is not current: run `uv run tools/render_registers.py`.")
+            status = 1
+        else:
+            path.write_text(new)
+    return status
 
 
 if __name__ == "__main__":
