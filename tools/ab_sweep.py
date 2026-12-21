@@ -3,6 +3,7 @@
 """Run the small inputs in two arms and compare them: an A/B sweep.
 
     uv run tools/ab_sweep.py run A.json [--set KEY=VALUE ...] [--checkout PATH] [--device cuda:0 | --devices cuda:0,cuda:1]
+                                        [--deterministic]
     uv run tools/ab_sweep.py run B.json --set linear_solver=cudss-lazy --devices cuda:0,cuda:1
     uv run tools/ab_sweep.py compare A.json B.json [--repeats 2]
 
@@ -28,6 +29,12 @@ run
                       under `febio_warp`, for example
                       `solvers.linear.cudss.MATCHING=AUTO`. VALUE is read as
                       JSON where it parses, else as text. May repeat.
+    --deterministic   Warp's deterministic mode (run to run) for every kernel
+                      of each run, with 8 atomic writes allowed per thread,
+                      as `measure_newton.py --deterministic`; with
+                      `--set solvers.linear.cudss.DETERMINISTIC=true` for
+                      cuDSS's, the two switches under which a GPU run's end
+                      state is meant to repeat. Kept in the arm.
     --checkout PATH   run the inputs with the code and environment of another
                       checkout (a worktree of another commit): its
                       `.venv/bin/python`, which imports that checkout's
@@ -170,12 +177,16 @@ def _stats(module_name):
         return {}
 
 
-def one(path, device, state, pairs):
+def one(path, device, state, pairs, deterministic=False):
     """Run one input; return its record (a dict that JSON can hold)."""
     import numpy as np
     import warp as wp
 
     wp.config.quiet = True
+    if deterministic:
+        # Before any kernel of the package is compiled (measure_newton.py, --deterministic).
+        wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
+        wp.config.deterministic_max_records = 8
     import febio_warp
     from febio_warp.analysis.choices import PRESETS
     from febio_warp.analysis.steps import build_system, inspect_model, run
@@ -373,6 +384,8 @@ def run_arm(arm, names, devices, out, balance=None, time_limit=900, folder=INPUT
             ]
             for pair in arm.get("set", []):
                 command += ["--set", pair]
+            if arm.get("deterministic"):
+                command.append("--deterministic")
             began = time.perf_counter()
             process = subprocess.Popen(command, cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             with lock:
@@ -691,6 +704,7 @@ def main(argv=None):
     r.add_argument("out")
     r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     r.add_argument("--checkout", default=None, metavar="PATH")
+    r.add_argument("--deterministic", action="store_true", help="Warp's deterministic mode (run to run)")
     where = r.add_mutually_exclusive_group()
     where.add_argument("--device", default=None)
     where.add_argument("--devices", default=None, metavar="LIST")
@@ -715,9 +729,10 @@ def main(argv=None):
     o.add_argument("device")
     o.add_argument("state")
     o.add_argument("--set", action="append", default=[])
+    o.add_argument("--deterministic", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "one":
-        print(LINE + json.dumps(one(args.input, args.device, args.state, args.set)), flush=True)
+        print(LINE + json.dumps(one(args.input, args.device, args.state, args.set, args.deterministic)), flush=True)
         return 0
     if args.command == "compare":
         return compare(args)
@@ -728,7 +743,7 @@ def main(argv=None):
     devices = args.devices.split(",") if args.devices else [args.device or "cuda:0"]
     if len(set(devices)) != len(devices):
         raise SystemExit("ab_sweep: a device is named twice")
-    arm = {"set": args.set, "checkout": args.checkout}
+    arm = {"set": args.set, "checkout": args.checkout, "deterministic": args.deterministic}
     record = run_arm(arm, names, devices, args.out, args.balance, args.time_limit, args.inputs_dir)
     return 1 if any(r["outcome"] == "error" for r in record["inputs"].values()) else 0
 

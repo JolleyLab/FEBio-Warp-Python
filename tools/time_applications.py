@@ -3,7 +3,7 @@
 """Time the four applications of the pin gate, and compare two pins.
 
     uv run tools/time_applications.py run OUT.json [--device cuda:0] [--repeats 3] [--input NAME ...]
-                                          [--linear-preset NAME]
+                                          [--linear-preset NAME] [--set PATH=VALUE ...]
     uv run tools/time_applications.py compare BEFORE.json AFTER.json
 
 The gate for a move of the Warp, cuDSS, nvmath-python or CuPy pin, and for a
@@ -17,7 +17,9 @@ run
     repeat, each run in a process of its own (`tools/measure_newton.py`,
     NONLINEAR "input", LINEAR_SOLVER "cudss", `--preset febio_warp`; with
     `--linear-preset NAME`, that linear preset in place of LINEAR_SOLVER,
-    its settings, analysis/choices.py `expand`, in the record), and
+    its settings, analysis/choices.py `expand`, in the record; with
+    `--set PATH=VALUE`, that module setting of the package passed to each
+    run, as `--set` of measure_newton.py, and kept in the record), and
     writes the runs to OUT.json with the commit and the versions of Warp,
     nvmath-python, cuDSS and CuPy. "Alone" is the caller's to arrange: no
     other process on the card, and no other heavy work on the host (the
@@ -26,11 +28,13 @@ run
     load average is read, so a run that had company is marked so.
 
 compare
-    For each input: the median wall time and analysis seconds of each file,
-    and the counts (steps, iterations, reformations, factorizations,
+    For each input: the median wall time, analysis seconds and seconds
+    outside the solver (the wall time less the factorizations and
+    back-solves, where both files have it) of each file, and the counts (steps, iterations, reformations, factorizations,
     back-solves, failed steps, analyses). It flags an input whose counts
     differ between the two files or between the runs of one, and one whose
-    median wall time, or median analysis seconds, is slower after than
+    median wall time, median analysis seconds or median seconds outside the
+    solver is slower after than
     before by more than an allowance: the spread (largest less smallest) of
     the runs before, but never more than 5 % of the median before
     (`SLOWER`), so one slow run before cannot hide a slowdown. It exits 1 if
@@ -142,9 +146,10 @@ LOADED = 0.5
 SLOWER = 0.05
 
 
-def run_one(name: str, device: str, linear_preset: str | None = None) -> dict:
+def run_one(name: str, device: str, linear_preset: str | None = None, settings=()) -> dict:
     """One run of an input in a process of its own: measure_newton.py's JSON
-    line. With `linear_preset`, the run asks for it in place of "cudss"."""
+    line. With `linear_preset`, the run asks for it in place of "cudss";
+    each of `settings` ("PATH=VALUE") goes to it as `--set`."""
     solve = ["--linear-preset", linear_preset] if linear_preset else ["cudss"]
     command = [
         sys.executable,
@@ -155,6 +160,7 @@ def run_one(name: str, device: str, linear_preset: str | None = None) -> dict:
         *solve,
         "--preset",
         "febio_warp",
+        *[a for pair in settings for a in ("--set", pair)],
     ]
     out = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     lines = [line for line in out.stdout.splitlines() if line.startswith("{")]
@@ -174,10 +180,13 @@ def run(args) -> int:
     linear_preset = getattr(args, "linear_preset", None)
     if linear_preset is not None:
         record["linear_preset"] = {linear_preset: expand(linear_preset)}
+    settings = getattr(args, "set", None) or []
+    if settings:
+        record["settings"] = settings
     for repeat in range(args.repeats):
         for name in names:
             company, load = gpu_processes(), host_load()
-            result = run_one(name, args.device, linear_preset)
+            result = run_one(name, args.device, linear_preset, settings)
             result.update(
                 repeat=repeat, gpu_processes_before=company, host_load_before=load, host_load_after=host_load()
             )
@@ -189,14 +198,18 @@ def run(args) -> int:
 
 
 def summary(record: dict) -> dict:
-    """Per input: the walls, the analysis seconds and the set of count tuples of its runs."""
+    """Per input: the walls, the analysis seconds, the seconds outside the
+    solver (records made before it was kept have none) and the set of count
+    tuples of its runs."""
     out = {}
     for r in record["runs"]:
         if "error" in r:
             continue
-        s = out.setdefault(r["input"], {"wall": [], "analysis": [], "counts": set()})
+        s = out.setdefault(r["input"], {"wall": [], "analysis": [], "outside": [], "counts": set()})
         s["wall"].append(r["wall"])
         s["analysis"].append(r.get("seconds_analysis", 0.0))
+        if "seconds_outside_solver" in r:
+            s["outside"].append(r["seconds_outside_solver"])
         s["counts"].add(tuple(r.get(k) for k in COUNTS))
     return out
 
@@ -207,7 +220,8 @@ def compare(before: dict, after: dict) -> tuple[list[str], list[str]]:
     lines = [
         f"before: {before.get('commit')} {before.get('versions')}",
         f"after:  {after.get('commit')} {after.get('versions')}",
-        "input | wall before | wall after | change | analysis before | analysis after | counts "
+        "input | wall before | wall after | change | analysis before | analysis after"
+        + " | outside before | outside after | counts "
         + "("
         + ", ".join(COUNTS)
         + ")",
@@ -224,13 +238,16 @@ def compare(before: dict, after: dict) -> tuple[list[str], list[str]]:
             if x["counts"] == y["counts"] and len(x["counts"]) == 1
             else f"{sorted(x['counts'])} -> {sorted(y['counts'])}"
         )
+        # Outside the solver: only where every run of both files has it.
+        both = len(x["outside"]) == len(x["wall"]) and len(y["outside"]) == len(y["wall"])
+        outside = f"{statistics.median(x['outside']):.2f} | {statistics.median(y['outside']):.2f}" if both else "- | -"
         lines.append(
             f"{name} | {wx:.2f} | {wy:.2f} | {100 * (wy / wx - 1):+.1f} % | "
-            f"{statistics.median(x['analysis']):.2f} | {statistics.median(y['analysis']):.2f} | {counts}"
+            f"{statistics.median(x['analysis']):.2f} | {statistics.median(y['analysis']):.2f} | {outside} | {counts}"
         )
         if counts != "same":
             flags.append(f"{name}: the counts differ")
-        for what in ("wall", "analysis"):
+        for what in ("wall", "analysis", "outside") if both else ("wall", "analysis"):
             mx, my = statistics.median(x[what]), statistics.median(y[what])
             allowance = min(max(x[what]) - min(x[what]), SLOWER * mx)
             if my - mx > allowance:
@@ -281,6 +298,13 @@ def main(argv=None) -> int:
         choices=list(LINEAR_PRESETS),
         default=None,
         help='a linear preset of analysis/choices.py for every run, in place of the linear solver "cudss"',
+    )
+    r.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="PATH=VALUE",
+        help="a module setting of the package for every run, as --set of measure_newton.py; may repeat",
     )
     c = sub.add_parser("compare", help="compare two files of `run`")
     c.add_argument("before")

@@ -21,6 +21,9 @@ import unittest
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
+#: The line search's value, restored after a test that sets it.
+BRACKET_STEPS = 10
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INPUT = ROOT / "references" / "small_problems" / "inputs" / "ch_truss_chords.feb"
 
@@ -45,6 +48,7 @@ class MeasureNewton(unittest.TestCase):
         from febio_warp.solvers.nonlinear import newton
 
         newton.TIMING = False  # the tool sets it for a run with --timing
+        newton.BRACKET_STEPS = BRACKET_STEPS  # a test below sets it through --set
 
     def test_full_newton_counts(self):
         out = measure("newton", "sparse")
@@ -118,8 +122,28 @@ class MeasureNewton(unittest.TestCase):
         from febio_warp.analysis import steps
 
         self.assertEqual(steps.collect.__name__, "collect")  # the tool's wrapper is removed after the run
-        # Without --timing the counters are not kept, and not printed.
-        self.assertNotIn("seconds_assembly", measure("newton", "sparse", "--stop", "0.1"))
+        # Without --timing Newton's counters are not kept, and not printed; the
+        # linear solve's are, with the seconds outside it.
+        out = measure("newton", "sparse", "--stop", "0.1")
+        self.assertNotIn("seconds_assembly", out)
+        self.assertAlmostEqual(
+            out["seconds_outside_solver"], out["wall"] - out["seconds_factor"] - out["seconds_back_solve"], delta=0.02
+        )
+
+    def test_a_module_setting(self):
+        """--set PATH=VALUE sets a module constant of the package before the
+        run, VALUE read as JSON, and the record lists it; a setting the
+        module does not have, or a PATH without a dot, stops the tool."""
+        from febio_warp.solvers.nonlinear import newton
+
+        out = measure("newton", "sparse", "--stop", "0.1", "--set", "solvers.nonlinear.newton.BRACKET_STEPS=12")
+        self.assertEqual(out["module_settings"], {"solvers.nonlinear.newton.BRACKET_STEPS": 12})
+        self.assertEqual(newton.BRACKET_STEPS, 12)
+        self.assertEqual(measure("newton", "sparse", "--stop", "0.1")["module_settings"], {})
+        with self.assertRaisesRegex(SystemExit, "has no setting NO_SUCH"):
+            measure("newton", "sparse", "--set", "solvers.nonlinear.newton.NO_SUCH=1")
+        with self.assertRaisesRegex(SystemExit, "dotted PATH"):
+            measure("newton", "sparse", "--set", "TIMING=1")
 
     def test_a_preset_and_what_overrides_it(self):
         """--preset builds the system with every value of the preset, which
