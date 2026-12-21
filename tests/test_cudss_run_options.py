@@ -148,7 +148,7 @@ class Context(unittest.TestCase):
         with cudss_factors("float32", "auto", "GLOBAL_ROW") as label:
             self.assertTrue(label.endswith(', pivot "GLOBAL_ROW", exploration only'), label)
         self.assertIsNone(cudss.current_run())
-        self.assertEqual(linear_settings("fp32-copy-fp64-refine", {"pivot": "NONE"}).pivot, "NONE")
+        self.assertEqual(linear_settings("fp32-refine1", {"pivot": "NONE"}).pivot, "NONE")
         self.assertEqual(linear_settings(None, {"factor_dtype": "float32", "pivot": "NONE"}).pivot, "NONE")
         with self.assertRaisesRegex(ValueError, "pivot='NONE' is a choice of the cuDSS linear solvers"):
             check_cudss_factors("direct", "float64", 0, "NONE")

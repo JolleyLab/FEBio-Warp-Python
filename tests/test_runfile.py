@@ -119,7 +119,7 @@ class Load(unittest.TestCase):
         head = f'input = "{RETRY}"\n'
         for text, message in (
             (
-                'linear_preset = "fp32-copy-fp64-refine"\nlinear_solver = "direct"\n',
+                'linear_preset = "fp32-refine1"\nlinear_solver = "direct"\n',
                 "factor_dtype='float32' and refine=1 are choices of the cuDSS linear solvers",
             ),
             (
@@ -139,7 +139,7 @@ class Load(unittest.TestCase):
         ):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, message):
                 load(self.write(head + text))
-        # What the run takes is read.
+        # What the run takes is read, an old name of a preset too.
         for text in (
             'linear_preset = "fp32-copy-fp64-refine"\npivot = "NONE"\nrefine = 0\n',
             'linear_preset = "fp64-lazy"\nsymmetric = true\n',

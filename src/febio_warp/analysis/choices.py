@@ -39,6 +39,7 @@ FEBio's.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -469,8 +470,7 @@ CHOICES = (
             'of "cudss" against 0.60 with the pairs\' pattern, the same steps, iterations and end state '
             "(findings/2026-12-07_cudss-lazy-neighbours.md). The adjoint gradient is the same with either pattern, "
             'on the CPU and with "cudss-lazy" (tests/test_contact_pattern.py, Gradients: within 1.5e-11 of the '
-            "largest entry of each array). In no physics preset; the linear presets fp64-lazy, "
-            "fp32-copy-fp64-refine, fp32-copy-fp64-auto and fp32-copy-fp64-stagnation-symmetric have it (LINEAR_PRESETS)"
+            "largest entry of each array). In no physics preset; every linear preset but fp64 has it (LINEAR_PRESETS)"
         ),
     ),
     Choice(
@@ -542,36 +542,13 @@ LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pi
 #: (docs/design/linear_solve.md, "Linear presets"). A run that names none
 #: runs as before them: "auto", the contact pattern of its physics preset,
 #: and the module's factor settings (FP64, no refinement unless changed).
-#: Every preset keeps cuDSS's own pivoting ("AUTO"); another (`pivot`) is
-#: given by itself, for exploration. Every preset but
-#: fp32-copy-fp64-stagnation-symmetric keeps the general type (LU); the
-#: symmetric type (LDL^T, `symmetric`), for a model with a symmetric
-#: stiffness, is given by itself over the others.
-#:
-#:     fp64                    the default solve: "auto" (cuDSS on a GPU where
-#:                             it is installed, SciPy's sparse LU on the CPU),
-#:                             the pairs' pattern, FP64 factors. For results
-#:                             to report; runs on a CPU as well
-#:     fp64-lazy               cuDSS with the analysis kept while the pattern
-#:                             holds ("cudss-lazy") on the wider contact
-#:                             pattern ("neighbours"), FP64 factors. The same
-#:                             matrix and run; a CUDA device with cuDSS
-#:     fp32-copy-fp64-refine   the same with FP32 factors of a copy of the
-#:                             matrix and one refinement with an FP64
-#:                             residual. For exploration, not for a result to
-#:                             report
-#:     fp32-copy-fp64-auto     the same with the refinement repeated until its
-#:                             forward error estimate is within 1e-6, and FP64
-#:                             factors for the rest of the run where it stalls
-#:                             (refine="auto"). For exploration
-#:     fp32-copy-fp64-stagnation-symmetric
-#:                             the same with the symmetric type (LDL^T), for a
-#:                             model with a symmetric stiffness, refined until
-#:                             the row-wise backward error stops improving, a
-#:                             stalled solve redone on FP64 factors, and the
-#:                             retries of a failed time step on FP64 factors
-#:                             (refine="stagnation"). Exploration only;
-#:                             gradients are refused
+#: The names are mechanical: a name reads as its keys. Every preset keeps
+#: cuDSS's own pivoting ("AUTO"); another (`pivot`) is given by itself, for
+#: exploration. A name ending in "-symmetric" has the symmetric type (LDL^T,
+#: `symmetric`), a checked claim that the model's stiffness is symmetric;
+#: the others keep the general type (LU). What each is for, and its status,
+#: is LINEAR_PRESET_INFO; docs/solver_options.md has the table rendered from
+#: both (`presets_table`).
 LINEAR_PRESETS = {
     "fp64": {
         "linear_solver": "auto",
@@ -589,7 +566,15 @@ LINEAR_PRESETS = {
         "pivot": "AUTO",
         "symmetric": False,
     },
-    "fp32-copy-fp64-refine": {
+    "fp64-lazy-symmetric": {
+        "linear_solver": "cudss-lazy",
+        "contact_pattern": "neighbours",
+        "factor_dtype": "float64",
+        "refine": 0,
+        "pivot": "AUTO",
+        "symmetric": True,
+    },
+    "fp32-refine1": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
@@ -597,7 +582,7 @@ LINEAR_PRESETS = {
         "pivot": "AUTO",
         "symmetric": False,
     },
-    "fp32-copy-fp64-auto": {
+    "fp32-auto": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
@@ -605,7 +590,7 @@ LINEAR_PRESETS = {
         "pivot": "AUTO",
         "symmetric": False,
     },
-    "fp32-copy-fp64-stagnation-symmetric": {
+    "fp32-stagnation-symmetric": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
@@ -614,6 +599,227 @@ LINEAR_PRESETS = {
         "symmetric": True,
     },
 }
+
+#: The status a linear preset can have: "default", the solve of a run
+#: without one; "supported", for results to report; "exploration only",
+#: for measuring speed, a result made so not one to report.
+LINEAR_PRESET_STATUSES = ("default", "supported", "exploration only")
+
+
+@dataclass(frozen=True)
+class LinearPresetInfo:
+    """What a linear preset is for, beside its keys (LINEAR_PRESETS).
+
+    Args:
+        status: One of LINEAR_PRESET_STATUSES.
+        when: When to use it, in a sentence.
+    """
+
+    status: str
+    when: str
+
+
+#: The status and use of each preset of LINEAR_PRESETS, in its order. The
+#: speeds are those of tools/measure_newton.py on the three public mitral
+#: inputs of examples/ (cuDSS 1.0.0), each setting with fp64's Newton
+#: counts and an end state within 2e-12 mm of fp64's.
+LINEAR_PRESET_INFO = {
+    "fp64": LinearPresetInfo("default", "Results to report; runs on a CPU as well. A run without a preset solves so"),
+    "fp64-lazy": LinearPresetInfo(
+        "supported",
+        "The same results, faster where contact changes the pattern often; 1.16-1.23 times as fast as fp64 on "
+        "the public mitral inputs on a GPU with high FP64 throughput, 0.94-1.21 on GPUs with low",
+    ),
+    "fp64-lazy-symmetric": LinearPresetInfo(
+        "supported",
+        "fp64-lazy on a model with a symmetric stiffness: LDL^T costs less than LU. The run checks the matrix "
+        "and refuses one that is not symmetric",
+    ),
+    "fp32-refine1": LinearPresetInfo(
+        "exploration only",
+        "Measuring speed. FP32 factors pay on GPUs with low FP64 throughput (1.22-1.36 times as fast as fp64 on "
+        "the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy)",
+    ),
+    "fp32-auto": LinearPresetInfo(
+        "exploration only",
+        "Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls",
+    ),
+    "fp32-stagnation-symmetric": LinearPresetInfo(
+        "exploration only",
+        "Measuring speed on a model with a symmetric stiffness; no gradients. Slower than fp64 on one of the "
+        "public mitral inputs on every GPU measured",
+    ),
+}
+
+#: The old names of presets, still accepted wherever a name is (the command
+#: line, a run file, `expand`): each expands to the preset it names here,
+#: and a run's line says both.
+LINEAR_PRESET_ALIASES = {
+    "fp32-copy-fp64-refine": "fp32-refine1",
+    "fp32-copy-fp64-auto": "fp32-auto",
+    "fp32-copy-fp64-stagnation-symmetric": "fp32-stagnation-symmetric",
+}
+
+#: The prefixes of the built-in names, which a registered preset may not have.
+RESERVED_PREFIXES = ("fp32", "fp64")
+
+
+@dataclass(frozen=True)
+class RegisteredPreset:
+    """A linear preset added by `register_linear_preset`: a built-in preset
+    with keys given over it.
+
+    Args:
+        base: The built-in preset it starts from (a key of LINEAR_PRESETS).
+        overrides: ((key, value), ...) in the order of LINEAR_KEYS.
+        info: Its status and use.
+    """
+
+    base: str
+    overrides: tuple
+    info: LinearPresetInfo
+
+    def describe(self) -> str:
+        """`base + key=value, ...`, as a run's line says it."""
+        if not self.overrides:
+            return self.base
+        said = ", ".join(f"{key}={_shown(value)}" for key, value in self.overrides)
+        return f"{self.base} + {said}"
+
+
+#: The presets added by name (register_linear_preset), by name.
+_REGISTERED: dict[str, RegisteredPreset] = {}
+
+
+def _shown(value) -> str:
+    """A value of a key as a run file writes it: "text", true, 1."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return f'"{value}"' if isinstance(value, str) else str(value)
+
+
+def _check_given(given: dict) -> None:
+    """Raise ValueError for a key that is not one of LINEAR_KEYS, or a
+    value that is not one of the area's (contact_pattern) or of cudss.PIVOTS
+    (pivot), or a `symmetric` that is not a bool: the checks of a setting
+    given by itself."""
+    unknown = set(given) - set(LINEAR_KEYS)
+    if unknown:
+        raise ValueError(f"{sorted(unknown)} are not settings of the linear solve; they are {', '.join(LINEAR_KEYS)}")
+    if "contact_pattern" in given:
+        check("contact_pattern", given["contact_pattern"])
+    if "pivot" in given:
+        from ..solvers.linear.cudss import check_pivot
+
+        check_pivot(given["pivot"])
+    if "symmetric" in given:
+        from ..solvers.linear.cudss import check_symmetric
+
+        check_symmetric(given["symmetric"])
+
+
+def register_linear_preset(name: str, base: str, overrides: dict | None = None, *, status: str, when: str) -> None:
+    """Add a linear preset by name, for a package built on this one: a
+    built-in preset with keys given over it, usable wherever a preset name
+    is (`--linear-preset`, a run file's `linear_preset`, `expand`)::
+
+        register_linear_preset(
+            "myproject-reported",
+            "fp64-lazy-symmetric",
+            {"pivot": "NONE"},
+            status="exploration only",
+            when="the solve of the project's reported runs",
+        )
+
+    A run's line names it with what it stands for:
+    `linear preset: myproject-reported = fp64-lazy-symmetric + pivot="NONE", exploration only → ...`.
+
+    Args:
+        name: `<prefix>-<rest>`, the prefix not "fp32" or "fp64" (those of
+            the built-in names), and not a built-in name or old name.
+        base: A built-in preset (a key of LINEAR_PRESETS).
+        overrides: Keys of LINEAR_KEYS over the base, each checked as a
+            setting given by itself is, and the factor options together.
+        status: One of LINEAR_PRESET_STATUSES.
+        when: When to use it, in a sentence.
+
+    Registering a name again with the same content does nothing; with other
+    content it raises ValueError, as every refusal here does."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+-[A-Za-z0-9_.-]*[A-Za-z0-9_]", name):
+        raise ValueError(f"a registered linear preset is named <prefix>-<rest>, got {name!r}")
+    prefix = name.split("-", 1)[0]
+    if prefix in RESERVED_PREFIXES:
+        raise ValueError(
+            f"linear preset {name!r}: the prefixes {', '.join(RESERVED_PREFIXES)} are those of the built-in names; "
+            "name it after the package or task that adds it"
+        )
+    if name in LINEAR_PRESETS or name in LINEAR_PRESET_ALIASES:
+        raise ValueError(f"linear preset {name!r} is a built-in name")
+    if base not in LINEAR_PRESETS:
+        raise ValueError(f"the base of linear preset {name!r} is {base!r}; it is one of {', '.join(LINEAR_PRESETS)}")
+    if status not in LINEAR_PRESET_STATUSES:
+        raise ValueError(f"status is {status!r}; it is one of {', '.join(LINEAR_PRESET_STATUSES)}")
+    if not isinstance(when, str) or not when.strip():
+        raise ValueError(f"linear preset {name!r}: `when` says when to use it")
+    overrides = dict(overrides or {})
+    _check_given(overrides)
+    values = {**LINEAR_PRESETS[base], **overrides}
+    if not isinstance(values["linear_solver"], str):
+        raise ValueError(f"linear_solver is {values['linear_solver']!r}; it is the name of a method")
+    from ..solvers.linear.cudss import check_factor_options
+
+    check_factor_options(values["factor_dtype"], values["refine"])
+    entry = RegisteredPreset(
+        base, tuple((key, overrides[key]) for key in LINEAR_KEYS if key in overrides), LinearPresetInfo(status, when)
+    )
+    known = _REGISTERED.get(name)
+    if known is not None and known != entry:
+        raise ValueError(f"linear preset {name!r} is registered already, as {known.describe()}")
+    _REGISTERED[name] = entry
+
+
+def _unregister_linear_preset(name: str) -> None:
+    """Remove a registered preset, for the tests."""
+    _REGISTERED.pop(name, None)
+
+
+def registered_linear_presets() -> dict:
+    """The presets added by `register_linear_preset`, a new dict by name."""
+    return dict(_REGISTERED)
+
+
+def linear_preset_names() -> list:
+    """Every name a run can ask for, at the time of the call: the built-in
+    presets, the presets registered, then the old names."""
+    return [*LINEAR_PRESETS, *_REGISTERED, *LINEAR_PRESET_ALIASES]
+
+
+class _PresetNames:
+    """The names of `linear_preset_names` as they are when asked, for the
+    `choices` of a command line: a preset registered after the parser is
+    made is accepted. Lists the current names, the old ones left out."""
+
+    def __contains__(self, name) -> bool:
+        return name in linear_preset_names()
+
+    def __iter__(self):
+        return iter([*LINEAR_PRESETS, *_REGISTERED])
+
+
+#: The `choices` of `--linear-preset`, read when the arguments are parsed.
+LINEAR_PRESET_CHOICES = _PresetNames()
+
+
+def linear_preset_info(name: str) -> LinearPresetInfo:
+    """The status and use of the preset `name` (an old name gives its new
+    one's). Raises ValueError for a name that is not one."""
+    if name in LINEAR_PRESET_ALIASES:
+        name = LINEAR_PRESET_ALIASES[name]
+    if name in LINEAR_PRESET_INFO:
+        return LINEAR_PRESET_INFO[name]
+    if name in _REGISTERED:
+        return _REGISTERED[name].info
+    raise ValueError(f"linear preset {name!r} is not one of {', '.join([*LINEAR_PRESETS, *_REGISTERED])}")
 
 
 def expand(name: str) -> dict:
@@ -631,10 +837,48 @@ def expand(name: str) -> dict:
             symmetric=lp["symmetric"],
         )
 
-    Raises ValueError for a name that is not one, with the names."""
-    if name not in LINEAR_PRESETS:
-        raise ValueError(f"linear preset {name!r} is not one of {', '.join(LINEAR_PRESETS)}")
-    return dict(LINEAR_PRESETS[name])
+    An old name (LINEAR_PRESET_ALIASES) gives its new one's settings, a
+    registered preset its base's with its keys over them. Raises ValueError
+    for a name that is not one, with the names."""
+    if name in LINEAR_PRESET_ALIASES:
+        name = LINEAR_PRESET_ALIASES[name]
+    if name in LINEAR_PRESETS:
+        return dict(LINEAR_PRESETS[name])
+    if name in _REGISTERED:
+        entry = _REGISTERED[name]
+        return {**LINEAR_PRESETS[entry.base], **dict(entry.overrides)}
+    raise ValueError(f"linear preset {name!r} is not one of {', '.join([*LINEAR_PRESETS, *_REGISTERED])}")
+
+
+def preset_label(name: str) -> str:
+    """The name of a preset as a run's line says it: an old name with its new
+    one, a registered preset with what it stands for, and "exploration only"
+    where that is its status."""
+    if name in LINEAR_PRESET_ALIASES:
+        label = f"{name} (now {LINEAR_PRESET_ALIASES[name]})"
+    elif name in _REGISTERED:
+        label = f"{name} = {_REGISTERED[name].describe()}"
+    else:
+        label = name
+    if linear_preset_info(name).status == "exploration only":
+        label += ", exploration only"
+    return label
+
+
+def presets_table() -> str:
+    """The table of the built-in presets of docs/solver_options.md, in
+    Markdown: Preset | Expands to | Status | When to use | Old name."""
+    old = {new: old for old, new in LINEAR_PRESET_ALIASES.items()}
+    lines = [
+        "| Preset | Expands to | Status | When to use | Old name |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for name, values in LINEAR_PRESETS.items():
+        info = LINEAR_PRESET_INFO[name]
+        expands = ", ".join(f"`{key}={_shown(value)}`" for key, value in values.items())
+        was = f"`{old[name]}`" if name in old else ""
+        lines.append(f"| `{name}` | {expands} | {info.status} | {info.when} | {was} |")
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -718,7 +962,8 @@ def linear_settings(
     the physics preset < the linear preset < a setting given by itself.
 
     Args:
-        preset: The linear preset named, or None.
+        preset: The linear preset named (an old name or a registered one
+            too), or None.
         given: The settings given one by one (keys of LINEAR_KEYS); a value
             None is not given. Within a level the caller puts the command
             line over the run file.
@@ -732,19 +977,7 @@ def linear_settings(
     one of the area's (contact_pattern) or of cudss.PIVOTS (pivot), or a
     `symmetric` that is not a bool."""
     given = {key: value for key, value in (given or {}).items() if value is not None}
-    unknown = set(given) - set(LINEAR_KEYS)
-    if unknown:
-        raise ValueError(f"{sorted(unknown)} are not settings of the linear solve; they are {', '.join(LINEAR_KEYS)}")
-    if "contact_pattern" in given:
-        check("contact_pattern", given["contact_pattern"])
-    if "pivot" in given:
-        from ..solvers.linear.cudss import check_pivot
-
-        check_pivot(given["pivot"])
-    if "symmetric" in given:
-        from ..solvers.linear.cudss import check_symmetric
-
-        check_symmetric(given["symmetric"])
+    _check_given(given)
     if preset is None:
         values = {
             "linear_solver": "auto",
@@ -773,8 +1006,10 @@ def linear_line(
     pivot: str = "AUTO",
     symmetric: bool = False,
 ) -> str:
-    """The one line of a run's log on its linear solve: the preset, what it
-    stands for and the settings given over it, or the settings with "no
+    """The one line of a run's log on its linear solve: the preset (with its
+    new name, what a registered one stands for, and "exploration only" where
+    that is its status; `preset_label`), what it stands for and the settings
+    given over it, or the settings with "no
     linear preset". `solver_in_use` is the method the run solves with ("auto"
     as the device makes it, "cudss-reuse" with nonlinear="reuse"), said
     beside the one asked for where it is another; `factor_dtype` and
@@ -809,7 +1044,7 @@ def linear_line(
     said = ", ".join(
         f'{key} "{value}"' if isinstance(value, str) else f"{key} {value}" for key, value in settings.overrides
     )
-    return f"linear preset: {settings.preset} \u2192 {body} (overrides: {said or 'none'})"
+    return f"linear preset: {preset_label(settings.preset)} \u2192 {body} (overrides: {said or 'none'})"
 
 
 def choice(argument: str) -> Choice:

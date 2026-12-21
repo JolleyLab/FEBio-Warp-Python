@@ -20,7 +20,7 @@ report.
 
 | Key (flag) | Values (default first) | In cuDSS, or ours | What it does | When to use | Accuracy | Status | Refused when | Test |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `linear_preset` (`--linear-preset`) | none, `fp64`, `fp64-lazy`, `fp32-copy-fp64-refine`, `fp32-copy-fp64-auto`, `fp32-copy-fp64-stagnation-symmetric` | ours (cuDSS has no presets) | Sets the six keys below at once ([Presets](#presets)); none: the solve of a run without one, as `fp64` | To name a whole solve in one word | That of the keys it sets | supported; each preset's own in [Presets](#presets) | The name is not a preset; a cuDSS preset without cuDSS or on the CPU; a preset beside `nonlinear="reuse"`, unless `cudss-reuse` is given over it | `tests/test_linear_presets.py` |
+| `linear_preset` (`--linear-preset`) | none, `fp64`, `fp64-lazy`, `fp64-lazy-symmetric`, `fp32-refine1`, `fp32-auto`, `fp32-stagnation-symmetric`; the old names in [Presets](#presets); a name added by `register_linear_preset` | ours (cuDSS has no presets) | Sets the six keys below at once ([Presets](#presets)); none: the solve of a run without one, as `fp64` | To name a whole solve in one word | That of the keys it sets | supported; each preset's own in [Presets](#presets) | The name is not a preset; a cuDSS preset without cuDSS or on the CPU; a preset beside `nonlinear="reuse"`, unless `cudss-reuse` is given over it | `tests/test_linear_presets.py` |
 | `linear_solver` (`--linear-solver`) | `auto`, `direct`, `sparse`, `cudss`, `cudss-lazy`, `cudss-padded`, `cudss-reuse`, `cg`, `bicgstab`, `gmres`, or a name added by `warp_linear.register` | ours (which solver is called; when the analysis is redone or kept) | `auto`: cuDSS on a GPU where it is installed, SciPy's sparse LU (`direct`, also named `sparse`) elsewhere. `cudss` analyses again at a new pattern; `cudss-lazy` keeps the analysis while the blocks outside it are zero; `cudss-padded` keeps the union of every pattern; `cudss-reuse` preconditions GMRES with earlier factors. `cg`, `bicgstab`, `gmres`: Warp's iterative methods | `auto` for results to report; `cudss-lazy` for contact that changes often; the others for comparing methods and measuring speed | The cuDSS methods: every solve passes the backward error test; `direct`: SciPy's LU as it returns; the iterative ones: their own tolerance | default `auto`; supported: the others | The name is not a method; a method that is not installed (cuDSS, or SciPy for `direct`); a cuDSS method on the CPU | `tests/test_linear_solvers.py`, `tests/test_cudss_reuse.py` |
 | `contact_pattern` (`--contact-pattern`) | `pairs`, `neighbours` | ours (the assembled pattern) | The block pattern of an edge-to-surface sliding contact: `pairs`, the blocks of the pairs in hand (FEBio's); `neighbours` adds zero blocks over the facets around each pressing point's facet, so a slide to the next facet keeps the pattern | `neighbours` with `cudss-lazy` for contact that changes often; `pairs` otherwise | The same matrix, run and gradient: only zero blocks are added | default `pairs`; supported: `neighbours` | The value is not one of the two | `tests/test_contact_pattern.py` |
 | `factor_dtype` (`--factor-dtype`) | `float64`, `float32` | both (cuDSS factors in the matrix's type, with `PIVOT_EPSILON` pinned per precision; ours: the float32 copy, the FP64 residual and the test) | The precision of the factors. `float32` factors a float32 copy of the matrix scaled in FP64; the residual, the refinement and the backward error test stay in FP64 | `float64` for results to report; `float32` for measuring speed, most of all on a symmetric stiffness solved with `symmetric` | `float64`: the backward error test at FP64's threshold. `float32`: a looser test, which does not bound the forward error on an ill-conditioned tangent; Newton's FP64 residual holds the run to its equations | default `float64`; exploration only: `float32` | `float32` with a solver that is not cuDSS's | `tests/test_cudss_precision.py`, `tests/test_cudss_run_options.py` |
@@ -46,21 +46,39 @@ on the cuDSS release installed.
 ## Presets
 
 A linear preset sets every key above; a key given by itself overrides the preset. The names are
-mechanical: a preset's name reads as its keys (`fp32-copy-fp64-refine`: FP32 factors of a copy of
-the matrix, refined with an FP64 residual). Every preset keeps `pivot="AUTO"` and
-`symmetric=false`; those are given by themselves.
+mechanical: a preset's name reads as its keys (`fp32-refine1`: FP32 factors, one refinement with an
+FP64 residual; `-lazy`: `cudss-lazy` on the `neighbours` pattern; `-symmetric`: `symmetric=true`).
+Every preset keeps `pivot="AUTO"`, which is given by itself. An old name is accepted wherever a
+name is, expands to the same keys, and the run's line names both:
+`linear preset: fp32-copy-fp64-refine (now fp32-refine1), exploration only → ...`. The line of a
+preset whose status is "exploration only" says so.
 
-| Preset | Expands to | Status | When to use |
-| --- | --- | --- | --- |
-| `fp64` | `linear_solver="auto"`, `contact_pattern="pairs"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | default (a run without a preset solves so) | Results to report; runs on a CPU as well |
-| `fp64-lazy` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | supported | The same results, faster where contact changes often |
-| `fp32-copy-fp64-refine` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=1`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed |
-| `fp32-copy-fp64-auto` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="auto"`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed with the accuracy guarded; it falls back to FP64 factors where refinement stalls |
-| `fp32-copy-fp64-stagnation-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="stagnation"`, `pivot="AUTO"`, `symmetric=true` | exploration only | Measuring speed on a model with a symmetric stiffness, where FP32 factors save the most; no gradients |
+The table is `presets_table()` of `analysis/choices.py`, from `LINEAR_PRESETS` and
+`LINEAR_PRESET_INFO`. The speeds in it were measured with
+`tools/measure_newton.py` on the three public mitral inputs of `examples/` (cuDSS 1.0.0): every
+setting kept fp64's Newton counts and an end state within 2e-12 mm of fp64's.
+
+| Preset | Expands to | Status | When to use | Old name |
+| --- | --- | --- | --- | --- |
+| `fp64` | `linear_solver="auto"`, `contact_pattern="pairs"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | default | Results to report; runs on a CPU as well. A run without a preset solves so |  |
+| `fp64-lazy` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=false` | supported | The same results, faster where contact changes the pattern often; 1.16-1.23 times as fast as fp64 on the public mitral inputs on a GPU with high FP64 throughput, 0.94-1.21 on GPUs with low |  |
+| `fp64-lazy-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float64"`, `refine=0`, `pivot="AUTO"`, `symmetric=true` | supported | fp64-lazy on a model with a symmetric stiffness: LDL^T costs less than LU. The run checks the matrix and refuses one that is not symmetric |  |
+| `fp32-refine1` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine=1`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed. FP32 factors pay on GPUs with low FP64 throughput (1.22-1.36 times as fast as fp64 on the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy) | `fp32-copy-fp64-refine` |
+| `fp32-auto` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="auto"`, `pivot="AUTO"`, `symmetric=false` | exploration only | Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls | `fp32-copy-fp64-auto` |
+| `fp32-stagnation-symmetric` | `linear_solver="cudss-lazy"`, `contact_pattern="neighbours"`, `factor_dtype="float32"`, `refine="stagnation"`, `pivot="AUTO"`, `symmetric=true` | exploration only | Measuring speed on a model with a symmetric stiffness; no gradients. Slower than fp64 on one of the public mitral inputs on every GPU measured | `fp32-copy-fp64-stagnation-symmetric` |
+
+A package built on this one adds a preset of its own with `register_linear_preset(name, base,
+overrides, status=..., when=...)`: a name `<prefix>-<rest>` whose prefix is not `fp32` or `fp64`, a
+built-in preset as its base, and keys of the table above over it, checked as keys given by
+themselves. It is then asked for as a built-in one is, and the run's line says what it stands for:
+`linear preset: myproject-reported = fp64-lazy-symmetric + pivot="NONE", exploration only → ...`.
 
 ## Choosing
 
 For results to report, use `fp64`, or `fp64-lazy` on a GPU where contact changes often: both give
-the same results. FP32 factors with refinement gain most on a model with a symmetric stiffness solved
-with `symmetric`, and little on a model whose stiffness is not symmetric. Pivoting other than `AUTO`
-is exploration only, and gradients are refused with it.
+the same results. On a model with a symmetric stiffness, `fp64-lazy-symmetric` gives them for less:
+LDL^T costs less than LU, and the run refuses a matrix that is not symmetric. FP32 factors pay on
+GPUs with low FP64 throughput, where `fp32-refine1` was the fastest on the public mitral inputs; on
+a GPU with high FP64 throughput `fp64-lazy` was faster. Every FP32 preset is exploration only, and
+refinement to stagnation was slower than `fp64` on one of the inputs on every GPU measured. Pivoting
+other than `AUTO` is exploration only, and gradients are refused with it.

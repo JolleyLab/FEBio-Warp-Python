@@ -55,7 +55,7 @@ import time
 import numpy as np
 import warp as wp
 
-from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESETS, PRESETS, linear_settings
+from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESET_CHOICES, PRESETS, linear_settings
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -118,7 +118,7 @@ def main(argv=None):
     parser.add_argument("--keep-steppers", action="store_true", help="keep the input's time steppers")
     parser.add_argument("--preset", choices=sorted(PRESETS), default=None, help="required unless a run file names one")
     parser.add_argument(
-        "--linear-preset", choices=list(LINEAR_PRESETS), default=None, help="default: the run file's, else none"
+        "--linear-preset", choices=LINEAR_PRESET_CHOICES, default=None, help="default: the run file's, else none"
     )
     parser.add_argument("--choice", action="append", default=[], metavar="ARG=VALUE", help="one area (repeat)")
     parser.add_argument("--parameter", action="append", default=[], help="report keys containing this (repeat)")

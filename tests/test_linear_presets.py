@@ -5,8 +5,13 @@ the linear solve, beside the physics preset.
 
     expand      each name gives its six settings, as a new dict, each with
                 cuDSS's own pivoting ("AUTO") and the general type
-                (symmetric False) but the one named symmetric; "fp64" is
-                "auto", which runs on a CPU; an unknown name is refused
+                (symmetric False) but those named symmetric; "fp64" is
+                "auto", which runs on a CPU; an old name gives its new
+                one's; an unknown name is refused
+    info        each preset has a status of three and a use, outside its keys
+    registered  register_linear_preset: a base and keys over it, under a
+                name of its own, checked; usable on the command line, in a
+                run file and by expand, and named with what it stands for
     precedence  the physics preset < the linear preset < a setting given by
                 itself; a precision given over a preset brings its own
                 refinement; without a preset a run is as before
@@ -36,11 +41,17 @@ from febio_warp.__main__ import main
 from febio_warp.analysis.choices import (
     DEFAULTS,
     LINEAR_KEYS,
+    LINEAR_PRESET_ALIASES,
+    LINEAR_PRESET_INFO,
+    LINEAR_PRESET_STATUSES,
     LINEAR_PRESETS,
     LinearSettings,
+    _unregister_linear_preset,
     expand,
     linear_line,
+    linear_preset_names,
     linear_settings,
+    register_linear_preset,
 )
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
@@ -74,9 +85,10 @@ class Expand(unittest.TestCase):
             [
                 "fp64",
                 "fp64-lazy",
-                "fp32-copy-fp64-refine",
-                "fp32-copy-fp64-auto",
-                "fp32-copy-fp64-stagnation-symmetric",
+                "fp64-lazy-symmetric",
+                "fp32-refine1",
+                "fp32-auto",
+                "fp32-stagnation-symmetric",
             ],
         )
         self.assertEqual(
@@ -101,8 +113,9 @@ class Expand(unittest.TestCase):
                 "symmetric": False,
             },
         )
+        self.assertEqual(expand("fp64-lazy-symmetric"), {**expand("fp64-lazy"), "symmetric": True})
         self.assertEqual(
-            expand("fp32-copy-fp64-refine"),
+            expand("fp32-refine1"),
             {
                 "linear_solver": "cudss-lazy",
                 "contact_pattern": "neighbours",
@@ -113,7 +126,7 @@ class Expand(unittest.TestCase):
             },
         )
         self.assertEqual(
-            expand("fp32-copy-fp64-auto"),
+            expand("fp32-auto"),
             {
                 "linear_solver": "cudss-lazy",
                 "contact_pattern": "neighbours",
@@ -124,7 +137,7 @@ class Expand(unittest.TestCase):
             },
         )
         self.assertEqual(
-            expand("fp32-copy-fp64-stagnation-symmetric"),
+            expand("fp32-stagnation-symmetric"),
             {
                 "linear_solver": "cudss-lazy",
                 "contact_pattern": "neighbours",
@@ -136,6 +149,36 @@ class Expand(unittest.TestCase):
         )
         for name in LINEAR_PRESETS:
             self.assertEqual(tuple(expand(name)), LINEAR_KEYS)
+
+    def test_the_old_names(self):
+        """An old name expands to exactly its new one's settings, and is
+        accepted where a name is; the table names each old one once."""
+        self.assertEqual(
+            LINEAR_PRESET_ALIASES,
+            {
+                "fp32-copy-fp64-refine": "fp32-refine1",
+                "fp32-copy-fp64-auto": "fp32-auto",
+                "fp32-copy-fp64-stagnation-symmetric": "fp32-stagnation-symmetric",
+            },
+        )
+        for old, new in LINEAR_PRESET_ALIASES.items():
+            with self.subTest(old=old):
+                self.assertEqual(expand(old), expand(new))
+                self.assertIn(old, linear_preset_names())
+                self.assertNotIn(old, LINEAR_PRESETS)
+                self.assertEqual(linear_settings(old).run_arguments(), linear_settings(new).run_arguments())
+
+    def test_status_and_use(self):
+        """Every preset has a status of the three and a use, outside its
+        keys; fp64 is the default, the FP32 ones are exploration only."""
+        self.assertEqual(list(LINEAR_PRESET_INFO), list(LINEAR_PRESETS))
+        for name, info in LINEAR_PRESET_INFO.items():
+            with self.subTest(name=name):
+                self.assertIn(info.status, LINEAR_PRESET_STATUSES)
+                self.assertTrue(info.when)
+                self.assertEqual(info.status == "exploration only", name.startswith("fp32"))
+        self.assertEqual(LINEAR_PRESET_INFO["fp64"].status, "default")
+        self.assertEqual(LINEAR_PRESET_INFO["fp64-lazy-symmetric"].status, "supported")
 
     def test_a_new_dict(self):
         settings = expand("fp64")
@@ -182,11 +225,11 @@ class Precedence(unittest.TestCase):
         up = linear_settings("fp64-lazy", {"factor_dtype": "float32"})
         self.assertEqual((up.factor_dtype, up.refine), ("float32", None))
         self.assertEqual(cudss.resolve_factor_options(up.factor_dtype, up.refine), ("float32", 1))
-        down = linear_settings("fp32-copy-fp64-refine", {"factor_dtype": "float64"})
+        down = linear_settings("fp32-refine1", {"factor_dtype": "float64"})
         self.assertEqual(cudss.resolve_factor_options(down.factor_dtype, down.refine), ("float64", 0))
         kept = linear_settings("fp64-lazy", {"factor_dtype": "float32", "refine": 0})
         self.assertEqual((kept.factor_dtype, kept.refine), ("float32", 0))
-        only = linear_settings("fp32-copy-fp64-refine", {"refine": 0})
+        only = linear_settings("fp32-refine1", {"refine": 0})
         self.assertEqual((only.factor_dtype, only.refine), ("float32", 0))
 
     def test_a_pivoting_given_over_the_preset(self):
@@ -202,15 +245,15 @@ class Precedence(unittest.TestCase):
 
     def test_the_symmetric_type_given_over_the_preset(self):
         """symmetric is given by itself over any preset, named among the
-        overrides, and passed to run; every preset but the one named
+        overrides, and passed to run; every preset but those named
         symmetric has False; without a
         preset it is None (not given)."""
-        settings = linear_settings("fp32-copy-fp64-refine", {"symmetric": True})
+        settings = linear_settings("fp32-refine1", {"symmetric": True})
         self.assertIs(settings.symmetric, True)
         self.assertEqual(settings.overrides, (("symmetric", True),))
         self.assertIs(settings.run_arguments()["symmetric"], True)
         for name in LINEAR_PRESETS:
-            self.assertIs(linear_settings(name).symmetric, name == "fp32-copy-fp64-stagnation-symmetric")
+            self.assertIs(linear_settings(name).symmetric, name.endswith("-symmetric"))
         self.assertIsNone(linear_settings(None).symmetric)
         self.assertIs(linear_settings(None, {"symmetric": True}).run_arguments()["symmetric"], True)
 
@@ -259,7 +302,7 @@ class Refused(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "choices of the cuDSS linear solvers"):
                 warp_linear.check_cudss_factors(method, "float32", 1)
         code, text = call(
-            ["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", "fp32-copy-fp64-refine"]
+            ["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", "fp32-refine1"]
             + ["--linear-solver", "direct", "-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
         )
         self.assertEqual(code, 2)
@@ -267,7 +310,7 @@ class Refused(unittest.TestCase):
 
     def test_a_cudss_preset_on_a_cpu_run(self):
         """On the CPU device, cuDSS installed or not, before the run."""
-        for name in ("fp64-lazy", "fp32-copy-fp64-refine"):
+        for name in ("fp64-lazy", "fp64-lazy-symmetric", "fp32-refine1"):
             code, text = call(
                 ["run", str(PRESSURE), "--device", "cpu", "--linear-preset", name]
                 + ["-o", str(pathlib.Path(self.tmp.name) / "p.xplt")]
@@ -448,7 +491,8 @@ class CommandLine(unittest.TestCase):
 
     @unittest.skipUnless(has_cudss_here(), "needs a CUDA device and cuDSS (the gpu extra)")
     def test_cudss_presets_on_the_device(self):
-        """fp64-lazy and fp32-copy-fp64-refine run, and say so, and
+        """fp64-lazy, fp64-lazy-symmetric and fp32-refine1 run, and say so
+        (the FP32 one "exploration only"; an old name with its new one), and
         a refinement given over a preset is named among the overrides."""
         for argv, line in (
             (
@@ -457,9 +501,19 @@ class CommandLine(unittest.TestCase):
                 "FP64 factors, refine 0 (overrides: none)",
             ),
             (
-                ["--linear-preset", "fp32-copy-fp64-refine"],
-                'linear preset: fp32-copy-fp64-refine \u2192 linear_solver "cudss-lazy", contact_pattern '
+                ["--linear-preset", "fp64-lazy-symmetric"],
+                'linear preset: fp64-lazy-symmetric \u2192 linear_solver "cudss-lazy", contact_pattern '
+                '"neighbours", FP64 factors, refine 0, symmetric LDL^T (overrides: none)',
+            ),
+            (
+                ["--linear-preset", "fp32-refine1"],
+                'linear preset: fp32-refine1, exploration only \u2192 linear_solver "cudss-lazy", contact_pattern '
                 '"neighbours", FP32 factors, refine 1 (overrides: none)',
+            ),
+            (
+                ["--linear-preset", "fp32-copy-fp64-refine"],
+                "linear preset: fp32-copy-fp64-refine (now fp32-refine1), exploration only \u2192 linear_solver "
+                '"cudss-lazy", contact_pattern "neighbours", FP32 factors, refine 1 (overrides: none)',
             ),
             (
                 ["--linear-preset", "fp64-lazy", "--factor-dtype", "float32"],
@@ -472,8 +526,8 @@ class CommandLine(unittest.TestCase):
                 'FP64 factors, refine 0, no pivoting, exploration only (overrides: pivot "NONE")',
             ),
             (
-                ["--linear-preset", "fp32-copy-fp64-refine", "--symmetric"],
-                'linear preset: fp32-copy-fp64-refine \u2192 linear_solver "cudss-lazy", contact_pattern '
+                ["--linear-preset", "fp32-refine1", "--symmetric"],
+                'linear preset: fp32-refine1, exploration only \u2192 linear_solver "cudss-lazy", contact_pattern '
                 '"neighbours", FP32 factors, refine 1, symmetric LDL^T (overrides: symmetric True)',
             ),
         ):
@@ -529,6 +583,95 @@ class Line(unittest.TestCase):
             ],
         )
         self.assertEqual(DEFAULTS["contact_pattern"], "pairs")
+
+
+class Registration(unittest.TestCase):
+    """register_linear_preset: a package's own preset, a built-in base with
+    keys over it, checked when it is registered and usable wherever a name
+    is."""
+
+    NAME = "testpkg-direct"
+
+    def register(self, name=NAME, base="fp64", overrides=None, status="supported", when="the tests"):
+        register_linear_preset(
+            name, base, {"linear_solver": "direct"} if overrides is None else overrides, status=status, when=when
+        )
+        self.addCleanup(_unregister_linear_preset, name)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = str(pathlib.Path(self.tmp.name) / "p.xplt")
+
+    def test_expands_to_its_base_and_keys(self):
+        self.register()
+        self.assertEqual(expand(self.NAME), {**expand("fp64"), "linear_solver": "direct"})
+        self.assertIn(self.NAME, linear_preset_names())
+        self.assertNotIn(self.NAME, LINEAR_PRESETS, "the built-in presets stay as they are")
+        settings = linear_settings(self.NAME, {"refine": 0})
+        self.assertEqual((settings.linear_solver, settings.overrides), ("direct", (("refine", 0),)))
+        # The same content again does nothing; other content is refused.
+        self.register()
+        with self.assertRaisesRegex(ValueError, 'registered already, as fp64 \\+ linear_solver="direct"'):
+            register_linear_preset(self.NAME, "fp64-lazy", status="supported", when="the tests")
+
+    def test_refused(self):
+        for args, kwargs, message in (
+            (("fp64-direct", "fp64"), {}, "prefixes fp32, fp64 are those of the built-in names"),
+            (("fp32x", "fp64"), {}, "named <prefix>-<rest>"),
+            (("testpkg", "fp64"), {}, "named <prefix>-<rest>"),
+            (("testpkg-", "fp64"), {}, "named <prefix>-<rest>"),
+            (("fp32-copy-fp64-refine", "fp64"), {}, "prefixes fp32, fp64"),
+            (("testpkg-x", "fp32-copy-fp64-refine"), {}, "the base of linear preset"),
+            (("testpkg-x", "testpkg-y"), {}, "the base of linear preset"),
+            (("testpkg-x", "fp64"), {"status": "reported"}, "status is 'reported'; it is one of default"),
+            (("testpkg-x", "fp64"), {"when": " "}, "says when to use it"),
+            (("testpkg-x", "fp64", {"solver": "cudss"}), {}, "not settings of the linear solve"),
+            (("testpkg-x", "fp64", {"pivot": "none"}), {}, "pivot is 'none'"),
+            (("testpkg-x", "fp64", {"symmetric": 1}), {}, "symmetric is 1; it is true or false"),
+            (("testpkg-x", "fp64", {"contact_pattern": "union"}), {}, "contact_pattern must be one of"),
+            (("testpkg-x", "fp64", {"factor_dtype": "float16"}), {}, "factor_dtype is 'float16'"),
+            (("testpkg-x", "fp64", {"refine": "auto"}), {}, 'refine "auto" is a choice of FP32 factors'),
+        ):
+            with self.subTest(args=args, kwargs=kwargs), self.assertRaisesRegex(ValueError, message):
+                register_linear_preset(*args, **{"status": "supported", "when": "the tests", **kwargs})
+        self.assertNotIn("testpkg-x", linear_preset_names())
+
+    def test_the_line_says_what_it_stands_for(self):
+        self.register("testpkg-reported", "fp64-lazy-symmetric", {"pivot": "NONE"}, status="exploration only")
+        self.assertEqual(
+            linear_line(linear_settings("testpkg-reported"), "cudss-lazy", "float64", 0, pivot="NONE", symmetric=True),
+            'linear preset: testpkg-reported = fp64-lazy-symmetric + pivot="NONE", exploration only \u2192 '
+            'linear_solver "cudss-lazy", contact_pattern "neighbours", FP64 factors, refine 0, no pivoting, '
+            "exploration only, symmetric LDL^T (overrides: none)",
+        )
+
+    def test_on_the_command_line_and_in_a_run_file(self):
+        """A parser made before the preset is registered takes it: the
+        choices are read when the arguments are parsed."""
+        import argparse
+
+        from febio_warp.analysis.choices import LINEAR_PRESET_CHOICES
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--linear-preset", choices=LINEAR_PRESET_CHOICES)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["--linear-preset", self.NAME])
+        self.register()
+        self.assertEqual(parser.parse_args(["--linear-preset", self.NAME]).linear_preset, self.NAME)
+        line = (
+            f'linear preset: {self.NAME} = fp64 + linear_solver="direct" \u2192 linear_solver "direct", '
+            'contact_pattern "pairs", FP64 factors, refine 0 (overrides: none)'
+        )
+        code, text = call(["run", str(PRESSURE), "--device", DEVICE, "--linear-preset", self.NAME, "-o", self.out])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(lines_of(text), [line])
+        path = pathlib.Path(self.tmp.name) / "r.toml"
+        path.write_text(f'input = "{PRESSURE}"\noutput = "out/r.xplt"\nlinear_preset = "{self.NAME}"\n')
+        self.assertEqual(load(path).linear_preset, self.NAME)
+        code, text = call(["run", str(path), "--device", DEVICE])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(lines_of(text), [line])
 
 
 class _DeclaredFP32(warp_linear.Factors):

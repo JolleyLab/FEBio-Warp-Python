@@ -95,7 +95,8 @@ class RunFile:
     path: Path
     input: Path
     preset: str | None = None
-    #: A key of choices.LINEAR_PRESETS, or None.
+    #: A name of choices.linear_preset_names() (a built-in, registered or
+    #: old name), or None.
     linear_preset: str | None = None
     choices: dict = field(default_factory=dict)
     device: str = "auto"
@@ -200,7 +201,7 @@ def _check_linear_solve(path, data: dict, preset, linear_preset, choices: dict) 
 
 def load(path) -> RunFile:
     """Read and check a run file (the module docstring)."""
-    from .analysis.choices import CHOICES, LINEAR_PRESETS, PRESETS
+    from .analysis.choices import CHOICES, PRESETS, linear_preset_names
     from .analysis.choices import check as check_choice
 
     path = Path(path).resolve()
@@ -248,8 +249,8 @@ def load(path) -> RunFile:
     if preset is not None and preset not in PRESETS:
         raise RunFileError(f"{path}: preset {preset!r} is not one of {sorted(PRESETS)}")
     linear_preset = data.get("linear_preset")
-    if linear_preset is not None and linear_preset not in LINEAR_PRESETS:
-        raise RunFileError(f"{path}: linear_preset {linear_preset!r} is not one of {list(LINEAR_PRESETS)}")
+    if linear_preset is not None and linear_preset not in linear_preset_names():
+        raise RunFileError(f"{path}: linear_preset {linear_preset!r} is not one of {linear_preset_names()}")
     arguments = {c.argument for c in CHOICES}
     choices = dict(data.get("choices", {}))
     for name, value in choices.items():

@@ -41,16 +41,13 @@ flowchart TB
 
 ### Linear presets
 
-`analysis/choices.py`, `LINEAR_PRESETS`; A31 of [beyond_febio.md](beyond_febio.md). Every key and
-preset for users: [solver options](../solver_options.md).
-
-| Linear preset | `linear_solver` | `contact_pattern` | Factors, refinement | For |
-| --- | --- | --- | --- | --- |
-| `fp64` | "auto" | "pairs" | FP64, 0 | Results to report; runs on a CPU |
-| `fp64-lazy` | "cudss-lazy" | "neighbours" | FP64, 0 | The same results, faster where contact changes the pattern |
-| `fp32-copy-fp64-refine` | "cudss-lazy" | "neighbours" | FP32, 1 | Exploration only ("FP32 factors") |
-| `fp32-copy-fp64-auto` | "cudss-lazy" | "neighbours" | FP32, "auto" | Exploration only ("Automatic refinement") |
-| `fp32-copy-fp64-stagnation-symmetric` | "cudss-lazy" | "neighbours" | FP32, "stagnation" | Exploration only ("Refinement to stagnation") |
+`analysis/choices.py`: `LINEAR_PRESETS` (the keys), `LINEAR_PRESET_INFO` (status and use),
+`LINEAR_PRESET_ALIASES` (old names, still accepted); A31 of [beyond_febio.md](beyond_febio.md). The
+table of every preset is rendered from them in the [solver options](../solver_options.md#presets):
+`fp64` and `fp64-lazy` for results to report, `fp64-lazy-symmetric` for the same on a symmetric
+stiffness ("The symmetric type"), and the FP32 ones (`fp32-refine1`, `fp32-auto`,
+`fp32-stagnation-symmetric`) for exploration. `register_linear_preset` adds a package's own: a
+built-in base with keys over it, under a name whose prefix is not `fp32` or `fp64`.
 
 Asked for by `--linear-preset NAME`, the run-file key `linear_preset`, or `expand(name)`. Without
 one a run is "auto", its physics preset's pattern, FP64. A setting given by itself (`--linear-solver`,
@@ -302,7 +299,7 @@ in FP32 after an FP64 factorization, saving memory but not time; it is pinned of
 
 ### Automatic refinement
 
-`refine="auto"`, FP32 factors only, by name (`fp32-copy-fp64-auto`, `--refine auto`). Each step's
+`refine="auto"`, FP32 factors only, by name (`fp32-auto`, `--refine auto`). Each step's
 correction is measured against the solution, delta_k = \|dx_k\|_inf / \|x_k\|_inf; the step ratio is
 delta_k / delta_(k-1), delta_0 = 1; the forward error is estimated as delta_k q / (1 - q), q the
 largest ratio seen (`cudss._refine_auto`). It stops when the estimate is within 1e-6 (`AUTO_TOL`)
@@ -316,7 +313,7 @@ it was not faster than FP64 on the applications (same record). Tests:
 
 ### Refinement to stagnation
 
-`refine="stagnation"`, FP32 factors and cuDSS only (`fp32-copy-fp64-stagnation-symmetric`, with
+`refine="stagnation"`, FP32 factors and cuDSS only (`fp32-stagnation-symmetric`, with
 LDL^T; `--refine stagnation`); exploration only (A33). Each back-solve is refined in FP64 while its
 residual is above FP64 round-off or its row-wise backward error above `NEAR_TOL`, and while each step
 halves one of them, up to `STAGNATION_MAX_STEPS` (`cudss.refine_to_stagnation`). A first step that
@@ -330,7 +327,7 @@ sides are refused. Counters `STATS["stagnation_*"]`; `tests/test_cudss_refine_st
 ### The symmetric type
 
 `symmetric=True` of the three solver classes, and a run's `symmetric` (`run(symmetric=True)`, the
-run-file key, `--symmetric`; False by default and in every preset but `fp32-copy-fp64-stagnation-symmetric`; cuDSS methods only): cuDSS's
+run-file key, `--symmetric`; False by default and in every preset but those named `-symmetric`; cuDSS methods only): cuDSS's
 SYMMETRIC type with the LOWER view (LDL^T), for a model whose stiffness is symmetric. Only the lower
 triangle is factored, so \|M - M^T\|_F / \|M\|_F is checked at each analysis, every
 20th factorization and before several right-hand sides, and refused above 1e-10 (`SYMMETRY_TOL`)

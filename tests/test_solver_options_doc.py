@@ -36,7 +36,7 @@ KEY_COLUMNS = [
     "Test",
 ]
 ALWAYS_COLUMNS = ["What", "In cuDSS, or ours", "Note"]
-PRESET_COLUMNS = ["Preset", "Expands to", "Status", "When to use"]
+PRESET_COLUMNS = ["Preset", "Expands to", "Status", "When to use", "Old name"]
 STATUSES = ("default", "supported", "exploration only")
 OWNERS = ("cuDSS", "ours", "both")
 #: The terms of the matrix type a cell may name beside a parameter:
