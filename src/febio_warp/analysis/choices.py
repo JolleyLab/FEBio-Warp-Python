@@ -534,14 +534,18 @@ PRESETS = {"febio": FEBIO, "febio_4_13": FEBIO_4_13, "febio_warp": FEBIO_WARP}
 
 #: The settings of the linear solve that a linear preset sets, in the order
 #: the run's log names them. `contact_pattern` is an argument of
-#: `build_system`; the other three are arguments of `run`.
-LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine")
+#: `build_system`; the other five are arguments of `run`.
+LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine", "pivot", "symmetric")
 #: The named linear-solve bundles a run can ask for beside the physics preset
 #: (`--linear-preset`, the run-file key `linear_preset`). None changes the
 #: model or the converged solution: they choose how the tangent is factored
 #: (docs/design/linear_solve.md, "Linear presets"). A run that names none
 #: runs as before them: "auto", the contact pattern of its physics preset,
 #: and the module's factor settings (FP64, no refinement unless changed).
+#: Every preset keeps cuDSS's own pivoting ("AUTO"); another (`pivot`) is
+#: given by itself, for exploration. Every preset keeps the general type
+#: (LU); the symmetric type (LDL^T, `symmetric`), for a model with a
+#: symmetric stiffness, is given by itself.
 #:
 #:     fp64                    the default solve: "auto" (cuDSS on a GPU where
 #:                             it is installed, SciPy's sparse LU on the CPU),
@@ -560,24 +564,37 @@ LINEAR_KEYS = ("linear_solver", "contact_pattern", "factor_dtype", "refine")
 #:                             factors for the rest of the run where it stalls
 #:                             (refine="auto"). For exploration
 LINEAR_PRESETS = {
-    "fp64": {"linear_solver": "auto", "contact_pattern": "pairs", "factor_dtype": "float64", "refine": 0},
+    "fp64": {
+        "linear_solver": "auto",
+        "contact_pattern": "pairs",
+        "factor_dtype": "float64",
+        "refine": 0,
+        "pivot": "AUTO",
+        "symmetric": False,
+    },
     "fp64-lazy": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float64",
         "refine": 0,
+        "pivot": "AUTO",
+        "symmetric": False,
     },
     "fp32-copy-fp64-refine": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
         "refine": 1,
+        "pivot": "AUTO",
+        "symmetric": False,
     },
     "fp32-copy-fp64-auto": {
         "linear_solver": "cudss-lazy",
         "contact_pattern": "neighbours",
         "factor_dtype": "float32",
         "refine": "auto",
+        "pivot": "AUTO",
+        "symmetric": False,
     },
 }
 
@@ -588,7 +605,14 @@ def expand(name: str) -> dict:
 
         lp = expand("fp64-lazy")
         system = build_system(model, contact_pattern=lp["contact_pattern"])
-        run(system, linear_solver=lp["linear_solver"], factor_dtype=lp["factor_dtype"], refine=lp["refine"])
+        run(
+            system,
+            linear_solver=lp["linear_solver"],
+            factor_dtype=lp["factor_dtype"],
+            refine=lp["refine"],
+            pivot=lp["pivot"],
+            symmetric=lp["symmetric"],
+        )
 
     Raises ValueError for a name that is not one, with the names."""
     if name not in LINEAR_PRESETS:
@@ -611,6 +635,12 @@ class LinearSettings:
             None: not given (1 with FP32 factors, 0 with FP64).
         overrides: The settings given one by one over the preset, as
             ((key, value), ...) in the order of LINEAR_KEYS; () without a preset.
+        pivot: cuDSS's pivoting, a name of cudss.PIVOTS ("NONE": no
+            pivoting, for exploration); None: not given (the module's
+            setting, "AUTO" unless changed). After the others, so that
+            the fields before it keep their places.
+        symmetric: cuDSS's symmetric type (LDL^T) for a model with a
+            symmetric stiffness; None: not given (GENERAL, LU). Last.
     """
 
     preset: str | None
@@ -619,10 +649,19 @@ class LinearSettings:
     factor_dtype: str | None
     refine: int | str | None
     overrides: tuple = ()
+    pivot: str | None = None
+    symmetric: bool | None = None
 
     def run_arguments(self) -> dict:
-        """The arguments of `run`: linear_solver, factor_dtype, refine."""
-        return {"linear_solver": self.linear_solver, "factor_dtype": self.factor_dtype, "refine": self.refine}
+        """The arguments of `run`: linear_solver, factor_dtype, refine,
+        pivot, symmetric."""
+        return {
+            "linear_solver": self.linear_solver,
+            "factor_dtype": self.factor_dtype,
+            "refine": self.refine,
+            "pivot": self.pivot,
+            "symmetric": self.symmetric,
+        }
 
     def check(self, nonlinear: str) -> None:
         """Raise ValueError where the Newton strategy `nonlinear` would set
@@ -635,6 +674,24 @@ class LinearSettings:
                 f'of the linear preset {self.preset}. Choose one: no linear preset with nonlinear="reuse", or '
                 'nonlinear="newton" or "input" with the preset'
             )
+
+    def check_factors(self, nonlinear: str) -> None:
+        """Raise ValueError where `run` would refuse these settings before
+        it solves on any device (warp_linear.check_cudss_factors): the
+        factor options, the pivoting and the type against the method the
+        run solves with, "cudss-reuse" under nonlinear="reuse", else the
+        one asked for. "auto" is the device's method, which the run
+        decides: only the factor options themselves are checked then
+        (cudss.check_factor_options). For a run file, which is refused at
+        `load` for what its run would refuse."""
+        from ..solvers.linear import cudss
+        from ..solvers.linear.warp_linear import check_cudss_factors
+
+        method = "cudss-reuse" if nonlinear == "reuse" else self.linear_solver
+        if method == "auto":
+            cudss.check_factor_options(*cudss.resolve_factor_options(self.factor_dtype, self.refine))
+            return
+        check_cudss_factors(method, self.factor_dtype, self.refine, self.pivot, self.symmetric)
 
 
 def linear_settings(
@@ -655,15 +712,31 @@ def linear_settings(
     refinement that goes with it (1 with "float32", 0 with "float64"), not
     the preset's: FP32 factors without refinement are asked for by name.
     Raises ValueError for an unknown preset or key, or a value that is not
-    one of the area's (contact_pattern)."""
+    one of the area's (contact_pattern) or of cudss.PIVOTS (pivot), or a
+    `symmetric` that is not a bool."""
     given = {key: value for key, value in (given or {}).items() if value is not None}
     unknown = set(given) - set(LINEAR_KEYS)
     if unknown:
         raise ValueError(f"{sorted(unknown)} are not settings of the linear solve; they are {', '.join(LINEAR_KEYS)}")
     if "contact_pattern" in given:
         check("contact_pattern", given["contact_pattern"])
+    if "pivot" in given:
+        from ..solvers.linear.cudss import check_pivot
+
+        check_pivot(given["pivot"])
+    if "symmetric" in given:
+        from ..solvers.linear.cudss import check_symmetric
+
+        check_symmetric(given["symmetric"])
     if preset is None:
-        values = {"linear_solver": "auto", "contact_pattern": contact_pattern, "factor_dtype": None, "refine": None}
+        values = {
+            "linear_solver": "auto",
+            "contact_pattern": contact_pattern,
+            "factor_dtype": None,
+            "refine": None,
+            "pivot": None,
+            "symmetric": None,
+        }
         overrides = ()
     else:
         values = expand(preset)
@@ -675,14 +748,23 @@ def linear_settings(
 
 
 def linear_line(
-    settings: LinearSettings, solver_in_use: str, factor_dtype: str | None, refine, registered: bool = False
+    settings: LinearSettings,
+    solver_in_use: str,
+    factor_dtype: str | None,
+    refine,
+    registered: bool = False,
+    pivot: str = "AUTO",
+    symmetric: bool = False,
 ) -> str:
     """The one line of a run's log on its linear solve: the preset, what it
     stands for and the settings given over it, or the settings with "no
     linear preset". `solver_in_use` is the method the run solves with ("auto"
     as the device makes it, "cudss-reuse" with nonlinear="reuse"), said
     beside the one asked for where it is another; `factor_dtype` and
-    `refine` are those in use, the defaults resolved.
+    `refine` are those in use, the defaults resolved, `pivot` the
+    pivoting in use, said where it is not "AUTO" ("no pivoting"), and
+    `symmetric` the type in use, said where it is the symmetric one
+    ("symmetric LDL^T").
 
     With `registered` (the solver in use was added by name,
     warp_linear.register) they are what that solver declares
@@ -698,6 +780,10 @@ def linear_line(
     else:
         precision = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
         precision += ', refine "auto"' if refine == "auto" else f", refine {refine}"
+        if not registered:
+            from ..solvers.linear.cudss import pivot_label, symmetric_label
+
+            precision += pivot_label(pivot) + symmetric_label(symmetric)
         if registered:
             precision += " (as the registered solver declares)"
     body = f'{solver}, contact_pattern "{settings.contact_pattern}", {precision}'

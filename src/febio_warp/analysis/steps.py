@@ -1879,7 +1879,7 @@ def chosen_linear_solver(system: System, linear_solver: str, say=None) -> str:
     return chosen
 
 
-def check_linear_settings(system: System, linear_solver: str, factor_dtype, refine) -> None:
+def check_linear_settings(system: System, linear_solver: str, factor_dtype, refine, pivot=None, symmetric=None) -> None:
     """Raise ValueError where a run's linear solve is not the one its system
     says it was built for. A caller that ran a linear preset sets
     `system.linear_settings` (choices.LinearSettings; the command line and
@@ -1889,7 +1889,13 @@ def check_linear_settings(system: System, linear_solver: str, factor_dtype, refi
     settings = getattr(system, "linear_settings", None)
     if settings is None:
         return
-    given = {"linear_solver": linear_solver, "factor_dtype": factor_dtype, "refine": refine}
+    given = {
+        "linear_solver": linear_solver,
+        "factor_dtype": factor_dtype,
+        "refine": refine,
+        "pivot": pivot,
+        "symmetric": symmetric,
+    }
     if settings.run_arguments() != given:
         raise ValueError(
             f"run: the system was set up for the linear solve {settings.run_arguments()} "
@@ -1904,13 +1910,16 @@ def check_linear_settings(system: System, linear_solver: str, factor_dtype, refi
     settings.check(getattr(system, "nonlinear", DEFAULTS["nonlinear"]))
 
 
-def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine) -> str:
+def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refine, pivot=None, symmetric=None) -> str:
     """The run's one line on its linear solve (choices.linear_line): the
     linear preset with its settings and any given over it, or the settings
     and "no linear preset" where the system has none (`linear_settings`).
     With a solver added by name (warp_linear.register) the precision is the
     one it declares (warp_linear.registered_precision), or said to be its
-    own: the run's `factor_dtype` and `refine` do not reach it."""
+    own: the run's `factor_dtype`, `refine`, `pivot` and `symmetric` do
+    not reach it. The pivoting (None: cudss.pivot_in_force) is said where
+    it is not "AUTO", and the type (None: cudss.symmetric_in_force) where
+    it is the symmetric one."""
     from ..solvers.linear import cudss
 
     settings = getattr(system, "linear_settings", None) or LinearSettings(
@@ -1919,10 +1928,16 @@ def linear_solve_line(system: System, asked: str, used: str, factor_dtype, refin
         contact_pattern=getattr(system, "choices", {}).get("contact_pattern", DEFAULTS["contact_pattern"]),
         factor_dtype=factor_dtype,
         refine=refine,
+        pivot=pivot,
+        symmetric=symmetric,
     )
     if is_registered(used):
         return linear_line(settings, used, *(registered_precision(used) or (None, None)), registered=True)
-    return linear_line(settings, used, *cudss.resolve_factor_options(factor_dtype, refine))
+    pivot = cudss.pivot_in_force() if pivot is None else pivot
+    symmetric = cudss.symmetric_in_force() if symmetric is None else symmetric
+    return linear_line(
+        settings, used, *cudss.resolve_factor_options(factor_dtype, refine), pivot=pivot, symmetric=symmetric
+    )
 
 
 def newton_strategy(system: System, settings: NewtonSettings, linear_solver: str):
@@ -2058,6 +2073,8 @@ def run(
     results: Results | None = None,
     factor_dtype: str | None = None,
     refine: int | None = None,
+    pivot: str | None = None,
+    symmetric: bool | None = None,
 ):
     """Run the model's steps in order. Returns Results (the states FEBio
     would plot, and the counts of each step); with keep_states=True, also
@@ -2131,6 +2148,23 @@ def run(
     refinement"). FP32 factors are for exploration: a result to report is
     made with FP64 (docs/design/linear_solve.md, "FP32 factors").
 
+    pivot: cuDSS's pivoting for the solves of this run, a name of
+    cudss.PIVOTS ("NONE": no pivoting), held for the run only as
+    factor_dtype is. None keeps the pivoting in force, the module's PIVOT
+    ("AUTO" unless changed). Other than "AUTO", the linear solver must be
+    a cuDSS method, and the log says so ("no pivoting, exploration only").
+    Exploration only, with FP64 or FP32 factors and any refinement: the
+    backward error test is then the only guard of a solve, and
+    several right-hand sides on such factors (an adjoint, a sensitivity)
+    are refused (docs/design/linear_solve.md, "Pinned cuDSS settings").
+
+    symmetric: True factors with cuDSS's symmetric indefinite type (LDL^T
+    of the lower triangle) for the solves of this run, held for the run
+    only as pivot is; None or False: GENERAL (LU). For a model whose
+    stiffness is symmetric; the linear solver must be a cuDSS method. A
+    matrix that is not symmetric (to cudss.SYMMETRY_TOL) is refused with a
+    ValueError, which ends the run (cudss.check_symmetry), not solved.
+
     start: a State an earlier run of this system kept (keep_states=True), or
     one from `equilibrate` (analysis/restart.py) or `read_state`
     (io/state_file.py). The run then continues from it to the end of the
@@ -2148,12 +2182,12 @@ def run(
     (docs/design/restart.md)."""
     say = log or (lambda *_: None)
     asked = linear_solver
-    check_linear_settings(system, linear_solver, factor_dtype, refine)
+    check_linear_settings(system, linear_solver, factor_dtype, refine, pivot, symmetric)
     check_linear_solver(system, linear_solver)
     linear_solver = chosen_linear_solver(system, linear_solver, say)
     used = "cudss-reuse" if getattr(system, "nonlinear", None) == "reuse" else linear_solver
-    check_cudss_factors(used, factor_dtype, refine)
-    say(linear_solve_line(system, asked, used, factor_dtype, refine))
+    check_cudss_factors(used, factor_dtype, refine, pivot, symmetric)
+    say(linear_solve_line(system, asked, used, factor_dtype, refine, pivot, symmetric))
     model = system.model
     # Rest lengths can also be changed on the parameter arrays after the
     # system is built (a design variable). The report of the run says so.
@@ -2175,7 +2209,7 @@ def run(
     resumed = check_start(system, start) if start is not None else None
     run_state = {"last": start, "attempt": None}
     try:
-        with cudss_factors(factor_dtype, refine) as label:
+        with cudss_factors(factor_dtype, refine, pivot, symmetric) as label:
             if used in CUDSS_METHODS and label != "FP64 factors, no refinement":
                 say(f'linear solver "{used}": {label}')
             _run_steps(system, model, results, states, run_state, resumed, start, on_state, say, asked_solver)

@@ -87,6 +87,65 @@ class Load(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(RunFileError, 'refine must be 0, 1 or "auto"'):
                 load(self.write(f'input = "{RETRY}"\n' + text))
 
+    def test_pivot(self):
+        """cuDSS's pivoting: read when given, None when not, refused when not
+        a name of cudss.PIVOTS."""
+        self.assertEqual(load(self.write(f'input = "{RETRY}"\npivot = "NONE"\n')).pivot, "NONE")
+        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).pivot)
+        for text in ('pivot = "PIVOT_NONE"\n', "pivot = 0\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "pivot is .*; it is one of AUTO"):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+        # Other than AUTO with FP32 factors, every refinement: exploration only.
+        text = f'input = "{RETRY}"\nfactor_dtype = "float32"\n'
+        for refine in ("", "refine = 0\n", "refine = 1\n", 'refine = "auto"\n'):
+            with self.subTest(refine=refine):
+                self.assertEqual(load(self.write(text + refine + 'pivot = "NONE"\n')).pivot, "NONE")
+
+    def test_refused_where_the_run_would_refuse(self):
+        """A linear preset with settings over it, or beside a choice, that
+        the run would refuse whatever the device is refused at load, with
+        the run's message (LinearSettings.check and check_factors)."""
+        head = f'input = "{RETRY}"\n'
+        for text, message in (
+            (
+                'linear_preset = "fp32-copy-fp64-refine"\nlinear_solver = "direct"\n',
+                "factor_dtype='float32' and refine=1 are choices of the cuDSS linear solvers",
+            ),
+            (
+                'linear_preset = "fp64-lazy"\nlinear_solver = "direct"\npivot = "NONE"\n',
+                "pivot='NONE' is a choice of the cuDSS linear solvers",
+            ),
+            (
+                'linear_preset = "fp64"\nlinear_solver = "sparse"\nsymmetric = true\n',
+                r"symmetric=True \(LDL\^T\) is a choice of the cuDSS linear solvers",
+            ),
+            ('linear_preset = "fp64"\nrefine = "auto"\n', 'refine "auto" is a choice of FP32 factors'),
+            (
+                'linear_preset = "fp64-lazy"\n[choices]\nnonlinear = "reuse"\n',
+                'nonlinear="reuse" solves with the linear solver "cudss-reuse"',
+            ),
+            ('linear_solver = "direct"\nfactor_dtype = "float32"\n', "are choices of the cuDSS linear solvers"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, message):
+                load(self.write(head + text))
+        # What the run takes is read.
+        for text in (
+            'linear_preset = "fp32-copy-fp64-refine"\npivot = "NONE"\nrefine = 0\n',
+            'linear_preset = "fp64-lazy"\nsymmetric = true\n',
+            'linear_preset = "fp64"\npivot = "NONE"\n',
+            'linear_preset = "fp64-lazy"\nlinear_solver = "cudss-reuse"\n[choices]\nnonlinear = "reuse"\n',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(load(self.write(head + text)).input, RETRY)
+
+    def test_symmetric(self):
+        """cuDSS's symmetric type: read when given, None when not, a bool only."""
+        self.assertIs(load(self.write(f'input = "{RETRY}"\nsymmetric = false\n')).symmetric, False)
+        self.assertIsNone(load(self.write(f'input = "{RETRY}"\n')).symmetric)
+        for text in ('symmetric = "true"\n', "symmetric = 1\n"):
+            with self.subTest(text=text), self.assertRaisesRegex(RunFileError, "symmetric must be true or false"):
+                load(self.write(f'input = "{RETRY}"\n' + text))
+
     def test_relative_input(self):
         path = self.write(f'input = "{os.path.relpath(RETRY, self.dir)}"\n')
         self.assertEqual(load(path).input, RETRY)

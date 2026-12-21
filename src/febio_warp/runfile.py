@@ -14,6 +14,8 @@ A run file is TOML::
     refine = (
         0  # refinement in FP64 of every cuDSS back-solve: 0, 1 or "auto" (float32); unset: 1 with float32; --refine
     )
+    pivot = "AUTO"  # cuDSS's pivoting; "NONE": no pivoting, exploration only (no gradients); --pivot
+    symmetric = false  # true: cuDSS's LDL^T, for a model with a symmetric stiffness; --symmetric
     output = "out/baseline.xplt"  # relative to the run file; default beside the run file
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
@@ -30,9 +32,9 @@ A run file is TOML::
     last_step = 1  # the run ends with this analysis step of the input
 
 The linear solve goes by precedence: the physics preset, then the linear
-preset, then `linear_solver`, `factor_dtype`, `refine` and a `contact_pattern`
+preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric` and a `contact_pattern`
 of [choices] given by themselves; at each level the command line comes first
-(analysis/choices.py, linear_settings).
+(analysis/choices.py, linear_settings). Every key: docs/solver_options.md.
 
 A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is
@@ -74,6 +76,8 @@ KEYS = {
     "linear_solver",
     "factor_dtype",
     "refine",
+    "pivot",
+    "symmetric",
     "output",
     "reference",
     "choices",
@@ -103,6 +107,10 @@ class RunFile:
     #: (solvers/linear/cudss.py, FACTOR_DTYPE and REFINE); None: not given.
     factor_dtype: str | None = None
     refine: int | str | None = None
+    #: cuDSS's pivoting, a name of cudss.PIVOTS (cudss.PIVOT); None: not given.
+    pivot: str | None = None
+    #: cuDSS's symmetric type (LDL^T), true or false; None: not given.
+    symmetric: bool | None = None
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
@@ -160,6 +168,38 @@ def resolve_input(spec: str, base: Path, expected_sha256: str | None = None, hel
     return path
 
 
+#: The keys of a run file that set the linear solve (choices.LINEAR_KEYS
+#: but `contact_pattern`, which is in [choices]).
+LINEAR_FILE_KEYS = ("linear_solver", "factor_dtype", "refine", "pivot", "symmetric")
+
+
+def _check_linear_solve(path, data: dict, preset, linear_preset, choices: dict) -> None:
+    """Raise RunFileError where the run of the file would refuse its linear
+    solve whatever the device, as the command line puts it together
+    (choices.linear_settings): a linear preset beside nonlinear="reuse",
+    and the factor options, pivoting and type against the method the run
+    solves with (LinearSettings.check and check_factors), such as a linear
+    preset with a `linear_solver` that is not cuDSS under FP32 factors.
+    Only where the file sets the linear solve, so that a file without it
+    is read without the linear solvers."""
+    if linear_preset is None and not any(key in data for key in LINEAR_FILE_KEYS):
+        return
+    from .analysis.choices import DEFAULTS, PRESETS, linear_settings
+
+    physics = PRESETS[preset] if preset else DEFAULTS
+    try:
+        settings = linear_settings(
+            linear_preset,
+            dict({key: data.get(key) for key in LINEAR_FILE_KEYS}, contact_pattern=choices.get("contact_pattern")),
+            physics["contact_pattern"],
+        )
+        nonlinear = choices.get("nonlinear", physics["nonlinear"])
+        settings.check(nonlinear)
+        settings.check_factors(nonlinear)
+    except ValueError as err:
+        raise RunFileError(f"{path}: {err}") from err
+
+
 def load(path) -> RunFile:
     """Read and check a run file (the module docstring)."""
     from .analysis.choices import CHOICES, LINEAR_PRESETS, PRESETS
@@ -194,6 +234,15 @@ def load(path) -> RunFile:
         raise RunFileError(f'{path}: factor_dtype must be "float64" or "float32"')
     if "refine" in data and (isinstance(data["refine"], bool) or data["refine"] not in (0, 1, "auto")):
         raise RunFileError(f'{path}: refine must be 0, 1 or "auto"')
+    if "pivot" in data:
+        from .solvers.linear.cudss import check_pivot
+
+        try:
+            check_pivot(data["pivot"])
+        except ValueError as err:
+            raise RunFileError(f"{path}: {err}") from err
+    if "symmetric" in data and not isinstance(data["symmetric"], bool):
+        raise RunFileError(f"{path}: symmetric must be true or false")
     for name in ("choices", "control"):
         if name in data and not isinstance(data[name], dict):
             raise RunFileError(f"{path}: [{name}] must be a table")
@@ -212,6 +261,7 @@ def load(path) -> RunFile:
             check_choice(name, value)
         except ValueError as err:
             raise RunFileError(f"{path}: [choices] {err}") from err
+    _check_linear_solve(path, data, preset, linear_preset, choices)
     control = dict(data.get("control", {}))
     unknown = set(control) - CONTROL_KEYS
     if unknown:
@@ -257,6 +307,8 @@ def load(path) -> RunFile:
         linear_solver=data.get("linear_solver"),
         factor_dtype=data.get("factor_dtype"),
         refine=data.get("refine"),
+        pivot=data.get("pivot"),
+        symmetric=data.get("symmetric"),
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,

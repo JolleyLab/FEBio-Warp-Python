@@ -108,6 +108,7 @@ import warp as wp
 
 from ..analysis.dynamics import _kinematics, interpolate
 from ..assembly.system import State, System
+from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
 from .adjoint import add_prescribed_parameter_gradients, adjoint_solve, hold_history, update_holding
 
@@ -249,6 +250,8 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         ValueError: For States that are not every converged State of the
             run, in order.
     """
+    # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
+    refuse_gradient_without_pivoting("run_gradient")
     with_history = _history_terms(system)
     relative = system.fields.relative_in_a_step()
     if all(s.v is None for s in states) and not with_history and not relative:

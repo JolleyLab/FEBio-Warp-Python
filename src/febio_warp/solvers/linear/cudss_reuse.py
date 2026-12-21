@@ -357,7 +357,9 @@ class PaddedCudssSolver(cudss.FactorOptions):
     def back_solve_many(self, B: wp.array, chunk: int = 0) -> wp.array:
         """X with A X = B for the A last factored, B and X (k, n) vec3d, one
         right-hand side per row: in one call of cuDSS's solve phase, or at
-        most `chunk` per call (cudss.solve_columns)."""
+        most `chunk` per call (cudss.solve_columns). Refused on factors
+        made without AUTO pivoting (cudss.refuse_many_without_pivoting)."""
+        cudss.refuse_many_without_pivoting(self)
         cp = self.cp
         k = B.shape[0]
         wp.synchronize_device(self.device)
@@ -515,8 +517,9 @@ _SOLVERS: dict = {}
 
 def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     """The solver for the device and size of A, made at the first call: the
-    grow-only one, or with lazy=True the lazy one ("cudss-lazy"); one per
-    setting it was made with as well (cudss.settings_key, appended to the
+    grow-only one, or with lazy=True the lazy one ("cudss-lazy"), of the
+    type in force (cudss.symmetric_in_force); one per setting it was made
+    with as well (cudss.settings_key, appended to the
     key: warp_linear.drop_cudss_solvers reads its first two entries). A new
     one drops those of its size kept under other settings first, unless a
     run in progress made them (cudss.evict_other_settings)."""
@@ -525,7 +528,7 @@ def solver_for(A, lazy: bool = False) -> PaddedCudssSolver:
     if solver is None:
         cudss.evict_other_settings(_SOLVERS, key)
         kind = LazyCudssSolver if lazy else PaddedCudssSolver
-        solver = _SOLVERS[key] = kind(A.nrow, A.values.device)
+        solver = _SOLVERS[key] = kind(A.nrow, A.values.device, symmetric=cudss.symmetric_in_force())
         solver.registry = _SOLVERS
     return solver
 

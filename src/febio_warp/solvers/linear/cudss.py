@@ -35,9 +35,11 @@ The matrix type is GENERAL: the tangent can be non-symmetric (follower
 pressure) and indefinite (slack or compressed chords), and with the SPD type
 cuDSS returns NaN on an indefinite matrix without raising. The symmetric
 indefinite type (LDL^T, SYMMETRIC with the LOWER view) is an option of the
-solver classes (`symmetric=True`), for a caller whose matrices are
-symmetric; the class checks that they are. No method of a run uses it
-(decision L3).
+solver classes (`symmetric=True`), for matrices that are symmetric (a
+model with a symmetric stiffness); the class checks that they are. A run
+asks for it with `symmetric` (`run(symmetric=True)`, the run-file key, or
+`--symmetric`), which holds for that run only (`symmetric_in_force`);
+GENERAL is the default (decision L3).
 
 The factors are FP64 by default. FP32 factors (FACTOR_DTYPE "float32") are
 a choice of a run, for exploration: the matrix is scaled in FP64 and a
@@ -92,6 +94,30 @@ DETERMINISTIC = False
 #: solver, at the cost of one more failed attempt
 #: (tests/test_cudss_failure.py, OneAnalysis).
 MATCHING = "NONE"
+
+#: cuDSS's pivoting for solvers made from here on, in this module and in
+#: cudss_reuse.py: a name of nvmath.bindings.cudss.PivotType without its
+#: "PIVOT_" prefix. "AUTO", the default and cuDSS 1.0's own. "NONE" factors
+#: without pivoting, which can be faster. It is for exploration: without
+#: pivoting a matrix with small or zero pivots (an indefinite one, or one
+#: with zero diagonal entries) can lose accuracy, and the backward error test
+#: is then the only guard (a failure drops the solver and fails the attempt,
+#: as with AUTO). A choice of a run as well (`run(pivot=...)`, `pivot` of a
+#: run file, `--pivot`), which holds for that run only (`pivot_in_force`).
+#: Several right-hand sides on factors without AUTO pivoting are refused
+#: (`refuse_many_without_pivoting`), and so is a gradient
+#: (`refuse_gradient_without_pivoting`). With FP32 factors, for every
+#: refinement, it is exploration only as well: every solve is then held by
+#: the backward error test at the FP32 thresholds (`guard_thresholds`), and
+#: the log says "exploration only" (`pivot_label`). Set before the analysis
+#: (`pin_settings`, PIVOT_TYPE) and part of `settings_key`.
+PIVOT = "AUTO"
+
+#: The names PIVOT and a run's `pivot` take: cuDSS 1.0's PivotType without
+#: its "PIVOT_" prefix, in its order (tests/test_cudss_settings.py reads
+#: them back from the bindings). Here so a pivoting is checked without a GPU
+#: package (`check_pivot`).
+PIVOTS = ("AUTO", "NONE", "GLOBAL_COL", "GLOBAL_ROW", "DIAGONAL", "LOCAL_BLOCK", "BUNCH_KAUFMAN")
 
 #: Every cuDSS setting of a solver of this package, set before its analysis
 #: (`pin_settings`), so that a solve does not depend on the defaults of the
@@ -311,10 +337,15 @@ class RunOptions:
     nvmath-python 1.1's cuDSS interface fails in a thread other than the
     one that imported it. What the context makes safe is the rest: a run's
     choice and record do not reach code in another thread or after the
-    run."""
+    run.
 
-    def __init__(self, factor_dtype: str, refine):
-        self.factor_dtype, self.refine = factor_dtype, refine
+    `pivot` is the run's pivoting (a name of PIVOTS); None leaves PIVOT in
+    force (`pivot_in_force`). `symmetric` is the run's matrix type: True
+    for the symmetric indefinite type (LDL^T), False for GENERAL."""
+
+    def __init__(self, factor_dtype: str, refine, pivot: str | None = None, symmetric: bool = False):
+        self.factor_dtype, self.refine, self.pivot = factor_dtype, refine, pivot
+        self.symmetric = bool(symmetric)
         self.refinement = _fresh_refinement()
         self.active = True
 
@@ -341,13 +372,94 @@ def factor_options() -> tuple:
     return (FACTOR_DTYPE, REFINE) if run is None else (run.factor_dtype, run.refine)
 
 
+def pivot_in_force() -> str:
+    """The pivoting in force: the run's in progress (`current_run`), where
+    it gives one, else the module's PIVOT."""
+    run = _RUN.get()
+    return PIVOT if run is None or run.pivot is None else run.pivot
+
+
+def symmetric_in_force() -> bool:
+    """Whether the solvers made now are of the symmetric type (LDL^T): the
+    run's in progress (`current_run`), else False, GENERAL."""
+    run = _RUN.get()
+    return False if run is None else run.symmetric
+
+
+def check_symmetric(symmetric, name: str = "symmetric") -> None:
+    """Raise ValueError unless `symmetric` is a bool; `name` is what the
+    message calls it."""
+    if not isinstance(symmetric, bool):
+        raise ValueError(f"{name} is {symmetric!r}; it is true or false")
+
+
+def check_pivot(pivot: str, name: str = "pivot") -> None:
+    """Raise ValueError unless `pivot` is one of PIVOTS; `name` is what the
+    message calls it. The one check of a pivoting: a run, a run file, the
+    command line, the sweep, `cudss_factors` and the settings of a solver
+    all come here. Any of them goes with FP32 factors and any refinement,
+    for exploration only (`PIVOT`)."""
+    if pivot not in PIVOTS:
+        raise ValueError(f"{name} is {pivot!r}; it is one of {', '.join(PIVOTS)}")
+
+
+def _unpivoted_refusal(what: str, pivot) -> CudssNumericalError:
+    """The error of `refuse_many_without_pivoting` and
+    `refuse_gradient_without_pivoting`."""
+    return CudssNumericalError(
+        f"{what} is refused with pivot {pivot!r}: a pivoting other than "
+        '"AUTO" is for exploration of the forward run until a gradient check passes without pivoting'
+    )
+
+
+def _pinned_pivot(owner):
+    """The pivoting the factors of `owner` were made with (its nvmath
+    DirectSolver `owner.solver`, `pinned` by `make_solver`), or None where
+    there is no record of it (not made by `make_solver`, or no solver)."""
+    pinned = getattr(getattr(owner, "solver", None), "pinned", None)
+    return pinned.get("pivot") if isinstance(pinned, dict) else None
+
+
+def refuse_many_without_pivoting(owner) -> None:
+    """Raise CudssNumericalError unless the factors of `owner` were made
+    with cuDSS's AUTO pivoting (`_pinned_pivot`): several right-hand sides
+    are an adjoint or a sensitivity, with no Newton iteration after them
+    to correct a solution, so a pivoting other than AUTO is for
+    exploration of the forward run only until a gradient check passes
+    without pivoting. A solver with no record of its pivoting is refused
+    as well: it fails closed."""
+    pivot = _pinned_pivot(owner)
+    if pivot != "AUTO":
+        raise _unpivoted_refusal("back_solve_many on factors", pivot)
+
+
+def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> None:
+    """Raise CudssNumericalError where an entry of a gradient (the adjoint,
+    the sweep over steps, a sensitivity) would solve on factors made
+    without cuDSS's AUTO pivoting; `what` names the entry in the message.
+
+    With `owner`, a cuDSS solver at hand (what `CudssFactors.solver`
+    holds), the pivoting is the one its factors were made with
+    (`_pinned_pivot`), whatever is in force now; a solver with no record
+    of it is refused (it fails closed). Without one, where the entry
+    refuses up front before it has factored anything, the pivoting is the
+    one in force (`pivot_in_force`), under which its solvers would be
+    made: the entries solve one right-hand side at a time as well, which
+    `refuse_many_without_pivoting` does not see. A run's `pivot` does not
+    reach a gradient taken after the run, outside its context."""
+    pivot = pivot_in_force() if owner is None else _pinned_pivot(owner)
+    if pivot != "AUTO":
+        raise _unpivoted_refusal(what, pivot)
+
+
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so
 #: a matrix that is not symmetric would be solved wrong without a sign: its
 #: symmetry ||M - M^T||_F / ||M||_F is checked at each analysis, at every
 #: SYMMETRY_EVERY-th factorization and before several right-hand sides on
 #: the same factors, and a matrix above SYMMETRY_TOL is refused
-#: (ValueError). The backward error test, against the full matrix, catches
-#: a larger asymmetry at every solve as well.
+#: (ValueError), which ends a run: it is not a failed attempt to retry. The
+#: backward error test, against the full matrix, catches a larger asymmetry
+#: at every solve as well.
 SYMMETRY_TOL = 1.0e-10
 SYMMETRY_EVERY = 20
 
@@ -356,18 +468,18 @@ def settings_key() -> tuple:
     """The settings a kept solver was made with, appended to the key of
     every registry of cuDSS solvers (this module's, cudss_reuse.py's, and
     any of a package built on them), so that a solver made under one
-    setting is not handed out under another: MATCHING, DETERMINISTIC, and
-    the factor options in force (`factor_options`: the run's, else
-    FACTOR_DTYPE and REFINE). A new setting is added here, once. The
-    symmetric type is not a module setting but an argument of the solver
-    classes, which this package's registries never give (their solvers are
-    all GENERAL); a registry that keeps solvers of both types adds
-    `symmetric` to its own key."""
-    return (MATCHING, DETERMINISTIC, *factor_options())
+    setting is not handed out under another: the type in force
+    (`symmetric_in_force`: the run's, else GENERAL), MATCHING, the
+    pivoting in force (`pivot_in_force`: the run's, else PIVOT),
+    DETERMINISTIC, and the factor options in force (`factor_options`: the
+    run's, else FACTOR_DTYPE and REFINE). A new setting is added here,
+    once. A registry makes its solvers of the type in force; one that makes
+    them of another type adds `symmetric` to its own key."""
+    return (symmetric_in_force(), MATCHING, pivot_in_force(), DETERMINISTIC, *factor_options())
 
 
 #: The number of entries `settings_key` appends to a cache's key.
-SETTINGS_KEY_LENGTH = 4
+SETTINGS_KEY_LENGTH = 6
 
 
 def evict_other_settings(solvers: dict, key: tuple) -> None:
@@ -453,14 +565,33 @@ def refinement_summary() -> str | None:
     )
 
 
-def precision_label(factor_dtype: str, refine) -> str:
+def pivot_label(pivot: str) -> str:
+    """What a run's log adds for its pivoting: nothing with "AUTO", ", no
+    pivoting, exploration only" with "NONE", else ', pivot "<name>",
+    exploration only'."""
+    if pivot == "AUTO":
+        return ""
+    return (", no pivoting" if pivot == "NONE" else f', pivot "{pivot}"') + ", exploration only"
+
+
+def symmetric_label(symmetric: bool) -> str:
+    """What a run's log adds for its matrix type: nothing for GENERAL,
+    ", symmetric LDL^T" for the symmetric type."""
+    return ", symmetric LDL^T" if symmetric else ""
+
+
+def precision_label(factor_dtype: str, refine, pivot: str = "AUTO", symmetric: bool = False) -> str:
     """How a run's log names its factors: "FP32 factors, no refinement",
     "FP32 factors, 1 refinement in FP64", the same for FP64, and "FP32
-    factors, refinement in FP64 to 1e-06, FP64 factors on a stall"."""
+    factors, refinement in FP64 to 1e-06, FP64 factors on a stall"; then
+    the pivoting where it is not "AUTO" (`pivot_label`) and the symmetric
+    type where it is asked for (`symmetric_label`)."""
     if refine == "auto":
-        return f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
-    head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
-    return head + (", no refinement" if refine == 0 else f", {refine} refinement in FP64")
+        head = f"FP32 factors, refinement in FP64 to {AUTO_TOL:g}, FP64 factors on a stall"
+    else:
+        head = "FP32 factors" if factor_dtype == "float32" else "FP64 factors"
+        head += ", no refinement" if refine == 0 else f", {refine} refinement in FP64"
+    return head + pivot_label(pivot) + symmetric_label(symmetric)
 
 
 #: Set once the one-column path of the deterministic mode has been reported.
@@ -515,7 +646,8 @@ NEAR_TOL = 1.0e-9
 #: the rows that passed above NEAR_TOL, the largest finite row-wise error
 #: and the largest normwise error (recorded only), and the seconds in the
 #: test; the factorizations in which cuDSS perturbed pivots and the most it
-#: perturbed in one (`count_pivots`); the tests that refined once and
+#: perturbed in one, and those made with a pivoting other than AUTO
+#: (unpivoted_factorizations, `count_pivots`); the tests that refined once and
 #: their columns, and the largest row-wise error before the refinement.
 #: check_failures counts the raises; near_misses and rowwise_max are of the
 #: solution accepted; the factorizations scaled (`scale_held`) and the
@@ -531,6 +663,7 @@ STATS = {
     "seconds_check": 0.0,
     "perturbed_factorizations": 0,
     "npivots_max": 0,
+    "unpivoted_factorizations": 0,
     "refined_solves": 0,
     "refined_columns": 0,
     "refined_rowwise_max": 0.0,
@@ -884,7 +1017,11 @@ def count_pivots(solver) -> None:
     solution is used is the backward error test's to say (`check`). Measured
     (December 19, 2026, cuDSS 1.0.0): factorizations with one perturbed pivot gave
     solutions with row-wise errors of 2e-16; those with three, on matrices
-    with zero rows, failed the test."""
+    with zero rows, failed the test. A factorization of a solver made
+    with a pivoting other than "AUTO" ("NONE" or another) is counted as
+    well (STATS["unpivoted_factorizations"]: not AUTO)."""
+    if getattr(solver, "pinned", {}).get("pivot", "AUTO") != "AUTO":
+        STATS["unpivoted_factorizations"] += 1
     npivots = int(solver.factorization_info.npivots)
     if npivots > 0:
         STATS["perturbed_factorizations"] += 1
@@ -900,12 +1037,14 @@ def count_pivots(solver) -> None:
 def _pinned_values(pinned: dict) -> dict:
     """The cuDSS settings, by name of ConfigParam, of a solver made with
     `pinned` (what `make_solver` records): SETTINGS, the matching, the
-    pivot epsilon of the precision, and the overrides."""
+    pivoting, the pivot epsilon of the precision, and the overrides."""
     bindings = _cudss_backend._bindings()
     names = [m.name for m in bindings.MatchingAlg]
     if pinned["matching"] not in names:
         raise ValueError(f"cudss.MATCHING is {pinned['matching']!r}; it is one of {', '.join(names)}")
+    check_pivot(pinned["pivot"], "the pivoting (cudss.PIVOT or the run's)")
     values = dict(SETTINGS, MATCHING_ALG=int(bindings.MatchingAlg[pinned["matching"]]))
+    values["PIVOT_TYPE"] = int(bindings.PivotType["PIVOT_" + pinned["pivot"]])
     if pinned["precision"] == "float32":
         values["PIVOT_EPSILON"] = PIVOT_EPSILON_FP32
     if pinned["reordering"] is not None:
@@ -921,7 +1060,8 @@ def pin_settings(
     solver, reordering: str | None = None, host_threads: int | None = None, precision: str = "float64"
 ) -> dict:
     """Set every cuDSS setting of an nvmath DirectSolver (SETTINGS, the
-    matching MATCHING, the deterministic mode with DETERMINISTIC), before
+    matching MATCHING, the pivoting in force `pivot_in_force`, the
+    deterministic mode with DETERMINISTIC), before
     its analysis. `reordering` (a name of ReorderingAlg) and `host_threads`
     replace the reordering and cuDSS's host threads where given
     (cudss_reuse.REORDERING, HOST_THREADS). `precision` is that of the
@@ -929,6 +1069,7 @@ def pin_settings(
     by `make_solver`; returns what was asked, as `make_solver` records it."""
     pinned = dict(
         matching=MATCHING,
+        pivot=pivot_in_force(),
         deterministic=DETERMINISTIC,
         reordering=reordering,
         host_threads=host_threads,
@@ -1265,7 +1406,7 @@ def check_symmetry(owner, matrix, force: bool = False) -> None:
     if not asymmetry <= SYMMETRY_TOL:
         raise ValueError(
             f"a cuDSS solver of the symmetric type was given a matrix with ||M - M^T|| / ||M|| = {asymmetry:.3g} "
-            f"(above {SYMMETRY_TOL:g}); use the general type (symmetric=False)"
+            f"(above {SYMMETRY_TOL:g}); use the general type (symmetric=False, a run's default)"
         )
 
 
@@ -1592,7 +1733,9 @@ class CudssSolver(FactorOptions):
         """X with A X = B for the A last factored; B and X of shape
         (k, n) vec3d, one right-hand side per row. All k in one call of
         cuDSS's solve phase, or at most `chunk` per call where that is
-        above zero (a bound on the memory of the solve)."""
+        above zero (a bound on the memory of the solve). Refused on
+        factors made without AUTO pivoting (`refuse_many_without_pivoting`)."""
+        refuse_many_without_pivoting(self)
         cp = self.cp
         k = B.shape[0]
         wp.synchronize_device(self.device)
@@ -1636,7 +1779,8 @@ def solver_for(A) -> CudssSolver:
     pattern: the one at hand while the pattern stays, a new one otherwise.
     It serves one vector and any number of columns alike. A solver is kept
     per setting it was made with as well (`settings_key`), so that one made
-    with other settings is not handed out (appended to the key:
+    with other settings is not handed out, and is of the type in force
+    (`symmetric_in_force`) (appended to the key:
     warp_linear.drop_cudss_solvers reads its first two entries); a new one
     drops those of its size kept under other settings first, unless a run
     in progress made them (`evict_other_settings`)."""
@@ -1650,7 +1794,7 @@ def solver_for(A) -> CudssSolver:
             # Factors handed out from the old solver are no longer valid.
             solver.generation = -1
             solver.close()
-        solver = _SOLVERS[key] = CudssSolver(A)
+        solver = _SOLVERS[key] = CudssSolver(A, symmetric=symmetric_in_force())
         solver.registry = _SOLVERS
     return solver
 

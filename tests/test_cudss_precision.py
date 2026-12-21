@@ -467,6 +467,33 @@ class Symmetric(unittest.TestCase):
                 finally:
                     solver.close()
 
+    def test_an_asymmetry_between_checks_fails_the_backward_error_test(self):
+        """A matrix made not symmetric at a factorization the symmetry check
+        does not run at (one soon after the analysis) is factored from its
+        lower triangle without a word; the backward error test, against the
+        whole matrix, then fails the solve (CudssNumericalError) rather than
+        return the solution of another matrix, with FP64 and FP32 factors."""
+        from test_cudss_guard import block_rows, with_values
+
+        from febio_warp.solvers.linear import cudss
+
+        rows, cols, _ = block_rows(self.A)
+        values = self.A.values.numpy().copy()
+        off = np.flatnonzero(rows != cols)
+        values[off[np.argmax(np.abs(values[off]).max(axis=(1, 2)))]] *= 1.5  # not its mirror
+        B = with_values(self.A, values)
+        for factor_dtype in ("float64", "float32"):
+            for name, solver in self.solvers(factor_dtype=factor_dtype):
+                with self.subTest(solver=name, factor_dtype=factor_dtype):
+                    try:
+                        solver.factor(self.A)
+                        solver.factor(B)  # not checked: within SYMMETRY_EVERY of the analysis
+                        self.assertLess(solver._since_symmetry, cudss.SYMMETRY_EVERY)
+                        with self.assertRaisesRegex(cudss.CudssNumericalError, "fails the backward error test"):
+                            solver.back_solve(self.b)
+                    finally:
+                        solver.close()
+
     def test_a_new_analysis_is_checked(self):
         """The padded and lazy solvers analyse anew when a block outside their
         pattern comes: that analysis is checked, here on a matrix with one new
