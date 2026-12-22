@@ -280,6 +280,7 @@ DOMAINS = {
         "test_measure_newton.py",
         "test_remesh_frame.py",
         "test_gradient_sweep.py",
+        "test_runfile_start.py",
         "test_suite_scoreboard.py",
         "test_suites.py",
         "test_run_tests.py",

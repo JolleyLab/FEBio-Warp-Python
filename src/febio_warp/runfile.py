@@ -23,6 +23,8 @@ A run file is TOML::
     reference = "baseline_febio.xplt"  # FEBio's plot file of the input: compared after the run
     dump = 10  # write the State every 10 converged time steps (true: every one); --dump
     restart = "out/baseline.dump.npz"  # continue from this State; --restart
+    restart_sha256 = "5d41402a..."  # of the restart file, checked when given
+    keep = [1.0, 1.5]  # write the States at these times, as <output stem>_state_t<time>.npz (KeptStates)
 
     [choices]  # one area of the preset changed (analysis/choices.py)
     beams = "invariant"
@@ -55,6 +57,7 @@ A missing file raises with where to put it; `input_sha256` is checked.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -90,6 +93,8 @@ KEYS = {
     "control",
     "dump",
     "restart",
+    "restart_sha256",
+    "keep",
 }
 CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid", "last_step"}
 
@@ -130,6 +135,8 @@ class RunFile:
     #: --dump: the stride, or None; --restart: the State file, or None.
     dump: int | None = None
     restart: Path | None = None
+    #: The times whose States are kept (`KeptStates`), as written.
+    keep: list = field(default_factory=list)
 
 
 def repository_root() -> Path:
@@ -220,6 +227,42 @@ def _check_linear_solve(path, data: dict, preset, linear_preset, choices: dict) 
         settings.check_factors(nonlinear)
     except ValueError as err:
         raise RunFileError(f"{path}: {err}") from err
+
+
+def _check_restart(path, restart, expected) -> None:
+    """Raise RunFileError where `restart_sha256` is given and the `restart`
+    file (a full path, or None) is not that file. Asked when the run file is
+    read, as `input_sha256` is; `--restart` names another file, which this
+    says nothing of."""
+    if expected is None:
+        return
+    if not isinstance(expected, str):
+        raise RunFileError(f"{path}: restart_sha256 must be a string")
+    if restart is None:
+        raise RunFileError(f"{path}: restart_sha256 without restart: there is no file to check")
+    if not restart.is_file():
+        raise RunFileError(f"{path}: restart {restart} not found")
+    found = sha256(restart)
+    if found != expected.lower():
+        raise RunFileError(
+            f"{path}: restart {restart} has sha256 {found}, the run file asks for {expected}: another State"
+        )
+
+
+def _read_keep(path, times) -> list:
+    """The times of `keep`, checked: numbers from 0, each with a file name of
+    its own (KeptStates.name)."""
+    if not isinstance(times, list):
+        raise RunFileError(f"{path}: keep must be a list of times")
+    names = {}
+    for t in times:
+        if isinstance(t, bool) or not isinstance(t, int | float) or not (math.isfinite(t) and t >= 0):
+            raise RunFileError(f"{path}: keep holds {t!r}; it is a list of times, 0 or more")
+        name = KeptStates.name("", t)
+        if name in names:
+            raise RunFileError(f"{path}: keep holds {names[name]!r} and {t!r}, whose files would have one name")
+        names[name] = t
+    return [float(t) for t in times]
 
 
 def load(path) -> RunFile:
@@ -326,6 +369,8 @@ def load(path) -> RunFile:
     if restart is not None and not isinstance(restart, str):
         raise RunFileError(f"{path}: restart must be a string")
     base = path.parent
+    restart = (base / restart).resolve() if restart else None
+    _check_restart(path, restart, data.get("restart_sha256"))
     output = data.get("output")
     reference = data.get("reference")
     if reference is not None:
@@ -351,7 +396,8 @@ def load(path) -> RunFile:
         reference=reference,
         control=control,
         dump=dump,
-        restart=(base / restart).resolve() if restart else None,
+        restart=restart,
+        keep=_read_keep(path, data.get("keep", [])),
     )
 
 
@@ -416,6 +462,55 @@ def resolve_device(name: str | None, warn=print):
             warn(f'device "auto": {device.alias} cannot run with this Warp ({err}); running on the CPU')
             return "cpu"
     return str(device)
+
+
+class KeptStates:
+    """The States of `keep`: a callback for `run`'s `on_state` that writes
+    the converged State at each of the times to a file of its own beside the
+    plot file (io/state_file.py), as it converges, so that a run that fails
+    later has them. A State is at a time when it is within 1e-9 of it
+    (relative, above 1); the time stepper is not made to meet it.
+
+    Args:
+        times: The times to keep.
+        out: The plot file of the run.
+        write: `write(path, state)`, which writes one State.
+        then: Another callback, called after this one, or None.
+        say: Where the line of each file goes.
+    """
+
+    def __init__(self, times, out, write, then=None, say=print):
+        self.times, self.out, self.write, self.then, self.say = list(times), Path(out), write, then, say
+        #: The files written, by time.
+        self.written = {}
+
+    @staticmethod
+    def name(stem: str, time: float) -> str:
+        return f"{stem}_state_t{time:g}.npz"
+
+    def __call__(self, state) -> None:
+        for t in self.times:
+            if abs(state.time - t) <= 1e-9 * max(1.0, abs(t)):
+                path = self.out.with_name(self.name(self.out.stem, t))
+                self.write(path, state)
+                self.written[t] = path
+                self.say(f"keep: wrote {path} at time {state.time:g}")
+        if self.then is not None:
+            self.then(state)
+
+    def missing(self, reached: float | None = None) -> list:
+        """What was not kept, one line per time: a time after `reached`,
+        the last converged time of a run that stopped, was not reached;
+        any other had no converged State."""
+        lines = []
+        for t in self.times:
+            if t in self.written:
+                continue
+            if reached is not None and t > reached:
+                lines.append(f"keep: time {t:g} was not reached")
+            else:
+                lines.append(f"keep: no converged State at time {t:g} in this run")
+        return lines
 
 
 def compare_plot_files(run, reference) -> list:

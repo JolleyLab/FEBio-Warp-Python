@@ -25,7 +25,9 @@ states before it are. The State must fit the model (io/state_file.py,
 `structure`): the controls, load curves and material constants may differ,
 and steps may have been added after the State's. FEBio's `-dump` and `-r`,
 with this package's own file (docs/design/restart.md, section 12). A run file
-has the same as the keys `dump` and `restart` (runfile.py).
+has the same as the keys `dump` and `restart`, with `restart_sha256` to check the
+file and `keep` to write the States at named times (runfile.py). A completed run
+with no State at a time of `keep` writes its output and exits with 2.
 
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
@@ -547,6 +549,15 @@ def main(argv=None):
                 write_logfile(model, results, log_path, overwrite=True)
             print(f"dump: wrote {dump_path} at time {state.time:g}")
 
+    kept = None
+    if run_file is not None and run_file.keep:
+        from .io.state_file import write_state as write_kept
+        from .runfile import KeptStates
+
+        kept = on_state = KeptStates(
+            run_file.keep, out, lambda path, state: write_kept(path, state, system, source=source), then=on_state
+        )
+
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
@@ -564,6 +575,8 @@ def main(argv=None):
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
         write_partial(model, err, out, log_path if write_log else None, system, source)
+        for line in kept.missing(getattr(err, "converged_time", None) or 0.0) if kept is not None else ():
+            print(line)
         raise
     finally:
         if on_main:
@@ -586,6 +599,9 @@ def main(argv=None):
 
         for line in compare_plot_files(out, run_file.reference):
             print(line)
+    if kept is not None and kept.missing():
+        print("\n".join(kept.missing()))
+        return 2
     return 0
 
 

@@ -51,6 +51,18 @@ on the cuDSS release installed.
 | Deterministic mode | cuDSS (`DETERMINISTIC_MODE`), pinned by us | Off, cuDSS's default: two runs can differ in the last digits. `cudss.DETERMINISTIC = True` for runs that must repeat exactly; it solves one right-hand side at a time |
 | Every other setting of `cudss.SETTINGS` | cuDSS (`PIVOT_THRESHOLD`, `PIVOT_EPSILON_ALG`, `USE_SUPERPANELS`, `HYBRID_MEMORY_MODE`, `HYBRID_EXECUTE_MODE`, `DOWNCAST_FACTORS`, `EMULATION_MANTISSA_BIT_COUNT`, `MEMORY_OPTIMIZATION_SETTING`, `FORCE_NONSYMMETRIC_MATCHING`, `FACTORIZATION_ALG`, `SOLVE_ALG`), pinned by us | cuDSS 1.0.0's defaults. `PIVOT_TYPE`, `PIVOT_EPSILON` and `IR_N_STEPS` are under the keys above |
 
+## Keys of the start and the States kept
+
+Not of the linear solve: where a run file starts and which States it leaves
+([run_path.md](design/run_path.md), section 2; `tests/test_runfile_start.py`).
+
+| Key (flag) | What it does | Refused when |
+| --- | --- | --- |
+| `restart` (`--restart`) | The State file the run continues from | It does not fit the model |
+| `restart_sha256` | The sha256 of the `restart` file, checked when the run file is read; a file given by `--restart` is not checked | Another digest; no `restart`, or its file is missing |
+| `dump` (`--dump`) | The last State every so many time steps, one file replaced each time | Not `true`, `false` or a whole number from 1 |
+| `keep` | A list of times: the State at each, in a file of its own, `<output stem>_state_t<time>.npz`; a `restart` for another run | Not times from 0, or two that would have one file name. After the output is written: a time with no State |
+
 ## Presets
 
 A linear preset sets every key above (the last three only where it lists them); a key given by

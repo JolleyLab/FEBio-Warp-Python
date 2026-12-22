@@ -57,10 +57,10 @@ edits; with `reference`, a FEBio plot file of the input, the run ends with the l
 difference at each time both hold (`compare_plot_files`). It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
 with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/test_runfile.py`.
 
-### Proposed: per-step control, start, record and gradient guard of a run file
+### Per-step control, start, record and gradient guard of a run file
 
-**Decided (R9 to R13); none of it is built.** Every key is optional. A run file without them runs and writes
-as now: a test in `tests/test_runfile.py` will hold the Model equal to `apply_control` alone, with
+**Decided (R9 to R13).** A paragraph below that names its test is built; one that names none is not
+yet. Every key is optional. A run file without them gives the Model of `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
 | Key | Meaning | Default | Refused |
@@ -85,6 +85,10 @@ the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dt
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
 comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
+`restart_sha256` is of the file `restart` names, also where `--restart` names another. `keep` writes
+each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
+made to meet the times. A completed run that has no State at one of them ends with exit code 2, its
+output written. `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
 reasons; none means allowed:
@@ -110,16 +114,6 @@ lines; `completed`, and from the exception of section 3 the failed time, the las
 and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
 `provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller may add blocks under a name of its
 own. It warns of nothing: what count of cut-backs is too many is the reader's to say.
-
-**Build.** Three pull requests, not stacked, meeting only in `runfile.KEYS`; the tests are on
-`tv_small_deploy`, `examples/tpvr/` and a generated input of three steps.
-
-1. `[step.N]`, the flags, `apply` and the unchanged-run test: `runfile.py`, `__main__.py`,
-   `sweep.py`, `tests/test_runfile_steps.py`.
-2. `restart_sha256`, `keep`: `runfile.py`, `__main__.py`, `tests/test_runfile_start.py`.
-3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`, the controller's
-   count (`analysis/static.py`, `results.py`),
-   `tests/test_run_record.py`.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
 [beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a
