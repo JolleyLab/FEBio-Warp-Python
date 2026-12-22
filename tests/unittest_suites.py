@@ -218,6 +218,7 @@ DOMAINS = {
         "test_kill_restart.py",
         "test_restart_standing.py",
         "test_equilibrate.py",
+        "test_settled_state.py",
         "test_activity.py",
         "test_step_fields.py",
         "test_two_step_held_map.py",
@@ -237,6 +238,7 @@ DOMAINS = {
         "test_truss_design_gradients.py",
         "test_truss_gradient_table.py",
         "test_equilibrate.py",
+        "test_settled_state.py",
         "test_template_gradient.py",
     ),
     "output": (
