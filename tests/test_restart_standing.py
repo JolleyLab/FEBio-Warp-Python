@@ -14,7 +14,14 @@ and continues the run to the end, and the two are compared
                                     the same iteration counts
     where the input's strategy      ten times the input's dtol
     reforms at a restart
-    on a GPU                        the input's dtol, and counts within one
+    on a GPU, full Newton           1e-12, and the same iteration counts
+
+On a GPU the runs follow the GPU rule of that section: the uninterrupted runs
+too are made in a process of their own, both processes with Warp's and
+cuDSS's deterministic modes (Warp takes a module's options when the module is
+first created, so the tests' own process is too late), and the run compared
+with drops its cuDSS solvers at the State (`reference`), as a continued run,
+which has none, does.
 
 The new process continues the States of every term of a class at once, so
 that a test pays for one start of Warp and not one per term. The terms whose
@@ -46,11 +53,17 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 from test_retry_path import CASES, SLOW, TERMS, with_time_stepper
 
 import febio_warp
-from febio_warp.analysis.steps import build_system
+from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import Term
 from febio_warp.io import read_feb_string
+from febio_warp.io.state_file import write_state
+from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
 
 wp.config.quiet = True
+
+CUDA = DEVICE.startswith("cuda")
+#: On a GPU, relative to the largest displacement (the GPU rule).
+SAME_GPU = 1e-12
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # tools/ is not a package: load the script as a module.
@@ -79,19 +92,59 @@ INPUTS = {
 }
 
 
-def continue_in_a_new_process(names, where):
-    """Continue the State of each term of `names` in `where` in one new
-    process (this file run as a script), which writes what `compare` needs."""
-    argv = [sys.executable, __file__, "--continue", str(where), *names]
-    # The device of the tests, which support.py reads when it is imported.
+def reference(make, path):
+    """The uninterrupted run of the GPU rule, and its middle State written to
+    `path`: run once to find that State, and again, on a system built anew,
+    dropping the cuDSS solvers when it has converged there. An input whose
+    strategy reforms at a restart keeps its factors, and the first run."""
+    first = sweep.uninterrupted(make(), path)
+    if first["middle"] is None or first["reforms"]:
+        return first
+    system, at = make(), first["middle_time"]
+    drop_cudss_solvers(system.device, system.n)  # what the first run left
+
+    def on_state(state):
+        if state.time == at:
+            drop_cudss_solvers(system.device, system.n)
+
+    results, states = run(system, keep_states=True, on_state=on_state)
+    write_state(path, next(s for s in states if s.time == at), system)
+    return {
+        **first,
+        "iterations": [int(n) for n in results.iterations],
+        "times": [float(s.time) for s in states[len(states) - len(results.iterations) :]],
+        "u": states[-1].u.numpy(),
+    }
+
+
+def in_a_new_process(what, names, where):
+    """Make the runs of each term of `names` in one new process (this file
+    run as a script), which writes what `compare` needs to `where`: with
+    `what` "--reference" the uninterrupted ones, with "--continue" those
+    continued from their States. On a GPU with both deterministic modes."""
+    argv = [sys.executable, __file__, what, str(where), *names]
+    # What support.py reads when it is imported: the device, and Warp's mode.
     env = dict(os.environ, FEBIO_WARP_TEST_DEVICE=DEVICE)
+    if CUDA:
+        env["FEBIO_WARP_TEST_DETERMINISTIC"] = "1"
     done = subprocess.run(argv, capture_output=True, text=True, timeout=1800, check=False, env=env)
     if done.returncode != 0:
-        raise RuntimeError(f"the process that continues the runs failed:\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
+        raise RuntimeError(f"the process of the runs ({what}) failed:\n{done.stdout[-3000:]}\n{done.stderr[-3000:]}")
 
 
 def _slug(name):
     return re.sub(r"\W+", "_", name).strip("_")
+
+
+def _save(where, name, out):
+    """What `compare` needs of a run, its arrays apart."""
+    np.save(f"{where}_{_slug(name)}_u.npy", out.pop("u"))
+    pathlib.Path(f"{where}_{_slug(name)}.json").write_text(json.dumps(out))
+
+
+def _load(where, name):
+    out = json.loads(pathlib.Path(f"{where}_{_slug(name)}.json").read_text())
+    return {**out, "u": np.load(f"{where}_{_slug(name)}_u.npy")}
 
 
 class _Restart:
@@ -102,11 +155,13 @@ class _Restart:
     @classmethod
     def setUpClass(cls):
         cls.where = pathlib.Path(tempfile.mkdtemp())
-        cls.full = {}
-        for name in cls.names:
-            system = INPUTS[name]()()
-            cls.full[name] = sweep.uninterrupted(system, cls.where / f"{_slug(name)}.npz")
-        continue_in_a_new_process([n for n in cls.names if cls.full[n]["middle"] is not None], cls.where)
+        if CUDA:
+            in_a_new_process("--reference", cls.names, cls.where)
+            cls.full = {name: _load(cls.where / "full", name) for name in cls.names}
+        else:
+            path = lambda name: cls.where / f"{_slug(name)}.npz"
+            cls.full = {name: sweep.uninterrupted(INPUTS[name]()(), path(name)) for name in cls.names}
+        in_a_new_process("--continue", [n for n in cls.names if cls.full[n]["middle"] is not None], cls.where)
 
     @classmethod
     def tearDownClass(cls):
@@ -115,14 +170,13 @@ class _Restart:
         shutil.rmtree(cls.where, ignore_errors=True)
 
     def check(self, name):
-        if DEVICE.startswith("cuda") and name in GPU_PARTS:
-            self.skipTest(GPU_PARTS[name])
         full = self.full[name]
         self.assertIsNotNone(full["middle"], f"{name}: {full['steps']} converged time steps, no middle to restart from")
-        data = json.loads((self.where / f"{_slug(name)}.json").read_text())
-        data["u"] = np.load(self.where / f"{_slug(name)}_u.npy")
-        verdict = sweep.compare(full, data, DEVICE)
+        # As on the CPU on either device: the same counts.
+        verdict = sweep.compare(full, _load(self.where / "continued", name), "cpu")
         self.assertEqual(verdict["result"], "pass", f"{name}: {verdict.get('why')} ({verdict['rule']})")
+        if CUDA and verdict["rule"] == "same":
+            self.assertLessEqual(verdict["difference"], SAME_GPU, f"{name}: the end state")
 
 
 class Restart(_Restart, unittest.TestCase):
@@ -145,17 +199,6 @@ class RestartSlow(_Restart, unittest.TestCase):
 KNOWN = {
     "prestrain constraint": "R6",
     "in-situ stretch constraint": "R6",
-}
-
-
-#: Terms whose input, on a GPU, takes other time steps from one run to the
-#: next (a count moves by one, and the automatic time stepper then steps
-#: elsewhere), so that two runs from the start differ by more than the
-#: input's dtol, the GPU rule of the comparison (finding R10). The restart
-#: itself is exact there: continued in the same process, to 4e-15 with the
-#: same counts.
-GPU_PARTS = {
-    "slide line, augmented": "on a GPU two runs from the start differ by 1.7e-5 of the largest displacement (dtol 1e-7)",
 }
 
 
@@ -252,19 +295,28 @@ def _keeps_history_between(sub, cls):
     return False
 
 
-def _continue_main(where, names):
-    """The new process: continue the State of each term, and write what
-    `compare` needs."""
+def _process_main(what, where, names):
+    """The new process: the runs of each term, and what `compare` needs of
+    them (`in_a_new_process`)."""
+    if CUDA:
+        from febio_warp.solvers.linear import cudss
+
+        assert wp.config.deterministic == wp.DeterministicMode.RUN_TO_RUN  # by support.py
+        cudss.DETERMINISTIC = True
+    wp.set_device(DEVICE)
     where = pathlib.Path(where)
     for name in names:
-        system = INPUTS[name]()()
-        out = sweep.continued(system, where / f"{_slug(name)}.npz")
-        np.save(where / f"{_slug(name)}_u.npy", out.pop("u"))
-        (where / f"{_slug(name)}.json").write_text(json.dumps(out))
+        path = where / f"{_slug(name)}.npz"
+        if what == "--reference":
+            _save(where / "full", name, reference(INPUTS[name](), path))
+        else:
+            system = INPUTS[name]()()
+            drop_cudss_solvers(system.device, system.n)  # what the term before left
+            _save(where / "continued", name, sweep.continued(system, path))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "--continue":
-        _continue_main(sys.argv[2], sys.argv[3:])
+    if len(sys.argv) > 1 and sys.argv[1] in ("--reference", "--continue"):
+        _process_main(sys.argv[1], sys.argv[2], sys.argv[3:])
     else:
         unittest.main()
