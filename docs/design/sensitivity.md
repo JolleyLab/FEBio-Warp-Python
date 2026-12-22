@@ -68,7 +68,8 @@ iterate; cuDSS's transpose mode gave no gain
 static stiffness. `parameter_gradient` there would use the step's tangent, with the mass, and be
 wrong. `check_parameter_gradients` (`sensitivity/check.py`) compares the adjoint, or the sweep,
 with central differences of whole runs for every scalar parameter; `check_equilibrium_gradients`
-differences the equilibrium solved again from a kept State (`equilibrate`), anchors held.
+differences the equilibrium solved again from a kept State (`equilibrate`), anchors held, against
+`parameter_gradient`, or `equilibrium_gradient` at a settled State of a dynamic step.
 
 ## 3. What each piece has
 
