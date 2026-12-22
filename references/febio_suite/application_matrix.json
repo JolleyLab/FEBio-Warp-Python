@@ -1,5 +1,5 @@
 {
- "about": "tools/application_matrix.py: what each column is, and how a difference is taken. A record, not a gate: a run that stopped or was refused is a result.",
+ "about": "tools/application_matrix.py: what each column is, and how a difference is taken. A record, not a gate: a run that stopped or was refused is a result. Added by hand: every run is of the commit in its cell. Recomputed later from the stored end states and logs, with no new run, by this tool at commit 22b68e22: against_forward of column lazy, the pairs of column repeats (the stress differences, over the model's largest stress), and what is derived in both gradient cells (differences, errors, same_path). In project_152_remeshed the failure of the vessel k1 +1 run at a step of 1e-4 was entered from its log, and its -1 run was not made. The notes in the cells Dilation_Mitral forward and P2Prolapse_Mitral gradient were written by hand.",
  "rows": {
   "tv_small_deploy": {
    "forward": {
@@ -971,7 +971,7 @@
           1559,
           1559
          ],
-         "same_path": true
+         "same_path": false
         },
         "1e-05": {
          "value": -83.68522236708031,
@@ -1063,9 +1063,10 @@
      "cupy-cuda13x": "14.2.0"
     },
     "preset": "febio_warp",
+    "put_together_at": "22b68e22",
     "host_load_before": 0.2875,
     "host_load_after": 0.1525,
-    "note": "Pressure: at the input's time stepper and tolerances no difference on the same path was found, so the reverse sweep's value is neither confirmed nor shown wrong there. In a separate study the sweep agreed with a difference to 2.4e-5 on a fixed grid of 408 time steps with dtol 1e-8 and etol 1e-12. The gradient of the contact area at the end time in the pressure depends on the time steps and the tolerance (halving those steps moved it by 70 %, the area by 0.01 %), so no one value is to be quoted without a check in the time step."
+    "note": "Added by hand. Pressure: at the input's time stepper and tolerances no difference on the same path was found, so the reverse sweep's value is neither confirmed nor shown wrong there. In a separate study the sweep agreed with a difference to 2.4e-5 on a fixed grid of 408 time steps with dtol 1e-8 and etol 1e-12. The gradient of the contact area at the end time depends on the time steps and the tolerance, so no value here is to be quoted without a check in the time step. In the pressure: -10.8 here, 7.4 on that grid, 12.5 with its steps halved. In the chord's rest length: -83.6 here, -69.0 on that grid, -64.5 with its steps halved; the difference that agrees with -83.6 confirms the derivative of this run, not a value free of the time steps. At the halved steps only the reverse sweep was run. The area itself moved by 0.01 % on halving."
    }
   },
   "Dilation_Mitral": {
@@ -1102,7 +1103,8 @@
     },
     "preset": "febio_warp",
     "host_load_before": 0.1355,
-    "host_load_after": 0.22549999999999998
+    "host_load_after": 0.22549999999999998,
+    "note": "Added by hand. The second making of this cell: another job used the card during the first (wall 44.4 s), which is not in the record. Column lazy is compared with this one."
    },
    "lazy": {
     "status": "completed",
@@ -2708,7 +2710,8 @@
          "same_path": false
         },
         "0.0001": {
-         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations"
+         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations",
+         "not_made": "the -1 run"
         }
        }
       },
@@ -2731,7 +2734,8 @@
          "same_path": false
         },
         "0.0001": {
-         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations"
+         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations",
+         "not_made": "the -1 run"
         }
        }
       }
@@ -2748,7 +2752,7 @@
      "VesselNodesOfInterestTop": 157.21641182899475,
      "VesselNodesOfInterestBottom": 155.45707964897156
     },
-    "reason": "vessel k1, step 0.0001, the +1 run: failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations",
+    "reason": "vessel k1, step 0.0001, the +1 run: failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations; the -1 run was not made",
     "commit": "fb9bf21",
     "card": "NVIDIA RTX 6000 Ada Generation",
     "driver": "580.196.11",
@@ -2759,6 +2763,7 @@
      "cupy-cuda13x": "14.2.0"
     },
     "preset": "febio_warp",
+    "put_together_at": "22b68e22",
     "host_load_before": 0.1525,
     "host_load_after": 0.0965
    }
