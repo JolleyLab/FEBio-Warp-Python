@@ -56,7 +56,8 @@ zero and the must points.
 `plot_stride` is followed where the plot file is written (`results.py`, `PlotStride`;
 `Results.plotted`): with `PLOT_MAJOR_ITRS`, converged time step n of an analysis step is written when
 `(n - nmin) % plot_stride` is 0, `nmin` the first number of `plot_range`, or when it is a must point;
-the state a run ends with is always written, the end of an earlier step only by the rule.
+the last state of a run is always written, the end of an earlier step only by the rule (a run that
+fails: [deviations.md](deviations.md), row 8u).
 `Results.states`, the VTKHDF file and the log keep every state (`tests/test_plot_stride.py`).
 
 FEBio applies `plot_range` (`FEBioModel::WritePlot`) only to a step without a time stepper. The

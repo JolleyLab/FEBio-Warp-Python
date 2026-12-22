@@ -183,7 +183,8 @@ class PlotStride:
     from `time_steps`), also where a time stepper keeps the range itself from
     applying. When the run ends (CB_SOLVED) the state it ends with is written
     if the stride left it out; the end of an earlier step is not. The other
-    plot levels do not read the stride.
+    plot levels do not read the stride. For a run that fails, FEBio's file can
+    end otherwise (docs/design/deviations.md, row 8u).
 
     The last state added is marked as written until another time step
     converges, also one of a later step, so that the marks are those of a run
