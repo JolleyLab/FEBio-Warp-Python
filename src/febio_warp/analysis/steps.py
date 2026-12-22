@@ -229,7 +229,7 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
                 ("material parameter", c.tag, NOT_SUPPORTED, f"material {material.name}", f"load curve {lc} not found")
             )
         elif lc and c.tag == "A" and body_force_on(model, block.name):
-            # The body force reads the mass once, at the input's A.
+            # The body force reads the mass at the input's A, not the curve's.
             rows.append(
                 (
                     "material parameter",
@@ -240,7 +240,7 @@ def beam_coverage(model, block, dom, beams: str = "febio") -> list:
                 )
             )
         elif lc and (c.tag == "density" or (dynamic and c.tag in ("A", "I1", "I2"))):
-            # The mass is a constant of the system (beam_domain.SectionCurves).
+            # The mass reads the input's values (beam_domain.SectionCurves).
             rows.append(
                 (
                     "material parameter",
