@@ -158,12 +158,18 @@ class StepCounts:
                 attempt); one per iteration line of the log
     retries     the attempts that failed and were tried again with a
                 smaller time step
+    sizes_from_iterations
+                the time step sizes the time stepper took from the iteration
+                count of the time step before (TimeStepController.auto): not
+                those that its dtmax, a must point or the end of the step
+                sets, nor those of a retry
     """
 
     step: int
     time_steps: int = 0
     iterations: int = 0
     retries: int = 0
+    sizes_from_iterations: int = 0
 
 
 @dataclass

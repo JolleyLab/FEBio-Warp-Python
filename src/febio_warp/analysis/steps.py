@@ -2480,6 +2480,8 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
         # rest (`at_rest_note`).
         rest = []
         while tend - time > eps:
+            if controller is not None:
+                counts.sizes_from_iterations = controller.sizes_from_iterations
             new_time = min(time + dt, tend)
             run_state["attempt"] = new_time
             before = STATS["iterations"]

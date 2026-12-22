@@ -581,13 +581,47 @@ def check_pivot(pivot: str, name: str = "pivot") -> None:
         raise ValueError(f"{name} is {pivot!r}; it is one of {', '.join(PIVOTS)}")
 
 
-def _unpivoted_refusal(what: str, pivot) -> CudssNumericalError:
-    """The error of `refuse_many_without_pivoting` and
-    `refuse_gradient_without_pivoting`."""
-    return CudssNumericalError(
-        f"{what} is refused with pivot {pivot!r}: a pivoting other than "
-        '"AUTO" is for exploration of the forward run until a gradient check passes without pivoting'
-    )
+def inexact_reasons(what: str, pivot, refine, analysis_gate=ANALYSIS_GATE, factor_dtype="float64") -> list:
+    """Why `what`, a solve with no Newton iteration after it to correct the
+    solution (a gradient, several right-hand sides), is refused under these
+    settings of a cuDSS solver: one message each, none where the factors are
+    those of the tangent, in FP64, made as cuDSS makes them. The one list of
+    these tests: `refuse_gradient_without_pivoting`,
+    `refuse_many_without_pivoting` and the gradient guard of a run
+    (run_record.py) all call it.
+
+    A pivoting other than AUTO and refine="stagnation" are for exploration
+    until a gradient check passes with them. An analysis gate above 0
+    (`leaves_out_blocks`) may leave blocks of the tangent out of the factored
+    matrix; a padding adds zero blocks only and is not asked. FP32 factors,
+    whatever the refinement: the backward error test does not bound the
+    forward error on an ill-conditioned tangent (docs/design/linear_solve.md,
+    "FP32 factors"); a Newton step is corrected by the FP64 residual of the
+    next, a gradient by nothing."""
+    reasons = []
+    if pivot != "AUTO":
+        reasons.append(
+            f"{what} is refused with pivot {pivot!r}: a pivoting other than "
+            '"AUTO" is for exploration of the forward run until a gradient check passes without pivoting'
+        )
+    if refine == "stagnation":
+        reasons.append(
+            f'{what} is refused with refine "stagnation": the refinement of FP32 factors to stagnation is for '
+            "exploration of the forward run until a gradient check passes with it"
+        )
+    if leaves_out_blocks(analysis_gate):
+        reasons.append(
+            f"{what} is refused with analysis_gate {analysis_gate:g}: the matrix factored may leave out the "
+            "blocks outside the analysed pattern that the gate let pass; a gate above 0 is for exploration of "
+            "the forward run"
+        )
+    if factor_dtype == "float32":
+        reasons.append(
+            f"{what} is refused with FP32 factors: the backward error test does not bound their forward error, and "
+            "no Newton iteration corrects a gradient; FP32 factors are for exploration of the forward run. "
+            'Solve the gradient with factor_dtype "float64"'
+        )
+    return reasons
 
 
 def _pinned_pivot(owner):
@@ -598,47 +632,6 @@ def _pinned_pivot(owner):
     return pinned.get("pivot") if isinstance(pinned, dict) else None
 
 
-def _refuse_stagnation(what: str, refine) -> None:
-    """Raise CudssNumericalError where `refine` is "stagnation": a gradient or
-    several right-hand sides on its factors are refused until a gradient
-    check passes with it; `what` names the solve in the message."""
-    if refine == "stagnation":
-        raise CudssNumericalError(
-            f'{what} is refused with refine "stagnation": the refinement of FP32 factors to stagnation is for '
-            "exploration of the forward run until a gradient check passes with it"
-        )
-
-
-def _refuse_fp32(what: str, factor_dtype) -> None:
-    """Raise CudssNumericalError where the factors are FP32, whatever the
-    refinement; `what` names the gradient's solve in the message. The backward
-    error test does not bound the forward error of an FP32 solve on an
-    ill-conditioned tangent (docs/design/linear_solve.md, "FP32 factors"): a
-    Newton step is corrected by the FP64 residual of the next, a gradient by
-    nothing."""
-    if factor_dtype == "float32":
-        raise CudssNumericalError(
-            f"{what} is refused with FP32 factors: the backward error test does not bound their forward error, and "
-            "no Newton iteration corrects a gradient; FP32 factors are for exploration of the forward run. "
-            'Solve the gradient with factor_dtype "float64"'
-        )
-
-
-def _refuse_gate(what: str, analysis_gate, pattern_pad) -> None:
-    """Raise CudssNumericalError where an analysis gate above 0 is in use
-    (`leaves_out_blocks`): the matrix factored may then leave out blocks of
-    the tangent, so a gradient or several right-hand sides on its factors
-    are refused; `what` names the solve in the message. A padding alone
-    (`pattern_pad`, with a gate of 0) adds zero blocks only and is not
-    refused."""
-    if leaves_out_blocks(analysis_gate):
-        raise CudssNumericalError(
-            f"{what} is refused with analysis_gate {analysis_gate:g}: the matrix factored may leave out the "
-            "blocks outside the analysed pattern that the gate let pass; a gate above 0 is for exploration of "
-            "the forward run"
-        )
-
-
 def refuse_many_without_pivoting(owner) -> None:
     """Raise CudssNumericalError unless the factors of `owner` were made
     with cuDSS's AUTO pivoting (`_pinned_pivot`): several right-hand sides
@@ -647,17 +640,15 @@ def refuse_many_without_pivoting(owner) -> None:
     exploration of the forward run only until a gradient check passes
     without pivoting. A solver with no record of its pivoting is refused
     as well: it fails closed. Refused as well on a solver made with
-    refine="stagnation" (`_refuse_stagnation`), and on one with an analysis
-    gate above 0 (`_refuse_gate`; a padding alone is allowed)."""
-    pivot = _pinned_pivot(owner)
-    if pivot != "AUTO":
-        raise _unpivoted_refusal("back_solve_many on factors", pivot)
-    _refuse_stagnation("back_solve_many on factors", getattr(owner, "refine", None))
-    _refuse_gate(
+    refine="stagnation", and on one with an analysis gate above 0
+    (`inexact_reasons`; FP32 factors are not asked here: `CONTRACTION_TOL`)."""
+    for reason in inexact_reasons(
         "back_solve_many on factors",
+        _pinned_pivot(owner),
+        getattr(owner, "refine", None),
         getattr(owner, "analysis_gate", ANALYSIS_GATE),
-        getattr(owner, "pattern_pad", PATTERN_PAD),
-    )
+    ):
+        raise CudssNumericalError(reason)
 
 
 def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> None:
@@ -675,22 +666,25 @@ def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> No
     `refuse_many_without_pivoting` does not see. A run's `pivot` does not
     reach a gradient taken after the run, outside its context.
 
-    The same for refine="stagnation" (`_refuse_stagnation`), and for an
-    analysis gate above 0 (`_refuse_gate`; a padding alone is allowed): those of the solver at
-    hand, else those in force (`factor_options`, `gate_in_force`). The same
-    for FP32 factors with any refinement (`_refuse_fp32`); a solver at hand
+    The same for refine="stagnation", for an analysis gate above 0 (a
+    padding alone is allowed) and for FP32 factors with any refinement
+    (`inexact_reasons`): those of the solver at hand, else those in force
+    (`factor_options`, `gate_in_force`); a solver at hand
     of refine="auto" that fell back to FP64 factors is allowed.
     `back_solve_many` itself is not refused on FP32 factors: it has a test
     of the refinement's contraction (`CONTRACTION_TOL`)."""
-    pivot = pivot_in_force() if owner is None else _pinned_pivot(owner)
-    if pivot != "AUTO":
-        raise _unpivoted_refusal(what, pivot)
-    _refuse_stagnation(what, factor_options()[1] if owner is None else getattr(owner, "refine", None))
     if owner is None:
-        _refuse_gate(what, *gate_in_force())
+        factor_dtype, refine = factor_options()
+        settings = (pivot_in_force(), refine, gate_in_force()[0], factor_dtype)
     else:
-        _refuse_gate(what, getattr(owner, "analysis_gate", ANALYSIS_GATE), getattr(owner, "pattern_pad", PATTERN_PAD))
-    _refuse_fp32(what, factor_options()[0] if owner is None else getattr(owner, "factor_dtype", "float64"))
+        settings = (
+            _pinned_pivot(owner),
+            getattr(owner, "refine", None),
+            getattr(owner, "analysis_gate", ANALYSIS_GATE),
+            getattr(owner, "factor_dtype", "float64"),
+        )
+    for reason in inexact_reasons(what, *settings):
+        raise CudssNumericalError(reason)
 
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so

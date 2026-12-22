@@ -27,6 +27,10 @@ and steps may have been added after the State's. FEBio's `-dump` and `-r`,
 with this package's own file (docs/design/restart.md, section 12). A run file
 has the same as the keys `dump` and `restart` (runfile.py).
 
+A run of a run file also writes its record, `<output stem>.run.json`: the files,
+the settings as written and as run, the counts, and whether a gradient may be
+taken with them (run_record.py). An input given by itself has none.
+
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
 beside the plot file, and to a cell array of the VTKHDF file if one is written
@@ -94,17 +98,19 @@ def earlier_plot_file(state_file) -> Path | None:
     return None
 
 
-def write_partial(model, err, out, log_path, system=None, source=None) -> None:
+def write_partial(model, err, out, log_path, system=None, source=None, record=None) -> None:
     """What a run that did not end normally had: the plot file and the log
     data of its states, and its last converged State beside them as
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
-    to continue the run. Said in one line. The error that stopped the run
+    to continue the run; and the record of a run file's run, by
+    `record(results, err, failed)`, `failed` the State's file or None. Said
+    in one line. The error that stopped the run
     goes on whatever happens here: a write that fails is said, not raised."""
     from .io import write_xplt
     from .io.state_file import write_state
     from .output.logdata import write_logfile
 
-    written = []
+    written, failed = [], None
     results = getattr(err, "results", None)
     state = getattr(err, "state", None)
     try:
@@ -114,14 +120,26 @@ def write_partial(model, err, out, log_path, system=None, source=None) -> None:
         if results is not None and log_path is not None:
             written += [str(path) for path in write_logfile(model, results, log_path, overwrite=True)]
         if state is not None:
-            failed = Path(out).with_suffix(".failed.npz")
-            write_state(failed, state, system, source=source, failed=True)
+            path = Path(out).with_suffix(".failed.npz")
+            failed = write_state(path, state, system, source=source, failed=True)
             written.append(f"{failed} with the last converged State, at time {state.time:g}")
     except Exception as failure:
         # The error of the run is the one that goes on; this one is said.
         written.append(f"nothing more: {failure!r}")
+    if record is not None:
+        try:
+            written.append(str(record(results, err, failed)))
+        except Exception as failure:
+            written.append(f"no record: {failure!r}")
     what = type(err).__name__
     print(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
+
+
+def given_options(args) -> dict:
+    """The options of `run` that were given, by name, for the run's record."""
+    switches = ("overwrite_log", "axial_force", "febio")
+    left_out = lambda name, value: value is None or name in ("command", "input") or (name in switches and not value)
+    return {name: value for name, value in vars(args).items() if not left_out(name, value)}
 
 
 def main(argv=None):
@@ -324,7 +342,7 @@ def main(argv=None):
 
     from .io import read_feb, write_vtkhdf, write_xplt
 
-    run_file = None
+    run_file, before = None, None
     if args.input.lower().endswith(".toml"):
         from .runfile import RunFileError, apply_control, load
 
@@ -335,6 +353,10 @@ def main(argv=None):
             return 2
         model = read_feb(str(run_file.input))
         print(f"Run file {run_file.path}: input {run_file.input}")
+        if args.command == "run":
+            from .run_record import step_values
+
+            before = step_values(model)
         try:
             for line in apply_control(model, run_file.control):
                 print(f"Run file [control]: {line}")
@@ -547,6 +569,13 @@ def main(argv=None):
                 write_logfile(model, results, log_path, overwrite=True)
             print(f"dump: wrote {dump_path} at time {state.time:g}")
 
+    record = None
+    if run_file is not None:
+        from .run_record import RunRecord
+
+        record = RunRecord(run_file, given_options(args), before, system, settings, preset, out, restart)
+        record.begin(start)
+
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
@@ -563,11 +592,15 @@ def main(argv=None):
         # plot file of the states before the failure. Here they are written
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
-        write_partial(model, err, out, log_path if write_log else None, system, source)
+        write_partial(
+            model, err, out, log_path if write_log else None, system, source, record.stopped if record else None
+        )
         raise
     finally:
         if on_main:
             signal.signal(signal.SIGTERM, previous)
+    if record is not None:
+        record.end()
     write_xplt(model, results, out)
     print(f"wrote {out}")
     if write_log:
@@ -586,6 +619,8 @@ def main(argv=None):
 
         for line in compare_plot_files(out, run_file.reference):
             print(line)
+    if record is not None:
+        print(f"wrote {record.write(results)}")
     return 0
 
 

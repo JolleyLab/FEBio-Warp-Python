@@ -57,10 +57,10 @@ edits; with `reference`, a FEBio plot file of the input, the run ends with the l
 difference at each time both hold (`compare_plot_files`). It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
 with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/test_runfile.py`.
 
-### Proposed: per-step control, start, record and gradient guard of a run file
+### Per-step control, start, record and gradient guard of a run file
 
-**Decided (R9 to R13); none of it is built.** Every key is optional. A run file without them runs and writes
-as now: a test in `tests/test_runfile.py` will hold the Model equal to `apply_control` alone, with
+**Decided (R9 to R13).** A paragraph below that names its test is built; one that names none is not
+yet. Every key is optional. A run file without them gives the Model of `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
 | Key | Meaning | Default | Refused |
@@ -86,40 +86,36 @@ the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dt
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
 comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
 
-**Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
-reasons; none means allowed:
+**Gradient guard.** `gradient_refusals(...)` of `run_record.py` returns the reasons; none means
+allowed (`tests/test_run_record.py`):
 
 1. The linear solve is not exact: not a direct solver, FP32 factors, a pivoting other than AUTO, a
-   gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
-   tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
+   gate above 0, or refine `"stagnation"`. `cudss.inexact_reasons` makes the tests of the factors for
+   this and for `refuse_gradient_without_pivoting`, so the two cannot differ. A solver added by
+   `register` is not known to be direct; `cudss-reuse`, held to the same backward error, counts as one.
 2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
-   stepper took from an iteration count. `TimeStepController.auto` counts those: a size set by
+   stepper took from an iteration count. `TimeStepController.auto` counts those
+   (`StepCounts.sizes_from_iterations`): a size set by
    `dtmax` or its load curve, `dtforce`, a must point or the step's end is the input's, and
    allowed. This holds for the input's own stepper as for one the file set.
 3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
 4. The run did not complete, or started from a State marked failed.
 
 `run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3 and
-the start before its forward run, 2 after it and before the reverse sweep (R11).
+the start before its forward run, 2 after it and before the reverse sweep (R11). The sweep itself
+runs from time zero and says that a `restart` of the file is not used; one a failed run kept is
+refused all the same.
 
-**Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
+**Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` at
+its end and by `write_partial` (R12), for a run file only:
 the run file, input, start, output, kept and failed States with their sha256; the device; the
 settings as written (tables, flags) and as run (the seven values of each step,
 `run_arguments()`); `Results.counts` per step, so cut-backs are counted and not read from log
 lines; `completed`, and from the exception of section 3 the failed time, the last converged time
 and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
-`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller may add blocks under a name of its
-own. It warns of nothing: what count of cut-backs is too many is the reader's to say.
-
-**Build.** Three pull requests, not stacked, meeting only in `runfile.KEYS`; the tests are on
-`tv_small_deploy`, `examples/tpvr/` and a generated input of three steps.
-
-1. `[step.N]`, the flags, `apply` and the unchanged-run test: `runfile.py`, `__main__.py`,
-   `sweep.py`, `tests/test_runfile_steps.py`.
-2. `restart_sha256`, `keep`: `runfile.py`, `__main__.py`, `tests/test_runfile_start.py`.
-3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`, the controller's
-   count (`analysis/static.py`, `results.py`),
-   `tests/test_run_record.py`.
+`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller adds blocks under a name of its
+own with `add_block`. The cuDSS counts are sums over the run, without the maxima, which are the
+process's. It warns of nothing: what count of cut-backs is too many is the reader's to say.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
 [beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a
