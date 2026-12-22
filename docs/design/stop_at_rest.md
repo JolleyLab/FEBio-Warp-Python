@@ -1,6 +1,6 @@
 # A settled state
 
-**A proposal: nothing here is built.** An objective should read a settled state, not a transient:
+**Decided (SR6, SR7); nothing here is built.** An objective should read a settled state, not a transient:
 a root of the static equations under the loads of the end time, reached by letting the run go on
 and finishing with a static solve.
 
@@ -65,6 +65,10 @@ and `equilibrate` refuses: the stage ends at the gate, or after a fixed number o
 
 **Never settled.** After `rest_max`, `NotSettled`, a `SolveError`, with the last State handed back.
 
+**Both states.** `settle` hands back the settled State and the State at the end time it started
+from, with the largest nodal distance between them, so a result can be held against a FEBio run of
+the input. For a FEBio run near the settled state, the input is given a longer end time.
+
 **What the State records.** `State.restart.rest`, an optional key of the state file: the end time,
 T, `rest_tol`, d_k, r_k, e_k, U_k, windows, `rest_measures`, `root`, the finish's largest move.
 
@@ -117,5 +121,5 @@ from a settled base.
 | SR3 | Loads past the end time | (a) refuse a controller that changes; (b) hold every load | (a) first: no term changes |
 | SR4 | Never settled | (a) an error; (b) a warning | (a) |
 | SR5 | The window T | (a) a share of the step's duration; (b) a time | (a) 5 %; (b) as a key |
-| SR6 | The valve objective | End time: build only the record of e there; the gradient test stays on the sweep. Settled: build this; the test moves to the root | The maintainer's |
-| SR7 | Settled, without history | (a) a root by a static finish; (b) the State at the gate | (a): it converges on the closure, and the gradient there agrees with differences |
+| SR6 | The valve objective | (a) the settled state, with the State at the end time kept beside it; (b) the end time | Settled: (a). Published FEBio closures state a steady state as the aim and stop at a fixed time |
+| SR7 | Settled, without history | (a) a root by a static finish; (b) the State at the gate | Settled: (a). It converges on the closure, and the gradient there agrees with differences |
