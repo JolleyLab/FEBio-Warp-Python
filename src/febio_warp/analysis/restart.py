@@ -35,6 +35,7 @@ import numpy as np
 import warp as wp
 
 from ..assembly.system import SolveError, State, System
+from ..output import rigid_data
 from ..sensitivity.adjoint import hold_corrections, leaves_corrections
 from ..solvers.nonlinear.newton import NewtonSettings, solve_step
 from .steps import check_linear_solver, chosen_linear_solver, newton_strategy, roll_back
@@ -134,7 +135,8 @@ def _restore_terms(system: System, state: State, holders=None) -> None:
 
 def _with_record(system: System, state: State, source: State) -> State:
     """Give `state` the restart record of `source`, with the history of the
-    terms as they now are, so a run can continue from it."""
+    terms and the rigid outputs as they now are, so a run can continue from
+    it."""
     if source.restart is not None:
         # By restart key, as `_restore_terms` reads it: by name, two
         # revolute joints gave one entry, with the second joint's history,
@@ -144,6 +146,7 @@ def _with_record(system: System, state: State, source: State) -> State:
         acting = [*system.terms, *getattr(system, "augmentations", ())]
         terms = {keys[id(t)]: d for t in acting if (d := t.restart_data()) is not None}
         state.restart = dataclasses.replace(source.restart, terms=terms, equilibrated=True)
+        state.restart.rigid_outputs = rigid_data.record(system)
     return state
 
 
@@ -239,6 +242,9 @@ def equilibrate(
                 "(run(system, start=state))"
             )
     _restore_terms(system, state)
+    rigid_data.clear(system)
+    if state.restart is not None:
+        rigid_data.restore(system, state, state.restart.rigid_outputs)
     before = rest_measures(system, state)
     if method == "auto":
         method = "dynamic" if dynamic_state and before["motion"] > rest_tol else "static"
@@ -280,6 +286,7 @@ def equilibrate(
                 term.equilibrated(new, at_rest=dynamic_state)
         if dynamic_state:
             new.v, new.a, new.a_mass = zeros(), zeros(), zeros()
+        rigid_data.place(system, new, at_rest=dynamic_state)
         info["after"] = rest_measures(system, new)
         return _with_record(system, new, state), info
 
@@ -298,6 +305,7 @@ def equilibrate(
             roll_back(system)
             raise
         new.step = state.step
+        rigid_data.advance(system, new)
         info["iterations"] += iterations
         info["time_steps"] += 1
         # The terms are at `new` after a converged step, and stay there.

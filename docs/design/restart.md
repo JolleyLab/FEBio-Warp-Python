@@ -83,6 +83,7 @@ adds:
 | `offsets` | Where each `relative` condition of the step started | `m_rval` |
 | `terms` | Each term's `restart_data()`, by restart key | The term's `Serialize` |
 | `equilibrated` | Solved again by `equilibrate` | None |
+| `rigid_outputs` | If the output asks: pose, rates and Euler angles of the rigid bodies, last connector forces (`output/rigid_data.py`). Without them a run warns and starts from rest | `FERigidBody::Serialize`, `FERigidConnector::Serialize` |
 
 Recomputed at a restart, as in FEBio: point data and stresses, the contact pairing of terms without
 history, the tangent and its factors, quasi-Newton updates.
@@ -119,7 +120,7 @@ flowchart LR
    the `rigid` nodes and the controller, keeps the record's end time, and asks the controller for the
    next step size with the record's `iterations`. A dynamic system that has not run is first updated
    at the State (R13). A run from the start returns every term to how it was built,
-   before the initial accelerations are solved for and again after.
+   before and after the initial accelerations.
 3. **On a term**: `restart_data()` gives host arrays by key, or None; `set_restart_data(data, state)`
    puts them back; `has_history()` and `history_shapes()` say what a State read onto it must hold.
 4. **`equilibrate(system, state, method="auto")`** ([analysis/restart.py](../../src/febio_warp/analysis/restart.py))
@@ -137,7 +138,7 @@ flowchart LR
 5. **What a restart may change.** Editing `system.model` between two runs does what FEBio's
    `Control` and `LoadData` do. As in FEBio, `time_steps` does not move a continued step's end; a
    new `step_size` applies at once without a time stepper, while with one the restored controller
-   decides. Steps may be added (section 12).
+   decides.
 
 The differences from FEBio are rows 25, 26 and 27 of [deviations.md](deviations.md); `equilibrate`
 is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
@@ -167,7 +168,7 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
 ## 6. Path dependence
 
 `equilibrate` and a run from the start find the same state where the changed model has one
-equilibrium at that load, and can differ where it has several:
+equilibrium at that load and the run comes to rest, and can differ where it has several:
 
 - **Sticky contact.** A node that attached stays attached; `equilibrate` keeps the given state's
   attachments, a run from the start may attach others. `tests/test_equilibrate.py`,
@@ -176,7 +177,6 @@ equilibrium at that load, and can differ where it has several:
   run from the start follows the load history.
 - **A slack member has no stiffness**, so a static solve can fail where the dynamic run, with mass,
   passes. The run names the cause (`slack_junction_note`).
-- **Dynamics.** A dynamic end state is an equilibrium only if the run came to rest.
 - **Mass damping in a static step after a dynamic one** ([steps.md](steps.md), section 13).
   `equilibrate` keeps the given state's velocity; a run from the start ends its dynamic step with
   another.
@@ -198,13 +198,13 @@ equilibrium at that load, and can differ where it has several:
 
 ## 8. Tests
 
-The reference is this code's own uninterrupted run, not FEBio's restart. `tests/test_restart.py` continues runs of every kind of step, contact and element
-from kept States and files; `tests/test_equilibrate.py` holds `equilibrate`, path dependence and the
+The reference is this code's own uninterrupted run. `tests/test_restart.py` continues every kind of
+step, contact and element from States and files; `tests/test_equilibrate.py` holds `equilibrate`, path dependence and the
 gradients. The others are named in sections 10 to 13.
 
 ## 9. What is built
 
-Sections 3 to 5 and 10 to 13, in the files they name. **Not built:** FEBio's dump as a format; a static
+Sections 3 to 5 and 10 to 13. **Not built:** FEBio's dump as a format; a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
 with a material with history; a retry inside `equilibrate`; a rest test by displacement; gradients
@@ -261,11 +261,12 @@ far; the command line writes them, with `<output stem>.failed.npz`. Detail in
 **Format.** `write_state` writes a NumPy `.npz`, read with `allow_pickle` off: a JSON `meta` (format
 `febio-warp state`, version 2; time, `dt`, step; provenance; structure; the record's values and the
 keys of its arrays) and arrays (`u`, the State's other arrays it has, `offset{k}`,
-`term{k}.{key}`). Versions 1 and 2 are read, 1 with a warning that it has no fingerprint; others are
-refused. `.npz` is added only to a name without a suffix; the path written is returned.
+`term{k}.{key}`, `rigid_output{k}`). Versions 1 and 2 are read, 1 with a warning that it has no
+fingerprint; others are refused. `.npz` is added only to a name without a suffix; the path written
+is returned.
 
 **Whole or not at all** ([io/atomic.py](../../src/febio_warp/io/atomic.py)): a temporary file in
-the same folder, synced, given the permissions a plain write would, and renamed over the target
+the same folder, synced, given a plain write's permissions, and renamed over the target
 (`os.replace`); on any error it is removed and the target left as it was. The plot file and log data
 a dump rewrites go the same way (`replace_file`).
 
