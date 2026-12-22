@@ -125,11 +125,8 @@ def write_partial(model, err, out, log_path, system=None, source=None, say=print
     say(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
 
 
-def main(argv=None, log=None):
-    """The command line; returns the exit status.
-
-    log: for `run`, a log of the caller's own (febio_command.py, FebioLog)
-    that takes every line in place of the screen and writes the log data."""
+def command_parser() -> argparse.ArgumentParser:
+    """The parser of the command line."""
     parser = argparse.ArgumentParser(prog="febio_warp")
     sub = parser.add_subparsers(dest="command", required=True)
     info = sub.add_parser("info", help="the cards, the driver and the library versions of this environment")
@@ -314,10 +311,18 @@ def main(argv=None, log=None):
                 "A single option given beside it comes first",
             )
             preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None, log=None):
+    """The command line; returns the exit status.
+
+    argv: the arguments, or what `command_parser` made of them. log: for
+    `run`, a log of the caller's own (febio_command.py, FebioLog) that takes
+    every line in place of the screen, names the plot file and writes the log
+    data."""
+    args = argv if isinstance(argv, argparse.Namespace) else command_parser().parse_args(argv)
     say = log or print
-    if log is not None:
-        log.open()
 
     if args.command == "info":
         from .environment import describe, report
@@ -351,6 +356,8 @@ def main(argv=None, log=None):
             return 2
     else:
         model = read_feb(args.input)
+    if log is not None:
+        args.output = str(log.name_files(model))
     if args.command == "inspect":
         # Importing the run path imports Warp. The model and the file layers
         # above do not need it.
@@ -491,7 +498,7 @@ def main(argv=None, log=None):
         if earlier is not None and Path(out).resolve() == earlier.resolve():
             say(
                 f"--restart: {out} holds the states before {restart} and would be written over; "
-                "give another plot file with -o"
+                f"give another plot file with {'-o' if log is None else '-p'}"
             )
             return 2
     Path(out).parent.mkdir(parents=True, exist_ok=True)
@@ -499,7 +506,7 @@ def main(argv=None, log=None):
     write_log = log is None and any(not r.problem for r in log_records(model))
     if write_log and is_foreign_log(log_path) and not args.overwrite_log:
         say(
-            f"{log_path} was not written by this program (FEBio's log?): it is kept, and no log data "
+            f"{log_path} was not written by `run` (the log of FEBio or of the FEBio-style command?): it is kept, and no log data "
             "is written. Use -o with another folder, or --overwrite-log."
         )
         write_log = False

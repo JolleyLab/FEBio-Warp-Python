@@ -472,6 +472,9 @@ def _rotation_totals(
 #: device, which a run otherwise does not.
 STATS = {
     "iterations": 0,
+    # Of the last attempt at a time step: the iterations it completed. For one
+    # that failed, FEBio's m_niter, which leaves out the iteration it failed in.
+    "attempt_iterations": 0,
     "residual_evaluations": 0,
     "reformations": 0,
     "updates": 0,
@@ -1060,6 +1063,7 @@ def solve_step(
 
 def _solve_step(system: System, state0: State, time: float, settings: NewtonSettings, say, strategy: Strategy):
     device, n, fields = system.device, system.n, system.fields
+    STATS["attempt_iterations"] = 0
     # A failure made on request (`Fault`): None in a run.
     fault = settings.fault if settings.fault is not None and settings.fault.arm() else None
     if fault is not None and fault.iteration is None:
@@ -1206,7 +1210,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
     augmentations = [*getattr(system, "augmentations", ()), *(t for t in system.terms if _augments(t))]
     naug = 0
     while True:
-        state.newton_iteration = it
+        state.newton_iteration = STATS["attempt_iterations"] = it
         if faulted("max_refs", it):
             reform(fail=True)
         rhs = R  # the right-hand side of this iteration: FEBio's R0
@@ -1384,6 +1388,7 @@ def _solve_step(system: System, state0: State, time: float, settings: NewtonSett
                     outputs=[state.rotation_total],
                     device=device,
                 )
+            STATS["attempt_iterations"] = it + 1
             return state, it + 1
         if (strategy.febio_rules and settings.max_residual > 0 and normR1 >= settings.max_residual) or faulted(
             "max_residual", it

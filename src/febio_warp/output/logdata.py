@@ -640,8 +640,6 @@ def record_text(record: LogRecord, values: np.ndarray) -> str:
 #: First line of a log file written here, after the software name. FEBio's
 #: own log starts with its banner, so the line tells the two apart.
 LOG_HEAD = ": log data of the run. Data records only."
-#: The same of a log that has the course of the run too (febio_command.py).
-RUN_LOG_HEAD = ": log of the run."
 
 
 def log_file_targets(model, path) -> dict:
@@ -667,15 +665,14 @@ def log_file_targets(model, path) -> dict:
 
 
 def is_foreign_log(path) -> bool:
-    """True if `path` exists and was not written here (`write_logfile`,
-    febio_command.py): FEBio's own log of the input, when a run writes beside
-    the input."""
+    """True if `path` exists and was not written by `write_logfile`: FEBio's
+    own log of the input, or that of the FEBio-style command
+    (febio_command.py), when a run writes beside the input."""
     path = Path(path)
     if not path.is_file():
         return False
     with path.open(errors="replace") as f:
-        first = f.readline()
-    return LOG_HEAD not in first and RUN_LOG_HEAD not in first
+        return LOG_HEAD not in f.readline()
 
 
 def record_entry(model, record: LogRecord, state) -> tuple:
