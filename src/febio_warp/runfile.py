@@ -491,10 +491,15 @@ class KeptStates:
     def name(stem: str, time: float) -> str:
         return f"{stem}_state_t{time:g}.npz"
 
+    @classmethod
+    def path(cls, out, time: float) -> Path:
+        """The file of a time, beside the plot file `out`."""
+        return Path(out).with_name(cls.name(Path(out).stem, time))
+
     def __call__(self, state) -> None:
         for t in self.times:
             if abs(state.time - t) <= 1e-9 * max(1.0, abs(t)):
-                path = self.out.with_name(self.name(self.out.stem, t))
+                path = self.path(self.out, t)
                 self.write(path, state)
                 self.written[t] = path
                 self.say(f"keep: wrote {path} at time {state.time:g}")

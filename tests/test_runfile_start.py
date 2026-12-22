@@ -11,7 +11,9 @@ import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import JUMP, command, edit_by_hand, three_steps
 
+from febio_warp.exit_codes import COMPLETED, FILE_MISSING, NOT_RUN
 from febio_warp.io.state_file import read_provenance
+from febio_warp.run_files import FileInTheWay, check_files, run_before
 from febio_warp.runfile import KeptStates, RunFileError, load, sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -154,19 +156,63 @@ class Kept(Folder):
         self.assertNotIn("is not checked", command(["run", self.write("over", text)]).text)
 
     def test_a_time_with_no_state(self):
-        """Refused after the output is written: a time between two States,
-        one past the end, and one before the start."""
+        """Said after the output is written, with an exit code that is not
+        that of a run refused: a time between two States and one past the end.
+        One at or before the start is known, and refused, before the run."""
         text = 'keep = [1.0, 1.105, 9.0]\noutput = "no.xplt"\n'
         ran = command(["run", self.write("no", text)])
-        self.assertEqual(ran.code, 2)
+        self.assertEqual(ran.code, FILE_MISSING)
+        self.assertNotIn(FILE_MISSING, (COMPLETED, NOT_RUN))
         self.assertTrue((self.dir / "no.xplt").is_file())
         self.assertTrue((self.dir / "no_state_t1.npz").is_file())
         lines = [line for line in ran.text.splitlines() if "no converged State" in line]
         self.assertEqual(lines, [f"keep: no converged State at time {t} in this run" for t in ("1.105", "9")])
-        text = 'restart = "kept_state_t1.1.npz"\nkeep = [1.0]\noutput = "late.xplt"\n'
-        ran = command(["run", self.write("late", text)])
-        self.assertEqual(ran.code, 2)
-        self.assertIn("no converged State at time 1 in this run", ran.text)
+        for times, listed in (("[1.0, 1.2]", "1"), ("[1.1, 1.2]", "1.1")):
+            text = f'restart = "kept_state_t1.1.npz"\nkeep = {times}\noutput = "late.xplt"\n'
+            ran = command(["run", self.write("late", text)])
+            self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+            self.assertIn(f"starts at time 1.1, and has no State at or before it to keep ({listed})", ran.text)
+        self.assertFalse((self.dir / "late.xplt").exists())
+
+    def test_the_files_of_the_run_before_are_kept(self):
+        """A start from a State of `keep`: neither the plot file, log and
+        record of the run that wrote it, nor the start, is written over."""
+        record = self.dir / "kept.run.json"
+        record.write_text("{}")
+        self.addCleanup(record.unlink)
+        before = {p: p.read_bytes() for p in self.dir.glob("kept*") if p.suffix != ".toml"}
+        self.assertIn(self.dir / "kept.xplt", before)
+        start = 'restart = "kept_state_t1.npz"\n'
+        for text, said in (
+            (start + 'output = "kept.xplt"\n', "the plot file would be written over the plot file of the run before"),
+            (start + 'output = "kept.log"\n', "the plot file would be written over the log of the run before"),
+            (f'output = "{self.feb.name}"\n', "the plot file would be written over the input"),
+        ):
+            with self.subTest(said):
+                ran = command(["run", self.write("over_before", text)])
+                self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None), ran.text)
+                self.assertIn(said, ran.text)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+        self.assertEqual(self.feb.read_text(), three_steps())
+
+    def test_check_files(self):
+        folder = self.dir / "files"
+        folder.mkdir()
+        (folder / "a").write_text("")
+        (folder / "b").hardlink_to(folder / "a")
+        check_files({"one": folder / "new" / "c", "two": folder / "new" / "d"}, {"it": folder / "a"})
+        for written, said in (
+            ({"one": folder / "b"}, "one would be written over it"),
+            ({"one": folder / "c", "two": folder / "x" / ".." / "c"}, "two would be written over one"),
+            ({"one": folder}, "one is a folder"),
+            ({"one": folder / "a" / "c"}, "one cannot be written"),
+        ):
+            with self.subTest(said), self.assertRaisesRegex(FileInTheWay, said):
+                check_files(written, {"it": folder / "a"})
+        for name in ("s.dump.npz", "s.failed.npz", "s_state_t1e-05.npz", "s_state_t0.25.npz"):
+            (self.dir / "s.xplt").write_text("")
+            self.assertEqual(run_before(self.dir / name), {"the plot file of the run before": self.dir / "s.xplt"})
+        self.assertEqual(run_before(self.dir / "s.npz"), {})
 
     def test_a_run_that_fails(self):
         """What it reached is kept, and the rest is listed: the error goes on."""

@@ -27,7 +27,8 @@ and steps may have been added after the State's. FEBio's `-dump` and `-r`,
 with this package's own file (docs/design/restart.md, section 12). A run file
 has the same as the keys `dump` and `restart`, with `restart_sha256` to check the
 file and `keep` to write the States at named times (runfile.py). A completed run
-with no State at a time of `keep` writes its output and exits with 2.
+with no State at a time of `keep` writes its output and says so by its exit
+code; exit_codes.py has them all.
 
 With `--axial-force`, `run` also writes the axial force of each truss part
 (the chord tension), which FEBio has no output for, to a data file of its own
@@ -48,6 +49,8 @@ needs). With `--json` it prints the same as JSON, for a run's record.
 import argparse
 import sys
 from pathlib import Path
+
+from .exit_codes import COMPLETED, FILE_MISSING
 
 
 def unused_areas(model) -> tuple:
@@ -81,19 +84,6 @@ def unused_areas(model) -> tuple:
     if not beam_parts:
         unused.append("beams")
     return tuple(unused)
-
-
-def earlier_plot_file(state_file) -> Path | None:
-    """The plot file beside a state file that `--dump` or a run that stopped
-    wrote: `<stem>.xplt` for `<stem>.dump.npz` and `<stem>.failed.npz`, if it
-    is there."""
-    path = Path(state_file)
-    name = path.name.removesuffix(".npz")
-    for marker in (".dump", ".failed"):
-        if name.endswith(marker):
-            candidate = path.with_name(name.removesuffix(marker) + ".xplt")
-            return candidate if candidate.is_file() else None
-    return None
 
 
 def write_partial(model, err, out, log_path, system=None, source=None) -> None:
@@ -481,19 +471,16 @@ def main(argv=None):
         out = str(run_file.output or run_file.path.with_suffix(".xplt"))
     else:
         out = str(Path(args.input).with_suffix(".xplt"))
-    earlier = None
+    from .run_files import FileInTheWay, check_files, run_before
+    from .runfile import KeptStates
+
+    earlier, last_run = None, {}
     if restart is not None:
-        earlier = earlier_plot_file(restart)
+        last_run = run_before(restart)
+        earlier = last_run.get("the plot file of the run before")
         if not args.output and not (run_file is not None and run_file.output):
             # The plot file of the run before keeps its states.
             out = str(Path(out).with_name(Path(out).stem + ".restarted.xplt"))
-        if earlier is not None and Path(out).resolve() == earlier.resolve():
-            print(
-                f"--restart: {out} holds the states before {restart} and would be written over; "
-                "give another plot file with -o"
-            )
-            return 2
-    Path(out).parent.mkdir(parents=True, exist_ok=True)
     log_path = Path(out).with_suffix(".log")
     write_log = any(not r.problem for r in log_records(model))
     if write_log and is_foreign_log(log_path) and not args.overwrite_log:
@@ -502,6 +489,31 @@ def main(argv=None):
             "is written. Use -o with another folder, or --overwrite-log."
         )
         write_log = False
+    # Every file that is written against every one that is read, before any is opened.
+    read = {"the input": source, **last_run}
+    if restart is not None:
+        read["the start"] = restart
+    written = {"the plot file": out, "the last State of a run that stops": Path(out).with_suffix(".failed.npz")}
+    if write_log:
+        targets = log_file_targets(model, log_path)
+        written["the log"] = targets.pop("log")
+        written.update({f"the data file {path.name}": path for path in targets.values()})
+    if dump is not None:
+        written["the dump"] = Path(out).with_suffix(".dump.npz")
+    if args.vtkhdf:
+        written["the VTKHDF file"] = args.vtkhdf
+    if run_file is not None:
+        read["the run file"] = run_file.path
+        if run_file.reference is not None:
+            read["the reference"] = run_file.reference
+        for t in run_file.keep:
+            written[f"the State kept at time {t:g}"] = KeptStates.path(out, t)
+    try:
+        check_files(written, read)
+    except FileInTheWay as err:
+        print(f"--restart: {err}" if restart is not None else err)
+        return 2
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     if write_log:
         for target in log_file_targets(model, log_path).values():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -522,6 +534,11 @@ def main(argv=None):
             start = read_state(restart, system)
         except (OSError, ValueError) as err:
             print(f"--restart: {err}")
+            return 2
+        passed = [t for t in (run_file.keep if run_file is not None else ()) if t <= start.time + 1e-9 * max(1.0, t)]
+        if passed:
+            times = ", ".join(f"{t:g}" for t in passed)
+            print(f"keep: the run starts at time {start.time:g}, and has no State at or before it to keep ({times})")
             return 2
         said = (
             f"continuing from {restart} at time {start.time:g} (step {model.steps[start.step].id}): the plot file "
@@ -557,7 +574,6 @@ def main(argv=None):
     kept = None
     if run_file is not None and run_file.keep:
         from .io.state_file import write_state as write_kept
-        from .runfile import KeptStates
 
         kept = on_state = KeptStates(
             run_file.keep, out, lambda path, state: write_kept(path, state, system, source=source), then=on_state
@@ -606,8 +622,8 @@ def main(argv=None):
             print(line)
     if kept is not None and kept.missing():
         print("\n".join(kept.missing()))
-        return 2
-    return 0
+        return FILE_MISSING
+    return COMPLETED
 
 
 if __name__ == "__main__":

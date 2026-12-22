@@ -67,7 +67,7 @@ the same `run` arguments, States and counts. A `.feb` given by itself changes on
 | --- | --- | --- | --- |
 | `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, or not dividing the length; a step ended at or before the start; `first_step` in the step the start is inside |
 | `restart_sha256` | The sha256 of the `restart` file, checked before the model is built, as `input_sha256` is | Not checked | Another digest; no `restart` |
-| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | After the output is written: a time the run passed with no State there. A failed run lists the times not reached |
+| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | A time at or before the start. After the output is written (exit code 3): a time with no State. A failed run lists the times not reached |
 | `--dtol`, `--etol`, `--rtol`, `--dtmax`, `--first-step` | The `[step.N]` key in every step the run solves. A step where it cannot act is passed with a line, as `[control]` passes one | Not given | A key that acts in no step |
 
 **No stepper key (R13).** An adaptive run is the input's own time stepper with `first_step` and
@@ -88,8 +88,9 @@ comes after. A State file already carries `provenance.failed` (`io/state_file.py
 `restart_sha256` is of the file `restart` names, also where `--restart` names another: the run
 says that one is not checked. `keep` writes
 each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
-made to meet the times. A completed run that has no State at one of them ends with exit code 2, its
-output written. `tests/test_runfile_start.py`.
+made to meet the times. A completed run that has no State at one of them ends with exit code 3, its
+output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
+reads, those of the run that wrote its start included (`run_files.py`). `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
 reasons; none means allowed:

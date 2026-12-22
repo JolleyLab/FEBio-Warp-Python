@@ -58,10 +58,10 @@ Not of the linear solve: where a run file starts and which States it leaves
 
 | Key (flag) | What it does | Refused when |
 | --- | --- | --- |
-| `restart` (`--restart`) | The State file the run continues from | It does not fit the model |
+| `restart` (`--restart`) | The State file the run continues from | It does not fit the model; the run would write over it or the plot file, log or record of the run that wrote it |
 | `restart_sha256` | The sha256 of the `restart` file, checked when the run file is read; a file given by `--restart` is not checked | Another digest; no `restart`, or its file is missing |
 | `dump` (`--dump`) | The last State every so many time steps, one file replaced each time | Not `true`, `false` or a whole number from 1 |
-| `keep` | A list of times: the State at each, in a file of its own, `<output stem>_state_t<time>.npz`; a `restart` for another run | Not times from 0, or two that would have one file name. After the output is written: a time with no State |
+| `keep` | A list of times: the State at each, in a file of its own, `<output stem>_state_t<time>.npz`; a `restart` for another run | Not times from 0, or two that would have one file name; one at or before the start. After the output is written, with exit code 3: a time with no State |
 
 ## Presets
 
