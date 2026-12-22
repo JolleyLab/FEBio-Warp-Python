@@ -735,8 +735,8 @@ def parameter_sensitivity(
         local: Difference only the terms that hold the arrays of a direction
             (and the mass, where it follows them), not the whole residual.
             Far cheaper for a parameter of a small part, and right when no
-            other term reads the array: not for the area of a truss under a
-            body force, which reads it.
+            other term reads the array: not for the area of a truss or the
+            `section` of an invariant beam under a body force, which reads it.
         steps: The step h of each direction, p + h dp, in place of the one
             chosen from `rel_step`: for a parameter whose scale its value
             does not show.

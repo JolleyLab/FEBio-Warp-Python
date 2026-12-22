@@ -81,6 +81,7 @@ DOMAINS = {
         "test_fiber_beam.py",
         "test_invariant_beam.py",
         "test_invariant_beam_fibers.py",
+        "test_invariant_beam_gradients.py",
         "test_ring_in_tube.py",
         "test_ring_inverse.py",
         "test_rigid_cylinder.py",

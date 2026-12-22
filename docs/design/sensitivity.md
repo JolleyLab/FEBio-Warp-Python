@@ -82,7 +82,7 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | Trusses | `material`, `area`, `rest_length`, `reference_position`; mass and body force follow the area | At the slack corner the gradient is of the run's side; the smooth law exists for this ([trusses_and_springs.md](trusses_and_springs.md), C9) |
 | Springs | `<set>.material`, `<set>.rest_length` | As trusses at a corner |
 | `linear-beam`, fiber beam | None | Refused: point rotations composed from the iterates ([beams.md](beams.md), section 6) |
-| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law` | With a `law`, the sweeps only |
+| Invariant beam | `section`, `reference_position`, `release_factor`, `wire_radius`, `law`; mass and body force follow the `section` | With a `law`, the sweeps only. `reference_position` is the node's position at zero displacement: L0, the frame and the mass stay as built, so it is no shape gradient. `wire_radius`: static, no body force on the part |
 | Prestrain constraints | As the part, with the converged prestrain held fixed | Its fixed-point dependence on p is left out (`constraints/prestrain.py`) |
 | Loads | `pressure` (a map's `values`), traction `traction` and `scale`, body `force`, nodal load `scale`, mass damping `C` | Mass damping acting in a static step after a dynamic one (it reads the velocity left) |
 | Prescribed conditions | `normal displacement` `scale`, adjoint only ([constraints.md](constraints.md), section 4) | Other prescribed values are constants |
@@ -164,7 +164,7 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
 | S1 | How a run is differentiated | Adjoint per converged step; Newton iterations not recorded, so cost does not grow with them | Warp team |
 | S2 | Exact tangents | Every term returns its derivative on `linearize(exact=True)`, checked per term | Steve, Jeff |
 | S3 | What is not differentiable | Held as converged: contact pairs, a law's side of a corner, step sizes, the line-search and quasi-Newton path, anchors, the converged prestrain of a prestrain constraint | Warp team, Steve |
-| S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids and shells, densities, other prescribed values | MJ, team |
+| S4 | Which parameters | Every device array a term lists (section 3). Open: node coordinates of solids, shells and beams, densities of solids and shells, other prescribed values | MJ, team |
 | S5 | Parameter names | FEBio's, as its optimization module writes them. Not built | Steve |
 | S6 | Checking without FEBio | Differences of this code and closed forms, in tests. Not done: differences of FEBio runs; the suite's `op` problems, which need FEBio's Levenberg-Marquardt library | Steve, Warp team |
 | S7 | Storage | Every converged State; checkpoint when they no longer fit | Warp team |
@@ -227,8 +227,9 @@ the same reverse pass. An output that reads parameters directly needs its direct
 ## 9. Reserved
 
 - **Gradients through a change of contact pairs**, piecewise constant in u.
-- **Shape gradients**: node coordinates of solids and shells. Truss and invariant beam positions,
-  and a template through F0, are parameters.
+- **Shape gradients**: node coordinates of solids, shells and beams. The `reference_position` of a
+  truss or an invariant beam moves its zero of displacement only (a truss has `rest_length` beside
+  it); a template through F0 is a parameter.
 - **Gradients with respect to step sizes** the time stepper chose.
 - **Single-precision reverse passes.**
 
