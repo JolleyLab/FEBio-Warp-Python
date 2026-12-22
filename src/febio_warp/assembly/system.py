@@ -110,7 +110,8 @@ class State:
     a_mass: wp.array | None = None  # alpha_m a + (1 - alpha_m) a_n, what the inertial force acts on
     dt: float = 0.0  # the step that led to this state
     # Index of the analysis step the state was solved in (System.set_step).
-    # The reverse sweep sets the system to it before it linearizes.
+    # Every gradient entry sets the system to it before it linearizes, so a
+    # State made by hand for a later step must carry it.
     step: int = 0
     # Set by `run` on the States it keeps: what `run(system, start=state)`
     # needs to continue from this one.

@@ -50,7 +50,7 @@ def one(system, key):
 
 
 def at_rest(system):
-    return State(0.0, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE))
+    return State(0.0, wp.zeros(system.n, dtype=wp.vec3d, device=DEVICE), step=system.step)
 
 
 class SolveOnTape(unittest.TestCase):
