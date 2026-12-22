@@ -111,7 +111,7 @@ def write_partial(model, err, out, log_path, system=None, source=None, say=print
     try:
         if results is not None and results.states:
             write_xplt(model, results, out)
-            written.append(f"{out} with the {len(results.states)} states before it")
+            written.append(f"{out} with the {len(results.plotted)} states before it")
         if results is not None and log_path is not None:
             written += [str(path) for path in write_logfile(model, results, log_path, overwrite=True)]
         if state is not None:

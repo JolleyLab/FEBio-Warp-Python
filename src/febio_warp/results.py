@@ -119,6 +119,9 @@ class StateResult:
     #: (FEBio's FEAnalysis::m_ntimesteps, the "Step" of a log data record);
     #: 0 for the state at time zero.
     time_step: int = 0
+    #: Whether FEBio's plot file has the state, by the `plot_stride` of its
+    #: step (PlotStride); a state it leaves out stays in `Results.states`.
+    plotted: bool = True
     #: FEBio's nodal reaction forces (N, 3); set by the run path template.
     reaction_force: np.ndarray | None = None
     #: Nodal velocity (N, 3) in a dynamic step (FEBio's vx, vy, vz), else None.
@@ -190,12 +193,60 @@ class StepCounts:
     retries: int = 0
 
 
+class PlotStride:
+    """Marks the states `plot_stride` leaves out of the plot file (`plotted`).
+
+    FEBio (FEBioModel::WritePlot, FEBioLib/FEBioModel.cpp, at a2a2bdac): with
+    PLOT_MAJOR_ITRS a converged time step is written when
+
+        (m_ntimesteps - nmin) % plot_stride == 0
+
+    or when it is a must point of the time stepper. m_ntimesteps counts the
+    converged time steps of the analysis step, from 1 in each step; nmin is
+    the first number of `plot_range` (0 by default; below zero it counts back
+    from `time_steps`), also where a time stepper keeps the range itself from
+    applying. When the run ends (CB_SOLVED) the state it ends with is written
+    if the stride left it out; the end of an earlier step is not. The other
+    plot levels do not read the stride. For a run that fails, FEBio's file can
+    end otherwise (docs/design/deviations.md, row 8u).
+
+    The last state added is marked as written until another time step
+    converges, also one of a later step, so that the marks are those of a run
+    that ends now: a partial plot file (`--dump`, a run that fails) has its
+    last converged state.
+    """
+
+    def __init__(self):
+        self.held = None  # the last state, if only its place writes it
+
+    def time_step_converged(self):
+        """A time step converged, whether the levels write it or not: the
+        state before it is no longer the last one."""
+        if self.held is not None:
+            self.held.plotted = False
+            self.held = None
+
+    def start_step(self, control):
+        """A new analysis step, with the Record of its <Control>.
+        The last state stays held: this step may fail before it has one."""
+        level = str(control.get("plot_level", "PLOT_MAJOR_ITRS")).strip()
+        self.stride = int(control.get("plot_stride", 1)) if level == "PLOT_MAJOR_ITRS" else 1
+        nmin = int(np.atleast_1d(control.get("plot_range", 0))[0])
+        self.nmin = nmin if nmin >= 0 else int(control.get("time_steps", 10)) + nmin + 1
+
+    def add(self, state, completed: int, must_point: bool):
+        """A state of the step, after `completed` converged time steps."""
+        self.time_step_converged()
+        if (completed - self.nmin) % self.stride != 0 and not must_point:
+            self.held = state
+
+
 @dataclass
 class Results:
     """The states of a run.
 
-    states      the states of the plot file, as the plot level of each step
-                selects them (analysis/steps.py, `run`)
+    states      the states the plot level of each step selects
+                (analysis/steps.py, `run`), whatever its `plot_stride`
     log_states  the states the log data is written for, as the output level
                 of each step selects them; None where they are the plotted
                 states (output/logdata.py, `write_logfile`)
@@ -210,6 +261,12 @@ class Results:
     log_states: list | None = None
     iterations: list = field(default_factory=list)
     counts: list = field(default_factory=list)
+
+    @property
+    def plotted(self) -> list:
+        """The states of the plot file: `states` without those that
+        `plot_stride` leaves out."""
+        return [s for s in self.states if s.plotted]
 
     @property
     def logged(self) -> list:
