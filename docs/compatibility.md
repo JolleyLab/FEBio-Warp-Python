@@ -137,5 +137,7 @@ a pin gives what rule 5 of the cuDSS rules asks ([linear_solve.md](design/linear
 
 ## FEBio builds
 
-FEBio, for the stored references and for comparisons, is built by `tools/build_febio.sh`; the
-references state the build that made them (`references/*/README.md`).
+FEBio, for new references and for comparisons, is built from source with MKL Pardiso by
+`tools/build_febio.sh`, which says where it looks for MKL (`MKLROOT`). Which commit is for what is in
+[verification.md](design/verification.md), section 4; the stored references state the build that
+made them (`references/*/README.md`).

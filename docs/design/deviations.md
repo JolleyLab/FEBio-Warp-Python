@@ -14,7 +14,7 @@ Where this code has a form of its own beside FEBio's, one argument of `build_sys
 
 The default is FEBio's value in every one of the 14 areas.
 
-FEBio 4.13.0, which the stored references were made with, differs from FEBio develop in 3: contact potential, mass damping tangent, slide-line tangent. The preset of this code differs from the defaults in 6: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.
+FEBio 4.13.0, which most stored references were made with, differs from FEBio develop in 3: contact potential, mass damping tangent, slide-line tangent. The preset of this code differs from the defaults in 6: contact potential, mass damping tangent, material tangent, beam element, edge-to-surface sliding contact, line search.
 
 Each argument of `build_system` below is also an option of `python -m febio_warp run`, as shown. Presets: `--preset febio` (`FEBIO`), `--preset febio_4_13` (`FEBIO_4_13`), `--preset febio_warp` (`FEBIO_WARP`). Linear presets (`--linear-preset`, `LINEAR_PRESETS`) set `contact_pattern`: `fp64` `"pairs"`, `fp64-lazy` `"neighbours"`, `fp64-lazy-symmetric` `"neighbours"`, `fp32-refine1` `"neighbours"`, `fp32-auto` `"neighbours"`, `fp32-stagnation-symmetric` `"neighbours"`, `fp32-refine0-gated` `"neighbours"`, `fp32-refine0-gated-symmetric` `"neighbours"`.
 
