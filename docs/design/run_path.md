@@ -59,7 +59,7 @@ with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/
 
 ### Proposed: per-step control, start, record and gradient guard of a run file
 
-**A proposal; none of it is built.** Every key is optional. A run file without them runs and writes
+**Decided (R9 to R13); none of it is built.** Every key is optional. A run file without them runs and writes
 as now: a test in `tests/test_runfile.py` will hold the Model equal to `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
@@ -336,8 +336,8 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R6 | Shell solver | Preconditioners or a factorization | cuDSS / SciPy LU via `"auto"`; open | Warp team |
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
-| R9 | N of `[step.N]` (proposed) | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Open; (a) | MJ |
-| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Open; (a) | MJ |
-| R11 | The guard in the sweep (proposed) | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Open; (a): one rule, and the linear presets already say "no gradients" | MJ |
-| R12 | When the record is written (proposed) | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Open; (a): the plot file and log data do not change | MJ |
-| R13 | A named stepper (proposed) | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Open; (a): one way to say it | MJ |
+| R9 | N of `[step.N]` (proposed) | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Settled: (a) | MJ |
+| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a) | MJ |
+| R11 | The guard in the sweep (proposed) | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Settled: (a): one rule, and the linear presets already say "no gradients" | MJ |
+| R12 | When the record is written (proposed) | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Settled: (a): the plot file and log data do not change | MJ |
+| R13 | A named stepper (proposed) | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Settled: (a): one way to say it | MJ |
