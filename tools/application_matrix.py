@@ -31,7 +31,9 @@ the largest displacement component of the end state compared with.
 the next: a run that stops, is refused or passes its time limit is a cell
 with a "status" and a "reason". A cell that is there is not run again, so an
 interrupted queue is started again with the same command (delete a file to
-repeat its cell). Every process runs this checkout's package. Rows run one
+repeat its cell; for a gradient ROW/gradient too, where its runs are kept,
+failed ones included, each with the commit it was made at: a cell put
+together from them again carries theirs). Every process runs this checkout's package. Rows run one
 after the other on one card. `forward` and `lazy` are the timed columns: a
 run that compiled kernels is made a second time and that one is the cell's,
 and the host's load and the GPU processes before it are in the record
@@ -133,6 +135,10 @@ GRADIENTS = {
 
 NO_GRADIENT = {"status": "not attempted", "reason": "the matrix asks for gradients of two rows"}
 
+#: The first words of a record's "about": how `table --json` knows its own file.
+ABOUT = "tools/application_matrix.py: "
+
+FAILED_ATTEMPT = re.compile(r"step to time (\S+) failed")
 CONVERGED = re.compile(r"converged at time (\S+) in (\d+) iterations")
 #: Item 5 of the GPU rule: the difference, and the counts per time step.
 ITEM_5 = (1e-12, 3)
@@ -223,6 +229,31 @@ def counts_apart(times, iterations, other_times, other_iterations) -> dict:
     return {"same_time_steps": same == len(times) == len(other_times), "largest_count_difference": largest}
 
 
+def path_of(log: str) -> list | None:
+    """The path of a run by its log: every converged time step with its
+    iteration count and every failed attempt, in order. None where the log
+    names no converged time step (febio_warp.sensitivity.sweep prints none)."""
+    if not CONVERGED.search(log):
+        return None
+    found = (CONVERGED.search(line) or FAILED_ATTEMPT.search(line) for line in log.splitlines())
+    return [m.groups() for m in found if m]
+
+
+def same_path(runs, logs) -> bool | str:
+    """Whether runs took one path. Equal totals do not show it: two time
+    steps can trade an iteration. "unknown" where the totals are equal and a
+    log does not give the time steps."""
+    if len({(r["time steps"], r["iterations"]) for r in runs}) > 1:
+        return False
+    paths = [path_of(log) for log in logs]
+    return "unknown" if None in paths else all(p == paths[0] for p in paths)
+
+
+def short_of_the_end(reached: float, asked: float) -> str | None:
+    """The reason a run is not completed: it ended before the input's end time."""
+    return f"ended at time {reached:g} of {asked:g}" if abs(reached - asked) > 1e-6 * asked else None
+
+
 def item_5(change: float, counts: dict) -> str:
     """The label of a restart compared without the deterministic modes."""
     within = change <= ITEM_5[0] and counts["same_time_steps"] and counts["largest_count_difference"] <= ITEM_5[1]
@@ -231,14 +262,14 @@ def item_5(change: float, counts: dict) -> str:
 
 def slope_of(row: dict) -> tuple | None:
     """(relative step, its record) of the difference to quote for a reverse
-    sweep: the largest step whose two runs took the reverse sweep's time
-    steps and iterations. A run that converges in another number of
+    sweep: the largest step whose two runs took the reverse sweep's path
+    (`same_path`). A run that converges in another number of
     iterations, or on other time steps, ends elsewhere by up to its
     tolerance, which a difference divides by the step. Where no step has two
     such runs, the largest step; None where every step failed."""
     ran = [item for item in row["differences"].items() if "failed" not in item[1]]
     steps = sorted(ran, key=lambda item: -float(item[0]))
-    return next((item for item in steps if item[1]["same_path"]), steps[0] if steps else None)
+    return next((item for item in steps if item[1]["same_path"] is True), steps[0] if steps else None)
 
 
 def central(plus: float, minus: float, rel: float) -> float:
@@ -323,7 +354,8 @@ class Matrix:
             result = getattr(self, column)(name, folder)
         except Exception as err:  # a fault of the tool or a file of a run is a cell too; the queue goes on
             result = {"status": "failed", "reason": f"the tool: {type(err).__name__}: {err}"[:300]}
-        result.update(self.about(), host_load_before=load, host_load_after=time_applications.host_load())
+        # A cell made of parts run earlier brings their stamp (`gradient`).
+        result = dict(self.about(), host_load_before=load, host_load_after=time_applications.host_load()) | result
         self.write(folder / f"{column}.json", result)
         return result
 
@@ -354,10 +386,12 @@ class Matrix:
             keep = ("wall", *time_applications.COUNTS, "seconds_analysis", "end_time", "stopped", "linear_solve")
             result.update({k: told[k] for k in keep if told.get(k) is not None})
             if result["status"] == "completed":
-                asked = end_time(self.input(name))
-                if told["stopped"] or abs(told["end_time"] - asked) > 1e-6 * asked:
-                    reached = told.get("end_time", last_time(log.read_text()))
-                    result.update(status="stopped", reason=told["stopped"] or "ended early", reached=reached)
+                reached = told.get("end_time", last_time(log.read_text()) or 0.0)
+                why = told["stopped"] or short_of_the_end(reached, end_time(self.input(name)))
+                if why:
+                    result.update(status="stopped", reason=why, reached=reached)
+        elif result["status"] == "completed":
+            result.update(status="failed", reason="no result line", reached=last_time(log.read_text()))
         result.update(
             linear_preset=linear_preset,
             gpu_processes_before=len(company),
@@ -440,6 +474,9 @@ class Matrix:
                 full = told
                 if full["middle"] is None:
                     return {"status": "not run", "reason": f"{full['steps']} converged time steps"}
+            why = short_of_the_end(told["times"][-1] if told["times"] else 0.0, end_time(self.input(name)))
+            if why:
+                return {"status": "stopped", "reason": f"{phase}: {why}"}
         after = [(t, n) for t, n in zip(full["times"], full["iterations"]) if t > full["middle_time"] * (1 + 1e-12)]
         counts = counts_apart(told["times"], told["iterations"], *zip(*after))
         change = difference(np.load(folder / "continued_u.npy"), np.load(folder / "full_u.npy"))
@@ -462,6 +499,10 @@ class Matrix:
             return {"status": "not run", "reason": "no uninterrupted run to compare with (column restart)"}
         full = json.loads(full.read_text())
         source = self.input(name)
+        asked = end_time(source)
+        why = short_of_the_end(full["times"][-1], asked)
+        if why:
+            return {"status": "not run", "reason": f"the uninterrupted run {why}"}
         run_file = folder / f"{name}.toml"
         run_file.write_text(
             f"# Written by tools/application_matrix.py.\n"
@@ -514,8 +555,10 @@ class Matrix:
                 last = read_xplt(str(plots[1]))
                 end, precision = float(last.times[-1]), "single (the plot file), against a run of column lazy"
                 change = difference(last.variable("displacement")[-1], np.load(folder / "lazy.npz")["displacement"])
+            why = short_of_the_end(end, asked)
             return {
-                "status": "completed",
+                "status": "stopped" if why else "completed",
+                **({"reason": f"the restarted run {why}"} if why else {}),
                 "killed_after_dump_at": killed_at,
                 "plot_file_ends_at": plot_end,
                 "plot_file_ends_at_the_dump": abs(plot_end - killed_at) <= 1e-6 * max(killed_at, 1.0),
@@ -536,6 +579,8 @@ class Matrix:
         parts = folder / "gradient"
         parts.mkdir(exist_ok=True)
 
+        stamps = []
+
         def part(label, *arguments):
             out = parts / f"{label}.json"
             if not out.is_file():
@@ -545,13 +590,31 @@ class Matrix:
                 done = process(argv, parts / f"{label}.log", self.limit(name, 3), self.env)
                 if done["status"] != "completed":  # kept, as a cell is: not run again
                     self.write(out, {"failed": f"{done['status']}: {done['reason']}"})
-            return json.loads(out.read_text())
+                self.write(out, dict(json.loads(out.read_text()), run_at=self.about()))
+            told = json.loads(out.read_text())
+            stamps.append(told.get("run_at", dict.fromkeys(self.about(), "not recorded")))
+            return told
+
+        def log_of(label):
+            path = parts / f"{label}.log"
+            return path.read_text() if path.is_file() else ""
+
+        def stamped(cell):
+            """The cell with the stamp of its parts, not of the code that puts
+            them together: each value, or the list of them where they differ."""
+            for key in stamps[0]:
+                values = []
+                for stamp in stamps:
+                    if stamp.get(key) not in values:
+                        values.append(stamp.get(key))
+                cell[key] = values[0] if len(values) == 1 else values
+            return dict(cell, put_together_at=self.about()["commit"])
 
         out = {"status": "completed", "deterministic_modes": "both", "arguments": plan["arguments"], "parameters": {}}
         keys = sorted({key for entries, _ in plan["parameters"].values() for key, _ in entries})
         sweep = part("reverse", "grad", *itertools.chain(*(("--parameter", key) for key in keys)))
         if "failed" in sweep:
-            return dict(out, status="failed", reason=f"the reverse sweep: {sweep['failed']}")
+            return stamped(dict(out, status="failed", reason=f"the reverse sweep: {sweep['failed']}"))
         out.update({k: sweep[k] for k in ("J", "time steps", "iterations", "forward s", "sweep s")})
         failures = []
         for label, (entries, steps) in plan["parameters"].items():
@@ -562,16 +625,18 @@ class Matrix:
                 for o, g in sweep["gradients"].items()
             }
             for rel in steps:
-                runs = []
+                runs, labels = [], [f"{label} {rel:g} {sign}" for sign in ("+1", "-1")]
                 for sign in ("+1", "-1"):
                     moves = itertools.chain(*(("--move", key, i, rel, sign) for key, i in entries))
                     runs.append(part(f"{label} {rel:g} {sign}", "fd", *moves))
                     if "failed" in runs[-1]:
-                        failures.append(f"{label}, step {rel:g}, the {sign} run: {runs[-1]['failed']}")
+                        skipped = "; the -1 run was not made" if sign == "+1" else ""
+                        failures.append(f"{label}, step {rel:g}, the {sign} run: {runs[-1]['failed']}{skipped}")
                         break
                 for o, row in rows.items():
                     if "failed" in runs[-1]:
-                        row["differences"][f"{rel:g}"] = {"failed": runs[-1]["failed"]}
+                        not_made = {"not_made": "the -1 run"} if len(runs) == 1 else {}
+                        row["differences"][f"{rel:g}"] = {"failed": runs[-1]["failed"], **not_made}
                         continue
                     slope = central(runs[0]["J"][o], runs[1]["J"][o], rel)
                     row["differences"][f"{rel:g}"] = {
@@ -579,12 +644,12 @@ class Matrix:
                         "relative_error": abs(row["reverse_sweep"] - slope) / max(abs(slope), 1e-300),
                         "time_steps": [r["time steps"] for r in (sweep, *runs)],
                         "iterations": [r["iterations"] for r in (sweep, *runs)],
-                        "same_path": len({(r["time steps"], r["iterations"]) for r in (sweep, *runs)}) == 1,
+                        "same_path": same_path((sweep, *runs), map(log_of, ("reverse", *labels))),
                     }
             out["parameters"][label] = rows
         if failures:
             out.update(status="partial", reason="; ".join(failures))
-        return out
+        return stamped(out)
 
     def run(self, rows, columns) -> None:
         for name in rows:
@@ -705,10 +770,13 @@ def short(column: str, r: dict) -> str:
             for output, row in rows.items():
                 quoted = slope_of(row)
                 said = "no difference"
-                if quoted is not None and quoted[1]["same_path"]:
+                if quoted is not None and quoted[1]["same_path"] is True:
                     said = f"{quoted[1]['relative_error']:.1e} at step {quoted[0]}"
                 elif quoted is not None:
-                    said = f"no difference on the same path (on another, step {quoted[0]}: {quoted[1]['relative_error']:.1e})"
+                    other = "path unknown" if quoted[1]["same_path"] == "unknown" else "on another"
+                    said = (
+                        f"no difference on the same path ({other}, step {quoted[0]}: {quoted[1]['relative_error']:.1e})"
+                    )
                 errors.append(f"{label}, {output}: {said}")
         if "note" in r:  # added by hand to the cell
             errors.append(r["note"])
@@ -728,9 +796,12 @@ def short(column: str, r: dict) -> str:
 
 
 def table(folders) -> dict:
-    """The record of the cells in the output folders of `run`."""
-    rows = {}
+    """The record of the cells in the output folders of `run`. What was done
+    to them by hand or later is said in OUTDIR/about.txt, which ends "about"."""
+    rows, more = {}, []
     for folder in map(pathlib.Path, folders):
+        if (folder / "about.txt").is_file():
+            more.append(" ".join((folder / "about.txt").read_text().split()))
         for name in ROWS:
             for column in COLUMNS:
                 path = folder / name / f"{column}.json"
@@ -741,10 +812,23 @@ def table(folders) -> dict:
     for name in rows.keys() - GRADIENTS.keys():
         rows[name].setdefault("gradient", dict(NO_GRADIENT))
     return {
-        "about": "tools/application_matrix.py: what each column is, and how a difference is taken. "
-        "A record, not a gate: a run that stopped or was refused is a result.",
+        "about": ABOUT + "what each column is, and how a difference is taken. "
+        "A record, not a gate: a run that stopped or was refused is a result." + "".join(f" {m}" for m in more),
         "rows": {name: rows[name] for name in ROWS if name in rows},
     }
+
+
+def write_record(path, record: dict) -> None:
+    """Write the record, over an earlier one of this tool and no other file."""
+    path = pathlib.Path(path)
+    if path.exists():
+        try:
+            mine = json.loads(path.read_text())["about"].startswith(ABOUT)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            mine = False
+        if not mine:
+            raise SystemExit(f"application_matrix: {path} is not a record of this tool; it is kept")
+    path.write_text(json.dumps(record, indent=1) + "\n")
 
 
 def main(argv=None) -> int:
@@ -768,11 +852,11 @@ def main(argv=None) -> int:
         Matrix(args.out, args.device, args.limit_scale).run(args.row or list(ROWS), args.column or COLUMNS)
         return 0
     record = table(args.out)
+    if args.json:
+        write_record(args.json, record)
     print("| Row | " + " | ".join(COLUMNS) + " |\n" + "| --- " * (len(COLUMNS) + 1) + "|")
     for name, cells in record["rows"].items():
         print(f"| {name} | " + " | ".join(short(c, cells[c]) if c in cells else "" for c in COLUMNS) + " |")
-    if args.json:
-        pathlib.Path(args.json).write_text(json.dumps(record, indent=1) + "\n")
     return 0
 
 

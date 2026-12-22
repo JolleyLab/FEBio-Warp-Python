@@ -97,6 +97,7 @@ class Cells(Folder):
 
         def process(argv, log, limit, env, on_line=None):
             out, argv = pathlib.Path(argv[6]), [str(a) for a in argv]
+            log.write_text("converged at time 1 in 9 iterations\n")
             told = {"J": {"area": 2.0}, "time steps": 4, "iterations": 9}
             if argv[4] == "grad":
                 told.update({"gradients": {"area": {key: [2.0]}}, "values": {key: [1.0]}, "forward s": 1, "sweep s": 1})
@@ -112,15 +113,70 @@ class Cells(Folder):
         plan = {ROW: {"how": "sweep", "arguments": [], "parameters": {"c": ([(key, 0)], (1e-3, 1e-4))}}}
         self.folder("")
         with mock.patch.object(tool, "GRADIENTS", plan), mock.patch.object(tool, "process", process):
-            cell = self.matrix.gradient(ROW, self.where / ROW)
-            again = self.matrix.gradient(ROW, self.where / ROW)
-        self.assertEqual(cell, again)
+            cell = self.matrix.cell(ROW, "gradient")
+            self.folder("gradient.json").unlink()
+            self.matrix.head = {"commit": "def5678"}
+            again = self.matrix.cell(ROW, "gradient")
+        # The runs kept, the failed one too, are not stamped with the later commit.
+        self.assertEqual((cell["commit"], cell["put_together_at"]), ("abc1234", "abc1234"))
+        self.assertEqual((again["commit"], again["put_together_at"]), ("abc1234", "def5678"))
+        self.assertEqual(cell["parameters"], again["parameters"])
         self.assertEqual(moved, [(1e-3, 1.0), (1e-3, -1.0), (1e-4, 1.0)])
         self.assertEqual(cell["status"], "partial")
         steps = cell["parameters"]["c"]["area"]["differences"]
         self.assertLess(steps["0.001"]["relative_error"], 1e-9)
+        self.assertIs(steps["0.001"]["same_path"], True)
+        self.assertEqual(steps["0.0001"]["not_made"], "the -1 run")
         self.assertIn("no convergence", steps["0.0001"]["failed"])
         self.assertIn("no convergence", tool.short("gradient", cell))
+
+    def test_a_run_without_a_result_or_short_of_the_end_is_not_completed(self):
+        told = {"stopped": None, "end_time": 0.5}
+        for lines, status, reason in (
+            ("converged at time 0.5 in 3 iterations\n", "failed", "no result line"),
+            (json.dumps(told) + "\n", "stopped", "ended at time 0.5 of 2"),
+            (json.dumps(dict(told, end_time=2.0)) + "\n", "completed", None),
+        ):
+
+            def process(argv, log, limit, env, on_line=None, lines=lines):
+                log.write_text(lines)
+                return {"status": "completed"}
+
+            with (
+                self.subTest(status=status),
+                mock.patch.object(tool, "process", process),
+                mock.patch.object(tool, "end_time", return_value=2.0),
+                mock.patch.object(tool.time_applications, "gpu_processes", return_value=[]),
+            ):
+                out = self.matrix.one_forward(ROW, self.where, "fp64", "forward")
+                self.assertEqual((out["status"], out.get("reason")), (status, reason))
+
+    def test_a_continued_run_short_of_the_end_is_not_completed(self):
+        self.matrix.write(self.folder("lazy.json"), {"status": "completed"})
+        full = {"times": [1.0, 2.0], "iterations": [3, 3], "middle": 1, "middle_time": 1.0, "steps": 2}
+
+        def child(phase, name, folder, limit):
+            told = full if phase == "full" else {"times": [1.5], "iterations": [3]}
+            (folder / f"{phase}.told.json").write_text(json.dumps(told))
+            return {"status": "completed"}
+
+        with (
+            mock.patch.object(self.matrix, "child", child),
+            mock.patch.object(self.matrix, "none_completed", return_value=None),
+            mock.patch.object(tool, "end_time", return_value=2.0),
+        ):
+            out = self.matrix.restart(ROW, self.where / ROW)
+        self.assertEqual((out["status"], out["reason"]), ("stopped", "continued: ended at time 1.5 of 2"))
+
+    def test_only_a_record_of_this_tool_is_written_over(self):
+        path = self.where / "record.json"
+        for _ in range(2):
+            tool.write_record(path, tool.table([self.where]))
+        for other in ('{"about": "another tool"}', "[1]", "not JSON"):
+            path.write_text(other)
+            with self.assertRaisesRegex(SystemExit, "not a record of this tool"):
+                tool.write_record(path, tool.table([self.where]))
+            self.assertEqual(path.read_text(), other)
 
     def test_the_stress_difference_is_over_the_largest_of_the_model(self):
         for label, noise in (("a", 0.0), ("b", 1e-9)):
@@ -164,14 +220,27 @@ class Compare(unittest.TestCase):
         J = lambda x: x**3
         np.testing.assert_allclose(tool.central(J(p * (1 + rel)), J(p * (1 - rel)), rel), 3 * p**3, rtol=1e-7)
 
+    def test_equal_totals_are_not_the_same_path(self):
+        def log(*counts):
+            return "".join(f"converged at time {i + 1} in {n} iterations\n" for i, n in enumerate(counts))
+
+        run = {"time steps": 2, "iterations": 7}
+        retried = "step to time 1 failed (why); retrying with dt 0.5\n" + log(4, 3)
+        self.assertIs(tool.same_path([run] * 3, [log(4, 3)] * 3), True)
+        self.assertIs(tool.same_path([run] * 3, [log(4, 3), log(4, 3), log(3, 4)]), False)
+        self.assertIs(tool.same_path([run] * 2, [log(4, 3), retried]), False)
+        self.assertEqual(tool.same_path([run] * 2, [log(4, 3), "no time steps"]), "unknown")
+        self.assertIs(tool.same_path([run, dict(run, iterations=8)], ["", ""]), False)
+
     def test_the_step_quoted_is_the_largest_on_the_same_path(self):
         row = {
             "differences": {f"{h:g}": {"same_path": same} for h, same in ((1e-5, True), (1e-3, False), (1e-4, True))}
         }
         self.assertEqual(tool.slope_of(row)[0], "0.0001")
-        for d in row["differences"].values():
-            d["same_path"] = False
-        self.assertEqual(tool.slope_of(row)[0], "0.001")
+        for other in (False, "unknown"):
+            for d in row["differences"].values():
+                d["same_path"] = other
+            self.assertEqual(tool.slope_of(row)[0], "0.001")
         self.assertIsNone(tool.slope_of({"differences": {"0.001": {"failed": "why"}}}))
 
 
