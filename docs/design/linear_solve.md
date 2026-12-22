@@ -292,7 +292,8 @@ The test does not bound the forward error: on the thin shell of `tests/test_cuds
 the FP64 one. The refinement's contraction, \|r1\|_inf / \|r0\|_inf, about cond(M) times the
 factors' unit round-off (Higham, section 12.1), shows it: above 0.1 (`CONTRACTION_TOL`) a Newton
 solve is kept with a warning once (`CudssRefinementWarning`), since Newton's FP64 residual holds the
-run, and several right-hand sides are refused. A result to report is made with FP64. FP32 with one
+run, and several right-hand sides are refused. A gradient has no Newton iteration after it, so every
+gradient entry refuses FP32 factors, with any refinement. A result to report is made with FP64. FP32 with one
 refinement was 3 to 11 % faster than FP64 on the four applications, with the same counts
 ([record](../../findings/2026-12-19_cudss-fp32-factors.md)). cuDSS's own downcasting stores factors
 in FP32 after an FP64 factorization, saving memory but not time; it is pinned off.
