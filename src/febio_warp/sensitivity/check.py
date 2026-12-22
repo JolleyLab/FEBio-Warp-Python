@@ -19,7 +19,7 @@ import numpy as np
 
 from ..analysis.restart import equilibrate
 from ..analysis.steps import run
-from .adjoint import parameter_gradient
+from .adjoint import equilibrium_gradient, parameter_gradient
 from .over_steps import run_gradient
 
 
@@ -111,10 +111,14 @@ def check_equilibrium_gradients(
     sticky interface), where the differences of the whole run would also
     move where the anchors were placed.
 
-    The adjoint is `parameter_gradient` at `state`. Each difference solves
-    the static equations again from `state` with the parameter changed
-    (`equilibrate`), which starts from the anchors of `state` and, away
-    from an event, ends with them. The two then answer the same question:
+    The adjoint is `parameter_gradient` at `state`, or, for a State of a
+    dynamic step, `equilibrium_gradient`: the differences are of the static
+    equilibrium, and the tangent of a time step has the mass and the damping
+    in it. Such a State must be at rest (`rest_measures`), or the two are
+    not at the same place. Each difference solves the static equations again
+    from `state` with the parameter changed (`equilibrate`), which starts
+    from the anchors of `state` and, away from an event, ends with them. The
+    two then answer the same question:
     how the equilibrium with these anchors moves with the parameter
     (decision S3 of docs/design/sensitivity.md). `check_parameter_gradients`
     answers the other one, how the end of the run moves.
@@ -123,7 +127,9 @@ def check_equilibrium_gradients(
     with its base parameters and at `state`.
     """
     _, dJ_du = output(state.u.numpy())
-    gradients, _ = parameter_gradient(system, state, dJ_du, linear_solver)
+    system.set_step(state.step)
+    gradient = parameter_gradient if system.time_integration is None else equilibrium_gradient
+    gradients, _ = gradient(system, state, dJ_du, linear_solver)
     known = system.parameters()
     if parameters is not None:
         unknown = [key for key in parameters if key not in known]

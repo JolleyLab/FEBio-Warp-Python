@@ -335,7 +335,8 @@ class Term:
         with a kernel that reads the term's parameter arrays, and return
         True; or return False, for a term whose mass is fixed when the system
         is built. A term that returns True has a mass that follows its
-        parameters, in a run and on a tape (the truss domain: its area)."""
+        parameters, in a run and on a tape (the truss domain: its area; the
+        invariant beam: its section)."""
         return False
 
     def add_lumped_mass(self, out: wp.array) -> bool:
@@ -896,10 +897,11 @@ class System:
     def refresh_mass(self) -> None:
         """Bring the mass, and the mass each damping load acts on, up to the
         parameter arrays of the terms whose mass follows them (the area of a
-        truss). FEBio evaluates the mass from the material and the geometry
-        whenever it builds a matrix; here the other terms' mass is fixed when
-        the system is built ([deviations.md], row 23). Called by `update`, so
-        on a tape the mass passes its gradient to those parameters."""
+        truss, the section of an invariant beam). FEBio evaluates the mass
+        from the material and the geometry whenever it builds a matrix; here
+        the other terms' mass is fixed when the system is built
+        ([deviations.md], row 23). Called by `update`, so on a tape the mass
+        passes its gradient to those parameters."""
         if self.mass is None or not self._mass_writers:
             return
         for term, offset in self._mass_writers:

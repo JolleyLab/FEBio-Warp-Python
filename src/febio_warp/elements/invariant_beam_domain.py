@@ -129,7 +129,18 @@ Dynamic steps
     inertia matters (a thick strut spun fast) needs the real term, which
     Jelenic and Crisfield (1999, section 2.2) give.
 
-    A body force acts on the translations only (`lumped_mass`).
+    A body force acts on the translations only (`lumped_mass`). The mass and
+    the body force are written from the section array at every update
+    (`write_mass`, `add_lumped_mass`), so both follow density, A, I1 and I2
+    and pass a gradient to them. Not to `wire_radius`, which is refused with
+    either (materials/models/nitinol.py, `round_wire`).
+
+The reference positions
+    The parameter `reference_position` is the position of an element's node
+    at zero displacement and nothing else: L0, the frame Q and the mass stay
+    as built. Its gradient is that of a support displacement at a held node
+    and of a shift of the zero of displacement at a free one. It is not a
+    shape gradient: for a node moved in the input, build the system anew.
 
 Not built
     alpha_f below 1 (the generalized-alpha rules of FEBio with rhoi above
@@ -450,6 +461,40 @@ def _write_row(
     vals[i] = block
 
 
+@wp.kernel
+def _beam_mass(
+    section: wp.array(dtype=f64),  # density, E, G, A, A1, A2, I1, I2
+    L0: wp.array(dtype=f64),
+    offset: wp.int32,
+    mass: wp.array(dtype=f64),  # the system's mass, one number per block
+):
+    """`mass_coefficients` of one element, from the section array."""
+    e = wp.tid()
+    m = section[0] * section[3] * L0[e]
+    j = section[0] * (section[6] + section[7]) * L0[e] / f64(3.0)
+    k = offset + 16 * e
+    mass[k] = m / f64(3.0)
+    mass[k + 2] = m / f64(6.0)
+    mass[k + 5] = j
+    mass[k + 8] = m / f64(6.0)
+    mass[k + 10] = m / f64(3.0)
+    mass[k + 15] = j
+
+
+@wp.kernel
+def _beam_lumped_mass(
+    emap: wp.array2d(dtype=wp.int32),
+    section: wp.array(dtype=f64),
+    L0: wp.array(dtype=f64),
+    out: wp.array(dtype=f64),  # one number per entry
+):
+    """rho A L / 2 at the displacement entry of each end."""
+    e = wp.tid()
+    m = section[0] * section[3] * L0[e] / f64(2.0)
+    wp.atomic_add(out, emap[e, 0], m)
+    wp.atomic_add(out, emap[e, 2], m)
+
+
 class InvariantBeamDomain(SectionCurves, PointHistory, Term):
     """A part of two-node beams of the strain-invariant form, with FEBio's
     linear section or with a section of fibers that follow a uniaxial law.
@@ -767,8 +812,8 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
         mass of the translations and one rotary inertia at each node (the
         module docstring, "Dynamic steps")."""
         values = dict(zip(PARAMETERS, self.params.numpy(), strict=True))
-        translation = self.density * values["A"] * self._L0_host
-        rotation = self.density * (2.0 / 3.0) * (values["I1"] + values["I2"]) * self._L0_host / 2.0
+        translation = values["density"] * values["A"] * self._L0_host
+        rotation = values["density"] * (2.0 / 3.0) * (values["I1"] + values["I2"]) * self._L0_host / 2.0
         mass = np.zeros((self.count, SLOTS, SLOTS))
         mass[:, 0, 0] = mass[:, 2, 2] = translation / 3.0
         mass[:, 0, 2] = mass[:, 2, 0] = translation / 6.0
@@ -780,8 +825,21 @@ class InvariantBeamDomain(SectionCurves, PointHistory, Term):
         two nodes of each element, with half its mass each. The rotation
         entries carry no weight."""
         emap = self.emap.numpy()
-        half = 0.5 * self.density * float(self.params.numpy()[3]) * self._L0_host
+        values = self.params.numpy()
+        half = 0.5 * float(values[0]) * float(values[3]) * self._L0_host
         return emap[:, [0, 2]].reshape(-1), np.repeat(half, 2)
+
+    def write_mass(self, mass: wp.array, offset: int) -> bool:
+        """The mass from the section array, so it passes a gradient to it (Term.write_mass)."""
+        inputs = [self.params, self.L0, offset]
+        wp.launch(_beam_mass, dim=self.count, inputs=inputs, outputs=[mass], device=self.device)
+        return True
+
+    def add_lumped_mass(self, out: wp.array) -> bool:
+        """The weight of a body force, likewise (Term.add_lumped_mass)."""
+        inputs = [self.emap, self.params, self.L0]
+        wp.launch(_beam_lumped_mass, dim=self.count, inputs=inputs, outputs=[out], device=self.device)
+        return True
 
     def parameters(self) -> dict:
         own = {"section": self.params, "reference_position": self.X}

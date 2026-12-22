@@ -15,6 +15,10 @@ requires-python = ">=3.11"
 # "gpu" extra as well.
 dependencies = ["numpy>=1.24,<3"]
 
+# A run called as FEBio is called: -i input, -o log, -p plot. The name is here only.
+[project.scripts]
+febio-warp = "febio_warp.febio_command:main"
+
 [project.optional-dependencies]
 warp = ["warp-lang==1.20.1", "scipy>=1.11"]
 # What a run on a CUDA device needs in practice: the "warp" extra and NVIDIA

@@ -21,8 +21,9 @@ references/small_problems (60 steps of 1e-4) with these lines added to its
     time stepper, plot_stride 7, with       14 states both, at other steps:
       and without plot_range 400,-1         the stride counts from nmin
 
-All states are kept here, so the range is without effect where FEBio does
-not apply it, and refused where FEBio does.
+The range is without effect where FEBio does not apply it, except that the
+stride counts from its first number (tests/test_plot_stride.py), and refused
+where FEBio applies it.
 """
 
 import pathlib
@@ -69,7 +70,7 @@ class PlotRange(unittest.TestCase):
         self.assertNotIn("plot_stride", row.note)
         _, row = entry("400,-1", stepper=True, stride=7)
         self.assertEqual(row.status, "no effect here")
-        self.assertIn("plot_stride is not followed", row.note)
+        self.assertIn("plot_stride counts from its first number", row.note)
 
     def test_a_range_without_a_time_stepper_is_refused(self):
         for plot_range in ("400,-1", "10,-1", "0,30", "-5,-1"):

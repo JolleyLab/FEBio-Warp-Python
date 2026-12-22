@@ -391,7 +391,9 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
         tape.backward(loss)                          # gradients everywhere
 
     Call it outside a `with tape:` block, so the forward iterations are not
-    recorded.
+    recorded. A model whose last step is dynamic is refused before it runs:
+    `over_steps.run_gradient` differentiates such a run, and
+    `equilibrium_gradient` its end state where that is at rest.
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("solve_on_tape")
@@ -399,9 +401,21 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
 
     if _active_tape() is not None:
         raise RuntimeError("solve_on_tape must be called outside a `with tape:` block")
+    dynamic = system.step_time_integration or [system.time_integration]
+    if dynamic[-1] is not None:
+        # The State put on the tape has the displacement only, so the reverse
+        # pass would give the gradient of a static equilibrium there, which
+        # is not that of a run still in motion.
+        raise NotImplementedError(
+            "solve_on_tape is for a run whose last step is static: a dynamic end state depends on the steps before it, "
+            "which one adjoint solve does not follow. Use sensitivity.over_steps.run_gradient with every state of the "
+            "run, or, for an end state at rest, sensitivity.adjoint.equilibrium_gradient"
+        )
     _, states = run(system, linear_solver=linear_solver, keep_states=True)
     final = states[-1]
-    out = State(final.time, wp.clone(final.u, requires_grad=True))
+    # With the velocity a dynamic step left, where there is one: the adjoint
+    # refuses a mass damping load that reads it, and must be able to see it.
+    out = State(final.time, wp.clone(final.u, requires_grad=True), v_material=final.v_material)
 
     def backward():
         dJ_du = out.u.grad.numpy().copy()
