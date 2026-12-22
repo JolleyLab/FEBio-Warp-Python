@@ -16,7 +16,7 @@ FEBio counterpart
     FEBioApp::ParseCmdLine and RunModel (FEBio/FEBioApp.cpp; the options),
     FEBioModel::Input (the names an input gives its log and plot file),
     InitLogFile, on_cb_solved and on_cb_stepSolved (FEBioLib/FEBioModel.cpp),
-    FEAnalysis::Solve and FETimeStepController::Retry (FECore), at e4df3f8.
+    FEAnalysis::Solve and FETimeStepController::Retry (FECore), at a2a2bdac.
 
 Same as FEBio
     By default the log and the plot file are beside the input, with its name;

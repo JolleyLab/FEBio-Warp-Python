@@ -8,7 +8,8 @@ time steps and 15 and 12 equilibrium iterations in the two steps, 9 and 27 in
 the summary; that of `bm_retry_one_element` 6 time steps, 18 iterations and 6
 failed attempts. With the load of `JUMP` that input fails: 2 time steps and 8
 iterations, 3 and 3 of them and 2 of the last attempt, which stops in its
-third. The records and plot files are the stored references.
+third. The records and plot files are the stored references. FEBio develop at
+a2a2bdac (MKL Pardiso, one thread) has the same counts in all three.
 """
 
 import contextlib
