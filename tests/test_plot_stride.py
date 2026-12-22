@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """`plot_stride` of <Control>: which states the plot file has.
 
-The rule and its source are in results.py, PlotStride. FEBio 4.13.0 at e4df3f8
-(MKL 2024.2 Pardiso, one thread) on `bk_plot_stride` of
+The rule and its source are in results.py, PlotStride. FEBio develop at
+a2a2bdac (MKL 2024.2 Pardiso, one thread; `febio_dev/`), which the settings a
+run has by default follow, on `bk_plot_stride` of
 references/small_problems, two steps whose time steps fail and are tried again:
 
     step 1  plot_stride 3, plot_range 2,-1, a must point at 0.33: of 10 time
@@ -55,12 +56,12 @@ class AgainstFebio(unittest.TestCase):
         model = model_of()
         results, states = run(build_system(model, device=DEVICE), keep_states=True)
         # The path is FEBio's: its time steps, failed attempts included.
-        reference = json.loads((CASES / "febio" / f"{CASE}.json").read_text())
+        reference = json.loads((CASES / "febio_dev" / f"{CASE}.json").read_text())
         times = reference["records"][0]["times"]
         np.testing.assert_allclose(results.times, times, rtol=0, atol=1e-8)  # 9 digits in the log
         self.assertEqual([c.time_steps for c in results.counts], [10, 6])
         self.assertEqual([c.retries for c in results.counts], [7, 2])
-        ours, febio = written(model, results), read_xplt(CASES / "febio" / f"{CASE}.xplt")
+        ours, febio = written(model, results), read_xplt(CASES / "febio_dev" / f"{CASE}.xplt")
         # A plot file holds single precision.
         np.testing.assert_allclose(ours.times, febio.times, rtol=0, atol=1e-6)
         self.assertEqual(len(febio.states), 7)

@@ -172,7 +172,7 @@ class StepCounts:
 class PlotStride:
     """Marks the states `plot_stride` leaves out of the plot file (`plotted`).
 
-    FEBio (FEBioModel::WritePlot, FEBioLib/FEBioModel.cpp, at e4df3f8): with
+    FEBio (FEBioModel::WritePlot, FEBioLib/FEBioModel.cpp, at a2a2bdac): with
     PLOT_MAJOR_ITRS a converged time step is written when
 
         (m_ntimesteps - nmin) % plot_stride == 0
