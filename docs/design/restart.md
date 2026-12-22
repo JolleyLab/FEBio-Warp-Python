@@ -203,7 +203,7 @@ Everything in sections 3 to 5 and 10 to 13, in the files they name, held by the 
 **Not built:** FEBio's dump as a format; the prestrain constraints over a restart (R6); a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
-with a material with history; a retry inside `equilibrate`; a rest test by displacement; gradients
+with a material with history; a retry inside `equilibrate`; a rest test by displacement ([proposal](stop_at_rest.md)); gradients
 across a restart with history.
 
 ## 10. A failed time step and its retry
