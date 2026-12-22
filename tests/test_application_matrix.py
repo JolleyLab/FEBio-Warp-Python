@@ -123,6 +123,15 @@ class Compare(unittest.TestCase):
         J = lambda x: x**3
         np.testing.assert_allclose(tool.central(J(p * (1 + rel)), J(p * (1 - rel)), rel), 3 * p**3, rtol=1e-7)
 
+    def test_the_step_quoted_is_the_largest_on_the_same_path(self):
+        row = {
+            "differences": {f"{h:g}": {"same_path": same} for h, same in ((1e-5, True), (1e-3, False), (1e-4, True))}
+        }
+        self.assertEqual(tool.slope_of(row)[0], "0.0001")
+        for d in row["differences"].values():
+            d["same_path"] = False
+        self.assertEqual(tool.slope_of(row)[0], "0.001")
+
 
 class Rows(unittest.TestCase):
     def test_every_input_is_public(self):

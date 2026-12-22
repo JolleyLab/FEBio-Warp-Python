@@ -103,16 +103,18 @@ ROWS = {
 #: per parameter its entries moved together, [(key, index)], and the relative
 #: steps of the central differences. Both deterministic modes are on.
 #: "sweep" is febio_warp.sensitivity.sweep (each output the sum of |u| over a
-#: node set); "closure" is the objective of examples/valve/closure_gradient.py
-#: (the soft contact area at the end, traction scale a tenth of the pressure).
+#: node set), at dtol and etol 1e-4 on the fixed time steps, as in finding
+#: 2026-12-07_gradients-project-152; "closure" is the objective of examples/valve/closure_gradient.py
+#: (the soft contact area at the end, traction scale a tenth of the pressure),
+#: at the input's tolerances and with its time stepper, without which it stops.
 GRADIENTS = {
     "P2Prolapse_Mitral": {
         "how": "closure",
         "arguments": ["--traction-scale", "1.33"],
         "parameters": {
-            "leaflet c2": ([("Part3.material", 2)], (1e-3, 1e-4)),
-            "a chord rest length": ([("A1.rest_length", 7)], (1e-3, 1e-4)),
-            "pressure": ([("Pressure Load Initial - 1.pressure", 0)], (1e-3, 1e-4)),
+            "leaflet c2": ([("Part3.material", 2)], (1e-3, 1e-4, 1e-5)),
+            "a chord rest length": ([("A1.rest_length", 7)], (1e-3, 1e-4, 1e-5)),
+            "pressure": ([("Pressure Load Initial - 1.pressure", 0)], (1e-3, 1e-4, 1e-5)),
         },
     },
     "project_152_remeshed": {
@@ -120,8 +122,8 @@ GRADIENTS = {
         "arguments": ["--tol", "1e-4"]
         + ["--output", "VesselNodesOfInterestTop", "--output", "VesselNodesOfInterestBottom"],
         "parameters": {
-            "vessel c": ([("Part15.material", 0), ("Part15__2.material", 0)], (1e-3,)),
-            "vessel k1": ([("Part15.material", 1), ("Part15__2.material", 1)], (1e-3,)),
+            "vessel c": ([("Part15.material", 0), ("Part15__2.material", 0)], (1e-3, 1e-4)),
+            "vessel k1": ([("Part15.material", 1), ("Part15__2.material", 1)], (1e-3, 1e-4)),
         },
     },
 }
@@ -220,6 +222,17 @@ def item_5(change: float, counts: dict) -> str:
     """The label of a restart compared without the deterministic modes."""
     within = change <= ITEM_5[0] and counts["same_time_steps"] and counts["largest_count_difference"] <= ITEM_5[1]
     return ("within" if within else "not within") + " item 5 of the GPU rule; one end state not established"
+
+
+def slope_of(row: dict) -> tuple:
+    """(relative step, its record) of the difference to quote for a reverse
+    sweep: the largest step whose two runs took the reverse sweep's time
+    steps and iterations. A run that converges in another number of
+    iterations, or on other time steps, ends elsewhere by up to its
+    tolerance, which a difference divides by the step. Where no step has two
+    such runs, the largest step."""
+    steps = sorted(row["differences"].items(), key=lambda item: -float(item[0]))
+    return next((item for item in steps if item[1]["same_path"]), steps[0])
 
 
 def central(plus: float, minus: float, rel: float) -> float:
@@ -549,6 +562,7 @@ class Matrix:
                             "relative_error": abs(row["reverse_sweep"] - slope) / max(abs(slope), 1e-300),
                             "time_steps": [r["time steps"] for r in (sweep, *runs)],
                             "iterations": [r["iterations"] for r in (sweep, *runs)],
+                            "same_path": len({(r["time steps"], r["iterations"]) for r in (sweep, *runs)}) == 1,
                         }
                 out["parameters"][label] = rows
         except RuntimeError as err:
@@ -669,11 +683,13 @@ def short(column: str, r: dict) -> str:
     if r["status"] in ("not run", "not attempted"):
         return f"{r['status']}: {r['reason']}"
     if column == "gradient":
-        errors = [
-            f"{label} {min(d['relative_error'] for d in row['differences'].values()):.1e}"
-            for label, rows in r.get("parameters", {}).items()
-            for row in rows.values()
-        ]
+        errors = []
+        for label, rows in r.get("parameters", {}).items():
+            for row in rows.values():
+                step, d = slope_of(row)
+                errors.append(
+                    f"{label} {d['relative_error']:.1e} (step {step}{'' if d['same_path'] else ', other path'})"
+                )
         return ", ".join(errors + ([] if r["status"] == "completed" else [f"{r['status']}: {r['reason']}"]))
     if column == "repeats" and "completions" in r:
         spread = "" if r["spread"] is None else f", spread {r['spread']:.1e}"
