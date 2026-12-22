@@ -1,8 +1,11 @@
 # A settled state
 
-**A proposal: nothing here is built.** A run ends at the input's end time, as in FEBio, and that
-state is the default. A settled state is asked for, and is the end of an ordinary FEBio input that
-this package writes and FEBio runs.
+A run ends at the input's end time, as in FEBio, and that state is the default. A settled state is
+asked for, and is the end of an ordinary FEBio input that this package writes and FEBio runs.
+
+**Built** (`analysis/settle.py`): the check, the search and both written inputs. **Not built**: the
+command, the check's line in the summary of a run (SR8), keys of a run file. SR1, SR3, SR4 and SR7
+to SR9 are built as proposed and not decided.
 
 ## 1. Summary
 
@@ -10,7 +13,7 @@ this package writes and FEBio runs.
   still moves about 1 mm after its end time, more than a 1 % chord change moves it
   ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)). Its mass damping stops
   velocities in a third of a millisecond; what is left is the creep of soft modes.
-- FEBio has no stop at rest: a step ends at `m_tend` (`FEAnalysis::Solve`, FEBio 4.13.0 `e4df3f8`).
+- FEBio has no stop at rest: a step ends at `m_tend` (`FEAnalysis::Solve`, FEBio develop `a2a2bdac`).
   So nothing here ends a run by a test.
 - Three states: (a) the end time; (b) a longer end time; (c) a static step after the dynamic one.
   Any dynamic run can report how settled its end is.
@@ -30,68 +33,92 @@ flowchart LR
 | | What defines the state | Asked for | FEBio runs |
 | --- | --- | --- | --- |
 | (a) | The input's end time | The default | The input |
-| (b) | The end time of the written input: `time_steps` of the last step raised | `settle="dynamic"` | The written input |
-| (c) | A root of the static equations under the end loads: the static last step of the written input | `settle="static"` | The written input |
+| (b) | The end time of the written input: `time_steps` of the last step raised | `write(..., settle="dynamic")` | The written input |
+| (c) | A root of the static equations under the end loads: the static last step of the written input | `write(..., settle="static")` | The written input |
 
-**The check.** At a State of a dynamic step, one solve with the static tangent and the static
-residual (no mass, no damping): the largest nodal move of that Newton step, a length. It estimates
-the distance to the equilibrium to first order and overestimates far from it: 3.67 mm on the
-closure at its end time, 1.1 mm from the root
-([finding](../../findings/2026-12-22_static-finish-mitral-closure.md)). It costs one factorization
-and does not depend on the time step. A singular static stiffness is reported as such. A force
-measure is small long before the state is near
-([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)).
+**The check**, `settled(system, state)`. One solve with the static tangent and the static residual
+(no mass, no damping): the largest nodal move of that Newton step, a length. It estimates the
+distance to the equilibrium to first order: right to 0.1 % near it, and far from it an overestimate
+on the closure, 6.6 mm at its end time where the root is 1.1 mm away. It costs one factorization
+and does not depend on the time step. A static stiffness that cannot be solved with is reported as
+such. A force measure is small long before the state is near
+([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)). A system with dependent entries (a
+rigid body with unknowns, a linear constraint) is refused: their move is not computed.
 
-**The search**, once per model and not per evaluation: the input is run on, to at most `max_factor`
-times its duration, with the check at intervals. For (b) it takes the first checked time within
-`settle_tol`, rounded up to a whole count of `step_size`. For (c) it takes the first at which
-`equilibrate(method="static")` converges, and one interval more. If none is found, an error (SR4).
+One State cannot show a swing: a model that passes through its equilibrium at speed is near it.
+Given the run's States, the check also reports the **movement**: the largest distance of any node,
+over the States of the interval that ends there, from where it is at its end. At a crossing the
+velocity is largest, so the movement is too. The interval is 5 % of the step's duration
+(`INTERVAL`), in the search that of the step to be written: a swing through the equilibrium moves
+at least 0.3 of its amplitude in it for a period up to the duration of the step, and less for a
+slower one.
 
-**The written input** is the original's XML with these elements changed and nothing else:
+**The search**, once per model and not per evaluation: the input is run on in such intervals, whole
+counts of `step_size`, to at most `max_factor` times the duration of its last step. For (b) it takes
+the first checked time at which the distance and the movement are both within `settle_tol`. For (c)
+it runs the static step that will be written, from the end of each interval, and takes one interval
+more than the first from which that step converges. If none is found, `NotSettled` (SR4).
+
+**The written input** is the original's text with these elements changed and nothing else:
 
 - (b) and (c): `time_steps` of the last step.
-- (c) only: a `mass damping` load is declared in each dynamic step and no longer for the whole
-  model, since in a static step it would hold a force from the last velocity
-  ([steps.md](steps.md), section 13). A step is appended: `STATIC`, one time step, no time
-  stepper, the last step's loads repeated, its own `dtol`, `etol` and `max_refs`, and
-  `symmetric_stiffness` 0 on a pressure load, without which Newton converges only linearly there.
+- (c) only: a step is appended: `STATIC`, one time step, no time stepper, the last step's loads and
+  boundary conditions repeated, and its solver with its own `dtol`, `etol` and `max_refs`.
+- (c) only: a `mass damping` load of the whole model is declared in each of the original's steps
+  instead, since in a static step it would hold a force from the last velocity
+  ([steps.md](steps.md), section 13). In its static steps too, so that the original part of the run
+  does not change.
+- (c) only: the appended step has `symmetric_stiffness` 0 on a pressure load, without which Newton
+  converges only linearly there, and `non-symmetric` on its solver, since FEBio keeps one triangle of
+  a symmetric matrix. A pressure of the whole model is therefore declared in each step too.
 
-Refused, for both: a load controller that changes after the original end time (SR3). Refused for
-(c): material history, sticky contact or friction, and an interface, constraint or `relative`
-condition declared in the last step.
+Refused, for both: a load controller that changes after the original end time (SR3), and a last
+step that is static. Refused for (c): material history, sticky contact or friction, and an
+interface, constraint or `relative` condition declared in the last step.
 
 **The State an objective reads** is the end of a run of the written input from its start, not a
-State of the search: a continued run clips a time step where it stops.
-
-**How it is asked for.** `settle.write(input, output, settle=...)` and a command; the written input
-is then run as any input. The check: `settled(system, state)`, and a line of the command's summary
-(SR8). With history (a superelastic frame in a vessel) only (b) is offered: the settled state is
-the path's.
+State of the search: a continued run clips a time step where it stops. With history (a superelastic
+frame in a vessel) only (b) is offered: the settled state is the path's.
 
 ## 4. Gradients
 
 | | Gradient | Cost | Note |
 | --- | --- | --- | --- |
 | (a) | Reverse sweep over the run (`run_gradient`) | About half a run | Depends on the convergence tolerance of the run |
-| (b) | The same, over the longer run | 1.9 times (a)'s on the closure | The end time is in the input: no stopping time depends on a parameter |
+| (b) | The same, over the longer run | In proportion to its time steps, 1.8 times (a)'s on the closure | The end time is in the input: no stopping time depends on a parameter |
 | (c) | `parameter_gradient` at the static State | One factorization, one solve per output | With the damping out of the step the static residual reads no earlier State, so the sweep adds nothing |
+
+**The pressure at (c).** Each step has a load of its own, so a parameter of its own: the State is a
+root under the appended step's pressure, whose gradient is under that name,
+`<load> #2.pressure` for a load named once, and the gradient of the dynamic step's is zero. The
+gradient of the one pressure of the original input is the sum over the names; for a difference, all
+of them are changed.
 
 **The standing test of the valve gradient.** First (a): the sweep against central differences of
 whole runs, at a tight `dtol` and `etol` and on a fixed time grid, both stated. With (c): the
 gradient at the root against differences of runs of the written input. With (b): its gradient
 against (c)'s.
 
-## 5. Tests proposed
+## 5. Tests
 
-`tests/test_settled_state.py`, small generated inputs with FEBio references. An input with
-contact is run in FEBio develop, against `contact="febio-dev"`; the closure keeps the smooth form:
+`tests/test_settled_state.py`; inputs and FEBio's results in `references/settled_state`. The
+reference is FEBio develop at `a2a2bdac` with MKL Pardiso, for the contact `contact="febio-dev"`; the
+closure keeps the smooth form. The comparison is of end states: they agree to 1e-12 of the largest
+displacement. FEBio 4.13.0 (`e4df3f8`) ends the block's inputs in the same static state and within
+2e-9 in the dynamic one, with over twice the iterations: `95263fa` corrected the stiffness of mass
+damping after it.
 
-1. One hex8 with mass damping and a step load, not settled at its end time. The check against the
-   closed-form distance. The written (b) and (c) inputs run by FEBio and by this code: end
-   displacements agree, (c) is the static solution, (b) is within the check's value of it.
-2. A written input differs from its original only in the elements of section 3; each refusal.
-3. A shell patch with a slack chord: (c)'s gradient against differences.
+1. One hex8 with mass damping, not settled at its end time: the check against the closed form; a
+   swing that is not accepted; both written inputs, with the load for the whole model and in its
+   step, run by FEBio and by this code.
+2. A shell fold with chords and contact: the same; (c)'s gradient, one chord
+   slack, against the sweep and differences of whole runs.
+3. What a written input changes, and each refusal.
 4. The project 134 closure, `all` tier: the search, both written inputs, the gradients.
+
+On the closure (b) ends at 0.036 s and (c) after a dynamic step to 0.024 s, for an original end time
+of 0.02 s. The States are 0.0014 mm apart, as the check at (b) says; the gradients of the two agree
+to 1 % (leaflet constants, `A1` rest lengths), and (c)'s with differences of whole runs to 1e-4.
 
 ## 6. Not taken
 

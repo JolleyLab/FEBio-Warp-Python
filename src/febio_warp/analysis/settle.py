@@ -30,6 +30,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.parsers import expat
+from xml.sax.saxutils import quoteattr
 
 import numpy as np
 
@@ -50,6 +51,9 @@ SETTLE_TOL = 1e-4
 #: period as long as the step, all of it from a period of a fifth of the step
 #: down. A slower swing is seen less well.
 INTERVAL = 0.05
+#: Settings of the appended static step. The state is to be a root, so its
+#: tolerances are its own and not those of the dynamic step.
+STATIC_SOLVER = {"dtol": "1e-6", "etol": "1e-10", "max_refs": "50"}
 
 
 class NotSettled(SolveError):
@@ -292,6 +296,45 @@ def _append(data: bytes, node: _Node, new: bytes) -> tuple:
     return (node.close, node.close, new)
 
 
+def _with_child(xml: bytes, tag: str, value: str) -> bytes:
+    """The element `xml` with the text of its child `tag` set to `value`."""
+    node = _parse(xml)
+    new = f"<{tag}>{value}</{tag}>".encode()
+    child = node.child(tag)
+    return _spliced(xml, [_append(xml, node, new) if child is None else (child.start, child.end, new)])
+
+
+def _named(xml: bytes, name: str) -> bytes:
+    """The element `xml` with the attribute `name`."""
+    node = _parse(xml)
+    attrs = "".join(f" {k}={quoteattr(v)}" for k, v in {**node.attrs, "name": name}.items())
+    slash = "/" if xml[node.open_end - 2 : node.open_end] == b"/>" else ""
+    return f"<{node.tag}{attrs}{slash}>".encode("ascii", "xmlcharrefreplace") + xml[node.open_end :]
+
+
+def _slice(data: bytes, node: _Node) -> bytes:
+    return data[node.start : node.end]
+
+
+def _is_damping(node: _Node) -> bool:
+    return node.tag == "body_load" and node.attrs.get("type") == "mass damping"
+
+
+def _is_pressure(node: _Node) -> bool:
+    return node.tag == "surface_load" and node.attrs.get("type") == "pressure"
+
+
+def _static_load(data: bytes, node: _Node) -> bytes:
+    """A load as the static step declares it: a pressure with its exact
+    stiffness, without which Newton converges only linearly there."""
+    xml = _slice(data, node)
+    return _with_child(xml, "symmetric_stiffness", "0") if _is_pressure(node) else xml
+
+
+def _lines(items: list, indent: str) -> bytes:
+    return b"".join(b"\n" + indent.encode() + item for item in items)
+
+
 def _steps(root: _Node) -> list:
     """The elements that hold a Control: each <step>, or the root for an
     input with a Control of its own."""
@@ -311,7 +354,89 @@ def _edited(data: bytes, settle: str, time_steps: int) -> bytes:
     child = control.child("time_steps")
     new = f"<time_steps>{time_steps}</time_steps>".encode()
     raised = _append(data, control, new) if child is None else (child.start, child.end, new)
-    return _spliced(data, [raised])
+    if settle == "dynamic":
+        return _spliced(data, [raised])
+
+    edits, last = [], steps[-1]
+    # The static step: one time step, no time stepper, the solver of the last
+    # step with its own tolerances.
+    solver = control.child("solver")
+    solver = b'<solver type="solid"></solver>' if solver is None else _slice(data, solver)
+    for tag, value in STATIC_SOLVER.items():
+        solver = _with_child(solver, tag, value)
+    top = [c for section in root.all("Loads") for c in section.children]
+    own = [] if last is root else [c for section in last.all("Loads") for c in section.children]
+    # A load of the whole model that must differ between the steps is
+    # declared in each of them instead: the damping, which acts in every
+    # step but the static one, and a pressure with a symmetrized stiffness.
+    moved = [c for c in top if _is_damping(c) or (_is_pressure(c) and not _exact_pressure(data, c))]
+    loads = [_static_load(data, c) for c in (*moved, *own) if not _is_damping(c)]
+    if any(_is_pressure(c) for c in (*top, *own)):
+        # FEBio keeps only the upper triangle of a "symmetric" matrix.
+        solver = _with_child(solver, "symmetric_stiffness", "non-symmetric")
+    size = control.child("step_size")
+    size = "0.1" if size is None else _text(data, size)
+    static = [
+        b"<Control><analysis>STATIC</analysis><time_steps>1</time_steps>"
+        + f"<step_size>{size}</step_size>".encode()
+        + solver
+        + b"</Control>"
+    ]
+    if loads:
+        static.append(b"<Loads>" + _lines(loads, "\t\t\t\t") + b"\n\t\t\t</Loads>")
+    if last is not root:
+        bcs = [_slice(data, c) for section in last.all("Boundary") for c in section.children]
+        if bcs:
+            static.append(b"<Boundary>" + _lines(bcs, "\t\t\t\t") + b"\n\t\t\t</Boundary>")
+    numbers = [int(s.attrs.get("id", k + 1)) for k, s in enumerate(steps)] if last is not root else [1]
+    appended = f'<step id="{max(numbers) + 1}" name="static">'.encode() + _lines(static, "\t\t\t") + b"\n\t\t</step>"
+
+    edits += [(c.start, c.end, b"") for c in moved]
+    declared = [_slice(data, c) for c in moved]
+    if last is root:
+        # One Control: it becomes the first of two steps.
+        text = _spliced(data, [raised])
+        first = [_slice(text, _parse(text).child("Control"))]
+        if declared:
+            first.append(b"<Loads>" + _lines(declared, "\t\t\t\t") + b"\n\t\t\t</Loads>")
+        section = (
+            b'<Step>\n\t\t<step id="1" name="dynamic">'
+            + _lines(first, "\t\t\t")
+            + b"\n\t\t</step>\n\t\t"
+            + appended
+            + b"\n\t</Step>"
+        )
+        edits.append((control.start, control.end, b""))
+        # After every section a step can refer to, before the load curves.
+        after = root.child("LoadData") or root.child("Output")
+        at = root.close if after is None else after.start
+        edits.append((at, at, section + b"\n\t"))
+        return _spliced(data, edits)
+    edits.append(raised)
+    if declared:
+        for number, step in enumerate(steps, 1):
+            # A named damping gets a name of its own in each later step: C is a
+            # parameter, and two of one name are refused (System.parameters).
+            # Those without a name are numbered when the system is built.
+            declared = [
+                _named(_slice(data, c), f"{c.attrs['name']} #{number}")
+                if number > 1 and _is_damping(c) and "name" in c.attrs
+                else _slice(data, c)
+                for c in moved
+            ]
+            section = step.child("Loads")
+            if section is None:
+                at = step.child("Control").end
+                edits.append((at, at, b"\n\t\t\t<Loads>" + _lines(declared, "\t\t\t\t") + b"\n\t\t\t</Loads>"))
+            else:
+                edits.append(_append(data, section, _lines(declared, "\t\t\t\t") + b"\n\t\t\t"))
+    edits.append((last.end, last.end, b"\n\t\t" + appended))
+    return _spliced(data, edits)
+
+
+def _exact_pressure(data: bytes, node: _Node) -> bool:
+    child = node.child("symmetric_stiffness")
+    return child is not None and _text(data, child) == "0"
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +471,24 @@ def _check_loads(model, time: float, until: float) -> None:
                 f"settle: load controller {controller.id} changes after the end time {time:.6g} of the input, so a "
                 "longer run is under other loads (decision SR3 of docs/design/stop_at_rest.md)"
             )
+
+
+def _check_static(system: System) -> None:
+    """What an appended static step cannot hold."""
+    model = system.model
+    refuse = lambda why: NotImplementedError(f'settle="static": {why}; use settle="dynamic"')
+    for term in system.all_terms:
+        if getattr(term, "history", False):
+            raise refuse(f"{term.name!r} has a material with history, so the settled state is that of its path")
+    for record in [*model.contact, *(c for step in model.steps for c in step.contact)]:
+        if "sticky" in str(record.type) or float(record.get("fric_coeff", 0.0)) != 0.0:
+            raise refuse(f"contact {record.name!r} is sticky or has friction, so the settled state is that of its path")
+    last = model.steps[-1]
+    for record in (*last.contact, *last.other):
+        raise refuse(f"the last step declares {record.tag} {record.name or ''}, which would end with it")
+    for record in last.boundary:
+        if int(record.get("relative", 0)) != 0:
+            raise refuse(f"the last step declares the relative condition {record.name!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -415,8 +558,8 @@ def write(
         NotSettled: If no time within `max_factor` serves.
         ValueError, NotImplementedError: If the input is refused, before any run.
     """
-    if settle != "dynamic":
-        raise NotImplementedError(f'settle {settle!r}: only "dynamic" is built')
+    if settle not in ("dynamic", "static"):
+        raise ValueError(f'settle {settle!r}: one of "dynamic", "static"')
     source, output = Path(source), Path(output)
     if output.resolve() == source.resolve():
         raise ValueError("settle: the output is the input itself")
@@ -432,6 +575,11 @@ def write(
     system.set_step(index)
     if system.time_integration is None:
         raise ValueError("settle: the last step of the input is static, so its end is an equilibrium already")
+    if settle == "static":
+        # The search runs the static step that will be written, not a
+        # stand-in for it: what converges here converges in a run.
+        _check_static(system)
+        system = build_system(read_feb_string(_edited(data, settle, count)), device=device, **(choices or {}))
     options = {"linear_solver": linear_solver, **run_options}
     interval = _interval(count)
     recent = deque()

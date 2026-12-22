@@ -200,10 +200,11 @@ gradients. The others are named in sections 10 to 13.
 ## 9. What is built
 
 Everything in sections 3 to 5 and 10 to 13, in the files they name, held by the tests of section 8.
+How far a State is from rest, by displacement: [stop_at_rest.md](stop_at_rest.md).
 **Not built:** FEBio's dump as a format; the prestrain constraints over a restart (R6); a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
-with a material with history; a retry inside `equilibrate`; a rest test by displacement ([proposal](stop_at_rest.md)); gradients
+with a material with history; a retry inside `equilibrate`; gradients
 across a restart with history.
 
 ## 10. A failed time step and its retry

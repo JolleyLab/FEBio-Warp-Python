@@ -340,6 +340,7 @@ CI = (
     "test_cudss_run_options.Eviction",
     # analysis
     "test_dynamics.FebioAgreementTests.test_solid_with_mass_damping",
+    "test_settled_state.AgainstFebio.test_the_block",
     # sensitivity
     "test_sensitivity_over_steps.RunGradientTests.test_load_at_time_zero_and_mass_damping",
     "test_equilibrate.Gradient.test_static_adjoint_at_a_re_equilibrated_state",

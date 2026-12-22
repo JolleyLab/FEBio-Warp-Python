@@ -25,4 +25,4 @@ With the input's symmetrized pressure stiffness Newton converges linearly and is
 **What would change it.** A valve with a soft mode or a second equilibrium near the first, an input
 with history, or slack chords that leave a node unheld.
 
-**Where it is used.** `docs/design/stop_at_rest.md`, SR7.
+**Where it is used.** `docs/design/stop_at_rest.md`, SR7: state (c), whose static step has an exact pressure stiffness.
