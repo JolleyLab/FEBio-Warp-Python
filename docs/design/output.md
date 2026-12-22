@@ -327,7 +327,7 @@ file as FEBio does: each data record after the line of its time step, as the run
 other tools read have FEBio's words, written from the events of the run (`results.py`,
 `TimeStepConverged`, `TimeStepFailed`); the module lists them. It writes over an existing log, as
 FEBio does, once the first analysis step begins; `run` keeps a log it did not write
-(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8x).
+(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8y).
 
 ## 4. How it is built
 

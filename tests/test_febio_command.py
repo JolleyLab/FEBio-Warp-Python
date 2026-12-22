@@ -197,12 +197,40 @@ class Endings(InAFolder):
                 with self.subTest(more=more, silent=silent):
                     code, printed = self.call("-i", feb, *more, *silent, "--device", DEVICE)
                     self.assertEqual(code, 1)
-                    self.assertGreater(len(printed.strip().splitlines()), 1)
+                    self.assertRegex(printed, "restart|dump|no-such-option|written over")
                     self.assertNotIn("Traceback", printed)
                     self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
         with mock.patch("febio_warp.analysis.steps._run_steps", side_effect=ValueError("refused by run")):
             self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 1)
         self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_a_restart_appends_to_a_log_that_is_there(self):
+        """As FEBioRestart::Init, whichever way the log is named."""
+        feb = self.input("bk_levels_mixed")
+        self.assertEqual(self.call("-i", feb, "--dump", 2, "--device", DEVICE)[0], 0)
+        first, second = feb.with_suffix(".log"), self.folder / "bk_levels_mixed.restarted.log"
+        dump = self.folder / "bk_levels_mixed.dump.npz"
+        for log, more in ((first, ["-o", first, "-p", self.folder / "a.xplt"]), (second, []), (second, [])):
+            with self.subTest(log.name, more=more):
+                before = log.read_text() if log.exists() else ""
+                self.assertEqual(self.call("-i", feb, "--restart", dump, *more, "--device", DEVICE)[0], 0)
+                after = log.read_text()
+                self.assertTrue(after.startswith(before))
+                self.assertIn("log of the run", after[len(before) :])
+                self.assertEqual("- R E S T A R T -" in after[len(before) :], bool(before))
+                self.assertEqual(after.count(NORMAL), before.count(NORMAL) + 1)
+
+    def test_a_signal_while_warp_is_imported(self):
+        """The import it stops leaves modules that cannot be imported again."""
+        feb = self.input("bk_levels_mixed")
+        broken = dict.fromkeys(("febio_warp.assembly.system", "febio_warp.solvers.nonlinear.newton"))
+        for where in ("febio_warp.__main__.main", "febio_warp.__main__.command_parser"):
+            with self.subTest(where), mock.patch.dict(sys.modules, broken):
+                with mock.patch(where, side_effect=lambda *_, **__: os.kill(os.getpid(), signal.SIGTERM)):
+                    code, printed = self.call("-i", feb)
+            self.assertEqual(code, 1)
+            self.assertIn("signal SIGTERM", printed)
+            self.assertNotIn("Traceback", printed)
 
     def test_a_signal_outside_the_solve(self):
         """SIGTERM while the model is built, and while the plot file is written."""
@@ -229,7 +257,8 @@ class Endings(InAFolder):
         with os.fdopen(write, "w") as screen:
             command = [sys.executable, "-m", "febio_warp.febio_command", "-i", str(feb), "--device", DEVICE]
             done = subprocess.run(command, stdout=screen, stderr=subprocess.PIPE, text=True, check=False)
-        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        # Warp may say on stderr that it found no GPU.
+        self.assertEqual((done.returncode, "BrokenPipe" in done.stderr, "Traceback" in done.stderr), (0, False, False))
         self.assertTrue(feb.with_suffix(".log").read_text().endswith(NORMAL + "\n\n"))
         self.assertTrue(feb.with_suffix(".xplt").is_file())
 
@@ -241,8 +270,10 @@ class Endings(InAFolder):
         log = feb.with_suffix(".log")
         text = log.read_text()
         self.assertTrue(is_foreign_log(log))
+        feb.write_text(feb.read_text().replace("<logfile>", '<logfile file="named.log">'))
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             self.assertEqual(run(["run", str(feb), "--device", DEVICE]), 0)
+        self.assertIn('the name file="named.log" of <logfile> is not followed', printed.getvalue())
         self.assertEqual(log.read_text(), text)
         self.assertIn("it is kept, and no log data", printed.getvalue())
         log.unlink()
@@ -313,6 +344,55 @@ class Arguments(InAFolder):
                 self.assertTrue(printed)
         self.assertEqual(list(self.folder.iterdir()), [feb])
 
+    def test_no_file_is_written_over_another(self):
+        """Every pair of names that would lose a file is refused before the
+        first is opened, and every file stays."""
+        record = 'file="levels_x1.txt"'
+        case = "bk_levels_mixed"
+        feb = self.input(case)
+        dump, link = self.folder / f"{case}.dump.npz", self.folder / "link"
+        self.assertEqual(self.call("-i", feb, "--dump", 2, "--device", DEVICE)[0], 0)
+        os.link(feb, link)
+        text = feb.read_text()
+        self.assertEqual(text.count(record), 1)
+        restart = ["--restart", dump]
+        table = [
+            # file= of the record, the arguments
+            (f"{case}.feb", []),
+            (f"{case}.log", []),
+            (f"{case}.xplt", []),
+            (f"{case}.failed.npz", []),
+            ("link", []),
+            ("v.hdf", ["--vtkhdf", self.folder / "v.hdf"]),
+            (f"{case}.dump.npz", ["--dump"]),
+            (f"{case}.dump.npz", restart),
+            (f"{case}.restarted.log", restart),
+            (None, ["-o", feb]),
+            (None, ["-o", link]),
+            (None, ["-p", feb]),
+            (None, ["-p", self.folder / "sub" / ".." / feb.name]),
+            (None, ["-o", self.folder / "x", "-p", self.folder / "x"]),
+            (None, ["-o", feb.with_suffix(".failed.npz")]),
+            (None, ["--vtkhdf", feb]),
+            (None, ["--vtkhdf", feb.with_suffix(".log")]),
+            (None, [*restart, "-p", dump]),
+            (None, [*restart, "-o", dump]),
+            (None, [*restart, "--dump", "-p", self.folder / f"{case}.new"]),
+            (None, ["-p", self.folder]),
+            (None, ["-p", feb / "under_a_file.xplt"]),
+        ]
+        for name, more in table:
+            with self.subTest(file=name, more=more):
+                # Written in place, so that the hard link stays one.
+                feb.write_text(text.replace(record, f'file="{name}"') if name else text)
+                before = {path: path.read_bytes() for path in self.folder.iterdir()}
+                with mock.patch("febio_warp.analysis.steps.build_system", side_effect=AssertionError("not refused")):
+                    code, printed = self.call("-i", feb, *more)
+                self.assertEqual(code, 1)
+                self.assertRegex(printed, "would be written over|cannot be written|is a folder")
+                self.assertNotIn("Traceback", printed)
+                self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
+
     def test_the_names_in_the_input(self):
         """`file=` comes over -o and -p (FEBioModel::Input), and the log says so."""
         feb = self.input(
@@ -334,7 +414,7 @@ class Arguments(InAFolder):
         log = FebioLog(feb, echo=False)
         log.name_files(model)
         self.assertEqual((log.log_path, log.plot_path), (pathlib.Path("sub/named.log"), self.folder / "named.xplt"))
-        log = FebioLog(feb, plot_path="p.xplt", echo=False, restart=True)
+        log = FebioLog(feb, plot_path="p.xplt", echo=False, restart="state.npz")
         log.name_files(model)
         self.assertEqual(
             (log.log_path, log.plot_path), (pathlib.Path("sub/named.restarted.log"), pathlib.Path("p.xplt"))

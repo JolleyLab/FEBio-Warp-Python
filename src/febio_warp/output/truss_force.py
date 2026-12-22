@@ -68,6 +68,13 @@ def truss_parts(model, results) -> list:
     return [b.name for b in model.mesh.blocks if b.name in kept]
 
 
+def axial_force_path(stem, name: str) -> Path:
+    """The file of one truss part."""
+    stem = Path(stem)
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+    return stem.with_name(f"{stem.name}_{safe}_axial_force.dat")
+
+
 def write_axial_force(model, results, stem) -> list:
     """Write the axial force of every truss part, one file per part:
     `<stem>_<part>_axial_force.dat`. Returns the paths written.
@@ -77,7 +84,6 @@ def write_axial_force(model, results, stem) -> list:
     row per element, "element ID value", tension positive. `read_data_file`
     of output/logdata.py reads it.
     """
-    stem = Path(stem)
     written = []
     for name in truss_parts(model, results):
         ids = model.mesh.block(name).ids
@@ -88,8 +94,7 @@ def write_axial_force(model, results, stem) -> list:
                 f"*Time  = {float(state.time):.9g}\n*Data  = {AXIAL_FORCE}\n"
             )
             text += [f"{int(i)} {value:.12g}\n" for i, value in zip(ids, state.axial_force[name])]
-        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
-        path = stem.with_name(f"{stem.name}_{safe}_axial_force.dat")
+        path = axial_force_path(stem, name)
         path.write_text("".join(text))
         written.append(path)
     return written

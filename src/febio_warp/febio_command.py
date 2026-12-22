@@ -38,7 +38,7 @@ Same as FEBio
     The exit status is 0 on a normal termination and 1 otherwise.
 
 Different, and why
-    docs/design/deviations.md, rows 8v to 8x.
+    docs/design/deviations.md, rows 8v to 8y.
 
 When the log is started
     When every check has passed and the first analysis step begins (`FebioLog`,
@@ -80,6 +80,33 @@ class NotRun(Exception):
     """The command cannot run as it was called; the message says why."""
 
 
+def check_files(written: dict, read: dict):
+    """Refuse a run that would write over a file it reads, or two of its files
+    into one. written, read: {what the file is: its path}. Nothing is open yet.
+
+    FEBio does not check: `file=` with the name of the input empties the input
+    (docs/design/deviations.md, row 8y)."""
+
+    def same(a, b):
+        if a.resolve() == b.resolve():
+            return True
+        return a.exists() and b.exists() and a.samefile(b)  # a hard link
+
+    earlier = {what: Path(path) for what, path in read.items()}
+    for what, path in ((what, Path(path)) for what, path in written.items()):
+        for other, there in earlier.items():
+            if same(path, there):
+                raise NotRun(f"{what} would be written over {other}: {path}. Give it another name")
+        earlier[what] = path
+        if path.is_dir():
+            raise NotRun(f"{what} is a folder: {path}")
+        folder = path.absolute().parent
+        while not folder.exists():
+            folder = folder.parent
+        if not folder.is_dir() or not os.access(folder, os.W_OK):
+            raise NotRun(f"{what} cannot be written: {path}")
+
+
 class FebioLog:
     """The log file of a run, in FEBio's words.
 
@@ -87,14 +114,26 @@ class FebioLog:
     converged or failed are events (results.py, TimeStepConverged and
     TimeStepFailed) and are written as FEBio writes them. `run` puts it around
     the run path, for the log data and the times. log_path and plot_path are
-    the names given on the command line, or None.
+    the names given on the command line, or None; restart, dump, vtkhdf and
+    axial_force are those options of `run`.
     """
 
-    def __init__(self, input_path, plot_path=None, log_path=None, echo=True, restart=False):
+    def __init__(
+        self,
+        input_path,
+        plot_path=None,
+        log_path=None,
+        echo=True,
+        restart=None,
+        dump=None,
+        vtkhdf=None,
+        axial_force=False,
+    ):
         self.input_path = Path(input_path)
         self.given = {"logfile": log_path, "plotfile": plot_path}
         self.echo = echo
-        self.restart = restart
+        self.restart, self.dump, self.vtkhdf, self.axial_force = restart, dump, vtkhdf, axial_force
+        self.restart_time = None
         self.start = time.perf_counter()
         self.input_seconds = None  # until the run starts
         self.solve_seconds = 0.0
@@ -124,7 +163,10 @@ class FebioLog:
         return path.with_name(f"{path.stem}.restarted{path.suffix}") if self.restart else path
 
     def name_files(self, model) -> Path:
-        """Settle the names, once the input is read; returns the plot file."""
+        """Settle the names and check them, once the input is read and before
+        anything is opened; returns the plot file."""
+        from .output.logdata import log_file_targets, log_records
+
         for tag in self.given:
             named = [s.attrs["file"] for s in model.output.all(tag) if s.attrs.get("file")]
             if not named:
@@ -138,18 +180,48 @@ class FebioLog:
             elif self.given[tag]:
                 said += f", which comes over the {self.given[tag]} given, as in FEBio"
             self.write(said)
-        files = [p.resolve() for p in (self.input_path, self.log_path, self.plot_path)]
-        if len(set(files)) < 3:
-            raise NotRun("the input, the log and the plot file need three different names")
+        # Beside the input, as FEBioOutputSection::ParseLogfile places them.
+        targets = log_file_targets(model, self.input_path.with_suffix(".log"))
+        records = [r for r in log_records(model) if r.file and not r.problem]
+        self.data_files = {r.number: targets[r.number] for r in records}
+        written = {
+            "the log": self.log_path,
+            "the plot file": self.plot_path,
+            "the State of a run that fails": self.plot_path.with_suffix(".failed.npz"),
+        }
+        if self.dump is not None:
+            written["the State of --dump"] = self.plot_path.with_suffix(".dump.npz")
+        if self.vtkhdf:
+            written["the VTKHDF file"] = self.vtkhdf
+        if self.axial_force:
+            from .output.truss_force import axial_force_path
+
+            for block in model.mesh.blocks:
+                if block.febio_type == "line2":
+                    what = f"the axial force of {block.name!r}"
+                    written[what] = axial_force_path(self.plot_path.with_suffix(""), block.name)
+        written |= {f'data record {r.number} (file="{r.file}")': self.data_files[r.number] for r in records}
+        # A file the input includes is not read, and such an input is refused.
+        read = {"the input": self.input_path}
+        if self.restart:
+            read["the State of --restart"] = self.restart
+        check_files(written, read)
         return self.plot_path
 
     def open(self):
         """Start the file: from here on an earlier log is gone, so that its
-        last lines are not read as those of this run."""
+        last lines are not read as those of this run. A restart appends to a
+        log that is there, under a box, as FEBioRestart::Init does."""
         from . import __version__
 
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.file = self.log_path.open("w")
+        self.file = self.log_path.open("a" if self.restart else "w")
+        if self.restart and self.file.tell():
+            line = " " + "*" * 73 + "\n"
+            self.file.write(f"\n{line} * {' - R E S T':>33}{' A R T -':<36} *\n")
+            if self.restart_time is not None:
+                self.file.write(f" * {f'Restarting from time {self.restart_time:g}.':<69} *\n")
+            self.file.write(f"{line}\n")
         self.file.write(f"FEBio-Warp {__version__}: log of the run.\n\n")
         self.file.write(f"\tInput file : {self.input_path}\n")
         self.file.write(f"\tPlot file  : {self.plot_path}\n")
@@ -194,14 +266,13 @@ class FebioLog:
     def run(self, run, system, *, results, on_state=None, **arguments):
         """`run(system, ...)` of analysis/steps.py, with the log data written
         as the states converge."""
-        from .output.logdata import log_file_targets, log_records
+        from .output.logdata import log_records
 
         self.input_seconds = time.perf_counter() - self.start
         self.model, self.results = system.model, results
         self.records = [r for r in log_records(self.model) if not r.problem]
-        # Beside the input, as FEBioOutputSection::ParseLogfile places them.
-        targets = log_file_targets(self.model, self.input_path.with_suffix(".log"))
-        self.data_files = {r.number: targets[r.number] for r in self.records if r.file}
+        if arguments.get("start") is not None:
+            self.restart_time = arguments["start"].time
         self.logged = self.steps_done = 0
 
         def converged(state):
@@ -265,13 +336,12 @@ class FebioLog:
     def stopped(self, error: BaseException):
         """What stopped the run, before `close`: a time step that did not
         converge, or anything else."""
-        from .assembly.system import SolveError
+        at = getattr(error, "failed_time", None)
+        if at is None or not solve_failed(error):
+            self.write(f"\n {type(error).__name__}: {error}")
+            return
         from .solvers.nonlinear.newton import STATS
 
-        at = getattr(error, "failed_time", None)
-        if at is None or not isinstance(error, SolveError):
-            self.write("\n " + ("" if isinstance(error, NotRun) else f"{type(error).__name__}: ") + str(error))
-            return
         self._failed(at, error)
         # FEAnalysis::Solve adds the iterations of an attempt before it looks
         # at its outcome; a retry takes them back, and here there is none.
@@ -307,6 +377,13 @@ class FebioLog:
         self.write(f"\tTotal elapsed time .............. : {_clock(total)}\n")
         self.write("\n" + (NORMAL if normal else ERROR) + "\n")
         self.file.close()
+
+
+def solve_failed(error) -> bool:
+    """Whether the error is a time step that did not converge. Nothing is
+    imported to find out: the import of Warp may be what failed."""
+    system = sys.modules.get("febio_warp.assembly.system")
+    return isinstance(error, getattr(system, "SolveError", ()))
 
 
 class _Screen:
@@ -352,6 +429,11 @@ Run a FEBio input file with FEBio-Warp, called as FEBio is called.
                 are then <name>.restarted.log and .xplt
   --help        this text; the other options: python -m febio_warp run --help
 
+The exit status is 0 only for a run that ended normally. A run that is refused
+or stopped before its first analysis step leaves an earlier log as it is, with
+the ending of that earlier run: read the exit status, not only the log.
+The plot file follows plot_stride; a --vtkhdf file has every state.
+
 Without --device, the environment variable {variable} chooses the device,
 else it is Warp's current device."""
 
@@ -390,6 +472,13 @@ def main(argv=None) -> int:
     name = Path(sys.argv[0]).name
     argv = sys.argv[1:] if argv is None else list(argv)
     out, err = _Screen(sys.stdout), _Screen(sys.stderr)
+
+    def terminated(signum, frame):
+        raise KeyboardInterrupt(f"signal {signal.Signals(signum).name}")
+
+    # `run` has the same handler, for the time it solves only.
+    on_main = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, terminated) if on_main else None
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             if "-h" in argv or "--help" in argv:
@@ -399,7 +488,12 @@ def main(argv=None) -> int:
         except NotRun as error:
             print(f"{name}: {error}", file=sys.stderr)
             return 1
+        except KeyboardInterrupt as error:
+            print(f"{name}: stopped before the run ({str(error) or 'interrupt'})", file=sys.stderr)
+            return 1
         finally:
+            if on_main:
+                signal.signal(signal.SIGTERM, previous)
             out.flush()
             err.flush()
 
@@ -438,26 +532,15 @@ def command(argv) -> int:
         # Before the first kernel module is imported, which starts Warp.
         wp.config.log_level = max(wp.config.log_level, wp.LOG_WARNING)
 
-    log = FebioLog(source, febio.get("-p"), febio.get("-o"), echo=not silent, restart=bool(args.restart))
+    options = {name: getattr(args, name) for name in ("restart", "dump", "vtkhdf", "axial_force")}
+    log = FebioLog(source, febio.get("-p"), febio.get("-o"), echo=not silent, **options)
     for option in ("-config", "-cnf"):
         if option in febio:
             log.write(
                 f"{option} {febio[option]}: not read. FEBio's configuration file loads plugins and sets its default "
                 "linear solver; an input that needs a plugin is refused here"
             )
-
-    def terminated(signum, frame):
-        raise KeyboardInterrupt(f"signal {signal.Signals(signum).name}")
-
-    # `run` has the same handler, for the time it solves only.
-    on_main = threading.current_thread() is threading.main_thread()
-    previous = signal.signal(signal.SIGTERM, terminated) if on_main else None
-    try:
-        code = run(run_command, args, log)
-    finally:
-        if on_main:
-            signal.signal(signal.SIGTERM, previous)
-    return code
+    return run(run_command, args, log)
 
 
 def run(run_command, args, log) -> int:
@@ -465,13 +548,13 @@ def run(run_command, args, log) -> int:
     ended it."""
     try:
         code = run_command(args, log=log)
+    except NotRun:
+        raise  # the names of the files do not go together: no log either
     except (Exception, KeyboardInterrupt) as error:
-        from .assembly.system import SolveError
-
         if threading.current_thread() is threading.main_thread():
             signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the ending is written whole
         log.stopped(error)
-        if not isinstance(error, (SolveError, KeyboardInterrupt, NotRun)):
+        if not isinstance(error, KeyboardInterrupt) and not solve_failed(error):
             traceback.print_exc()
         code = 1
     if code != 0 and log.file is None and not log.echo:

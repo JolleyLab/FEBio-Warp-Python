@@ -513,6 +513,11 @@ def main(argv=None, log=None):
     if write_log:
         for target in log_file_targets(model, log_path).values():
             target.parent.mkdir(parents=True, exist_ok=True)
+    if log is None:
+        for tag, path in (("logfile", log_path), ("plotfile", out)):
+            named = [s.attrs["file"] for s in model.output.all(tag) if s.attrs.get("file")]
+            if named:
+                say(f'the name file="{named[-1]}" of <{tag}> is not followed: this run writes {path}')
     # A termination signal ends the run as an interrupt does, so that what
     # the run had is written below (signal handlers are set in the main
     # thread only).
