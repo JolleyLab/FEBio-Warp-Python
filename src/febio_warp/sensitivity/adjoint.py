@@ -61,6 +61,8 @@ History held as found (decision S3, and section 14 of the note)
 
 from __future__ import annotations
 
+import functools
+
 import numpy as np
 import warp as wp
 import warp.sparse
@@ -85,6 +87,37 @@ def _has_shell_offset(term) -> bool:
     return offset is not None and bool(np.any(offset.numpy() != 0.0))
 
 
+def hold_corrections(system: System, state: State) -> None:
+    """The prestrain constraints at the corrections `state` was solved with,
+    where its restart record has them: they are geometry of the parts, which
+    the residual, the tangent and an output of the stress read. For every
+    sweep, reverse and forward, before it evaluates anything at `state`.
+    Not committed (constraints/prestrain.py, `hold`)."""
+    constraints = getattr(system, "augmentations", ())
+    if constraints and state.restart is not None:
+        keys = system.restart_keys()
+        for constraint in constraints:
+            data = state.restart.terms.get(keys[id(constraint)])
+            if data is not None:
+                constraint.hold(data)
+
+
+def leaves_corrections(gradient):
+    """Decorator of a gradient, whose first argument is the system: on the
+    way out, an exception included, the prestrain constraints return to the
+    corrections the last run or `equilibrate` ended with."""
+
+    @functools.wraps(gradient)
+    def wrapped(system, *args, **kwargs):
+        try:
+            return gradient(system, *args, **kwargs)
+        finally:
+            for constraint in getattr(system, "augmentations", ()):
+                constraint.release()
+
+    return wrapped
+
+
 def hold_history(system: System, state: State) -> None:
     """Bring every term with history to the history `state` was solved
     with, as the forward run found it (decision S3).
@@ -99,18 +132,10 @@ def hold_history(system: System, state: State) -> None:
     changed. Also refused: a tied interface with `offset_shells`, whose
     stiffness is not the derivative of its force.
 
-    A prestrain constraint returns to the corrections `state` ended with,
-    where its record has them: they are geometry of the part, and without
-    this the gradient at a State read from a file was at the prestrain of
-    the input, and at an earlier State of a run at that of its end.
+    The prestrain constraints go to the corrections of `state` too
+    (`hold_corrections`).
     """
-    constraints = getattr(system, "augmentations", ())
-    if constraints and state.restart is not None:
-        keys = system.restart_keys()
-        for constraint in constraints:
-            data = state.restart.terms.get(keys[id(constraint)])
-            if data is not None:
-                constraint.set_restart_data(data, state)
+    hold_corrections(system, state)
     held = []
     for term in system.terms:
         if getattr(term, "adjoint_ready", True):
@@ -315,6 +340,7 @@ def add_prescribed_parameter_gradients(system: System, time: float, g: np.ndarra
             array.grad.assign(array.grad.numpy() + value)
 
 
+@leaves_corrections
 def parameter_gradient(
     system: System,
     state: State,
@@ -346,6 +372,7 @@ def parameter_gradient(
     return gradients, lam.numpy()
 
 
+@leaves_corrections
 def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear_solver: str = "auto"):
     """dJ/dp at a state of a dynamic step that is at rest, as the gradient
     of the static equilibrium there: one adjoint solve in place of a reverse
@@ -373,6 +400,7 @@ def equilibrium_gradient(system: System, state: State, dJ_du: np.ndarray, linear
     try:
         system.time_integration = None
         at_rest = State(state.time, state.u, step=state.step)
+        hold_corrections(system, state)  # `at_rest` has no record
         return parameter_gradient(system, at_rest, dJ_du, linear_solver)
     finally:
         system.time_integration = time_integration
@@ -415,10 +443,12 @@ def solve_on_tape(system: System, tape: wp.Tape, linear_solver: str = "auto") ->
     final = states[-1]
     out = State(final.time, wp.clone(final.u, requires_grad=True))
 
-    def backward():
+    @leaves_corrections
+    def reverse(system):
+        hold_corrections(system, final)  # `out` has no record
         dJ_du = out.u.grad.numpy().copy()
         lam = adjoint_solve(system, out, dJ_du, linear_solver)
         accumulate_parameter_gradients(system, out, lam, dJ_du)
 
-    tape.record_func(backward, arrays=[out.u, *system.parameters().values()])
+    tape.record_func(lambda: reverse(system), arrays=[out.u, *system.parameters().values()])
     return out

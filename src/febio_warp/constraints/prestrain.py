@@ -68,9 +68,14 @@ Gradients
     the fixed point of the update) is not included; for "prestrain" that
     would be the implicit derivative of "the mesh as given is in
     equilibrium", which is a possible later step (docs/design/prestrain_constraints.md).
-    The adjoint at a State that has a restart record puts the State's own
-    corrections back first (sensitivity/adjoint.py, `hold_history`), so it is
-    right at a State a file gave, or one a later time step has gone past.
+    Every State was solved with corrections of its own, so a gradient,
+    reverse or forward, at one State or through a run, linearizes each State
+    at those its restart record has (sensitivity/adjoint.py,
+    `hold_corrections`): also a State a file gave, or one a later time step
+    has gone past. It holds them (`hold`) and does not commit them, and gives
+    the constraint back as the last run left it (`release`), so a rerun with
+    the update off after a gradient is at the prestrain that run found. A
+    State without a record is taken at the corrections in place.
 
 Not carried over
     A prestrain material inside a mixture (FEBio looks at the properties of
@@ -332,20 +337,38 @@ class PrestrainConstraint:
         as built. A constraint switched off after a run keeps what that run
         found, for a rerun at the converged prestrain (`active`; "Gradients")."""
         if data is None and not self.active:
+            self.release()
             return
+        self.hold(data)
+        self.commit()
+
+    def hold(self, data: dict | None) -> None:
+        """`set_restart_data` without the commit, for a gradient at a State:
+        the corrections of the last converged state stay kept."""
         for k, part in enumerate(self.parts):
             Fc = part["Fc"]
             values = np.tile(np.eye(3), (len(Fc), 1, 1)) if data is None else data[f"correction{k}"]
             Fc.assign(np.asarray(values, dtype=np.float64))
-            wp.launch(
-                part["write"],
-                dim=len(Fc),
-                inputs=[part["F0"], Fc],
-                outputs=[part["domain"].geom],
-                device=self.device,
-                record_tape=False,
-            )
-        self.commit()
+            self._write(part)
+
+    def release(self) -> None:
+        """Back to the kept corrections after `hold`. Only the prestrain of
+        the geometry rows is written, not the rows `rollback` copies: a
+        gradient does not undo what a caller set in the rest of them."""
+        for part in self.parts:
+            wp.copy(part["Fc"], part["kept"][0])
+            self._write(part)
+
+    def _write(self, part) -> None:
+        """Fp = Fc F0 into the geometry rows of the part."""
+        wp.launch(
+            part["write"],
+            dim=len(part["Fc"]),
+            inputs=[part["F0"], part["Fc"]],
+            outputs=[part["domain"].geom],
+            device=self.device,
+            record_tape=False,
+        )
 
     def correction(self, part: int = 0) -> np.ndarray:
         """The correction Fc of one part, (E, Q, 3, 3) on the host."""

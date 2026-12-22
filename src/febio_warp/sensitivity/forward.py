@@ -111,6 +111,7 @@ from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
+from .adjoint import hold_corrections, leaves_corrections
 from .over_steps import _check_history_passes
 
 vec3d = wp.vec3d
@@ -445,34 +446,38 @@ class _Directions:
         for j in alone:
             call = self._local_call(self.directions[j], evaluate, local_evaluate, acting)
             h = self.steps[j]
-            for offset, weight in self.stencil:
-                self._set(j, offset)
-                STATS["residual_evaluations"] += 1
-                wp.launch(
-                    _add_to_row,
-                    dim=system.n,
-                    inputs=[call(), weight / h, system.free, j],
-                    outputs=[out],
-                    device=system.device,
-                )
-            self._restore(j)
+            try:
+                for offset, weight in self.stencil:
+                    self._set(j, offset)
+                    STATS["residual_evaluations"] += 1
+                    wp.launch(
+                        _add_to_row,
+                        dim=system.n,
+                        inputs=[call(), weight / h, system.free, j],
+                        outputs=[out],
+                        device=system.device,
+                    )
+            finally:
+                self._restore(j)
         for group in shared:
             # Directions that reach no free entry in common: moved together,
             # and each takes the entries it reaches from the one evaluation.
             call = self._local_call(group["delta"], evaluate, local_evaluate, acting)
-            for offset, weight in self.stencil:
-                for key, delta in group["delta"].items():
-                    self.arrays[key].assign(self.base[key] + offset * delta)
-                STATS["residual_evaluations"] += 1
-                wp.launch(
-                    _add_shared,
-                    dim=group["entry"].shape[0],
-                    inputs=[call(), weight, group["scale"], group["member"], group["entry"], system.free],
-                    outputs=[out],
-                    device=system.device,
-                )
-            for key in group["delta"]:
-                self.arrays[key].assign(self.base[key])
+            try:
+                for offset, weight in self.stencil:
+                    for key, delta in group["delta"].items():
+                        self.arrays[key].assign(self.base[key] + offset * delta)
+                    STATS["residual_evaluations"] += 1
+                    wp.launch(
+                        _add_shared,
+                        dim=group["entry"].shape[0],
+                        inputs=[call(), weight, group["scale"], group["member"], group["entry"], system.free],
+                        outputs=[out],
+                        device=system.device,
+                    )
+            finally:
+                for key in group["delta"]:
+                    self.arrays[key].assign(self.base[key])
 
 
 def _check_terms(system: System) -> None:
@@ -701,6 +706,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     return X
 
 
+@leaves_corrections
 def parameter_sensitivity(
     system: System,
     state: State,
@@ -761,12 +767,14 @@ def parameter_sensitivity(
                 "run; use run_sensitivity with every state of the run"
             )
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
+    hold_corrections(system, state)
     B = wp.zeros((len(dirs), system.n), dtype=vec3d, device=system.device)
     _residual_columns(system, state, dirs, B)
     X = _solve_columns(system, state, B, linear_solver, exact, batch)
     return X.numpy()
 
 
+@leaves_corrections
 def run_sensitivity(
     system: System,
     states: list,
@@ -873,6 +881,7 @@ def run_sensitivity(
     first = states[0]
     system.set_step(first.step)
     _check_terms(system)
+    hold_corrections(system, first)
     dU, dV, dA = zeros(), zeros(), zeros()
     if first.a is not None and np.abs(first.a.numpy()).max() > 0.0:
         system.update(first)
@@ -903,6 +912,8 @@ def run_sensitivity(
         # The analysis step of this state: its mask, terms, time integration.
         system.set_step(state.step)
         _check_terms(system)
+        # And its prestrain corrections, for all that is evaluated at it.
+        hold_corrections(system, state)
         ti = system.time_integration
         B = zeros()
         if state.v is None:
@@ -1027,6 +1038,7 @@ def displacement_jacobian(
     return dU.reshape(dU.shape[0], -1).T.copy()
 
 
+@leaves_corrections
 def output_jacobian(
     system: System,
     states: list,
@@ -1078,19 +1090,22 @@ def output_jacobian(
         system, directions, options.get("rel_step", 1e-5), options.get("stencil", 2), False, options.get("steps"), False
     )
     base = states[at]
+    hold_corrections(system, base)  # an output of the stress reads them
     u = base.u.numpy()
     columns = []
     for j in range(len(dirs)):
         h = dirs.steps[j]
         column = 0.0
-        for offset, weight in dirs.stencil:
-            # The parameters and the displacements moved together along the
-            # direction and its forward column.
-            dirs._set(j, offset)
-            moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
-            value = output(dataclasses.replace(base, u=moved))
-            value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
-            column = column + (weight / h) * value.reshape(-1)
-        dirs._restore(j)
+        try:
+            for offset, weight in dirs.stencil:
+                # The parameters and the displacements moved together along the
+                # direction and its forward column.
+                dirs._set(j, offset)
+                moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
+                value = output(dataclasses.replace(base, u=moved))
+                value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
+                column = column + (weight / h) * value.reshape(-1)
+        finally:
+            dirs._restore(j)
         columns.append(column)
     return np.array(columns).T.copy()

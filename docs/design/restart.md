@@ -159,8 +159,9 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
   raises `NotImplementedError`, naming the term and saying to run again from the start with
   `keep_states=True`, for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
   `AcrossARestart`, `ForwardAcrossARestart`).
-- **With a prestrain constraint**, the gradient at a State puts the State's own corrections back
-  first (`hold_history`), so it is right across a restart (`test_prestrain.ConstraintAcrossARestart`).
+- **With a prestrain constraint**, every gradient holds each State's own corrections
+  (`hold_corrections`), so it is right across a restart, and leaves the run's
+  (`test_prestrain.GradientsThroughAConstraint`).
 - Terms whose `adjoint_ready` is False (sticky and the other anchored terms, among others) stay
   refused in any gradient.
 

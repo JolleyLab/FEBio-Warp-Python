@@ -110,7 +110,14 @@ from ..analysis.dynamics import _kinematics, interpolate
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import solve
-from .adjoint import add_prescribed_parameter_gradients, adjoint_solve, hold_history, update_holding
+from .adjoint import (
+    add_prescribed_parameter_gradients,
+    adjoint_solve,
+    hold_corrections,
+    hold_history,
+    leaves_corrections,
+    update_holding,
+)
 
 vec3d = wp.vec3d
 
@@ -219,6 +226,7 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
             last = k
 
 
+@leaves_corrections
 def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
     """dJ/dp for every parameter array of the system, through a dynamic run,
     through any run of a model whose materials have history, or through a
@@ -506,6 +514,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     system.set_step(first.step)
     free = system.fields.free
     if first.a is not None and a_bar.any() and np.abs(first.a.numpy()).max() > 0.0:
+        hold_corrections(system, first)
         system.update(first)
         system.tangent(first)
         rhs = grad_array(a_bar * free)
