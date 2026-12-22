@@ -57,10 +57,10 @@ edits; with `reference`, a FEBio plot file of the input, the run ends with the l
 difference at each time both hold (`compare_plot_files`). It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
 with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/test_runfile.py`.
 
-### Proposed: per-step control, start, record and gradient guard of a run file
+### Per-step control, start, record and gradient guard of a run file
 
-**Decided (R9 to R13); none of it is built.** Every key is optional. A run file without them runs and writes
-as now: a test in `tests/test_runfile.py` will hold the Model equal to `apply_control` alone, with
+**Decided (R9 to R13).** A paragraph below that names its test is built; one that names none is not
+yet. Every key is optional. A run file without them gives the Model of `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
 | Key | Meaning | Default | Refused |
@@ -76,11 +76,15 @@ left out is the input's. What such a run was shown to agree with belongs to whoe
 values, not to the run file.
 
 **Order.** `[control]` (`last_step` first), `[step.N]`, then the flags, each change printed. One
-function, `runfile.apply(model, run_file, flags)`, does this for `run`, the sweep and any command
-over `run`.
+function, `runfile.apply(model, run_file, flags, start=...)`, does this for `run`, the sweep (whose
+`--tol` is its flag) and any command over `run`; `start`, the state file, says which steps are
+passed, read before the model is built. `tests/test_runfile_steps.py`, which also holds a run file
+without these keys to `apply_control` alone.
 
 **With `fixed_grid`** no step has a time stepper: `dtol`, `etol` and `rtol` act, `first_step` sets
-the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is today.
+the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is. The sweep
+removes the time steppers itself, so there these keys of the file are left out with a line
+(`tests/test_runfile_steps.py`, `Sweep`).
 
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
@@ -110,16 +114,6 @@ lines; `completed`, and from the exception of section 3 the failed time, the las
 and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
 `provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller may add blocks under a name of its
 own. It warns of nothing: what count of cut-backs is too many is the reader's to say.
-
-**Build.** Three pull requests, not stacked, meeting only in `runfile.KEYS`; the tests are on
-`tv_small_deploy`, `examples/tpvr/` and a generated input of three steps.
-
-1. `[step.N]`, the flags, `apply` and the unchanged-run test: `runfile.py`, `__main__.py`,
-   `sweep.py`, `tests/test_runfile_steps.py`.
-2. `restart_sha256`, `keep`: `runfile.py`, `__main__.py`, `tests/test_runfile_start.py`.
-3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`, the controller's
-   count (`analysis/static.py`, `results.py`),
-   `tests/test_run_record.py`.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
 [beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a
