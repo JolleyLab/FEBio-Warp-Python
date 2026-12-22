@@ -79,6 +79,7 @@ KEEP_FILES = (
     "bk_levels_step_final_zero1",
     "bk_levels_mixed",
     "bk_levels_final",
+    "bk_plot_stride",
     # The element and nodal outputs of the material points (generate_element_outputs.py).
     "oe_block_rhoi05",
     "oe_truss_chords_rhoi05",

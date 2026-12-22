@@ -248,6 +248,7 @@ DOMAINS = {
         "test_truss_force_output.py",
         "test_valve_outputs.py",
         "test_plot_range.py",
+        "test_plot_stride.py",
         "test_output_levels.py",
         "test_shell_energy.py",
         "test_clip_outputs.py",
@@ -344,6 +345,7 @@ CI = (
     # output
     "test_output_registry",
     "test_output_levels",
+    "test_plot_stride",
     "test_log_data.ClosureOutputSectionTests.test_log_records_against_febio_log",
     # valve
     "test_valve_outputs.TrussStretchTests.test_truss_stretch_against_febio",
