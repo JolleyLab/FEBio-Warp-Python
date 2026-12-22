@@ -115,6 +115,8 @@ class OneLog(InAFolder):
     def test_failed_time_steps_against_febio(self):
         feb = self.input("bm_retry_one_element")
         log_path, plot_path = self.folder / "out" / "run.txt", self.folder / "plots" / "run.xplt"
+        for path in (log_path, plot_path):
+            path.parent.mkdir()  # none is made: FEBio makes none
         code, printed = self.call("-i", feb, "-o", log_path, "-p", plot_path, "-silent", "--device", DEVICE)
         self.assertEqual((code, printed), (0, ""))
         log = log_path.read_text()
@@ -380,6 +382,10 @@ class Arguments(InAFolder):
             (None, [*restart, "--dump", "-p", self.folder / f"{case}.new"]),
             (None, ["-p", self.folder]),
             (None, ["-p", feb / "under_a_file.xplt"]),
+            (None, ["-p", self.folder / "none" / "x.xplt"]),
+            (None, ["-o", self.folder / "none" / "x.log"]),
+            (None, ["--vtkhdf", self.folder / "none" / "x.hdf"]),
+            (feb, []),
             ('two.txt" node_set="x1"/><node_data data="ux" file="two.txt', []),  # two records
         ]
         for name, more in table:
@@ -390,22 +396,100 @@ class Arguments(InAFolder):
                 with mock.patch("febio_warp.analysis.steps.build_system", side_effect=AssertionError("not refused")):
                     code, printed = self.call("-i", feb, *more)
                 self.assertEqual(code, 1)
-                self.assertRegex(printed, "would be written over|cannot be written|is a folder")
+                self.assertRegex(printed, "would be written over|cannot be written")
                 self.assertNotIn("Traceback", printed)
                 self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
         # What is written to /dev/null is lost in FEBio too, so it may be named twice.
         null = pathlib.Path(os.devnull)
-        for more, kept in (
-            (["-o", null], [f"{case}.xplt"]),
-            (["-p", null], [f"{case}.log"]),
-            (["-o", null, "-p", null], []),
+        levels = "levels_x1.txt"
+        for name, more, kept in (
+            (None, ["-o", null], [levels, f"{case}.xplt"]),
+            (None, ["-p", null], [levels, f"{case}.log"]),
+            (null, ["-o", null, "-p", null], []),
+            (f'{null}" node_set="x1"/><node_data data="ux" file="{null}', [], [f"{case}.log", f"{case}.xplt"]),
         ):
-            with self.subTest(more=more), tempfile.TemporaryDirectory() as folder:
+            with self.subTest(file=name, more=more), tempfile.TemporaryDirectory() as folder:
                 feb = pathlib.Path(folder) / f"{case}.feb"
-                feb.write_text(text)
+                feb.write_text(text.replace(record, f'file="{name}"') if name else text)
                 self.assertEqual(self.call("-i", feb, *more, "--device", DEVICE)[0], 0)
-                self.assertEqual({p.name for p in feb.parent.iterdir()}, {feb.name, "levels_x1.txt", *kept})
+                self.assertEqual({p.name for p in feb.parent.iterdir()}, {feb.name, *kept})
                 self.assertTrue(null.is_char_device())
+
+    def test_a_data_file_is_the_one_named(self):
+        """An absolute name, folders and `..`: that file is written, and one
+        with the same last part beside the input is not touched. As FEBio
+        develop (a2a2bdac) called from the folder of the input; where there is
+        no such folder, it writes the rows to the log."""
+        folder = self.folder / "in"
+        for path in (folder / "sub", self.folder / "elsewhere"):
+            path.mkdir(parents=True)
+        there = self.folder / "elsewhere" / "notes.txt"
+        for name, file in (
+            (there, there),
+            ("../elsewhere/notes.txt", there),
+            ("sub/notes.txt", folder / "sub" / "notes.txt"),
+            (self.folder / "none" / "notes.txt", None),
+            ("none/notes.txt", None),
+        ):
+            with self.subTest(name):
+                feb = folder / "a.feb"
+                feb.write_text(self.input("bk_levels_mixed", ("levels_x1.txt", str(name))).read_text())
+                (folder / "notes.txt").write_text("unrelated")
+                there.unlink(missing_ok=True)
+                code, _ = self.call("-i", feb, "--device", DEVICE)
+                self.assertEqual(code, 0)
+                self.assertEqual((folder / "notes.txt").read_text(), "unrelated")
+                self.assertFalse((self.folder / "none").exists() or (folder / "none").exists())
+                log = feb.with_suffix(".log").read_text()
+                if file is None:
+                    self.assertIn("FAILED CREATING DATA FILE", log)
+                    self.assertNotIn("File = ", log)
+                    self.assertEqual(len(re.findall(r"^Data = x;y;z\n2 1", log, re.M)), 7)
+                else:
+                    self.assertEqual(file.read_text().count("*Step"), 7)
+                    self.assertEqual(set(re.findall(r"^File = (.*)$", log, re.M)), {str(folder / name)})
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only file")
+    def test_a_read_only_file(self):
+        """The log: one line, exit 1, as FEBio. A data file: its rows go to the log."""
+        feb = self.input("bk_levels_mixed")
+        log, data = feb.with_suffix(".log"), self.folder / "levels_x1.txt"
+        log.write_text("earlier")
+        log.chmod(0o444)
+        code, printed = self.call("-i", feb, "--device", DEVICE)
+        self.assertEqual((code, len(printed.strip().splitlines())), (1, 1), printed)
+        self.assertIn(f"the log cannot be written: {log} (no permission to write to it)", printed)
+        self.assertEqual({p.name for p in self.folder.iterdir()}, {feb.name, log.name})
+        self.assertEqual(log.read_text(), "earlier")
+        log.unlink()
+        data.write_text("earlier")
+        data.chmod(0o444)
+        self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 0)
+        self.assertIn("FAILED CREATING DATA FILE", log.read_text())
+        self.assertEqual(data.read_text(), "earlier")
+        # An input that cannot be read, where no log can be made.
+        feb.write_text('<febio_spec version="2.5"/>')
+        self.folder.chmod(0o555)
+        self.addCleanup(self.folder.chmod, 0o755)
+        code, printed = self.call("-i", feb, "-o", self.folder / "new.log")
+        self.assertEqual(code, 1)
+        self.assertIn("its log cannot be written", printed)
+
+    def test_what_is_not_made_is_said(self):
+        """A record and a plot variable this package does not make: one line
+        each, in the log and on the screen."""
+        feb = self.input(
+            "bk_levels_mixed",
+            ('<var type="displacement"/>', '<var type="displacement"/><var type="heat flux"/>'),
+            ("</logfile>", '<domain_data data="volume" domain="Part1"/></logfile>'),
+        )
+        code, printed = self.call("-i", feb, "--device", DEVICE)
+        self.assertEqual(code, 0)
+        for text in (printed, feb.with_suffix(".log").read_text()):
+            said = [line for line in text.splitlines() if line.startswith("NOT WRITTEN")]
+            self.assertEqual(len(said), 2, said)
+            self.assertIn("heat flux", said[0])
+            self.assertIn("volume", said[1])
 
     def test_the_names_in_the_input(self):
         """`file=` comes over -o and -p (FEBioModel::Input), and the log says so."""
@@ -425,6 +509,8 @@ class Arguments(InAFolder):
 
         model = read_feb(feb)
         model.output.all("logfile")[-1].attrs["file"] = "sub/named.log"
+        (self.folder / "sub").mkdir()
+        self.enterContext(contextlib.chdir(self.folder))
         log = FebioLog(feb, echo=False)
         log.name_files(model)
         self.assertEqual((log.log_path, log.plot_path), (pathlib.Path("sub/named.log"), self.folder / "named.xplt"))

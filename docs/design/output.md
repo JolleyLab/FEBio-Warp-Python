@@ -124,7 +124,7 @@ FEBio's `logfile` section as `FEBioOutputSection::ParseLogfile` and `DataRecord:
 
 - **Where rows go**: with `file=`, to that file under `*Step`, `*Time`, `*Data`; without, to the
   log file under `Data Record #n`. Files go in the log file's folder; a name that would leave it is
-  reduced to its last part, where FEBio follows it.
+  reduced to its last part, where FEBio, and the FEBio-style command, follow it.
 - **Numbers**: `delim`, 12 significant digits; with `format`, `%i`, `%l`, `%g` (6 digits), `%t`, and
   `%n`, which FEBio prints as the two characters `%s` and a line break in place of the text before
   it (`DataRecord::printToFormatString`).
@@ -334,7 +334,7 @@ file as FEBio does: each data record after the line of its time step, as the run
 other tools read have FEBio's words, written from the events of the run (`results.py`,
 `TimeStepConverged`, `TimeStepFailed`); the module lists them. It writes over an existing log, as
 FEBio does, once the first analysis step begins; `run` keeps a log it did not write
-(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8y).
+(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8z).
 
 ## 4. How it is built
 

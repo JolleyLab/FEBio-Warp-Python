@@ -24,7 +24,7 @@ Same as FEBio
     existing log is written over. One log file holds the course of the run and
     its log data: a data record follows the line of the time step it belongs
     to (DataRecord::Write), and a record with `file=` writes its rows to that
-    file, beside the input. Written as the run goes. The lines other tools
+    file, a relative name being taken from the folder of the input. Written as the run goes. The lines other tools
     read have FEBio's words:
 
         ------- converged at time : 0.1
@@ -38,7 +38,7 @@ Same as FEBio
     The exit status is 0 on a normal termination and 1 otherwise.
 
 Different, and why
-    docs/design/deviations.md, rows 8v to 8y.
+    docs/design/deviations.md, rows 8v to 8z.
 
 When the log is started
     When every check has passed and the first analysis step begins (`FebioLog`,
@@ -80,9 +80,30 @@ class NotRun(Exception):
     """The command cannot run as it was called; the message says why."""
 
 
+#: Written to a temporary file beside them and renamed (io/atomic.py).
+RENAMED = ("the plot file", "the State of a run that fails", "the State of --dump")
+
+
+def unwritable(path: Path, renamed: bool = False) -> str:
+    """Why the file cannot be written, or "". Like FEBio's fopen, no folder is
+    made. renamed: its writer needs the folder as well."""
+    if os.path.isdir(path):
+        return "it is a folder"
+    if os.path.exists(path):
+        if not os.access(path, os.W_OK):
+            return "no permission to write to it"
+        if not (renamed and os.path.isfile(path)):  # a device or a pipe is written itself
+            return ""
+    folder = path.absolute().parent
+    if not os.path.isdir(folder):
+        return f"there is no folder {folder}"
+    return "" if os.access(folder, os.W_OK) else f"no permission to write in {folder}"
+
+
 def check_files(written: dict, read: dict):
     """Refuse a run that would write over a file it reads, or two of its files
-    into one. written, read: {what the file is: its path}. Nothing is open yet.
+    into one, or that cannot write one. written, read: {what the file is: its
+    path}. Nothing is open yet.
 
     FEBio does not check: `file=` with the name of the input empties the input
     (docs/design/deviations.md, row 8y). /dev/null may be named more than once."""
@@ -90,7 +111,7 @@ def check_files(written: dict, read: dict):
     def same(a, b):
         if a.resolve() == b.resolve():
             return True
-        return a.exists() and b.exists() and a.samefile(b)  # a hard link
+        return os.path.exists(a) and os.path.exists(b) and a.samefile(b)  # a hard link
 
     earlier = {what: Path(path) for what, path in read.items()}
     for what, path in ((what, Path(path)) for what, path in written.items()):
@@ -98,17 +119,9 @@ def check_files(written: dict, read: dict):
             if same(path, there) and not same(path, Path(os.devnull)):
                 raise NotRun(f"{what} would be written over {other}: {path}. Give it another name")
         earlier[what] = path
-        if path.is_dir():
-            raise NotRun(f"{what} is a folder: {path}")
-        place = path.absolute()  # itself if it is a device or a pipe, else its folder
-        if place.is_file() or not place.exists():
-            place = place.parent
-            while not place.exists():
-                place = place.parent
-            if not place.is_dir():
-                raise NotRun(f"{what} cannot be written: {path}")
-        if not os.access(place, os.W_OK):
-            raise NotRun(f"{what} cannot be written: {path}")
+        reason = unwritable(path, what in RENAMED)
+        if reason:
+            raise NotRun(f"{what} cannot be written: {path} ({reason})")
 
 
 class FebioLog:
@@ -169,7 +182,7 @@ class FebioLog:
     def name_files(self, model) -> Path:
         """Settle the names and check them, once the input is read and before
         anything is opened; returns the plot file."""
-        from .output.logdata import log_file_targets, log_records
+        from .output.logdata import log_records
 
         for tag in self.given:
             named = [s.attrs["file"] for s in model.output.all(tag) if s.attrs.get("file")]
@@ -184,10 +197,23 @@ class FebioLog:
             elif self.given[tag]:
                 said += f", which comes over the {self.given[tag]} given, as in FEBio"
             self.write(said)
-        # Beside the input, as FEBioOutputSection::ParseLogfile places them.
-        targets = log_file_targets(model, self.input_path.with_suffix(".log"))
-        records = [r for r in log_records(model) if r.file and not r.problem]
-        self.data_files = {r.number: targets[r.number] for r in records}
+        # The file named and no other: a relative name from the folder of the
+        # input (FEBioOutputSection::ParseLogfile), an absolute one as it is
+        # (row 8z). FEBio writes the rows of a file it cannot open to the log.
+        self.data_files, data = {}, {}
+        for record in log_records(model):
+            if record.problem or not record.file:
+                continue
+            path = self.input_path.parent / record.file
+            reason = unwritable(path)
+            if reason:
+                self.write(
+                    f"FAILED CREATING DATA FILE {path} ({reason}): "
+                    f"the rows of data record {record.number} go to this log, as in FEBio"
+                )
+                continue
+            self.data_files[record.number] = path
+            data[f'data record {record.number} (file="{record.file}")'] = path
         written = {
             "the log": self.log_path,
             "the plot file": self.plot_path,
@@ -205,7 +231,7 @@ class FebioLog:
                 if block.febio_type == "line2":
                     what = f"the axial force of {block.name!r}"
                     written[what] = axial_force_path(self.plot_path.with_suffix(""), block.name)
-        written |= {f'data record {r.number} (file="{r.file}")': self.data_files[r.number] for r in records}
+        written |= data
         # A file the input includes is not read, and such an input is refused.
         read = {"the input": self.input_path}
         if self.restart:
@@ -219,7 +245,6 @@ class FebioLog:
         log that is there, under a box, as FEBioRestart::Init does."""
         from . import __version__
 
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.file = self.log_path.open("a" if self.restart else "w")
         if self.restart and self.file.tell():
             line = " " + "*" * 73 + "\n"
@@ -271,11 +296,19 @@ class FebioLog:
     def run(self, run, system, *, results, on_state=None, **arguments):
         """`run(system, ...)` of analysis/steps.py, with the log data written
         as the states converge."""
+        from .coverage import NOT_WRITTEN
         from .output.logdata import log_records
 
         self.input_seconds = time.perf_counter() - self.start
         self.model, self.results = system.model, results
         self.records = [r for r in log_records(self.model) if not r.problem]
+        for record in self.records:
+            path = self.data_files.get(record.number)
+            record.file = None if path is None else str(path)
+        for entry in system.report.entries:
+            if entry.status == NOT_WRITTEN:
+                note = f" ({entry.note})" if entry.note else ""
+                self.write(f"NOT WRITTEN, this package does not make it: {entry.category} {entry.febio_name}{note}")
         if arguments.get("start") is not None:
             self.restart_time = arguments["start"].time
         self.logged = self.steps_done = 0
@@ -304,7 +337,6 @@ class FebioLog:
             # The run is in its first analysis step: every check has passed.
             self.open()
             for target in self.data_files.values():
-                target.parent.mkdir(parents=True, exist_ok=True)
                 if not self.restart:
                     target.write_text("")
         from .output.logdata import record_entry
@@ -360,7 +392,11 @@ class FebioLog:
             if self.log_path.is_file():
                 print(f"The run did not start. {self.log_path} is of an earlier run and is kept.", file=sys.stderr)
                 return
-            self.open()
+            try:
+                self.open()
+            except OSError as error:
+                print(f"The run did not start, and its log cannot be written: {error}", file=sys.stderr)
+                return
         total = time.perf_counter() - self.start
         if self.results is not None:
             while self.steps_done < len(self.results.counts):
