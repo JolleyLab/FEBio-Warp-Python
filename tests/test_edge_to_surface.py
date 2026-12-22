@@ -20,6 +20,7 @@ import hashlib
 import json
 import pathlib
 import unittest
+from unittest import mock
 
 import numpy as np
 import warp as wp
@@ -30,6 +31,7 @@ from febio_warp.assembly.system import State
 from febio_warp.contact import edge_to_surface
 from febio_warp.io import read_feb
 from febio_warp.materials.status import NEGATIVE_JACOBIAN, OK
+from febio_warp.sensitivity import adjoint
 from febio_warp.solvers.linear.warp_linear import dense
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -351,7 +353,10 @@ class FebioAgreementTests(unittest.TestCase):
             dJ[node, 2] = 1.0
             return float(u[node, 2]), dJ
 
-        (row,) = check_parameter_gradients(system, output, rel_step=1e-4, parameters=[name])
+        with self.assertRaisesRegex(NotImplementedError, "febio-dev"):
+            check_parameter_gradients(system, output, rel_step=1e-4, parameters=[name])
+        with mock.patch.object(adjoint, "refuse_current_weights", lambda system: None):
+            (row,) = check_parameter_gradients(system, output, rel_step=1e-4, parameters=[name])
         self.assertGreater(abs(row.finite_difference), 1e-3)
         self.assertLess(row.relative_error, 5e-2)
         self.assertEqual(np.sign(row.adjoint), np.sign(row.finite_difference))
