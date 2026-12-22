@@ -92,9 +92,10 @@ reasons; none means allowed:
 1. The linear solve is not exact: not a direct solver, FP32 factors, a pivoting other than AUTO, a
    gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
    tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
-2. The time stepper chose a step size, so the time steps depend on the parameters: a retry
-   (`StepCounts.retries`), or a converged time step of another size than its step's `step_size`,
-   the last of a step aside. This holds for the input's own stepper as for one the file set.
+2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
+   stepper took from an iteration count. `TimeStepController.auto` counts those: a size set by
+   `dtmax` or its load curve, `dtforce`, a must point or the step's end is the input's, and
+   allowed. This holds for the input's own stepper as for one the file set.
 3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
 4. The run did not complete, or started from a State marked failed.
 
@@ -116,7 +117,8 @@ own. It warns of nothing: what count of cut-backs is too many is the reader's to
 1. `[step.N]`, the flags, `apply` and the unchanged-run test: `runfile.py`, `__main__.py`,
    `sweep.py`, `tests/test_runfile_steps.py`.
 2. `restart_sha256`, `keep`: `runfile.py`, `__main__.py`, `tests/test_runfile_start.py`.
-3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`,
+3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`, the controller's
+   count (`analysis/static.py`, `results.py`),
    `tests/test_run_record.py`.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
