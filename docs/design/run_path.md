@@ -57,6 +57,78 @@ edits; with `reference`, a FEBio plot file of the input, the run ends with the l
 difference at each time both hold (`compare_plot_files`). It is read into the same `Model`. The device `"auto"` is Warp's preferred one, or the CPU
 with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/test_runfile.py`.
 
+### Proposed: per-step control, start, record and gradient guard of a run file
+
+**A proposal; none of it is built.** Every key is optional. A run file without them runs and writes
+as now: a test in `tests/test_runfile.py` will hold the Model equal to `apply_control` alone, with
+the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
+
+| Key | Meaning | Default | Refused |
+| --- | --- | --- | --- |
+| `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, or not dividing the length; a step ended at or before the start; `first_step` in the step the start is inside |
+| `restart_sha256` | The sha256 of the `restart` file, checked before the model is built, as `input_sha256` is | Not checked | Another digest; no `restart` |
+| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | After the output is written: a time the run passed with no State there. A failed run lists the times not reached |
+| `--dtol`, `--etol`, `--rtol`, `--dtmax`, `--first-step` | The `[step.N]` key in every step the run solves. A step where it cannot act is passed with a line, as `[control]` passes one | Not given | A key that acts in no step |
+
+**No stepper key (R13).** An adaptive run is the input's own time stepper with `first_step` and
+`dtmax` given in the `[step.N]` of each step it should act in. Nothing has a default value: a key
+left out is the input's. What such a run was shown to agree with belongs to whoever names the
+values, not to the run file.
+
+**Order.** `[control]` (`last_step` first), `[step.N]`, then the flags, each change printed. One
+function, `runfile.apply(model, run_file, flags)`, does this for `run`, the sweep and any command
+over `run`.
+
+**With `fixed_grid`** no step has a time stepper: `dtol`, `etol` and `rtol` act, `first_step` sets
+the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is today.
+
+**The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
+their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
+comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
+
+**Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
+reasons; none means allowed:
+
+1. The linear solve is not exact: not a direct solver, FP32 factors, a pivoting other than AUTO, a
+   gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
+   tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
+2. The time stepper chose a step size, so the time steps depend on the parameters: a retry
+   (`StepCounts.retries`), or a converged time step of another size than its step's `step_size`,
+   the last of a step aside. This holds for the input's own stepper as for one the file set.
+3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
+4. The run did not complete, or started from a State marked failed.
+
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3 and
+the start before its forward run, 2 after it and before the reverse sweep (R11).
+
+**Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
+the run file, input, start, output, kept and failed States with their sha256; the device; the
+settings as written (tables, flags) and as run (the seven values of each step,
+`run_arguments()`); `Results.counts` per step, so cut-backs are counted and not read from log
+lines; `completed`, and from the exception of section 3 the failed time, the last converged time
+and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
+`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller may add blocks under a name of its
+own. It warns of nothing: what count of cut-backs is too many is the reader's to say.
+
+**Build.** Three pull requests, not stacked, meeting only in `runfile.KEYS`; the tests are on
+`tv_small_deploy`, `examples/tpvr/` and a generated input of three steps.
+
+1. `[step.N]`, the flags, `apply` and the unchanged-run test: `runfile.py`, `__main__.py`,
+   `sweep.py`, `tests/test_runfile_steps.py`.
+2. `restart_sha256`, `keep`: `runfile.py`, `__main__.py`, `tests/test_runfile_start.py`.
+3. Record and guard: `run_record.py`, `__main__.py`, `sweep.py`, `cudss.py`,
+   `tests/test_run_record.py`.
+
+The kept States and the record with its guard are past FEBio: each takes a row of
+[beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a
+test holds a run with it equal to a run of that input.
+
+**Where other work meets this.** A FEBio-style command over `run` calls `runfile.apply`, takes its
+retry lines from the counts the record reads, and thins states at the plot writer only, so `keep`
+is not thinned. A stop-at-rest choice puts its key in `[control]` and `[step.N]`, not a table of
+its own; a step it ends early moves the step's end that a start is tested against and the times
+`keep` can reach, and the record and reason 2 of the guard need its verdict.
+
 ## 3. One Newton iteration
 
 ```mermaid
@@ -262,3 +334,8 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R6 | Shell solver | Preconditioners or a factorization | cuDSS / SciPy LU via `"auto"`; open | Warp team |
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
+| R9 | N of `[step.N]` (proposed) | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Open; (a) | MJ |
+| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Open; (a) | MJ |
+| R11 | The guard in the sweep (proposed) | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Open; (a): one rule, and the linear presets already say "no gradients" | MJ |
+| R12 | When the record is written (proposed) | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Open; (a): the plot file and log data do not change | MJ |
+| R13 | A named stepper (proposed) | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Open; (a): one way to say it | MJ |

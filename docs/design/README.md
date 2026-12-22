@@ -76,7 +76,7 @@ decision points. [TEMPLATE.md](TEMPLATE.md) is the skeleton for a new note.
 | Several analysis steps | [steps.md](steps.md) | [ST1 to ST6](steps.md#7-decision-points) | Built |
 | Constraints | [constraints.md](constraints.md) | [B1 to B4](constraints.md#5-decision-points) | Built |
 | Rigid bodies, the rigid wall | [rigid_bodies.md](rigid_bodies.md) | [R1 to R12](rigid_bodies.md#10-decision-points) | Built: the wall, bodies with open components, the lock and revolute joint. Not built: other connectors |
-| Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R8](run_path.md#12-decision-points) | Built |
+| Run path: unknowns, terms, Newton step, gradients | [run_path.md](run_path.md) | [R1 to R13](run_path.md#12-decision-points) | Built; a run file's per-step control, record and gradient guard proposed |
 | Assembly | [assembly.md](assembly.md) | | Decided: full assembly |
 | Linear solve, nonlinear strategy, GPU | [linear_solve.md](linear_solve.md) | [L1 to L6](linear_solve.md#7-decision-points) | Built; preconditioning for shells not studied |
 | Sensitivity: adjoint, reverse and forward sweeps, fits | [sensitivity.md](sensitivity.md) | [S1 to S13](sensitivity.md#6-decision-points), [F1 to F7](sensitivity.md#6-decision-points), [G1 to G5](sensitivity.md#6-decision-points), [H1 to H3](sensitivity.md#6-decision-points) | Built |
