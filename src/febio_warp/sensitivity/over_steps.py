@@ -95,7 +95,8 @@ Where the States begin
     A list that begins with the State at time zero of the first step gives
     the derivative of the whole run. One that begins at a saved State gives
     it with that State held fixed: what the parameter did before the start is
-    not in it. That is a different number, so it is asked for by name,
+    not in it. Where the rest of the run depends on the start
+    (`start_matters`) that is a different number, so it is asked for by name,
     `start_fixed=True` (`check_beginning`, shared with the forward sweep).
 
 Limits of this template
@@ -107,8 +108,6 @@ Limits of this template
 """
 
 from __future__ import annotations
-
-import itertools
 
 import numpy as np
 import warp as wp
@@ -154,45 +153,166 @@ def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
 
 def begins_the_run(state: State) -> bool:
     """Whether `state` is the one a run begins with: time zero of the first
-    analysis step, as `run` made it.
+    analysis step, at zero displacement, as `run` made it.
 
     The one State whose acceleration is a function of the parameters by
     M a_0 = F(0, p): FEBio solves for initial accelerations only in a dynamic
     step at time exactly zero (FESolidSolver2::Init), and so does `run`
     (analysis/dynamics.py, `initial_state`). The acceleration of every other
     State came from a time step, and nothing in its values tells the two
-    apart, so the step and the time it records decide. A State `equilibrate`
-    solved again at time zero is at rest by its own solve and not by that
-    equation; its restart record says so."""
+    apart, so the step and the time it records decide.
+
+    A State `equilibrate` solved again at time zero is at rest by its own
+    solve and not by that equation. Its restart record says so, and so does a
+    displacement that is not zero, which also tells it where the record does
+    not (an older State file). A run begins at zero displacement whatever its
+    conditions prescribe: they act from the first time step on."""
     equilibrated = state.restart is not None and state.restart.equilibrated
-    return state.step == 0 and state.time == 0.0 and not equilibrated
+    return state.step == 0 and state.time == 0.0 and not equilibrated and not state.u.numpy().any()
 
 
-def check_beginning(states: list, start_fixed: bool, sweep: str) -> bool:
+def _time_integration(system: System, step: int):
+    """The time integration of an analysis step, None for a static one
+    (`System.step_time_integration` is None where every step has the same)."""
+    return system.time_integration if system.step_time_integration is None else system.step_time_integration[step]
+
+
+def start_matters(system: System, start: State, steps=None) -> bool:
+    """Whether what follows `start` in a run depends on it: whether the
+    derivative of a run continued from it leaves something out.
+
+    A static time step solves the equations of its own time and reads nothing
+    of the State before it but these, so a start inside a static step is
+    forgotten in the next time step, and every later step starts from what
+    came after. The start matters where the first time step after it is
+    dynamic; where a condition with `relative` that its step declares holds
+    components at the displacement the step started from; and where the start
+    has a velocity, which static steps hand on (`static_predictor`), and a
+    dynamic step follows.
+
+    Not here: the history of a material, which the sweeps refuse across any
+    start (`_check_history_passes`), and what an interface or a beam carries
+    in `start.restart.terms` and `rotation_total`, which the sweeps hold or
+    refuse by the term.
+
+    Args:
+        system: The system.
+        start: The State, with its restart record if `steps` is None.
+        steps: The analysis step of each time step after the start; None: to
+            the end of the model's steps, from the step of the start if its
+            record says that step has not ended."""
+    if steps is None:
+        record = start.restart
+        ended = record is not None and not record.step_end - start.time > record.step_end * 1e-12  # as `run` tests it
+        steps = range(start.step + int(ended), len(system.model.steps))
+    steps = list(steps)
+    if not steps:
+        return False
+    if _time_integration(system, steps[0]) is not None:
+        return True
+    if any(p.relative and p.declared and p.declared == steps[0] for p in system.fields.steps[steps[0]].prescribed):
+        return True
+    return start.v is not None and any(_time_integration(system, step) is not None for step in steps)
+
+
+def check_beginning(system: System, states: list, start_fixed: bool, sweep: str, reads_first: bool = False) -> bool:
     """Whether the sweep `sweep` over `states` has the initial accelerations
     M a_0 = F(0, p) in it, with the lists refused whose gradient would not be
-    what the caller takes it for.
+    what the caller takes it for. Nothing is asked where what follows the
+    first State does not depend on it (`start_matters`), unless the output
+    reads that State itself (`reads_first`).
 
     The States a continued run keeps begin one time step after its start
     (`State.follows`), and without the start the sweep would lose that time
     step. The list is right if the State after the first was itself made by a
     run started from the first."""
     first = states[0]
+    if begins_the_run(first):
+        return not start_fixed
+    if not reads_first and not start_matters(system, first, [s.step for s in states[1:]]):
+        return False
     if first.follows is not None and (len(states) < 2 or states[1].follows != (first.step, first.time)):
         raise ValueError(
             f"{sweep}: the States begin one time step after the start of a continued run (time "
             f"{first.follows[1]:g}), so its first time step would be left out: pass [start, *states], with the "
             "State given to run(system, start=...) first"
         )
-    if start_fixed:
-        return False
-    if not begins_the_run(first):
+    if not start_fixed:
         raise ValueError(
             f"{sweep}: the States begin at a saved State (time {first.time:g}) and not at the beginning of the run, so "
             "the derivative leaves out what the parameter did before it: pass start_fixed=True for the derivative "
             "with that State held fixed, or every State of the whole run"
         )
-    return True
+    return False
+
+
+#: How far a State may be from what the State before it gives, relative to
+#: the terms of the update: far above round-off, far below a State that was
+#: solved again after a change.
+SAME_START = 1e-9
+
+
+def check_order(system: System, states: list, sweep: str) -> None:
+    """That the States are one run in order: the times increase, no State of
+    a dynamic step is missing, and each State was computed from the one
+    before it in the list.
+
+    The last is asked of what a time step reads of the State before it. The
+    velocity and acceleration of a dynamic step follow from its displacement
+    and the State before by the Newmark update (`_kinematics`), and those of
+    a static step after a dynamic one by its predictor (`static_predictor`);
+    both are computed again and compared with the ones the State holds. The
+    offsets of a `relative` condition are compared with the displacement they
+    were read at, where the step that declares it starts. So a run continued
+    from another State than the one in the list, of the same step and time
+    (solved again by `equilibrate`), is found, and a State read from a file
+    is as good as the one it was written from. A static step reads nothing
+    else, and is not asked.
+
+    Left out: rotations of beam nodes, whose velocity follows from the
+    rotation of the time step (`_rotation_kinematics`), and a system with a
+    rigid body with unknowns, whose nodes follow the body. The sweeps refuse
+    both by the term."""
+    follow = None if system.is_rotation is None else system.is_rotation.numpy() == 0
+    for k in range(1, len(states)):
+        before, state = states[k - 1], states[k]
+        dt = state.dt
+        if not state.time > before.time:
+            raise ValueError(
+                f"{sweep}: the times of the States do not increase (state {k - 1} at {before.time:g}, state {k} at "
+                f"{state.time:g}): pass every converged state of the run once, in order"
+            )
+        if state.v is not None and abs((state.time - before.time) - dt) > 1e-9 * max(abs(dt), 1e-300):
+            raise ValueError(f"{sweep} needs every converged state of the run, in order (a state was not kept)")
+        gaps = []  # (difference, the size of what it is a difference of)
+        largest = lambda *arrays: max((float(abs(x).max()) for x in arrays if x.size), default=0.0)
+        if state.v is not None and system.reduction is None:
+            static = state.v_material is not None
+            if static:
+                beta, gamma = _predictor_constants(system, state.step)
+            else:
+                ti = _time_integration(system, state.step)
+                beta, gamma = ti.beta, ti.gamma
+            u_n = before.u.numpy()
+            u = u_n if static else state.u.numpy()
+            v_n = np.zeros_like(u) if before.v is None else before.v.numpy()
+            a_n = np.zeros_like(u) if before.a is None else before.a.numpy()
+            a = (u - u_n) / (beta * dt * dt) - v_n / (beta * dt) + (1.0 - 0.5 / beta) * a_n
+            v = v_n + ((1.0 - gamma) * a_n + gamma * a) * dt
+            size = max(largest(u, u_n) / (beta * dt * dt), largest(v_n) / (beta * dt), largest(a_n))
+            wrong = np.stack([a - state.a.numpy(), (v - state.v.numpy()) / dt])
+            gaps.append((largest(wrong if follow is None else wrong[:, follow]), size))
+        if state.step != before.step and state.restart is not None:
+            for i, p in enumerate(system.fields.steps[state.step].prescribed):
+                if p.relative and p.declared == state.step and i in state.restart.offsets:
+                    at = before.u.numpy()
+                    gaps.append((largest(state.restart.offsets[i] - at[p.entries, p.component]), largest(at)))
+        if any(gap > SAME_START * size for gap, size in gaps):
+            raise ValueError(
+                f"{sweep}: state {k} (time {state.time:g}) was not computed from the State before it in the list: "
+                "a run continued from another State of the same time (one equilibrate returned, say) needs that "
+                "State before it, [start, *states]"
+            )
 
 
 def _check_history_passes(system: System, states: list, with_history: list, sweep: str = "run_gradient") -> None:
@@ -300,8 +420,9 @@ def run_gradient(
             that state ended with.
         start_fixed: Hold the first State fixed: the derivative of the run
             continued from it, without what the parameter did before it.
-            Required for a list that begins at a saved State. With a list
-            that begins at time zero it holds the initial accelerations.
+            Required for a list that begins at a saved State the rest
+            depends on (`start_matters`). With a list that begins at time
+            zero it holds the initial accelerations.
 
     Returns:
         A dict keyed like `system.parameters()`.
@@ -311,7 +432,7 @@ def run_gradient(
             span a restart or came from a file (`_check_history_passes`):
             gradients across a restart are not built.
         ValueError: For States that are not every converged State of the
-            run, in order; for the States of a continued run without its
+            run, in order, each computed from the one before; for the States of a continued run without its
             start; and for a list that begins at a saved State without
             `start_fixed`.
     """
@@ -339,13 +460,10 @@ def run_gradient(
     if isinstance(dJ_du, dict):
         dJ_du = {k % count: v for k, v in dJ_du.items()}
     dJ_dq = {k % count: v for k, v in (dJ_dq or {}).items()}
-    for a, b in itertools.pairwise(states):
-        # A state of a dynamic step reads the one before it, so none may be
-        # missing. A state of a static step reads none.
-        if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
-            raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
+    check_order(system, states, "run_gradient")
     _check_history_passes(system, states, with_history)
-    from_rest = check_beginning(states, start_fixed, "run_gradient")
+    reads_first = bool(_seed(dJ_du, 0, (n, 3)).any())
+    from_rest = check_beginning(system, states, start_fixed, "run_gradient", reads_first)
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()

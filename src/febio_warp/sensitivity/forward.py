@@ -100,7 +100,6 @@ Limits of this template
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import time
 
 import numpy as np
@@ -111,7 +110,7 @@ from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
-from .over_steps import _check_history_passes, check_beginning
+from .over_steps import _check_history_passes, check_beginning, check_order
 
 vec3d = wp.vec3d
 
@@ -806,7 +805,8 @@ def run_sensitivity(
         share: As for `parameter_sensitivity`.
         say: Optional callable for one line per step.
         start_fixed: As for `run_gradient`: hold the first State fixed.
-            Required for a list that begins at a saved State.
+            Required for a list that begins at a saved State the rest
+            depends on (`start_matters`).
 
     Returns:
         A dict from each index of `at`, as given, to a host array
@@ -818,7 +818,8 @@ def run_sensitivity(
             for `run_gradient`): sensitivities across a restart are not
             built.
         ValueError: For States that are not every converged State of the
-            run, in order; for the States of a continued run without its
+            run, in order, each computed from the one before; for the
+            States of a continued run without its
             start; and for a list that begins at a saved State without
             `start_fixed`.
     """
@@ -848,15 +849,13 @@ def run_sensitivity(
     step_in_use = system.step
     count = len(states)
     wanted = {index % count: index for index in at}
-    for a, b in itertools.pairwise(states):
-        if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
-            raise ValueError("run_sensitivity needs every converged state of the run, in order (a state was not kept)")
+    check_order(system, states, "run_sensitivity")
     # The history must pass from each State to the next, as in the reverse
     # sweep: a State that spans a restart or came from a file would start
     # the sweep, or its part after the restart, from virgin material (R12 of
     # docs/design/restart.md). Gradients across a restart are not built.
     _check_history_passes(system, states, with_history, "run_sensitivity")
-    from_rest = check_beginning(states, start_fixed, "run_sensitivity")
+    from_rest = check_beginning(system, states, start_fixed, "run_sensitivity", 0 in wanted)
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)

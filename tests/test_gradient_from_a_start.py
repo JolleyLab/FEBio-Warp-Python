@@ -20,6 +20,7 @@ sweep over [start, *states] was off by 58 % for the pressure and 24 % for the
 area (the accelerations of the start taken for M a_0 = F), and one over the
 continued run's own list by 58 to 78 % for all four (a time step lost)."""
 
+import dataclasses
 import json
 import pathlib
 import re
@@ -28,6 +29,7 @@ import unittest
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from test_relative_gradient import _block as relative_block
 
 from febio_warp.analysis.restart import equilibrate
 from febio_warp.analysis.steps import build_system, run
@@ -35,7 +37,7 @@ from febio_warp.io import read_feb_string
 from febio_warp.io.state_file import read_state, write_state
 from febio_warp.sensitivity.chord_tension import chord_tension, chord_tension_gradient
 from febio_warp.sensitivity.forward import displacement_jacobian, run_sensitivity, unit_directions
-from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.over_steps import run_gradient, start_matters
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 STEPS, CUT = 5, 3
@@ -130,6 +132,30 @@ class FromASavedState(Sweeps):
         self.assertTrue(all(s.v is not None for s in states[1:]))
         self.check(system, states, [("Part1.material", (0, 1))], start, start_fixed=True)
 
+    def test_from_inside_a_static_step(self):
+        """The next State is the root of its own equations, whatever the
+        start, so the derivative is that of the whole run and nothing is
+        asked: with a dynamic step after it, and with a relative condition."""
+        system = system_of("bk_two_step_fix", steps=3)
+        start = states_of(system)[1]
+        self.assertFalse(start_matters(system, start))
+        self.check(system, [start, *states_of(system, start)], [("Part1.material", (0, 1))])
+        # An output that reads the start itself depends on what was before it.
+        with self.assertRaisesRegex(ValueError, "start_fixed=True"):
+            run_gradient(system, [start, *states_of(system, start)], {0: np.ones((system.n, 3))}, "direct")
+
+        system = build_system(read_feb_string(relative_block("STATIC")), device=DEVICE, contact="febio-4.13")
+        whole = states_of(system)
+        weights = np.random.default_rng(0).standard_normal((system.n, 3))
+        want = run_gradient(system, whole, {-1: weights}, "direct")
+        found = run_gradient(system, [whole[2], *states_of(system, whole[2])], {-1: weights}, "direct")
+        for key, value in want.items():
+            np.testing.assert_allclose(found[key], value, rtol=1e-8, atol=1e-12, err_msg=key)
+        # From the end of the first step the offsets are read at the start.
+        self.assertTrue(start_matters(system, whole[5]))
+        with self.assertRaisesRegex(ValueError, "start_fixed=True"):
+            run_gradient(system, [whole[5], *states_of(system, whole[5])], {-1: weights}, "direct")
+
     def test_chord_tension(self):
         """The callers hand `start_fixed` on."""
         system = trusses()
@@ -191,8 +217,79 @@ class WhatIsRefused(unittest.TestCase):
             read = read_state(path, system)
         self.refused(system, [read, *states_of(system, read)], "(.|\n)*start_fixed=True")
 
+    def test_a_start_with_the_time_of_the_right_one(self):
+        """States computed from another State than the one before them in the
+        list, with the same step and time: solved again by `equilibrate`."""
+        system = block()
+        whole = states_of(system)
+        again = lambda k: equilibrate(system, whole[k], method="static", linear_solver="direct")[0]
+        continued = states_of(system, again(2))
+        self.refused(system, [whole[2], *continued], "(.|\n)*was not computed from", start_fixed=True)
+        self.refused(system, [*whole[:3], *continued], "(.|\n)*was not computed from")
+        self.refused(system, [whole[0], *states_of(system, again(0))], "(.|\n)*was not computed from")
+
+    def test_another_start_of_a_relative_condition(self):
+        """A static step reads the State it starts from in its offsets only."""
+        system = build_system(read_feb_string(relative_block("STATIC")), device=DEVICE, contact="febio-4.13")
+        whole = states_of(system)
+        scale = system.parameters()["pull.scale"]
+        base = scale.numpy().copy()
+        scale.assign(1.1 * base)
+        other, _ = equilibrate(system, whole[5], method="static", linear_solver="direct")
+        scale.assign(base)
+        states = [*whole[:6], *states_of(system, other)]
+        with self.assertRaisesRegex(ValueError, "was not computed from"):
+            run_gradient(system, states, {-1: np.ones((system.n, 3))}, "direct")
+
+    def test_times_that_do_not_increase(self):
+        system = system_of("bk_two_step_fix", steps=3)
+        start = states_of(system)[3]
+        states = [start, start, *states_of(system, start)]
+        for name, sweep in (
+            (
+                "run_gradient",
+                lambda: run_gradient(system, states, {-1: np.ones((system.n, 3))}, "direct", start_fixed=True),
+            ),
+            (
+                "run_sensitivity",
+                lambda: run_sensitivity(system, states, unit_directions(system)[0], "direct", start_fixed=True),
+            ),
+        ):
+            with self.subTest(sweep=name), self.assertRaisesRegex(ValueError, "do not increase"):
+                sweep()
+
+    def test_a_moved_state_at_time_zero(self):
+        """At step 0 and time zero without a record that says it is saved:
+        from a State file without the entry, and made by hand."""
+        system = block()
+        whole = states_of(system)
+        solved, _ = equilibrate(system, whole[0], method="static", linear_solver="direct")
+        unmarked = dataclasses.replace(solved, restart=dataclasses.replace(solved.restart, equilibrated=False))
+        moved = dataclasses.replace(whole[2], time=0.0)
+        for name, start in (("an older file", unmarked), ("by hand", moved)):
+            with self.subTest(name):
+                self.refused(system, [start, *states_of(system, start)], "(.|\n)*start_fixed=True")
+
 
 class FromTimeZero(Sweeps):
+    def test_prescribed_displacements_at_time_zero(self):
+        """A run begins with a displacement of zero also where a condition is
+        not zero at time zero: its first time step takes it there."""
+
+        def stretched(text):
+            condition = (
+                '<bc name="stretch" node_set="x1" type="prescribed displacement"><dof>x</dof>'
+                '<value lc="1">0.02</value><relative>0</relative></bc>\n\t</Boundary>'
+            )
+            text = text.replace("</Boundary>", condition)
+            return text.replace('<NodeSet name="y0">', '<NodeSet name="x1">2,4,6,8</NodeSet><NodeSet name="y0">')
+
+        system = block(edit=stretched)
+        states = states_of(system)
+        self.assertEqual(abs(states[0].u.numpy()).max(), 0.0)
+        self.assertGreater(abs(states[1].u.numpy()).max(), 0.019)
+        self.check(system, states, [("pull.pressure", (0,)), ("Part1.material", (0, 0))])
+
     def test_the_state_at_time_zero_held_or_not(self):
         """The same list with the initial accelerations M a_0 = F(0, p) in the
         derivative, and with the State at time zero held."""
