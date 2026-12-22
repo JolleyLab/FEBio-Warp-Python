@@ -97,12 +97,13 @@ arrays of `System.parameters()`, keyed `<term key>.<name>`.
 | `node distance`, `linear constraint` set | `penalty`; `node distance` `target` | Augmented forms ([constraints.md](constraints.md), section 8.5); a later `relative` `node distance` |
 | Rigid bodies with unknowns, `rigid lock`, rigid revolute joint, a linear constraint table | None | Refused: dependent entries are not reduced ([rigid_bodies.md](rigid_bodies.md), section 8); a `rigid` condition of a later step. A rigid part kept as geometry (fixed or moved by the input) adds nothing and is not refused |
 
-The forward sweep refuses every term with `adjoint_ready` False (so all the held terms) and
-prescribed-condition parameters. It does not yet refuse three things the adjoint refuses: a
-three-field solid with `laugon` 1, a `relative` condition declared in a later step and a `rigid`
-condition declared in a later step; its results for them are not checked, a known gap that is
-open. A `sticky` interface with AUGLAG is not refused: its multipliers are restored with the
-anchors, and no test checks that gradient.
+The forward sweep refuses every term with `adjoint_ready` False (so all the held terms),
+prescribed-condition parameters, a three-field solid with `laugon` 1, and a `relative` or `rigid`
+condition of a later step on components that were free before it
+(`tests/test_gradient_refusals.py`).
+`solve_on_tape` refuses a run whose last step is dynamic. A `sticky` interface with AUGLAG is not
+refused by the adjoint: its multipliers are restored with the anchors and held, and no test checks
+that gradient.
 
 ## 4. Tangents that are not derivatives
 
@@ -401,6 +402,7 @@ the template.
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
+| `test_gradient_refusals.py` | Section 3: what `solve_on_tape` and the forward sweep refuse |
 | `test_tangent_coloring.py` | Sections 4 and 12 |
 | `test_fit_with_jacobian.py`, `test_gradient_sweep.py`, `test_template_gradient.py` | Sections 13, 15, 16 |
 | `test_truss_gradient_table.py`, `test_truss_design_gradients.py`, `test_spring_outputs_and_gradients.py`, `test_finesse_gradients.py` | Trusses, springs, shape enforcement ([trusses_and_springs.md](trusses_and_springs.md), section 13) |
