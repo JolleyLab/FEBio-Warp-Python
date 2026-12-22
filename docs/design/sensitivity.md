@@ -343,9 +343,9 @@ difference means anything.
 kept, checks the free-row residual at some States, and runs one reverse sweep per output, the sum of
 |u| over a node set at the end; its `fd` mode runs the moved inputs for differences. An adjoint
 assumes the States are roots and the time steps are the input's, and the tool refuses a run where
-they are not ([run_path.md](run_path.md), section 2, gradient guard); `--tol` sets `dtol` and `etol` of every step, and the time
-steppers are removed so differences run on the same steps. On the baseline of model repository
-project 152 the input's tolerance gave no roots, and at 1e-4 the gradients of the vessel's
+they are not ([run_path.md](run_path.md), section 2, gradient guard); `--tol` sets `dtol` and `etol`
+of every step, for `grad` to no more than the input's tightest of them, and the time steppers are
+removed so differences run on the same steps. On the baseline of model repository project 152 the input's tolerance gave no roots, and at 1e-4 the gradients of the vessel's
 constants agreed with differences of runs
 ([record](../../findings/2026-12-07_gradients-project-152.md)).
 

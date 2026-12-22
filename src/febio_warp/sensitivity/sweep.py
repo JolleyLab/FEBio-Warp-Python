@@ -15,8 +15,9 @@ and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
 `grad` is refused where the gradient would not be that of the run
 (febio_warp/run_record.py, gradient_refusals): before the forward run for a linear
-solve that is not exact, or a dtol or etol above the input's; after it for a retried time step, or a size
-the time stepper took from an iteration count.
+solve that is not exact, or a dtol or etol above the input's (so give `--tol` no
+more than the input's tightest); after it for a retried time step, or a size the
+time stepper took from an iteration count.
 
 The linear solve is the run file's (`linear_preset`, the keys of
 runfile.LINEAR_FILE_KEYS, a [choices] `contact_pattern`), by the precedence of

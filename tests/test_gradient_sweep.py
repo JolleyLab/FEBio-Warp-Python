@@ -23,9 +23,10 @@ def tool():
 @comprehensive_tier("the tool's grad mode and two fd runs: about 9 s on one core")
 class GradientSweep(unittest.TestCase):
     def test_adjoint_against_differences(self):
-        """Measured 1e-8 apart (relative); held to 1e-6."""
+        """Measured 1.1e-8 apart (relative); held to 1e-6. The tolerance is
+        the input's etol: a looser one is refused (run_record.py)."""
         main = tool().main
-        common = ["--preset", "febio_warp", "--device", DEVICE, "--tol", "1e-10", "--output", "y0"]
+        common = ["--preset", "febio_warp", "--device", DEVICE, "--tol", "1e-12", "--output", "y0"]
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d)
             main(["grad", str(INPUT), str(out / "g.json"), *common, "--residual-after", "0", "--parameter", "Part1."])
