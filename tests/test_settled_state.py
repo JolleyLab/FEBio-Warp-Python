@@ -9,6 +9,8 @@ while the model still moves.
 """
 
 import pathlib
+import re
+import tempfile
 import unittest
 from unittest import mock
 
@@ -20,6 +22,7 @@ from febio_warp.analysis import settle
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb
+from febio_warp.io.feb import read_feb_string
 
 wp.config.quiet = True
 
@@ -79,6 +82,70 @@ class Check(unittest.TestCase):
         self.assertFalse(found.within(1e9))
         self.assertIn("singular", str(found))
         self.assertIs(system.time_integration, integration)
+
+
+class Search(unittest.TestCase):
+    def write(self, text, **options):
+        with tempfile.TemporaryDirectory() as folder:
+            source = pathlib.Path(folder) / "in.feb"
+            source.write_text(text)
+            return settle.write(source, pathlib.Path(folder) / "out.feb", device=DEVICE, **options)
+
+    def test_a_swing_through_the_equilibrium_is_not_settled(self):
+        # At time 7.4 the block passes its equilibrium at 1.4e-4 of its
+        # displacement, moving; a while later it is farther away again.
+        tol = 2e-4
+        written = self.write((CASES / "block.feb").read_text(), settle_tol=tol)
+        near = [c for c in written.checks if c.relative <= tol]
+        self.assertAlmostEqual(near[0].time, 7.4, places=9)
+        self.assertGreater(near[0].movement, 1.5 * tol * near[0].displacement)
+        self.assertFalse(near[0].within(tol))
+        self.assertGreater(max(c.relative for c in written.checks if c.time > near[0].time), tol)
+        self.assertAlmostEqual(written.time, 8.9, places=9)
+        self.assertTrue(written.checks[-1].within(tol))
+        self.assertAlmostEqual(written.checks[-1].time, written.time, places=9)
+
+    def test_an_undamped_model_never_settles(self):
+        text = re.sub(r'<body_load elem_set="Part1".*?</body_load>', "", (CASES / "block.feb").read_text(), flags=re.S)
+        with self.assertRaises(settle.NotSettled) as caught:
+            self.write(text, max_factor=2.0)
+        self.assertAlmostEqual(caught.exception.state.time, 9.8, places=6)  # 98 of 100 steps
+        self.assertGreater(len(caught.exception.checks), 10)
+
+
+class Refused(unittest.TestCase):
+    """Before any run, with the reason."""
+
+    def refused(self, text, error, reason, kind="static"):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(settle, "run") as never:
+            source = pathlib.Path(folder) / "in.feb"
+            source.write_text(text)
+            with self.assertRaisesRegex(error, reason):
+                settle.write(source, pathlib.Path(folder) / "out.feb", settle=kind, device=DEVICE)
+            never.assert_not_called()
+            self.assertFalse((pathlib.Path(folder) / "out.feb").exists())
+
+    def test_which_controllers_change(self):
+        text = (CASES / "block.feb").read_text()
+
+        def changes(points, extend="CONSTANT", interpolate="LINEAR"):
+            new = text.replace("<extend>CONSTANT", f"<extend>{extend}").replace("LINEAR", interpolate)
+            new = re.sub(r"<points>.*?</points>", f"<points>{points}</points>", new, flags=re.S)
+            (controller,) = read_feb_string(new).load_controllers
+            return settle._changes_after(controller, 5.0, 25.0)
+
+        ramp = "<pt>0,0</pt><pt>5,1</pt>"
+        self.assertFalse(changes(ramp))
+        self.assertFalse(changes(ramp, interpolate="SMOOTH"))
+        self.assertFalse(changes(ramp + "<pt>9,1</pt>", "EXTRAPOLATE"))
+        self.assertTrue(changes(ramp, "EXTRAPOLATE"))
+        self.assertTrue(changes(ramp, "REPEAT"))
+        self.assertTrue(changes("<pt>0,0</pt><pt>5.1,1</pt>"))
+        self.assertTrue(changes(ramp + "<pt>100,1</pt><pt>101,0</pt>"))
+        self.assertFalse(changes("<pt>0,1</pt><pt>1,1</pt>", "REPEAT"))
+
+    def test_a_static_last_step(self):
+        self.refused((CASES / "block_static.feb").read_text(), ValueError, "is static", "dynamic")
 
 
 if __name__ == "__main__":
