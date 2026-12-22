@@ -10,7 +10,11 @@ self-contact, dynamic. Here it runs with the smooth contact tier
    a traction scale of a tenth of the pressure) is differentiated with
    respect to every parameter of the model at once, by the reverse sweep
    over the steps (sensitivity/over_steps.py): the leaflet material, the
-   rest length and the force curve of every chord, the pressure.
+   rest length and the force curve of every chord, the pressure. The
+   gradient is that of this run, with the input's time stepper and `dtol`.
+   A contact output at the end time needs a check in the time step and the
+   tolerance before its gradient is used: that in the pressure changed
+   by over half with the steps halved (docs/design/sensitivity.md, section 17).
 2. Optionally, a few steps of gradient ascent on the chord rest lengths
    raise that area: each step is one closure and one reverse sweep. It
    shows the chain working end to end on a public input. It is not a
@@ -118,7 +122,7 @@ def main(device="cuda:0", ascent_steps=0, largest_change=0.5, log=print):
         f"soft contact area at the end: {value:.3f} "
         f"(reference contact area {last['reference contact area']:.2f}, {last['pairs']} pairs)"
     )
-    log("largest sensitivity of it in each parameter set:")
+    log("largest sensitivity of it in each parameter set (of this run: check it in the time step and the tolerance):")
     for key, g in gradient.items():
         index = np.unravel_index(np.argmax(abs(g)), g.shape)
         log(f"  {key:42s} {g[index]: .4e}  at {tuple(int(i) for i in index)}")

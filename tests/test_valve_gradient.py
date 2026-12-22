@@ -8,6 +8,10 @@ central differences of whole runs on the same time grid.
     MitralClosure   the open mitral closure (7,200 shells, 100 chords), in a
                     process of its own with both deterministic modes on.
 
+The test shows that the sweep is the derivative of the run at fixed settings,
+not that the gradient is converged in the time step or the tolerance: that of
+the closure's contact area is not (docs/design/sensitivity.md, section 17).
+
 Outputs, parameters and the runs are in tests/valve_gradient_runs.py. FEBio has
 no gradient, so the reference is this code's own runs. Each comparison is of
 derivatives, within a tolerance ten times the largest relative difference

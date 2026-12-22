@@ -386,6 +386,7 @@ the template.
 | Setting | Value | Input | Device class | Versions | Commit | Finding |
 | --- | --- | --- | --- | --- | --- | --- |
 | Reverse sweep through a valve's closure against differences of runs | Asserted by `tests/test_valve_gradient.py` (section 18) | The open mitral closure and a small valve | | | | |
+| The input's `dtol` 1e-3 against 1e-9, same 248 steps | Soft contact area at the end: within 2e-4 per parameter set (norm), the pressure 1.3e-3. Not general: on the test's 408 steps its p dJ/dp in the pressure is 4.0 at 1e-3 and 7.4 at 1e-8, and 12.5 with the steps halved | Project 134 closure, 2026-11-29; the 408 steps 2026-12-22 | Quadro RTX 8000, shared | Second case: Warp 1.20.1, cuDSS 1.0.0.35 | Second case: `4f5dccc9` | |
 | `check_tangent` at size | 504 evaluations for 86,400; exact to 2.8e-9, tape to 6e-16 | Project 134 closure, 2026-11-30 | Quadro RTX 8000, shared | not recorded | not recorded | |
 | Forward sweep, 100 directions | 1.2 to 1.6 reverse sweeps | The same, 2026-11-30 | Quadro RTX 8000, shared | cuDSS 0.8.0.10 | not recorded | [record](../../findings/2026-11-30_forward-sweep-cost-closure.md) |
 | Device run gradient | `c`, `k1` within 0.8 % | Project 152, 2026-12-07 | GPU, shared | not recorded | not recorded | [record](../../findings/2026-12-07_gradients-project-152.md) |
