@@ -21,6 +21,13 @@ every converged state that follows. A comparison of a term's
 `restart_data()` around the failure would not do: it returns the committed
 copy, whatever the working state holds.
 
+On a GPU the runs follow the GPU rule of docs/design/restart.md, section 13:
+in a process of their own (`Runs`), with Warp's and cuDSS's deterministic
+modes, and each drops its cuDSS solvers where the attempt fails, so that the
+retry of B does not start on an analysis its failed attempt made and A did
+not. A and B then have the same time steps and iterations, and
+displacements that agree to round-off.
+
 One input per term with history, and per prestrain constraint (not a
 term: System.augmentations), from references/small_problems where one has
 the term, and from the generators of the term's own tests where none
@@ -44,10 +51,14 @@ Also here: D1 and D4 of Handoff BG (`FailedRun`, `SameTimeRetry`,
 `RestartBetweenActiveSteps`).
 """
 
+import concurrent.futures
 import copy
+import multiprocessing
+import os
 import pathlib
 import re
 import unittest
+from unittest import mock
 
 import numpy as np
 import warp as wp
@@ -64,15 +75,15 @@ from febio_warp.analysis.steps import build_system, run
 from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb, read_feb_string
 from febio_warp.model import Record
+from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
 from febio_warp.solvers.nonlinear.newton import FAULT_KINDS, Fault
 
 wp.config.quiet = True
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems" / "inputs"
 CUDA = DEVICE.startswith("cuda")
-#: On a device the sums over elements are taken in no fixed order, so A and
-#: B are compared to round-off there, relative to the largest displacement.
-SAME = 1e-9
+#: On a GPU, relative to the largest displacement (the GPU rule).
+SAME = 1e-12
 
 
 def with_time_stepper(model, same_time=False):
@@ -201,41 +212,42 @@ def attempts(lines):
 
 
 def outcome(make, fault=None):
-    """Run a fresh system with `fault`; (Results, kept States, log lines)."""
+    """Run a fresh system with `fault`; (Results, kept States, log lines).
+    The cuDSS solvers of its size are dropped before the run, which an
+    earlier run may have left, and where an attempt fails."""
     system = make()
     system.fault = fault
     lines = []
-    results, states = run(system, log=lines.append, keep_states=True)
+    drop_cudss_solvers(system.device, system.n)
+
+    def log(line):
+        lines.append(line)
+        # Said after the terms are rolled back and before the retry.
+        if line.startswith("step to time") and "failed" in line:
+            drop_cudss_solvers(system.device, system.n)
+
+    results, states = run(system, log=log, keep_states=True)
     return results, states, lines
 
 
 def differences(a, b):
-    """Where runs `a` and `b` differ, on the CPU to the last bit: a list of
-    what differs, empty when they agree.
-
-    On a device an iteration count can move by one from run to run where a
-    convergence test is met by a small margin, and with an automatic time
-    stepper the time steps after it are then other ones (as between two
-    runs without a fault; tests/test_restart.py). There the states are
-    compared to round-off until the first whose count differs by one; a
-    count that differs by more is a difference."""
+    """Where runs `a` and `b` differ: a list of what differs, empty when
+    they agree. On the CPU to the last bit; on a GPU the same iterations,
+    and times and displacements to round-off."""
     (ra, sa, _), (rb, sb, _) = a, b
+    if ra.iterations != rb.iterations:
+        return [f"the iterations: {ra.iterations} and {rb.iterations}"]
     if CUDA:
         scale = max(*(float(np.abs(s.u.numpy()).max()) for s in sa), 1e-300)
-        for k, (x, y) in enumerate(zip(sa, sb)):
+        for k, (x, y) in enumerate(zip(sa, sb, strict=True)):
             if abs(x.time - y.time) > 1e-12 * max(abs(y.time), 1.0):
                 return [f"state {k}: the time, {x.time:g} and {y.time:g}"]
-            if np.abs(x.u.numpy() - y.u.numpy()).max() > SAME * scale:
-                return [f"state {k} at time {x.time:g}: u"]
-            if k > 0 and abs(ra.iterations[k - 1] - rb.iterations[k - 1]) > 1:
-                return [f"state {k}: the iterations, {ra.iterations[k - 1]} and {rb.iterations[k - 1]}"]
-            if k > 0 and ra.iterations[k - 1] != rb.iterations[k - 1]:
-                break
+            off = np.abs(x.u.numpy() - y.u.numpy()).max() / scale
+            if not off <= SAME:
+                return [f"state {k} at time {x.time:g}: u, by {off:.2g} of the largest"]
         return []
     if [s.time for s in sa] != [s.time for s in sb]:
         return ["the times of the converged states"]
-    if ra.iterations != rb.iterations:
-        return [f"the iterations: {ra.iterations} and {rb.iterations}"]
     out = []
     for k, (x, y) in enumerate(zip(sa, sb, strict=True)):
         where = f"state {k} at time {x.time:g}"
@@ -253,10 +265,10 @@ def differences(a, b):
     return out
 
 
-def faulted(test, make, kinds, iterations, leave_out=()):
+def faulted(make, kinds, iterations, leave_out=()):
     """Run A and the runs B of the system made by `make`; yields (label,
-    run A, run B, whether B is the late one) for each kind of `kinds` and each of `iterations`
-    ("two", "late"), less the pairs (kind, iteration) of `leave_out`."""
+    what differs between A and B, whether B is the late one) for each kind of `kinds` and each of
+    `iterations` ("two", "late"), less the pairs (kind, iteration) of `leave_out`."""
     clean = attempts(outcome(make)[2])
     later = [(k, n) for k, n in enumerate(clean) if k > 0 and n is not None]
     # An input of one time step: its first attempt.
@@ -265,7 +277,7 @@ def faulted(test, make, kinds, iterations, leave_out=()):
     k = max(later, key=lambda kn: kn[1])[0] if k is None else k
     attempt, last = k + 1, clean[k] - 1
     a = outcome(make, Fault(attempt))
-    test.assertIn(None, attempts(a[2]))
+    assert None in attempts(a[2]), "run A: no attempt failed"
     chosen = sorted({{"two": min(2, last), "late": last}[i] for i in iterations})
     left_out = {(kind, {"two": min(2, last), "late": last}[i]) for kind, i in leave_out}
     for kind in kinds:
@@ -286,25 +298,71 @@ def faulted(test, make, kinds, iterations, leave_out=()):
                 # law with history takes one iteration a time step): the
                 # place of max_residual is not reached.
                 continue
-            test.assertTrue(fault.fired, msg=f"{kind} at iteration {iteration} of attempt {attempt}")
-            yield f"attempt {attempt}, {kind} after {iteration} iterations", a, b, first == last
+            assert fault.fired, f"{kind} at iteration {iteration} of attempt {attempt}"
+            yield f"attempt {attempt}, {kind} after {iteration} iterations", differences(a, b), first == last
 
 
-class RetryPath(unittest.TestCase):
+#: The systems of `Runs` that are not of `TERMS`, by a name.
+OTHERS = {
+    "sticky, retried at the same time": lambda: from_file("st_block_on_slab", same_time=True),
+    "linear-beam, beam_retry febio": lambda: from_file("bm_retry_one_element"),
+    "rigid lock, auto_penalty": lambda: from_file("rl_lock_auglag"),
+}
+
+
+def compared(name, kinds, iterations, leave_out=()):
+    """`faulted` for the system `name`, as a list a process can return."""
+    return list(faulted({**TERMS, **OTHERS}[name](), kinds, iterations, leave_out))
+
+
+def _deterministic():
+    """The start of the process of `Runs`: Warp's mode came with
+    FEBIO_WARP_TEST_DETERMINISTIC when it imported support.py; cuDSS's."""
+    from febio_warp.solvers.linear import cudss
+
+    assert wp.config.deterministic == wp.DeterministicMode.RUN_TO_RUN
+    cudss.DETERMINISTIC = True
+    wp.set_device(DEVICE)
+
+
+class Runs(unittest.TestCase):
+    """The runs of the tests below: in this process on the CPU; on a GPU in
+    one process per class with both deterministic modes, because Warp takes a
+    module's options when the module is first created, and this process has
+    compiled the package without them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.process = None
+        if CUDA:
+            cls.process = concurrent.futures.ProcessPoolExecutor(
+                1, mp_context=multiprocessing.get_context("spawn"), initializer=_deterministic
+            )
+            cls.addClassCleanup(cls.process.shutdown)
+
+    def compared(self, *args):
+        if self.process is None:
+            return compared(*args)
+        # The process starts at the first call, with the environment of then.
+        with mock.patch.dict(os.environ, FEBIO_WARP_TEST_DETERMINISTIC="1"):
+            return self.process.submit(compared, *args).result()
+
+
+class RetryPath(Runs):
     """Run A and run B late by a non-finite residual, for every term."""
 
     kinds, iterations, leave_out = ("non-finite",), ("late",), ()
 
     def check(self, name):
-        for label, a, b, late in faulted(self, TERMS[name](), self.kinds, self.iterations, self.leave_out):
+        for label, found, late in self.compared(name, self.kinds, self.iterations, self.leave_out):
             with self.subTest(term=name, fault=label):
                 if name in HELD and late:
                     # D2, held: the multipliers the failed attempt's
                     # augmentations made are kept. (After two iterations
                     # none has been made, and A and B agree.)
-                    self.assertNotEqual(differences(a, b), [], msg=f"{name}: {label}")
+                    self.assertNotEqual(found, [], msg=f"{name}: {label}")
                 else:
-                    self.assertEqual(differences(a, b), [], msg=f"{name}: {label}")
+                    self.assertEqual(found, [], msg=f"{name}: {label}")
 
 
 @comprehensive_tier("every kind of failure, after two iterations and late: 50 s on the CPU, 81 s on a GPU")
@@ -370,7 +428,7 @@ class FailedRun(unittest.TestCase):
                     np.testing.assert_array_equal(each.where.numpy(), each.kept[1].numpy())
 
 
-class SameTimeRetry(unittest.TestCase):
+class SameTimeRetry(Runs):
     """A retry at the time the failed attempt was at (cutback 1). The
     sliding pair and the anchored term return to the last converged state
     at a new time on their own; at the same time they rely on the rollback
@@ -379,9 +437,9 @@ class SameTimeRetry(unittest.TestCase):
     change of its own)."""
 
     def check(self, kinds):
-        for label, a, b, _ in faulted(self, from_file("st_block_on_slab", same_time=True), kinds, ("two",)):
+        for label, found, _ in self.compared("sticky, retried at the same time", kinds, ("two",)):
             with self.subTest(fault=label):
-                self.assertEqual(differences(a, b), [], msg=label)
+                self.assertEqual(found, [], msg=label)
 
     def test_sticky(self):
         self.check(("non-finite",))
@@ -419,19 +477,17 @@ class RestartBetweenActiveSteps(unittest.TestCase):
                 np.testing.assert_array_equal(a.displacement, b.displacement, err_msg=f"time {b.time:g}")
 
 
-class FebioRetry(unittest.TestCase):
+class FebioRetry(Runs):
     """Where FEBio's dump leaves a value out, a retry here starts from what
     the failed attempt left, as FEBio's does, and A and B differ."""
 
     def test_linear_beam_points_with_beam_retry_febio(self):
-        cases = faulted(self, from_file("bm_retry_one_element"), ("non-finite",), ("late",))
-        for label, a, b, _ in cases:
-            self.assertNotEqual(differences(a, b), [], msg=label)
+        for label, found, _ in self.compared("linear-beam, beam_retry febio", ("non-finite",), ("late",)):
+            self.assertNotEqual(found, [], msg=label)
 
     def test_rigid_lock_penalties_raised_by_auto_penalty(self):
-        cases = faulted(self, from_file("rl_lock_auglag"), ("non-finite",), ("late",))
-        for label, a, b, _ in cases:
-            self.assertNotEqual(differences(a, b), [], msg=label)
+        for label, found, _ in self.compared("rigid lock, auto_penalty", ("non-finite",), ("late",)):
+            self.assertNotEqual(found, [], msg=label)
 
 
 if __name__ == "__main__":
