@@ -21,10 +21,13 @@ and finishing with a static solve.
 ```mermaid
 flowchart LR
     A["run, unchanged"] --> B["one window T more"]
-    B --> C{"rest gate"}
-    C -- no --> B
-    C -- "yes, no history" --> E["static finish: a root"]
-    C -- "yes, history" --> F["State at a fixed time"]
+    B --> C{"history?"}
+    C -- no --> D{"static finish converges?"}
+    D -- no --> B
+    D -- yes --> E["a root"]
+    C -- yes --> G{"rest gate"}
+    G -- no --> B
+    G -- yes --> F["State at a fixed time"]
 ```
 
 ## 3. Design
@@ -35,7 +38,7 @@ continues as a run does. `dtmax` is its value at the end time; no must points fo
 only. A load controller that changes after the end time is refused (SR3). The run's results and
 FEBio files are untouched.
 
-**The rest gate.** Window ends are t_k = t_end + k T. d_k is the largest nodal |u(t) - u(t_(k-1))|
+**The rest gate**, for a model with history. Window ends are t_k = t_end + k T. d_k is the largest nodal |u(t) - u(t_(k-1))|
 over the displacement entries and every converged State t of window k; r_k = d_k / d_(k-1); the
 travel to come is estimated as e_k = d_k r_k / (1 - r_k), the tail of a geometric series. The gate
 is met when r_k < 1 and e_k <= `rest_tol` U_k at two window ends running, U_k the largest nodal
@@ -45,14 +48,17 @@ is met when r_k < 1 and e_k <= `rest_tol` U_k at two window ends running, U_k th
 - Every State of a window of fixed time: a swing whose period divides T is seen, and a cut step, a
   retry or one small step changes little.
 - e_k is exact for one decaying mode and low while faster modes still count; r_k then rises, which
-  the second window sees. An underdamped model decays unevenly and e_k is rough there. So, without
-  history, the gate does not define the state: the static finish does.
+  the second window sees. An underdamped model decays unevenly and e_k is rough there.
 - A distance, not a force ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)).
 
-**The static finish**, for a model without history: `equilibrate(state, method="static")`, built.
-If it fails (the contact step limit, a singular stiffness) the stage goes on another window and
-tries again, to `rest_max`. The State is then a root; with contact or slack chords there can be
-several, and the run's path picks one.
+**The static finish**, for a model without history: `equilibrate(state, method="static")`, built,
+tried after each window with no gate before it. An attempt from too far fails at its first step
+(the contact step limit), which costs one factorization; the stage then goes on another window, to
+`rest_max`. The closure fails at its end time and converges from 2.8 ms later, 0.48 mm away
+([finding](../../findings/2026-12-22_static-finish-mitral-closure.md)). It has its own tolerances
+and iteration limit, and the pressure stiffness unsymmetrized: with the input's symmetrized one
+Newton converges only linearly. With contact or slack chords there can be several roots; the run's
+path picks one, and the State records how far the finish moved.
 
 **With history** (a superelastic frame, sticky contact, friction) the settled state is the path's
 and `equilibrate` refuses: the stage ends at the gate, or after a fixed number of windows (`until`).
@@ -60,7 +66,7 @@ and `equilibrate` refuses: the stage ends at the gate, or after a fixed number o
 **Never settled.** After `rest_max`, `NotSettled`, a `SolveError`, with the last State handed back.
 
 **What the State records.** `State.restart.rest`, an optional key of the state file: the end time,
-T, `rest_tol`, d_k, r_k, e_k, U_k, windows, `rest_measures`, `root`.
+T, `rest_tol`, d_k, r_k, e_k, U_k, windows, `rest_measures`, `root`, the finish's largest move.
 
 **How it is asked for.** `settle(system, state, ...)`; a `[settle]` table of a run file; `--settle`
 on the command line.
@@ -91,7 +97,7 @@ from a settled base.
 | A stage off the physical path (less damping, larger steps) | Could cut the 500: creep is faster with less `C` | Can end at another root; wrong with history; paid once per base |
 | `equilibrate` dynamic, as built | The same 500 | Force test, fixed step, no retry, loads follow their curves |
 | `equilibrate` static with step cutting, from the end time | Unknown | The static step moved a node 3.7 mm even from a settled base; not built |
-| Windows, then a static finish | 500 or fewer, then a few | Proposed; SR7 |
+| Windows, then a static finish | 140 or fewer, then 13 | Proposed; SR7 |
 
 ## 6. Tests proposed
 
@@ -101,9 +107,6 @@ from a settled base.
 2. Two elements: `equilibrium_gradient` at the root against differences of the equilibrium; with
    history, the sweep against differences at fixed windows.
 3. A small shell patch with chords and smooth contact; then the project 134 closure, `all` tier.
-
-Whether the static finish converges on the closure, and from how settled a State, is not known: one
-run with `equilibrate` as built decides SR7.
 
 ## 7. Decision points
 
@@ -115,4 +118,4 @@ run with `equilibrate` as built decides SR7.
 | SR4 | Never settled | (a) an error; (b) a warning | (a) |
 | SR5 | The window T | (a) a share of the step's duration; (b) a time | (a) 5 %; (b) as a key |
 | SR6 | The valve objective | End time: build only the record of e there; the gradient test stays on the sweep. Settled: build this; the test moves to the root | The maintainer's |
-| SR7 | Settled, without history | (a) a root by a static finish; (b) the State at the gate | (a), if the deciding run converges |
+| SR7 | Settled, without history | (a) a root by a static finish; (b) the State at the gate | (a): it converges on the closure, and the gradient there agrees with differences |
