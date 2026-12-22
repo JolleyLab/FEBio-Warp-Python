@@ -2,7 +2,7 @@
 
 **A proposal: nothing here is built.** A run ends at the input's end time, as in FEBio, and that
 state is the default. A settled state is asked for, and is the end of an ordinary FEBio input that
-this package writes and FEBio 4.13.0 runs.
+this package writes and FEBio runs.
 
 ## 1. Summary
 
@@ -83,7 +83,9 @@ against (c)'s.
 
 ## 5. Tests proposed
 
-`tests/test_settled_state.py`, small generated inputs with FEBio 4.13.0 references:
+`tests/test_settled_state.py`, small generated inputs with FEBio references. An input with the
+contact potential is compared with FEBio develop, whose law has the reference weights
+([contact_in_run.md](contact_in_run.md), K7), never with 4.13.0:
 
 1. One hex8 with mass damping and a step load, not settled at its end time. The check against the
    closed-form distance. The written (b) and (c) inputs run by FEBio and by this code: end
