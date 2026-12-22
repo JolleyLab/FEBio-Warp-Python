@@ -371,9 +371,9 @@ def main(argv=None, log=None):
         flags = {name: getattr(args, name, None) for name in STEP_FLAGS}
         restart = getattr(args, "restart", None) or (run_file.restart if run_file is not None else None)
         for line in apply(model, run_file, flags, start=restart):
-            print(line)
+            say(line)
     except RunFileError as err:
-        print(err)
+        say(str(err))
         return 2
     if log is not None:
         args.output = str(log.name_files(model))
