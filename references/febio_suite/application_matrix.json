@@ -1104,7 +1104,7 @@
     "preset": "febio_warp",
     "host_load_before": 0.1355,
     "host_load_after": 0.22549999999999998,
-    "note": "Added by hand. The second making of this cell: another job used the card during the first (wall 44.4 s), which is not in the record. Column lazy is compared with this one."
+    "note": "Added by hand. The second making of this cell: another job used the card during the compile run before the first quoted run (wall 44.4 s), which is not in the record. Column lazy is compared with this one."
    },
    "lazy": {
     "status": "completed",
