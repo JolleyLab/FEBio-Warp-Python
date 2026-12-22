@@ -15,7 +15,8 @@
 #       FEBio's default is ON. This changes how the runtime is linked only.
 #
 # Each commit has its own source and build folder, FEBio-<commit> and
-# build-<commit> in the work directory, so no build writes over another's.
+# build-<commit> in the work directory, so no build writes over another's; a
+# build that is there is not built again.
 # There is no build without MKL: FEBio then falls back to its skyline solver,
 # which refuses a non-symmetric stiffness and is several times slower.
 #
@@ -32,6 +33,11 @@ die() {
     exit 1
 }
 
+USAGE="Usage: [FEBIO_COMMIT=4.13.0 | FEBIO_COMMIT=<full hash>] tools/build_febio.sh [work directory]"
+[ $# -le 1 ] || die "One argument at most, the work directory; got $#." "$USAGE"
+if [[ "${1:-}" =~ ^(-.*|develop|[0-9]+(\.[0-9]+)+|[0-9a-f]{7,40})$ ]]; then
+    die "'$1' is not a work directory. The commit is given by FEBIO_COMMIT." "$USAGE"
+fi
 COMMIT="${FEBIO_COMMIT:-$DEVELOP}"
 [ "$COMMIT" = "4.13.0" ] && COMMIT="$V4_13_0"
 [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "FEBIO_COMMIT is '$COMMIT': give 4.13.0 or a full 40-digit commit hash."
@@ -40,6 +46,9 @@ mkdir -p "${1:-$HOME/febio}"
 WORK="$(cd "${1:-$HOME/febio}" && pwd)"
 SRC="$WORK/FEBio-${COMMIT:0:8}"
 BUILD="$WORK/build-${COMMIT:0:8}"
+BIN="$BUILD/bin/febio4"
+[ ! -e "$BIN" ] || die "This commit is built already: $BIN" \
+    "To build it again, with another MKL for example, name another work directory: tools/build_febio.sh <folder>"
 
 # --- MKL, found before anything is fetched ---
 MKL_HELP="FEBio is built with MKL Pardiso here. Set MKLROOT to an MKL that has include/mkl.h, or
@@ -102,9 +111,12 @@ fi
 git -C "$SRC" fetch -q --depth 1 origin "$COMMIT"
 git -C "$SRC" checkout -q FETCH_HEAD
 
+# The folders of MKL and of its OpenMP library go in by linker flags: FEBio's
+# CMakeLists.txt sets CMAKE_BUILD_RPATH itself.
+RPATH="-Wl,-rpath,$(dirname "$(readlink -f "$LINKS/libmkl_core.so")") -Wl,-rpath,$(cd "$(dirname "$OMP")" && pwd)"
 cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
     -DUSE_MKL=ON -DMKL_INC="$MKL/include" -DMKL_LIB_DIR="$LINKS" -DMKL_OMP_LIB="$OMP" \
-    -DCMAKE_BUILD_RPATH="$(dirname "$(readlink -f "$LINKS/libmkl_core.so")");$(dirname "$OMP")" \
+    -DCMAKE_SHARED_LINKER_FLAGS="$RPATH" -DCMAKE_EXE_LINKER_FLAGS="$RPATH" \
     -DUSE_HYPRE=OFF -DUSE_MMG=OFF -DUSE_LEVMAR=OFF -DUSE_FFTW=OFF \
     -DUSE_ZLIB=OFF -DUSE_NLOPT=OFF -DUSE_SUPERLU_MT=OFF -DUSE_PDL=OFF \
     -DUSE_STATIC_STDLIBS="$STATIC_STDLIBS" \
@@ -112,8 +124,9 @@ cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
 make -C "$BUILD" -j"$(nproc)" febio4 > "$BUILD/make.log" 2>&1 ||
     die "$(tail -20 "$BUILD/make.log")" "make failed: $BUILD/make.log"
 
-BIN="$BUILD/bin/febio4"
 LIBS="$(ldd "$BIN")"
-[[ "$LIBS" == *libmkl_core* ]] || die "$BIN is not linked with MKL."
+[[ "$LIBS" == *libmkl_core* ]] || die "$BIN is not linked with MKL. Delete $BUILD before another try."
+[[ "$LIBS" != *"not found"* ]] ||
+    die "$BIN does not find its libraries:" "$(grep "not found" <<< "$LIBS")" "Delete $BUILD before another try."
 "$BIN" -info < /dev/null 2> /dev/null | head -2 || true
 echo "$BIN"
