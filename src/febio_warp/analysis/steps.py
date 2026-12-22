@@ -93,7 +93,7 @@ from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
-from ..results import Results, StateResult, StepCounts
+from ..results import Results, StateResult, StepCounts, TimeStepConverged, TimeStepFailed
 from ..solvers.linear.warp_linear import (
     CUDSS_METHODS,
     check_available,
@@ -2505,7 +2505,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                         strategy.force_reform = True
                     dt = controller.retry(dt)
                     counts.retries += 1
-                    say(f"step to time {new_time:g} failed ({err}); retrying with dt {dt:g}")
+                    say(TimeStepFailed(new_time, err, dt, controller.retries, controller.max_retries))
                     continue
                 # Not FEBio's message: a likely cause this package can name.
                 note = slack_junction_note(system, state) or at_rest_note(rest)
@@ -2544,7 +2544,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             at_must = controller.at_must if controller is not None else True
             new_state.step = index
             state, time = new_state, new_time
-            say(f"converged at time {time:.6g} in {iterations} iterations")
+            say(TimeStepConverged(time, iterations))
             completed += 1
             counts.time_steps += 1
             results.iterations.append(iterations)
