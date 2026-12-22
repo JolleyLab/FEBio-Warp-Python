@@ -139,8 +139,8 @@ iterations can differ by a few; the references of the rigid cases in that positi
 Pardiso.
 The references of FEBio develop are in `references/small_problems/febio_dev/`. What changed there
 after 4.13.0: the contact potential and the edge-to-surface contact potential integrated over the
-reference configuration (`95d1998a` and `a2a2bdac`), and the slide-line linearization (`e71ed38`,
-the build of two references).
+reference configuration (`95d1998a` and `a2a2bdac`), the stiffness of mass damping (`95263fa`), and
+the slide-line linearization (`e71ed38`, the build of two references).
 `make_references.py` records what FEBio produced, with its version, build and the input's hash,
 and checks nothing.
 
