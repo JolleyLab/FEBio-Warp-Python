@@ -92,9 +92,10 @@ Conditions with relative (docs/design/constraints.md, section 4)
     state reads the ones where its steps started.
 
 Limits of this template
-    The mass of a truss follows its area and carries a gradient to it
+    The mass of a truss follows its area, and that of an invariant beam its
+    `section` (density, A, I1, I2), and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
-    system, and no density is a parameter. The C of a mass damping load
+    system, and their density is no parameter. The C of a mass damping load
     does carry a gradient. Contact with FEBio's form of the law gives a
     gradient that is off, as for one solve; use the smooth tier.
 """

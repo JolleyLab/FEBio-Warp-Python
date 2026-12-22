@@ -1,55 +1,56 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
 # SPDX-License-Identifier: Apache-2.0
-"""The files a run writes against those it reads, settled before the run."""
+"""The files of the run before a restart, so that a restart keeps them.
 
-import os
+`run` holds what it writes against these before it opens anything
+(febio_command.py, `check_files`, the one check of file names of both commands).
+"""
+
 import re
 from pathlib import Path
+
+from .output.logdata import log_file_targets
+from .output.truss_force import axial_force_path
 
 #: What `run` adds to the stem of its plot file in the name of a state file:
 #: `--dump`, the last State of a run that stopped, a time of `keep`.
 STATE_NAME = re.compile(r"(\.dump|\.failed|_state_t[-+.0-9e]+)$")
 
 
-class FileInTheWay(ValueError):
-    """A file cannot be written, or would be written over one that is read."""
-
-
-def run_before(state_file) -> dict:
-    """The files of the run that wrote a state file, that are there: its plot
-    file, log and record, by the names `run` gives them (`<stem>.dump.npz`,
-    `<stem>.failed.npz`, `<stem>_state_t<time>.npz`). Empty for another name."""
+def plot_file_before(state_file) -> Path | None:
+    """The plot file of the run that wrote a state file, there or not, by the
+    names `run` gives them (`<stem>.dump.npz`, `<stem>.failed.npz`,
+    `<stem>_state_t<time>.npz`); None for another name."""
     path = Path(state_file)
     stem, found = STATE_NAME.subn("", path.name.removesuffix(".npz"))
-    if not found:
-        return {}
-    kinds = {"the plot file": ".xplt", "the log": ".log", "the record": ".run.json"}
-    files = {f"{kind} of the run before": path.with_name(stem + suffix) for kind, suffix in kinds.items()}
-    return {what: file for what, file in files.items() if file.is_file()}
+    return path.with_name(stem + ".xplt") if found else None
 
 
-def check_files(written: dict, read: dict) -> None:
-    """Raise FileInTheWay for a run that would write over a file it reads or
-    continues, or two of its files into one, and where a file cannot be
-    written. written, read: {what the file is: its path}. Opens nothing.
+def own_name(path, plot) -> Path:
+    """The name of a data file of the run with the plot file `plot`, where the
+    name the input gives it is taken by the run before."""
+    return Path(path).with_name(f"{Path(plot).stem}_{Path(path).name}")
 
-    FEBio does not check: a plot file with the name of the input empties it."""
 
-    def same(a, b):
-        if a.resolve() == b.resolve():
-            return True
-        return a.exists() and b.exists() and a.samefile(b)  # a hard link
+def axial_force_files(model, plot) -> dict:
+    """{what: path} of the files of `--axial-force` beside a plot file."""
+    parts = [block.name for block in model.mesh.blocks if block.febio_type == "line2"]
+    return {f"the axial force of {part!r}": axial_force_path(Path(plot).with_suffix(""), part) for part in parts}
 
-    earlier = {what: Path(path) for what, path in read.items()}
-    for what, path in ((what, Path(path)) for what, path in written.items()):
-        for other, there in earlier.items():
-            if same(path, there):
-                raise FileInTheWay(f"{what} would be written over {other}: {path}. Give it another name")
-        earlier[what] = path
-        if path.is_dir():
-            raise FileInTheWay(f"{what} is a folder: {path}")
-        folder = path.absolute().parent
-        while not folder.exists():
-            folder = folder.parent
-        if not folder.is_dir() or not os.access(folder, os.W_OK):
-            raise FileInTheWay(f"{what} cannot be written: {path}")
+
+def files_of(model, plot) -> dict:
+    """{what: path} of the files a run of `model` with this plot file left,
+    those that are there. Its VTKHDF file is not among them: the caller chose
+    its name, and nothing kept it."""
+    plot = Path(plot)
+    data = [path for number, path in log_file_targets(model, plot.with_suffix(".log")).items() if number != "log"]
+    files = {
+        "the plot file": plot,
+        "the log": plot.with_suffix(".log"),
+        "the record": plot.with_suffix(".run.json"),
+        "the dump": plot.with_suffix(".dump.npz"),
+        "the last State": plot.with_suffix(".failed.npz"),
+        **{f"the data file {path.name}": path for path in [*data, *(own_name(path, plot) for path in data)]},
+        **axial_force_files(model, plot),
+    }
+    return {f"{what} of the run before": path for what, path in files.items() if path.is_file()}

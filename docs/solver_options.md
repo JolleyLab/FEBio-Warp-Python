@@ -36,6 +36,23 @@ defaults, `cudss-lazy` is exactly as before. A preset that does not list them le
 | `pattern_pad` (`--pattern-pad`) | `none`, `keep_last` | ours (the pattern cuDSS analyses) | With `cudss-lazy`: `keep_last` analyses the matrix's pattern united with its own pattern at the analysis before (zero blocks), so a contact pair that moves back finds its blocks there | `none` always; `keep_last` beside a gate, for screening | The padded blocks are zero: the same matrix, run and gradient; alone it only adds zero blocks | default `none`; supported: `keep_last`, exploration only beside a gate above 0 | Not one of the two; `keep_last` with a solver other than `cudss-lazy` | `tests/test_cudss_lazy_gate.py` |
 | `stagnation_fp64_after` (`--stagnation-fp64-after`) | unset (`2`), a whole number >= 1 | ours | With `refine="stagnation"`: the failed attempts of a time step after which its retries solve on FP64 factors; a step's last retry always does. `1`: after the first; a large value: on the last retry only | Leave unset; another value for studying where FP32 retries pay | As `refine="stagnation"` | default: unset; exploration only | Not a whole number >= 1; with a `refine` other than `stagnation` | `tests/test_cudss_lazy_gate.py`, `tests/test_cudss_refine_stagnation.py` |
 
+## Keys of a step
+
+Not of the linear solve: the tolerances and time steps of the input's analysis steps. A run file
+sets them in one step with a table `[step.N]`, N the step's `id` in the input; a flag sets them in
+every step the run solves. The order is the input, `[control]`, `[step.N]`, the flags; nothing has a
+value of its own ([run_path.md](design/run_path.md), section 2; `tests/test_runfile_steps.py`).
+
+| Key (flag) | What it sets in the step | Refused in `[step.N]` when |
+| --- | --- | --- |
+| `dtol` (`--dtol`), `etol` (`--etol`), `rtol` (`--rtol`) | The solver's tolerance; 0 switches the test off | Below 0 |
+| `dtmax` (`--dtmax`) | The time stepper's largest step | Not above 0; no time stepper, or `fixed_grid`; `dtmax` is on a load curve |
+| `dtmin`, `max_retries` | The time stepper's smallest step and its retries | Below 0; no time stepper, or `fixed_grid` |
+| `first_step` (`--first-step`) | `step_size`, with `time_steps` so that the step keeps its length | Not above 0; below `dtmin`; not the size the time stepper starts with (above `dtmax` or its load curve, `dtforce`, a must point before its end); the length is not a whole number of them; the run starts inside the step |
+
+A table is refused too for an `id` the run does not have, or a step that ends at or before the
+start. A flag passes such a step with a line, and is refused where it acts in none.
+
 ## Always on
 
 Not keys of a run: every cuDSS solve has them. The cuDSS settings are pinned before every analysis

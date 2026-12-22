@@ -12,8 +12,10 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import JUMP, command, edit_by_hand, three_steps
 
 from febio_warp.exit_codes import COMPLETED, FILE_MISSING, NOT_RUN
+from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
-from febio_warp.run_files import FileInTheWay, check_files, run_before
+from febio_warp.output.logdata import read_data_file
+from febio_warp.run_files import axial_force_files, files_of, plot_file_before
 from febio_warp.runfile import KeptStates, RunFileError, load, sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -195,24 +197,48 @@ class Kept(Folder):
         self.assertEqual({p: p.read_bytes() for p in before}, before)
         self.assertEqual(self.feb.read_text(), three_steps())
 
-    def test_check_files(self):
-        folder = self.dir / "files"
+    def test_the_data_files_of_the_run_before_are_kept(self):
+        """The input's <logfile> names two data files, which a restart in the
+        same folder writes under names of its own, with the default output
+        name and with one given; in a folder of its own it uses the input's.
+        A VTKHDF file that is there is not written over by a restart."""
+        folder = self.dir / "data"
         folder.mkdir()
-        (folder / "a").write_text("")
-        (folder / "b").hardlink_to(folder / "a")
-        check_files({"one": folder / "new" / "c", "two": folder / "new" / "d"}, {"it": folder / "a"})
-        for written, said in (
-            ({"one": folder / "b"}, "one would be written over it"),
-            ({"one": folder / "c", "two": folder / "x" / ".." / "c"}, "two would be written over one"),
-            ({"one": folder}, "one is a folder"),
-            ({"one": folder / "a" / "c"}, "one cannot be written"),
-        ):
-            with self.subTest(said), self.assertRaisesRegex(FileInTheWay, said):
-                check_files(written, {"it": folder / "a"})
+        feb = folder / "three.feb"
+        feb.write_text(three_steps())
+        names = ("hex_block_elements.txt", "hex_block_nodes.txt")
+        first = ["run", feb, "--device", DEVICE, "--vtkhdf", folder / "three.vtkhdf"]
+        self.assertEqual(command([*first, "--dump", 10]).code, COMPLETED)
+        before = {p: p.read_bytes() for p in folder.iterdir()}
+        self.assertLessEqual({folder / name for name in names}, set(before))
+        again = ["run", feb, "--device", DEVICE, "--restart", folder / "three.dump.npz"]
+        for more, stem in (((), "three.restarted"), (("-o", folder / "b.xplt"), "b")):
+            with self.subTest(stem):
+                ran = command([*again, *more])
+                self.assertEqual(ran.code, COMPLETED, ran.text)
+                self.assertNotIn("written over", ran.text)
+                for name in names:
+                    self.assertIn(f"{folder / name} is of the run before and is kept", ran.text)
+                    times = [entry[1] for entry in read_data_file(folder / f"{stem}_{name}")]
+                    self.assertGreater(min(times), 1.0)
+                # Once more the same: over its own files, and it says so.
+                self.assertRegex(command([*again, *more]).text, rf"there already, and written over: .*{stem}_hex")
+        self.assertEqual(command([*again, "-o", folder / "new" / "b.xplt"]).code, COMPLETED)
+        self.assertTrue((folder / "new" / names[0]).is_file())
+        ran = command([*again, "--vtkhdf", folder / "three.vtkhdf"])
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("three.vtkhdf is there, maybe of the run before", ran.text)
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_the_names_of_the_run_before(self):
         for name in ("s.dump.npz", "s.failed.npz", "s_state_t1e-05.npz", "s_state_t0.25.npz"):
-            (self.dir / "s.xplt").write_text("")
-            self.assertEqual(run_before(self.dir / name), {"the plot file of the run before": self.dir / "s.xplt"})
-        self.assertEqual(run_before(self.dir / "s.npz"), {})
+            self.assertEqual(plot_file_before(self.dir / name), self.dir / "s.xplt")
+        self.assertIsNone(plot_file_before(self.dir / "s.npz"))
+        # With truss parts, the files of --axial-force too.
+        model = read_feb(str(ROOT / "references" / "small_problems" / "inputs" / "ch_truss_dynamic_static_dynamic.feb"))
+        (path,) = axial_force_files(model, self.dir / "truss.xplt").values()
+        path.write_text("")
+        self.assertEqual(list(files_of(model, self.dir / "truss.xplt").values()), [path])
 
     def test_a_run_that_fails(self):
         """What it reached is kept, and the rest is listed: the error goes on."""

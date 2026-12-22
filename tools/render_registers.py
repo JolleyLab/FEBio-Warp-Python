@@ -86,7 +86,7 @@ def render_choices() -> str:
     preset = [a for a in DEFAULTS if FEBIO_WARP[a] != DEFAULTS[a]]
     lines.append("")
     lines.append(
-        f"FEBio 4.13.0, which the stored references were made with, differs from FEBio develop in {len(earlier)}: "
+        f"FEBio 4.13.0, which most stored references were made with, differs from FEBio develop in {len(earlier)}: "
         f"{_areas(earlier)}. The preset of this code differs from the defaults in {len(preset)}: {_areas(preset)}."
     )
     lines.append("")

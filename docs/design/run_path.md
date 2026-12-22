@@ -65,7 +65,7 @@ the same `run` arguments, States and counts. A `.feb` given by itself changes on
 
 | Key | Meaning | Default | Refused |
 | --- | --- | --- | --- |
-| `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, or not dividing the length; a step ended at or before the start; `first_step` in the step the start is inside |
+| `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, not dividing the length, or not the size the time stepper starts with (above `dtmax`; `dtforce`; a must point); a step ended at or before the start; `first_step` in the step the start is inside |
 | `restart_sha256` | The sha256 of the `restart` file, checked before the model is built, as `input_sha256` is | Not checked | Another digest; no `restart` |
 | `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | A time at or before the start. After the output is written (exit code 3): a time with no State. A failed run lists the times not reached |
 | `--dtol`, `--etol`, `--rtol`, `--dtmax`, `--first-step` | The `[step.N]` key in every step the run solves. A step where it cannot act is passed with a line, as `[control]` passes one | Not given | A key that acts in no step |
@@ -76,11 +76,15 @@ left out is the input's. What such a run was shown to agree with belongs to whoe
 values, not to the run file.
 
 **Order.** `[control]` (`last_step` first), `[step.N]`, then the flags, each change printed. One
-function, `runfile.apply(model, run_file, flags)`, does this for `run`, the sweep and any command
-over `run`.
+function, `runfile.apply(model, run_file, flags, start=...)`, does this for `run`, the sweep (whose
+`--tol` is its flag) and any command over `run`; `start`, the state file, says which steps are
+passed, read before the model is built. `tests/test_runfile_steps.py`, which also holds a run file
+without these keys to `apply_control` alone.
 
 **With `fixed_grid`** no step has a time stepper: `dtol`, `etol` and `rtol` act, `first_step` sets
-the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is today.
+the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is. The sweep
+removes the time steppers itself, so there these keys of the file are left out with a line
+(`tests/test_runfile_steps.py`, `Sweep`).
 
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
@@ -90,7 +94,11 @@ says that one is not checked. `keep` writes
 each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
 made to meet the times. A completed run that has no State at one of them ends with exit code 3, its
 output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
-reads, those of the run that wrote its start included (`run_files.py`). `tests/test_runfile_start.py`.
+reads (`check_files` of `febio_command.py`, for both commands). A restart keeps the files of the run
+that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
+plot file, log or axial force file would be one of them, or its VTKHDF file is there already, and a
+data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
+is there and written over by a restart is named. `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
 reasons; none means allowed:

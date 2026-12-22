@@ -15,7 +15,7 @@ template: one unit hex8, `neo-Hookean`, symmetry conditions on three faces and a
 follower pressure on the top face. Its solution is homogeneous and has a closed
 form (see `tests/test_run_path_pressure.py`). Its FEBio results in `febio/` are
 from FEBio 4.13.0 built from source at commit `e4df3f8` by
-`tools/build_febio.sh` (same options as below). That build reproduces the
+an earlier `tools/build_febio.sh`, without MKL (same options as below). That build reproduces the
 stored results of `hex8_neo_hookean.feb` exactly. FEBio's log reports 7, 9, 11
 and 13 reformations for the four load steps.
 

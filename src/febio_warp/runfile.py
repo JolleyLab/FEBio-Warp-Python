@@ -36,10 +36,20 @@ A run file is TOML::
     fixed_grid = true  # the time steppers removed: the input's step size throughout
     last_step = 1  # the run ends with this analysis step of the input
 
+    [step.2]  # in the input's analysis step of id 2 only, after [control]
+    first_step = 0.02  # its step size, its length unchanged
+    dtmax = 0.04
+
 The linear solve goes by precedence: the physics preset, then the linear
 preset, then `linear_solver`, `factor_dtype`, `refine`, `pivot`, `symmetric`, `analysis_gate`,
 `pattern_pad`, `stagnation_fp64_after` and a `contact_pattern` of [choices] given by themselves; at each level the command line comes first
 (analysis/choices.py, linear_settings). Every key: docs/solver_options.md.
+
+`[step.N]` has the keys of STEP_KEYS (`read_step_tables`), N the `id` of the
+step in the input, which the log prints. The order is [control], [step.N],
+then the command line's `--dtol`, `--etol`, `--rtol`, `--dtmax` and
+`--first-step`, which act in every step the run solves (`apply`). It is the
+input edited by hand: nothing here has a value of its own.
 
 A file names nothing else (the smoothing lengths of the command line
 have no key): an unknown key is an error, every choice is
@@ -57,12 +67,15 @@ A missing file raises with where to put it; `input_sha256` is checked.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import tomllib
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .first_step import first_size, step_length
 from .model.model import Record
 
 #: The prefix of an input of the FEBio model repository.
@@ -91,12 +104,25 @@ KEYS = {
     "reference",
     "choices",
     "control",
+    "step",
     "dump",
     "restart",
     "restart_sha256",
     "keep",
 }
 CONTROL_KEYS = {"dtol", "etol", "dtmax", "fixed_grid", "last_step"}
+#: The keys of a [step.N] table, and where each acts in the step's Control.
+STEP_KEYS = {
+    "dtol": "solver",
+    "etol": "solver",
+    "rtol": "solver",
+    "dtmax": "time_stepper",
+    "dtmin": "time_stepper",
+    "max_retries": "time_stepper",
+    "first_step": "control",
+}
+#: The keys of STEP_KEYS the command line has a flag for (`--first-step`).
+STEP_FLAGS = ("dtol", "etol", "rtol", "dtmax", "first_step")
 
 
 class RunFileError(ValueError):
@@ -132,6 +158,8 @@ class RunFile:
     output: Path | None = None
     reference: Path | None = None
     control: dict = field(default_factory=dict)
+    #: The [step.N] tables, by the step's id in the input.
+    steps: dict = field(default_factory=dict)
     #: --dump: the stride, or None; --restart: the State file, or None.
     dump: int | None = None
     restart: Path | None = None
@@ -267,6 +295,49 @@ def _read_keep(path, times) -> list:
     return [float(t) for t in times]
 
 
+def check_step_value(name: str, value, where: str) -> None:
+    """Raise RunFileError unless `value` is one the step key `name` takes:
+    `max_retries` a whole number from 0, `dtmax` and `first_step` above 0,
+    the others 0 or more (a tolerance of 0 switches its test off, as in the
+    input). `where` is what the message calls the key's place."""
+    said = f"{where}{name} = {value!r}"
+    if name == "max_retries":
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise RunFileError(f"{said}: a whole number, 0 or more")
+        return
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise RunFileError(f"{said}: must be a number, and finite")
+    if name in ("dtmax", "first_step") and not value > 0:
+        raise RunFileError(f"{said}: must be above zero")
+    if value < 0:
+        raise RunFileError(f"{said}: must be zero or more")
+
+
+def read_step_tables(data, fixed_grid: bool = False) -> dict:
+    """The [step.N] tables of a run file, checked, by the step's id: N a
+    whole number without a leading zero, the keys of STEP_KEYS, the values
+    in range (`check_step_value`), and no key of the time stepper beside
+    [control] `fixed_grid`, which removes it. Whether the input has the
+    steps is asked when they are applied (`apply`)."""
+    if not isinstance(data, dict):
+        raise RunFileError("step: give tables [step.N], N the id of a step in the input")
+    tables = {}
+    for key, table in data.items():
+        if not (key.isascii() and key.isdigit()) or not isinstance(table, dict):
+            raise RunFileError(f"step.{key}: give tables [step.N], N the id of a step in the input (a whole number)")
+        if str(int(key)) != key:
+            raise RunFileError(f"step.{key}: write the step's id as {int(key)}, with no leading zero")
+        unknown = set(table) - set(STEP_KEYS)
+        if unknown:
+            raise RunFileError(f"unknown [step.{key}] keys {sorted(unknown)}; [step.N] has {sorted(STEP_KEYS)}")
+        for name, value in table.items():
+            check_step_value(name, value, f"[step.{key}] ")
+            if fixed_grid and STEP_KEYS[name] == "time_stepper":
+                raise RunFileError(f"[step.{key}] {name} has no effect with fixed_grid (no time stepper)")
+        tables[int(key)] = dict(table)
+    return dict(sorted(tables.items()))
+
+
 def load(path) -> RunFile:
     """Read and check a run file (the module docstring)."""
     from .analysis.choices import CHOICES, PRESETS, linear_preset_names
@@ -359,6 +430,10 @@ def load(path) -> RunFile:
         raise RunFileError(f"{path}: [control] last_step must be a whole number from 1")
     if control.get("fixed_grid") and "dtmax" in control:
         raise RunFileError(f"{path}: [control] dtmax has no effect with fixed_grid (no time stepper)")
+    try:
+        steps = read_step_tables(data.get("step", {}), bool(control.get("fixed_grid")))
+    except RunFileError as err:
+        raise RunFileError(f"{path}: {err}") from err
     dump = data.get("dump")
     if dump is not None:
         if dump is True:
@@ -397,6 +472,7 @@ def load(path) -> RunFile:
         output=(base / output).resolve() if output else None,
         reference=reference,
         control=control,
+        steps=steps,
         dump=dump,
         restart=restart,
         restart_sha256=data.get("restart_sha256"),
@@ -443,6 +519,158 @@ def apply_control(model, control: dict) -> list:
             said.append(f"{where}: dtmax = {control['dtmax']!r}")
     if "dtmax" in control and not any(line.endswith(f"dtmax = {control['dtmax']!r}") for line in said):
         said.append("dtmax: no step of the input has a time stepper; nothing changed")
+    return said
+
+
+def start_of(path) -> dict | None:
+    """Where the State in a state file stands (io/state_file.py), read
+    without a system: the index of its step, its time, the end of that step
+    and the time steps completed in it. None for a file that does not say
+    (`read_state` refuses it later, with the reason)."""
+    import numpy as np
+
+    try:
+        with np.load(path, allow_pickle=False) as file:
+            meta = json.loads(str(file["meta"]))
+        record = meta["restart"]
+        return {
+            "step": int(meta["step"]),
+            "time": float(meta["time"]),
+            "step_end": float(record["step_end"]),
+            "completed": int(record["completed"]),
+        }
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return None
+
+
+def _why_not(model, index: int, name: str, value, start: dict | None) -> str | None:
+    """Why the step key `name` cannot act in the step of place `index`, or None."""
+    step = model.steps[index]
+    if start is not None and index <= start["step"]:
+        end = start["step_end"]
+        if index < start["step"] or end - start["time"] <= 1e-12 * max(1.0, abs(end)):
+            return f"the run starts at time {start['time']:g}, at or after the end of the step"
+        if name == "first_step" and start["completed"] > 0:
+            return f"the run starts inside the step, at time {start['time']:g}, and goes on with that State's time step"
+    stepper = step.control.child("time_stepper")
+    if STEP_KEYS[name] == "time_stepper" and stepper is None:
+        return "the step has no time stepper"
+    if name == "dtmax":
+        current = stepper.child("dtmax")
+        if current is not None and "lc" in current.attrs:
+            return "dtmax has a load curve (must points) in the input, which it would drop"
+    if name == "first_step":
+        dtmin = float(stepper.get("dtmin", 0.0)) if stepper is not None else 0.0
+        if value < dtmin:
+            return f"it is below the step's dtmin {dtmin:g}"
+        length = step_length(step)
+        count = round(length / value)
+        if count < 1 or abs(count * value - length) > 1e-9 * max(1.0, length):
+            return f"the length of the step, {length:g}, is not a whole number of them"
+        size = first_size(model, index, value, _after(start))
+        if not _same_size(size, value):
+            return f"the time stepper starts the step with {size:g} ({_what_sets(stepper)})"
+    return None
+
+
+def _after(start: dict | None):
+    """The `after` of first_step.py for a start (`start_of`)."""
+    return None if start is None else (start["step"], start["step_end"])
+
+
+def _same_size(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * abs(b)
+
+
+def _what_sets(stepper) -> str:
+    """What of a time stepper can set the first size, for a message."""
+    dtmax = stepper.child("dtmax")
+    curve = dtmax is not None and "lc" in dtmax.attrs
+    limit = "the load curve of its dtmax, or a must point of it" if curve else f"dtmax {stepper.get('dtmax', 0.1):g}"
+    return limit + (", taken as it is by dtforce" if stepper.get("dtforce", 0) else "")
+
+
+def _set_step_key(step, name: str, value) -> str:
+    """Set one step key in the step's Control; the line that says so."""
+    where = f"step {step.id}" + (f" ({step.name})" if step.name else "")
+    control = step.control
+    if name == "first_step":
+        length = step_length(step)
+        count = round(length / value)
+        control.set("time_steps", count)
+        control.set("step_size", float(value))
+        return f"{where}: first_step = {value!r} ({count} time steps of it, length {length:g})"
+    record = control.child(STEP_KEYS[name])
+    if record is None:
+        record = control.set(STEP_KEYS[name], None)
+    record.set(name, value if name == "max_retries" else float(value))
+    return f"{where}: {name} = {value!r}"
+
+
+def apply(model, run_file: RunFile | None = None, flags: dict | None = None, start=None) -> list:
+    """Set what a run file and the command line say of the steps, in every
+    step of `model` (in place), in this order: [control] (`apply_control`,
+    `last_step` first), [step.N], then `flags`. The one way to it: `run`,
+    the gradient sweep and any command over `run` call this. Without
+    [step.N] and flags it is `apply_control` alone.
+
+    Args:
+        model: The input as read.
+        run_file: The run file, or None (an input given by itself).
+        flags: Values of STEP_FLAGS given over every step the run solves;
+            None values are left out.
+        start: The state file the run continues from, if any: a step it has
+            passed is not one the run solves.
+
+    Returns what was changed, one line per change, for the run to print.
+
+    Raises RunFileError for a [step.N] that would not act (`_why_not`, or no
+    step of that id), and for a flag that acts in no step. A step in which a
+    flag cannot act is passed, with a line. A `--dtmax` below a table's
+    `first_step` comes over it, which is said with the size taken.
+    """
+    said, asked = [], {}
+    place = start_of(start) if start is not None else None
+    if run_file is not None:
+        said += [f"Run file [control]: {line}" for line in apply_control(model, run_file.control)]
+        index = {step.id: i for i, step in enumerate(model.steps)}
+        for n, table in run_file.steps.items():
+            if n not in index:
+                raise RunFileError(f"[step.{n}]: the run has no step of id {n}; it has {sorted(index)}")
+            # first_step last: it is held against the dtmin and dtmax of the same table.
+            for name in sorted(table, key=lambda key: key == "first_step"):
+                why = _why_not(model, index[n], name, table[name], place)
+                if why is not None:
+                    raise RunFileError(f"[step.{n}] {name} = {table[name]!r} would not act: {why}")
+                said.append(f"Run file [step.{n}]: {_set_step_key(model.steps[index[n]], name, table[name])}")
+                if name == "first_step":
+                    asked[index[n]] = table[name]
+    for name, value in (flags or {}).items():
+        if value is None:
+            continue
+        flag = "--" + name.replace("_", "-")
+        if name not in STEP_FLAGS:
+            raise RunFileError(f"{flag}: not a step key of the command line; they are {list(STEP_FLAGS)}")
+        check_step_value(name, value, "command line: ")
+        passed = []
+        for i, step in enumerate(model.steps):
+            why = _why_not(model, i, name, value, place)
+            if why is None:
+                said.append(f"Command line: {_set_step_key(step, name, value)}")
+                if name == "first_step":
+                    asked.pop(i, None)
+            else:
+                passed.append(f"step {step.id}: {flag} not used ({why})")
+        if len(passed) == len(model.steps):
+            raise RunFileError(f"{flag} {value:g} acts in no step of the run: " + "; ".join(passed))
+        said += [f"Command line: {line}" for line in passed]
+    for i, value in asked.items():
+        size = first_size(model, i, after=_after(place))
+        if not _same_size(size, value):
+            said.append(
+                f"Command line: step {model.steps[i].id}: --dtmax takes the place of first_step = {value!r} of the "
+                f"run file: the first time step is {size:g}"
+            )
     return said
 
 
