@@ -93,7 +93,7 @@ from ..materials.discrete import SUPERELASTIC_BEAM, resolve_superelastic_law
 from ..materials.febio import MaterialIssue, bind_material, with_element_axes
 from ..model.activity import records_and_steps
 from ..output.logdata import exact_eigen, symmetric_components
-from ..results import Results, StateResult, StepCounts
+from ..results import PlotStride, Results, StateResult, StepCounts
 from ..solvers.linear.warp_linear import (
     CUDSS_METHODS,
     check_available,
@@ -2299,6 +2299,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
     state = None
     time = 0.0
     linear_solver = asked_solver
+    plot_stride = PlotStride()
 
     def converged(state, kept):
         """A converged State with its restart record: the last one, kept if
@@ -2340,6 +2341,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
         eps = tend * 1e-12
         plot_level = str(control.get("plot_level", "PLOT_MAJOR_ITRS")).strip()
         output_level = str(control.get("output_level", "OUTPUT_MAJOR_ITRS")).strip()
+        plot_stride.start_step(control)
         must_only = plot_level == "PLOT_MUST_POINTS"
         last_step = index == len(model.steps) - 1
         stepper = control.child("time_stepper")
@@ -2548,6 +2550,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             completed += 1
             counts.time_steps += 1
             results.iterations.append(iterations)
+            plot_stride.time_step_converged()
             # Which states go to the plot file and to the log, by the levels
             # of this step (FEBioModel::WritePlot and WriteData). The step's
             # end is CB_STEP_SOLVED; the run's end is CB_SOLVED, which reads
@@ -2573,6 +2576,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
                 out = collect(system, state, iterations=iterations)
                 out.time_step = completed
                 if plot_out:
+                    plot_stride.add(out, completed, controller is not None and at_must)
                     results.states.append(out)
                 if log_out:
                     results.log_states.append(out)

@@ -53,9 +53,16 @@ zero and the must points.
 `tools/suite_scoreboard.py`. `tests/test_output_levels.py` compares the `bk_levels_*` cases of
 `generate_tpvr_readers.py` (readers for the model repository's project 152 inputs) with FEBio.
 
-FEBio applies `plot_range` (`FEBioModel::Write`) only to a step without a time stepper. All states
-are kept here, so the coverage report marks a range as without effect beside a time stepper and
-refuses one FEBio would apply (`tests/test_plot_range.py`).
+`plot_stride` is followed where the plot file is written (`results.py`, `PlotStride`;
+`Results.plotted`): with `PLOT_MAJOR_ITRS`, converged time step n of an analysis step is written when
+`(n - nmin) % plot_stride` is 0, `nmin` the first number of `plot_range`, or when it is a must point;
+the last state of a run is always written, the end of an earlier step only by the rule (a run that
+fails: [deviations.md](deviations.md), row 8u).
+`Results.states`, the VTKHDF file and the log keep every state (`tests/test_plot_stride.py`).
+
+FEBio applies `plot_range` (`FEBioModel::WritePlot`) only to a step without a time stepper. The
+coverage report marks a range as without effect beside a time stepper and refuses one FEBio would
+apply (`tests/test_plot_range.py`).
 
 ### 3.1 Plot variables
 
@@ -352,7 +359,7 @@ separately converged solutions for log data.
 | `test_output_registry.py` | Types and formats; `vo_fold_with_chords` |
 | `test_valve_outputs.py` | Mesh section and the closure's variables on `vo_fold_with_chords`; `truss stretch`; `co62` (needs the suite); VTKHDF |
 | `test_log_data.py` | Data files, log records, formats, the command line |
-| `test_output_levels.py`, `test_plot_range.py` | Section 3.0 |
+| `test_output_levels.py`, `test_plot_range.py`, `test_plot_stride.py` | Section 3.0 |
 | `test_surface_reaction_force.py` | `bk_surface_reaction_force` |
 | `test_shell_energy.py` | Section 3.6 |
 | `test_clip_outputs.py` | Section 3.7 |
