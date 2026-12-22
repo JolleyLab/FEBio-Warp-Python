@@ -164,21 +164,34 @@ def process(argv, log, limit, env, on_line=None) -> dict:
     """Run argv with its output in the file `log`, for at most `limit`
     seconds. `on_line(line, child)` sees every line. Returns the status
     ("completed", "failed" or "time limit"), the seconds, the exit code, the
-    reason of a failure and the time of the last converged time step."""
+    reason of a failure and the time of the last converged time step. A
+    SIGTERM or an interrupt stops the child too, and this process once the
+    child has ended: a run left alive would write into a cell made again."""
     start = time.perf_counter()
-    late = threading.Event()
-    with open(log, "w") as out:
-        child = subprocess.Popen(
-            [str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=ROOT
-        )
+    late, ended = threading.Event(), threading.Event()
+    child = None
 
-        def stop():
-            late.set()
+    def terminated(*_):
+        ended.set()
+        if child is not None:
             child.kill()
 
-        timer = threading.Timer(limit, stop)
-        timer.start()
+    before = signal.signal(signal.SIGTERM, terminated)
+    with open(log, "w") as out:
+        timer = None
         try:
+            child = subprocess.Popen(
+                [str(a) for a in argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=ROOT
+            )
+            if ended.is_set():  # the signal came before `child` was set
+                child.kill()
+
+            def stop():
+                late.set()
+                child.kill()
+
+            timer = threading.Timer(limit, stop)
+            timer.start()
             for line in child.stdout:
                 out.write(line)
                 out.flush()
@@ -187,9 +200,14 @@ def process(argv, log, limit, env, on_line=None) -> dict:
             child.stdout.close()
             code = child.wait()
         finally:
-            timer.cancel()
-            if child.poll() is None:  # the queue was stopped: its run goes with it
+            if timer is not None:
+                timer.cancel()
+            if child is not None and child.poll() is None:  # the queue was stopped: its run goes with it
                 child.kill()
+                child.wait()
+            signal.signal(signal.SIGTERM, before)
+    if ended.is_set():
+        raise SystemExit(128 + signal.SIGTERM)
     text = pathlib.Path(log).read_text()
     result = {"status": "completed", "seconds": round(time.perf_counter() - start, 1), "exit": code}
     if late.is_set():
@@ -465,6 +483,8 @@ class Matrix:
         why = self.none_completed(name)
         if why:
             return {"status": "not run", "reason": why}
+        for phase in ("full", "continued"):  # `kill` compares with "full": none is left from an earlier making
+            (folder / f"{phase}.told.json").unlink(missing_ok=True)
         for phase in ("full", "continued"):
             done = self.child(phase, name, folder, self.limit(name))
             if done["status"] != "completed":
@@ -818,16 +838,25 @@ def table(folders) -> dict:
     }
 
 
-def write_record(path, record: dict) -> None:
-    """Write the record, over an earlier one of this tool and no other file."""
+def write_record(path, record: dict, drop: bool = False) -> None:
+    """Write the record, over an earlier one of this tool and no other file,
+    and over one with cells that `record` has not only where `drop` says so."""
     path = pathlib.Path(path)
     if path.exists():
         try:
-            mine = json.loads(path.read_text())["about"].startswith(ABOUT)
+            old = json.loads(path.read_text())
+            mine = old["about"].startswith(ABOUT)
+            cells = [(name, column) for name, row in old["rows"].items() for column in row]
         except (ValueError, KeyError, TypeError, AttributeError):
             mine = False
         if not mine:
             raise SystemExit(f"application_matrix: {path} is not a record of this tool; it is kept")
+        lost = [f"{name} {column}" for name, column in cells if column not in record["rows"].get(name, {})]
+        if lost and not drop:
+            raise SystemExit(
+                f"application_matrix: {path} is kept: it has cells the folders have not (--drop to lose them): "
+                + ", ".join(lost)
+            )
     path.write_text(json.dumps(record, indent=1) + "\n")
 
 
@@ -846,14 +875,15 @@ def main(argv=None) -> int:
     r.add_argument("--limit-scale", type=float, default=1.0, help="multiplies every time limit")
     t = sub.add_parser("table", help="the cells of one or more OUTDIRs, as Markdown and JSON")
     t.add_argument("out", nargs="+")
-    t.add_argument("--json")
+    t.add_argument("--json", help="write the record here; an earlier one that has more cells is kept")
+    t.add_argument("--drop", action="store_true", help="with --json: write it although cells are lost")
     args = parser.parse_args(argv)
     if args.command == "run":
         Matrix(args.out, args.device, args.limit_scale).run(args.row or list(ROWS), args.column or COLUMNS)
         return 0
     record = table(args.out)
     if args.json:
-        write_record(args.json, record)
+        write_record(args.json, record, args.drop)
     print("| Row | " + " | ".join(COLUMNS) + " |\n" + "| --- " * (len(COLUMNS) + 1) + "|")
     for name, cells in record["rows"].items():
         print(f"| {name} | " + " | ".join(short(c, cells[c]) if c in cells else "" for c in COLUMNS) + " |")

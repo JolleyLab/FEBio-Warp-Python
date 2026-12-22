@@ -220,16 +220,19 @@ area), `closure_jacobian.py` (forward sweep over the rest lengths) and `fit_chor
 fit of rest lengths to a closed shape) run on the closure with the smooth form
 ([sensitivity.md](sensitivity.md), sections 11 and 13). The gradient of a contact output at the end
 time needs a check in the time step before it is used: on `P2Prolapse_Mitral` with a fixed grid of
-408 time steps and `dtol` 1e-8, halving the steps moved the reverse sweep's gradient of the contact
+408 time steps and `dtol` 1e-8 (Quadro RTX 8000), halving the steps moved the reverse sweep's gradient of the contact
 area (p dJ/dp) from 7.4 to 12.5 in the pressure and from -69.0 to -64.5 in a chord's rest length,
 and the area itself by 0.01 %. No difference was taken at the halved steps, and these runs are not
 in the record below, whose gradients are at the input's own time stepper and tolerances.
 `tools/time_applications.py` times `Parametric_Mitral`, `P2Prolapse_Mitral`, `Dilation_Mitral` and a
-small device input for the pin gate ([compatibility](../compatibility.md#version-policy)). `tools/application_matrix.py` runs the
-six inputs of projects 134 and 153, two device inputs and a patch forward, three times, restarted and
-killed; its record is `references/febio_suite/application_matrix.json`. On the `febio_warp` preset
-`Patient_Mitral` stops at time 0.0066 of 0.02 (a node moves more than `R_out` in one iterate at the
-last retry); the other five reach the end.
+small device input for the pin gate ([compatibility](../compatibility.md#version-policy)).
+`tools/application_matrix.py` runs the six inputs of projects 134 and 153, two device inputs and a
+patch forward, three times, restarted and killed; its record is
+`references/febio_suite/application_matrix.json`. On the `febio_warp` preset `Patient_Mitral` stops
+at time 0.0066 of 0.02 (a node moves more than `R_out` in one iterate at the last retry); the other
+five reach the end. Restarted after a kill, two of the eight inputs that finish end more than 1e-12
+from the uninterrupted run: project 152 (2.5e-12, within the spread of its repeats) and
+`Parametric_Tricuspid` (2.2e-8, four times that spread, cause not known).
 
 ## 7. The clip input against FEBio
 

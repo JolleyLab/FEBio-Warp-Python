@@ -4,7 +4,8 @@
 queue of long runs safe to leave.
 
     process     a process that passes its time limit, fails or is killed
-                gives a result with its reason and the time it reached
+                gives a result with its reason and the time it reached,
+                and a queue that is ended takes its run with it
     cells       a cell that is there is not run again, a column that raises
                 is a cell, and a compiled kernel means a second timed run
     compare     the difference, the counts and item 5 of the GPU rule
@@ -16,6 +17,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -60,6 +63,23 @@ class Process(Folder):
     def test_a_line_can_kill_it(self):
         out = self.result(STEP + "import time; time.sleep(60)", on_line=lambda line, child: child.kill())
         self.assertEqual((out["status"], out["exit"]), ("failed", -9))
+
+    def test_sigterm_ends_the_child_too(self):
+        """The queue in a process of its own, its run a child that sleeps."""
+        child = "import os, time; print(os.getpid(), flush=True); time.sleep(120)"
+        queue = f"""
+import os, sys
+sys.path.insert(0, {str(TOOL.parent)!r})
+import application_matrix as tool
+tool.process([sys.executable, "-c", {child!r}], {str(self.where / "log")!r}, 100, dict(os.environ),
+             lambda line, child: print(line, end="", flush=True))
+"""
+        with subprocess.Popen([sys.executable, "-c", queue], stdout=subprocess.PIPE, text=True) as running:
+            pid = int(running.stdout.readline())
+            running.terminate()
+            self.assertEqual(running.wait(timeout=30), 128 + signal.SIGTERM)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 class Cells(Folder):
@@ -167,6 +187,29 @@ class Cells(Folder):
         ):
             out = self.matrix.restart(ROW, self.where / ROW)
         self.assertEqual((out["status"], out["reason"]), ("stopped", "continued: ended at time 1.5 of 2"))
+
+    def test_no_kill_against_the_full_run_of_an_earlier_restart(self):
+        self.matrix.write(self.folder("lazy.json"), {"status": "completed"})
+        self.matrix.write(self.folder("full.told.json"), {"times": [2.0], "iterations": [3], "middle": 1})
+        failed = {"status": "failed", "reason": "no convergence"}
+        with (
+            mock.patch.object(self.matrix, "child", return_value=failed),
+            mock.patch.object(tool, "process", side_effect=AssertionError("a run was started")),
+        ):
+            self.assertEqual(self.matrix.cell(ROW, "restart")["status"], "failed")
+            self.assertEqual(self.matrix.cell(ROW, "kill")["status"], "not run")
+
+    def test_a_record_with_more_cells_is_kept(self):
+        path = self.where / "record.json"
+        cell = {"status": "completed"}
+        more = {"about": tool.ABOUT, "rows": {ROW: {"lazy": cell, "kill": cell}, "Patient_Mitral": {"lazy": cell}}}
+        fewer = {"about": tool.ABOUT, "rows": {ROW: {"lazy": cell}}}
+        tool.write_record(path, more)
+        with self.assertRaisesRegex(SystemExit, f"{ROW} kill, Patient_Mitral lazy"):
+            tool.write_record(path, fewer)
+        self.assertEqual(json.loads(path.read_text()), more)
+        tool.write_record(path, fewer, drop=True)
+        self.assertEqual(json.loads(path.read_text()), fewer)
 
     def test_only_a_record_of_this_tool_is_written_over(self):
         path = self.where / "record.json"
