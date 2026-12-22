@@ -185,22 +185,25 @@ class PlotStride:
     if the stride left it out; the end of an earlier step is not. The other
     plot levels do not read the stride.
 
-    The last state added is marked as written until another follows it, or
-    another step starts, so that the marks are those of a run that ends now:
-    a partial plot file (`--dump`, a run that fails) has its last state.
+    The last state added is marked as written until another time step
+    converges, also one of a later step, so that the marks are those of a run
+    that ends now: a partial plot file (`--dump`, a run that fails) has its
+    last converged state.
     """
 
     def __init__(self):
         self.held = None  # the last state, if only its place writes it
 
-    def _drop_held(self):
+    def time_step_converged(self):
+        """A time step converged, whether the levels write it or not: the
+        state before it is no longer the last one."""
         if self.held is not None:
             self.held.plotted = False
             self.held = None
 
     def start_step(self, control):
-        """A new analysis step, with the Record of its <Control>."""
-        self._drop_held()
+        """A new analysis step, with the Record of its <Control>.
+        The last state stays held: this step may fail before it has one."""
         level = str(control.get("plot_level", "PLOT_MAJOR_ITRS")).strip()
         self.stride = int(control.get("plot_stride", 1)) if level == "PLOT_MAJOR_ITRS" else 1
         nmin = int(np.atleast_1d(control.get("plot_range", 0))[0])
@@ -208,7 +211,7 @@ class PlotStride:
 
     def add(self, state, completed: int, must_point: bool):
         """A state of the step, after `completed` converged time steps."""
-        self._drop_held()
+        self.time_step_converged()
         if (completed - self.nmin) % self.stride != 0 and not must_point:
             self.held = state
 

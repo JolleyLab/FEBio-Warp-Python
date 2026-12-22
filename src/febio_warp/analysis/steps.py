@@ -2550,6 +2550,7 @@ def _run_steps(system, model, results, states, run_state, resumed, start, on_sta
             completed += 1
             counts.time_steps += 1
             results.iterations.append(iterations)
+            plot_stride.time_step_converged()
             # Which states go to the plot file and to the log, by the levels
             # of this step (FEBioModel::WritePlot and WriteData). The step's
             # end is CB_STEP_SOLVED; the run's end is CB_SOLVED, which reads

@@ -20,11 +20,13 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
-from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.analysis.steps import build_system, inspect_model, run, solve_step
+from febio_warp.assembly.system import SolveError
 from febio_warp.io import read_feb, read_xplt, write_xplt
 from febio_warp.model import Record
 from febio_warp.results import PlotStride, Results, StateResult
@@ -73,8 +75,9 @@ class AgainstFebio(unittest.TestCase):
         self.assertEqual(len(results.states), 17)
         np.testing.assert_allclose(written(model, results).times, results.times, rtol=0, atol=1e-6)
 
-    def stopped(self, after):
-        """The results of a run stopped after `after` converged time steps."""
+    def stopped(self, after, plot_level="PLOT_MAJOR_ITRS"):
+        """The results of a run stopped after `after` converged time steps;
+        plot_level is that of step 2."""
         done = []
 
         def stop(state):
@@ -83,6 +86,7 @@ class AgainstFebio(unittest.TestCase):
                 raise KeyboardInterrupt
 
         model = model_of()
+        model.steps[1].control.set("plot_level", plot_level)
         with self.assertRaises(KeyboardInterrupt) as caught:
             run(build_system(model, device=DEVICE), on_state=stop)
         return model, caught.exception.results
@@ -95,6 +99,33 @@ class AgainstFebio(unittest.TestCase):
         np.testing.assert_allclose(written(model, results).times, results.times[[0, 2, 4, 5, 7]], rtol=0, atol=1e-6)
         model, results = self.stopped(11)
         np.testing.assert_allclose(written(model, results).times, results.times[[0, 2, 4, 5, 8, 11]], rtol=0, atol=1e-6)
+
+    def test_a_later_step_that_fails_before_its_first_time_step(self):
+        """The last converged state is then the end of step 1, which the
+        stride leaves out."""
+
+        def solve(system, state, time, *arguments):
+            if time > 1.0 + 1e-9:
+                raise SolveError("made to fail")
+            return solve_step(system, state, time, *arguments)
+
+        for level in ("PLOT_MAJOR_ITRS", "PLOT_FINAL"):
+            with self.subTest(level), mock.patch("febio_warp.analysis.steps.solve_step", side_effect=solve):
+                model = model_of()
+                model.steps[1].control.set("plot_level", level)
+                with self.assertRaises(SolveError) as caught:
+                    run(build_system(model, device=DEVICE))
+                results = caught.exception.results
+                self.assertEqual((results.times[-1], len(results.states)), (caught.exception.state.time, 11))
+                np.testing.assert_allclose(
+                    written(model, results).times, results.times[[0, 2, 4, 5, 8, 10]], rtol=0, atol=1e-6
+                )
+
+    def test_a_later_step_whose_level_does_not_write_its_time_step(self):
+        """The end of step 1 is not the last converged state either."""
+        model, results = self.stopped(11, plot_level="PLOT_FINAL")
+        self.assertEqual(len(results.states), 11)
+        np.testing.assert_allclose(written(model, results).times, results.times[[0, 2, 4, 5, 8]], rtol=0, atol=1e-6)
 
     def test_the_single_step_runner(self):
         from febio_warp.analysis.static import run as run_single
