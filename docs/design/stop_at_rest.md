@@ -83,8 +83,8 @@ against (c)'s.
 
 ## 5. Tests proposed
 
-`tests/test_settled_state.py`, small generated inputs with FEBio references. The FEBio inputs have
-no contact; contact is covered in this code alone, with the smooth form, on the closure:
+`tests/test_settled_state.py`, small generated inputs with FEBio references. An input with
+contact is run in FEBio develop, against `contact="febio-dev"`; the closure keeps the smooth form:
 
 1. One hex8 with mass damping and a step load, not settled at its end time. The check against the
    closed-form distance. The written (b) and (c) inputs run by FEBio and by this code: end
