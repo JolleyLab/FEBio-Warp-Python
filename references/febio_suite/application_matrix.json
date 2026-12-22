@@ -1,0 +1,2767 @@
+{
+ "about": "tools/application_matrix.py: what each column is, and how a difference is taken. A record, not a gate: a run that stopped or was refused is a result.",
+ "rows": {
+  "tv_small_deploy": {
+   "forward": {
+    "status": "completed",
+    "seconds": 13.9,
+    "exit": 0,
+    "wall": 11.42,
+    "steps": 210,
+    "iterations": 460,
+    "reformations": 460,
+    "factorizations": 460,
+    "back_solves": 460,
+    "failed_steps": 0,
+    "analyses": 121,
+    "seconds_analysis": 2.09,
+    "end_time": 2.9999999999999787,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.0635,
+     0.0605
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 197.2,
+     "exit": 0,
+     "wall": 176.84,
+     "steps": 210,
+     "iterations": 460,
+     "reformations": 460,
+     "factorizations": 460,
+     "back_solves": 460,
+     "failed_steps": 0,
+     "analyses": 121,
+     "seconds_analysis": 2.19,
+     "end_time": 2.9999999999999787,
+     "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+     "linear_preset": "fp64",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.0045,
+      0.0635
+     ],
+     "kernels_compiled": 70
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0045,
+    "host_load_after": 0.0605
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 12.5,
+    "exit": 0,
+    "wall": 10.01,
+    "steps": 210,
+    "iterations": 460,
+    "reformations": 460,
+    "factorizations": 460,
+    "back_solves": 460,
+    "failed_steps": 0,
+    "analyses": 3,
+    "seconds_analysis": 0.1,
+    "end_time": 2.9999999999999787,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.0635,
+     0.0615
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 22.7,
+     "exit": 0,
+     "wall": 20.18,
+     "steps": 210,
+     "iterations": 460,
+     "reformations": 460,
+     "factorizations": 460,
+     "back_solves": 460,
+     "failed_steps": 0,
+     "analyses": 3,
+     "seconds_analysis": 0.11,
+     "end_time": 2.9999999999999787,
+     "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+     "linear_preset": "fp64-lazy",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.0605,
+      0.0635
+     ],
+     "kernels_compiled": 28
+    },
+    "against_forward": {
+     "difference": 1.225654149869677e-14,
+     "stress_difference": 1.6694633916436475e-08,
+     "iterations": [
+      460,
+      460
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0605,
+    "host_load_after": 0.0615
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 1.6378696711263025e-14,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 9.55790388620349e-15,
+      "stress_difference": 2.4141827533334388e-08,
+      "iterations": [
+       460,
+       460
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 1.6378696711263025e-14,
+      "stress_difference": 1.9287711951798112e-08,
+      "iterations": [
+       460,
+       460
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 1.2597306329602244e-14,
+      "stress_difference": 1.8840473754494003e-08,
+      "iterations": [
+       460,
+       460
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 12.5,
+      "exit": 0,
+      "wall": 10.01,
+      "steps": 210,
+      "iterations": 460,
+      "reformations": 460,
+      "factorizations": 460,
+      "back_solves": 460,
+      "failed_steps": 0,
+      "analyses": 3,
+      "seconds_analysis": 0.1,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.0635,
+       0.0615
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.0605,
+      "host_load_after": 0.0615
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 12.4,
+      "exit": 0,
+      "wall": 9.93,
+      "steps": 210,
+      "iterations": 460,
+      "reformations": 460,
+      "factorizations": 460,
+      "back_solves": 460,
+      "failed_steps": 0,
+      "analyses": 3,
+      "seconds_analysis": 0.1,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.0615,
+       0.059
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 12.4,
+      "exit": 0,
+      "wall": 9.95,
+      "steps": 210,
+      "iterations": 460,
+      "reformations": 460,
+      "factorizations": 460,
+      "back_solves": 460,
+      "failed_steps": 0,
+      "analyses": 3,
+      "seconds_analysis": 0.1,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.059,
+       0.057499999999999996
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0615,
+    "host_load_after": 0.057499999999999996
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 1.9500000000000006,
+    "difference": 1.4158229103427291e-14,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.01,
+    "reforms_at_restart": false,
+    "state_bytes": 218006,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.057499999999999996,
+    "host_load_after": 0.05550000000000001
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 1.9500000000000006,
+    "plot_file_ends_at_the_dump": false,
+    "ends_at": 2.9999999999999787,
+    "difference": 1.4597925659434352e-14,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.05550000000000001,
+    "host_load_after": 0.11299999999999999
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "tp_cap_mid_excess_penalty": {
+   "forward": {
+    "status": "completed",
+    "seconds": 3.2,
+    "exit": 0,
+    "wall": 0.95,
+    "steps": 31,
+    "iterations": 109,
+    "reformations": 109,
+    "factorizations": 109,
+    "back_solves": 109,
+    "failed_steps": 0,
+    "analyses": 1,
+    "seconds_analysis": 0.04,
+    "end_time": 31.0,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.099,
+     0.099
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 15.1,
+     "exit": 0,
+     "wall": 12.88,
+     "steps": 31,
+     "iterations": 109,
+     "reformations": 109,
+     "factorizations": 109,
+     "back_solves": 109,
+     "failed_steps": 0,
+     "analyses": 1,
+     "seconds_analysis": 0.04,
+     "end_time": 31.0,
+     "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+     "linear_preset": "fp64",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.11299999999999999,
+      0.099
+     ],
+     "kernels_compiled": 6
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.11299999999999999,
+    "host_load_after": 0.095
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 3.2,
+    "exit": 0,
+    "wall": 1.01,
+    "steps": 31,
+    "iterations": 109,
+    "reformations": 109,
+    "factorizations": 109,
+    "back_solves": 109,
+    "failed_steps": 0,
+    "analyses": 1,
+    "seconds_analysis": 0.04,
+    "end_time": 31.0,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.095,
+     0.095
+    ],
+    "kernels_compiled": 0,
+    "against_forward": {
+     "difference": 1.996348115385153e-15,
+     "stress_difference": 1.888771679265274e-13,
+     "iterations": [
+      109,
+      109
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.095,
+    "host_load_after": 0.095
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 3.0235952038843114e-15,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 3.0235952038843114e-15,
+      "stress_difference": 1.6695842770701008e-13,
+      "iterations": [
+       109,
+       109
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 2.083567207804894e-15,
+      "stress_difference": 1.3416624191952362e-13,
+      "iterations": [
+       109,
+       109
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 2.907303080657988e-15,
+      "stress_difference": 2.0115545627622047e-13,
+      "iterations": [
+       109,
+       109
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 3.2,
+      "exit": 0,
+      "wall": 1.01,
+      "steps": 31,
+      "iterations": 109,
+      "reformations": 109,
+      "factorizations": 109,
+      "back_solves": 109,
+      "failed_steps": 0,
+      "analyses": 1,
+      "seconds_analysis": 0.04,
+      "end_time": 31.0,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.095,
+       0.095
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.095,
+      "host_load_after": 0.095
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 3.1,
+      "exit": 0,
+      "wall": 1.0,
+      "steps": 31,
+      "iterations": 109,
+      "reformations": 109,
+      "factorizations": 109,
+      "back_solves": 109,
+      "failed_steps": 0,
+      "analyses": 1,
+      "seconds_analysis": 0.04,
+      "end_time": 31.0,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.095,
+       0.0915
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 3.1,
+      "exit": 0,
+      "wall": 1.01,
+      "steps": 31,
+      "iterations": 109,
+      "reformations": 109,
+      "factorizations": 109,
+      "back_solves": 109,
+      "failed_steps": 0,
+      "analyses": 1,
+      "seconds_analysis": 0.04,
+      "end_time": 31.0,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.0915,
+       0.088
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.095,
+    "host_load_after": 0.088
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 15.0,
+    "difference": 2.3839885261395508e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 1e-07,
+    "reforms_at_restart": false,
+    "state_bytes": 12768,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.088,
+    "host_load_after": 0.08499999999999999
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 15.0,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 31.0,
+    "difference": 3.0623592449597484e-15,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.08499999999999999,
+    "host_load_after": 0.08199999999999999
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "P2Prolapse_Mitral": {
+   "forward": {
+    "status": "completed",
+    "seconds": 34.3,
+    "exit": 0,
+    "wall": 31.07,
+    "steps": 254,
+    "iterations": 1567,
+    "reformations": 315,
+    "factorizations": 315,
+    "back_solves": 1618,
+    "failed_steps": 51,
+    "analyses": 166,
+    "seconds_analysis": 10.06,
+    "end_time": 0.02,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.135,
+     0.152
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 46.2,
+     "exit": 0,
+     "wall": 39.91,
+     "steps": 254,
+     "iterations": 1567,
+     "reformations": 315,
+     "factorizations": 315,
+     "back_solves": 1618,
+     "failed_steps": 51,
+     "analyses": 166,
+     "seconds_analysis": 9.88,
+     "end_time": 0.02,
+     "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+     "linear_preset": "fp64",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.08199999999999999,
+      0.135
+     ],
+     "kernels_compiled": 8
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.08199999999999999,
+    "host_load_after": 0.152
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 29.1,
+    "exit": 0,
+    "wall": 25.89,
+    "steps": 254,
+    "iterations": 1567,
+    "reformations": 315,
+    "factorizations": 315,
+    "back_solves": 1618,
+    "failed_steps": 51,
+    "analyses": 92,
+    "seconds_analysis": 5.56,
+    "end_time": 0.02,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.17099999999999999,
+     0.1935
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 32.7,
+     "exit": 0,
+     "wall": 29.54,
+     "steps": 254,
+     "iterations": 1567,
+     "reformations": 315,
+     "factorizations": 315,
+     "back_solves": 1618,
+     "failed_steps": 51,
+     "analyses": 92,
+     "seconds_analysis": 5.52,
+     "end_time": 0.02,
+     "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+     "linear_preset": "fp64-lazy",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.152,
+      0.17099999999999999
+     ],
+     "kernels_compiled": 2
+    },
+    "against_forward": {
+     "difference": 1.2663068302109586e-15,
+     "stress_difference": 9.535530075715917e-14,
+     "iterations": [
+      1559,
+      1559
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.152,
+    "host_load_after": 0.1935
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 1.0510835497926032e-15,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 1.0510835497926032e-15,
+      "stress_difference": 1.1275529924697321e-13,
+      "iterations": [
+       1559,
+       1559
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 9.183649955910569e-16,
+      "stress_difference": 9.501060982035858e-14,
+      "iterations": [
+       1559,
+       1559
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 5.498340102635488e-16,
+      "stress_difference": 9.422471448444184e-14,
+      "iterations": [
+       1559,
+       1559
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 29.1,
+      "exit": 0,
+      "wall": 25.89,
+      "steps": 254,
+      "iterations": 1567,
+      "reformations": 315,
+      "factorizations": 315,
+      "back_solves": 1618,
+      "failed_steps": 51,
+      "analyses": 92,
+      "seconds_analysis": 5.56,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.17099999999999999,
+       0.1935
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.152,
+      "host_load_after": 0.1935
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 29.0,
+      "exit": 0,
+      "wall": 25.86,
+      "steps": 254,
+      "iterations": 1567,
+      "reformations": 315,
+      "factorizations": 315,
+      "back_solves": 1618,
+      "failed_steps": 51,
+      "analyses": 92,
+      "seconds_analysis": 5.54,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.1935,
+       0.3205
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 29.1,
+      "exit": 0,
+      "wall": 25.97,
+      "steps": 254,
+      "iterations": 1567,
+      "reformations": 315,
+      "factorizations": 315,
+      "back_solves": 1618,
+      "failed_steps": 51,
+      "analyses": 92,
+      "seconds_analysis": 5.58,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.3205,
+       0.21400000000000002
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1935,
+    "host_load_after": 0.21400000000000002
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 0.007441784756513434,
+    "difference": 4.739948364340938e-16,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.001,
+    "reforms_at_restart": false,
+    "state_bytes": 1433676,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.21400000000000002,
+    "host_load_after": 0.184
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 0.007441784756513434,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 0.02,
+    "difference": 5.119144233488213e-16,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.184,
+    "host_load_after": 0.1775
+   },
+   "gradient": {
+    "status": "completed",
+    "deterministic_modes": "both",
+    "arguments": [
+     "--traction-scale",
+     "1.33"
+    ],
+    "parameters": {
+     "leaflet c2": {
+      "soft contact area": {
+       "reverse_sweep": -33.265261119298536,
+       "differences": {
+        "0.001": {
+         "value": -33.033658981153735,
+         "relative_error": 0.007011095509490304,
+         "time_steps": [
+          254,
+          255,
+          255
+         ],
+         "iterations": [
+          1559,
+          1552,
+          1547
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "value": -40.48507663767964,
+         "relative_error": 0.17833276155050154,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1559,
+          1552
+         ],
+         "same_path": false
+        },
+        "1e-05": {
+         "value": -33.2223485699501,
+         "relative_error": 0.0012916771750222115,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1559,
+          1559
+         ],
+         "same_path": true
+        }
+       }
+      }
+     },
+     "a chord rest length": {
+      "soft contact area": {
+       "reverse_sweep": -83.61139964956831,
+       "differences": {
+        "0.001": {
+         "value": -79.86388757582574,
+         "relative_error": 0.046923737217081284,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1560,
+          1559
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "value": -83.627400954569,
+         "relative_error": 0.00019134045561667156,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1559,
+          1559
+         ],
+         "same_path": true
+        },
+        "1e-05": {
+         "value": -83.68522236708031,
+         "relative_error": 0.0008821475933729689,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1559,
+          1559
+         ],
+         "same_path": true
+        }
+       }
+      }
+     },
+     "pressure": {
+      "soft contact area": {
+       "reverse_sweep": -10.7671201901147,
+       "differences": {
+        "0.001": {
+         "value": -2.544449624465983,
+         "relative_error": 3.2316106739092745,
+         "time_steps": [
+          254,
+          255,
+          255
+         ],
+         "iterations": [
+          1559,
+          1555,
+          1550
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "value": -31.659814420734733,
+         "relative_error": 0.6599120877012132,
+         "time_steps": [
+          254,
+          255,
+          254
+         ],
+         "iterations": [
+          1559,
+          1548,
+          1539
+         ],
+         "same_path": false
+        },
+        "1e-05": {
+         "value": -84.62315284702981,
+         "relative_error": 0.8727638970202631,
+         "time_steps": [
+          254,
+          254,
+          254
+         ],
+         "iterations": [
+          1559,
+          1559,
+          1553
+         ],
+         "same_path": false
+        }
+       }
+      }
+     }
+    },
+    "J": {
+     "soft contact area": 66.59668440756184
+    },
+    "time steps": 254,
+    "iterations": 1559,
+    "forward s": 81.63621390101616,
+    "sweep s": {
+     "soft contact area": 34.53795504200389
+    },
+    "commit": "fb9bf21",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.2875,
+    "host_load_after": 0.1525,
+    "note": "Pressure: at the input's own time stepper and tolerances no difference on the same path was found, so the reverse sweep is not checked there. On a fixed grid of 408 time steps with dtol 1e-8 and etol 1e-12 (a separate study, Quadro RTX 8000) it agrees with the difference at step 1e-5 to 2.4e-5 for the same output, and p dJ/dp is +7.38 there: the two settings give different end states and gradients, and their numbers are not to be mixed."
+   }
+  },
+  "Dilation_Mitral": {
+   "forward": {
+    "status": "completed",
+    "seconds": 47.3,
+    "exit": 0,
+    "wall": 42.83,
+    "steps": 152,
+    "iterations": 1387,
+    "reformations": 465,
+    "factorizations": 465,
+    "back_solves": 1642,
+    "failed_steps": 255,
+    "analyses": 147,
+    "seconds_analysis": 10.11,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.1355,
+     0.22549999999999998
+    ],
+    "kernels_compiled": 0,
+    "commit": "fb9bf21",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1355,
+    "host_load_after": 0.22549999999999998
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 41.4,
+    "exit": 0,
+    "wall": 37.53,
+    "steps": 152,
+    "iterations": 1387,
+    "reformations": 465,
+    "factorizations": 465,
+    "back_solves": 1642,
+    "failed_steps": 255,
+    "analyses": 76,
+    "seconds_analysis": 5.38,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.2945,
+     0.22000000000000003
+    ],
+    "kernels_compiled": 0,
+    "against_forward": {
+     "difference": 4.0619679118805675e-15,
+     "stress_difference": 8.357485463808365e-14,
+     "iterations": [
+      1363,
+      1363
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.2945,
+    "host_load_after": 0.22000000000000003
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 4.0619679118805675e-15,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 2.5524528094925185e-15,
+      "stress_difference": 1.0864319809375355e-13,
+      "iterations": [
+       1363,
+       1363
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 4.0619679118805675e-15,
+      "stress_difference": 8.445913582643306e-14,
+      "iterations": [
+       1363,
+       1363
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 3.856124943373106e-15,
+      "stress_difference": 9.375779808993156e-14,
+      "iterations": [
+       1363,
+       1363
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 41.4,
+      "exit": 0,
+      "wall": 37.53,
+      "steps": 152,
+      "iterations": 1387,
+      "reformations": 465,
+      "factorizations": 465,
+      "back_solves": 1642,
+      "failed_steps": 255,
+      "analyses": 76,
+      "seconds_analysis": 5.38,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.2945,
+       0.22000000000000003
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.2945,
+      "host_load_after": 0.22000000000000003
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 41.3,
+      "exit": 0,
+      "wall": 37.33,
+      "steps": 152,
+      "iterations": 1387,
+      "reformations": 465,
+      "factorizations": 465,
+      "back_solves": 1642,
+      "failed_steps": 255,
+      "analyses": 76,
+      "seconds_analysis": 5.23,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.22000000000000003,
+       0.13899999999999998
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 41.3,
+      "exit": 0,
+      "wall": 37.35,
+      "steps": 152,
+      "iterations": 1387,
+      "reformations": 465,
+      "factorizations": 465,
+      "back_solves": 1642,
+      "failed_steps": 255,
+      "analyses": 76,
+      "seconds_analysis": 5.26,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.13899999999999998,
+       0.0955
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.22000000000000003,
+    "host_load_after": 0.092
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 0.0044663875156236744,
+    "difference": 2.5250070803581903e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.001,
+    "reforms_at_restart": false,
+    "state_bytes": 1937934,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.092,
+    "host_load_after": 0.2565
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 0.0044663875156236744,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 0.01,
+    "difference": 3.5679447874626605e-15,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.2565,
+    "host_load_after": 0.14750000000000002
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "Parametric_Mitral": {
+   "forward": {
+    "status": "completed",
+    "seconds": 15.6,
+    "exit": 0,
+    "wall": 12.72,
+    "steps": 130,
+    "iterations": 811,
+    "reformations": 167,
+    "factorizations": 167,
+    "back_solves": 840,
+    "failed_steps": 29,
+    "analyses": 87,
+    "seconds_analysis": 3.66,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.14950000000000002,
+     0.2555
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 16.7,
+     "exit": 0,
+     "wall": 13.21,
+     "steps": 130,
+     "iterations": 811,
+     "reformations": 167,
+     "factorizations": 167,
+     "back_solves": 840,
+     "failed_steps": 29,
+     "analyses": 87,
+     "seconds_analysis": 3.69,
+     "end_time": 0.01,
+     "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+     "linear_preset": "fp64",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.1775,
+      0.14950000000000002
+     ],
+     "kernels_compiled": 2
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1775,
+    "host_load_after": 0.2555
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 13.0,
+    "exit": 0,
+    "wall": 10.17,
+    "steps": 130,
+    "iterations": 811,
+    "reformations": 167,
+    "factorizations": 167,
+    "back_solves": 840,
+    "failed_steps": 29,
+    "analyses": 31,
+    "seconds_analysis": 1.4,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.21000000000000002,
+     0.17450000000000002
+    ],
+    "kernels_compiled": 0,
+    "first_run_with_compile": {
+     "status": "completed",
+     "seconds": 16.6,
+     "exit": 0,
+     "wall": 13.67,
+     "steps": 130,
+     "iterations": 811,
+     "reformations": 167,
+     "factorizations": 167,
+     "back_solves": 840,
+     "failed_steps": 29,
+     "analyses": 31,
+     "seconds_analysis": 1.32,
+     "end_time": 0.01,
+     "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+     "linear_preset": "fp64-lazy",
+     "gpu_processes_before": 1,
+     "host_load": [
+      0.2555,
+      0.21000000000000002
+     ],
+     "kernels_compiled": 2
+    },
+    "against_forward": {
+     "difference": 1.7627340252245647e-15,
+     "stress_difference": 2.306421434203804e-14,
+     "iterations": [
+      804,
+      804
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.2555,
+    "host_load_after": 0.17450000000000002
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 2.144804454337278e-15,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 2.144804454337278e-15,
+      "stress_difference": 1.747881077295434e-14,
+      "iterations": [
+       804,
+       804
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 2.077818080401932e-15,
+      "stress_difference": 2.0114826318759517e-14,
+      "iterations": [
+       804,
+       804
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 1.3819040845180613e-15,
+      "stress_difference": 1.911203439084482e-14,
+      "iterations": [
+       804,
+       804
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 13.0,
+      "exit": 0,
+      "wall": 10.17,
+      "steps": 130,
+      "iterations": 811,
+      "reformations": 167,
+      "factorizations": 167,
+      "back_solves": 840,
+      "failed_steps": 29,
+      "analyses": 31,
+      "seconds_analysis": 1.4,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.21000000000000002,
+       0.17450000000000002
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.2555,
+      "host_load_after": 0.17450000000000002
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 13.0,
+      "exit": 0,
+      "wall": 10.1,
+      "steps": 130,
+      "iterations": 811,
+      "reformations": 167,
+      "factorizations": 167,
+      "back_solves": 840,
+      "failed_steps": 29,
+      "analyses": 31,
+      "seconds_analysis": 1.35,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.17450000000000002,
+       0.1555
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 13.0,
+      "exit": 0,
+      "wall": 10.15,
+      "steps": 130,
+      "iterations": 811,
+      "reformations": 167,
+      "factorizations": 167,
+      "back_solves": 840,
+      "failed_steps": 29,
+      "analyses": 31,
+      "seconds_analysis": 1.35,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.1555,
+       0.132
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.17450000000000002,
+    "host_load_after": 0.132
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 0.00389509883294408,
+    "difference": 1.0994184562824213e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.001,
+    "reforms_at_restart": false,
+    "state_bytes": 980564,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.132,
+    "host_load_after": 0.1085
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 0.00389509883294408,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 0.01,
+    "difference": 1.8797005940698613e-15,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1085,
+    "host_load_after": 0.092
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "Patient_Mitral": {
+   "forward": {
+    "status": "stopped",
+    "seconds": 14.3,
+    "exit": 0,
+    "wall": 11.62,
+    "iterations": 1018,
+    "reformations": 223,
+    "factorizations": 223,
+    "back_solves": 1099,
+    "failed_steps": 80,
+    "analyses": 81,
+    "seconds_analysis": 2.43,
+    "stopped": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+    "reached": 0.00661752,
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.145,
+     0.185
+    ],
+    "kernels_compiled": 0,
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.145,
+    "host_load_after": 0.185
+   },
+   "lazy": {
+    "status": "stopped",
+    "seconds": 12.3,
+    "exit": 0,
+    "wall": 9.72,
+    "iterations": 1018,
+    "reformations": 223,
+    "factorizations": 223,
+    "back_solves": 1099,
+    "failed_steps": 80,
+    "analyses": 19,
+    "seconds_analysis": 0.67,
+    "stopped": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+    "reached": 0.00661752,
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.185,
+     0.1645
+    ],
+    "kernels_compiled": 0,
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.185,
+    "host_load_after": 0.1645
+   },
+   "repeats": {
+    "status": "stopped",
+    "completions": "0 of 3",
+    "spread": null,
+    "pairs": {},
+    "runs": {
+     "lazy": {
+      "status": "stopped",
+      "seconds": 12.3,
+      "exit": 0,
+      "wall": 9.72,
+      "iterations": 1018,
+      "reformations": 223,
+      "factorizations": 223,
+      "back_solves": 1099,
+      "failed_steps": 80,
+      "analyses": 19,
+      "seconds_analysis": 0.67,
+      "stopped": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "reached": 0.00661752,
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.185,
+       0.1645
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.185,
+      "host_load_after": 0.1645
+     },
+     "lazy2": {
+      "status": "stopped",
+      "seconds": 12.2,
+      "exit": 0,
+      "wall": 9.6,
+      "iterations": 1018,
+      "reformations": 223,
+      "factorizations": 223,
+      "back_solves": 1099,
+      "failed_steps": 80,
+      "analyses": 19,
+      "seconds_analysis": 0.63,
+      "stopped": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "reached": 0.00661752,
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.1645,
+       0.13899999999999998
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "stopped",
+      "seconds": 12.3,
+      "exit": 0,
+      "wall": 9.67,
+      "iterations": 1018,
+      "reformations": 223,
+      "factorizations": 223,
+      "back_solves": 1099,
+      "failed_steps": 80,
+      "analyses": 19,
+      "seconds_analysis": 0.67,
+      "stopped": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+      "reached": 0.00661752,
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.13899999999999998,
+       0.125
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "reason": "SolveError: a node moved 0.515 in one iterate, more than R_out 0.5",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1645,
+    "host_load_after": 0.119
+   },
+   "restart": {
+    "status": "not run",
+    "reason": "no forward run reached the end (SolveError: a node moved 0.515 in one iterate, more than R_out 0.5)",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.119,
+    "host_load_after": 0.119
+   },
+   "kill": {
+    "status": "not run",
+    "reason": "no uninterrupted run to compare with (column restart)",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.119,
+    "host_load_after": 0.119
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "Parametric_Tricuspid": {
+   "forward": {
+    "status": "completed",
+    "seconds": 24.2,
+    "exit": 0,
+    "wall": 21.23,
+    "steps": 129,
+    "iterations": 1391,
+    "reformations": 229,
+    "factorizations": 229,
+    "back_solves": 1411,
+    "failed_steps": 20,
+    "analyses": 122,
+    "seconds_analysis": 6.52,
+    "end_time": 0.02,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.119,
+     0.0955
+    ],
+    "kernels_compiled": 0,
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.119,
+    "host_load_after": 0.0955
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 19.5,
+    "exit": 0,
+    "wall": 16.65,
+    "steps": 129,
+    "iterations": 1391,
+    "reformations": 229,
+    "factorizations": 229,
+    "back_solves": 1411,
+    "failed_steps": 20,
+    "analyses": 49,
+    "seconds_analysis": 2.64,
+    "end_time": 0.02,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.0955,
+     0.151
+    ],
+    "kernels_compiled": 0,
+    "against_forward": {
+     "difference": 4.732635302151552e-09,
+     "stress_difference": 6.498812799452688e-07,
+     "iterations": [
+      1357,
+      1357
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0955,
+    "host_load_after": 0.151
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 5.29361704879719e-09,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 5.29361704879719e-09,
+      "stress_difference": 6.904009453478225e-07,
+      "iterations": [
+       1357,
+       1357
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 1.9150800901291177e-09,
+      "stress_difference": 2.541360832082948e-07,
+      "iterations": [
+       1357,
+       1357
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 3.3785369581880666e-09,
+      "stress_difference": 4.3626485976272e-07,
+      "iterations": [
+       1357,
+       1357
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 19.5,
+      "exit": 0,
+      "wall": 16.65,
+      "steps": 129,
+      "iterations": 1391,
+      "reformations": 229,
+      "factorizations": 229,
+      "back_solves": 1411,
+      "failed_steps": 20,
+      "analyses": 49,
+      "seconds_analysis": 2.64,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.0955,
+       0.151
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.0955,
+      "host_load_after": 0.151
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 19.6,
+      "exit": 0,
+      "wall": 16.71,
+      "steps": 129,
+      "iterations": 1391,
+      "reformations": 229,
+      "factorizations": 229,
+      "back_solves": 1411,
+      "failed_steps": 20,
+      "analyses": 49,
+      "seconds_analysis": 2.66,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.151,
+       0.12250000000000001
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 19.5,
+      "exit": 0,
+      "wall": 16.61,
+      "steps": 129,
+      "iterations": 1391,
+      "reformations": 229,
+      "factorizations": 229,
+      "back_solves": 1411,
+      "failed_steps": 20,
+      "analyses": 49,
+      "seconds_analysis": 2.64,
+      "end_time": 0.02,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.12250000000000001,
+       0.1715
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.151,
+    "host_load_after": 0.1715
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 0.010840311484141956,
+    "difference": 9.903305111910746e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.001,
+    "reforms_at_restart": false,
+    "state_bytes": 1022144,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1715,
+    "host_load_after": 0.3125
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 0.010840311484141956,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 0.02,
+    "difference": 2.2493198237660605e-08,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "not within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.3125,
+    "host_load_after": 0.29300000000000004
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "Parametric_Annular_Dilation": {
+   "forward": {
+    "status": "completed",
+    "seconds": 30.4,
+    "exit": 0,
+    "wall": 25.51,
+    "steps": 108,
+    "iterations": 538,
+    "reformations": 122,
+    "factorizations": 122,
+    "back_solves": 550,
+    "failed_steps": 12,
+    "analyses": 100,
+    "seconds_analysis": 9.37,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.1775,
+     0.1865
+    ],
+    "kernels_compiled": 0,
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1775,
+    "host_load_after": 0.1865
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 21.9,
+    "exit": 0,
+    "wall": 17.06,
+    "steps": 108,
+    "iterations": 538,
+    "reformations": 122,
+    "factorizations": 122,
+    "back_solves": 550,
+    "failed_steps": 12,
+    "analyses": 23,
+    "seconds_analysis": 2.6,
+    "end_time": 0.01,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.1865,
+     0.13999999999999999
+    ],
+    "kernels_compiled": 0,
+    "against_forward": {
+     "difference": 1.8584667793914607e-15,
+     "stress_difference": 7.470191592349849e-14,
+     "iterations": [
+      538,
+      538
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1865,
+    "host_load_after": 0.13999999999999999
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 3.573974575752808e-15,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 2.716220677572135e-15,
+      "stress_difference": 7.950448512051493e-14,
+      "iterations": [
+       538,
+       538
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 1.786987287876405e-15,
+      "stress_difference": 7.807411320766152e-14,
+      "iterations": [
+       538,
+       538
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 3.573974575752808e-15,
+      "stress_difference": 7.466796050716992e-14,
+      "iterations": [
+       538,
+       538
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 21.9,
+      "exit": 0,
+      "wall": 17.06,
+      "steps": 108,
+      "iterations": 538,
+      "reformations": 122,
+      "factorizations": 122,
+      "back_solves": 550,
+      "failed_steps": 12,
+      "analyses": 23,
+      "seconds_analysis": 2.6,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.1865,
+       0.13999999999999999
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.1865,
+      "host_load_after": 0.13999999999999999
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 21.5,
+      "exit": 0,
+      "wall": 16.62,
+      "steps": 108,
+      "iterations": 538,
+      "reformations": 122,
+      "factorizations": 122,
+      "back_solves": 550,
+      "failed_steps": 12,
+      "analyses": 23,
+      "seconds_analysis": 2.2,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.13999999999999999,
+       0.11399999999999999
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 21.4,
+      "exit": 0,
+      "wall": 16.71,
+      "steps": 108,
+      "iterations": 538,
+      "reformations": 122,
+      "factorizations": 122,
+      "back_solves": 550,
+      "failed_steps": 12,
+      "analyses": 23,
+      "seconds_analysis": 2.2,
+      "end_time": 0.01,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.11399999999999999,
+       0.0925
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.13999999999999999,
+    "host_load_after": 0.0925
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 0.004621318496778336,
+    "difference": 2.417597809065911e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.001,
+    "reforms_at_restart": false,
+    "state_bytes": 3797540,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0925,
+    "host_load_after": 0.20400000000000001
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 0.004621318496778336,
+    "plot_file_ends_at_the_dump": true,
+    "ends_at": 0.01,
+    "difference": 2.986444352375537e-15,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.20400000000000001,
+    "host_load_after": 0.14750000000000002
+   },
+   "gradient": {
+    "status": "not attempted",
+    "reason": "the matrix asks for gradients of two rows"
+   }
+  },
+  "project_152_remeshed": {
+   "forward": {
+    "status": "completed",
+    "seconds": 475.9,
+    "exit": 0,
+    "wall": 469.7,
+    "steps": 213,
+    "iterations": 794,
+    "reformations": 794,
+    "factorizations": 794,
+    "back_solves": 794,
+    "failed_steps": 0,
+    "analyses": 737,
+    "seconds_analysis": 266.6,
+    "end_time": 2.9999999999999787,
+    "linear_solve": "linear preset: fp64 \u2192 linear_solver \"cudss\", contact_pattern \"pairs\", FP64 factors, refine 0 (overrides: linear_solver \"cudss\")",
+    "linear_preset": "fp64",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.1355,
+     0.252
+    ],
+    "kernels_compiled": 0,
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1355,
+    "host_load_after": 0.252
+   },
+   "lazy": {
+    "status": "completed",
+    "seconds": 196.3,
+    "exit": 0,
+    "wall": 190.14,
+    "steps": 213,
+    "iterations": 794,
+    "reformations": 794,
+    "factorizations": 794,
+    "back_solves": 794,
+    "failed_steps": 0,
+    "analyses": 64,
+    "seconds_analysis": 25.09,
+    "end_time": 2.9999999999999787,
+    "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+    "linear_preset": "fp64-lazy",
+    "gpu_processes_before": 1,
+    "host_load": [
+     0.252,
+     0.182
+    ],
+    "kernels_compiled": 0,
+    "against_forward": {
+     "difference": 4.1554131348828465e-13,
+     "stress_difference": 3.273928717339761e-08,
+     "iterations": [
+      794,
+      794
+     ]
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.252,
+    "host_load_after": 0.182
+   },
+   "repeats": {
+    "status": "completed",
+    "completions": "3 of 3",
+    "spread": 9.039805751044766e-12,
+    "pairs": {
+     "lazy, lazy2": {
+      "difference": 9.039805751044766e-12,
+      "stress_difference": 3.67144185750804e-08,
+      "iterations": [
+       794,
+       794
+      ]
+     },
+     "lazy, lazy3": {
+      "difference": 1.2634288445255304e-12,
+      "stress_difference": 4.230453359792647e-08,
+      "iterations": [
+       794,
+       794
+      ]
+     },
+     "lazy2, lazy3": {
+      "difference": 8.054207372624079e-12,
+      "stress_difference": 3.663991322838077e-08,
+      "iterations": [
+       794,
+       794
+      ]
+     }
+    },
+    "runs": {
+     "lazy": {
+      "status": "completed",
+      "seconds": 196.3,
+      "exit": 0,
+      "wall": 190.14,
+      "steps": 213,
+      "iterations": 794,
+      "reformations": 794,
+      "factorizations": 794,
+      "back_solves": 794,
+      "failed_steps": 0,
+      "analyses": 64,
+      "seconds_analysis": 25.09,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.252,
+       0.182
+      ],
+      "kernels_compiled": 0,
+      "commit": "150f246",
+      "card": "NVIDIA RTX 6000 Ada Generation",
+      "driver": "580.196.11",
+      "versions": {
+       "warp-lang": "1.20.1",
+       "nvmath-python": "1.1.0",
+       "nvidia-cudss-cu13": "1.0.0.35",
+       "cupy-cuda13x": "14.2.0"
+      },
+      "preset": "febio_warp",
+      "host_load_before": 0.252,
+      "host_load_after": 0.182
+     },
+     "lazy2": {
+      "status": "completed",
+      "seconds": 197.0,
+      "exit": 0,
+      "wall": 190.85,
+      "steps": 213,
+      "iterations": 794,
+      "reformations": 794,
+      "factorizations": 794,
+      "back_solves": 794,
+      "failed_steps": 0,
+      "analyses": 64,
+      "seconds_analysis": 25.97,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.182,
+       0.185
+      ],
+      "kernels_compiled": 0
+     },
+     "lazy3": {
+      "status": "completed",
+      "seconds": 195.2,
+      "exit": 0,
+      "wall": 189.02,
+      "steps": 213,
+      "iterations": 794,
+      "reformations": 794,
+      "factorizations": 794,
+      "back_solves": 794,
+      "failed_steps": 0,
+      "analyses": 64,
+      "seconds_analysis": 24.37,
+      "end_time": 2.9999999999999787,
+      "linear_solve": "linear preset: fp64-lazy \u2192 linear_solver \"cudss-lazy\", contact_pattern \"neighbours\", FP64 factors, refine 0 (overrides: none)",
+      "linear_preset": "fp64-lazy",
+      "gpu_processes_before": 1,
+      "host_load": [
+       0.185,
+       0.1075
+      ],
+      "kernels_compiled": 0
+     }
+    },
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.182,
+    "host_load_after": 0.1075
+   },
+   "restart": {
+    "status": "completed",
+    "restarted_at": 1.9300000000000008,
+    "difference": 2.958320519223217e-15,
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "dtol": 0.01,
+    "reforms_at_restart": false,
+    "state_bytes": 8723978,
+    "judged": "within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1075,
+    "host_load_after": 0.0685
+   },
+   "kill": {
+    "status": "completed",
+    "killed_after_dump_at": 1.9300000000000008,
+    "plot_file_ends_at_the_dump": false,
+    "ends_at": 2.9999999999999787,
+    "difference": 2.4549129775353996e-12,
+    "precision": "double (the last dump)",
+    "same_time_steps": true,
+    "largest_count_difference": 0,
+    "judged": "not within item 5 of the GPU rule; one end state not established",
+    "commit": "150f246",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.0685,
+    "host_load_after": 0.145
+   },
+   "gradient": {
+    "status": "partial",
+    "deterministic_modes": "both",
+    "arguments": [
+     "--tol",
+     "1e-4",
+     "--output",
+     "VesselNodesOfInterestTop",
+     "--output",
+     "VesselNodesOfInterestBottom"
+    ],
+    "parameters": {
+     "vessel c": {
+      "VesselNodesOfInterestTop": {
+       "reverse_sweep": -4.467478010963385,
+       "differences": {
+        "0.001": {
+         "value": -4.504471336023386,
+         "relative_error": 0.008212578635844807,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1155,
+          1153
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "value": -4.51867435992348,
+         "relative_error": 0.011329948759786813,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1201,
+          1152
+         ],
+         "same_path": false
+        }
+       }
+      },
+      "VesselNodesOfInterestBottom": {
+       "reverse_sweep": -5.891420039009666,
+       "differences": {
+        "0.001": {
+         "value": -5.886962182476196,
+         "relative_error": 0.0007572422576009036,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1155,
+          1153
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "value": -5.884535920355205,
+         "relative_error": 0.0011698660264181497,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1201,
+          1152
+         ],
+         "same_path": false
+        }
+       }
+      }
+     },
+     "vessel k1": {
+      "VesselNodesOfInterestTop": {
+       "reverse_sweep": -1.0776720615578244,
+       "differences": {
+        "0.001": {
+         "value": -1.0905751494938443,
+         "relative_error": 0.011831452368971056,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1177,
+          1157
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations"
+        }
+       }
+      },
+      "VesselNodesOfInterestBottom": {
+       "reverse_sweep": -1.134407966864449,
+       "differences": {
+        "0.001": {
+         "value": -1.1331791220818843,
+         "relative_error": 0.001084422364142161,
+         "time_steps": [
+          210,
+          210,
+          210
+         ],
+         "iterations": [
+          1176,
+          1177,
+          1157
+         ],
+         "same_path": false
+        },
+        "0.0001": {
+         "failed": "failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations"
+        }
+       }
+      }
+     }
+    },
+    "J": {
+     "VesselNodesOfInterestTop": 10.524117130110449,
+     "VesselNodesOfInterestBottom": 25.878579806092386
+    },
+    "time steps": 210,
+    "iterations": 1176,
+    "forward s": 665.8167657852173,
+    "sweep s": {
+     "VesselNodesOfInterestTop": 157.21641182899475,
+     "VesselNodesOfInterestBottom": 155.45707964897156
+    },
+    "reason": "vessel k1, step 0.0001, the +1 run: failed: febio_warp.assembly.system.SolveError: no convergence at time 2.67 in 50 reformations",
+    "commit": "fb9bf21",
+    "card": "NVIDIA RTX 6000 Ada Generation",
+    "driver": "580.196.11",
+    "versions": {
+     "warp-lang": "1.20.1",
+     "nvmath-python": "1.1.0",
+     "nvidia-cudss-cu13": "1.0.0.35",
+     "cupy-cuda13x": "14.2.0"
+    },
+    "preset": "febio_warp",
+    "host_load_before": 0.1525,
+    "host_load_after": 0.0965
+   }
+  }
+ }
+}

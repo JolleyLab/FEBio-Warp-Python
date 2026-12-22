@@ -90,6 +90,45 @@ class Cells(Folder):
             self.assertEqual(self.matrix.cell(ROW, column)["status"], "not run")
         self.assertEqual(self.matrix.cell(ROW, "gradient")["status"], "not attempted")
 
+    def test_a_difference_run_that_fails_leaves_the_others(self):
+        """One run of a central difference fails: that step says so, the
+        other step and parameters keep their numbers, and nothing is run again."""
+        key, moved = "Part.material", []
+
+        def process(argv, log, limit, env, on_line=None):
+            out, argv = pathlib.Path(argv[6]), [str(a) for a in argv]
+            told = {"J": {"area": 2.0}, "time steps": 4, "iterations": 9}
+            if argv[4] == "grad":
+                told.update({"gradients": {"area": {key: [2.0]}}, "values": {key: [1.0]}, "forward s": 1, "sweep s": 1})
+            else:
+                rel, sign = map(float, argv[argv.index("--move") + 3 :][:2])
+                moved.append((rel, sign))
+                if rel == 1e-4:
+                    return {"status": "failed", "reason": "no convergence"}
+                told["J"]["area"] = 2.0 * (1 + sign * rel)
+            out.write_text(json.dumps(told))
+            return {"status": "completed"}
+
+        plan = {ROW: {"how": "sweep", "arguments": [], "parameters": {"c": ([(key, 0)], (1e-3, 1e-4))}}}
+        self.folder("")
+        with mock.patch.object(tool, "GRADIENTS", plan), mock.patch.object(tool, "process", process):
+            cell = self.matrix.gradient(ROW, self.where / ROW)
+            again = self.matrix.gradient(ROW, self.where / ROW)
+        self.assertEqual(cell, again)
+        self.assertEqual(moved, [(1e-3, 1.0), (1e-3, -1.0), (1e-4, 1.0)])
+        self.assertEqual(cell["status"], "partial")
+        steps = cell["parameters"]["c"]["area"]["differences"]
+        self.assertLess(steps["0.001"]["relative_error"], 1e-9)
+        self.assertIn("no convergence", steps["0.0001"]["failed"])
+        self.assertIn("no convergence", tool.short("gradient", cell))
+
+    def test_the_stress_difference_is_over_the_largest_of_the_model(self):
+        for label, noise in (("a", 0.0), ("b", 1e-9)):
+            stress = {"stress_wall": np.full(3, 10.0), "stress_unloaded": np.full(3, noise)}
+            np.savez(self.where / f"{label}.npz", displacement=np.ones(3), time_step_iterations=np.array([3]), **stress)
+        out = self.matrix.end_difference(self.where, "a", "b")
+        self.assertAlmostEqual(out["stress_difference"], 1e-10)
+
     def folder(self, name):
         (self.where / ROW).mkdir(exist_ok=True)
         return self.where / ROW / name
@@ -98,7 +137,9 @@ class Cells(Folder):
         self.matrix.write(self.folder("lazy.json"), {"status": "failed", "reason": "why"})
         with tempfile.TemporaryDirectory() as other:
             record = tool.table([self.where, other])
-        self.assertEqual(record["rows"], {ROW: {"lazy": {"status": "failed", "reason": "why"}}})
+        self.assertEqual(
+            record["rows"], {ROW: {"lazy": {"status": "failed", "reason": "why"}, "gradient": tool.NO_GRADIENT}}
+        )
         with self.assertRaisesRegex(SystemExit, "in two folders"):
             tool.table([self.where, self.where])
 
@@ -131,6 +172,7 @@ class Compare(unittest.TestCase):
         for d in row["differences"].values():
             d["same_path"] = False
         self.assertEqual(tool.slope_of(row)[0], "0.001")
+        self.assertIsNone(tool.slope_of({"differences": {"0.001": {"failed": "why"}}}))
 
 
 class Rows(unittest.TestCase):

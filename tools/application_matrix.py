@@ -21,6 +21,9 @@ one thing asked of it, all with the physics preset "febio_warp":
     gradient    the reverse sweep against central differences of whole runs,
                 for the rows with an entry in `GRADIENTS`
 
+The plot file of a killed run ends at the dump only where the input plots
+every time step; the device inputs ask for the end of each step alone.
+
 A difference is the largest component of the displacement difference over
 the largest displacement component of the end state compared with.
 
@@ -128,6 +131,8 @@ GRADIENTS = {
     },
 }
 
+NO_GRADIENT = {"status": "not attempted", "reason": "the matrix asks for gradients of two rows"}
+
 CONVERGED = re.compile(r"converged at time (\S+) in (\d+) iterations")
 #: Item 5 of the GPU rule: the difference, and the counts per time step.
 ITEM_5 = (1e-12, 3)
@@ -224,15 +229,16 @@ def item_5(change: float, counts: dict) -> str:
     return ("within" if within else "not within") + " item 5 of the GPU rule; one end state not established"
 
 
-def slope_of(row: dict) -> tuple:
+def slope_of(row: dict) -> tuple | None:
     """(relative step, its record) of the difference to quote for a reverse
     sweep: the largest step whose two runs took the reverse sweep's time
     steps and iterations. A run that converges in another number of
     iterations, or on other time steps, ends elsewhere by up to its
     tolerance, which a difference divides by the step. Where no step has two
-    such runs, the largest step."""
-    steps = sorted(row["differences"].items(), key=lambda item: -float(item[0]))
-    return next((item for item in steps if item[1]["same_path"]), steps[0])
+    such runs, the largest step; None where every step failed."""
+    ran = [item for item in row["differences"].items() if "failed" not in item[1]]
+    steps = sorted(ran, key=lambda item: -float(item[0]))
+    return next((item for item in steps if item[1]["same_path"]), steps[0] if steps else None)
 
 
 def central(plus: float, minus: float, rel: float) -> float:
@@ -372,7 +378,10 @@ class Matrix:
         out = {"difference": difference(a["displacement"], b["displacement"])}
         stresses = [k for k in a.files if k.startswith("stress_") and k in b.files and np.size(b[k])]
         if stresses:
-            out["stress_difference"] = max(difference(a[k], b[k]) for k in stresses)
+            # Over the largest stress of the model: a part that ends unloaded
+            # (an emptied crimping tube) holds round-off alone.
+            largest = max(float(np.abs(b[k]).max()) for k in stresses)
+            out["stress_difference"] = max(float(np.abs(a[k] - b[k]).max()) for k in stresses) / max(largest, 1e-300)
         out["iterations"] = [int(a["time_step_iterations"].sum()), int(b["time_step_iterations"].sum())]
         return out
 
@@ -508,6 +517,7 @@ class Matrix:
             return {
                 "status": "completed",
                 "killed_after_dump_at": killed_at,
+                "plot_file_ends_at": plot_end,
                 "plot_file_ends_at_the_dump": abs(plot_end - killed_at) <= 1e-6 * max(killed_at, 1.0),
                 "ends_at": end,
                 "difference": change,
@@ -521,7 +531,7 @@ class Matrix:
 
     def gradient(self, name, folder) -> dict:
         if name not in GRADIENTS:
-            return {"status": "not attempted", "reason": "the matrix asks for gradients of two rows"}
+            return dict(NO_GRADIENT)
         plan = GRADIENTS[name]
         parts = folder / "gradient"
         parts.mkdir(exist_ok=True)
@@ -533,40 +543,47 @@ class Matrix:
                 argv += ["--preset", PRESET, "--linear-preset", "fp64-lazy", "--device", self.device]
                 argv += [*plan["arguments"], *arguments[1:]]
                 done = process(argv, parts / f"{label}.log", self.limit(name, 3), self.env)
-                if done["status"] != "completed":
-                    raise RuntimeError(f"{label}: {done['status']}: {done['reason']} (reached {done.get('reached')})")
+                if done["status"] != "completed":  # kept, as a cell is: not run again
+                    self.write(out, {"failed": f"{done['status']}: {done['reason']}"})
             return json.loads(out.read_text())
 
         out = {"status": "completed", "deterministic_modes": "both", "arguments": plan["arguments"], "parameters": {}}
-        try:
-            keys = sorted({key for entries, _ in plan["parameters"].values() for key, _ in entries})
-            sweep = part("reverse", "grad", *itertools.chain(*(("--parameter", key) for key in keys)))
-            out.update({k: sweep[k] for k in ("J", "time steps", "iterations", "forward s", "sweep s")})
-            for label, (entries, steps) in plan["parameters"].items():
-                # Parameters shared by two parts move together, so the
-                # numbers compared are p dJ/dp summed over the entries.
-                adjoint = {
-                    o: sum(g[key][i] * sweep["values"][key][i] for key, i in entries)
-                    for o, g in sweep["gradients"].items()
-                }
-                rows = {o: {"reverse_sweep": a, "differences": {}} for o, a in adjoint.items()}
-                for rel in steps:
-                    runs = []
-                    for sign in ("+1", "-1"):
-                        moves = itertools.chain(*(("--move", key, i, rel, sign) for key, i in entries))
-                        runs.append(part(f"{label} {rel:g} {sign}", "fd", *moves))
-                    for o, row in rows.items():
-                        slope = central(runs[0]["J"][o], runs[1]["J"][o], rel)
-                        row["differences"][f"{rel:g}"] = {
-                            "value": slope,
-                            "relative_error": abs(row["reverse_sweep"] - slope) / max(abs(slope), 1e-300),
-                            "time_steps": [r["time steps"] for r in (sweep, *runs)],
-                            "iterations": [r["iterations"] for r in (sweep, *runs)],
-                            "same_path": len({(r["time steps"], r["iterations"]) for r in (sweep, *runs)}) == 1,
-                        }
-                out["parameters"][label] = rows
-        except RuntimeError as err:
-            out.update(status="failed", reason=str(err)[:300])
+        keys = sorted({key for entries, _ in plan["parameters"].values() for key, _ in entries})
+        sweep = part("reverse", "grad", *itertools.chain(*(("--parameter", key) for key in keys)))
+        if "failed" in sweep:
+            return dict(out, status="failed", reason=f"the reverse sweep: {sweep['failed']}")
+        out.update({k: sweep[k] for k in ("J", "time steps", "iterations", "forward s", "sweep s")})
+        failures = []
+        for label, (entries, steps) in plan["parameters"].items():
+            # Parameters shared by two parts move together, so the numbers
+            # compared are p dJ/dp summed over the entries.
+            rows = {
+                o: {"reverse_sweep": sum(g[key][i] * sweep["values"][key][i] for key, i in entries), "differences": {}}
+                for o, g in sweep["gradients"].items()
+            }
+            for rel in steps:
+                runs = []
+                for sign in ("+1", "-1"):
+                    moves = itertools.chain(*(("--move", key, i, rel, sign) for key, i in entries))
+                    runs.append(part(f"{label} {rel:g} {sign}", "fd", *moves))
+                    if "failed" in runs[-1]:
+                        failures.append(f"{label}, step {rel:g}, the {sign} run: {runs[-1]['failed']}")
+                        break
+                for o, row in rows.items():
+                    if "failed" in runs[-1]:
+                        row["differences"][f"{rel:g}"] = {"failed": runs[-1]["failed"]}
+                        continue
+                    slope = central(runs[0]["J"][o], runs[1]["J"][o], rel)
+                    row["differences"][f"{rel:g}"] = {
+                        "value": slope,
+                        "relative_error": abs(row["reverse_sweep"] - slope) / max(abs(slope), 1e-300),
+                        "time_steps": [r["time steps"] for r in (sweep, *runs)],
+                        "iterations": [r["iterations"] for r in (sweep, *runs)],
+                        "same_path": len({(r["time steps"], r["iterations"]) for r in (sweep, *runs)}) == 1,
+                    }
+            out["parameters"][label] = rows
+        if failures:
+            out.update(status="partial", reason="; ".join(failures))
         return out
 
     def run(self, rows, columns) -> None:
@@ -685,12 +702,17 @@ def short(column: str, r: dict) -> str:
     if column == "gradient":
         errors = []
         for label, rows in r.get("parameters", {}).items():
-            for row in rows.values():
-                step, d = slope_of(row)
-                errors.append(
-                    f"{label} {d['relative_error']:.1e} (step {step}{'' if d['same_path'] else ', other path'})"
-                )
-        return ", ".join(errors + ([] if r["status"] == "completed" else [f"{r['status']}: {r['reason']}"]))
+            for output, row in rows.items():
+                quoted = slope_of(row)
+                said = "no difference"
+                if quoted is not None and quoted[1]["same_path"]:
+                    said = f"{quoted[1]['relative_error']:.1e} at step {quoted[0]}"
+                elif quoted is not None:
+                    said = f"no difference on the same path (on another, step {quoted[0]}: {quoted[1]['relative_error']:.1e})"
+                errors.append(f"{label}, {output}: {said}")
+        if "note" in r:  # added by hand to the cell
+            errors.append(r["note"])
+        return "; ".join(errors + ([] if r["status"] == "completed" else [f"{r['status']}: {r['reason']}"]))
     if column == "repeats" and "completions" in r:
         spread = "" if r["spread"] is None else f", spread {r['spread']:.1e}"
         return r["completions"] + spread + (f": {r['reason']}" if "reason" in r else "")
@@ -716,6 +738,8 @@ def table(folders) -> dict:
                     if column in rows.setdefault(name, {}):
                         raise SystemExit(f"application_matrix: {name} {column} is in two folders")
                     rows[name][column] = json.loads(path.read_text())
+    for name in rows.keys() - GRADIENTS.keys():
+        rows[name].setdefault("gradient", dict(NO_GRADIENT))
     return {
         "about": "tools/application_matrix.py: what each column is, and how a difference is taken. "
         "A record, not a gate: a run that stopped or was refused is a result.",

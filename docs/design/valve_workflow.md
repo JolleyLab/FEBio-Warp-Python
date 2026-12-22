@@ -220,7 +220,11 @@ area), `closure_jacobian.py` (forward sweep over the rest lengths) and `fit_chor
 fit of rest lengths to a closed shape) run on the closure with the smooth form
 ([sensitivity.md](sensitivity.md), sections 11 and 13). `tools/time_applications.py` times
 `Parametric_Mitral`, `P2Prolapse_Mitral`, `Dilation_Mitral` and a small device input for the pin
-gate ([compatibility](../compatibility.md#version-policy)).
+gate ([compatibility](../compatibility.md#version-policy)). `tools/application_matrix.py` runs the
+six inputs of projects 134 and 153, two device inputs and a patch forward, three times, restarted and
+killed; its record is `references/febio_suite/application_matrix.json`. On the `febio_warp` preset
+`Patient_Mitral` stops at time 0.0066 of 0.02 (a node moves more than `R_out` in one iterate at the
+last retry); the other five reach the end.
 
 ## 7. The clip input against FEBio
 
