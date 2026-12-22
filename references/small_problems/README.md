@@ -9,7 +9,7 @@ generated; nothing here is patient data. See
 | Path | Contents |
 |---|---|
 | `inputs/*.feb` | The FEBio input files |
-| `febio/*.json` | What FEBio produced for each input: logged data, FEBio version and build, and the hash of the input it came from |
+| `febio/*.json`, `febio_dev/*.json` | What FEBio 4.13.0, or FEBio develop, produced for an input: logged data, FEBio version and build, and the hash of the input it came from |
 | `generate.py` | Writes the input files and the index `cases.json` |
 | `shell_closed_forms.json` | The closed form of each `sh_cf_*` input, with its quantity and regime, written by `generate.py` from `generate_shell_closed_forms.py` |
 | `make_references.py` | Runs FEBio on each input and writes the reference. It records FEBio's output and checks nothing |
@@ -18,30 +18,25 @@ generated; nothing here is patient data. See
 
 ```bash
 python references/small_problems/generate.py
-FEBIO_BIN=/path/to/febio4 python references/small_problems/make_references.py --build "description of the build"
+FEBIO_BIN=/path/to/febio4 python references/small_problems/make_references.py --only CASE --out febio_dev --build "description of the build"
 ```
 
-The references here are provisional: they come from a FEBio build from
-source without MKL, not an official release. The two chord networks added on
-November 27 (`ch_truss_chords`, `ch_spring_chords`) come from the build at
-commit `e4df3f8` made by `tools/build_febio.sh`; each reference names its build.
+The references here are provisional: they come from FEBio built from source, not from an official
+release. Each names its build.
 
-**The pinned build** for new and remade references is the one on the GPU
-workstation: FEBio 4.13.0 from source at commit `e4df3f8`, GCC 11.5, no MKL,
-skyline solver, one thread (MJ, November 29, 2026: the build used so far, to be
-refined as needed). Older references name a GCC 13 build of the same commit or
-of `552138d`; where a case has been remade with the pinned build its values did
-not change (`ch_truss_chords`). They are not remade for the build string alone.
+**New references** come from FEBio develop at `a2a2bdac`, MKL Pardiso, one thread, and go in
+`febio_dev/`. FEBio 4.13.0 (`e4df3f8`, MKL Pardiso, one thread) is for `--preset febio_4_13` and for
+remaking a reference of `febio/` ([verification.md](../../docs/design/verification.md), section 4).
+`tools/build_febio.sh` makes both builds.
 
-**Since December 6, 2026 the baseline is MKL Pardiso** (MJ: FEBio's release solver, and faster; the
-answers are the same): new and remade references come from FEBio 4.13.0 at the same commit built with
-MKL Pardiso, one thread. Where a term's stiffness is not symmetric and the input asks for a symmetric
-one, Pardiso keeps the lower triangle and the skyline solver the upper, so the iterations can differ
-by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
+**Older builds.** Most references in `febio/` were made without MKL, with FEBio's skyline solver: at
+`e4df3f8` or at `552138d`. "The pinned build" in the list below is FEBio 4.13.0 at `e4df3f8`. They are not remade for the build string alone. Where a term's stiffness is not symmetric and the
+input asks for a symmetric one, Pardiso keeps the lower triangle and the skyline solver the upper, so
+the iterations can differ by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
 `bk_rigid_lid_dynamic`, `bk_rigid_lid_target_dynamic`, `bk_rigid_lid_joint`, `st_grasp_free_arm`
-and the five `rl_lock_` cases) were remade with the Pardiso build that day, and differ from the
+and the five `rl_lock_` cases) were remade with the Pardiso build of 4.13.0, and differ from the
 skyline ones by 1e-13 to 2.6e-8. Skyline references of other cases stay. The seven references of `se_patch_to_target`, `se_patch_to_target_flipped`,
-`se_patch_to_quad_target`, `sh_annulus_map` and the three `sl_` inputs were remade with the pinned
+`se_patch_to_quad_target`, `sh_annulus_map` and the three `sl_` inputs were remade with the skyline
 build on December 4, 2026, when `generate.py` began to take its comments from the docstrings without
 their indentation (the same on every Python version); only the comment of each input changed, and
 every logged value of the remade references is the same.
