@@ -47,8 +47,22 @@ WORK="$(cd "${1:-$HOME/febio}" && pwd)"
 SRC="$WORK/FEBio-${COMMIT:0:8}"
 BUILD="$WORK/build-${COMMIT:0:8}"
 BIN="$BUILD/bin/febio4"
-[ ! -e "$BIN" ] || die "This commit is built already: $BIN" \
-    "To build it again, with another MKL for example, name another work directory: tools/build_febio.sh <folder>"
+
+# Stops unless the binary is linked with MKL, finds its libraries and starts.
+check_binary() {
+    local libs again="Delete $BUILD before another try."
+    libs="$(ldd "$BIN" 2>&1)" || die "$BIN is not a complete program." "$again"
+    [[ "$libs" == *libmkl_core* ]] || die "$BIN is not linked with MKL." "$again"
+    [[ "$libs" != *"not found"* ]] ||
+        die "$BIN does not find its libraries:" "$(grep "not found" <<< "$libs")" "$again"
+    "$BIN" -info < /dev/null > /dev/null 2>&1 || die "$BIN does not start." "$again"
+}
+
+if [ -e "$BIN" ]; then
+    check_binary
+    die "This commit is built already: $BIN" \
+        "To build it again, with another MKL for example, name another work directory: tools/build_febio.sh <folder>"
+fi
 
 # --- MKL, found before anything is fetched ---
 MKL_HELP="FEBio is built with MKL Pardiso here. Set MKLROOT to an MKL that has include/mkl.h, or
@@ -124,9 +138,6 @@ cmake -S "$SRC" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
 make -C "$BUILD" -j"$(nproc)" febio4 > "$BUILD/make.log" 2>&1 ||
     die "$(tail -20 "$BUILD/make.log")" "make failed: $BUILD/make.log"
 
-LIBS="$(ldd "$BIN")"
-[[ "$LIBS" == *libmkl_core* ]] || die "$BIN is not linked with MKL. Delete $BUILD before another try."
-[[ "$LIBS" != *"not found"* ]] ||
-    die "$BIN does not find its libraries:" "$(grep "not found" <<< "$LIBS")" "Delete $BUILD before another try."
+check_binary
 "$BIN" -info < /dev/null 2> /dev/null | head -2 || true
 echo "$BIN"
