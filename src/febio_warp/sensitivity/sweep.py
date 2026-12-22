@@ -15,9 +15,9 @@ and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
 `grad` is refused where the gradient would not be that of the run
 (febio_warp/run_record.py, gradient_refusals): before the forward run for a linear
-solve that is not exact, or a dtol or etol above the input's (so give `--tol` no
-more than the input's tightest); after it for a retried time step, or a size the
-time stepper took from an iteration count.
+solve that is not exact, a tolerance above the input's (so give `--tol` no more
+than the input's tightest) or a model part without a gradient; after it for a
+retried time step, or a size the time stepper took from an iteration count.
 
 The linear solve is the run file's (`linear_preset`, the keys of
 runfile.LINEAR_FILE_KEYS, a [choices] `contact_pattern`), by the precedence of
@@ -69,7 +69,7 @@ from febio_warp.model.model import Model
 from febio_warp.run_record import gradient_refusals, step_values
 from febio_warp.runfile import LINEAR_FILE_KEYS, RunFileError, apply_control, load, resolve_device
 from febio_warp.sensitivity.adjoint import parameter_gradient
-from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.over_steps import run_gradient, run_refusals
 from febio_warp.solvers.linear.cudss import pivot_in_force
 
 
@@ -223,6 +223,8 @@ def main(argv=None):
     linear_solver = settings.linear_solver
     system = build_system(model, device=device, **chosen)
     system.linear_settings = settings
+    if args.mode == "grad":
+        refuse(gradient_refusals(terms=run_refusals(system)))
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)

@@ -36,6 +36,8 @@ With `--axial-force`, `run` also writes the axial force of each truss part
 beside the plot file, and to a cell array of the VTKHDF file if one is written
 (output/truss_force.py).
 
+The exit codes are in exit_codes.py.
+
 `inspect` prints the coverage report: every feature of the file and whether
 FEBio-Warp implements it. `run` refuses a file that is not yet runnable and
 prints the same report. Both go through the run path (analysis/steps.py), so
@@ -50,6 +52,8 @@ needs). With `--json` it prints the same as JSON, for a run's record.
 import argparse
 import sys
 from pathlib import Path
+
+from .exit_codes import COMPLETED, FILE_MISSING
 
 
 def unused_areas(model) -> tuple:
@@ -642,7 +646,7 @@ def main(argv=None):
 
         for line in compare_plot_files(out, run_file.reference):
             print(line)
-    return 0 if recorded else 2
+    return COMPLETED if recorded else FILE_MISSING
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import JUMP, command, edit_by_hand, three_steps
 
 from febio_warp.analysis.choices import linear_settings
+from febio_warp.exit_codes import FILE_MISSING
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
@@ -95,7 +96,7 @@ class Controller(unittest.TestCase):
 
 
 class Refusals(unittest.TestCase):
-    STEP = dict(dtol=0.001, etol=0.01)
+    STEP = dict(dtol=0.001, etol=0.01, rtol=0.0)
 
     def why(self, **given):
         return gradient_refusals(linear_settings(None, given))
@@ -156,6 +157,7 @@ class Refusals(unittest.TestCase):
 
         self.assertEqual(why({}, {}), [])
         self.assertEqual(why({}, dict(dtol=1e-4, etol=1e-6)), [])
+        self.assertIn("step 2: rtol 0.9 is above the input's 0.001", why(dict(rtol=1e-3), dict(rtol=0.9))[0])
         self.assertEqual(why(dict(dtol=0.0), dict(dtol=0.1)), [])  # the input has no such test
         self.assertIn("step 2: dtol 0.01 is above the input's 0.001", why({}, dict(dtol=0.01))[0])
         self.assertIn("step 2: etol 0 switches off", why({}, dict(etol=0.0))[0])
@@ -284,14 +286,20 @@ class Records(Folder):
         self.assertEqual((record["gradients"], record["gradients_refused_because"]), ("allowed", []))
 
     def test_what_a_start_does_to_gradients(self):
-        """The three values: a static run whose restart record carries
-        nothing, after a run whose own gradient is refused; a dynamic run,
-        and a static one with multipliers in the restart record; and a
+        """The three values: a static run that takes nothing from its
+        start, after a run whose own gradient is refused; a dynamic run,
+        and a static one whose last step has a `relative` condition; and a
         material with history, refused with the term's name."""
         cases = (
             ("static", None, "dump = 1\n[control]\ndtmax = 0.05\nlast_step = 2\n", "allowed", 1.2),
             ("dynamic", "bk_initial_velocity", "dump = 11\n", "allowed, start held fixed", 0.55),
-            ("carried", "bk_node_distance", "dump = 3\n", "allowed, start held fixed", 0.6),
+            (
+                "carried",
+                "sh_relative_hold_ring_static",
+                "dump = 10\n[control]\nlast_step = 1\n",
+                "allowed, start held fixed",
+                1.0,
+            ),
             ("history", "ve_block_relax", "dump = 7\n", "refused", None),
         )
         for name, case, text, gradients, time in cases:
@@ -313,37 +321,147 @@ class Records(Folder):
                     self.assertIn("material history (", record["gradients_refused_because"][0])
 
     def test_what_of_a_start_the_end_depends_on(self):
-        """`start_effect`, one part of the State at a time."""
+        """`start_effect` against the run: a start made with another Poisson
+        ratio moves the end just where it says so. The three steps are static;
+        a condition with `relative` reads the state its step starts from, of
+        which the restart record of a start before the step has nothing."""
+        from febio_warp.analysis.steps import build_system, run
 
-        def start(step=1, time=1.1, v=None, terms=None, offsets=None, rotation_total=None):
-            record = mock.Mock(terms=terms or {}, offsets=offsets or {})
-            return mock.Mock(step=step, time=time, v=v, restart=record, rotation_total=rotation_total)
+        hold = (
+            '<Boundary><bc name="Hold" node_set="Top" type="prescribed displacement"><dof>x</dof>'
+            '<value lc="1">0</value><relative>{}</relative></bc></Boundary>'
+        )
+        tight = three_steps().replace("<dtol>0.01<", "<dtol>1e-9<").replace("<time_steps>20<", "<time_steps>2<")
+        for name, holds, relative, step, held in (
+            ("no condition", (), 1, 0, False),
+            ("in every step to come", (2, 3), 1, 0, True),
+            ("in the last step, the start inside it", (3,), 1, 2, True),
+            ("in the last step, two steps after the start", (3,), 1, 0, False),
+            ("in step 2, released in step 3", (2,), 1, 0, False),
+            ("not relative", (2, 3), 0, 0, False),
+        ):
+            with self.subTest(name):
+                text = tight
+                for i in holds:
+                    at = f'<step id="{i}" name="s{i}">\n'
+                    self.assertIn(at, text)
+                    text = text.replace(at, at + hold.format(relative))
+                path = self.dir / "depends.feb"
+                path.write_text(text)
+                system = build_system(read_feb(str(path)), device=DEVICE)
+                ends = []
+                for ratio in (0.3, 0.1):
+                    other = self.dir / "other.feb"
+                    other.write_text(text.replace("<v>0.3</v>", f"<v>{ratio}</v>"))
+                    softer = build_system(read_feb(str(other)), device=DEVICE)
+                    _, states = run(softer, keep_states=True)
+                    start = [s for s in states if s.step == step][-1 if step == 0 else 0]
+                    self.assertEqual(start_effect(system, start), (held, []))
+                    _, states = run(system, start=start, keep_states=True)
+                    ends.append(states[-1].u.numpy())
+                moved = np.abs(ends[1] - ends[0]).max()
+                self.assertGreater(moved, 1e-3) if held else self.assertLess(moved, 1e-6)
 
-        model = read_feb(str(self.feb))
-        plain, history = mock.Mock(history=False), mock.Mock(history=True)
-        history.name = "Part1"
-        system = mock.Mock(model=model, all_terms=[plain])
-        self.assertEqual(start_effect(system, start()), (False, []))
-        for given in (dict(v=1), dict(terms={"a": 1}), dict(offsets={0: 1}), dict(rotation_total=1)):
-            self.assertEqual(start_effect(system, start(**given)), (True, []), given)
-        for i, held in ((0, False), (2, True)):  # a dynamic step passed, and one to come
+    def test_the_terms_and_steps_a_start_reaches(self):
+        """`start_effect`, one part at a time: a dynamic step passed or to
+        come, and a term that takes the state its step starts from (a sticky
+        contact), acting before the start alone, or still to act."""
+        from febio_warp.assembly.system import Term
+        from febio_warp.contact.anchored import AnchoredPoints
+
+        def start(step=0, time=1.0, end=1.0, rotation_total=None):
+            restart = mock.Mock(step_end=end, equilibrated=False)
+            return mock.Mock(
+                step=step, time=time, v=None, v_material=None, restart=restart, rotation_total=rotation_total
+            )
+
+        def system(terms=(), dynamic=None):
             model = read_feb(str(self.feb))
-            model.steps[i].control.set("analysis", "DYNAMIC")
-            self.assertEqual(start_effect(mock.Mock(model=model, all_terms=[]), start())[0], held)
-        system.all_terms.append(history)
-        self.assertEqual(start_effect(system, start())[1], ["Part1"])
-        self.assertEqual(start_effect(system, start(step=0, time=0.0))[1], [])
+            if dynamic is not None:
+                model.steps[dynamic].control.set("analysis", "DYNAMIC")
+            return mock.Mock(model=model, all_terms=list(terms), fields=mock.Mock(steps=[mock.Mock(prescribed=[])] * 3))
+
+        def term(kind, steps, history=False):
+            made = kind.__new__(kind)
+            made.name, made.steps, made.history = "Part1", steps, history
+            made.has_history = lambda: False
+            return made
+
+        for i, held in ((0, False), (1, False), (2, True)):  # step 3 is static, or hands on what step 2 gave it
+            self.assertEqual(start_effect(system(dynamic=i), start()), (held, []), i)
+        for steps, held in (((0,), False), ((1,), False), ((2,), False), ((1, 2), True), (None, True)):
+            self.assertEqual(start_effect(system([term(AnchoredPoints, steps)]), start()), (held, []), steps)
+        self.assertEqual(start_effect(system(dynamic=2), start(time=0.5)), (True, []))
+        self.assertEqual(start_effect(system([term(Term, None)]), start()), (False, []))
+        self.assertEqual(start_effect(system(), start(rotation_total=1)), (True, []))
+        history = [term(Term, None, history=True)]
+        self.assertEqual(start_effect(system(history), start())[1], ["Part1"])
+        self.assertEqual(start_effect(system(history), start(time=0.0))[1], [])
+
+    def test_the_record_and_the_gradient_functions_refuse_the_same(self):
+        """`run_refusals`, which the record asks, against `run_gradient` and
+        `parameter_gradient` on the States of the run: the first reason of the
+        one is the error of the other, and none means a gradient."""
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.sensitivity.adjoint import parameter_gradient
+        from febio_warp.sensitivity.over_steps import run_gradient, run_refusals
+
+        for case, why in (
+            ("bk_rigid_lid_joint", "dependent entries"),
+            ("bk_rigid_lid_released", "dependent entries"),
+            ("bk_linear_constraint_set", "its history is not kept"),
+            ("bk_hgo_three_field", "augmented Lagrangian"),
+            ("te_blocks", "gradients through this term are not built"),
+            ("bk_node_distance", "its history is not kept"),
+            ("bk_two_step_fix", None),
+            ("bk_initial_velocity", None),
+        ):
+            with self.subTest(case):
+                system = build_system(read_feb(str(RETRY.with_name(f"{case}.feb"))), device=DEVICE)
+                refused = run_refusals(system)
+                _, states = run(system, keep_states=True)
+                seed = np.where(system.fields.free, 1.0, 0.0)
+                raised = {}
+                for name, gradient in (
+                    ("one state", lambda: parameter_gradient(system, states[-1], seed, "direct")),
+                    ("run", lambda: run_gradient(system, states, {-1: seed}, linear_solver="direct")),
+                ):
+                    try:
+                        gradient()
+                    except NotImplementedError as err:
+                        raised[name] = str(err)
+                    except ValueError as err:
+                        self.assertIn("parameter_gradient", str(err))  # a static run is left to it
+                if why is None:
+                    self.assertEqual((refused, raised), ([], {}))
+                else:
+                    self.assertTrue(any(why in text for text in refused), refused)
+                    self.assertTrue(set(refused) & set(raised.values()), (refused, raised))
+        # What the record of such a run says.
+        feb = RETRY.with_name("bk_linear_constraint_set.feb")
+        _, record = self.run_file("constrained", feb=feb)
+        self.assertEqual(record["gradients"], "refused")
+        self.assertIn("its history is not kept", " ".join(record["gradients_refused_because"]))
+
+    def test_the_tolerances_of_a_step_the_start_has_passed(self):
+        """Step 1 (dtol 1e-8) is behind the start; steps 2 and 3 ask 0.01."""
+        self.run_file("first", "dump = 1\n[control]\nlast_step = 1\n")
+        text = 'restart = "first.dump.npz"\noutput = "{}.xplt"\n[control]\ndtol = {}\n'
+        _, record = self.run_file("passed", text.format("passed", 0.005))
+        self.assertEqual((record["gradients"], record["gradients_refused_because"]), ("allowed", []))
+        _, record = self.run_file("passed2", text.format("passed2", 0.05))
+        self.assertEqual([w[:7] for w in record["gradients_refused_because"]], ["step 2:", "step 3:"])
 
     @unittest.skipUnless("keep" in KEYS, "this run file has no key `keep`")
     def test_the_states_kept_are_in_the_record(self):
         """Of a run that completes, one that fails and one with no State at
-        one of the times, which ends with exit code 2 and has its record."""
+        one of the times, which ends with an exit code of its own and has its record."""
         from febio_warp.assembly.system import SolveError
 
         for name, feb, times, fails, code in (
             ("kept", None, "[1.0, 1.1]", None, 0),
             ("kept_jump", self.jump, "[1.0, 1.1]", SolveError, None),
-            ("kept_none", None, "[1.0, 1.105]", None, 2),
+            ("kept_none", None, "[1.0, 1.105]", None, FILE_MISSING),
         ):
             with self.subTest(name):
                 ran = command(["run", self.write(name, f"keep = {times}\n", feb)], fails=fails)
@@ -428,7 +546,7 @@ class Records(Folder):
         self.assertEqual(record["gradients_refused_because"], ["the run did not complete"])
 
     def test_a_record_that_cannot_be_written_at_the_end(self):
-        """Said, with exit code 2; the plot file is written."""
+        """Said, with the exit code of a file that is missing; the plot file is written."""
         from febio_warp.run_record import RunRecord
 
         real = RunRecord.make
@@ -440,7 +558,7 @@ class Records(Folder):
 
         with mock.patch.object(RunRecord, "make", make):
             ran = command(["run", self.write("unwritten")])
-        self.assertEqual(ran.code, 2)
+        self.assertEqual(ran.code, FILE_MISSING)
         self.assertIn("no record: OSError('no space')", ran.text)
         self.assertTrue((self.dir / "unwritten.xplt").is_file())
 

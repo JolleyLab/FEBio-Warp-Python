@@ -93,6 +93,7 @@ def gradient_refusals(
     counts=(),
     completed: bool = True,
     start_history=(),
+    terms=(),
 ) -> list:
     """Why a gradient may not be taken with a run's settings, one reason
     each; none means that it may. What is not given is not asked, so that a
@@ -103,12 +104,14 @@ def gradient_refusals(
         nonlinear: The run's Newton strategy: "reuse" solves with
             "cudss-reuse" whatever the settings say.
         before: `step_values` of the input as read.
-        as_run: `step_values` of the model as run.
+        as_run: `step_values` of the model as run, of the steps it solves.
         counts: The StepCounts of the run.
         completed: Whether the run came to its end.
         start_history: The terms whose material history spans the run's
             start (`start_effect`). A start by itself is no reason, the last
             State of a failed run included: every State kept is converged.
+        terms: What the gradient functions refuse of the model
+            (sensitivity/over_steps.py, `run_refusals`).
     """
     why = []
     if not completed:
@@ -118,6 +121,7 @@ def gradient_refusals(
             f"the run started from a State with material history ({', '.join(start_history)}): a restart restores it "
             "by value, and no gradient passes through it"
         )
+    why += list(terms)
     if settings is not None:
         from .solvers.linear import cudss
 
@@ -129,7 +133,7 @@ def gradient_refusals(
         gate = cudss.gate_in_force()[0] if settings.analysis_gate is None else settings.analysis_gate
         why += cudss.inexact_reasons("a gradient", pivot, refine, gate, factor_dtype)
     for n, now in (as_run or {}).items():
-        for name in ("dtol", "etol"):
+        for name in ("dtol", "etol", "rtol"):
             asked = before[n][name]
             if asked > 0 and now[name] <= 0:
                 why.append(
@@ -153,25 +157,45 @@ def gradient_refusals(
 
 
 def start_effect(system, start) -> tuple:
-    """What of the State `start` a run's end depends on: whether it depends
-    on it at all, and the names of the terms whose material history spans it.
+    """What a run takes from the State `start`: whether its end depends on
+    it, and the names of the terms whose material history spans it.
 
-    The end of a static run without history is a root of its last step's
-    equations, whatever the start. It is not where a step from the start on
-    is dynamic or the State has a velocity, nor where the restart record
-    carries something of a term (contact anchors, multipliers, rigid bodies:
-    Term.restart_data), the offsets of a relative condition, or a beam's
-    rotations. Material history is refused by the sweeps themselves
+    A static step ends at a root of its own equations, whatever it starts
+    from, unless it takes something from the state before it: a prescribed
+    condition with `relative` (its offset, read when the step starts); a term
+    acting in it that keeps something from one time step to the next
+    (Term.has_history: anchors, multipliers) or takes the state its step
+    starts from (Term.activate); a beam's rotations; a velocity, where a mass
+    damping load acts. A dynamic step takes velocity and acceleration, and
+    static steps before it hand them on. So the end depends on the start
+    where each step still to be solved takes something, from the last back to
+    the first. What a later step takes is not in the start's restart record,
+    so this asks the model, not the record.
+
+    Material history is refused by the sweeps themselves
     (sensitivity/over_steps.py, `_check_history_passes`), but at time zero."""
-    if start.step == 0 and start.time == 0.0:
-        history = []
-    else:
-        history = [term.name for term in system.all_terms if getattr(term, "history", False)]
-    dynamic = start.v is not None or any(
-        str(step.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for step in system.model.steps[start.step :]
-    )
-    carried = bool(start.restart.terms or start.restart.offsets) or start.rotation_total is not None
-    return dynamic or carried, history
+    from .assembly.system import Term
+    from .sensitivity.over_steps import _damped, first_step_left
+
+    begins = start.step == 0 and start.time == 0.0 and not getattr(start.restart, "equilibrated", False)
+    history = [] if begins else [term.name for term in system.all_terms if getattr(term, "history", False)]
+    moving = start.v is not None or start.v_material is not None
+
+    def takes(i):
+        if start.rotation_total is not None or (moving and _damped(system, i)):
+            return True
+        if any(p.relative and p.declared for p in system.fields.steps[i].prescribed):
+            return True
+        acting = [term for term in system.all_terms if term.steps is None or i in term.steps]
+        return any(term.has_history() or type(term).activate is not Term.activate for term in acting)
+
+    dynamic = False
+    for i in reversed(range(first_step_left(start), len(system.model.steps))):
+        control = system.model.steps[i].control
+        dynamic = dynamic or str(control.get("analysis", "STATIC")).upper() == "DYNAMIC"
+        if not (dynamic or takes(i)):
+            return False, history
+    return True, history
 
 
 def _file(path) -> dict | None:
@@ -224,7 +248,7 @@ class RunRecord:
             from .io.state_file import read_provenance
 
             carried = read_provenance(start)
-        self.start_held, self.start_history = False, []
+        self.start, self.start_held, self.start_history = None, False, []
         #: The plot file, once this run has written it; set by the caller.
         self.output = None
         #: States kept at named times, {time: path}; set by the caller.
@@ -260,6 +284,7 @@ class RunRecord:
         if start is not None:
             self.head["start"]["time"] = float(start.time)
             self.as_run.update(step_values(self.system.model, start))
+            self.start = start
             self.start_held, self.start_history = start_effect(self.system, start)
         self.write()
         self.began = time.perf_counter()
@@ -276,8 +301,19 @@ class RunRecord:
         State was written to, if any."""
         completed = results is not None and error is None
         counts = list(getattr(results, "counts", None) or ())
+        from .sensitivity.over_steps import first_step_left, run_refusals
+
+        # A step the start has passed was not solved, whatever its tolerances say.
+        solved = [step.id for step in self.system.model.steps[first_step_left(self.start) :]]
         why = gradient_refusals(
-            self.settings, self.nonlinear, self.before, self.as_run, counts, completed, self.start_history
+            self.settings,
+            self.nonlinear,
+            self.before,
+            {n: self.as_run[n] for n in solved},
+            counts,
+            completed,
+            self.start_history,
+            run_refusals(self.system, self.start) if completed else (),
         )
         allowed = "allowed, start held fixed" if self.start_held else "allowed"
         failed = None

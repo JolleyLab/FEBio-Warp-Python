@@ -98,21 +98,27 @@ allowed (`tests/test_run_record.py`):
    (`StepCounts.sizes_from_iterations`): a size equal to `dtmax` or its load curve, to a `dtmin`
    above 0, or set by `dtforce`, a must point or the step's end is the input's, and allowed. This
    holds for the input's own stepper as for one the file set.
-3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
+3. `dtol`, `etol` or `rtol` as run above the input's, or 0 where the input tests, however it was
+   set, in a step the run solved.
 4. The run did not complete.
+5. The model has a part without a gradient: `run_refusals` (`sensitivity/over_steps.py`) asks each
+   step the gradient goes back through for the adjoint solve's own reasons (`step_refusals`), so the
+   record and the gradient functions cannot differ.
 
-`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
-before its forward run, 2 after it and before the reverse sweep (R11).
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3
+and 5 before its forward run, 2 after it and before the reverse sweep (R11).
 
 **A start is not a reason (R10).** The guard reads the present run only. Every State a file holds is
 converged, the one of `.failed.npz` too (the last before the failure). The record's `gradients` is
 one of three (`start_effect`):
 
-- "allowed": also from a start, for a static run whose restart record carries nothing. Its end is a
-  root of the last step's equations and does not depend on the start.
-- "allowed, start held fixed": a dynamic run, or a restart record that carries contact anchors,
-  multipliers, rigid bodies, the offsets of a relative condition or a beam's rotations. The gradient
-  leaves out how the start depends on the parameters, which can be most of the whole run's.
+- "allowed": also from a start, where the end does not depend on it. A static step that takes
+  nothing from the state before it ends at a root of its own equations, so one such step still to be
+  solved, with no dynamic step after it, is enough.
+- "allowed, start held fixed": every step still to be solved takes something from the state before
+  it: it is dynamic, or has a `relative` condition, a term with anchors or multipliers or that takes
+  the state its step starts from, or a beam's rotations. This is asked of the model, since the
+  start's restart record has nothing of a step that comes after it. The gradient leaves out how the start depends on the parameters, which can be most of the whole run's.
   `parameter_gradient` holds the start so; `run_gradient`, for a list of States that begins at a
   saved one, only with its `start_fixed=True`.
 - "refused", with the reasons. One is material history that spans the start, which the sweeps refuse
@@ -126,7 +132,8 @@ zero: for a run file with `restart` it says that the start is not used, and no m
 
 **Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` for
 a run file only (R12), three times: before the run, as one that did not complete, which a killed
-run leaves in place of an older record; when it ends, or by `write_partial`; and with the plot
+run leaves in place of an older record; when it ends (exit code 3 where it cannot be written,
+`exit_codes.py`), or by `write_partial`; and with the plot
 file, named only where this run wrote it. It has the run file, input, start, output, kept and
 failed States with their sha256; the device; the settings as written (tables, flags) and as run
 (the seven values of each step, `first_step` as the size the time stepper starts with, and
