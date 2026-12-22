@@ -48,9 +48,11 @@ tangent are consistent; gradients with respect to the ramp, the child's
 parameters and F0; what the binding reads and what it refuses.
 """
 
+import dataclasses
 import hashlib
 import json
 import pathlib
+import tempfile
 import unittest
 
 import numpy as np
@@ -59,12 +61,14 @@ from support import DEVICE, comprehensive_tier, setUpModule, tearDownModule  # n
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
-from febio_warp.io import read_feb
+from febio_warp.io import read_feb, read_feb_string
+from febio_warp.io.state_file import read_state, write_state
 from febio_warp.materials import model as api
 from febio_warp.materials.conformance import check_model, sample_states
 from febio_warp.materials.febio import NOT_SUPPORTED, bind_material, element_maps
 from febio_warp.materials.prestrain import prestrain_elastic
 from febio_warp.model import Record
+from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.check import check_parameter_gradients
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -613,6 +617,82 @@ class ConstraintTests(unittest.TestCase):
         scale = max(abs(r.adjoint) for r in rows)
         for r in rows:
             self.assertLess(abs(r.adjoint - r.finite_difference), 1e-6 * scale, msg=f"{r.parameter} {r.index}")
+
+
+class ConstraintAcrossARestart(unittest.TestCase):
+    """The corrections of a prestrain constraint in the State and in its
+    file (finding R6 of docs/design/restart.md). That a continued run ends
+    where the uninterrupted one does is in tests/test_restart_standing.py;
+    here what reads the record otherwise: the gradient, a file without the
+    corrections, and a second run of one system."""
+
+    @staticmethod
+    def system(time_steps=4):
+        """`ps_in_situ_constraint_block` in time steps of 0.25."""
+        text = (CASES / "inputs" / "ps_in_situ_constraint_block.feb").read_text()
+        changed = text.replace("<time_steps>1</time_steps>", f"<time_steps>{time_steps}</time_steps>", 1).replace(
+            "<step_size>1</step_size>", "<step_size>0.25</step_size>", 1
+        )
+        assert "<step_size>0.25</step_size>" in changed
+        return build_system(read_feb_string(changed), device=DEVICE)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.full = cls.system()
+        _, cls.states = run(cls.full, keep_states=True)
+        cls.key = cls.full.restart_keys()[id(cls.full.augmentations[0])]
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.where = pathlib.Path(folder.name)
+        cls.path = write_state(cls.where / "middle.npz", cls.states[2], cls.full)
+
+    def gradient(self, system, state):
+        """dJ/dp of the largest displacement at the end of the run."""
+        u = self.states[-1].u.numpy()
+        dJ = np.zeros_like(u)
+        dJ[np.unravel_index(np.argmax(abs(u) * system.fields.free), u.shape)] = 1.0
+        return parameter_gradient(system, state, dJ)[0]
+
+    def same(self, a, b):
+        self.assertEqual(sorted(a), sorted(b))
+        scale = max(abs(g).max() for g in b.values())
+        self.assertGreater(scale, 0.0)
+        for name in b:
+            np.testing.assert_allclose(a[name], b[name], rtol=0, atol=1e-8 * scale, err_msg=name)
+
+    def test_the_gradient_at_a_state_from_a_file(self):
+        """At a State a file gave, on a system that has not run, and at the
+        same State on the system that ran past it: the gradient of a run
+        that ends there, whose adjoint
+        `test_gradient_at_the_converged_prestrain` holds to differences.
+        Without the corrections the first is at the prestrain of the input."""
+        ended = self.system(time_steps=2)
+        _, states = run(ended, keep_states=True)
+        expected = self.gradient(ended, states[-1])
+        fresh = self.system()
+        self.same(self.gradient(fresh, read_state(self.path, fresh)), expected)
+        self.same(self.gradient(self.full, self.states[2]), expected)
+
+    def test_the_gradient_at_the_end_of_a_continued_run(self):
+        fresh = self.system()
+        _, states = run(fresh, start=read_state(self.path, fresh), keep_states=True)
+        self.same(self.gradient(fresh, states[-1]), self.gradient(self.full, self.states[-1]))
+
+    def test_a_file_without_the_corrections_is_refused(self):
+        """A file written before the constraint had restart data."""
+        state = self.states[2]
+        older = dataclasses.replace(state.restart, terms={})
+        path = write_state(self.where / "older.npz", dataclasses.replace(state, restart=older), self.full)
+        with self.assertRaisesRegex(ValueError, f"'{self.key}' keeps history .* but the state has none of it"):
+            read_state(path, self.full)
+
+    def test_a_second_run_starts_from_the_prestrain_of_the_input(self):
+        system = self.system(time_steps=1)
+        first = run(system)
+        correction = system.augmentations[0].correction()
+        again = run(system)
+        self.assertEqual(again.iterations, first.iterations)
+        np.testing.assert_allclose(system.augmentations[0].correction(), correction, rtol=0, atol=1e-9)
 
 
 class GradientTests(unittest.TestCase):

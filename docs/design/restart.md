@@ -19,7 +19,7 @@ are in [README.md](README.md#the-form-of-a-note).
   hands back its last converged State (section 11).
 - **Refused:** a State without a record, of another mesh, or whose term history does not fit
   (section 12); gradients across a restart where a material has history (section 5); `equilibrate`
-  with a material with history. **Not carried:** the prestrain constraints' corrections (R6).
+  with a material with history.
 
 ## 2. What FEBio does, by our reading
 
@@ -92,7 +92,8 @@ with augmentation; a truss, and the strain-invariant beam, with a law with histo
 section; the rigid system; the rigid lock; the revolute joint; the linear constraint set; node
 distance; the slide line; `sliding-elastic`, plain or augmented; the sliding pair, with or without
 friction (the projection of each point); `sticky`; `tied-elastic`; `tied-node-on-facet`; the
-edge-to-surface sliding contact.
+edge-to-surface sliding contact. The two prestrain constraints, which are not terms, have their
+corrections Fc in the record too (`System.history_holders`).
 
 **Restart keys.** `System.restart_keys()` keys a record by the term's name, with " #2", " #3" and on
 for a repeat, in the order a build of the same input repeats. A key taken twice is refused (R7).
@@ -158,6 +159,8 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
   raises `NotImplementedError`, naming the term and saying to run again from the start with
   `keep_states=True`, for `run_gradient` and `run_sensitivity` (R12; `tests/test_history_adjoint.py`,
   `AcrossARestart`, `ForwardAcrossARestart`).
+- **With a prestrain constraint**, the gradient at a State puts the State's own corrections back
+  first (`hold_history`), so it is right across a restart (`test_prestrain.ConstraintAcrossARestart`).
 - Terms whose `adjoint_ready` is False (sticky and the other anchored terms, among others) stay
   refused in any gradient.
 
@@ -200,7 +203,7 @@ gradients. The others are named in sections 10 to 13.
 ## 9. What is built
 
 Everything in sections 3 to 5 and 10 to 13, in the files they name, held by the tests of section 8.
-**Not built:** FEBio's dump as a format; the prestrain constraints over a restart (R6); a static
+**Not built:** FEBio's dump as a format; a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
 with a material with history; a retry inside `equilibrate`; a rest test by displacement; gradients
@@ -300,7 +303,7 @@ tables (`references/febio_suite/restart_sweep_cpu.json`, `_gpu.json`) are a reco
 | Id | What | Status | Held by |
 | --- | --- | --- | --- |
 | F1 | `sliding-elastic` kept each point's projection over time steps without rollback or record; FEBio's dump has it | Fixed; an older State file of it is refused | "sliding-elastic" in `TERMS`; `tests/test_sliding_elastic_auglag.py` |
-| R6 | The prestrain constraints have no restart data: a continued run starts from the input's corrections | Open: the record and the file take terms only | `test_restart_standing.KNOWN`, an expected failure |
+| R6 | The prestrain constraints had no restart data: a continued run started from the input's corrections | Fixed; an older State file of such a model is refused | Both in `TERMS`; `test_prestrain.ConstraintAcrossARestart` |
 | R7 | Keyed by name, connectors of one kind (named for their class) all got the last one's multipliers | Fixed by restart keys; an older file of such a model is refused | "two revolute joints" in `TERMS`; `Keys`; `tests/test_name_keys.py` |
 | R8 | The mitral closure ended 3.5e-5 mm off after a restart | Closed by R7's fix (two revolute joints) | R7's tests |
 | R9 | GPU restarts of some edge-to-surface inputs ended elsewhere | Not a restart fault: the cuDSS analysis (below) | The GPU rule |

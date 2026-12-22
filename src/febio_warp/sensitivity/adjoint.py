@@ -98,7 +98,19 @@ def hold_history(system: System, state: State) -> None:
     (`Term.set_restart_data`). The record is read and not
     changed. Also refused: a tied interface with `offset_shells`, whose
     stiffness is not the derivative of its force.
+
+    A prestrain constraint returns to the corrections `state` ended with,
+    where its record has them: they are geometry of the part, and without
+    this the gradient at a State read from a file was at the prestrain of
+    the input, and at an earlier State of a run at that of its end.
     """
+    constraints = getattr(system, "augmentations", ())
+    if constraints and state.restart is not None:
+        keys = system.restart_keys()
+        for constraint in constraints:
+            data = state.restart.terms.get(keys[id(constraint)])
+            if data is not None:
+                constraint.set_restart_data(data, state)
     held = []
     for term in system.terms:
         if getattr(term, "adjoint_ready", True):

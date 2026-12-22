@@ -99,7 +99,7 @@ def rest_measures(system: System, state: State) -> dict:
 def _restore_terms(system: System, state: State) -> None:
     if state.restart is not None:
         keys = system.restart_keys()
-        for term in system.all_terms:
+        for term in system.history_holders():
             term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
@@ -112,7 +112,8 @@ def _with_record(system: System, state: State, source: State) -> State:
         # and a run continued from the result gave the first joint the
         # second's multipliers and the second none.
         keys = system.restart_keys()
-        terms = {keys[id(t)]: d for t in system.terms if (d := t.restart_data()) is not None}
+        acting = [*system.terms, *getattr(system, "augmentations", ())]
+        terms = {keys[id(t)]: d for t in acting if (d := t.restart_data()) is not None}
         state.restart = dataclasses.replace(source.restart, terms=terms)
     return state
 

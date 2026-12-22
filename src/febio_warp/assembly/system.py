@@ -740,15 +740,23 @@ class System:
         self.reduction = None
         self._rows_all = self._cols_all = None  # the block list with the carried blocks
 
+    def history_holders(self) -> list:
+        """What can keep something from one converged state to the next: the
+        terms, and after them the prestrain constraints (`augmentations`,
+        which `build_system` sets), which are not terms but answer the same
+        calls (`restart_data`, `set_restart_data`, `has_history`,
+        `history_shapes`, `steps`)."""
+        return [*self.all_terms, *getattr(self, "augmentations", ())]
+
     def restart_keys(self) -> dict:
-        """The key of each term in a restart record, by the term's id: its
+        """The key of each history holder in a restart record, by its id: its
         name, and for the second and later terms of one name (two rigid
         revolute joints, whose name is that of their class) the name with
-        " #2", " #3" and so on, in the order of `all_terms`, which a system
+        " #2", " #3" and so on, in the order of `history_holders`, which a system
         built from the same input repeats. A record keyed by name alone gave
         both joints the last one's multipliers (Handoff BG, part BG4, R7)."""
         keys, count = {}, {}
-        for term in self.all_terms:
+        for term in self.history_holders():
             count[term.name] = count.get(term.name, 0) + 1
             key = term.name if count[term.name] == 1 else f"{term.name} #{count[term.name]}"
             if key in keys.values():
