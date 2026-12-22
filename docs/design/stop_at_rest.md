@@ -25,15 +25,17 @@ flowchart LR
 
 ## 3. Design
 
-**The test.** Window ends are t_k = t_end + k T. With d_k the largest nodal |u(t_k) - u(t_(k-1))|
-over the displacement entries, and r_k = d_k / d_(k-1), the travel still to come is estimated as
+**The test.** Window ends are t_k = t_end + k T. With d_k the largest nodal |u(t) - u(t_(k-1))|
+over the displacement entries and over every converged State t of window k, and r_k = d_k / d_(k-1), the travel still to come is estimated as
 e_k = d_k r_k / (1 - r_k), the tail of a geometric series; for one decaying mode it is exact and
 does not depend on T. The run is at rest when r_k < 1 and e_k <= `rest_tol` U_k at two window ends
 running, U_k being the largest nodal |u(t_k)|. So the earliest stop is the third window.
 
 - The largest node, not a sum: a sum hides a moving free edge and changes with the mesh.
-- States are compared a fixed time apart, never one time step apart, so a cut step, a retry or one
-  small step changes nothing; the stepper must hit each window's end.
+- Every State of the window counts, not its two ends: a swing whose period divides T returns to
+  where it was and would pass for rest. For a decay without a swing the two are the same.
+- A window is a fixed time, never one time step, so a cut step, a retry or one small step changes
+  little; the stepper must hit each window's end.
 - A distance, not a force
   ([finding](../../findings/2026-11-30_equilibrate-stop-rule.md)); `rest_measures` is recorded
   beside it, not tested.
@@ -81,7 +83,7 @@ The adjoint is as now. What it is the gradient of:
 
 1. One damped mass on a spring, step load: e_k against the closed form; the same stop time at half
    the time step and with one forced retry (`Fault`).
-2. Underdamped: no rest while it swings. Undamped: `NotAtRest`, State handed back.
+2. Underdamped: no rest while it swings, with T equal to its period too. Undamped: `NotAtRest`, State handed back.
 3. Off: results and counts of a run without the argument.
 4. Stopped inside a window and continued through a state file: the uninterrupted run.
 5. Two elements: sweep against differences at a fixed stop; `equilibrium_gradient` close to it.
