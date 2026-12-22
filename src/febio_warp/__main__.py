@@ -200,7 +200,7 @@ def main(argv=None):
                 default=None,
                 help="the precision of the factors of a cuDSS linear solver (default: the run file's, else "
                 "float64). float32 factors a float32 copy of the scaled matrix and keeps the residual and the "
-                "backward error test in float64; for exploration, not for a result to report",
+                "backward error test in float64; for exploration, not for a result to report, no gradients",
             )
             p.add_argument(
                 "--refine",

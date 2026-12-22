@@ -678,11 +678,12 @@ LINEAR_PRESET_INFO = {
     "fp32-refine1": LinearPresetInfo(
         "exploration only",
         "Measuring speed. FP32 factors pay on GPUs with low FP64 throughput (1.22-1.36 times as fast as fp64 on "
-        "the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy)",
+        "the public mitral inputs), less on one with high (1.10-1.13, behind fp64-lazy); no gradients",
     ),
     "fp32-auto": LinearPresetInfo(
         "exploration only",
-        "Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls",
+        "Measuring speed with the accuracy guarded; FP64 factors for the rest of the run where refinement stalls; "
+        "no gradients",
     ),
     "fp32-stagnation-symmetric": LinearPresetInfo(
         "exploration only",

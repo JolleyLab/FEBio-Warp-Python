@@ -609,6 +609,21 @@ def _refuse_stagnation(what: str, refine) -> None:
         )
 
 
+def _refuse_fp32(what: str, factor_dtype) -> None:
+    """Raise CudssNumericalError where the factors are FP32, whatever the
+    refinement; `what` names the gradient's solve in the message. The backward
+    error test does not bound the forward error of an FP32 solve on an
+    ill-conditioned tangent (docs/design/linear_solve.md, "FP32 factors"): a
+    Newton step is corrected by the FP64 residual of the next, a gradient by
+    nothing."""
+    if factor_dtype == "float32":
+        raise CudssNumericalError(
+            f"{what} is refused with FP32 factors: the backward error test does not bound their forward error, and "
+            "no Newton iteration corrects a gradient; FP32 factors are for exploration of the forward run. "
+            'Solve the gradient with factor_dtype "float64"'
+        )
+
+
 def _refuse_gate(what: str, analysis_gate, pattern_pad) -> None:
     """Raise CudssNumericalError where an analysis gate above 0 is in use
     (`leaves_out_blocks`): the matrix factored may then leave out blocks of
@@ -662,7 +677,11 @@ def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> No
 
     The same for refine="stagnation" (`_refuse_stagnation`), and for an
     analysis gate above 0 (`_refuse_gate`; a padding alone is allowed): those of the solver at
-    hand, else those in force (`factor_options`, `gate_in_force`)."""
+    hand, else those in force (`factor_options`, `gate_in_force`). The same
+    for FP32 factors with any refinement (`_refuse_fp32`); a solver at hand
+    of refine="auto" that fell back to FP64 factors is allowed.
+    `back_solve_many` itself is not refused on FP32 factors: it has a test
+    of the refinement's contraction (`CONTRACTION_TOL`)."""
     pivot = pivot_in_force() if owner is None else _pinned_pivot(owner)
     if pivot != "AUTO":
         raise _unpivoted_refusal(what, pivot)
@@ -671,6 +690,7 @@ def refuse_gradient_without_pivoting(what: str = "a gradient", owner=None) -> No
         _refuse_gate(what, *gate_in_force())
     else:
         _refuse_gate(what, getattr(owner, "analysis_gate", ANALYSIS_GATE), getattr(owner, "pattern_pad", PATTERN_PAD))
+    _refuse_fp32(what, factor_options()[0] if owner is None else getattr(owner, "factor_dtype", "float64"))
 
 
 #: The symmetric type (`symmetric=True`) factors the lower triangle only, so

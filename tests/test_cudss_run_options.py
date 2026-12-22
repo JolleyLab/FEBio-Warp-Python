@@ -23,6 +23,7 @@ nvmath-python 1.1's cuDSS interface fails in a thread other than the one
 that imported it (a thread-local made at import).
 """
 
+import inspect
 import threading
 import unittest
 from types import SimpleNamespace
@@ -552,6 +553,36 @@ class GradientsWithoutPivoting(unittest.TestCase):
             with self.subTest(case=case):
                 with self.assertRaisesRegex(cudss.CudssNumericalError, "x is refused with pivot"):
                     cudss.refuse_gradient_without_pivoting("x", case)
+
+    def test_fp32_factors_are_refused_for_a_gradient(self):
+        """Every gradient entry refuses FP32 factors in force, whatever the
+        refinement; a solver at hand is judged by its own factors, so one of
+        refine="auto" that fell back to FP64 is allowed; FP64 factors with
+        a refinement are allowed."""
+        from febio_warp.sensitivity.adjoint import adjoint_solve, solve_on_tape
+        from febio_warp.sensitivity.forward import parameter_sensitivity, run_sensitivity
+        from febio_warp.sensitivity.over_steps import run_gradient
+
+        entries = (adjoint_solve, solve_on_tape, parameter_sensitivity, run_sensitivity, run_gradient)
+        for refine in (0, 1, "auto"):
+            with cudss_factors("float32", refine):
+                for entry in entries:
+                    required = [
+                        p for p in inspect.signature(entry).parameters.values() if p.default is inspect.Parameter.empty
+                    ]
+                    with self.subTest(refine=refine, entry=entry.__name__):
+                        with self.assertRaisesRegex(cudss.CudssNumericalError, "is refused with FP32 factors"):
+                            entry(*[None] * len(required))
+        with cudss_factors("float64", 1):
+            cudss.refuse_gradient_without_pivoting("x")
+        cudss.refuse_gradient_without_pivoting("x")  # the run's choice ends with it
+        owner = lambda dtype: SimpleNamespace(
+            solver=SimpleNamespace(pinned={"pivot": "AUTO"}), refine="auto", factor_dtype=dtype
+        )
+        with self.assertRaisesRegex(cudss.CudssNumericalError, "x is refused with FP32 factors"):
+            cudss.refuse_gradient_without_pivoting("x", owner("float32"))
+        with cudss_factors("float32", "auto"):
+            cudss.refuse_gradient_without_pivoting("x", owner("float64"))
 
     def test_a_sensitivity_refuses_the_factors_it_was_handed(self):
         """parameter_sensitivity and run_sensitivity refuse cuDSS factors
