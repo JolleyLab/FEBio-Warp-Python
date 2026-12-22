@@ -11,11 +11,14 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import command, edit_by_hand, three_steps
 
+from febio_warp import runfile
+from febio_warp.first_step import first_size
 from febio_warp.io import read_feb
 from febio_warp.runfile import STEP_KEYS, RunFile, RunFileError, apply, apply_control, load
 
@@ -193,6 +196,9 @@ class StepTables(ThreeSteps):
             "[step.2]\nfirst_step = 0.03\n": "not a whole number of them",
             "[step.2]\nfirst_step = 0.0005\n": "below the step's dtmin 0.001",
             "[step.2]\nfirst_step = 0.01\ndtmin = 0.02\n": "below the step's dtmin 0.02",
+            "[step.2]\nfirst_step = 0.02\n": "the time stepper starts the step with 0.01 (dtmax 0.01)",
+            "[step.2]\nfirst_step = 0.05\ndtmax = 0.02\n": "the time stepper starts the step with 0.02 (dtmax 0.02)",
+            "[control]\ndtmax = 0.005\n[step.2]\nfirst_step = 0.01\n": "starts the step with 0.005 (dtmax 0.005)",
             "[control]\nfixed_grid = true\n[step.2]\ndtmax = 0.02\n": "dtmax has no effect with fixed_grid",
             "[control]\nfixed_grid = true\n[step.2]\ndtmin = 0.002\n": "dtmin has no effect with fixed_grid",
             "[control]\nfixed_grid = true\n[step.2]\nmax_retries = 2\n": "max_retries has no effect with fixed_grid",
@@ -214,6 +220,65 @@ class StepTables(ThreeSteps):
         self.assertTrue(any("step 2: --dtmax not used (dtmax has a load curve" in line for line in said))
         self.assertEqual(model.steps[1].control.child("time_stepper").child("dtmax").value, 0.01)
         self.assertEqual(model.steps[2].control.child("time_stepper").get("dtmax"), 0.02)
+
+    def test_a_first_step_the_time_stepper_does_not_take(self):
+        """dtforce, a load curve on dtmax and a must point before its end:
+        refused in a table, passed by the flag in that step, which says the
+        size; what is taken is accepted, and the run starts with it."""
+
+        def stepped(points=None, **values):
+            model = self.model()
+            stepper = model.steps[1].control.child("time_stepper")
+            for name, value in values.items():
+                stepper.set(name, value)
+            if points is not None:
+                stepper.child("dtmax").attrs["lc"] = str(model.load_controllers[0].id)
+                model.load_controllers[0].points = np.asarray(points, dtype=float)
+            return model
+
+        wide = [[0.0, 0.05], [3.0, 0.05]]
+        for model, value, size, said in (
+            (lambda: stepped(dtforce=1, dtmax=0.04), 0.02, "0.04", "by dtforce"),
+            (lambda: stepped([[0.0, 0.01], [3.0, 0.01]]), 0.02, "0.01", "load curve"),
+            (lambda: stepped([[0.0, 0.05], [1.005, 0.05], [3.0, 0.05]]), 0.02, "0.005", "must point"),
+        ):
+            with self.subTest(said=said):
+                with self.assertRaises(RunFileError) as caught:
+                    apply(model(), RunFile(self.feb, self.feb, steps={2: {"first_step": value}}))
+                self.assertIn(f"starts the step with {size} (", str(caught.exception))
+                self.assertIn(said, str(caught.exception))
+                lines = apply(model(), None, {"first_step": value})
+                self.assertTrue(any("step 2: --first-step not used" in line and size in line for line in lines), lines)
+        for model, value in ((stepped(wide), 0.02), (stepped(dtforce=1, dtmax=0.04), 0.04)):
+            apply(model, RunFile(self.feb, self.feb, steps={2: {"first_step": value}}))
+            self.assertAlmostEqual(first_size(model, 1), value)
+
+    def test_the_first_size_after_a_start(self):
+        """A continued step keeps its end time, from which the next begins:
+        here 1.5, where the input's step 1 ends at 1."""
+        start = {"step": 0, "time": 1.5, "step_end": 1.5, "completed": 5}
+        for must, taken in ((1.505, False), (1.005, True)):
+            model = self.model()
+            model.steps[1].control.child("time_stepper").child("dtmax").attrs["lc"] = str(model.load_controllers[0].id)
+            model.load_controllers[0].points = np.array([[0.0, 0.05], [must, 0.05], [3.0, 0.05]])
+            with mock.patch.object(runfile, "start_of", return_value=start):
+                try:
+                    apply(model, RunFile(self.feb, self.feb, steps={2: {"first_step": 0.02}}), start="s.npz")
+                except RunFileError as err:
+                    self.assertFalse(taken, err)
+                    self.assertIn("starts the step with 0.005", str(err))
+                else:
+                    self.assertTrue(taken)
+
+    def test_the_first_size_is_the_runs(self):
+        """first_step.py against the first time step of each step in a run."""
+        for table in ("", "[step.2]\ndtmax = 0.005\n[step.3]\ndtmax = 0.02\nfirst_step = 0.02\n"):
+            ran = command(["run", self.write("sizes", table)])
+            self.assertEqual(ran.code, 0, ran.text)
+            times = np.array([t for t, _ in ran.states])
+            for i, start in enumerate((0.0, 1.0, 1.2)):
+                first = times[times > start + 1e-9][0] - start
+                self.assertAlmostEqual(first_size(ran.model, i), first, places=9, msg=table)
 
     def test_with_fixed_grid(self):
         """The tolerances act and first_step sets the grid."""
@@ -238,6 +303,17 @@ class Order(ThreeSteps):
         said = apply(model, run_file, {"dtol": 1e-5})
         self.assertEqual(self.tolerances(model), [1e-5] * 3)
         self.assertEqual([line.split(":")[0] for line in said[-3:]], ["Command line"] * 3)
+
+    def test_a_dtmax_flag_below_a_tables_first_step(self):
+        """The flag comes over the table, and the size taken is said."""
+        run_file = load(self.write("over", "[step.2]\ndtmax = 0.02\nfirst_step = 0.02\n"))
+        model = self.model()
+        said = apply(model, run_file, {"dtmax": 0.01})
+        self.assertIn("step 2: --dtmax takes the place of first_step = 0.02", said[-1])
+        self.assertIn("the first time step is 0.01", said[-1])
+        self.assertAlmostEqual(first_size(model, 1), 0.01)
+        for flags in ({"dtmax": 0.04}, {"dtmax": 0.01, "first_step": 0.01}, {}):
+            self.assertFalse(any("takes the place" in line for line in apply(self.model(), run_file, flags)), flags)
 
     def test_the_flags_on_an_input_by_itself(self):
         """A .feb changes by the flags, in the steps where they can act; the
@@ -311,7 +387,10 @@ class FromAStart(ThreeSteps):
         self.assert_same_end(ran, hand)
 
     def test_a_flag_passes_the_steps_before_the_start(self):
-        ran = command(["run", self.write("flag"), "--restart", self.dir / "inside.npz", "--first-step", "0.02"])
+        ran = command(
+            ["run", self.write("flag", "[step.3]\ndtmax = 0.02\n"), "--restart", self.dir / "inside.npz"]
+            + ["--first-step", "0.02"]
+        )
         self.assertEqual(ran.code, 0, ran.text)
         self.assertIn("Command line: step 1: --first-step not used (the run starts at time 1.1", ran.text)
         self.assertIn("Command line: step 2: --first-step not used (the run starts inside the step", ran.text)

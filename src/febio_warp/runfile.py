@@ -73,6 +73,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .first_step import first_size, step_length
 from .model.model import Record
 
 #: The prefix of an input of the FEBio model repository.
@@ -514,16 +515,31 @@ def _why_not(model, index: int, name: str, value, start: dict | None) -> str | N
         dtmin = float(stepper.get("dtmin", 0.0)) if stepper is not None else 0.0
         if value < dtmin:
             return f"it is below the step's dtmin {dtmin:g}"
-        length = _length(step)
+        length = step_length(step)
         count = round(length / value)
         if count < 1 or abs(count * value - length) > 1e-9 * max(1.0, length):
             return f"the length of the step, {length:g}, is not a whole number of them"
+        size = first_size(model, index, value, _after(start))
+        if not _same_size(size, value):
+            return f"the time stepper starts the step with {size:g} ({_what_sets(stepper)})"
     return None
 
 
-def _length(step) -> float:
-    """The length in time of an analysis step (FEAnalysis::Activate, with FEBio's defaults)."""
-    return int(step.control.get("time_steps", 10)) * float(step.control.get("step_size", 0.1))
+def _after(start: dict | None):
+    """The `after` of first_step.py for a start (`start_of`)."""
+    return None if start is None else (start["step"], start["step_end"])
+
+
+def _same_size(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * abs(b)
+
+
+def _what_sets(stepper) -> str:
+    """What of a time stepper can set the first size, for a message."""
+    dtmax = stepper.child("dtmax")
+    curve = dtmax is not None and "lc" in dtmax.attrs
+    limit = "the load curve of its dtmax, or a must point of it" if curve else f"dtmax {stepper.get('dtmax', 0.1):g}"
+    return limit + (", taken as it is by dtforce" if stepper.get("dtforce", 0) else "")
 
 
 def _set_step_key(step, name: str, value) -> str:
@@ -531,7 +547,7 @@ def _set_step_key(step, name: str, value) -> str:
     where = f"step {step.id}" + (f" ({step.name})" if step.name else "")
     control = step.control
     if name == "first_step":
-        length = _length(step)
+        length = step_length(step)
         count = round(length / value)
         control.set("time_steps", count)
         control.set("step_size", float(value))
@@ -562,9 +578,10 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
 
     Raises RunFileError for a [step.N] that would not act (`_why_not`, or no
     step of that id), and for a flag that acts in no step. A step in which a
-    flag cannot act is passed, with a line.
+    flag cannot act is passed, with a line. A `--dtmax` below a table's
+    `first_step` comes over it, which is said with the size taken.
     """
-    said = []
+    said, asked = [], {}
     place = start_of(start) if start is not None else None
     if run_file is not None:
         said += [f"Run file [control]: {line}" for line in apply_control(model, run_file.control)]
@@ -572,12 +589,14 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
         for n, table in run_file.steps.items():
             if n not in index:
                 raise RunFileError(f"[step.{n}]: the run has no step of id {n}; it has {sorted(index)}")
-            # first_step last: it is held against the dtmin of the same table.
+            # first_step last: it is held against the dtmin and dtmax of the same table.
             for name in sorted(table, key=lambda key: key == "first_step"):
                 why = _why_not(model, index[n], name, table[name], place)
                 if why is not None:
                     raise RunFileError(f"[step.{n}] {name} = {table[name]!r} would not act: {why}")
                 said.append(f"Run file [step.{n}]: {_set_step_key(model.steps[index[n]], name, table[name])}")
+                if name == "first_step":
+                    asked[index[n]] = table[name]
     for name, value in (flags or {}).items():
         if value is None:
             continue
@@ -590,11 +609,20 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
             why = _why_not(model, i, name, value, place)
             if why is None:
                 said.append(f"Command line: {_set_step_key(step, name, value)}")
+                if name == "first_step":
+                    asked.pop(i, None)
             else:
                 passed.append(f"step {step.id}: {flag} not used ({why})")
         if len(passed) == len(model.steps):
             raise RunFileError(f"{flag} {value:g} acts in no step of the run: " + "; ".join(passed))
         said += [f"Command line: {line}" for line in passed]
+    for i, value in asked.items():
+        size = first_size(model, i, after=_after(place))
+        if not _same_size(size, value):
+            said.append(
+                f"Command line: step {model.steps[i].id}: --dtmax takes the place of first_step = {value!r} of the "
+                f"run file: the first time step is {size:g}"
+            )
     return said
 
 
