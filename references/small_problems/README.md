@@ -30,7 +30,8 @@ remaking a reference of `febio/` ([verification.md](../../docs/design/verificati
 `tools/build_febio.sh` makes both builds.
 
 **Older builds.** Most references in `febio/` were made without MKL, with FEBio's skyline solver: at
-`e4df3f8` or at `552138d`. "The pinned build" in the list below is FEBio 4.13.0 at `e4df3f8`. They are not remade for the build string alone. Where a term's stiffness is not symmetric and the
+`e4df3f8` or at `552138d`. Those references are not remade for the build string alone. ("The pinned
+build" in the list below is FEBio 4.13.0 at `e4df3f8`.) Where a term's stiffness is not symmetric and the
 input asks for a symmetric one, Pardiso keeps the lower triangle and the skyline solver the upper, so
 the iterations can differ by a few; the eleven references of rigid cases in that position (`rb_spin`, `rb_spin_initial`,
 `bk_rigid_lid_dynamic`, `bk_rigid_lid_target_dynamic`, `bk_rigid_lid_joint`, `st_grasp_free_arm`

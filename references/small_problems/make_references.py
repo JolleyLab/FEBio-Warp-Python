@@ -25,10 +25,9 @@ records name with ``file=`` are stored beside the reference, as
 ``febio/<case>.xplt`` and ``febio/<case>.files/``.
 
 ``--out FOLDER`` writes the references to ``FOLDER/`` in place of
-``febio/``: the references of another FEBio build beside those of the pin,
-not in place of them. ``febio_dev/`` holds those of FEBio develop at the
-commit each names, for the contact potential of FEBio's commit 95d1998a
-(``contact="febio-dev"``; docs/design/contact_in_run.md, decision K7).
+``febio/``, which holds those of FEBio 4.13.0. New references are made with
+the pinned commit of FEBio develop and go in ``febio_dev/`` (``--out
+febio_dev``; docs/design/verification.md, section 4).
 ``--threads`` sets OMP_NUM_THREADS of the run (1 by default).
 """
 

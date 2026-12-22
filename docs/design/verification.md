@@ -137,10 +137,12 @@ reading in a note holds at the commit it names. Where a term's stiffness is not 
 input asks for symmetric storage, Pardiso keeps the lower triangle and skyline the upper, so
 iterations can differ by a few; the references of the rigid cases in that position were remade with
 Pardiso.
-The references of FEBio develop are in `references/small_problems/febio_dev/`. What changed there
-after 4.13.0: the contact potential and the edge-to-surface contact potential integrated over the
-reference configuration (`95d1998a` and `a2a2bdac`), the stiffness of mass damping (`95263fa`), and
-the slide-line linearization (`e71ed38`, the build of two references).
+The references of FEBio develop are in `references/small_problems/febio_dev/`. Among what changed
+after 4.13.0, in what this package has: the contact potential and the edge-to-surface contact
+potential integrated over the reference configuration (`95d1998a` and `a2a2bdac`), the stiffness of
+mass damping and the sign of the body force stiffness on shells (`95263fa`), the slide-line
+linearization (`e71ed38`, the build of two references), the Euler angles of rigid bodies
+(`df85bba`), and the range of Poisson's ratio of `neo-Hookean`, now open at -1 (`ed7c80f`).
 `make_references.py` records what FEBio produced, with its version, build and the input's hash,
 and checks nothing.
 
