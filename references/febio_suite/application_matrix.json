@@ -1065,7 +1065,7 @@
     "preset": "febio_warp",
     "host_load_before": 0.2875,
     "host_load_after": 0.1525,
-    "note": "Pressure: at the input's own time stepper and tolerances no difference on the same path was found, so the reverse sweep is not checked there. On a fixed grid of 408 time steps with dtol 1e-8 and etol 1e-12 (a separate study, Quadro RTX 8000) it agrees with the difference at step 1e-5 to 2.4e-5 for the same output, and p dJ/dp is +7.38 there: the two settings give different end states and gradients, and their numbers are not to be mixed."
+    "note": "Pressure: at the input's time stepper and tolerances no difference on the same path was found, so the reverse sweep's value is neither confirmed nor shown wrong there. In a separate study the sweep agreed with a difference to 2.4e-5 on a fixed grid of 408 time steps with dtol 1e-8 and etol 1e-12. The gradient of the contact area at the end time in the pressure depends on the time steps and the tolerance (halving those steps moved it by 70 %, the area by 0.01 %), so no one value is to be quoted without a check in the time step."
    }
   },
   "Dilation_Mitral": {
