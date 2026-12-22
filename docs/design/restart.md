@@ -332,5 +332,4 @@ state or other counts. The rule:
 6. Dynamic models with edge-to-surface contact are inside the rule (R13).
 7. Gradients across a restart on a GPU: none compared.
 
-The tests do not follow the rule yet (`GPU_PARTS`,
-the retry test's allowance of one); moving each is a change of its own.
+A test that allows more than this rule says so, and why, where it sets its tolerance.
