@@ -111,7 +111,7 @@ from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
-from .over_steps import _check_history_passes
+from .over_steps import _check_history_passes, check_beginning
 
 vec3d = wp.vec3d
 
@@ -780,6 +780,7 @@ def run_sensitivity(
     steps=None,
     share: bool = True,
     say=None,
+    start_fixed: bool = False,
 ) -> dict:
     """du/dp dp for each parameter direction, through a dynamic run, or
     through any run of a model whose materials have history.
@@ -791,7 +792,8 @@ def run_sensitivity(
     Args:
         system: The system that was run.
         states: Every converged State of the run in order, the initial one
-            included (`run(system, keep_states=True)`).
+            included (`run(system, keep_states=True)`). For a run continued
+            from a saved State: [start, *states], with `start_fixed`.
         directions: As for `parameter_sensitivity`.
         linear_solver: As for the forward run.
         at: Indices of the states whose sensitivities are returned; negative
@@ -803,6 +805,8 @@ def run_sensitivity(
         steps: As for `parameter_sensitivity`.
         share: As for `parameter_sensitivity`.
         say: Optional callable for one line per step.
+        start_fixed: As for `run_gradient`: hold the first State fixed.
+            Required for a list that begins at a saved State.
 
     Returns:
         A dict from each index of `at`, as given, to a host array
@@ -814,7 +818,9 @@ def run_sensitivity(
             for `run_gradient`): sensitivities across a restart are not
             built.
         ValueError: For States that are not every converged State of the
-            run, in order.
+            run, in order; for the States of a continued run without its
+            start; and for a list that begins at a saved State without
+            `start_fixed`.
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("run_sensitivity")
@@ -850,6 +856,7 @@ def run_sensitivity(
     # the sweep, or its part after the restart, from virgin material (R12 of
     # docs/design/restart.md). Gradients across a restart are not built.
     _check_history_passes(system, states, with_history, "run_sensitivity")
+    from_rest = check_beginning(states, start_fixed, "run_sensitivity")
     dirs = _Directions(system, directions, rel_step, stencil, local, steps, share)
     history = _HistoryColumns(system, dirs, with_history) if with_history else None
     k = len(dirs)
@@ -866,15 +873,17 @@ def run_sensitivity(
     zero_vector = lambda: wp.zeros(n, dtype=vec3d, device=device)
     out = {}
 
-    # The initial state. It is at rest; its acceleration is M a_0 = F(0, p)
-    # when a load acts at time zero (FESolidSolver2::InitAccelerations), so
+    # The state at time zero, if the list begins there (`begins_the_run`).
+    # It is at rest; its acceleration is M a_0 = F(0, p) when a load acts at
+    # time zero (FESolidSolver2::InitAccelerations), so
     # M da_0 = d(F - M a_0)/dp dp, the mass being differenced where it
-    # follows a parameter (a truss area).
+    # follows a parameter (a truss area). A saved State is held fixed: its
+    # columns are zero (`start_fixed`).
     first = states[0]
     system.set_step(first.step)
     _check_terms(system)
     dU, dV, dA = zeros(), zeros(), zeros()
-    if first.a is not None and np.abs(first.a.numpy()).max() > 0.0:
+    if from_rest and first.a is not None:
         system.update(first)
         system.tangent(first)  # the block positions the mass goes through
 
@@ -892,8 +901,13 @@ def run_sensitivity(
         dirs.derivative(unbalanced, B)
         system.update(first)
         system.tangent(first)
-        dA = _gradient_factors(system.mass_matrix(), linear_solver, min(k, batch), "the mass solve").back_solve_many(B)
-        wp.launch(_mask_rows, dim=dA.shape, inputs=[dA, system.free], device=device)
+        wp.launch(_mask_rows, dim=B.shape, inputs=[B, system.free], device=device)
+        # Not where no direction moves F: a run with no load at time zero
+        # solves nothing with the mass either, which may then be singular.
+        if B.numpy().any():
+            M = system.mass_matrix()
+            dA = _gradient_factors(M, linear_solver, min(k, batch), "the mass solve").back_solve_many(B)
+            wp.launch(_mask_rows, dim=dA.shape, inputs=[dA, system.free], device=device)
     if 0 in wanted:
         out[wanted[0]] = dU.numpy()
 
@@ -980,9 +994,14 @@ def run_sensitivity(
 def _columns_at(system: System, states: list, directions, at: int, linear_solver: str, options: dict) -> np.ndarray:
     """du/dp dp at one state of a run, (directions, entries, 3): through the
     steps if the run has a dynamic one or a material with history, at the
-    state alone otherwise."""
+    state alone otherwise (`start_fixed` then says nothing: the state does
+    not read where the run began)."""
+    options = dict(options)
+    start_fixed = options.pop("start_fixed", False)
     if any(s.v is not None for s in states) or _history_terms(system):
-        return run_sensitivity(system, states, directions, linear_solver, at=(at,), **options)[at]
+        return run_sensitivity(system, states, directions, linear_solver, at=(at,), start_fixed=start_fixed, **options)[
+            at
+        ]
     return parameter_sensitivity(system, states[at], directions, linear_solver, **options)
 
 
@@ -1015,7 +1034,7 @@ def displacement_jacobian(
         at: Index of the state the outputs are read at.
         linear_solver: As for the forward run.
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
-            `parameter_sensitivity`.
+            `parameter_sensitivity`; `start_fixed` of `run_sensitivity`.
 
     Returns:
         A host array (3 * n_outputs, n_directions): row 3 e + c is component
@@ -1068,7 +1087,8 @@ def output_jacobian(
         linear_solver: As for the forward run.
         **options: `rel_step`, `stencil`, `batch`, `local`, `steps` and `share` of
             `parameter_sensitivity`; `rel_step`, `stencil` and `steps` are
-            also those of the difference of the output.
+            also those of the difference of the output; `start_fixed` of
+            `run_sensitivity`.
 
     Returns:
         A host array (n_outputs, n_directions), the outputs flattened.

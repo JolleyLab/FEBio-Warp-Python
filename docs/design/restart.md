@@ -82,6 +82,7 @@ adds:
 | `controller` | `dtp`, `ddt`, `next_must`, `at_must` (`CONTROLLER_STATE`, analysis/steps.py) | `m_dtp`, `m_ddt`, `m_next_must` |
 | `offsets` | Where each `relative` condition of the step started | `m_rval` |
 | `terms` | Each term's `restart_data()`, by restart key | The term's `Serialize` |
+| `equilibrated` | Solved again by `equilibrate`; read by the gradients | None |
 
 Recomputed at a restart, as in FEBio: point data and stresses, the contact pairing of terms without
 history, the tangent and its factors, quasi-Newton updates.
@@ -150,8 +151,10 @@ is row 14u there and A15 of [beyond_febio.md](beyond_febio.md).
   wrong for an equilibrium. Valid where the run is at rest, the static stiffness is not singular, and
   the end state does not depend on the path. `Gradient` holds it against the sweep.
 - **A sweep over a continued run without history** goes through the States before and after the
-  start as one run, if the parameters were the same. Joining a sweep over the continuation alone to
-  a static adjoint at the start is not built.
+  start as one run, if the parameters were the same. Over `[start, *states]` it holds the start fixed
+  and must be asked to, `start_fixed=True`; the continued run's own list, which begins after the
+  start (`State.follows`), is refused ([sensitivity.md](sensitivity.md), section 5). Joining a sweep
+  over the continuation alone to a static adjoint at the start is not built.
 - **Across a restart with history: refused.** A continued run restores history by value, a new array
   the sweep cannot differentiate through, and a State read from a file holds no `State.history`.
   `_check_history_passes` ([sensitivity/over_steps.py](../../src/febio_warp/sensitivity/over_steps.py))

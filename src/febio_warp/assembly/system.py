@@ -90,6 +90,10 @@ class RestartRecord:
     # (FieldTable.offsets; FEBio: m_rval of FEPrescribedNodeSet and
     # FEPrescribedSurface, which it serializes).
     offsets: dict = field(default_factory=dict)
+    # Solved again by `equilibrate` (analysis/restart.py) and not by a time
+    # step of a run: such a State at time zero is not the one a run begins
+    # with (sensitivity/over_steps.py, `begins_the_run`).
+    equilibrated: bool = False
 
 
 @dataclass
@@ -179,6 +183,11 @@ class State:
     # not reset by an augmentation). Set by the Newton loop; read by the
     # edge contact's `seg_up`.
     newton_iteration: int = 0
+    # The first State a continued run keeps (`run(system, start=...)`): the
+    # step and the time of the State it was started from, which is not in the
+    # run's list. The sweeps over a run refuse a list that begins here: its
+    # first time step is missing (sensitivity/over_steps.py). None elsewhere.
+    follows: tuple | None = None
 
     def at(self, u: wp.array, **fields) -> State:
         """This State at other displacements: the same time, step size and

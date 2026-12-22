@@ -254,6 +254,7 @@ def write_state(path, state: State, system: System | None = None, *, source=None
             "terms": [[name, sorted(data)] for name, data in record.terms.items()],
             # Positions of the `relative` conditions whose offsets follow.
             "offsets": sorted(record.offsets),
+            "equilibrated": record.equilibrated,
         }
         for k, values in record.offsets.items():
             arrays[f"offset{k}"] = np.asarray(values)
@@ -415,6 +416,7 @@ def read_state(path, system: System) -> State:
             int(saved["completed"]), int(saved["iterations"]), float(saved["step_end"]), saved["controller"], terms
         )
         state.restart.offsets = {int(k): arrays[f"offset{k}"] for k in saved.get("offsets", [])}
+        state.restart.equilibrated = bool(saved.get("equilibrated", False))
     return state
 
 

@@ -91,6 +91,13 @@ Conditions with relative (docs/design/constraints.md, section 4)
     static run with such a condition is a run the sweep is for: its last
     state reads the ones where its steps started.
 
+Where the States begin
+    A list that begins with the State at time zero of the first step gives
+    the derivative of the whole run. One that begins at a saved State gives
+    it with that State held fixed: what the parameter did before the start is
+    not in it. That is a different number, so it is asked for by name,
+    `start_fixed=True` (`check_beginning`, shared with the forward sweep).
+
 Limits of this template
     The mass of a truss follows its area and carries a gradient to it
     (`Term.write_mass`); the mass of the other domains is a constant of the
@@ -145,6 +152,49 @@ def _across_a_restart(name: str, how: str, sweep: str) -> NotImplementedError:
     )
 
 
+def begins_the_run(state: State) -> bool:
+    """Whether `state` is the one a run begins with: time zero of the first
+    analysis step, as `run` made it.
+
+    The one State whose acceleration is a function of the parameters by
+    M a_0 = F(0, p): FEBio solves for initial accelerations only in a dynamic
+    step at time exactly zero (FESolidSolver2::Init), and so does `run`
+    (analysis/dynamics.py, `initial_state`). The acceleration of every other
+    State came from a time step, and nothing in its values tells the two
+    apart, so the step and the time it records decide. A State `equilibrate`
+    solved again at time zero is at rest by its own solve and not by that
+    equation; its restart record says so."""
+    equilibrated = state.restart is not None and state.restart.equilibrated
+    return state.step == 0 and state.time == 0.0 and not equilibrated
+
+
+def check_beginning(states: list, start_fixed: bool, sweep: str) -> bool:
+    """Whether the sweep `sweep` over `states` has the initial accelerations
+    M a_0 = F(0, p) in it, with the lists refused whose gradient would not be
+    what the caller takes it for.
+
+    The States a continued run keeps begin one time step after its start
+    (`State.follows`), and without the start the sweep would lose that time
+    step. The list is right if the State after the first was itself made by a
+    run started from the first."""
+    first = states[0]
+    if first.follows is not None and (len(states) < 2 or states[1].follows != (first.step, first.time)):
+        raise ValueError(
+            f"{sweep}: the States begin one time step after the start of a continued run (time "
+            f"{first.follows[1]:g}), so its first time step would be left out: pass [start, *states], with the "
+            "State given to run(system, start=...) first"
+        )
+    if start_fixed:
+        return False
+    if not begins_the_run(first):
+        raise ValueError(
+            f"{sweep}: the States begin at a saved State (time {first.time:g}) and not at the beginning of the run, so "
+            "the derivative leaves out what the parameter did before it: pass start_fixed=True for the derivative "
+            "with that State held fixed, or every State of the whole run"
+        )
+    return True
+
+
 def _check_history_passes(system: System, states: list, with_history: list, sweep: str = "run_gradient") -> None:
     """Refuse a list of States the history does not pass through.
 
@@ -190,8 +240,7 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
                 f"{sweep}: two terms with history are named {name!r}, and a State keeps the history of a term by "
                 "its name (State.history), so it holds only one of them: give the parts names of their own"
             )
-    first = states[0]
-    if first.step != 0 or first.time != 0.0:
+    if not begins_the_run(states[0]):
         raise _across_a_restart(
             with_history[0].name, "do not start at time zero (a continued run, or a State read from a file)", sweep
         )
@@ -219,7 +268,15 @@ def _check_history_passes(system: System, states: list, with_history: list, swee
             last = k
 
 
-def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto", say=None, dJ_dq=None):
+def run_gradient(
+    system: System,
+    states: list,
+    dJ_du,
+    linear_solver: str = "auto",
+    say=None,
+    dJ_dq=None,
+    start_fixed: bool = False,
+):
     """dJ/dp for every parameter array of the system, through a dynamic run,
     through any run of a model whose materials have history, or through a
     run with a `relative` condition declared in a later step.
@@ -227,7 +284,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
     Args:
         system: The system that was run.
         states: Every converged State of the run in order, the initial one
-            included (`run(system, keep_states=True)`).
+            included (`run(system, keep_states=True)`). For a run continued
+            from a saved State: that State and then the States of the
+            continued run, [start, *states], with `start_fixed`.
         dJ_du: The derivative of the output with respect to the displacements
             of the states it reads: a dict from the index of a state to an
             (n_entries, 3) host array, or a callable of the index (None where
@@ -239,6 +298,10 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             a dict from the index of a state to {term name: (points, state
             size) host array}, the derivative with respect to the history
             that state ended with.
+        start_fixed: Hold the first State fixed: the derivative of the run
+            continued from it, without what the parameter did before it.
+            Required for a list that begins at a saved State. With a list
+            that begins at time zero it holds the initial accelerations.
 
     Returns:
         A dict keyed like `system.parameters()`.
@@ -248,7 +311,9 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             span a restart or came from a file (`_check_history_passes`):
             gradients across a restart are not built.
         ValueError: For States that are not every converged State of the
-            run, in order.
+            run, in order; for the States of a continued run without its
+            start; and for a list that begins at a saved State without
+            `start_fixed`.
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("run_gradient")
@@ -280,6 +345,7 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         if b.v is not None and abs((b.time - a.time) - b.dt) > 1e-9 * max(abs(b.dt), 1e-300):
             raise ValueError("run_gradient needs every converged state of the run, in order (a state was not kept)")
     _check_history_passes(system, states, with_history)
+    from_rest = check_beginning(states, start_fixed, "run_gradient")
     params = system.parameters()
     for array in params.values():
         array.grad.zero_()
@@ -499,18 +565,16 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
         if say is not None:
             say(f"reverse step {k}: time {state.time:.6g}, |lambda| {np.linalg.norm(lam.numpy()):.3e}")
 
-    # The initial state. It is at rest; its acceleration is M a_0 = F(0, p)
-    # when a load acts at time zero (FESolidSolver2::InitAccelerations), and
-    # that depends on the parameters of the loads.
+    # The state at time zero, if the list begins there (`begins_the_run`).
+    # It is at rest; its acceleration is M a_0 = F(0, p) when a load acts at
+    # time zero (FESolidSolver2::InitAccelerations), and that depends on the
+    # parameters of the loads. A saved State is held fixed (`start_fixed`).
     first = states[0]
     system.set_step(first.step)
     free = system.fields.free
-    if first.a is not None and a_bar.any() and np.abs(first.a.numpy()).max() > 0.0:
+    if from_rest and first.a is not None and a_bar.any():
         system.update(first)
         system.tangent(first)
-        rhs = grad_array(a_bar * free)
-        mu, _ = solve(system.mass_matrix(), rhs, linear_solver)  # the mass is symmetric
-        system.mask(mu)
         tape = wp.Tape()
         with tape:
             F = wp.zeros(n, dtype=vec3d, device=device, requires_grad=True)
@@ -522,10 +586,22 @@ def run_gradient(system: System, states: list, dJ_du, linear_solver: str = "auto
             # a_0 depends on it through the mass too.
             system.refresh_mass()
             system.apply_mass(first.a, F, -1.0)
-        tape.backward(grads={F: mu})
-        for key, array in params.items():
-            totals[key] += array.grad.numpy()
-        tape.zero()
+        # A run solves for a_0 only if F is not zero, but F = 0 can still
+        # depend on a parameter (a load of value zero). Whether it does is
+        # asked first, with a reverse pass from numbers without a pattern,
+        # since the mass of a model that never needed the solve may be singular.
+        moves = first.a.numpy().any()
+        if not moves:
+            tape.backward(grads={F: grad_array(np.random.default_rng(0).standard_normal(shape) * free)})
+            moves = any(array.grad.numpy().any() for array in params.values())
+            tape.zero()
+        if moves:
+            mu, _ = solve(system.mass_matrix(), grad_array(a_bar * free), linear_solver)  # the mass is symmetric
+            system.mask(mu)
+            tape.backward(grads={F: mu})
+            for key, array in params.items():
+                totals[key] += array.grad.numpy()
+            tape.zero()
     for array in params.values():
         array.grad.zero_()
     system.set_step(step_in_use)

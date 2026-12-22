@@ -230,6 +230,7 @@ DOMAINS = {
         "test_finesse_gradients.py",
         "test_fit_with_jacobian.py",
         "test_forward_sensitivity.py",
+        "test_gradient_from_a_start.py",
         "test_gradients_through_anchors.py",
         "test_history_adjoint.py",
         "test_relative_gradient.py",

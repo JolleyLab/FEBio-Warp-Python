@@ -141,8 +141,15 @@ forward columns are wrong, which `tests/test_run_path_pressure.py` and
   rest. A static step after a dynamic one holds FEBio's predictor of v and a (its own beta and
   gamma), and what later states pass to them goes back through its transpose. Refused there: mass
   damping acting in the static step ([steps.md](steps.md), section 13).
-- **Initial accelerations.** With M a_0 = F(0, p) (`FESolidSolver2::InitAccelerations`) the sweep
-  ends with one solve with the mass matrix and a reverse pass of the external forces and the mass.
+- **Initial accelerations.** M a_0 = F(0, p) holds at time zero of the first step only
+  (`FESolidSolver2::Init`, `InitAccelerations`), so only a list that begins there (`begins_the_run`)
+  ends with a solve with the mass matrix and a reverse pass of the external forces and the mass, also
+  where F is zero but moves with p.
+- **From a saved State**, `[start, *states]`, the derivative leaves out what p did before the start,
+  so both sweeps require `start_fixed=True` (`check_beginning`); a continued run's list without its
+  start is refused. FEBio has no adjoint, and its fitting module resets the model and runs it from
+  the beginning for each difference (`FEOptimizeData::FESolve`), so its gradients are those of the
+  whole run: a start-fixed one must be asked for by name.
 - **alpha_f below 1.** The configuration alpha_f u_n + (1 - alpha_f) u_{n-1} and the damping
   velocity are formed on the step's tape, so they pass back ([dynamics.md](dynamics.md), section
   12). Refused: alpha_f = 1/2 with the midpoint correction; a State without `u_alpha`.
@@ -396,7 +403,7 @@ the template.
 | --- | --- |
 | `test_run_path_pressure.py` | Adjoint against a closed form and differences; `solve_on_tape`; Newton's tangent wrong |
 | `test_sensitivity_over_steps.py` | Reverse sweep against differences of runs; refusals |
-| `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
+| `test_gradient_from_a_start.py`, `test_static_after_dynamic.py`, `test_alpha_f.py`, `test_relative_gradient.py` | Section 5 |
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
