@@ -85,7 +85,7 @@ def check_files(written: dict, read: dict):
     into one. written, read: {what the file is: its path}. Nothing is open yet.
 
     FEBio does not check: `file=` with the name of the input empties the input
-    (docs/design/deviations.md, row 8y)."""
+    (docs/design/deviations.md, row 8y). /dev/null may be named more than once."""
 
     def same(a, b):
         if a.resolve() == b.resolve():
@@ -95,15 +95,19 @@ def check_files(written: dict, read: dict):
     earlier = {what: Path(path) for what, path in read.items()}
     for what, path in ((what, Path(path)) for what, path in written.items()):
         for other, there in earlier.items():
-            if same(path, there):
+            if same(path, there) and not same(path, Path(os.devnull)):
                 raise NotRun(f"{what} would be written over {other}: {path}. Give it another name")
         earlier[what] = path
         if path.is_dir():
             raise NotRun(f"{what} is a folder: {path}")
-        folder = path.absolute().parent
-        while not folder.exists():
-            folder = folder.parent
-        if not folder.is_dir() or not os.access(folder, os.W_OK):
+        place = path.absolute()  # itself if it is a device or a pipe, else its folder
+        if place.is_file() or not place.exists():
+            place = place.parent
+            while not place.exists():
+                place = place.parent
+            if not place.is_dir():
+                raise NotRun(f"{what} cannot be written: {path}")
+        if not os.access(place, os.W_OK):
             raise NotRun(f"{what} cannot be written: {path}")
 
 
@@ -187,8 +191,9 @@ class FebioLog:
         written = {
             "the log": self.log_path,
             "the plot file": self.plot_path,
-            "the State of a run that fails": self.plot_path.with_suffix(".failed.npz"),
         }
+        if self.plot_path.is_file() or not self.plot_path.exists():  # no name beside a device
+            written["the State of a run that fails"] = self.plot_path.with_suffix(".failed.npz")
         if self.dump is not None:
             written["the State of --dump"] = self.plot_path.with_suffix(".dump.npz")
         if self.vtkhdf:
@@ -352,7 +357,7 @@ class FebioLog:
     def close(self, normal: bool):
         """The counts, the times, and how the run ended."""
         if self.file is None:
-            if self.log_path.exists():
+            if self.log_path.is_file():
                 print(f"The run did not start. {self.log_path} is of an earlier run and is kept.", file=sys.stderr)
                 return
             self.open()

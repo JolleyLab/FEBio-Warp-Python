@@ -380,6 +380,7 @@ class Arguments(InAFolder):
             (None, [*restart, "--dump", "-p", self.folder / f"{case}.new"]),
             (None, ["-p", self.folder]),
             (None, ["-p", feb / "under_a_file.xplt"]),
+            ('two.txt" node_set="x1"/><node_data data="ux" file="two.txt', []),  # two records
         ]
         for name, more in table:
             with self.subTest(file=name, more=more):
@@ -392,6 +393,19 @@ class Arguments(InAFolder):
                 self.assertRegex(printed, "would be written over|cannot be written|is a folder")
                 self.assertNotIn("Traceback", printed)
                 self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
+        # What is written to /dev/null is lost in FEBio too, so it may be named twice.
+        null = pathlib.Path(os.devnull)
+        for more, kept in (
+            (["-o", null], [f"{case}.xplt"]),
+            (["-p", null], [f"{case}.log"]),
+            (["-o", null, "-p", null], []),
+        ):
+            with self.subTest(more=more), tempfile.TemporaryDirectory() as folder:
+                feb = pathlib.Path(folder) / f"{case}.feb"
+                feb.write_text(text)
+                self.assertEqual(self.call("-i", feb, *more, "--device", DEVICE)[0], 0)
+                self.assertEqual({p.name for p in feb.parent.iterdir()}, {feb.name, "levels_x1.txt", *kept})
+                self.assertTrue(null.is_char_device())
 
     def test_the_names_in_the_input(self):
         """`file=` comes over -o and -p (FEBioModel::Input), and the log says so."""
