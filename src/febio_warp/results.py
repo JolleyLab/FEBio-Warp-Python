@@ -161,8 +161,8 @@ class StepCounts:
     sizes_from_iterations
                 the time step sizes the time stepper took from the iteration
                 count of the time step before (TimeStepController.auto): not
-                those that its dtmax, a must point or the end of the step
-                sets, nor those of a retry
+                those that its dtmax, a dtmin above 0, a must point or the
+                end of the step sets, nor those of a retry
     """
 
     step: int

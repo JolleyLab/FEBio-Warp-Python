@@ -5,6 +5,8 @@ the count of time step sizes taken from an iteration count
 (analysis/static.py, `TimeStepController.auto`), and the guard in the
 gradient sweep (docs/design/run_path.md, section 2)."""
 
+import contextlib
+import io
 import json
 import pathlib
 import tempfile
@@ -17,9 +19,10 @@ from three_step_case import JUMP, command, edit_by_hand, three_steps
 
 from febio_warp.analysis.choices import linear_settings
 from febio_warp.io import read_feb
+from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
-from febio_warp.run_record import DIRECT, add_block, gradient_refusals, step_values
-from febio_warp.runfile import sha256
+from febio_warp.run_record import DIRECT, add_block, gradient_refusals, start_effect, step_values
+from febio_warp.runfile import KEYS, sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RETRY = ROOT / "references" / "small_problems" / "inputs" / "bm_retry_one_element.feb"
@@ -59,6 +62,19 @@ class Controller(unittest.TestCase):
         c = self.controller(dt0=0.05)
         self.assertEqual((c.auto(5, 0.05, 0.05), c.sizes_from_iterations), (0.05, 0))
         self.assertLess(c.auto(40, 0.1, 0.05), 0.05)  # below it again, by the count
+        self.assertEqual(c.sizes_from_iterations, 1)
+
+    def test_dtmin_sets_the_size(self):
+        """Held at a dtmin above 0; a dtmin of 0 sets nothing."""
+        c = self.controller(dt0=0.001, dtmax=0.0)
+        self.assertEqual((c.auto(10**6, 0.01, 0.001), c.sizes_from_iterations), (0.001, 0))
+        self.assertGreater(c.auto(40, 0.02, 0.01), 0.0)
+        self.assertEqual(c.sizes_from_iterations, 0)
+        c.dtp = 0.01
+        self.assertGreater(c.auto(40, 0.03, 0.01), 0.001)  # above it, by the count
+        self.assertEqual(c.sizes_from_iterations, 1)
+        c = self.controller(dtmin=0.0)
+        self.assertGreater(c.auto(40, 0.01, 0.01), 0.0)
         self.assertEqual(c.sizes_from_iterations, 1)
 
     def test_a_load_curve_on_dtmax_and_its_must_points(self):
@@ -150,7 +166,7 @@ class Refusals(unittest.TestCase):
         why = gradient_refusals(counts=[StepCounts(3, sizes_from_iterations=4)])
         self.assertIn("step 3: 4 time step size(s) taken from an iteration count", why[0])
         self.assertEqual(gradient_refusals(completed=False), ["the run did not complete"])
-        self.assertIn("kept by a failed run", gradient_refusals(start_failed=True)[0])
+        self.assertIn("material history (Part1, Part2)", gradient_refusals(start_history=["Part1", "Part2"])[0])
 
 
 class Folder(unittest.TestCase):
@@ -243,6 +259,9 @@ class Records(Folder):
         ran, record = self.run_file("jump", feb=self.jump, fails=SolveError)
         self.assertIsNone(ran.code)
         self.assertIn("jump.run.json", ran.text)
+        self.assertGreater(record["seconds"], 0.0)
+        plot = self.dir / "jump.xplt"
+        self.assertEqual(record["output"], {"path": str(plot), "sha256": sha256(plot)})
         self.assertFalse(record["completed"])
         failed, state = record["failed"], self.dir / "jump.failed.npz"
         self.assertAlmostEqual(failed["failed_time"], 1.06)
@@ -252,20 +271,194 @@ class Records(Folder):
         self.assertEqual(failed["state"], {"path": str(state), "sha256": sha256(state)})
         self.assertEqual(record["gradients_refused_because"], ["the run did not complete"])
         self.assertEqual([c["time_steps"] for c in record["counts"]], [5, 5])
-        # From its State on the input without the jump: run, said, and refused (R10).
+        # From its State on the input without the jump: allowed, as from any other (R10).
         _, record = self.run_file("again", f'restart = "{state}"\noutput = "again.xplt"\n')
         self.assertTrue(record["completed"])
-        self.assertEqual((record["start"]["sha256"], record["start"]["failed"]), (sha256(state), True))
+        self.assertEqual((record["start"]["path"], record["start"]["sha256"]), (str(state), sha256(state)))
+        self.assertEqual(record["start"]["provenance"], read_provenance(state))
+        self.assertTrue(record["start"]["provenance"]["failed"])
         self.assertAlmostEqual(record["start"]["time"], 1.05)
-        self.assertEqual(record["gradients_refused_because"], ["the run started from a State kept by a failed run"])
+        # Its step 1 is passed and it goes on inside step 2.
+        steps = record["settings"]["run"]["steps"]
+        self.assertEqual([steps[n]["first_step"] for n in "123"], [None, None, 0.01])
+        self.assertEqual((record["gradients"], record["gradients_refused_because"]), ("allowed", []))
+
+    def test_what_a_start_does_to_gradients(self):
+        """The three values: a static run whose restart record carries
+        nothing, after a run whose own gradient is refused; a dynamic run,
+        and a static one with multipliers in the restart record; and a
+        material with history, refused with the term's name."""
+        cases = (
+            ("static", None, "dump = 1\n[control]\ndtmax = 0.05\nlast_step = 2\n", "allowed", 1.2),
+            ("dynamic", "bk_initial_velocity", "dump = 11\n", "allowed, start held fixed", 0.55),
+            ("carried", "bk_node_distance", "dump = 3\n", "allowed, start held fixed", 0.6),
+            ("history", "ve_block_relax", "dump = 7\n", "refused", None),
+        )
+        for name, case, text, gradients, time in cases:
+            with self.subTest(name):
+                feb = RETRY.with_name(f"{case}.feb") if case else None
+                _, first = self.run_file(name, text, feb)
+                self.assertEqual(first["gradients"], "refused" if name == "static" else "allowed")
+                self.assertIsNone(first["start"])
+                start = self.dir / f"{name}.dump.npz"
+                _, record = self.run_file(f"{name}2", f'restart = "{start.name}"\noutput = "{name}2.xplt"\n', feb)
+                self.assertEqual(record["gradients"], gradients)
+                self.assertEqual(record["start"]["provenance"], read_provenance(start))
+                self.assertEqual(record["start"]["sha256"], sha256(start))
+                if time is not None:
+                    self.assertAlmostEqual(record["start"]["time"], time)
+                    self.assertEqual(record["gradients_refused_because"], [])
+                else:
+                    self.assertEqual(len(record["gradients_refused_because"]), 1)
+                    self.assertIn("material history (", record["gradients_refused_because"][0])
+
+    def test_what_of_a_start_the_end_depends_on(self):
+        """`start_effect`, one part of the State at a time."""
+
+        def start(step=1, time=1.1, v=None, terms=None, offsets=None, rotation_total=None):
+            record = mock.Mock(terms=terms or {}, offsets=offsets or {})
+            return mock.Mock(step=step, time=time, v=v, restart=record, rotation_total=rotation_total)
+
+        model = read_feb(str(self.feb))
+        plain, history = mock.Mock(history=False), mock.Mock(history=True)
+        history.name = "Part1"
+        system = mock.Mock(model=model, all_terms=[plain])
+        self.assertEqual(start_effect(system, start()), (False, []))
+        for given in (dict(v=1), dict(terms={"a": 1}), dict(offsets={0: 1}), dict(rotation_total=1)):
+            self.assertEqual(start_effect(system, start(**given)), (True, []), given)
+        for i, held in ((0, False), (2, True)):  # a dynamic step passed, and one to come
+            model = read_feb(str(self.feb))
+            model.steps[i].control.set("analysis", "DYNAMIC")
+            self.assertEqual(start_effect(mock.Mock(model=model, all_terms=[]), start())[0], held)
+        system.all_terms.append(history)
+        self.assertEqual(start_effect(system, start())[1], ["Part1"])
+        self.assertEqual(start_effect(system, start(step=0, time=0.0))[1], [])
+
+    @unittest.skipUnless("keep" in KEYS, "this run file has no key `keep`")
+    def test_the_states_kept_are_in_the_record(self):
+        """Of a run that completes, one that fails and one with no State at
+        one of the times, which ends with exit code 2 and has its record."""
+        from febio_warp.assembly.system import SolveError
+
+        for name, feb, times, fails, code in (
+            ("kept", None, "[1.0, 1.1]", None, 0),
+            ("kept_jump", self.jump, "[1.0, 1.1]", SolveError, None),
+            ("kept_none", None, "[1.0, 1.105]", None, 2),
+        ):
+            with self.subTest(name):
+                ran = command(["run", self.write(name, f"keep = {times}\n", feb)], fails=fails)
+                self.assertEqual(ran.code, code, ran.text)
+                record = self.record(name)
+                expected = {
+                    t: {"path": str(path), "sha256": sha256(path)}
+                    for t, path in (
+                        ("1", self.dir / f"{name}_state_t1.npz"),
+                        ("1.1", self.dir / f"{name}_state_t1.1.npz"),
+                    )
+                    if name == "kept" or t == "1"
+                }
+                self.assertEqual(record["kept"], expected)
+                self.assertEqual(record["completed"], fails is None)
+
+    @unittest.skipUnless("step" in KEYS, "this run file has no table [step.N]")
+    def test_a_looser_tolerance_of_a_step_table_or_a_flag(self):
+        """Held against the input as read, not as [step.N] or a flag left it."""
+        _, record = self.run_file("table", "[step.2]\ndtol = 0.05\n")
+        self.assertEqual(len(record["gradients_refused_because"]), 1)
+        self.assertIn("step 2: dtol 0.05 is above the input's 0.01", record["gradients_refused_because"][0])
+        _, record = self.run_file("flag", options=["--dtol", "0.005"])
+        self.assertEqual(len(record["gradients_refused_because"]), 1)
+        self.assertIn("step 1: dtol 0.005 is above the input's 1e-08", record["gradients_refused_because"][0])
+        self.assertEqual(record["settings"]["written"]["options"], {"dtol": 0.005})
+        with self.assertRaisesRegex(SystemExit, "step 2: dtol 0.05 is above"):
+            Sweep.grad(self, "table_sweep", "[step.2]\ndtol = 0.05\n")
+
+    def test_a_first_step_the_run_does_not_take(self):
+        """dtmax below the step size: the size recorded is the one taken."""
+        ran, record = self.run_file("short", "[control]\ndtmax = 0.005\nlast_step = 2\n")
+        self.assertAlmostEqual(min(t for t, _ in ran.states if t > 1.0 + 1e-9), 1.005)
+        self.assertAlmostEqual(record["settings"]["run"]["steps"]["2"]["first_step"], 0.005)
+
+    def test_a_plot_file_of_another_run_is_not_named(self):
+        """A run that fails at once has no states and writes no plot file:
+        the one in its place is an earlier run's."""
+        from febio_warp.assembly.system import SolveError
+
+        self.run_file("first", feb=self.jump, fails=SolveError)
+        stale = self.dir / "stale.xplt"
+        stale.write_bytes(b"an earlier run's")
+        _, record = self.run_file(
+            "stale", 'restart = "first.failed.npz"\noutput = "stale.xplt"\n', feb=self.jump, fails=SolveError
+        )
+        self.assertEqual(stale.read_bytes(), b"an earlier run's")
+        self.assertIsNone(record["output"])
+        self.assertFalse(record["completed"])
+        self.assertGreater(record["seconds"], 0.0)
+
+    def test_an_error_after_the_run_leaves_its_record(self):
+        """The plot file, then the comparison with a reference, cannot be
+        written or made: a completed run in the record, and not the older
+        record that was there."""
+        from febio_warp import io as febio_io
+        from febio_warp import runfile
+
+        older = self.dir / "after.run.json"
+        for text, module, name, wrote in (
+            ("", febio_io, "write_xplt", False),
+            (f'reference = "{self.feb.name}"\n', runfile, "compare_plot_files", True),
+        ):
+            older.write_text('{"older": true}')
+            with mock.patch.object(module, name, side_effect=OSError("no space")):
+                _, record = self.run_file("after", text, fails=OSError)
+            self.assertNotIn("older", record)
+            self.assertTrue(record["completed"])
+            self.assertEqual(len(record["counts"]), 3)
+            self.assertGreater(record["seconds"], 0.0)
+            self.assertEqual(record["output"] is not None, wrote, name)
+
+    def test_a_run_that_is_killed_leaves_no_older_record(self):
+        """What is there while the run goes on: not completed, no failure."""
+        import febio_warp.__main__ as command_line
+        from febio_warp.assembly.system import SolveError
+
+        (self.dir / "killed.run.json").write_text('{"older": true}')
+        with mock.patch.object(command_line, "write_partial"):  # as a kill, which writes nothing
+            _, record = self.run_file("killed", feb=self.jump, fails=SolveError)
+        self.assertEqual((record["completed"], record["failed"], record["output"]), (False, None, None))
+        self.assertEqual(record["gradients_refused_because"], ["the run did not complete"])
+
+    def test_a_record_that_cannot_be_written_at_the_end(self):
+        """Said, with exit code 2; the plot file is written."""
+        from febio_warp.run_record import RunRecord
+
+        real = RunRecord.make
+
+        def make(record, results=None, error=None, failed_state=None):
+            if results is not None:
+                raise OSError("no space")
+            return real(record)
+
+        with mock.patch.object(RunRecord, "make", make):
+            ran = command(["run", self.write("unwritten")])
+        self.assertEqual(ran.code, 2)
+        self.assertIn("no record: OSError('no space')", ran.text)
+        self.assertTrue((self.dir / "unwritten.xplt").is_file())
 
     def test_the_error_goes_on_where_the_record_cannot_be_written(self):
         from febio_warp.assembly.system import SolveError
         from febio_warp.run_record import RunRecord
 
-        with mock.patch.object(RunRecord, "make", side_effect=OSError("no space")):
+        real = RunRecord.make
+
+        def make(record, results=None, error=None, failed_state=None):
+            if error is not None:
+                raise OSError("no space")
+            return real(record, results, error, failed_state)
+
+        with mock.patch.object(RunRecord, "make", make):
             ran = command(["run", self.write("full", feb=self.jump)], fails=SolveError)
         self.assertIn("no record: OSError('no space')", ran.text)
+        self.assertFalse(self.record("full")["completed"])  # the one of its start
 
     def test_an_input_by_itself_has_none(self):
         out = self.dir / "alone.xplt"
@@ -327,10 +520,15 @@ class Sweep(Folder):
         self.assertIn("step 1: dtol 0.001 is above the input's 1e-08", self.refused("tol", options=["--tol", "1e-3"]))
         self.assertIn("FP32 factors", self.refused("fp32", 'linear_preset = "fp32-refine1"\n'))
         self.assertIn('"cg" is not one of the direct solvers', self.refused("cg", 'linear_solver = "cg"\n'))
-        from febio_warp.assembly.system import SolveError
 
-        command(["run", self.write("stop", feb=self.jump)], fails=SolveError)
-        self.assertIn("kept by a failed run", self.refused("start", 'restart = "stop.failed.npz"\n'))
+    def test_a_restart_of_the_run_file_is_not_used(self):
+        """The sweep runs from time zero: said, and no reason to refuse."""
+        info = {}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            for name, text in (("without", ""), ("with", 'restart = "none.failed.npz"\n')):
+                info[name] = self.grad(name, text, ["--choice", "nonlinear=newton"])
+        self.assertIn("runs from time zero: restart", out.getvalue())
+        self.assertEqual(info["with"]["time steps"], info["without"]["time steps"])
 
     def test_a_size_from_an_iteration_count(self):
         said = self.refused("grow", "[control]\ndtmax = 0.05\n", ["--keep-steppers"], forward=True)

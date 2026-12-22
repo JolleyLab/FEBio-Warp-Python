@@ -102,9 +102,8 @@ def write_partial(model, err, out, log_path, system=None, source=None, record=No
     """What a run that did not end normally had: the plot file and the log
     data of its states, and its last converged State beside them as
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
-    to continue the run; and the record of a run file's run, by
-    `record(results, err, failed)`, `failed` the State's file or None. Said
-    in one line. The error that stopped the run
+    to continue the run; and the record of a run file's run (`record`,
+    run_record.py, or None). Said in one line. The error that stopped the run
     goes on whatever happens here: a write that fails is said, not raised."""
     from .io import write_xplt
     from .io.state_file import write_state
@@ -116,6 +115,8 @@ def write_partial(model, err, out, log_path, system=None, source=None, record=No
     try:
         if results is not None and results.states:
             write_xplt(model, results, out)
+            if record is not None:
+                record.output = out
             written.append(f"{out} with the {len(results.states)} states before it")
         if results is not None and log_path is not None:
             written += [str(path) for path in write_logfile(model, results, log_path, overwrite=True)]
@@ -128,11 +129,25 @@ def write_partial(model, err, out, log_path, system=None, source=None, record=No
         written.append(f"nothing more: {failure!r}")
     if record is not None:
         try:
-            written.append(str(record(results, err, failed)))
+            written.append(str(record.write(results, err, failed)))
         except Exception as failure:
             written.append(f"no record: {failure!r}")
     what = type(err).__name__
     print(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
+
+
+def write_record(record, results, say=None) -> bool:
+    """Write the record of a run that completed (run_record.py); whether it
+    was written. A failure is said and not raised: the plot file and the
+    log data are still to be written, or are."""
+    try:
+        path = record.write(results)
+    except Exception as failure:
+        print(f"no record: {failure!r}")
+        return False
+    if say is not None:
+        say(f"wrote {path}")
+    return True
 
 
 def given_options(args) -> dict:
@@ -546,7 +561,7 @@ def main(argv=None):
     from .results import Results
 
     results = Results(log_states=[])
-    on_state = None
+    on_state, record = None, None
     if dump is not None:
         from .io.state_file import write_state
 
@@ -565,11 +580,12 @@ def main(argv=None):
             write_state(dump_path, state, system, source=source)
             if results.states:
                 write_xplt(model, results, out)
+                if record is not None:
+                    record.output = out
             if write_log:
                 write_logfile(model, results, log_path, overwrite=True)
             print(f"dump: wrote {dump_path} at time {state.time:g}")
 
-    record = None
     if run_file is not None:
         from .run_record import RunRecord
 
@@ -592,17 +608,24 @@ def main(argv=None):
         # plot file of the states before the failure. Here they are written
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
-        write_partial(
-            model, err, out, log_path if write_log else None, system, source, record.stopped if record else None
-        )
+        if record is not None:
+            record.end()
+        write_partial(model, err, out, log_path if write_log else None, system, source, record)
         raise
     finally:
         if on_main:
             signal.signal(signal.SIGTERM, previous)
     if record is not None:
         record.end()
+        # Before the files, so that one that cannot be written leaves the record
+        # of a completed run; again with the plot file.
+        write_record(record, results)
     write_xplt(model, results, out)
     print(f"wrote {out}")
+    recorded = True
+    if record is not None:
+        record.output = out
+        recorded = write_record(record, results, print)
     if write_log:
         for written in write_logfile(model, results, log_path, overwrite=True):
             print(f"wrote {written}")
@@ -619,9 +642,7 @@ def main(argv=None):
 
         for line in compare_plot_files(out, run_file.reference):
             print(line)
-    if record is not None:
-        print(f"wrote {record.write(results)}")
-    return 0
+    return 0 if recorded else 2
 
 
 if __name__ == "__main__":

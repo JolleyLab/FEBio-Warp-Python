@@ -304,7 +304,8 @@ class TimeStepController:
         self.at_must = False
         #: The sizes `auto` took from an iteration count (StepCounts). Such a
         #: size follows the parameters of the model; one that dtmax or its
-        #: load curve, dtforce, a must point or the step's end sets is the input's.
+        #: load curve, a dtmin above 0, dtforce, a must point or the step's
+        #: end sets is the input's.
         self.sizes_from_iterations = 0
         dtmax = record.child("dtmax")
         if dtmax is not None and "lc" in dtmax.attrs:
@@ -338,6 +339,7 @@ class TimeStepController:
                 dtn = min(dtn, dtmax)
         self.dtp = dtn
         counted = counted and not (dtmax > 0 and dtn == dtmax)
+        counted = counted and not (self.dtmin > 0 and dtn == self.dtmin)
         if self.must_points:
             dtn = self._check_must_points(time, dtn)
             counted = counted and not self.at_must

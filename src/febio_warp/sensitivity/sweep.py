@@ -15,8 +15,7 @@ and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
 `grad` is refused where the gradient would not be that of the run
 (febio_warp/run_record.py, gradient_refusals): before the forward run for a linear
-solve that is not exact, a dtol or etol above the input's, or a `restart` of the
-run file that a failed run kept; after it for a retried time step, or a size
+solve that is not exact, or a dtol or etol above the input's; after it for a retried time step, or a size
 the time stepper took from an iteration count.
 
 The linear solve is the run file's (`linear_preset`, the keys of
@@ -66,7 +65,7 @@ from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
 from febio_warp.model.model import Model
-from febio_warp.run_record import gradient_refusals, is_failed_state, step_values
+from febio_warp.run_record import gradient_refusals, step_values
 from febio_warp.runfile import LINEAR_FILE_KEYS, RunFileError, apply_control, load, resolve_device
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.over_steps import run_gradient
@@ -219,8 +218,7 @@ def main(argv=None):
     if start is not None:
         print(f"the sweep runs from time zero: restart {start} of the run file is not used")
     if args.mode == "grad":
-        failed = start is not None and start.is_file() and is_failed_state(start)
-        refuse(gradient_refusals(settings, chosen["nonlinear"], before, step_values(model), start_failed=failed))
+        refuse(gradient_refusals(settings, chosen["nonlinear"], before, step_values(model)))
     linear_solver = settings.linear_solver
     system = build_system(model, device=device, **chosen)
     system.linear_settings = settings

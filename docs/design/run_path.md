@@ -95,24 +95,44 @@ allowed (`tests/test_run_record.py`):
    `register` is not known to be direct; `cudss-reuse`, held to the same backward error, counts as one.
 2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
    stepper took from an iteration count. `TimeStepController.auto` counts those
-   (`StepCounts.sizes_from_iterations`): a size set by
-   `dtmax` or its load curve, `dtforce`, a must point or the step's end is the input's, and
-   allowed. This holds for the input's own stepper as for one the file set.
+   (`StepCounts.sizes_from_iterations`): a size equal to `dtmax` or its load curve, to a `dtmin`
+   above 0, or set by `dtforce`, a must point or the step's end is the input's, and allowed. This
+   holds for the input's own stepper as for one the file set.
 3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
-4. The run did not complete, or started from a State marked failed.
+4. The run did not complete.
 
-`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3 and
-the start before its forward run, 2 after it and before the reverse sweep (R11). The sweep itself
-runs from time zero and says that a `restart` of the file is not used; one a failed run kept is
-refused all the same.
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
+before its forward run, 2 after it and before the reverse sweep (R11).
 
-**Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` at
-its end and by `write_partial` (R12), for a run file only:
-the run file, input, start, output, kept and failed States with their sha256; the device; the
-settings as written (tables, flags) and as run (the seven values of each step,
+**A start is not a reason (R10).** The guard reads the present run only. Every State a file holds is
+converged, the one of `.failed.npz` too (the last before the failure). The record's `gradients` is
+one of three (`start_effect`):
+
+- "allowed": also from a start, for a static run whose restart record carries nothing. Its end is a
+  root of the last step's equations and does not depend on the start.
+- "allowed, start held fixed": a dynamic run, or a restart record that carries contact anchors,
+  multipliers, rigid bodies, the offsets of a relative condition or a beam's rotations. The gradient
+  leaves out how the start depends on the parameters, which can be most of the whole run's.
+  `parameter_gradient` holds the start so; `run_gradient`, for a list of States that begins at a
+  saved one, only with its `start_fixed=True`.
+- "refused", with the reasons. One is material history that spans the start, which the sweeps refuse
+  too (`_check_history_passes`).
+
+Beside it the record has the start's path, sha256, time and the `provenance` its file carries; how
+the start was reached is in the record of the run that wrote it, and no State file carries more.
+`provenance.failed` says one thing, that the State is not the end of its run; only `.failed.npz`
+has it, since a `dump` or `keep` file is written while the run goes on. The sweep runs from time
+zero: for a run file with `restart` it says that the start is not used, and no more.
+
+**Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` for
+a run file only (R12), three times: before the run, as one that did not complete, which a killed
+run leaves in place of an older record; when it ends, or by `write_partial`; and with the plot
+file, named only where this run wrote it. It has the run file, input, start, output, kept and
+failed States with their sha256; the device; the settings as written (tables, flags) and as run
+(the seven values of each step, `first_step` as the size the time stepper starts with, and
 `run_arguments()`); `Results.counts` per step, so cut-backs are counted and not read from log
 lines; `completed`, and from the exception of section 3 the failed time, the last converged time
-and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
+and the error; `gradients`, with the reasons of a refusal; seconds; cuDSS counts; versions (as
 `provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller adds blocks under a name of its
 own with `add_block`. The cuDSS counts are sums over the run, without the maxima, which are the
 process's. It warns of nothing: what count of cut-backs is too many is the reader's to say.
@@ -333,7 +353,7 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
 | R9 | N of `[step.N]` (proposed) | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Settled: (a) | MJ |
-| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a) | MJ |
+| R10 | A State marked failed as `restart` | (a) Allowed as now, said in the record. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a); no start is a reason to refuse a gradient (section 2) | MJ |
 | R11 | The guard in the sweep (proposed) | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Settled: (a): one rule, and the linear presets already say "no gradients" | MJ |
 | R12 | When the record is written (proposed) | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Settled: (a): the plot file and log data do not change | MJ |
 | R13 | A named stepper (proposed) | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Settled: (a): one way to say it | MJ |

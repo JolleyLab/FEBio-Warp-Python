@@ -5,11 +5,13 @@
 Design note: docs/design/run_path.md, section 2.
 
 `febio_warp run FILE.toml` writes `<output stem>.run.json` beside the plot
-file at its end, and when it stops on an error (RunRecord). An input given by
-itself has no record. In it:
+file, also when it stops on an error (RunRecord). It is there from the start of
+the run, as one that did not complete, so that a run that is killed leaves no
+older record in its place. An input given by itself has no record. In it:
 
     run_file, input, start, output   each a path and its sha256; the start
-                       also its time and whether a failed run kept it
+                       also its time and the provenance its file carries; the
+                       output only where this run wrote it
     kept               States kept at named times, by time
     device
     settings           "written": the run file's keys and the options of the
@@ -18,8 +20,13 @@ itself has no record. In it:
                        (`step_values`)
     counts             Results.counts, per step: retries are the cut-backs
     completed, failed  with the failed time, the last converged time, the
-                       error and the State kept
-    gradients          "allowed" or "refused", gradients_refused_because
+                       error and the State kept; false with null is a run that
+                       was killed or still goes on
+    gradients          "allowed"; "allowed, start held fixed" where the end of
+                       the run depends on the State it started from
+                       (`start_effect`), whose own dependence on the
+                       parameters the gradient leaves out; or "refused", with
+                       gradients_refused_because
     seconds            of the run, without reading and writing
     cudss              what the cuDSS solvers counted in this run, or null
     versions
@@ -39,6 +46,7 @@ import json
 import time
 from pathlib import Path
 
+from .first_step import first_size
 from .runfile import RunFile, sha256
 
 #: The linear solvers that factor the tangent. "auto" is one of them on every
@@ -47,22 +55,27 @@ from .runfile import RunFile, sha256
 DIRECT = ("auto", "direct", "sparse", "cudss", "cudss-padded", "cudss-reuse", "cudss-lazy")
 
 
-def step_values(model) -> dict:
+def step_values(model, start=None) -> dict:
     """The seven values of each step that a run file can set, by the step's
     id, as a run reads them (FEBio's defaults where the input gives none):
     `dtol`, `etol`, `rtol` of the solver; `dtmax`, `dtmin`, `max_retries` of
     the time stepper, None without one, a `dtmax` on a load curve by its
-    name; and `first_step`, the step size."""
+    name; and `first_step`, the size of the first time step the step takes
+    (first_step.py), None where the run goes on from the State `start` after it."""
     from .analysis.static import TimeStepController
     from .solvers.nonlinear.newton import NewtonSettings
 
     values = {}
-    for step in model.steps:
+    place = -1 if start is None else start.step
+    after = None if start is None else (place, start.restart.step_end)
+    for i, step in enumerate(model.steps):
         solver = NewtonSettings.from_record(step.control.child("solver"))
         size = float(step.control.get("step_size", 0.1))
         stepper = step.control.child("time_stepper")
         row = {"dtol": solver.dtol, "etol": solver.etol, "rtol": solver.rtol}
-        row.update(dtmax=None, dtmin=None, max_retries=None, first_step=size)
+        row.update(dtmax=None, dtmin=None, max_retries=None)
+        passed = i < place or (i == place and start.restart.completed > 0)
+        row["first_step"] = None if passed else first_size(model, i, after=after)
         if stepper is not None:
             read = TimeStepController(stepper, model, size, size)
             row.update(dtmax=read.dtmax, dtmin=read.dtmin, max_retries=read.max_retries)
@@ -79,7 +92,7 @@ def gradient_refusals(
     as_run: dict | None = None,
     counts=(),
     completed: bool = True,
-    start_failed: bool = False,
+    start_history=(),
 ) -> list:
     """Why a gradient may not be taken with a run's settings, one reason
     each; none means that it may. What is not given is not asked, so that a
@@ -93,13 +106,18 @@ def gradient_refusals(
         as_run: `step_values` of the model as run.
         counts: The StepCounts of the run.
         completed: Whether the run came to its end.
-        start_failed: Whether it started from a State a failed run kept.
+        start_history: The terms whose material history spans the run's
+            start (`start_effect`). A start by itself is no reason, the last
+            State of a failed run included: every State kept is converged.
     """
     why = []
     if not completed:
         why.append("the run did not complete")
-    if start_failed:
-        why.append("the run started from a State kept by a failed run")
+    if start_history:
+        why.append(
+            f"the run started from a State with material history ({', '.join(start_history)}): a restart restores it "
+            "by value, and no gradient passes through it"
+        )
     if settings is not None:
         from .solvers.linear import cudss
 
@@ -134,16 +152,26 @@ def gradient_refusals(
     return why
 
 
-def is_failed_state(path) -> bool:
-    """Whether a state file says that a failed run kept it (io/state_file.py,
-    `provenance`). A file that says nothing, or is not one, does not:
-    `read_state` is what refuses a file."""
-    from .io.state_file import read_provenance
+def start_effect(system, start) -> tuple:
+    """What of the State `start` a run's end depends on: whether it depends
+    on it at all, and the names of the terms whose material history spans it.
 
-    try:
-        return bool((read_provenance(path) or {}).get("failed"))
-    except (OSError, ValueError, KeyError):
-        return False
+    The end of a static run without history is a root of its last step's
+    equations, whatever the start. It is not where a step from the start on
+    is dynamic or the State has a velocity, nor where the restart record
+    carries something of a term (contact anchors, multipliers, rigid bodies:
+    Term.restart_data), the offsets of a relative condition, or a beam's
+    rotations. Material history is refused by the sweeps themselves
+    (sensitivity/over_steps.py, `_check_history_passes`), but at time zero."""
+    if start.step == 0 and start.time == 0.0:
+        history = []
+    else:
+        history = [term.name for term in system.all_terms if getattr(term, "history", False)]
+    dynamic = start.v is not None or any(
+        str(step.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for step in system.model.steps[start.step :]
+    )
+    carried = bool(start.restart.terms or start.restart.offsets) or start.rotation_total is not None
+    return dynamic or carried, history
 
 
 def _file(path) -> dict | None:
@@ -172,7 +200,8 @@ def _cudss_counts() -> dict:
 
 class RunRecord:
     """The record of one run, made before it (what it reads can change while
-    it goes) and written after it.
+    it goes) and written at its start (`begin`), its end and again with the
+    files it wrote.
 
     Args:
         run_file: The run file.
@@ -181,22 +210,29 @@ class RunRecord:
         system: The system, whose model is as it runs.
         settings: The linear solve (LinearSettings).
         preset: The preset in use, or None.
-        output: The plot file.
+        output: The plot file, whose name the record's follows.
         start: The state file the run starts from, or None.
     """
 
     def __init__(self, run_file: RunFile, options: dict, before: dict, system, settings, preset, output, start=None):
         self.path = Path(output).with_suffix(".run.json")
-        self.output, self.settings, self.before = Path(output), settings, before
+        self.settings, self.before, self.system = settings, before, system
         self.as_run = step_values(system.model)
         self.nonlinear = system.choices["nonlinear"]
-        self.start_failed = start is not None and is_failed_state(start)
+        carried = None
+        if start is not None:
+            from .io.state_file import read_provenance
+
+            carried = read_provenance(start)
+        self.start_held, self.start_history = False, []
+        #: The plot file, once this run has written it; set by the caller.
+        self.output = None
         #: States kept at named times, {time: path}; set by the caller.
         self.kept = {}
         self.head = {
             "run_file": _file(run_file.path),
             "input": _file(run_file.input),
-            "start": None if start is None else {**_file(start), "failed": self.start_failed},
+            "start": None if start is None else {**_file(start), "provenance": carried},
         }
         self.told = {
             "device": str(system.device),
@@ -219,27 +255,31 @@ class RunRecord:
         self.began, self.seconds = time.perf_counter(), None
 
     def begin(self, start=None) -> None:
-        """The run starts now, from the State `start` if any."""
+        """The run starts now, from the State `start` if any. Written as a
+        run that did not complete, over the record of an earlier run."""
         if start is not None:
             self.head["start"]["time"] = float(start.time)
+            self.as_run.update(step_values(self.system.model, start))
+            self.start_held, self.start_history = start_effect(self.system, start)
+        self.write()
         self.began = time.perf_counter()
 
     def end(self) -> None:
-        """The run has ended: its seconds stop here, before the files are written."""
+        """The run has ended, by an error or not: its seconds stop here,
+        before the files are written."""
         self.seconds = time.perf_counter() - self.began
 
-    def stopped(self, results, error, failed_state=None) -> Path:
-        """Write the record of a run that ended in `error` (`write`)."""
-        return self.write(results, error, failed_state)
-
-    def make(self, results, error=None, failed_state=None) -> dict:
-        """The record, as plain values. `error` is the exception the run
-        ended in, with what `run` hands back on it, and `failed_state` the
-        file its last converged State was written to, if any."""
+    def make(self, results=None, error=None, failed_state=None) -> dict:
+        """The record, as plain values. `results` are the run's, None before
+        it has ended; `error` is the exception it ended in, with what `run`
+        hands back on it, and `failed_state` the file its last converged
+        State was written to, if any."""
+        completed = results is not None and error is None
         counts = list(getattr(results, "counts", None) or ())
         why = gradient_refusals(
-            self.settings, self.nonlinear, self.before, self.as_run, counts, error is None, self.start_failed
+            self.settings, self.nonlinear, self.before, self.as_run, counts, completed, self.start_history
         )
+        allowed = "allowed, start held fixed" if self.start_held else "allowed"
         failed = None
         if error is not None:
             failed = {
@@ -260,20 +300,20 @@ class RunRecord:
             used["refinement"] = dict(cudss.RUN_REFINEMENT)
         return {
             **self.head,
-            "output": _file(self.output if self.output.is_file() else None),
+            "output": _file(self.output),
             "kept": {f"{t:g}": _file(path) for t, path in self.kept.items()},
             **self.told,
             "counts": [dataclasses.asdict(c) for c in counts],
-            "completed": error is None,
+            "completed": completed,
             "failed": failed,
-            "gradients": "refused" if why else "allowed",
+            "gradients": "refused" if why else allowed,
             "gradients_refused_because": why,
             "seconds": self.seconds,
             "cudss": used,
             "versions": _versions(),
         }
 
-    def write(self, results, error=None, failed_state=None) -> Path:
+    def write(self, results=None, error=None, failed_state=None) -> Path:
         """Write the record (`make`) and return its path."""
         from .io.atomic import replace_file
 
