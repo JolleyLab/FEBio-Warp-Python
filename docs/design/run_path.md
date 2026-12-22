@@ -99,14 +99,27 @@ reasons; none means allowed:
    gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
    tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
 2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
-   stepper took from an iteration count. `TimeStepController.auto` counts those: a size set by
-   `dtmax` or its load curve, `dtforce`, a must point or the step's end is the input's, and
-   allowed. This holds for the input's own stepper as for one the file set.
+   stepper took from an iteration count. `TimeStepController.auto` counts those: a size equal to
+   `dtmax` or its load curve, to a `dtmin` above 0, or set by `dtforce`, a must point or the
+   step's end is the input's, and allowed. This holds for the input's own stepper as for one the
+   file set.
 3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
-4. The run did not complete, or started from a State marked failed.
+4. The run did not complete.
 
-`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3 and
-the start before its forward run, 2 after it and before the reverse sweep (R11).
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
+before its forward run, 2 after it and before the reverse sweep (R11).
+
+**A start is not a reason.** The guard reads the present run only. Every State a file holds is
+converged, the one of `.failed.npz` too (the last before the failure), and a gradient needs no
+more of a start: `parameter_gradient` at the last State of a static run without history does not
+read it, and the reverse sweep holds its first State fixed and refuses history that spans a
+restart (`_check_history_passes`). So a run with a start records `gradients` as allowed "with the
+start held fixed", beside the start's path, sha256, time and the `provenance` its file carries;
+how the start was reached is in the record of the run that wrote it, and no State file carries
+more. `provenance.failed` says one thing, that the State is not the end of its run; only
+`.failed.npz` has it, since a `dump` or `keep` file is written while the run goes on. The sweep
+runs from time zero: for a run file with `restart` it says that the start is not used, and no
+more.
 
 **Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
 the run file, input, start, output, kept and failed States with their sha256; the device; the
@@ -333,7 +346,7 @@ R1 to R3 are the contract other areas build on; R1, R2, R4 make a gradient one t
 | R7 | Two hex8 routes | (a) `warp.fem`. (b) Dedicated | Dedicated default ([elements.md](elements.md), E6); open | Steve, Warp team |
 | R8 | The `analysis/static.py` fixture | Correct or leave | Corrected; `RunPath` holds them equal | Steve, MJ |
 | R9 | N of `[step.N]` (proposed) | (a) The step's `id` in the input, as the log prints. (b) Its place, as `last_step` counts | Settled: (a) | MJ |
-| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a) | MJ |
+| R10 | A State marked failed as `restart` (proposed) | (a) Allowed as now, said in the record, gradients refused. (b) Refused without `restart_from_failed = true`, which changes `--restart` | Settled: (a), but for its gradient refusal, which section 2 ("A start is not a reason") proposes to drop | MJ |
 | R11 | The guard in the sweep (proposed) | (a) Whole: a non-exact forward solve, a looser `--tol` and a step size the stepper chose become refusals there. (b) The record only; the sweep keeps its entry tests, which solve on FP64 factors after any forward run | Settled: (a): one rule, and the linear presets already say "no gradients" | MJ |
 | R12 | When the record is written (proposed) | (a) Every `run` of a run file, never for a `.feb`. (b) Only with `record = true` | Settled: (a): the plot file and log data do not change | MJ |
 | R13 | A named stepper (proposed) | (a) None: `[step.N]` says it, and reason 2 of the guard reads the run. (b) `stepper = "adaptive"` with `[adaptive]` `from_step`, `first_step`, `dtmax`, its own refusals, and a gradient refusal by name | Settled: (a): one way to say it | MJ |
