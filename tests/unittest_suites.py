@@ -250,6 +250,7 @@ DOMAINS = {
         "test_plot_range.py",
         "test_plot_stride.py",
         "test_output_levels.py",
+        "test_febio_command.py",
         "test_shell_energy.py",
         "test_clip_outputs.py",
         "test_element_outputs.py",
@@ -277,6 +278,7 @@ DOMAINS = {
         "test_doc_budget.py",
         "test_registers_rendered.py",
         "test_cli.py",
+        "test_febio_command.py",
         "test_runfile.py",
         "test_measure_newton.py",
         "test_remesh_frame.py",
@@ -345,6 +347,9 @@ CI = (
     # output
     "test_output_registry",
     "test_output_levels",
+    "test_febio_command.OneLog",
+    "test_febio_command.WithoutWarp",
+    "test_io_model.WithoutWarp",
     "test_plot_stride",
     "test_log_data.ClosureOutputSectionTests.test_log_records_against_febio_log",
     # valve

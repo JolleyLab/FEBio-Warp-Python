@@ -132,7 +132,8 @@ FEBio's `logfile` section as `FEBioOutputSection::ParseLogfile` and `DataRecord:
   row per surface. Except a `node_data` set whose ids do not run from 1 to N
   ([deviations.md](deviations.md), row 8m) and the item of a `surface_data` row (row 8q).
 - **Step number**: time steps completed in the analysis step. **When**: section 3.0; written after
-  the run from `Results.log_states`. The log file holds the records only, not FEBio's solution log.
+  the run from `Results.log_states`. The log file of `run` holds
+  the records only; that of the FEBio-style command, the course of the run too (section 3.11).
 
 The names are FEBio's log classes (`FEBioMech/FEBioMechData.cpp`), and several differ from the plot
 names:
@@ -325,6 +326,15 @@ force a term applies at the nodes in the residual's sign; by default its residua
 at `state`, and for `SlidingElasticAugmented` the force of the last residual. Its sum over the
 primary surface is `contact force` (`tests/test_sliding_elastic_outputs.py`, with FEBio's plot
 files of the inputs of [shape_enforcement.md](shape_enforcement.md), section 7).
+
+### 3.11 The log of the FEBio-style command
+
+`febio_command.py` runs an input as FEBio is called (`-i`, `-o`, `-p`), over `run`, and writes one log
+file as FEBio does: each data record after the line of its time step, as the run goes. The lines
+other tools read have FEBio's words, written from the events of the run (`results.py`,
+`TimeStepConverged`, `TimeStepFailed`); the module lists them. It writes over an existing log, as
+FEBio does, once the first analysis step begins; `run` keeps a log it did not write
+(`tests/test_febio_command.py`; [deviations.md](deviations.md), rows 8v to 8y).
 
 ## 4. How it is built
 

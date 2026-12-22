@@ -148,6 +148,28 @@ class StateResult:
     connectors: list = field(default_factory=list)
 
 
+class TimeStepConverged(str):
+    """The line a run says when a time step converges (`log` of
+    analysis/steps.py, `run`), with what it says as attributes, for a log that
+    writes it in other words (febio_command.py)."""
+
+    def __new__(cls, time: float, iterations: int):
+        line = super().__new__(cls, f"converged at time {time:.6g} in {iterations} iterations")
+        line.time, line.iterations = time, iterations
+        return line
+
+
+class TimeStepFailed(str):
+    """The line a run says when a time step fails and is tried again: the
+    attempt's end time, why, the size of the retry, and its number of `max_retries`."""
+
+    def __new__(cls, time: float, reason, dt: float, retry: int, max_retries: int):
+        line = super().__new__(cls, f"step to time {time:g} failed ({reason}); retrying with dt {dt:g}")
+        line.time, line.reason, line.dt = time, str(reason), dt
+        line.retry, line.max_retries = retry, max_retries
+        return line
+
+
 @dataclass
 class StepCounts:
     """The counts of one analysis step of a run (docs/design/run_path.md,
@@ -155,10 +177,12 @@ class StepCounts:
 
     step        the id of the step in the input
     time_steps  the time steps that converged (FEBio's m_ntimesteps)
-    iterations  the Newton iterations of every attempt, failed ones too, as
-                FEBio's total of equilibrium iterations counts them
-                (FEAnalysis::Solve adds the solver's m_niter after each
-                attempt); one per iteration line of the log
+    iterations  the Newton iterations of every attempt, failed ones too; one
+                per iteration line of the log. FEBio's total of equilibrium
+                iterations is that of the converged time steps, and of the
+                last attempt of a run that fails: a retry reads the model
+                back from before the attempt, its counters with it
+                (FEAnalysis::Solve and Serialize)
     retries     the attempts that failed and were tried again with a
                 smaller time step
     """

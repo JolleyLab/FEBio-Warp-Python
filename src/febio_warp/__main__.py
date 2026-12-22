@@ -45,6 +45,7 @@ needs). With `--json` it prints the same as JSON, for a run's record.
 
 import argparse
 import sys
+from functools import partial
 from pathlib import Path
 
 
@@ -94,7 +95,7 @@ def earlier_plot_file(state_file) -> Path | None:
     return None
 
 
-def write_partial(model, err, out, log_path, system=None, source=None) -> None:
+def write_partial(model, err, out, log_path, system=None, source=None, say=print) -> None:
     """What a run that did not end normally had: the plot file and the log
     data of its states, and its last converged State beside them as
     `<output stem>.failed.npz` (io/state_file.py), which `read_state` reads
@@ -121,10 +122,11 @@ def write_partial(model, err, out, log_path, system=None, source=None) -> None:
         # The error of the run is the one that goes on; this one is said.
         written.append(f"nothing more: {failure!r}")
     what = type(err).__name__
-    print(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
+    say(f"the run stopped ({what}): wrote " + ("; ".join(written) if written else "nothing"))
 
 
-def main(argv=None):
+def command_parser() -> argparse.ArgumentParser:
+    """The parser of the command line."""
     parser = argparse.ArgumentParser(prog="febio_warp")
     sub = parser.add_subparsers(dest="command", required=True)
     info = sub.add_parser("info", help="the cards, the driver and the library versions of this environment")
@@ -309,7 +311,18 @@ def main(argv=None):
                 "A single option given beside it comes first",
             )
             preset.add_argument("--febio", action="store_true", help="the same as --preset febio")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None, log=None):
+    """The command line; returns the exit status.
+
+    argv: the arguments, or what `command_parser` made of them. log: for
+    `run`, a log of the caller's own (febio_command.py, FebioLog) that takes
+    every line in place of the screen, names the plot file and writes the log
+    data."""
+    args = argv if isinstance(argv, argparse.Namespace) else command_parser().parse_args(argv)
+    say = log or print
 
     if args.command == "info":
         from .environment import describe, report
@@ -343,6 +356,8 @@ def main(argv=None):
             return 2
     else:
         model = read_feb(args.input)
+    if log is not None:
+        args.output = str(log.name_files(model))
     if args.command == "inspect":
         # Importing the run path imports Warp. The model and the file layers
         # above do not need it.
@@ -399,7 +414,7 @@ def main(argv=None):
             # "auto" as well, which the check below leaves to the run.
             settings.check_factors(chosen.get("nonlinear", DEFAULTS["nonlinear"]))
     except ValueError as err:
-        print(err)
+        say(err)
         return 2
     chosen["contact_pattern"] = settings.contact_pattern
     linear_solver, factor_dtype, refine = settings.linear_solver, settings.factor_dtype, settings.refine
@@ -407,7 +422,7 @@ def main(argv=None):
     from .solvers.linear.warp_linear import methods
 
     if linear_solver not in methods():
-        print(f"linear_solver {linear_solver!r} is not one of {methods()}")
+        say(f"linear_solver {linear_solver!r} is not one of {methods()}")
         return 2
     if linear_solver != "auto":
         from .solvers.linear.warp_linear import check_cudss_factors
@@ -424,7 +439,7 @@ def main(argv=None):
                 settings.stagnation_fp64_after,
             )
         except ValueError as err:
-            print(err)
+            say(err)
             return 2
     try:
         device = args.device or (run_file.device if run_file is not None else None)
@@ -437,22 +452,22 @@ def main(argv=None):
         try:
             check_linear_solver(system, linear_solver)
         except (ValueError, RuntimeError, ImportError) as err:
-            print(err)
+            say(err)
             return 2
         # Which settings were selected, said before the run, with what
         # changes the model first (Steve Maas, issue 70).
-        print(summary(system.choices, preset, unused_areas(model)))
-        print(f'Line search in use: "{system.line_search}" (line_search="{system.choices["line_search"]}").')
+        say(summary(system.choices, preset, unused_areas(model)))
+        say(f'Line search in use: "{system.line_search}" (line_search="{system.choices["line_search"]}").')
         for entry in system.report.entries:
             if entry.category == "contact" and (
                 "smooth contact potential" in f"{entry.febio_name} {entry.note}"
                 or entry.note.startswith('edge_contact="closest"')
             ):
-                print(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")
+                say(f"NOT FEBIO'S MODEL: contact interface {entry.where!r} ({entry.febio_name}): {entry.note}")
             if entry.category == "domain" and entry.febio_name.startswith("invariant-beam"):
-                print(f"NOT FEBIO'S MODEL: {entry.where} runs the invariant-beam of this code, not FEBio's element")
+                say(f"NOT FEBIO'S MODEL: {entry.where} runs the invariant-beam of this code, not FEBio's element")
     except CoverageError as err:
-        print(err.report.table())
+        say(err.report.table())
         return 1
     # Where the files go is settled before the run, so that a folder that
     # cannot be made, or a log in the way, is known now and not after it.
@@ -464,7 +479,7 @@ def main(argv=None):
     dump = args.dump if args.dump is not None else (run_file.dump if run_file is not None else None)
     restart = args.restart or (str(run_file.restart) if run_file is not None and run_file.restart else None)
     if dump is not None and dump < 1:
-        print(f"--dump {dump}: the stride is a whole number from 1")
+        say(f"--dump {dump}: the stride is a whole number from 1")
         return 2
     # The input the system was built from, whose sha256 a state file holds.
     source = run_file.input if run_file is not None else Path(args.input)
@@ -481,23 +496,28 @@ def main(argv=None):
             # The plot file of the run before keeps its states.
             out = str(Path(out).with_name(Path(out).stem + ".restarted.xplt"))
         if earlier is not None and Path(out).resolve() == earlier.resolve():
-            print(
+            say(
                 f"--restart: {out} holds the states before {restart} and would be written over; "
-                "give another plot file with -o"
+                f"give another plot file with {'-o' if log is None else '-p'}"
             )
             return 2
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     log_path = Path(out).with_suffix(".log")
-    write_log = any(not r.problem for r in log_records(model))
+    write_log = log is None and any(not r.problem for r in log_records(model))
     if write_log and is_foreign_log(log_path) and not args.overwrite_log:
-        print(
-            f"{log_path} was not written by this program (FEBio's log?): it is kept, and no log data "
+        say(
+            f"{log_path} was not written by `run` (the log of FEBio or of the FEBio-style command?): it is kept, and no log data "
             "is written. Use -o with another folder, or --overwrite-log."
         )
         write_log = False
     if write_log:
         for target in log_file_targets(model, log_path).values():
             target.parent.mkdir(parents=True, exist_ok=True)
+    if log is None:
+        for tag, path in (("logfile", log_path), ("plotfile", out)):
+            named = [s.attrs["file"] for s in model.output.all(tag) if s.attrs.get("file")]
+            if named:
+                say(f'the name file="{named[-1]}" of <{tag}> is not followed: this run writes {path}')
     # A termination signal ends the run as an interrupt does, so that what
     # the run had is written below (signal handlers are set in the main
     # thread only).
@@ -514,13 +534,13 @@ def main(argv=None):
         try:
             start = read_state(restart, system)
         except (OSError, ValueError) as err:
-            print(f"--restart: {err}")
+            say(f"--restart: {err}")
             return 2
         said = (
             f"continuing from {restart} at time {start.time:g} (step {model.steps[start.step].id}): the plot file "
             f"and log data of this run hold the states after it"
         )
-        print(said + (f"; the states before it are in {earlier}" if earlier is not None else ""))
+        say(said + (f"; the states before it are in {earlier}" if earlier is not None else ""))
     from .results import Results
 
     results = Results(log_states=[])
@@ -545,14 +565,14 @@ def main(argv=None):
                 write_xplt(model, results, out)
             if write_log:
                 write_logfile(model, results, log_path, overwrite=True)
-            print(f"dump: wrote {dump_path} at time {state.time:g}")
+            say(f"dump: wrote {dump_path} at time {state.time:g}")
 
     on_main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, interrupted) if on_main else None
     try:
-        results = run(
+        results = (run if log is None else partial(log.run, run))(
             system,
-            log=print,
+            log=say,
             start=start,
             on_state=on_state,
             results=results,
@@ -563,29 +583,29 @@ def main(argv=None):
         # plot file of the states before the failure. Here they are written
         # when the run stops, whatever stopped it, with the log data and the
         # last converged State, before the error goes on.
-        write_partial(model, err, out, log_path if write_log else None, system, source)
+        write_partial(model, err, out, log_path if write_log else None, system, source, say)
         raise
     finally:
         if on_main:
             signal.signal(signal.SIGTERM, previous)
     write_xplt(model, results, out)
-    print(f"wrote {out}")
+    say(f"wrote {out}")
     if write_log:
         for written in write_logfile(model, results, log_path, overwrite=True):
-            print(f"wrote {written}")
+            say(f"wrote {written}")
     if args.axial_force:
         from .output.truss_force import write_axial_force
 
         for written in write_axial_force(model, results, Path(out).with_suffix("")):
-            print(f"wrote {written}")
+            say(f"wrote {written}")
     if args.vtkhdf:
         write_vtkhdf(model, results, args.vtkhdf, axial_force=args.axial_force)
-        print(f"wrote {args.vtkhdf}")
+        say(f"wrote {args.vtkhdf}")
     if run_file is not None and run_file.reference is not None:
         from .runfile import compare_plot_files
 
         for line in compare_plot_files(out, run_file.reference):
-            print(line)
+            say(line)
     return 0
 
 

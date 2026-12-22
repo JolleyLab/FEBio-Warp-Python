@@ -129,6 +129,7 @@ a pin gives what rule 5 of the cuDSS rules asks ([linear_solve.md](design/linear
 | --- | --- | --- |
 | `FEBIO_WARP_TEST_DEVICE` | The device the tests run on: `cpu` (the default), `cuda:0`, ... | `tests/support.py`; set by `tools/run_tests.py --device` |
 | `FEBIO_WARP_TEST_LEVEL` | The test tier: `quick` (the default), `comprehensive` or `all` | `tests/support.py`; set by `tools/run_tests.py --tier` |
+| `FEBIO_WARP_DEVICE` | The device of a run of the FEBio-style command (`febio-warp -i model.feb`) without `--device`: `cpu`, `cuda:0`, `auto`, ... Unset: Warp's current device. `python -m febio_warp run` does not read it | `src/febio_warp/febio_command.py` |
 | `FEBIO_BIN` | The FEBio executable that makes a stored reference | `references/*/make_reference*.py`, `references/febio_suite/held_reference.py` (usage in `tools/build_febio.sh`) |
 | `FEBIO_TEST_SUITE` | A checkout of the FEBio test suite; the tests that compare with its inputs are skipped without it | The tests that use the suite (`tests/test_*.py`) |
 | `FEBIO_MODEL_REPOSITORY` | The folder of downloaded FEBio model repository projects | `src/febio_warp/runfile.py`, `src/febio_warp/remesh.py`, `tests/test_model_repository.py` |
