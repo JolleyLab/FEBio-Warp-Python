@@ -465,6 +465,11 @@ def main(argv=None):
 
     dump = args.dump if args.dump is not None else (run_file.dump if run_file is not None else None)
     restart = args.restart or (str(run_file.restart) if run_file is not None and run_file.restart else None)
+    if args.restart and run_file is not None and run_file.restart_sha256 is not None:
+        print(
+            f"--restart {args.restart} takes the place of restart {run_file.restart} of the run file: restart_sha256 "
+            "is of that file, and the one given here is not checked"
+        )
     if dump is not None and dump < 1:
         print(f"--dump {dump}: the stride is a whole number from 1")
         return 2

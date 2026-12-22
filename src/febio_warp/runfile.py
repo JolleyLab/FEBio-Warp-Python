@@ -135,6 +135,8 @@ class RunFile:
     #: --dump: the stride, or None; --restart: the State file, or None.
     dump: int | None = None
     restart: Path | None = None
+    #: The sha256 `restart` was checked against, as written, or None.
+    restart_sha256: str | None = None
     #: The times whose States are kept (`KeptStates`), as written.
     keep: list = field(default_factory=list)
 
@@ -232,8 +234,8 @@ def _check_linear_solve(path, data: dict, preset, linear_preset, choices: dict) 
 def _check_restart(path, restart, expected) -> None:
     """Raise RunFileError where `restart_sha256` is given and the `restart`
     file (a full path, or None) is not that file. Asked when the run file is
-    read, as `input_sha256` is; `--restart` names another file, which this
-    says nothing of."""
+    read, as `input_sha256` is; `--restart` names another file, which is
+    not checked, as the run says."""
     if expected is None:
         return
     if not isinstance(expected, str):
@@ -397,6 +399,7 @@ def load(path) -> RunFile:
         control=control,
         dump=dump,
         restart=restart,
+        restart_sha256=data.get("restart_sha256"),
         keep=_read_keep(path, data.get("keep", [])),
     )
 

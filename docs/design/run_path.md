@@ -85,7 +85,8 @@ the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dt
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
 comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
-`restart_sha256` is of the file `restart` names, also where `--restart` names another. `keep` writes
+`restart_sha256` is of the file `restart` names, also where `--restart` names another: the run
+says that one is not checked. `keep` writes
 each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
 made to meet the times. A completed run that has no State at one of them ends with exit code 2, its
 output written. `tests/test_runfile_start.py`.

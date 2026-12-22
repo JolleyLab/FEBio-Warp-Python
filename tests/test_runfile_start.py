@@ -139,6 +139,20 @@ class Kept(Folder):
                 # The tolerances of steps 2 and 3 are loose; the quasi-Newton updates start afresh.
                 self.assert_near(ran.states[-1][1], self.whole.states[-1][1], 1e-6)
 
+    def test_a_start_of_the_command_line_is_not_checked_and_said(self):
+        """restart_sha256 is of the run file's `restart`; `--restart` takes its place."""
+        digest = sha256(self.dir / "kept_state_t1.npz")
+        text = f'restart = "kept_state_t1.npz"\nrestart_sha256 = "{digest}"\noutput = "over.xplt"\n'
+        other = self.dir / "kept_state_t1.1.npz"
+        ran = command(["run", self.write("over", text), "--restart", other])
+        self.assertEqual(ran.code, 0, ran.text)
+        self.assertAlmostEqual(ran.arguments["start"].time, 1.1)
+        self.assertIn(
+            f"--restart {other} takes the place of restart {(self.dir / 'kept_state_t1.npz').resolve()}", ran.text
+        )
+        self.assertIn("is not checked", ran.text)
+        self.assertNotIn("is not checked", command(["run", self.write("over", text)]).text)
+
     def test_a_time_with_no_state(self):
         """Refused after the output is written: a time between two States,
         one past the end, and one before the start."""
