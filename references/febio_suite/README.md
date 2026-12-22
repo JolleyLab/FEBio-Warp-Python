@@ -14,6 +14,7 @@ should be able to run as it grows. The suite itself is not copied into this repo
 | `scoreboard_gpu.json` | The same on a Quadro RTX 8000 with cuDSS: as on the CPU but `sh05`, `norm` (126 iterations against FEBio's 125; a count moves with round-off on a GPU) |
 | `restart_sweep_cpu.json` | `tools/restart_sweep.py --json` on the CPU: every input of `references/small_problems` and every suite input the scoreboard runs, with at least four converged time steps, restarted at its middle State in a new process and compared with the uninterrupted run (docs/design/restart.md, section 13). A record, not a gate: its failures are findings |
 | `restart_sweep_gpu.json` | The same on two Quadro RTX 8000 with cuDSS |
+| `application_matrix.json` | `tools/application_matrix.py table --json`: the public application inputs, each run with FP64 factors, with the kept analysis, three times, restarted, killed and restarted, and two with gradients against differences of runs. A record, not a gate |
 
 ```bash
 git clone https://github.com/febiosoftware/TestSuite
