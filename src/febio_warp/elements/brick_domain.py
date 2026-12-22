@@ -70,6 +70,7 @@ from ..assembly.system import BlockTangent, State, Term
 from ..materials.history import has_history
 from ..materials.status import NEGATIVE_JACOBIAN, NON_FINITE, OK
 from .brick8 import consistent_mass, element_tables, voigt
+from .material_curves import apply_material_curves, curved_parameters
 
 vec3d = wp.vec3d
 mat33d = wp.mat33d
@@ -897,14 +898,10 @@ class BrickDomain(Term):
         #: F0 of a prestrain part as a parameter array, (E,) mat33d, or None
         #: (`prestrain_as_parameter`).
         self.prestrain = None
-        # Parameters live in a device array, so they can follow a load curve
-        # (one write per step) and carry gradients.
-        self.params = wp.array(
-            [self.pvec(*bound.param_values(0.0))],
-            dtype=self.pvec,
-            requires_grad=True,
-            **dev,
-        )
+        # `params` holds the values of the input, with their gradient; the
+        # kernels read `live`, those values times the load curves
+        # (material_curves.py). Without a curve the two are one array.
+        self.params, self.live = curved_parameters(bound, self.pvec, self.device)
         # Point data. requires_grad lets the adjoint tape pass through it.
         grad_on = dict(requires_grad=True, **dev)
         self.sigma = wp.zeros((E, Q), dtype=mat33d, **grad_on)
@@ -1041,8 +1038,7 @@ class BrickDomain(Term):
         return state.alpha_f == 0.5 and state.u_previous is not None and state.dt > 0.0
 
     def update(self, state: State) -> int:
-        if self.material.time_dependent:
-            self.set_parameters(self.material.param_values(state.time))
+        self.apply_curves(state.time)
         self._copy_prestrain()
         if self.history:
             if self._midpoint(state):
@@ -1064,7 +1060,7 @@ class BrickDomain(Term):
                     state.u_previous,
                     self.dN,
                     self.gw,
-                    self.params,
+                    self.live,
                     self.geom,
                     self.geometry_by_point,
                     state.dt,
@@ -1085,7 +1081,7 @@ class BrickDomain(Term):
                 state.domain_u,
                 self.dN,
                 self.gw,
-                self.params,
+                self.live,
                 self.geom,
                 self.geometry_by_point,
             ],
@@ -1113,7 +1109,7 @@ class BrickDomain(Term):
                 state.domain_u,
                 self.dN,
                 self.gw,
-                self.params,
+                self.live,
                 self.geom,
                 self.geometry_by_point,
                 float(state.dt),
@@ -1179,7 +1175,7 @@ class BrickDomain(Term):
                     self.emap,
                     state.domain_u,
                     self.dN,
-                    self.params,
+                    self.live,
                     self.geom,
                     self.geometry_by_point,
                     self.tangent_scale,
@@ -1234,7 +1230,15 @@ class BrickDomain(Term):
     def parameter_names(self) -> tuple:
         return tuple(self.material.model.param_names)
 
+    def apply_curves(self, time: float) -> None:
+        """Write `live` for `time`: `params` times the load curves."""
+        apply_material_curves(self.material, self.params, self.live, time)
+
     def set_parameters(self, values) -> None:
+        """Set `params`, in the order of `parameter_names`: the values of the
+        input, before the load curves. Not `material.param_values(time)`,
+        which has the curve in it. The kernels read them, times the curves,
+        from the next `update`."""
         self.params.assign([self.pvec(*[float(v) for v in values])])
 
     def lagrange_strain(self, state: State):
@@ -1336,6 +1340,9 @@ class BrickDomain(Term):
         kind = self.energy_kind
         if kind is None:
             raise KeyError(f"strain energy: not produced for {self.material.febio_type!r}")
+        # This runs without an `update`, so the parameters may have moved since
+        # the last one, and a tape over it alone must reach `params`.
+        self.apply_curves(state.time)
         densities, integral = _make_energy_kernels(self.material, kind, self.nodes, self.points)
         Q = self.points
         dev = dict(device=self.device, requires_grad=True)
@@ -1352,7 +1359,7 @@ class BrickDomain(Term):
                 state.domain_u,
                 self.dN,
                 self.gw,
-                self.params,
+                self.live,
                 self.geom,
                 self.geometry_by_point,
             ],
