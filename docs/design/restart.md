@@ -204,10 +204,10 @@ gradients. The others are named in sections 10 to 13.
 
 ## 9. What is built
 
-Sections 3 to 5 and 10 to 13. **Not built:** FEBio's dump as a format; a static
+Sections 3 to 5 and 10 to 13. Rest: [stop_at_rest.md](stop_at_rest.md). **Not built:** FEBio's dump as a format; a static
 `equilibrate` with step cutting, which a closed valve needs
 ([finding](../../findings/2026-11-30_equilibrate-mitral-closure.md)); `equilibrate`
-with a material with history; a retry inside `equilibrate`; a rest test by displacement; gradients
+with a material with history; a retry inside `equilibrate`; gradients
 across a restart with history.
 
 ## 10. A failed time step and its retry

@@ -5,6 +5,7 @@ with one line of why. The rule is in [README.md](README.md).
 
 | Date | Finding | Area | Status | Record |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | A static finish on the mitral closure fails from the end time and converges from 2.8 ms later, all solves to one root; `equilibrium_gradient` there agrees with differences | restart, sensitivity | current | [record](2026-12-22_static-finish-mitral-closure.md) |
 | 2026-12-21 | cuDSS's FP64 emulation on the public mitral tangents: each mantissa slice removed costs about 10² in accuracy, time flat at 0.88× native LDLᵀ; no useful setting below 53 bits | linear solve | current | [record](2026-12-21_cudss-emulation-mantissa-bits.md) |
 | 2026-12-21 | Warp's cuTile interop: Warp's backward error kernel 164 µs, cuTile's best 240 µs; one-way, CUDA 13.5 `tileiras` only, breaks CuPy's kernels, no Turing; not adopted | kernels | current | [record](2026-12-21_warp-cutile-interop.md) |
 | 2026-12-21 | Linear presets on the public mitral inputs, three GPUs: the same runs; `fp32-refine1` fastest with low FP64 throughput, `fp64-lazy` on an H100; the symmetric type alone no gain | linear solve | current | [record](2026-12-21_linear-presets-mitral-gpus.md) |
