@@ -216,8 +216,9 @@ The pairs are held at the converged state and the potential is differentiated th
 With the smooth form that is exact: pairs enter and leave at zero force and zero stiffness, and the
 adjoint matches central differences of whole runs (`GradientThroughContactTests`). With
 `"febio-dev"` the force and tangent are exact for the pairs held, but the normal test switches
-pairs at a nonzero force; with `"febio-4.13"` the current weights are not differentiated and the
-gradient is off by several percent (`test_febio_form_gradient_does_not`).
+pairs at a nonzero force. With `"febio-4.13"` the current weights are not differentiated and the
+gradient would be off by 7 and 13 percent in two small cases, so it is refused where there are pairs
+(`test_febio_form_gradient_does_not`).
 
 `kc` is a parameter of the system, differentiated through the residual by the tape; a load curve
 on it is a factor, which FEBio allows exactly because its law scales with `kc` (at `kc` <= 0 the

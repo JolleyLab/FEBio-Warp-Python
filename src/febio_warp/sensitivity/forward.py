@@ -92,7 +92,10 @@ Materials with history (docs/design/nitinol.md, stage 3)
 
 Limits of this template
     Those of the reverse sweep: no density as a
-    parameter, sticky contact refused. Outputs are displacements; an output
+    parameter, sticky contact refused. Refused here and followed there: a
+    condition with `relative` that a later step puts on components that were
+    free before. Refused by both: the same with `rigid`, and a three-field
+    solid with `laugon` 1. Outputs are displacements; an output
     that reads parameters directly has its direct part in `output_jacobian`,
     which differences the output along the direction and its column.
 """
@@ -109,9 +112,16 @@ import warp as wp
 from ..analysis.dynamics import _kinematics
 from ..assembly.coloring import disjoint_groups
 from ..assembly.system import State, System
+from ..discretization.fields import FREE
 from ..solvers.linear.cudss import refuse_gradient_without_pivoting
 from ..solvers.linear.warp_linear import CudssFactors, factor
-from .adjoint import hold_corrections, leaves_corrections
+from .adjoint import (
+    at_step_of_state,
+    hold_corrections,
+    leaves_corrections,
+    refuse_current_weights,
+    step_of,
+)
 from .over_steps import _check_history_passes
 
 vec3d = wp.vec3d
@@ -480,13 +490,47 @@ class _Directions:
                     self.arrays[key].assign(self.base[key])
 
 
+def _free_before(system: System, entries, component=slice(None)) -> bool:
+    """True if any of these components was an unknown in a step before the
+    current one, so that the place this step finds it in depends on the
+    parameters. One that was fixed or prescribed all along is where the
+    input put it."""
+    return any((s.bc[entries][:, component] == FREE).any() for s in system.fields.steps[: system.step])
+
+
 def _check_terms(system: System) -> None:
     if getattr(system, "reduction", None) is not None:
         raise NotImplementedError(
             "sensitivities through a system with dependent entries (a rigid body with unknowns, a linear "
             "constraint) are not built"
         )
+    # The conditions of the current step whose targets depend on the state the
+    # step starts from: the columns carried here do not include that path. A
+    # step without one is not refused, nor is one whose condition finds its
+    # components where the input put them.
+    if any(
+        p.relative and p.declared and _free_before(system, p.entries, p.component) for p in system.fields.prescribed
+    ):
+        raise NotImplementedError(
+            "sensitivities through a prescribed condition with relative = 1 that is declared in a later step are not "
+            "built (its offset is the state the step starts from): use sensitivity.over_steps.run_gradient, the "
+            "reverse sweep, with every state of the run"
+        )
+    if any(t.step and t.step == system.step and _free_before(system, t.entries) for t in system.fields.tied):
+        raise NotImplementedError(
+            'sensitivities through a "rigid" boundary condition that is declared in a later step are not built (its '
+            "nodes follow the body from where they are when the step starts), nor are gradients by the adjoint: "
+            "declare the condition in the first step, or difference whole runs"
+        )
     for term in system.terms:
+        if getattr(term, "laugon", False) and hasattr(term, "Lk"):
+            # elements/three_field_domain.py: as in the adjoint, the
+            # multipliers depend on the solution of every augmentation before.
+            raise NotImplementedError(
+                f"{term.name!r}: sensitivities through the augmented Lagrangian of a three-field domain (laugon 1) are "
+                "not built, nor are gradients by the adjoint: the multipliers depend on the solution of every "
+                "augmentation before. Use laugon 0"
+            )
         # As in the adjoint: a term whose history is not kept per state.
         if not getattr(term, "adjoint_ready", True):
             raise NotImplementedError(
@@ -698,6 +742,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
     all the rows of B. Constrained components carry no sensitivity."""
     start = time.perf_counter()
     system.update(state)
+    refuse_current_weights(system)
     system.tangent(state, exact=exact)
     A = system.constrained_matrix()
     X = _gradient_factors(A, linear_solver, min(B.shape[0], batch), "the sensitivity solve").back_solve_many(B)
@@ -707,6 +752,7 @@ def _solve_columns(system: System, state: State, B: wp.array, linear_solver: str
 
 
 @leaves_corrections
+@at_step_of_state
 def parameter_sensitivity(
     system: System,
     state: State,
@@ -727,8 +773,10 @@ def parameter_sensitivity(
     done together where the linear solver takes a matrix right-hand side.
 
     Args:
-        system: The system that was run.
-        state: A converged State of a static step.
+        system: The system that was run. It is set to the analysis step of
+            the State (`State.step`), and back to its own at the end.
+        state: A converged State of a static step. One made by hand carries
+            the index of its analysis step (`State.step`).
         directions: A list of dicts {key of `system.parameters()`: array of
             the parameter's shape}, each one direction dp; one dict for one
             direction. `unit_directions` makes one per scalar.
@@ -741,8 +789,8 @@ def parameter_sensitivity(
         local: Difference only the terms that hold the arrays of a direction
             (and the mass, where it follows them), not the whole residual.
             Far cheaper for a parameter of a small part, and right when no
-            other term reads the array: not for the area of a truss under a
-            body force, which reads it.
+            other term reads the array: not for the area of a truss or the
+            `section` of an invariant beam under a body force, which reads it.
         steps: The step h of each direction, p + h dp, in place of the one
             chosen from `rel_step`: for a parameter whose scale its value
             does not show.
@@ -757,7 +805,7 @@ def parameter_sensitivity(
     """
     # A pivoting other than AUTO is for the forward run only (cudss.PIVOT).
     refuse_gradient_without_pivoting("parameter_sensitivity")
-    if state.v is not None:
+    if state.v is not None or (system.time_integration is not None and state.dt > 0.0):
         raise ValueError("parameter_sensitivity is for a static state; a dynamic run needs run_sensitivity")
     _check_terms(system)
     for term in system.terms:
@@ -1102,7 +1150,8 @@ def output_jacobian(
                 # direction and its forward column.
                 dirs._set(j, offset)
                 moved = wp.array(u + offset * h * dU[j], dtype=vec3d, device=system.device)
-                value = output(dataclasses.replace(base, u=moved))
+                with step_of(system, base):
+                    value = output(dataclasses.replace(base, u=moved))
                 value = value.numpy() if isinstance(value, wp.array) else np.asarray(value, dtype=np.float64)
                 column = column + (weight / h) * value.reshape(-1)
         finally:

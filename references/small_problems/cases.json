@@ -6104,6 +6104,17 @@
   ]
  },
  {
+  "case": "bk_plot_stride",
+  "tier": 2,
+  "tags": [
+   "several steps",
+   "plot_stride",
+   "plot_range",
+   "time_stepper",
+   "max_retries"
+  ]
+ },
+ {
   "case": "oe_block_rhoi05",
   "tier": 2,
   "tags": [

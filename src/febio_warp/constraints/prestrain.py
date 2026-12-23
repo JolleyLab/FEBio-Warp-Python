@@ -78,7 +78,7 @@ Gradients
     found. `stress_measure` and `rest_measures` read a State the same way. A
     State without a record is taken at the corrections in place, and so is
     any State by the calls below these (`System.update`, `residual` and
-    `tangent`, a term's `nodal_force`).
+    `tangent`, a term's `nodal_force` and `strain_energy`).
 
 Not carried over
     A prestrain material inside a mixture (FEBio looks at the properties of

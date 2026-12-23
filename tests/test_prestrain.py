@@ -48,6 +48,7 @@ tangent are consistent; gradients with respect to the ramp, the child's
 parameters and F0; what the binding reads and what it refuses.
 """
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -705,6 +706,20 @@ class ConstraintAcrossARestart(unittest.TestCase):
                 ):
                     read_state(path, system)
 
+    def test_a_second_dynamic_run_starts_from_the_prestrain_of_the_input(self):
+        """As the runs of tests/test_second_run_dynamic.py, for a constraint,
+        which is not a term. The initial accelerations do not depend on the
+        prestrain (they balance the applied loads alone); the time steps do."""
+        system = GradientsThroughAConstraint.system(2, dynamic=True)
+        first, second = (run(system, keep_states=True)[1] for _ in range(2))
+        self.assertEqual([s.time for s in first], [s.time for s in second])
+        for name in ("a", "u"):
+            one, two = (np.array([getattr(s, name).numpy() for s in states]) for states in (first, second))
+            self.assertGreater(abs(one[0 if name == "a" else -1]).max(), 0.0)
+            scale = abs(one).max()
+            np.testing.assert_allclose(two[0], one[0], rtol=0, atol=1e-9 * scale, err_msg=f"{name} at time zero")
+            np.testing.assert_allclose(two, one, rtol=0, atol=1e-9 * scale, err_msg=name)
+
     def test_a_second_run_starts_from_the_prestrain_of_the_input(self):
         system = self.system(time_steps=1)
         first = run(system)
@@ -730,7 +745,7 @@ class GradientsThroughAConstraint(unittest.TestCase):
     OUT = (33, 2)  # z of node 34, which the load acts on
 
     @staticmethod
-    def system(time_steps, dynamic=False):
+    def model(time_steps, dynamic=False):
         text = (CASES / "inputs" / "ps_gpa_block.feb").read_text()
         load = """<Loads><nodal_load name="push" node_set="push" type="nodal_load">
             <relative>0</relative><dof>z</dof><scale lc="1">0.5</scale></nodal_load></Loads>"""
@@ -746,7 +761,11 @@ class GradientsThroughAConstraint(unittest.TestCase):
         ):
             assert text.count(old) == 1, old
             text = text.replace(old, new)
-        return build_system(read_feb_string(text), device=DEVICE)
+        return read_feb_string(text)
+
+    @classmethod
+    def system(cls, time_steps, dynamic=False):
+        return build_system(cls.model(time_steps, dynamic), device=DEVICE)
 
     def rerun(self, states, at, change, dynamic):
         """(system, State `at`) of a run of a fresh system to that State at
@@ -837,6 +856,29 @@ class GradientsThroughAConstraint(unittest.TestCase):
         expected = self.difference(states, 3, True, self.moved)
         self.close(run_gradient(system, states, {-1: seed})[self.KEY][self.INDEX], expected)
         self.close(run_sensitivity(system, states, direction)[-1][0][self.OUT], expected)
+
+    def test_at_a_state_of_an_earlier_analysis_step(self):
+        """A static step and then a dynamic one: at a State of the first,
+        the system takes that State's step and its corrections, both ways;
+        at one of the second `parameter_gradient` is refused. Either way the
+        system is left in its last step with the corrections of its end."""
+        model = GradientsThroughAConstraint.model(2)
+        later = copy.deepcopy(model.steps[0])
+        later.control.set("analysis", "DYNAMIC")
+        model.steps.append(later)
+        system = build_system(model, device=DEVICE)
+        _, states = run(system, keep_states=True)
+        self.assertEqual([s.step for s in states], [0, 0, 0, 1, 1])
+        found = system.augmentations[0].correction().copy()
+        ended, last, seed, direction = self.ran(1)
+        expected = parameter_gradient(ended, last[-1], seed)[0][self.KEY][self.INDEX]
+        self.close(parameter_gradient(system, states[1], seed)[0][self.KEY][self.INDEX], expected)
+        self.close(parameter_sensitivity(system, states[1], direction)[0][self.OUT], expected)
+        for entry, given in ((parameter_gradient, seed), (parameter_sensitivity, direction)):
+            with self.assertRaises((NotImplementedError, ValueError)):
+                entry(system, states[3], given)
+        self.assertEqual(system.step, 1)
+        np.testing.assert_allclose(system.augmentations[0].correction(), found, rtol=0, atol=1e-14)
 
     def test_a_state_of_a_run_with_the_update_off(self):
         """A run with the update off, at the identity, and then one with it

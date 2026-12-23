@@ -316,7 +316,8 @@ refused at first. FEBio's cost, the size estimate and the safeguards are in
 ## 8. Verification
 
 FEBio test suite inputs first (commit `986005f`), then small inputs of `references/small_problems`
-for what the suite lacks. Every comparison is with FEBio 4.13.0 at `e4df3f8`.
+for what the suite lacks. A comparison is with FEBio 4.13.0 at `e4df3f8` unless its
+test names FEBio develop.
 
 | Element | Suite problems | Small inputs |
 | --- | --- | --- |
