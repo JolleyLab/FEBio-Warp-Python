@@ -232,7 +232,7 @@ attach shells to solids (`FESSIShellDomain::FindSSI`), which the coverage report
 
 ## 7. How it is tested
 
-FEBio references are from FEBio 4.13.0, the builds named in each `references/` folder's README.
+Each FEBio reference is from the build it names (the READMEs under `references/`).
 Tolerances are in the tests; none needs FEBio, and those that need VTK run with the dev extra.
 
 | Test | What it compares |
