@@ -12,7 +12,7 @@ converged time step; OUTPUT_FINAL once at CB_SOLVED. The state at time zero:
 in a run of several steps it is written when the first step is activated,
 whatever plot_zero_state and plot_range.
 
-Seen with FEBio 4.13.0 at e4df3f8 (MKL 2024.2 Pardiso, one thread; the skyline
+Seen with FEBio 4.13.0 at e4df3f8 (MKL 2023.2.0 Pardiso, one thread; the skyline
 build writes the same states and records) on
 the four `bk_levels_*` inputs of references/small_problems, two static steps
 (times 0 to 1 in 5 time steps, 1 to 2 in 4); states of FEBio's plot file
