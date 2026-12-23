@@ -59,15 +59,14 @@ with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/
 
 ### Per-step control, start, record and gradient guard of a run file
 
-**Decided (R9 to R13).** A paragraph below that names its test is built; one that names none is not
-yet. Every key is optional. A run file without them gives the Model of `apply_control` alone, with
+**Decided (R9 to R13), and built.** Every key is optional. A run file without them gives the Model of `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
 | Key | Meaning | Default | Refused |
 | --- | --- | --- | --- |
-| `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, or not dividing the length; a step ended at or before the start; `first_step` in the step the start is inside |
+| `[step.N]`: `dtol`, `etol`, `rtol`, `dtmax`, `dtmin`, `max_retries`, `first_step` | The step whose `id` in the input is N, the number the log and `StepCounts.step` print (R9). `first_step` sets `step_size`, and `time_steps` so that the length stays | The input's | No step of that id once `last_step` has cut (the ids are listed); a time stepper key on a step without one; `dtmax` over a load curve; `first_step` below `dtmin`, not dividing the length, or not the size the time stepper starts with (above `dtmax`; `dtforce`; a must point); a step ended at or before the start; `first_step` in the step the start is inside |
 | `restart_sha256` | The sha256 of the `restart` file, checked before the model is built, as `input_sha256` is | Not checked | Another digest; no `restart` |
-| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | After the output is written: a time the run passed with no State there. A failed run lists the times not reached |
+| `keep = [times]` | The converged State at each time, as `<output stem>_state_t<time>.npz`, from `on_state`. `dump` stays the rolling last State | None | A time at or before the start. After the output is written (exit code 3): a time with no State. A failed run lists the times not reached |
 | `--dtol`, `--etol`, `--rtol`, `--dtmax`, `--first-step` | The `[step.N]` key in every step the run solves. A step where it cannot act is passed with a line, as `[control]` passes one | Not given | A key that acts in no step |
 
 **No stepper key (R13).** An adaptive run is the input's own time stepper with `first_step` and
@@ -76,15 +75,29 @@ left out is the input's. What such a run was shown to agree with belongs to whoe
 values, not to the run file.
 
 **Order.** `[control]` (`last_step` first), `[step.N]`, then the flags, each change printed. One
-function, `runfile.apply(model, run_file, flags)`, does this for `run`, the sweep and any command
-over `run`.
+function, `runfile.apply(model, run_file, flags, start=...)`, does this for `run`, the sweep (whose
+`--tol` is its flag) and any command over `run`; `start`, the state file, says which steps are
+passed, read before the model is built. `tests/test_runfile_steps.py`, which also holds a run file
+without these keys to `apply_control` alone.
 
 **With `fixed_grid`** no step has a time stepper: `dtol`, `etol` and `rtol` act, `first_step` sets
-the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is today.
+the grid, and `dtmax`, `dtmin` and `max_retries` are refused, as `[control]` `dtmax` is. The sweep
+removes the time steppers itself, so there these keys of the file are left out with a line
+(`tests/test_runfile_steps.py`, `Sweep`).
 
 **The keys a run file has.** The start is `restart` and nothing else; `dump` and `[control]` keep
 their meaning. `[control]` is the table of every step, `[step.N]` of one, and the step's value
 comes after. A State file already carries `provenance.failed` (`io/state_file.py`): R10.
+`restart_sha256` is of the file `restart` names, also where `--restart` names another: the run
+says that one is not checked. `keep` writes
+each State as it converges (`KeptStates`), so a run that fails later has it; the time stepper is not
+made to meet the times. A completed run that has no State at one of them ends with exit code 3, its
+output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
+reads (`check_files` of `febio_command.py`, for both commands). A restart keeps the files of the run
+that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
+plot file, log or axial force file would be one of them, or its VTKHDF file is there already, and a
+data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
+is there and written over by a restart is named. `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` of `run_record.py` returns the reasons; none means
 allowed (`tests/test_run_record.py`):
@@ -110,7 +123,7 @@ and 5 before its forward run, 2 after it and before the reverse sweep (R11).
 
 **A start is not a reason (R10).** The guard reads the present run only. Every State a file holds is
 converged, the one of `.failed.npz` too (the last before the failure). The record's `gradients` is
-one of three (`start_effect`):
+one of these (`start_effect`, `anchors_held`):
 
 - "allowed": also from a start, where the end does not depend on it. A static step that takes
   nothing from the state before it ends at a root of its own equations, so one such step still to be
@@ -118,9 +131,14 @@ one of three (`start_effect`):
 - "allowed, start held fixed": every step still to be solved takes something from the state before
   it: it is dynamic, or has a `relative` condition, a term with anchors or multipliers or that takes
   the state its step starts from, or a beam's rotations. This is asked of the model, since the
-  start's restart record has nothing of a step that comes after it. The gradient leaves out how the start depends on the parameters, which can be most of the whole run's.
+  start's restart record has nothing of a step that comes after it. The gradient leaves out how the
+  start depends on the parameters, which can be most of the whole run's.
   `parameter_gradient` holds the start so; `run_gradient`, for a list of States that begins at a
   saved one, only with its `start_fixed=True`.
+- "allowed, anchors held fixed", also of a whole run: the end depends on anchors a sticky contact
+  placed as the run went. Both gradient functions hold them (sensitivity.md, section 14), so the
+  gradient is of the model with the grasp as found: several per cent off differences of the run on
+  `st_block_on_slab`. With such a start too: "allowed, start and anchors held fixed".
 - "refused", with the reasons. One is material history that spans the start, which the sweeps refuse
   too (`_check_history_passes`).
 

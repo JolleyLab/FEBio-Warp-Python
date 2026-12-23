@@ -22,8 +22,8 @@ from febio_warp.exit_codes import FILE_MISSING
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
 from febio_warp.results import StepCounts
-from febio_warp.run_record import DIRECT, add_block, gradient_refusals, start_effect, step_values
-from febio_warp.runfile import KEYS, sha256
+from febio_warp.run_record import DIRECT, add_block, anchors_held, gradient_refusals, start_effect, step_values
+from febio_warp.runfile import sha256
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RETRY = ROOT / "references" / "small_problems" / "inputs" / "bm_retry_one_element.feb"
@@ -367,7 +367,7 @@ class Records(Folder):
         come, and a term that takes the state its step starts from (a sticky
         contact), acting before the start alone, or still to act."""
         from febio_warp.assembly.system import Term
-        from febio_warp.contact.anchored import AnchoredPoints
+        from febio_warp.contact.anchored import AT_ACTIVATION, ON_CROSSING, AnchoredPoints
 
         def start(step=0, time=1.0, end=1.0, rotation_total=None):
             restart = mock.Mock(step_end=end, equilibrated=False)
@@ -381,22 +381,58 @@ class Records(Folder):
                 model.steps[dynamic].control.set("analysis", "DYNAMIC")
             return mock.Mock(model=model, all_terms=list(terms), fields=mock.Mock(steps=[mock.Mock(prescribed=[])] * 3))
 
-        def term(kind, steps, history=False):
+        def term(kind, steps, history=False, chosen=ON_CROSSING):
             made = kind.__new__(kind)
             made.name, made.steps, made.history = "Part1", steps, history
             made.has_history = lambda: False
+            made.chosen = chosen
             return made
 
         for i, held in ((0, False), (1, False), (2, True)):  # step 3 is static, or hands on what step 2 gave it
             self.assertEqual(start_effect(system(dynamic=i), start()), (held, []), i)
         for steps, held in (((0,), False), ((1,), False), ((2,), False), ((1, 2), True), (None, True)):
             self.assertEqual(start_effect(system([term(AnchoredPoints, steps)]), start()), (held, []), steps)
+        # The anchors of a sticky contact count in the steps the end depends on, with a start and without.
+        for steps, held in (((0,), False), ((1,), False), ((2,), True), ((1, 2), True), (None, True)):
+            sticky = system([term(AnchoredPoints, steps)])
+            self.assertEqual([anchors_held(sticky), anchors_held(sticky, start())], [held, held], steps)
+        self.assertFalse(anchors_held(system([term(AnchoredPoints, None, chosen=AT_ACTIVATION)])))
         self.assertEqual(start_effect(system(dynamic=2), start(time=0.5)), (True, []))
         self.assertEqual(start_effect(system([term(Term, None)]), start()), (False, []))
         self.assertEqual(start_effect(system(), start(rotation_total=1)), (True, []))
         history = [term(Term, None, history=True)]
         self.assertEqual(start_effect(system(history), start())[1], ["Part1"])
         self.assertEqual(start_effect(system(history), start(time=0.0))[1], [])
+
+    def test_a_sticky_contact(self):
+        """What the record says of anchors placed as the run went, and that
+        it is so: the gradient of a whole run is that of the end with its
+        anchors as found, and not of the run."""
+        from febio_warp.analysis.steps import build_system, run
+        from febio_warp.sensitivity.adjoint import parameter_gradient
+
+        feb = RETRY.with_name("st_block_on_slab.feb")
+        _, record = self.run_file("sticky", "dump = 1\n", feb)
+        self.assertEqual(record["gradients"], "allowed, anchors held fixed")
+        system = build_system(read_feb(str(feb)), device=DEVICE)
+        _, states = run(system, keep_states=True)
+        seed = np.random.default_rng(0).standard_normal(states[-1].u.shape + (3,)) * system.fields.free
+        params = system.parameters()["Slab.material"]
+        stiffness = np.zeros(params.shape)
+        stiffness[..., 0] = params.numpy()[..., 0]
+        adjoint = float((parameter_gradient(system, states[-1], seed, "direct")[0]["Slab.material"] * stiffness).sum())
+        as_given, late = params.numpy().copy(), states[len(states) * 3 // 4]  # every node is attached by then
+
+        def difference(**start):
+            ends = []
+            for h in (1e-4, -1e-4):
+                params.assign(as_given + h * stiffness)
+                ends.append(float((seed * run(system, keep_states=True, **start)[1][-1].u.numpy()).sum()))
+            params.assign(as_given)
+            return (ends[0] - ends[1]) / 2e-4
+
+        self.assertAlmostEqual(difference(start=late) / adjoint, 1.0, delta=1e-3)
+        self.assertGreater(abs(difference() / adjoint - 1.0), 0.05)
 
     def test_the_record_and_the_gradient_functions_refuse_the_same(self):
         """`run_refusals`, which the record asks, against `run_gradient` and
@@ -452,7 +488,6 @@ class Records(Folder):
         _, record = self.run_file("passed2", text.format("passed2", 0.05))
         self.assertEqual([w[:7] for w in record["gradients_refused_because"]], ["step 2:", "step 3:"])
 
-    @unittest.skipUnless("keep" in KEYS, "this run file has no key `keep`")
     def test_the_states_kept_are_in_the_record(self):
         """Of a run that completes, one that fails and one with no State at
         one of the times, which ends with an exit code of its own and has its record."""
@@ -478,7 +513,6 @@ class Records(Folder):
                 self.assertEqual(record["kept"], expected)
                 self.assertEqual(record["completed"], fails is None)
 
-    @unittest.skipUnless("step" in KEYS, "this run file has no table [step.N]")
     def test_a_looser_tolerance_of_a_step_table_or_a_flag(self):
         """Held against the input as read, not as [step.N] or a flag left it."""
         _, record = self.run_file("table", "[step.2]\ndtol = 0.05\n")

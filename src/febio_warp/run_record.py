@@ -25,7 +25,10 @@ older record in its place. An input given by itself has no record. In it:
     gradients          "allowed"; "allowed, start held fixed" where the end of
                        the run depends on the State it started from
                        (`start_effect`), whose own dependence on the
-                       parameters the gradient leaves out; or "refused", with
+                       parameters the gradient leaves out; "allowed, anchors
+                       held fixed" where it depends on anchors a sticky contact
+                       placed as the run went (`anchors_held`), or "allowed,
+                       start and anchors held fixed"; or "refused", with
                        gradients_refused_because
     seconds            of the run, without reading and writing
     cudss              what the cuDSS solvers counted in this run, or null
@@ -156,9 +159,10 @@ def gradient_refusals(
     return why
 
 
-def start_effect(system, start) -> tuple:
-    """What a run takes from the State `start`: whether its end depends on
-    it, and the names of the terms whose material history spans it.
+def _steps_read(system, start) -> tuple:
+    """The places of the steps, of those a run from `start` (None: from the
+    beginning) solves, that its end depends on, and whether it depends on the
+    state they begin from.
 
     A static step ends at a root of its own equations, whatever it starts
     from, unless it takes something from the state before it: a prescribed
@@ -170,32 +174,51 @@ def start_effect(system, start) -> tuple:
     static steps before it hand them on. So the end depends on the start
     where each step still to be solved takes something, from the last back to
     the first. What a later step takes is not in the start's restart record,
-    so this asks the model, not the record.
-
-    Material history is refused by the sweeps themselves
-    (sensitivity/over_steps.py, `_check_history_passes`), but at time zero."""
+    so this asks the model, not the record."""
     from .assembly.system import Term
     from .sensitivity.over_steps import _damped, first_step_left
 
-    begins = start.step == 0 and start.time == 0.0 and not getattr(start.restart, "equilibrated", False)
-    history = [] if begins else [term.name for term in system.all_terms if getattr(term, "history", False)]
-    moving = start.v is not None or start.v_material is not None
+    moving = start is not None and (start.v is not None or start.v_material is not None)
 
     def takes(i):
-        if start.rotation_total is not None or (moving and _damped(system, i)):
+        if (start is not None and start.rotation_total is not None) or (moving and _damped(system, i)):
             return True
         if any(p.relative and p.declared for p in system.fields.steps[i].prescribed):
             return True
         acting = [term for term in system.all_terms if term.steps is None or i in term.steps]
         return any(term.has_history() or type(term).activate is not Term.activate for term in acting)
 
-    dynamic = False
+    dynamic, read = False, []
     for i in reversed(range(first_step_left(start), len(system.model.steps))):
+        read.append(i)
         control = system.model.steps[i].control
         dynamic = dynamic or str(control.get("analysis", "STATIC")).upper() == "DYNAMIC"
         if not (dynamic or takes(i)):
-            return False, history
-    return True, history
+            return read, False
+    return read, True
+
+
+def start_effect(system, start) -> tuple:
+    """What a run takes from the State `start`: whether its end depends on
+    it (`_steps_read`), and the names of the terms whose material history
+    spans it, which the sweeps themselves refuse but at time zero
+    (sensitivity/over_steps.py, `_check_history_passes`)."""
+    begins = start.step == 0 and start.time == 0.0 and not getattr(start.restart, "equilibrated", False)
+    history = [] if begins else [term.name for term in system.all_terms if getattr(term, "history", False)]
+    return _steps_read(system, start)[1], history
+
+
+def anchors_held(system, start=None) -> bool:
+    """Whether the end of a run depends on anchors placed as it goes: those
+    of a sticky contact, where a node met the surface. That place moves with
+    the parameters, and every gradient holds it (docs/design/sensitivity.md,
+    section 14), so the gradient is not the derivative of the run. The anchors
+    of a tied contact are placed in the undeformed mesh and depend on nothing."""
+    from .contact.anchored import ON_CROSSING, AnchoredPoints
+
+    read, _ = _steps_read(system, start)
+    sticky = [term for term in system.all_terms if isinstance(term, AnchoredPoints) and term.chosen == ON_CROSSING]
+    return any(term.steps is None or any(i in term.steps for i in read) for term in sticky)
 
 
 def _file(path) -> dict | None:
@@ -315,7 +338,9 @@ class RunRecord:
             self.start_history,
             run_refusals(self.system, self.start) if completed else (),
         )
-        allowed = "allowed, start held fixed" if self.start_held else "allowed"
+        held = ["start"] if self.start_held else []
+        held += ["anchors"] if anchors_held(self.system, self.start) else []
+        allowed = f"allowed, {' and '.join(held)} held fixed" if held else "allowed"
         failed = None
         if error is not None:
             failed = {

@@ -1,0 +1,477 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The FEBio-Warp-Python Authors
+# SPDX-License-Identifier: Apache-2.0
+"""The FEBio-style command (febio_command.py): files, log, exit status.
+
+Compared with FEBio 4.13.0 at e4df3f8 (MKL 2024.2 Pardiso, one thread) on two
+inputs of references/small_problems. Its log of `bk_levels_mixed` has 5 and 4
+time steps and 15 and 12 equilibrium iterations in the two steps, 9 and 27 in
+the summary; that of `bm_retry_one_element` 6 time steps, 18 iterations and 6
+failed attempts. With the load of `JUMP` that input fails: 2 time steps and 8
+iterations, 3 and 3 of them and 2 of the last attempt, which stops in its
+third. The records and plot files are the stored references. FEBio develop at
+a2a2bdac (MKL Pardiso, one thread) has the same counts in all three.
+"""
+
+import contextlib
+import importlib
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest import mock
+
+import numpy as np
+import warp as wp
+from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+
+from febio_warp.__main__ import command_parser
+from febio_warp.febio_command import DEVICE_VARIABLE, ERROR, NORMAL, FebioLog, main
+from febio_warp.io import read_feb, read_xplt
+from febio_warp.output.logdata import LOG_HEAD, is_foreign_log, read_data_file, read_log_records
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CASES = ROOT / "references" / "small_problems"
+CONVERGED = re.compile(r"^------- converged at time : (\S+)$", re.M)
+# The load of bm_retry_one_element, past what a retry can take.
+JUMP = ("<pt>0.5,1</pt>", "<pt>0.1,0.2</pt><pt>0.101,1e6</pt><pt>0.5,1e6</pt>")
+FAILED = re.compile(r"^------- failed to converge at time : (\S+)$", re.M)
+RETRY = re.compile(r"^Retrying time step\. Retry attempt (\d+) of max (\d+)$", re.M)
+
+
+def count(log, line):
+    return [int(n) for n in re.findall(rf"^\t{line} \.+ : (\d+)$", log, re.M)]
+
+
+class InAFolder(unittest.TestCase):
+    def setUp(self):
+        self.folder = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ))
+        os.environ.pop(DEVICE_VARIABLE, None)
+        self.enterContext(mock.patch.object(wp.config, "log_level", wp.config.log_level))  # -silent sets it
+
+    def input(self, case, *changes):
+        text = (CASES / "inputs" / f"{case}.feb").read_text()
+        for old, new in changes:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        path = self.folder / f"{case}.feb"
+        path.write_text(text)
+        return path
+
+    def call(self, *arguments):
+        """(exit status, what it printed)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main([str(a) for a in arguments])
+        return code, out.getvalue()
+
+
+class OneLog(InAFolder):
+    def test_two_steps_against_febio(self):
+        """`-i` alone: the files beside the input, one log with the course of
+        the run and the data records of FEBio's, each after its time step."""
+        case = "bk_levels_mixed"
+        feb = self.input(case)
+        feb.with_suffix(".log").write_text("FEBio's log of an earlier run\n" + NORMAL + "\n")
+        code, printed = self.call("-i", feb, "--device", DEVICE)
+        self.assertEqual(code, 0)
+        log = feb.with_suffix(".log").read_text()
+        self.assertTrue(log.endswith(NORMAL + "\n\n") or log.endswith(NORMAL + "\n"))
+        self.assertEqual((log.count(NORMAL), log.count(ERROR)), (1, 0))
+        self.assertIn("------- converged at time : 0.2\n", printed)
+        self.assertNotIn("Data Record", printed)  # to the file only, as FEBio
+
+        plot, febio_plot = read_xplt(feb.with_suffix(".xplt")), read_xplt(CASES / "febio" / f"{case}.xplt")
+        np.testing.assert_allclose(plot.times, febio_plot.times, rtol=0, atol=1e-6)  # single precision
+        times = [float(t) for t in CONVERGED.findall(log)]
+        np.testing.assert_allclose(times, [0.2, 0.4, 0.6, 0.8, 1, 1.25, 1.5, 1.75, 2], rtol=0, atol=1e-6)
+        self.assertEqual(count(log, "Number of time steps completed"), [5, 4, 9])
+        self.assertEqual(count(log, "Total number of equilibrium iterations"), [15, 12, 27])
+
+        (record,) = read_log_records(log)
+        (febio,) = json.loads((CASES / "febio" / f"{case}.json").read_text())["records"]
+        self.assertEqual((record["data"], record["items"]), (febio["data"], febio["items"]))
+        np.testing.assert_allclose(record["times"], febio["times"], rtol=0, atol=1e-9)
+        values = np.array(febio["values"])
+        np.testing.assert_allclose(record["values"], values, rtol=0, atol=1e-9 * abs(values).max())
+        # Each record follows its time step and comes before the next one.
+        order = re.findall(r"^------- converged at time : (\S+)$|^Time = (\S+)\nData = ux;uy;uz$", log, re.M)
+        self.assertEqual(order[:4], [("", "0"), ("0.2", ""), ("", "0.2"), ("0.4", "")])
+
+        name = "levels_x1.txt"
+        mine, theirs = read_data_file(self.folder / name), read_data_file(CASES / "febio" / f"{case}.files" / name)
+        self.assertEqual([m[:3] for m in mine], [t[:3] for t in theirs])
+        for (*_, rows), (*_, febio_rows) in zip(mine, theirs, strict=True):
+            np.testing.assert_allclose(rows, febio_rows, rtol=0, atol=1e-6 * abs(febio_rows).max())
+
+    def test_failed_time_steps_against_febio(self):
+        feb = self.input("bm_retry_one_element")
+        log_path, plot_path = self.folder / "out" / "run.txt", self.folder / "plots" / "run.xplt"
+        code, printed = self.call("-i", feb, "-o", log_path, "-p", plot_path, "-silent", "--device", DEVICE)
+        self.assertEqual((code, printed), (0, ""))
+        log = log_path.read_text()
+        (febio,) = json.loads((CASES / "febio" / "bm_retry_one_element.json").read_text())["records"]
+        np.testing.assert_allclose([float(t) for t in CONVERGED.findall(log)], febio["times"][1:], rtol=1e-5)
+        self.assertEqual(len(FAILED.findall(log)), 6)
+        self.assertEqual({m for _, m in RETRY.findall(log)}, {"10"})
+        self.assertEqual(log.count("AUTO STEPPER: retry step, dt = "), 6)
+        # A failed attempt's iterations are not in FEBio's total.
+        self.assertEqual(count(log, "Total number of equilibrium iterations"), [18])
+        self.assertEqual(len(read_xplt(plot_path).states), 7)
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [feb.name, "out", "plots"])
+
+    def test_a_step_flag_is_in_the_log(self):
+        """`--dtol` of `run`: what it set, and why it could not, go to the
+        log and not to the screen of a silent run."""
+        feb = self.input("bk_levels_mixed")
+        call = ("-i", feb, "-silent", "--device", DEVICE)
+        self.assertEqual(self.call(*call, "--dtol", "1e-9"), (0, ""))
+        self.assertRegex(feb.with_suffix(".log").read_text(), r"step 1.*dtol.*1e-09")
+        code, printed = self.call(*call, "--first-step", "7")
+        self.assertEqual(code, 1)
+        self.assertIn("--first-step 7 acts in no step of the run", printed)
+
+
+class Endings(InAFolder):
+    def test_a_run_that_fails(self):
+        """No normal termination, not in an earlier log either; the partial
+        plot file and the State are there, and a restart goes on from it."""
+        feb = self.input("bm_retry_one_element", JUMP)
+        log_path = feb.with_suffix(".log")
+        log_path.write_text(NORMAL + "\n")
+        code, printed = self.call("-i", feb, "--device", DEVICE)
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", printed)
+        log = log_path.read_text()
+        self.assertEqual((log.count(NORMAL), log.count(ERROR)), (0, 1))
+        self.assertIn("Max. nr of retries reached.", log)
+        self.assertEqual(len(FAILED.findall(log)), len(RETRY.findall(log)) + 1)
+        done = len(CONVERGED.findall(log))
+        self.assertEqual(done, 2)
+        # The last failed attempt is in FEBio's total, up to the iteration it stopped in.
+        self.assertEqual(count(log, "Total number of equilibrium iterations"), [8])
+        self.assertRegex(log, r"(?m)^ Elapsed time : \d+:\d\d:\d\d$")
+        self.assertEqual(len(read_xplt(feb.with_suffix(".xplt")).states), done + 1)
+        state = feb.with_suffix(".failed.npz")
+        self.assertTrue(state.is_file())
+
+        self.input("bm_retry_one_element")
+        code, _ = self.call("-i", feb, "--restart", state, "--device", DEVICE)
+        self.assertEqual(code, 0)
+        self.assertEqual(log_path.read_text(), log)
+        restarted = (self.folder / "bm_retry_one_element.restarted.log").read_text()
+        self.assertEqual(CONVERGED.findall(restarted)[-1], "0.2")
+        self.assertTrue((self.folder / "bm_retry_one_element.restarted.xplt").is_file())
+
+    def test_an_interrupt_and_another_error(self):
+        for error, traceback in ((KeyboardInterrupt("signal SIGTERM"), False), (MemoryError("made to fail"), True)):
+            with self.subTest(type(error).__name__):
+                feb = self.input("bk_levels_mixed")
+                # `run` as `febio_warp run` imports it, with the error at its first time step.
+                with mock.patch("febio_warp.analysis.steps.solve_step", side_effect=error):
+                    code, printed = self.call("-i", feb, "--device", DEVICE)
+                log = feb.with_suffix(".log").read_text()
+                self.assertEqual(code, 1)
+                self.assertIn(f"{type(error).__name__}: {error}", log)
+                self.assertEqual((log.count(NORMAL), log.count(ERROR), len(FAILED.findall(log))), (0, 1, 0))
+                self.assertEqual("Traceback" in printed, traceback)
+
+    def test_an_input_that_cannot_run(self):
+        feb = self.input("bk_levels_final")
+        feb.write_text(feb.read_text().replace("PLOT_FINAL", "PLOT_MINOR_ITRS"))
+        code, _ = self.call("-i", feb, "--device", DEVICE)
+        self.assertNotEqual(code, 0)
+        log = feb.with_suffix(".log").read_text()
+        self.assertIn("Verdict: not yet runnable", log)
+        self.assertEqual((log.count(NORMAL), log.count(ERROR)), (0, 1))
+
+    def test_a_refused_run_leaves_the_files_of_the_earlier_run(self):
+        """A restart from the dump of a restart would write over the plot file
+        with the states before it: refused, and that run's files stay. So do
+        they for an argument that only `run` itself refuses."""
+        feb = self.input("bk_levels_mixed")
+        self.assertEqual(self.call("-i", feb, "--dump", 2, "--device", DEVICE)[0], 0)
+        dump = [self.folder / f"bk_levels_mixed{name}.dump.npz" for name in ("", ".restarted")]
+        self.assertEqual(self.call("-i", feb, "--restart", dump[0], "--dump", 1, "--device", DEVICE)[0], 0)
+        before = {path: path.read_bytes() for path in self.folder.iterdir()}
+        self.assertTrue(dump[1].is_file())
+        for more in (["--restart", dump[1]], ["--restart", feb], ["--dump", 0], ["--no-such-option"], ["-o", feb]):
+            for silent in ([], ["-silent"]):
+                with self.subTest(more=more, silent=silent):
+                    code, printed = self.call("-i", feb, *more, *silent, "--device", DEVICE)
+                    self.assertEqual(code, 1)
+                    self.assertRegex(printed, "restart|dump|no-such-option|written over")
+                    self.assertNotIn("Traceback", printed)
+                    self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
+        with mock.patch("febio_warp.analysis.steps._run_steps", side_effect=ValueError("refused by run")):
+            self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 1)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_a_restart_appends_to_a_log_that_is_there(self):
+        """As FEBioRestart::Init, whichever way the log is named."""
+        feb = self.input("bk_levels_mixed")
+        self.assertEqual(self.call("-i", feb, "--dump", 2, "--device", DEVICE)[0], 0)
+        first, second = feb.with_suffix(".log"), self.folder / "bk_levels_mixed.restarted.log"
+        dump = self.folder / "bk_levels_mixed.dump.npz"
+        for log, more in ((first, ["-o", first, "-p", self.folder / "a.xplt"]), (second, []), (second, [])):
+            with self.subTest(log.name, more=more):
+                before = log.read_text() if log.exists() else ""
+                self.assertEqual(self.call("-i", feb, "--restart", dump, *more, "--device", DEVICE)[0], 0)
+                after = log.read_text()
+                self.assertTrue(after.startswith(before))
+                self.assertIn("log of the run", after[len(before) :])
+                self.assertEqual("- R E S T A R T -" in after[len(before) :], bool(before))
+                self.assertEqual(after.count(NORMAL), before.count(NORMAL) + 1)
+
+    def test_a_signal_while_warp_is_imported(self):
+        """The import it stops leaves modules that cannot be imported again."""
+        feb = self.input("bk_levels_mixed")
+        broken = dict.fromkeys(("febio_warp.assembly.system", "febio_warp.solvers.nonlinear.newton"))
+        for where in ("febio_warp.__main__.main", "febio_warp.__main__.command_parser"):
+            with self.subTest(where), mock.patch.dict(sys.modules, broken):
+                with mock.patch(where, side_effect=lambda *_, **__: os.kill(os.getpid(), signal.SIGTERM)):
+                    code, printed = self.call("-i", feb)
+            self.assertEqual(code, 1)
+            self.assertIn("signal SIGTERM", printed)
+            self.assertNotIn("Traceback", printed)
+
+    def test_a_signal_outside_the_solve(self):
+        """SIGTERM while the model is built, and while the plot file is written."""
+
+        def terminate(*_, **__):
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        for where in ("febio_warp.analysis.steps.build_system", "febio_warp.io.write_xplt"):
+            with self.subTest(where), mock.patch(where, side_effect=terminate):
+                feb = self.input("bk_levels_mixed")
+                feb.with_suffix(".log").unlink(missing_ok=True)
+                self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 1)
+                log = feb.with_suffix(".log").read_text()
+                self.assertIn("KeyboardInterrupt: signal SIGTERM", log)
+                self.assertEqual((log.count(NORMAL), log.count(ERROR)), (0, 1))
+                self.assertTrue(log.endswith(ERROR + "\n\n"))
+        self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_a_reader_of_the_screen_that_goes_away(self):
+        """As `| head`: the log gets its ending, and the exit status is the run's."""
+        feb = self.input("bk_levels_mixed")
+        read, write = os.pipe()
+        os.close(read)
+        with os.fdopen(write, "w") as screen:
+            command = [sys.executable, "-m", "febio_warp.febio_command", "-i", str(feb), "--device", DEVICE]
+            done = subprocess.run(command, stdout=screen, stderr=subprocess.PIPE, text=True, check=False)
+        # Warp may say on stderr that it found no GPU.
+        self.assertEqual((done.returncode, "BrokenPipe" in done.stderr, "Traceback" in done.stderr), (0, False, False))
+        self.assertTrue(feb.with_suffix(".log").read_text().endswith(NORMAL + "\n\n"))
+        self.assertTrue(feb.with_suffix(".xplt").is_file())
+
+    def test_run_keeps_the_log_of_the_command(self):
+        from febio_warp.__main__ import main as run
+
+        feb = self.input("bk_levels_mixed")
+        self.assertEqual(self.call("-i", feb, "--device", DEVICE)[0], 0)
+        log = feb.with_suffix(".log")
+        text = log.read_text()
+        self.assertTrue(is_foreign_log(log))
+        feb.write_text(feb.read_text().replace("<logfile>", '<logfile file="named.log">'))
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(run(["run", str(feb), "--device", DEVICE]), 0)
+        self.assertIn('the name file="named.log" of <logfile> is not followed', printed.getvalue())
+        self.assertEqual(log.read_text(), text)
+        self.assertIn("it is kept, and no log data", printed.getvalue())
+        log.unlink()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(run(["run", str(feb), "--device", DEVICE]), 0)
+        self.assertIn(LOG_HEAD, log.read_text().splitlines()[0])
+
+
+class Arguments(InAFolder):
+    """FEBioApp::ParseCmdLine."""
+
+    def given(self, *arguments):
+        """The arguments `run` gets, and the log."""
+        with mock.patch("febio_warp.__main__.main", return_value=0) as run, mock.patch.object(FebioLog, "close"):
+            self.assertEqual(self.call(*arguments)[0], 0)
+        return run.call_args.args[0], run.call_args.kwargs["log"]
+
+    def test_the_device_of_the_environment(self):
+        feb = self.input("bk_levels_final")
+        self.assertIsNone(self.given("-i", feb)[0].device)
+        os.environ[DEVICE_VARIABLE] = "cuda:1"
+        self.assertEqual(self.given("-i", feb)[0].device, "cuda:1")
+        self.assertEqual(self.given("-i", feb, "--device", "cpu")[0].device, "cpu")
+
+    def test_the_options_of_run_are_passed_on_and_none_is_added(self):
+        feb = self.input("bk_levels_final")
+        self.assertEqual(self.given("-i", feb)[0], command_parser().parse_args(["run", str(feb)]))
+        more = ["--dump", "2", "--preset", "febio"]
+        self.assertEqual(self.given("-i", feb, *more)[0], command_parser().parse_args(["run", str(feb), *more]))
+
+    def test_the_input(self):
+        """With and without `-i`, and `.feb` where the name has no extension."""
+        feb = self.input("bk_levels_final")
+        for arguments in (
+            ["-i", feb],
+            [feb],
+            ["-i", feb.with_suffix("")],
+            ["--dump", "2", "-silent", feb.with_suffix("")],
+        ):
+            with self.subTest(arguments):
+                args, log = self.given(*arguments)
+                self.assertEqual((args.input, log.input_path, log.log_path), (str(feb), feb, feb.with_suffix(".log")))
+
+    def test_the_options_of_febio_without_effect_here(self):
+        feb = self.input("bk_levels_final")
+        args, log = self.given("-nosplash", "-noconfig", "-no_title", "-i", feb)
+        self.assertEqual((args, log.waiting), (command_parser().parse_args(["run", str(feb)]), []))
+        log = self.given("-i", feb, "-config", "febio.xml")[1]
+        self.assertIn("-config febio.xml: not read", "".join(log.waiting))
+
+    def test_what_is_refused(self):
+        feb = self.input("bk_levels_final")
+        for arguments in (
+            [],
+            ["-i"],
+            ["-i", self.folder / "absent.feb"],
+            ["-i", feb, "second.feb"],
+            ["-i", feb, "--output", "x.xplt"],
+            ["-i", feb, "-task=diagnose"],
+            ["-i", feb, "-import", "plugin.so"],
+            ["-i", feb, "-output_negative_jacobians=1"],
+            ["-i", feb, "-dump=2"],
+            ["-r", "model.dmp"],
+        ):
+            with self.subTest(arguments):
+                code, printed = self.call(*arguments)
+                self.assertEqual(code, 1)
+                self.assertTrue(printed)
+        self.assertEqual(list(self.folder.iterdir()), [feb])
+
+    def test_no_file_is_written_over_another(self):
+        """Every pair of names that would lose a file is refused before the
+        first is opened, and every file stays."""
+        record = 'file="levels_x1.txt"'
+        case = "bk_levels_mixed"
+        feb = self.input(case)
+        dump, link = self.folder / f"{case}.dump.npz", self.folder / "link"
+        self.assertEqual(self.call("-i", feb, "--dump", 2, "--device", DEVICE)[0], 0)
+        os.link(feb, link)
+        text = feb.read_text()
+        self.assertEqual(text.count(record), 1)
+        restart = ["--restart", dump]
+        table = [
+            # file= of the record, the arguments
+            (f"{case}.feb", []),
+            (f"{case}.log", []),
+            (f"{case}.xplt", []),
+            (f"{case}.failed.npz", []),
+            ("link", []),
+            ("v.hdf", ["--vtkhdf", self.folder / "v.hdf"]),
+            (f"{case}.dump.npz", ["--dump"]),
+            (f"{case}.dump.npz", restart),
+            (f"{case}.restarted.log", restart),
+            (None, ["-o", feb]),
+            (None, ["-o", link]),
+            (None, ["-p", feb]),
+            (None, ["-p", self.folder / "sub" / ".." / feb.name]),
+            (None, ["-o", self.folder / "x", "-p", self.folder / "x"]),
+            (None, ["-o", feb.with_suffix(".failed.npz")]),
+            (None, ["--vtkhdf", feb]),
+            (None, ["--vtkhdf", feb.with_suffix(".log")]),
+            (None, [*restart, "-p", dump]),
+            (None, [*restart, "-o", dump]),
+            (None, [*restart, "--dump", "-p", self.folder / f"{case}.new"]),
+            (None, ["-p", self.folder]),
+            (None, ["-p", feb / "under_a_file.xplt"]),
+            ('two.txt" node_set="x1"/><node_data data="ux" file="two.txt', []),  # two records
+        ]
+        for name, more in table:
+            with self.subTest(file=name, more=more):
+                # Written in place, so that the hard link stays one.
+                feb.write_text(text.replace(record, f'file="{name}"') if name else text)
+                before = {path: path.read_bytes() for path in self.folder.iterdir()}
+                with mock.patch("febio_warp.analysis.steps.build_system", side_effect=AssertionError("not refused")):
+                    code, printed = self.call("-i", feb, *more)
+                self.assertEqual(code, 1)
+                self.assertRegex(printed, "would be written over|cannot be written|is a folder")
+                self.assertNotIn("Traceback", printed)
+                self.assertEqual({path: path.read_bytes() for path in self.folder.iterdir()}, before)
+        # What is written to /dev/null is lost in FEBio too, so it may be named twice.
+        null = pathlib.Path(os.devnull)
+        for more, kept in (
+            (["-o", null], [f"{case}.xplt"]),
+            (["-p", null], [f"{case}.log"]),
+            (["-o", null, "-p", null], []),
+        ):
+            with self.subTest(more=more), tempfile.TemporaryDirectory() as folder:
+                feb = pathlib.Path(folder) / f"{case}.feb"
+                feb.write_text(text)
+                self.assertEqual(self.call("-i", feb, *more, "--device", DEVICE)[0], 0)
+                self.assertEqual({p.name for p in feb.parent.iterdir()}, {feb.name, "levels_x1.txt", *kept})
+                self.assertTrue(null.is_char_device())
+
+    def test_the_names_in_the_input(self):
+        """`file=` comes over -o and -p (FEBioModel::Input), and the log says so."""
+        feb = self.input(
+            "bk_levels_mixed",
+            ('<plotfile type="febio">', '<plotfile type="febio" file="named.xplt">'),
+            ("<logfile>", '<logfile file="named.log">'),
+        )
+        code, _ = self.call("-i", feb, "-o", self.folder / "o.log", "-p", self.folder / "p.xplt", "--device", DEVICE)
+        self.assertEqual(code, 0)
+        names = {feb.name, "named.log", "named.xplt", "levels_x1.txt"}
+        self.assertEqual({p.name for p in self.folder.iterdir()}, names)
+        log = (self.folder / "named.log").read_text()
+        self.assertIn(f"\tPlot file  : {self.folder / 'named.xplt'}\n", log)
+        for name, given in (("named.log", "o.log"), ("named.xplt", "p.xplt")):
+            self.assertRegex(log, rf"{name}. The input names it: .*, which comes over the \S*{given} given")
+
+        model = read_feb(feb)
+        model.output.all("logfile")[-1].attrs["file"] = "sub/named.log"
+        log = FebioLog(feb, echo=False)
+        log.name_files(model)
+        self.assertEqual((log.log_path, log.plot_path), (pathlib.Path("sub/named.log"), self.folder / "named.xplt"))
+        log = FebioLog(feb, plot_path="p.xplt", echo=False, restart="state.npz")
+        log.name_files(model)
+        self.assertEqual(
+            (log.log_path, log.plot_path), (pathlib.Path("sub/named.restarted.log"), pathlib.Path("p.xplt"))
+        )
+
+    def test_the_console_script(self):
+        scripts = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["scripts"]
+        self.assertEqual(list(scripts), ["febio-warp"])
+        module, function = scripts["febio-warp"].split(":")
+        self.assertIs(getattr(importlib.import_module(module), function), main)
+        code, printed = self.call("--help")
+        self.assertEqual(code, 0)
+        self.assertIn(DEVICE_VARIABLE, printed)
+
+
+class WithoutWarp(unittest.TestCase):
+    def test_a_clear_message(self):
+        """In a fresh interpreter with the import of warp blocked, as an
+        installation without extras has it."""
+        with tempfile.TemporaryDirectory() as folder:
+            feb = shutil.copy(CASES / "inputs" / "bk_levels_final.feb", folder)
+            code = (
+                "import sys; sys.modules['warp'] = None\n"
+                "from febio_warp.febio_command import main\n"
+                f"sys.exit(main(['-i', {str(feb)!r}]))\n"
+            )
+            done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("needs Warp, which is not installed", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertEqual(os.listdir(folder), ["bk_levels_final.feb"])
+
+
+if __name__ == "__main__":
+    unittest.main()

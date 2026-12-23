@@ -175,7 +175,7 @@ class SectionCurves:
     the values of the input). Without curves `live` is the array itself.
 
     A curve on the density is refused, and on A, I1 or I2 in a dynamic
-    analysis: the mass is a constant of the system (analysis/steps.py,
+    analysis: the mass reads the input's values, not `live` (analysis/steps.py,
     `beam_coverage`).
 
     A round wire (`set_wire_radius`, nitinol.round_wire): A, A1, A2, I1
