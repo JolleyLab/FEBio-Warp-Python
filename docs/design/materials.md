@@ -56,9 +56,11 @@ matrix-free use, and the checks compare the two. First Piola stress and its acti
 model. The functions are generic in the float type. A vector component is written once, or its
 adjoint is wrong (`examples/material_interface/warp_component_write_gradient.py`).
 
-**Parameters.** Floats sit in an array by region or element, so mapped parameters, load curves
-(`lc`: one array update per time step, `schedule.py`, with FEBio's STEP rule, the value of the
-first point whose time is greater than t) and gradients all work on it. `ParamRange` mirrors
+**Parameters.** Floats sit in an array by region or element, which mapped parameters and gradients
+work on. It holds the values of the input. A load curve (`lc`; `schedule.py`, with FEBio's STEP
+rule, the value of the first point whose time is greater than t) is a factor beside it: at every
+update a kernel writes values times curve to the array the material kernels read
+(`elements/material_curves.py`). `ParamRange` mirrors
 `FE_RANGE`, `FE_RANGE_NOT_EQUAL` included (Ogden's exponents); `param_checks` holds FEBio's
 `Validate()` tests across parameters (Fung: v12 <= sqrt(E1 / E2), and companions); `param_defaults`
 holds FEBio's constructor values (Ogden, Yeoh, Arruda-Boyce `N`, the fibers, trans-iso
