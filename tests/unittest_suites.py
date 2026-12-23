@@ -229,6 +229,7 @@ DOMAINS = {
         "test_settled_state.py",
         "test_settled_line.py",
         "test_equilibrate_dependent.py",
+        "test_equilibrate_targets.py",
         "test_activity.py",
         "test_step_fields.py",
         "test_two_step_held_map.py",

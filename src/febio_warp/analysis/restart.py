@@ -134,6 +134,26 @@ def _restore_terms(system: System, state: State, holders=None) -> None:
             term.set_restart_data(state.restart.terms.get(keys[id(term)]), state)
 
 
+def _restore_targets(system: System, state: State) -> None:
+    """The places the prescribed components of the step are counted from, as
+    `state` was solved with: the offsets of the `relative` conditions and the
+    nodes a "rigid" condition ties to a body kept as geometry. The field
+    table holds those of the run the system made last, if any. Needed only
+    by what solves from a State (`run(start=)` does the same): the residual
+    at given displacements does not read them. The motion of a body must be
+    the one `state` was solved with: after a change of its load curve a tied
+    node stays where it was."""
+    fields = system.fields
+    if state.restart is not None:
+        fields.set_offsets(state.step, state.restart.offsets)
+    elif any(p.relative and p.declared for p in fields.steps[state.step].prescribed):
+        raise ValueError(
+            "equilibrate: the step of the state has a prescribed condition with relative = 1, whose offset is in the "
+            "restart record, and the State has none: take the State from run(system, keep_states=True) or read_state"
+        )
+    fields.tie(system.model, state.step, state.u.numpy(), state.step, state.time)
+
+
 def _with_record(system: System, state: State, source: State) -> State:
     """Give `state` the restart record of `source`, with the history of the
     terms and the rigid outputs as they now are, so a run can continue from
@@ -174,7 +194,8 @@ def equilibrate(
     Newton reaches from `state`, which can be another.
 
     Args:
-        system: The system, with its parameter arrays as they now are.
+        system: The system, with its parameter arrays as they now are. The
+            motion of a rigid body the input gives must not have changed.
         state: A converged State of this system: kept by `run`, from an
             earlier `equilibrate`, or read by `read_state` (io/state_file.py). It is not changed.
         method: "static": Newton on the static equations at the time of
@@ -244,6 +265,7 @@ def equilibrate(
                 "(run(system, start=state))"
             )
     _restore_terms(system, state)
+    _restore_targets(system, state)
     rigid_data.clear(system)
     if state.restart is not None:
         rigid_data.restore(system, state, state.restart.rigid_outputs)
