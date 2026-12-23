@@ -231,24 +231,10 @@ class LostMultipliers(unittest.TestCase):
         self.assertGreater(verdict["difference"], 1e-7)
 
 
-#: Findings of the restart sweep (docs/design/restart.md, section 13), held
-#: here as expected failures until they are fixed: a fix makes the test an
-#: unexpected success, which fails the run. The prestrain constraints are
-#: not terms (System.augmentations) and have no restart data: a continued
-#: run starts from the corrections of the input, not those of the State
-#: (finding R6), and so takes other iterations to another end.
-KNOWN = {
-    "prestrain constraint": "R6",
-    "in-situ stretch constraint": "R6",
-}
-
-
 def _add_tests():
     for name in TERMS:
         cls = RestartSlow if name in LATER else Restart
         test = lambda self, name=name: self.check(name)
-        if name in KNOWN:
-            test = unittest.expectedFailure(test)
         setattr(cls, f"test_{_slug(name)}", test)
 
 

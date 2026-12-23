@@ -35,10 +35,12 @@ import pathlib
 import unittest
 
 import numpy as np
+import warp as wp
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
 
 from febio_warp.analysis.choices import FEBIO_4_13
 from febio_warp.analysis.steps import build_system, inspect_model, run
+from febio_warp.assembly.system import State
 from febio_warp.io import read_feb
 from febio_warp.sensitivity.adjoint import adjoint_solve
 
@@ -126,9 +128,11 @@ class StaticTests(_Ring, unittest.TestCase):
     def test_gradients_are_refused(self):
         """The offset is the state the step starts from, which the adjoint does not follow."""
         self.assertTrue(self.system.fields.relative_in_a_step())
-        state = self.results.states[-1]
+        end = self.results.states[-1]
+        u = wp.array(end.displacement, dtype=wp.vec3d, device=self.system.device)
+        state = State(end.time, u, step=self.system.step)
         with self.assertRaisesRegex(NotImplementedError, "relative = 1"):
-            adjoint_solve(self.system, state, np.zeros_like(state.displacement))
+            adjoint_solve(self.system, state, np.zeros_like(end.displacement))
 
 
 class DynamicTests(_Ring, unittest.TestCase):
