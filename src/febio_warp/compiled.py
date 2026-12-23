@@ -64,12 +64,14 @@ from .coverage import (
     CoverageReport,
 )
 from .elements.brick8 import GAUSS_WEIGHTS, make_brick_kernel, shape_derivatives
+from .loads.body_load import parts_of
 from .materials.febio import (
     ELEMENT_AXES,
     bind_material,
     element_axes,
     element_maps,
     map_record_names,
+    prestrain_changes_volume,
     with_element_axes,
 )
 from .model import Model
@@ -311,6 +313,14 @@ def inspect(
     fixed_rigid = fixed_rigid_materials(model)
     rigid_moved, rigid_problems = rigid_motions(model)
     unknown_bodies = rigid_unknowns(model) if rigid_body_unknowns else {}
+    # The parts a body force acts on, in any step. It is density times the
+    # force per unit mass, in a static analysis too (loads/body_force.py). A
+    # load whose element set is not in the model counts for every part.
+    weighted = set()
+    for r in (*model.loads, *(r for s in model.steps for r in s.loads)):
+        if r.type in ("const", "body force"):
+            named = parts_of(r, model)
+            weighted.update([b.name for b in model.mesh.blocks] if named is None else named)
     for block in model.mesh.blocks:
         try:
             dom = model.domain_of(block.name)
@@ -358,6 +368,19 @@ def inspect(
                 if unknown
                 else "",
             )
+            density = model.material(dom.material).params.child("density")
+            if unknown and block.name in weighted and density is not None and density.attrs.get("lc"):
+                # FERigidSolidDomain::BodyForce reads the density at every
+                # evaluation. The mass is computed once in FEBio too, so
+                # without a body force the curve has no effect.
+                rep.add(
+                    "material parameter",
+                    "density",
+                    NOT_SUPPORTED,
+                    f"material {dom.material}",
+                    "of a rigid body, on a load curve, with a body force: the weight is computed once and would not "
+                    "follow it; give a constant",
+                )
             continue
         rows = line_support(model, block, dom) if line_support is not None else None
         if rows is not None:
@@ -466,22 +489,36 @@ def inspect(
                 f"material {mat.name}",
                 issue.note,
             )
-        if mat.params.child("density") is not None:
-            dynamic = dynamic_support is not None and any(
-                str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps
-            )
-            # A constant body force is density times the force per unit mass,
-            # in a static analysis too (loads/body_force.py). The report does
-            # not look at which parts the load acts on: with such a load in
-            # the model, a density is reported as read.
-            body_force = any(r.type in ("const", "body force") for r in model.loads)
-            used = dynamic or body_force
+        dynamic = dynamic_support is not None and any(
+            str(s.control.get("analysis", "STATIC")).upper() == "DYNAMIC" for s in model.steps
+        )
+        used = dynamic or block.name in weighted
+        density = mat.params.child("density")
+        if density is not None:
+            curve = used and bool(density.attrs.get("lc"))
             rep.add(
                 "material parameter",
                 "density",
-                IMPLEMENTED if used else NO_EFFECT,
+                NOT_SUPPORTED if curve else IMPLEMENTED if used else NO_EFFECT,
                 f"material {mat.name}",
-                ("" if dynamic else "through the body force") if used else "static analysis",
+                "on a load curve, with inertia or a body force: the mass is computed once and would not follow it; "
+                "give a constant"
+                if curve
+                else ("" if dynamic else "through the body force")
+                if used
+                else "static analysis",
+            )
+        if used and prestrain_changes_volume(model, block, bound):
+            # FEPrestrainElastic::Density. The mass is built from the number
+            # of the input (build_system, `term.density`).
+            rep.add(
+                "material parameter",
+                "density",
+                NOT_SUPPORTED,
+                f"material {mat.name}",
+                "of a prestrain that changes volume, with inertia or a body force: FEBio divides the density by "
+                "det Fp, and the mass here is not divided; give a prestrain with det Fp = 1 within 1e-6 at "
+                "every time, or run static steps without a body force on this part",
             )
 
     # Shells that share nodes with solid elements. FEBio then ties the solid to

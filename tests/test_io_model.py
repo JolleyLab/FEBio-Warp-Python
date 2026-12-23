@@ -94,6 +94,19 @@ class FebReadWrite(unittest.TestCase):
         self.assertIn("<E>1.00</E>", written)
         self.assertIn("<v>0.25</v>", written)
 
+    def test_the_last_of_a_repeated_setting_counts(self):
+        """FEBio reads settings in order, so a later one replaces an earlier
+        one; suite bt02, dy16 and dy17 give lstol 0 and then 0.9. The file is
+        written back with both."""
+        text = (
+            '<febio_spec version="4.0"><Module type="solid"/><Control><solver type="solid"><lstol>0</lstol>'
+            "<lstol>0.9</lstol></solver></Control></febio_spec>"
+        )
+        solver = read_feb_string(text).steps[0].control.child("solver")
+        self.assertEqual(solver.get("lstol"), 0.9)
+        solver.set("lstol", 0.5)
+        self.assertEqual([c.value for c in solver.all("lstol")], [0, 0.5])
+
     def test_reference_to_another_file_is_reported(self):
         model = read_feb_string(
             '<febio_spec version="4.0"><Module type="solid"/><Include>mesh.feb</Include></febio_spec>'

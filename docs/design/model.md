@@ -106,7 +106,10 @@ enter device arrays when the system is built, and gradients attach there
 a `from` attribute, `Include`, an unknown top-level section (all carried), a material or part name
 used twice (FEBio refuses both), a set name used twice, an attribute the model has no place for, a
 top-level `Control` beside `Step`. A node ID not in the mesh, duplicate node IDs, or an element
-with the wrong number of nodes stop the reader with `FebFormatError`, naming the item.
+with the wrong number of nodes stop the reader with `FebFormatError`, naming the item. Of a
+parameter given twice, `Record.child` and `Record.get` give the last, the value FEBio keeps. Not
+followed, and not reported: FEBio merges a component given twice (`solver`, `elastic`) into the
+first, and keeps a load curve of an earlier entry when the last has none.
 
 **Writer.** Top-level sections go where FEBio Studio writes them, so their order may differ from
 the input's; their content does not. A repeated section is written each time; extra attributes on

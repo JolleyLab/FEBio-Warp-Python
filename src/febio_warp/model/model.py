@@ -104,7 +104,15 @@ class Record:
         return self.attrs.get("name")
 
     def child(self, tag: str) -> Record | None:
-        for c in self.children:
+        """The child with this tag. Given twice, the last: FEBio reads the
+        parameters in order, so a later value replaces an earlier one.
+
+        Two cases of FEBio's reader are not followed. A component given
+        twice (`solver`, the `elastic` of a material) is merged there into
+        the first; here only the last is read. A load curve on an earlier
+        entry stays in force there when the last has none; here it is
+        dropped with its entry."""
+        for c in reversed(self.children):
             if c.tag == tag:
                 return c
         return None
@@ -113,7 +121,7 @@ class Record:
         return [c for c in self.children if c.tag == tag]
 
     def get(self, tag: str, default=None):
-        """Value of the first child with this tag, or `default` if absent."""
+        """Value of the child with this tag (`child`), or `default` if absent."""
         c = self.child(tag)
         return default if c is None or c.value is None else c.value
 
