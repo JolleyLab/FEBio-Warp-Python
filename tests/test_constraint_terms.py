@@ -48,9 +48,10 @@ from febio_warp.constraints.linear_constraint_set import LinearConstraintSet
 from febio_warp.constraints.node_distance import NodeDistance
 from febio_warp.discretization.fields import FREE
 from febio_warp.io import read_feb
+from febio_warp.model.model import Record
 from febio_warp.sensitivity.adjoint import parameter_gradient
 from febio_warp.sensitivity.check import check_parameter_gradients
-from febio_warp.solvers.nonlinear.newton import NewtonSettings
+from febio_warp.solvers.nonlinear.newton import Fault, NewtonSettings
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CASES = ROOT / "references" / "small_problems"
@@ -248,6 +249,30 @@ class Terms(unittest.TestCase):
                 end = results.states[-1].displacement
                 np.testing.assert_allclose(continued.states[-1].displacement, end, rtol=0, atol=1e-9 * abs(end).max())
 
+    def test_rhs_follows_its_load_curve(self):
+        """c = rhs times the curve at the time of every converged step: in a
+        whole run, in one continued from its second time step, and in one
+        whose third attempt fails and is made again with a smaller step."""
+        _, model = load("bk_linear_constraint_set")
+        records = next(s for s in model.other_sections if s.tag == "Constraints").children
+        records[0].child("rhs").attrs["lc"] = "1"  # from 0 to 1 over the run
+        records[0].set("tol", 1e-7)
+        stepper = Record("time_stepper", {"type": "default"})
+        for tag, value in (("max_retries", 5), ("opt_iter", 50), ("dtmin", 0.01), ("dtmax", 0.2)):
+            stepper.set(tag, value)
+        model.steps[0].control.children.append(stepper)
+        system = build_system(model, device=DEVICE)
+        tied = term_of(system, "tied")
+        _, states = run(system, keep_states=True)
+        _, continued = run(system, start=states[2], keep_states=True)
+        system.fault = Fault(attempt=3, iteration=1)
+        _, retried = run(system, keep_states=True)
+        self.assertTrue(system.fault.fired)
+        self.assertGreater(len(retried), len(states))
+        for state in (*states[1:], *continued[1:], *retried[1:]):
+            system.update(state)
+            np.testing.assert_allclose(tied.results()["constraint"], 0.01 * state.time, rtol=0, atol=1e-7)
+
     def test_a_run_can_be_repeated(self):
         """The multipliers return to zero when a system is run again."""
         system = self.system("bk_linear_constraint_set", steps=3, **FEBIO_4_13)
@@ -278,6 +303,16 @@ class Coverage(unittest.TestCase):
         records[0].set("laugon", 1)
         records[1].child("linear_constraint").children[0].attrs["bc"] = "u"
         self.assertIn("degree(s) of freedom u", self.rows(model)[1].note)
+        # A load curve is followed on `rhs` only.
+        _, model = load("bk_linear_constraint_set")
+        records = next(s for s in model.other_sections if s.tag == "Constraints").children
+        records[0].child("rhs").attrs["lc"] = "1"
+        self.assertEqual(self.rows(model)[0].status, "implemented")
+        records[0].child("penalty").attrs["lc"] = "1"
+        records[1].child("linear_constraint").children[0].attrs["lc"] = "1"
+        for row, name in zip(self.rows(model), ("penalty", "node")):
+            self.assertEqual(row.status, "not yet supported")
+            self.assertIn(f"a load curve on {name} is not followed", row.note)
         _, model = load("bk_node_distance")
         records = next(s for s in model.other_sections if s.tag == "Constraints").children
         records[0].set("some_setting", 1)

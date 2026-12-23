@@ -420,20 +420,11 @@ def _resolve_prestrain(record, issues, where, maps):
         issues.append(MaterialIssue("material parameter", f"{where}.k", NOT_SUPPORTED, "missing"))
     # FEPrestrainElastic::Density: the density of the input divided by
     # det Fp. It is a number of the material here, so it follows the ramp
-    # of the input and not a load curve on it.
+    # of the input and not a load curve on it. The mass does not use it:
+    # where it would, `prestrain_changes_volume` refuses the input.
     Fp = np.eye(3) + values["ramp"] * (geometry[prestrain_material.FIELD] - np.eye(3))
     Jp = float(np.linalg.det(Fp))
     if abs(Jp - 1.0) > 1e-12 and density:
-        if "ramp" in curves or maps:
-            issues.append(
-                MaterialIssue(
-                    "material parameter",
-                    f"{where}.density",
-                    NOT_SUPPORTED,
-                    "FEBio divides the density by det Fp; with the ramp on a load curve or F0 as a map, and a "
-                    "prestrain that changes volume, that is not one number",
-                )
-            )
         density = density / Jp
     return model, values, curves, geometry, density
 
@@ -1167,6 +1158,27 @@ def element_maps(model, block, bound):
                 MaterialIssue("mesh data", where, IMPLEMENTED, f"one matrix per element, for {geometry_field}")
             )
     return fields, issues
+
+
+def prestrain_changes_volume(model, block, bound) -> bool:
+    """Whether det Fp of a prestrained part is, or can become, other than 1:
+    by more than 1e-6, from Fp = I + ramp (F0 - I) with F0 constant or per
+    element. With the ramp on a load curve det Fp must be 1 at every ramp
+    (simple shear): it is a cubic in the ramp that is 1 at zero, so three
+    other values decide. A "prestrain" constraint corrects Fp during the run
+    and can change its volume; an "in-situ stretch" constraint does only with
+    `isochoric` 0, since its correction has determinant 1 otherwise."""
+    from ..model.activity import records_and_steps
+
+    if bound is None or bound.febio_type not in prestrain_material.TYPES:
+        return False
+    for r, _ in records_and_steps(model, "constraint"):
+        if r.type == "prestrain" or (r.type == "in-situ stretch" and not int(r.get("isochoric", 1))):
+            return True
+    F0 = element_maps(model, block, bound)[0].get(prestrain_material.FIELD, bound.geometry[prestrain_material.FIELD])
+    strain = np.asarray(F0, dtype=np.float64).reshape(-1, 3, 3) - np.eye(3)
+    ramps = (1 / 3, 2 / 3, 1.0) if "ramp" in bound.material.schedules else (bound.material.params["ramp"],)
+    return any(np.abs(np.linalg.det(np.eye(3) + ramp * strain) - 1.0).max() > 1e-6 for ramp in ramps)
 
 
 def with_element_axes(bound, model, block):

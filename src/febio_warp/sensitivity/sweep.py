@@ -13,6 +13,12 @@
 [step.N] are used, and the options given here come after them (`--tol` over
 every dtol and etol, `--preset`, `--linear-preset`, `--choice`, `--device`).
 
+`grad` is refused where the gradient would not be that of the run
+(febio_warp/run_record.py, gradient_refusals): before the forward run for a linear
+solve that is not exact, a tolerance above the input's (so give `--tol` no more
+than the input's tightest) or a model part without a gradient; after it for a
+retried time step, or a size the time stepper took from an iteration count.
+
 The linear solve is the run file's (`linear_preset`, the keys of
 runfile.LINEAR_FILE_KEYS, a [choices] `contact_pattern`), by the precedence of
 a run (analysis/choices.py, linear_settings), with `--linear-preset` over the
@@ -59,19 +65,21 @@ from febio_warp.analysis.choices import DEFAULTS, LINEAR_PRESET_CHOICES, PRESETS
 from febio_warp.analysis.choices import check as check_choice
 from febio_warp.analysis.steps import build_system, run
 from febio_warp.io import read_feb
+from febio_warp.model.model import Model
+from febio_warp.run_record import gradient_refusals, held_fixed, step_values
 from febio_warp.runfile import LINEAR_FILE_KEYS, STEP_KEYS, RunFile, RunFileError, apply, load, resolve_device
 from febio_warp.sensitivity.adjoint import hold_corrections, leaves_corrections, parameter_gradient
-from febio_warp.sensitivity.over_steps import run_gradient
+from febio_warp.sensitivity.over_steps import run_gradient, run_refusals
 from febio_warp.solvers.linear.cudss import pivot_in_force
 
 
 def prepared_model(path, tol, fixed_grid, control=None, steps=None):
-    """The input with `control` and `steps` (a run file's [control] and
+    """The input (its path, or the Model read from it) with `control` and `steps` (a run file's [control] and
     [step.N]) applied, then `dtol` and `etol` of every step set to `tol`, and
     with `fixed_grid` its time steppers removed, or kept without it whatever
     `control` says (febio_warp/runfile.py, `apply`). Returns the model, the
     control applied (`tol` in it) and the lines that say what changed."""
-    model = read_feb(str(path))
+    model = path if isinstance(path, Model) else read_feb(str(path))
     control = dict(control or {})
     steps = {n: dict(table) for n, table in (steps or {}).items()}
     said = []
@@ -89,6 +97,12 @@ def prepared_model(path, tol, fixed_grid, control=None, steps=None):
     if tol is not None:
         control.update(dtol=tol, etol=tol)
     return model, control, said
+
+
+def refuse(why) -> None:
+    """End the program where a gradient is refused (run_record.py, gradient_refusals)."""
+    if why:
+        raise SystemExit("no gradient of this run (docs/design/run_path.md, section 2):\n" + "\n".join(why))
 
 
 def node_rows(model, names, node_sets_file):
@@ -128,9 +142,13 @@ def main(argv=None):
     parser.add_argument("out")
     parser.add_argument("--device", default=None, help="default: the run file's, else cpu")
     parser.add_argument(
-        "--tol", type=float, default=None, help="dtol and etol of every step (set: a looser value loosens them)"
+        "--tol", type=float, default=None, help="dtol and etol of every step (grad: refused above the input's)"
     )
-    parser.add_argument("--keep-steppers", action="store_true", help="keep the input's time steppers")
+    parser.add_argument(
+        "--keep-steppers",
+        action="store_true",
+        help="keep the input's time steppers (grad: refused where one took a size from an iteration count)",
+    )
     parser.add_argument("--preset", choices=sorted(PRESETS), default=None, help="required unless a run file names one")
     parser.add_argument(
         "--linear-preset", choices=LINEAR_PRESET_CHOICES, default=None, help="default: the run file's, else none"
@@ -160,9 +178,11 @@ def main(argv=None):
     if preset is None:
         raise SystemExit("--preset: name one (or give a run file that names one)")
     device = args.device or (resolve_device(run_file.device) if run_file is not None else "cpu")
+    model = read_feb(str(run_file.input if run_file is not None else args.input))
+    before = step_values(model)
     try:
         model, control, said = prepared_model(
-            run_file.input if run_file is not None else args.input,
+            model,
             args.tol,
             not args.keep_steppers,
             run_file.control if run_file is not None else None,
@@ -210,9 +230,17 @@ def main(argv=None):
     except ValueError as err:
         raise SystemExit(str(err)) from err
     chosen["contact_pattern"] = settings.contact_pattern
+    # What the run cannot change is asked before it; its time steps after it.
+    start = run_file.restart if run_file is not None else None
+    if start is not None:
+        print(f"the sweep runs from time zero: restart {start} of the run file is not used")
+    if args.mode == "grad":
+        refuse(gradient_refusals(settings, chosen["nonlinear"], before, step_values(model)))
     linear_solver = settings.linear_solver
     system = build_system(model, device=device, **chosen)
     system.linear_settings = settings
+    if args.mode == "grad":
+        refuse(gradient_refusals(terms=run_refusals(system)))
     params = system.parameters()
     disp = system.fields.entries_of("displacement")
     sets = node_rows(model, args.output, args.node_sets)
@@ -272,6 +300,7 @@ def main(argv=None):
     print(json.dumps(info), flush=True)
 
     if args.mode == "grad":
+        refuse(gradient_refusals(counts=results.counts))
         free = np.asarray(system.fields.free, dtype=bool)
         # The system is set to the last step after the run, so only that step's States are checked.
         after = states[-1].time if args.residual_after is None else args.residual_after
@@ -280,6 +309,10 @@ def main(argv=None):
         for k in sorted(set(last[:: max(args.residual_every, 1)] + [last[-1]])):
             residuals.append((float(states[k].time), *residual_at(system, states[k], free)))
         info["residual (t, max |R| free, |R| free)"] = residuals
+        # Not the gradient of the run where this is not empty (run_record.py).
+        info["held fixed"] = held_fixed(system)
+        if info["held fixed"]:
+            print(f"a partial gradient: held fixed as the run found them: {', '.join(info['held fixed'])}")
         info["gradients"], info["sweep s"] = {}, {}
         for name, rows in sets.items():
             ui = u[disp[rows]]

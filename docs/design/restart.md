@@ -312,7 +312,7 @@ tables (`references/febio_suite/restart_sweep_cpu.json`, `_gpu.json`) are a reco
 | R7 | Keyed by name, connectors of one kind (named for their class) all got the last one's multipliers | Fixed by restart keys; an older file of such a model is refused | "two revolute joints" in `TERMS`; `Keys`; `tests/test_name_keys.py` |
 | R8 | The mitral closure ended 3.5e-5 mm off after a restart | Closed by R7's fix (two revolute joints) | R7's tests |
 | R9 | GPU restarts of some edge-to-surface inputs ended elsewhere | Not a restart fault: the cuDSS analysis (below) | The GPU rule |
-| R10 | On a GPU two runs from the start of inputs at a branch point differ by more than the sweep allows | Not a restart fault: a GPU run does not repeat itself without the deterministic modes | `test_restart_standing.GPU_PARTS`; the retry test's GPU allowance |
+| R10 | On a GPU two runs from the start of inputs at a branch point differ by more than the sweep allows | Not a restart fault: a GPU run does not repeat itself without the deterministic modes | The GPU rule |
 | R11 | cuDSS analysed on a singular matrix gave non-finite solutions for later regular ones | Fixed: settings pinned, matching off, a failed solver dropped ([linear_solve.md](linear_solve.md)) | `tests/test_cudss_failure.py` |
 | R12 | `run_sensitivity` did not check that history passes from State to State | Fixed: refused as in `run_gradient` (section 5) | `test_history_adjoint.ForwardAcrossARestart` |
 | R13 | A dynamic system that has not run is updated at the State at iteration 0, so edge-to-surface contact with `seg_up` above 0 searches there | Not a fault: the next time step's first update searches at the same displacement, and a search does not depend on its starting facet | `test_state_file.DynamicEdgeContact` (CPU) |
@@ -331,7 +331,8 @@ state or other counts. The rule:
    at the State (`warp_linear.drop_cudss_solvers(system.device, system.n)` at the first attempt from
    the State's time), compared as on the CPU: 1e-12 of the largest displacement and the same counts.
 3. Several models in one process: drop the solvers at each compared run.
-4. A retry test's reference drops the solvers at the attempt that fails.
+4. A retry test's reference drops the solvers at the attempt that fails (`test_retry_path`, and in
+   the run compared with it too, whose failed attempt may have made an analysis).
 5. Without the modes, or GPU against CPU, compare only inputs with one end state, to 1e-12 with
    counts within three per time step. An input is at a branch point if moving one node by 1e-10 of
    the mesh's diagonal splits its end states or counts over about ten CPU runs. Such inputs on the
@@ -340,5 +341,4 @@ state or other counts. The rule:
 6. Dynamic models with edge-to-surface contact are inside the rule (R13).
 7. Gradients across a restart on a GPU: none compared.
 
-The tests and the sweep do not follow the rule yet (`GPU_PARTS`, the sweep's `dtol` and counts
-within one, the retry test's allowance of one); moving each is a change of its own.
+A test that allows more than this rule says so, and why, where it sets its tolerance.

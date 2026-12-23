@@ -184,7 +184,7 @@ FEBio offers them.
 | Force | -(lambda_m + eps c_m) times the coefficient | Lm (x_a - x_b) / l, Lm = lambda + eps (l - l0): minus at a, plus at b |
 | Stiffness | eps a_i a_j within one equation: the derivative | (eps l0 / l^3) r (x) r + (Lm / l) I. The derivative has (eps l0 - lambda) in the first part: the two agree until the first augmentation |
 | Augmentation | L0 = norm of lambda, L1 = norm of lambda + eps (c - rhs); converged if abs(L1 - L0) / L1 is within `tol`, else lambda += eps (c - rhs) | Converged if abs((Lm - lambda) / Lm) is below `augtol`, else lambda = Lm |
-| `rhs` | In the augmentation only: the penalty form draws c to zero, the augmented form converges to `rhs` | |
+| `rhs` | In the augmentation only: the penalty form draws c to zero, the augmented form converges to `rhs`. It may follow a load curve; one on any other setting is refused | |
 | Activation | Nothing | The distance at that moment is kept: for a constraint of a step, in the state the step starts from |
 | On a load curve | | `penalty`; `target`, read in every evaluation (`FEParam`, `FileImport.cpp` attaches the controller) |
 

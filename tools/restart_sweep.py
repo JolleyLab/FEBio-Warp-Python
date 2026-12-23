@@ -18,10 +18,15 @@ time steps:
 What passes (docs/design/restart.md, section 13; Handoff BG, part BG4):
 
     on the CPU, full Newton         1e-9, and the same counts
+    on a GPU, full Newton           1e-12, and the same counts
     where the input's strategy      ten times the input's dtol; the counts
     reforms at a restart            are not compared (`reforms_at_restart`)
-    on a GPU                        the input's dtol, and counts within one
-                                    until the time steps part
+
+On a GPU the sweep follows the rule of that section: both processes run with
+Warp's and cuDSS's deterministic modes (`deterministic_modes`), and the
+uninterrupted run is made twice in its process, once to find its middle
+State and once as the reference, which drops its cuDSS solvers at that State
+as a run continued from it does (`uninterrupted`, `drop_at`).
 
 The suite's inputs run with FEBio's value in every area (`FEBIO_4_13`), as
 the scoreboard runs them; those of references/small_problems with the
@@ -35,8 +40,13 @@ With --update FILE and --only, the inputs named are run again and their
 rows replaced in a stored table, each with the commit it was run at (the
 table's own commit is that of the sweep it was written by).
 
+A process over its limit (`TIME_LIMIT`, or --time-limit) gives the result
+"timeout": no verdict on the restart, and not "skipped", which is an input
+with no middle State.
+
 The sweep is a tool run, not a test: each input takes two processes, and
-the whole sweep some tens of minutes with --workers 4. tests/
+the whole sweep some tens of minutes with --workers 4. A first sweep on a
+GPU also compiles the kernels in the deterministic mode. tests/
 test_restart_standing.py runs the same comparison over one input per term
 with history, in the quick tier.
 """
@@ -63,8 +73,31 @@ SCOREBOARD = ROOT / "references" / "febio_suite" / "scoreboard_cpu.json"
 MIN_STEPS = 4
 #: On the CPU with full Newton, relative to the largest displacement.
 SAME = 1e-9
+#: The same on a GPU, for a reference made by the GPU rule.
+SAME_GPU = 1e-12
 #: Where the strategy reforms at a restart, times the input's dtol.
 REFORM_FACTOR = 10.0
+#: Seconds per process. On a GPU the uninterrupted run is made twice, with
+#: the deterministic modes, and a first sweep compiles for them.
+TIME_LIMIT = {"cpu": 300, "cuda": 1800}
+
+
+def deterministic_modes() -> None:
+    """Turn on Warp's deterministic mode (run to run, with the bound on the
+    records of one thread that tests/support.py has) and cuDSS's, for this
+    process. To be called before the package is imported: Warp takes a
+    module's options when the module is first created. On the CPU neither
+    changes anything."""
+    if "febio_warp" in sys.modules:
+        raise RuntimeError("deterministic_modes: febio_warp is imported already, its kernels without the mode")
+    import warp as wp
+
+    wp.config.deterministic = wp.DeterministicMode.RUN_TO_RUN
+    wp.config.deterministic_max_records = 8
+
+    from febio_warp.solvers.linear import cudss  # imports without cuDSS too
+
+    cudss.DETERMINISTIC = True
 
 
 def middle(states) -> int:
@@ -98,14 +131,37 @@ def reforms_at_restart(system, step: int) -> bool:
     return False
 
 
-def uninterrupted(system, path, linear_solver: str = "auto"):
+def uninterrupted(system, path, linear_solver: str = "auto", drop_at: float | None = None):
     """Run `system` to the end, write the State nearest the middle to `path`
     (None where the run has fewer than MIN_STEPS converged time steps), and
-    return what `compare` needs of the run."""
-    from febio_warp.analysis.steps import run
-    from febio_warp.io.state_file import write_state
+    return what `compare` needs of the run.
 
-    results, states = run(system, keep_states=True, linear_solver=linear_solver)
+    drop_at: on a GPU, with `deterministic_modes`, the time of the State to
+    write in place of the middle one. The run drops its cuDSS solvers when it
+    has converged there, before the next attempt, and starts without any an
+    earlier run of the process left: the reference of the GPU rule. Not for
+    an input that reforms at a restart, whose strategy still needs the
+    factors."""
+    from febio_warp.analysis.steps import run
+    from febio_warp.assembly.system import SolveError
+    from febio_warp.io.state_file import write_state
+    from febio_warp.solvers.linear.warp_linear import drop_cudss_solvers
+
+    reached = []
+
+    def on_state(state):
+        reached.append(state.time)
+        if drop_at is not None and state.time == drop_at:
+            drop_cudss_solvers(system.device, system.n)
+
+    if drop_at is not None:
+        drop_cudss_solvers(system.device, system.n)
+    try:
+        results, states = run(system, keep_states=True, linear_solver=linear_solver, on_state=on_state)
+    except SolveError as error:
+        error.converged = max(len(reached) - 1, 0)  # the first State is the initial one
+        error.add_note(f"after {error.converged} converged time steps, at time {reached[-1] if reached else 0:g}")
+        raise
     out = {
         "steps": len(results.iterations),
         "iterations": [int(n) for n in results.iterations],
@@ -116,13 +172,14 @@ def uninterrupted(system, path, linear_solver: str = "auto"):
     if out["steps"] < MIN_STEPS:
         out["middle"] = None
         return out
-    k = middle(states)
+    k = middle(states) if drop_at is None else [s.time for s in states].index(drop_at)
     write_state(path, states[k], system)
     out.update(
         middle=k,
         middle_time=float(states[k].time),
         reforms=reforms_at_restart(system, states[k].step),
         dtol=dtol_after(system.model, states[k].step),
+        dropped=drop_at is not None,
     )
     return out
 
@@ -149,12 +206,14 @@ def compare(full: dict, cont: dict, device: str) -> dict:
     difference relative to the largest displacement, the tolerance, and the
     counts compared."""
     gpu = device.startswith("cuda")
-    if gpu:
+    if gpu and not full["dropped"] and not full["reforms"]:
+        # Without the GPU rule: of tests/test_restart_standing.py only, until
+        # it follows the rule too.
         tolerance, rule = full["dtol"], "gpu"
     elif full["reforms"]:
         tolerance, rule = REFORM_FACTOR * full["dtol"], "reforms"
     else:
-        tolerance, rule = SAME, "same"
+        tolerance, rule = SAME_GPU if gpu else SAME, "same"
     after = [(t, n) for t, n in zip(full["times"], full["iterations"]) if t > full["middle_time"] * (1 + 1e-12)]
     steps = list(zip(cont["times"], cont["iterations"]))
     scale = max(full["scale"], 1e-300)
@@ -204,11 +263,19 @@ def build(source: str, path: str, device: str):
 def child(phase: str, source: str, path: str, device: str, where: str) -> None:
     """One process of the sweep: the uninterrupted run (phase "full"), or the
     continued one ("continued"). Writes its arrays and numbers to `where`.
+    On a GPU the uninterrupted run is made again as the reference, on a
+    system built anew, once its middle is known.
 
-    As the scoreboard does, the uninterrupted run tries the linear solver
-    "direct" and then "cg" (a suite input whose stiffness is singular until
-    its constraints act, bt01); the continued run uses the one that ran."""
+    The uninterrupted run tries the linear solver "auto" and then, where that
+    converged no time step, "cg" (a suite input whose stiffness is singular
+    until its constraints act, bt01); the continued run uses the one that
+    ran. A run that fails later is the input's result, an error, and is not
+    made again with another solver."""
     import warp as wp
+
+    gpu = device.startswith("cuda")
+    if gpu:
+        deterministic_modes()
 
     from febio_warp.assembly.system import SolveError
 
@@ -218,10 +285,14 @@ def child(phase: str, source: str, path: str, device: str, where: str) -> None:
         for linear_solver in ("auto", "cg"):
             try:
                 out = uninterrupted(build(source, path, device), where / "state.npz", linear_solver)
+                if gpu and out["middle"] is not None and not out["reforms"]:
+                    out = uninterrupted(
+                        build(source, path, device), where / "state.npz", linear_solver, out["middle_time"]
+                    )
                 out["linear_solver"] = linear_solver
                 break
-            except SolveError:
-                if linear_solver == "cg":
+            except SolveError as error:
+                if linear_solver == "cg" or error.converged:
                     raise
     else:
         linear_solver = json.loads((where / "full.json").read_text())["linear_solver"]
@@ -242,10 +313,13 @@ def one(job, device: str, time_limit: int) -> dict:
             try:
                 done = subprocess.run(argv, capture_output=True, text=True, timeout=time_limit, check=False)
             except subprocess.TimeoutExpired:
-                row.update(result="skipped" if phase == "full" else "fail", why=f"{phase}: over {time_limit} s")
+                row.update(result="timeout", why=f"{phase}: over {time_limit} s")
                 break
             if done.returncode != 0:
-                last = (done.stderr.strip().splitlines() or ["?"])[-1][:200]
+                lines = done.stderr.strip().splitlines() or ["?"]
+                # The error, and the note of `uninterrupted` where it has one.
+                k = next((k for k in range(len(lines) - 1, -1, -1) if "Error" in lines[k]), len(lines) - 1)
+                last = " ".join(lines[k : k + 2])[:200]
                 row.update(result="error" if phase == "full" else "fail", why=f"{phase}: {last}")
                 break
             data = json.loads((pathlib.Path(where) / f"{phase}.json").read_text())
@@ -284,7 +358,7 @@ def main():
     p.add_argument("--device", default="cpu", help='"cpu" or "cuda:0"; several, comma separated, share the inputs')
     p.add_argument("--suite", default=os.environ.get("FEBIO_TEST_SUITE"), help="the checkout (or FEBIO_TEST_SUITE)")
     p.add_argument("--workers", type=int, default=4, help="inputs at once")
-    p.add_argument("--time-limit", type=int, default=300, help="seconds per process")
+    p.add_argument("--time-limit", type=int, help=f"seconds per process (default: {TIME_LIMIT})")
     p.add_argument("--only", nargs="+", metavar="NAME", help="these inputs only")
     p.add_argument("--json", help="write the table to this file")
     p.add_argument(
@@ -296,11 +370,12 @@ def main():
     a = p.parse_args()
     if a.update and not a.only:
         p.error("--update reruns the inputs of --only")
+    limit = a.time_limit or TIME_LIMIT["cuda" if "cuda" in a.device else "cpu"]
     todo = jobs(a.suite, a.only)
     devices = a.device.split(",")
     rows = []
     with concurrent.futures.ThreadPoolExecutor(a.workers) as pool:
-        futures = [pool.submit(one, j, devices[k % len(devices)], a.time_limit) for k, j in enumerate(todo)]
+        futures = [pool.submit(one, j, devices[k % len(devices)], limit) for k, j in enumerate(todo)]
         for future in concurrent.futures.as_completed(futures):
             row = future.result()
             rows.append(row)
@@ -316,11 +391,11 @@ def main():
         again = {(r["source"], r["name"]) for r in rows}
         rows = [r for r in record["rows"] if (r["source"], r["name"]) not in again] + rows
     rows.sort(key=lambda r: (r["source"], r["name"]))
-    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "skipped")}
+    counts = {k: sum(1 for r in rows if r["result"] == k) for k in ("pass", "fail", "error", "timeout", "skipped")}
     print("totals:", ", ".join(f"{v} {k}" for k, v in counts.items()))
     for r in rows:
-        if r["result"] == "fail":
-            print(f"  fail  {r['source']}/{r['name']}: {r['why']}")
+        if r["result"] in ("fail", "timeout"):
+            print(f"  {r['result']}  {r['source']}/{r['name']}: {r['why']}")
     if a.update:
         record.update(totals=counts, rows=rows)
         pathlib.Path(a.update).write_text(json.dumps(record, indent=1) + "\n")

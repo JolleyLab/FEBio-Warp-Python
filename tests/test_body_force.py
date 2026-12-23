@@ -314,6 +314,56 @@ class Coverage(unittest.TestCase):
         model.loads.remove(const_record(model))
         self.assertEqual(density().status, "no effect here")
 
+    def test_a_density_on_a_load_curve_is_refused_where_it_is_used(self):
+        """The mass is computed once, so it would not follow the curve: with
+        a body force of the model or of a step, and with inertia."""
+        _, model = load("bk_body_force")
+        model.materials[0].params.child("density").attrs["lc"] = "1"
+
+        def refused():
+            missing = inspect_model(model).missing()
+            self.assertEqual({e.febio_name for e in missing}, {"density"} if missing else set())
+            return any("on a load curve" in e.note for e in missing)
+
+        self.assertTrue(refused())
+        record = const_record(model)
+        model.loads.remove(record)
+        self.assertFalse(refused())
+        model.steps[0].loads.append(record)
+        self.assertTrue(refused())
+        model.steps[0].loads.remove(record)
+        model.steps[0].control.set("analysis", "DYNAMIC")
+        self.assertTrue(refused())
+
+    def test_a_density_on_a_load_curve_counts_only_on_a_loaded_part(self):
+        model = read_feb(CASES / "inputs" / "bk_contact_potential_patch.feb")
+        record = Record("body_load", {"type": body_force.TYPE, "elem_set": "PartUpper"}, None, [Record("z", {}, 1.0)])
+        model.loads.append(record)
+        lower = next(b.name for b in model.mesh.blocks if b.name != "PartUpper")
+        materials = [model.domain_of(name).material for name in ("PartUpper", lower)]
+        self.assertNotEqual(*materials)
+        for material, refused in zip(materials, (True, False)):
+            density = model.material(material).params.child("density")
+            density.attrs["lc"] = "1"
+            self.assertEqual(inspect_model(model).runnable, not refused)
+            del density.attrs["lc"]
+
+    def test_a_rigid_density_on_a_load_curve_is_refused_with_a_body_force(self):
+        """FERigidSolidDomain::BodyForce reads the density at every
+        evaluation. The mass is computed once, so without a body force on
+        the body the curve has no effect."""
+        model = read_feb(CASES / "inputs" / "rb_spin.feb")
+        body = model.mesh.blocks[0].name
+        density = model.material(model.domain_of(body).material).params.child("density")
+        density.attrs["lc"] = "1"
+        self.assertTrue(inspect_model(model).runnable)
+        model.loads.append(Record("body_load", {"type": body_force.TYPE}, None, [Record("z", {}, 1.0)]))
+        missing = inspect_model(model).missing()
+        self.assertEqual([e.febio_name for e in missing], ["density"])
+        self.assertIn("give a constant", missing[0].note)
+        del density.attrs["lc"]
+        self.assertTrue(inspect_model(model).runnable)
+
     def test_select_load_needs_the_domains(self):
         """Without the domain terms a body load would be zero silently."""
         from febio_warp.analysis.steps import select_load

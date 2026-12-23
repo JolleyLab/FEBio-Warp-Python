@@ -466,11 +466,18 @@ class RigidRevoluteJoint(RigidLock):
 _LAUGON = {"PENALTY": 0, "AUGLAG": 1, "LAGMULT": 2}
 
 
+def _curved(r, read=()) -> str:
+    """The settings of a connector on a load curve that is not followed, or ''."""
+    return ", ".join(c.tag for c in r.children if c.attrs.get("lc") and c.tag not in read)
+
+
 def _read_lock(model, r) -> tuple:
     """(RigidLock, None) for a `rigid lock` that is read, or (None, reason)."""
     a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
     if a is None or b is None or a == b:
         return None, f"rigid lock {r.name or ''}: body_a and body_b must be two rigid bodies"
+    if _curved(r):
+        return None, f"rigid lock {r.name or ''}: a load curve on {_curved(r)} is not followed: give a constant"
     laugon = r.get("laugon", 1)
     laugon = _LAUGON.get(str(laugon).strip().upper(), None) if not isinstance(laugon, (int, float)) else int(laugon)
     if laugon not in (0, 1):
@@ -513,6 +520,9 @@ def _read_revolute(model, r) -> tuple:
     a, b = _body_name(model, r.get("body_a")), _body_name(model, r.get("body_b"))
     if a is None or b is None or a == b:
         return None, f"{label}: body_a and body_b must be two rigid bodies"
+    curved = _curved(r, read=("rotation",))
+    if curved:
+        return None, f"{label}: a load curve on {curved} is not followed (that of rotation is): give a constant"
     laugon = r.get("laugon", 1)
     laugon = _LAUGON.get(str(laugon).strip().upper(), None) if not isinstance(laugon, (int, float)) else int(laugon)
     if laugon not in (0, 1):

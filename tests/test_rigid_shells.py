@@ -30,6 +30,9 @@ in every case (the totals below), the logged displacement and stress within
 2e-11 of the largest value on the strip cases and stage a, and within 6e-7
 (stage b, the stress), 4e-8 and 4e-9 on stages b to d. The mass, center and
 inertia of every body agree with FEBio's log to the six digits it prints.
+On a GPU round-off grows in the release of stage d, from one run to the next
+to between 0.02 and 1.18 of its tolerance, so there it runs with both
+deterministic modes (support.deterministic_on_gpu).
 """
 
 import json
@@ -37,7 +40,22 @@ import pathlib
 import unittest
 
 import numpy as np
-from support import DEVICE, setUpModule, tearDownModule  # noqa: F401  (device for the module)
+from support import (  # noqa: F401  (device for the module)
+    DEVICE,
+    comprehensive_tier,
+    deterministic_on_gpu,
+    setUpModule,
+    tearDownModule,
+)
+
+#: The tier of stage d: quick on CPU, higher on a GPU, where it runs in a process of its own.
+STAGE_D = (
+    comprehensive_tier(
+        "the mini clip with shell arms through its release, in a process of its own; about 20 s on a GPU"
+    )
+    if DEVICE.startswith("cuda")
+    else lambda test: test
+)
 
 CASES = pathlib.Path(__file__).resolve().parents[1] / "references" / "small_problems"
 
@@ -147,6 +165,8 @@ class AgainstFEBio(unittest.TestCase):
     def test_clip_c(self):
         self.compare("rs_clip_c")
 
+    @STAGE_D
+    @deterministic_on_gpu
     def test_clip_d(self):
         self.compare("rs_clip_d")
 

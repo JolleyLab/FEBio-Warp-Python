@@ -186,9 +186,10 @@ kernel is compiled, around any solid model.
   the child's fiber, li = 1 / sqrt(lam) when isochoric; built per element as F0 with ramp 1.
 - **Uncoupled:** the child's deviatoric stress at F Fp, plus the wrapper's own k and pressure model
   at the J of F, as `FEUncoupledMaterial` adds it.
-- **Density** is divided by det Fp, as in FEBio. It is one number here, so a volume-changing
-  prestrain with the ramp on a curve or F0 as a map is refused; with `in-situ stretch` the division
-  is reported and not done (it matters only with inertia or a body force).
+- **Density:** FEBio divides it by det Fp. The mass here is not divided, so with inertia or a body
+  force on the part a prestrain that changes volume is refused: by F0, constant or a map, at any
+  ramp of a curve, or by a constraint (`prestrain`; `in-situ stretch` with `isochoric` 0). Without
+  them the density is not used.
 - **Energy:** FEBio defines none; here the child's at F Fp divided by det Fp, of which the stress is
   the derivative.
 

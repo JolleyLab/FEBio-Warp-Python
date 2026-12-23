@@ -115,6 +115,7 @@ from support import (  # noqa: F401  (device for the module)
     DEVICE,
     all_tier,
     comprehensive_tier,
+    deterministic_on_gpu,
     setUpModule,
     tearDownModule,
 )
@@ -315,9 +316,12 @@ class OnThePreset(unittest.TestCase):
     the release and 8e-8 in it; a CPU run took the same counts and agreed
     to 6e-9 before the release and 8.5e-5 in it, where the clip is let go on
     a soft grasp and round-off grows. Compared at 1e-7 and 2e-4, counts
-    equal."""
+    equal. The release is at a branch point (docs/design/restart.md, section
+    13): on a GPU round-off now and then took one time step to 41 iterations
+    for 19, so there the test runs with both deterministic modes."""
 
-    @comprehensive_tier("the mini clip through its release on the preset; about 25 s on CPU or a P100")
+    @comprehensive_tier("the mini clip through its release on the preset; about 25 s on CPU, 35 s on a GPU")
+    @deterministic_on_gpu
     def test_mini_clip_stage_d(self):
         stored = json.loads((CASES / "febio_warp" / "mc_clip_d.json").read_text())
         path = CASES / stored["input"]

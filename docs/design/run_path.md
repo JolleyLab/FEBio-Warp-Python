@@ -59,8 +59,7 @@ with a warning where Warp cannot compile for the GPU (`resolve_device`). `tests/
 
 ### Per-step control, start, record and gradient guard of a run file
 
-**Decided (R9 to R13).** A paragraph below that names its test is built; one that names none is not
-yet. Every key is optional. A run file without them gives the Model of `apply_control` alone, with
+**Decided (R9 to R13), and built.** Every key is optional. A run file without them gives the Model of `apply_control` alone, with
 the same `run` arguments, States and counts. A `.feb` given by itself changes only by a flag.
 
 | Key | Meaning | Default | Refused |
@@ -96,48 +95,75 @@ made to meet the times. A completed run that has no State at one of them ends wi
 output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
 reads (`check_files` of `febio_command.py`, for both commands). A restart keeps the files of the run
 that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
-plot file, log, States or axial force file would be one of them, or its VTKHDF file is there already, and a
+plot file, log, record, States or axial force file would be one of them, or its VTKHDF file is there already, and a
 data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
 is there and written over by a restart is named. The `febio-warp` command adds to the data files
 and to a log that is there already, as FEBio's restart does (`DataRecord::Serialize` opens them to append). `tests/test_runfile_start.py`.
 
-**Gradient guard.** `gradient_refusals(...)` in a new `run_record.py`, plain Python, returns the
-reasons; none means allowed:
+**Gradient guard.** `gradient_refusals(...)` of `run_record.py` returns the reasons; none means
+allowed (`tests/test_run_record.py`):
 
 1. The linear solve is not exact: not a direct solver, FP32 factors, a pivoting other than AUTO, a
-   gate above 0, or refine `"stagnation"`. `solvers/linear/cudss.py` gets one function for these
-   tests that this and `refuse_gradient_without_pivoting` both call, so the two cannot differ.
+   gate above 0, or refine `"stagnation"`. `cudss.inexact_reasons` makes the tests of the factors for
+   this and for `refuse_gradient_without_pivoting`, so the two cannot differ. A solver added by
+   `register` is not known to be direct; `cudss-reuse`, held to the same backward error, counts as one.
 2. The time steps depend on the parameters: a retry (`StepCounts.retries`), or a size the time
-   stepper took from an iteration count. `TimeStepController.auto` counts those: a size equal to
-   `dtmax` or its load curve, to a `dtmin` above 0, or set by `dtforce`, a must point or the
-   step's end is the input's, and allowed. This holds for the input's own stepper as for one the
-   file set.
-3. `dtol` or `etol` as run above the input's, or 0 where the input tests, however it was set.
+   stepper took from an iteration count. `TimeStepController.auto` counts those
+   (`StepCounts.sizes_from_iterations`): a size equal to `dtmax` or its load curve, to a `dtmin`
+   above 0, or set by `dtforce`, a must point or the step's end is the input's, and allowed. This
+   holds for the input's own stepper as for one the file set.
+3. `dtol`, `etol` or `rtol` as run above the input's, or 0 where the input tests, however it was
+   set, in a step the run solved.
 4. The run did not complete.
+5. The model has a part without a gradient: `run_refusals` (`sensitivity/over_steps.py`) asks each
+   step the gradient goes back through for the adjoint solve's own reasons (`step_refusals`), so the
+   record and the reverse gradient functions refuse the same.
 
-`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1 and 3
-before its forward run, 2 after it and before the reverse sweep (R11).
+`run` writes the reasons in the record. `sensitivity/sweep.py` calls the same function: 1, 3
+and 5 before its forward run, 2 after it and before the reverse sweep (R11).
 
-**A start is not a reason (R10).** A gradient is allowed after a restart, also from the last
-converged State of a run that failed: the guard reads the present run only, and every State a file
-holds is converged. A dynamic run's end depends on its start, so there the gradient holds the start
-fixed, and the caller has to say so ("start held fixed"); `parameter_gradient` at the last State of
-a static run without history does not read the start. Material history that spans a restart stays
-refused (`_check_history_passes`). The record says which of these holds, beside the start's path,
-sha256, time and the `provenance` its file carries; how the start was reached is in the record of
-the run that wrote it, and no State file carries more. `provenance.failed` says one thing, that the
-State is not the end of its run; only `.failed.npz` has it, since a `dump` or `keep` file is written
-while the run goes on. The sweep runs from time zero: for a run file with `restart` it says that the
-start is not used, and no more.
+**A start is not a reason (R10).** The guard reads the present run only. Every State a file holds is
+converged, the one of `.failed.npz` too. The record's `gradients` is one of three:
 
-**Record.** `<output stem>.run.json`, written by `run` at its end and by `write_partial` (R12):
-the run file, input, start, output, kept and failed States with their sha256; the device; the
-settings as written (tables, flags) and as run (the seven values of each step,
+- "allowed": the gradient of the run as it was. Also from a start its end does not depend on
+  (`start_effect`): one static step still to be solved that takes nothing from the state before it,
+  with no dynamic step after it, is enough.
+- "partial": something of the run's path is held fixed although the end depends on it, named in
+  `gradients_held` (`held_fixed`), so this is not the gradient of the run:
+  - `start`, where every step still to be solved takes something from the state before it: it is
+    dynamic, or has a `relative` condition, a term with anchors or multipliers or that takes the
+    state its step starts from, or a beam's rotations. `run_gradient`, for States that begin at a
+    saved one, wants `start_fixed=True`.
+  - `anchors` of a sticky contact, placed as the run went, and `multipliers` of an augmented one
+    (sensitivity.md, section 14).
+  - `prestrain corrections`, updated in the run or brought by its start with the update off.
+- "refused", with the reasons, material history that spans the start among them
+  (`_check_history_passes`).
+
+Gradient over differences of the run, for one weighting of the free displacements: `st_block_on_slab` 0.78 for the Slab's
+stiffness and 1.47 for the Block's; `sa_block_on_slab` -0.64 for the Block's, the wrong sign.
+
+A script tests for `== "allowed"`, not for `!= "refused"`. The verdict is for the reverse gradients
+(`gradient_method`); forward sensitivities refuse more.
+
+**Record.** `<output stem>.run.json` (`RunRecord`; `tests/test_run_record.py`), written by `run` for
+a run file only (R12), three times: before the run, as one that did not complete, which a killed
+run leaves in place of an older record; when it ends (exit code 3 where it cannot be written,
+`exit_codes.py`), or by `write_partial`; and with the plot
+file, named only where this run wrote it. It has the run file, input, start, output, kept and
+failed States with their sha256; the device; the settings as written (tables, flags) and as run
+(the seven values of each step, `first_step` as the size the time stepper starts with, and
 `run_arguments()`); `Results.counts` per step, so cut-backs are counted and not read from log
 lines; `completed`, and from the exception of section 3 the failed time, the last converged time
-and the error; `gradients`, allowed or refused, with reasons; seconds; cuDSS counts; versions (as
-`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller may add blocks under a name of its
-own. It warns of nothing: what count of cut-backs is too many is the reader's to say.
+and the error; `gradients`; the seconds of the solve, with the dumps written in it; cuDSS counts; versions (as
+`provenance`, with Warp, nvmath-python, cuDSS, CuPy). A caller adds blocks under a name of its
+own with `add_block`. The cuDSS counts are sums over the run, without the maxima, which are the
+process's. It warns of nothing: what count of cut-backs is too many is the reader's to say.
+
+Records are shared, so none has an absolute path (`shareable`): a file in the record's
+folder or below has its path from there, any other its name alone, in options and error texts too.
+It tells file names, device (`cuda:0`) and versions, no user or host. What `add_block` adds is as given. Beside
+`/dev/null` there is no record.
 
 The kept States and the record with its guard are past FEBio: each takes a row of
 [beyond_febio.md](beyond_febio.md) with its test. `[step.N]` is the input edited by hand, and a
