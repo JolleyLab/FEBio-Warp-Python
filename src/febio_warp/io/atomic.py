@@ -35,8 +35,14 @@ def _mode(path: Path) -> int:
 def replacing(path, mode: str = "wb"):
     """Open a temporary file beside `path` for writing ("wb" or "w", with the
     defaults of `open`), and on a normal exit rename it over `path`; on any
-    error, or an interrupt, remove it and leave `path` as it was."""
+    error, or an interrupt, remove it and leave `path` as it was. A `path` that
+    is there and is not a regular file (/dev/null, a pipe) is written itself:
+    a rename would put a file in its place."""
     path = Path(path)
+    if path.exists() and not path.is_file():
+        with path.open(mode) as file:
+            yield file
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:

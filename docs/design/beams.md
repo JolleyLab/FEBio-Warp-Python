@@ -196,8 +196,10 @@ the difference step of a corner of the law (`_require_smooth`); the reverse swee
 
 **Dynamic steps.** The consistent translational mass of a bar and one rotary inertia per node,
 rho (2/3)(I1 + I2) L / 2, on the rotation vector's second derivative, with no gyroscopic term:
-small for a slender wire, and the system applies mass and damping as for a solid. alpha_f below 1
-is refused. A thick strut spun fast needs the real term (Jelenic and Crisfield 1999, section 2.2).
+small for a slender wire, and the system applies mass and damping as for a solid. Mass and body
+force are written from the `section` array at every update, so they pass it a gradient
+(`tests/test_invariant_beam_gradients.py`). alpha_f below 1 is refused. A thick
+strut spun fast needs the real term (Jelenic and Crisfield 1999, section 2.2).
 
 **Contact with a surface**, both forms on the centerline, without moment or friction, with
 gradients: the smooth edge-to-surface contact potential (A21; `contact/edge_to_surface.py`,
@@ -293,7 +295,7 @@ slip, so a steady slide keeps mu t_n. Non-symmetric tangent; gradients refused; 
 | --- | --- | --- |
 | T1 | The ring in a vessel, with gradients | Built (13.1) |
 | T2 | A crimp by prescribed displacement from the frame's geometry (axis, target radius), no contact | Not built ([nitinol.md](nitinol.md), section 10). The analytic `rigid cylinder` (13.6), a contact crimp, is built as a reference test |
-| T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius), so frame geometry is a set of numbers | Not built; reference positions carry gradients already |
+| T3 | A frame of several rings joined by connectors, and its generator (crowns, rows, strut length, wire radius), so frame geometry is a set of numbers | Not built. It needs a shape gradient: `reference_position` keeps L0, the frame and the mass as built |
 | T4 | A curved and tapered vessel, generated | Not built |
 | T5 | Vessel material: neo-Hookean, HGO with fibers, prestretch | On `main` for solids |
 | T6 | A dynamic release with mass damping | The beam's dynamics are built |
