@@ -260,6 +260,9 @@ class Kept(Folder):
         ran = run("over", again + 'output = "p.plt"\n')
         self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
         self.assertIn("would be written over the State p_state_t1.2.npz of the run before", ran.text)
+        ran = run("over", 'restart = "p_state_t1.npz"\noutput = "p.plt"\n')
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("the record would be written over the record of the run before", ran.text)
         self.assertEqual({p: p.read_bytes() for p in before}, before)
 
         self.assertNotIn("there already", run("q", again + 'output = "q.xplt"\n').text)
@@ -268,6 +271,7 @@ class Kept(Folder):
         self.assertEqual(ran.code, COMPLETED)
         there = next(line for line in ran.text.splitlines() if "there already" in line)
         self.assertIn("q_state_t1.2.npz", there)
+        self.assertIn("q.run.json", there)
         self.assertIn("q.failed.npz (if the run fails)", there)
 
     def test_a_link_to_a_start(self):

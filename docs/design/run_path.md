@@ -95,10 +95,10 @@ made to meet the times. A completed run that has no State at one of them ends wi
 output written (`exit_codes.py`). Before a run opens a file, each it writes is held against each it
 reads (`check_files` of `febio_command.py`, for both commands). A restart keeps the files of the run
 that wrote its start, found by the name of the State file (`run_files.py`): it is refused where its
-plot file, log or axial force file would be one of them, or its VTKHDF file is there already, and a
+plot file, log, record, States or axial force file would be one of them, or its VTKHDF file is there already, and a
 data file of the input's `<logfile>` gets the plot file's stem before its name. Any other file that
 is there and written over by a restart is named. The `febio-warp` command adds to the data files
-and to a log that is given, as FEBio's restart does (`DataRecord::Serialize` opens them to append). `tests/test_runfile_start.py`.
+and to a log that is there already, as FEBio's restart does (`DataRecord::Serialize` opens them to append). `tests/test_runfile_start.py`.
 
 **Gradient guard.** `gradient_refusals(...)` of `run_record.py` returns the reasons; none means
 allowed (`tests/test_run_record.py`):
