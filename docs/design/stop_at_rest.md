@@ -5,7 +5,7 @@ asked for, and is the end of an ordinary FEBio input that this package writes an
 
 **Built** (`analysis/settle.py`): the check, the search and both written inputs. **Not built**: the
 command, the check's line in the summary of a run (SR8), keys of a run file. SR1, SR3, SR4 and SR7
-to SR9 are built as proposed and not decided.
+to SR9 are decided as proposed.
 
 ## 1. Summary
 
@@ -182,16 +182,16 @@ difference is 11 % (pressure) to 31 % (a rest length) smaller.
 
 ## 7. Decision points
 
-| Id | Question | Options | Decision or proposal |
+| Id | Question | Options | Decision |
 | --- | --- | --- | --- |
-| SR1 | `settle_tol` | (a) a share of the largest nodal displacement; (b) a length | Proposed: (a) at 1e-4, (b) as a key |
+| SR1 | `settle_tol` | (a) a share of the largest nodal displacement; (b) a length | (a) at 1e-4, (b) as a key |
 | SR2 | Dropped: a run never stops before its end time | | |
-| SR3 | Loads after the original end time | (a) refuse a controller that changes; (b) hold every load | Proposed: (a) |
-| SR4 | Not settled within `max_factor` | (a) an error; (b) a warning | Proposed: (a) |
+| SR3 | Loads after the original end time | (a) refuse a controller that changes; (b) hold every load | (a) |
+| SR4 | Not settled within `max_factor` | (a) an error; (b) a warning | (a) |
 | SR5 | Dropped: there are no windows | | |
 | SR6 | The default state | (a) the end time; (b) settled | (a): results compare with FEBio from the input |
-| SR7 | Which settled states to build | (b), (c), or both | Proposed: both; the check and (b) first. (b) is one changed number and serves history; (c) is a root with a one-solve gradient |
-| SR8 | When the check is reported | (a) on request; (b) by the command after every dynamic run | Proposed: (b), in our log only |
-| SR9 | How the input is written | (a) the original's XML edited; (b) `write_feb` of the model | Proposed: (a): nothing else can change |
+| SR7 | Which settled states to build | (b), (c), or both | Both, (b) unless (c) is named. (b) is one changed number and serves history; (c) is a root with a one-solve gradient |
+| SR8 | When the check is reported | (a) on request; (b) by the command after every dynamic run | (b), in our log only; not built |
+| SR9 | How the input is written | (a) the original's XML edited; (b) `write_feb` of the model | (a): nothing else can change |
 
 The row of [beyond_febio.md](beyond_febio.md) comes with the code.
