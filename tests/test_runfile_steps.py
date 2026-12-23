@@ -195,7 +195,7 @@ class StepTables(ThreeSteps):
             "[step.1]\ndtmin = 0.1\n": "the step has no time stepper",
             "[step.2]\nfirst_step = 0.03\n": "not a whole number of them",
             "[step.2]\nfirst_step = 0.0005\n": "below the step's dtmin 0.001",
-            "[step.2]\nfirst_step = 0.01\ndtmin = 0.02\n": "below the step's dtmin 0.02",
+            "[step.2]\nfirst_step = 0.01\ndtmin = 0.02\ndtmax = 0.02\n": "below the step's dtmin 0.02",
             "[step.2]\nfirst_step = 0.02\n": "the time stepper starts the step with 0.01 (dtmax 0.01)",
             "[step.2]\nfirst_step = 0.05\ndtmax = 0.02\n": "the time stepper starts the step with 0.02 (dtmax 0.02)",
             "[control]\ndtmax = 0.005\n[step.2]\nfirst_step = 0.01\n": "starts the step with 0.005 (dtmax 0.005)",
@@ -209,6 +209,63 @@ class StepTables(ThreeSteps):
         ran = command(["run", self.write("no_step", "[step.4]\ndtol = 0.001\n")])
         self.assertEqual((ran.code, ran.arguments), (2, None))
         self.assertIn("no step of id 4", ran.text)
+
+    def test_a_dtmin_that_limits_nothing(self):
+        """Refused where the table's own dtmin is above the dtmax in force
+        (0 is no limit) or dtforce sets the size; said where a dtmax given
+        leaves the input's dtmin without effect."""
+        above = "dtmin = 0.05 would not act: it is above the step's dtmax 0.01"
+        self.assertIn(above, self.refused("[step.2]\ndtmin = 0.05\n"))
+        self.assertIn(above, self.refused("[step.2]\ndtmin = 0.05\ndtmax = 0.01\n"))
+        forced = self.dir / "forced.feb"
+        forced.write_text(self.text.replace("<dtforce>0<", "<dtforce>1<"))
+        no_limit = self.dir / "no_limit.feb"
+        no_limit.write_text(self.text.replace("<dtmax>0.01<", "<dtmax>0<"))
+        run_file = load(self.write("dtmin", "[step.2]\ndtmin = 0.005\n"))
+        with self.assertRaisesRegex(RunFileError, "dtforce takes dtmax for every time step"):
+            apply(read_feb(str(forced)), run_file)
+        run_file = load(self.write("dtmin", "[step.2]\ndtmin = 0.05\n"))
+        self.assertEqual(len(apply(read_feb(str(no_limit)), run_file)), 1)
+        model = self.model()  # its dtmax on a load curve, of at most 0.02
+        model.steps[1].control.child("time_stepper").child("dtmax").attrs["lc"] = "1"
+        model.load_controller(1).points[:, 1] = np.linspace(0.01, 0.02, len(model.load_controller(1).points))
+        with self.assertRaisesRegex(RunFileError, "dtmax, a load curve of at most 0.02"):
+            apply(model, run_file)
+        for text in ("[step.2]\ndtmin = 0.05\ndtmax = 0.05\n", "[step.2]\ndtmax = 0.02\ndtmin = 0.01\n"):
+            self.assertEqual(len(apply(self.model(), load(self.write("dtmin", text)))), 2)
+
+        said = "its dtmin 0.001 has no effect: it is above the step's dtmax 0.0005, which limits every time step"
+        table = load(self.write("dtmax", "[step.2]\ndtmax = 0.0005\n"))
+        self.assertEqual(apply(self.model(), table)[1:], [f"step 2: {said}"])
+        lines = apply(self.model(), None, {"dtmax": 0.0005})
+        self.assertEqual([line for line in lines if "no effect" in line], [f"step {n}: {said}" for n in (2, 3)])
+
+    def test_an_id_that_two_steps_have(self):
+        """A step without an id has its place as one, which may be taken."""
+        twice = self.dir / "twice.feb"
+        run_file = load(self.write("twice", "[step.2]\ndtol = 0.001\n"))
+        for old, new in (('<step id="3"', '<step id="2"'), ('<step id="1"', '<step id="2"')):
+            twice.write_text(self.text.replace(old, new))
+            with self.assertRaisesRegex(RunFileError, r"\[step.2\]: 2 steps of the input have the id 2"):
+                apply(read_feb(str(twice)), run_file)
+        twice.write_text(
+            self.text.replace('<step id="1"', '<step id="3"').replace('<step id="3" name="s3"', '<step name="s3"')
+        )
+        with self.assertRaisesRegex(RunFileError, r"have the id 3 .* \[3, 2, 3\]"):
+            apply(read_feb(str(twice)), load(self.write("twice", "[step.3]\ndtol = 0.001\n")))
+        self.assertEqual(len(apply(read_feb(str(twice)), run_file)), 1)  # the other ids stay usable
+
+    def test_a_first_step_in_a_short_step(self):
+        """That it divides the length is asked relative to the length."""
+        short = self.dir / "short.feb"
+        short.write_text(self.text.replace("<step_size>0.2<", "<step_size>2e-10<"))
+        for value, whole in ((7e-10, False), (5e-10, True)):
+            run_file = load(self.write("short", f"[step.1]\nfirst_step = {value}\n"))
+            if whole:
+                self.assertEqual(len(apply(read_feb(str(short)), run_file)), 1)
+            else:
+                with self.assertRaisesRegex(RunFileError, "not a whole number of them"):
+                    apply(read_feb(str(short)), run_file)
 
     def test_a_dtmax_on_a_load_curve(self):
         """Refused for [step.N], passed with a line for the flag."""

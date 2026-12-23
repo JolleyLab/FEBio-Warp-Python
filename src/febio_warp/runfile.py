@@ -559,18 +559,36 @@ def _why_not(model, index: int, name: str, value, start: dict | None) -> str | N
         current = stepper.child("dtmax")
         if current is not None and "lc" in current.attrs:
             return "dtmax has a load curve (must points) in the input, which it would drop"
+    if name == "dtmin":
+        if bool(stepper.get("dtforce", 0)):
+            return "dtforce takes dtmax for every time step"
+        return _above_dtmax(model, step, value)
     if name == "first_step":
         dtmin = float(stepper.get("dtmin", 0.0)) if stepper is not None else 0.0
         if value < dtmin:
             return f"it is below the step's dtmin {dtmin:g}"
         length = step_length(step)
         count = round(length / value)
-        if count < 1 or abs(count * value - length) > 1e-9 * max(1.0, length):
+        if count < 1 or abs(count * value - length) > 1e-9 * length:
             return f"the length of the step, {length:g}, is not a whole number of them"
         size = first_size(model, index, value, _after(start))
         if not _same_size(size, value):
             return f"the time stepper starts the step with {size:g} ({_what_sets(stepper)})"
     return None
+
+
+def _above_dtmax(model, step, dtmin: float) -> str | None:
+    """Why this dtmin limits no size of the step, or None: TimeStepController
+    holds a size at dtmin first and at dtmax after. A dtmax of 0 is no limit."""
+    stepper = step.control.child("time_stepper")
+    dtmax = stepper.child("dtmax")
+    limit, name = float(stepper.get("dtmax", 0.1)), "dtmax"
+    if dtmax is not None and "lc" in dtmax.attrs:
+        curve = model.load_controller(int(dtmax.attrs["lc"]))
+        ends = curve.value(sum(step_length(each) for each in model.steps))
+        limits = [*(float(v) for v in curve.points[:, 1]), float(ends)]
+        limit, name = (max(limits) if min(limits) > 0 else 0.0), "dtmax, a load curve of at most"
+    return f"it is above the step's {name} {limit:g}, which limits every time step" if 0 < limit < dtmin else None
 
 
 def _after(start: dict | None):
@@ -627,18 +645,27 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
     Raises RunFileError for a [step.N] that would not act (`_why_not`, or no
     step of that id), and for a flag that acts in no step. A step in which a
     flag cannot act is passed, with a line. A `--dtmax` below a table's
-    `first_step` comes over it, which is said with the size taken.
+    `first_step` comes over it, which is said with the size taken. So is a
+    dtmin that a dtmax given here has left without effect.
     """
     said, asked = [], {}
+    steppers = [step.control.child("time_stepper") for step in model.steps]
+    dtmax_read = [float(stepper.get("dtmax", 0.1)) if stepper is not None else 0.0 for stepper in steppers]
     place = start_of(start) if start is not None else None
     if run_file is not None:
         said += [f"Run file [control]: {line}" for line in apply_control(model, run_file.control)]
-        index = {step.id: i for i, step in enumerate(model.steps)}
+        ids = [step.id for step in model.steps]
+        index = {n: i for i, n in enumerate(ids)}
         for n, table in run_file.steps.items():
             if n not in index:
                 raise RunFileError(f"[step.{n}]: the run has no step of id {n}; it has {sorted(index)}")
-            # first_step last: it is held against the dtmin and dtmax of the same table.
-            for name in sorted(table, key=lambda key: key == "first_step"):
+            if ids.count(n) > 1:
+                raise RunFileError(
+                    f"[step.{n}]: {ids.count(n)} steps of the input have the id {n} (a step without one has its "
+                    f"place); the ids in order are {ids}. Give each step an id of its own"
+                )
+            # dtmin is held against the dtmax of the same table, first_step against both.
+            for name in sorted(table, key=lambda key: {"dtmin": 1, "first_step": 2}.get(key, 0)):
                 why = _why_not(model, index[n], name, table[name], place)
                 if why is not None:
                     raise RunFileError(f"[step.{n}] {name} = {table[name]!r} would not act: {why}")
@@ -671,6 +698,13 @@ def apply(model, run_file: RunFile | None = None, flags: dict | None = None, sta
                 f"Command line: step {model.steps[i].id}: --dtmax takes the place of first_step = {value!r} of the "
                 f"run file: the first time step is {size:g}"
             )
+    for i, step in enumerate(model.steps):
+        stepper = step.control.child("time_stepper")
+        dtmin = float(stepper.get("dtmin", 0.0)) if stepper is not None else 0.0
+        if dtmin > 0 and float(stepper.get("dtmax", 0.1)) != dtmax_read[i] and not stepper.get("dtforce", 0):
+            why = _above_dtmax(model, step, dtmin)
+            if why is not None:
+                said.append(f"step {step.id}: its dtmin {dtmin:g} has no effect: {why}")
     return said
 
 
