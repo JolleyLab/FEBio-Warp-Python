@@ -239,6 +239,10 @@ class StepTables(ThreeSteps):
         self.assertEqual(apply(self.model(), table)[1:], [f"step 2: {said}"])
         lines = apply(self.model(), None, {"dtmax": 0.0005})
         self.assertEqual([line for line in lines if "no effect" in line], [f"step {n}: {said}" for n in (2, 3)])
+        # a table's dtmin that a flag leaves idle, with dtmax back at the input's value
+        table = load(self.write("dtmax", "[step.2]\ndtmax = 0.05\ndtmin = 0.03\n"))
+        lines = apply(self.model(), table, {"dtmax": 0.01})
+        self.assertEqual(len([line for line in lines if "step 2: its dtmin 0.03 has no effect" in line]), 1)
 
     def test_an_id_that_two_steps_have(self):
         """A step without an id has its place as one, which may be taken."""

@@ -580,7 +580,7 @@ def main(argv=None, log=None):
     if args.axial_force:
         written.update(axial_force_files(model, out))
     if dump is not None:
-        written["the dump"] = Path(out).with_suffix(".dump.npz")
+        written["the State of --dump"] = Path(out).with_suffix(".dump.npz")
     if args.vtkhdf:
         written["the VTKHDF file"] = args.vtkhdf
         if restart is not None and Path(args.vtkhdf).is_file():
@@ -589,7 +589,7 @@ def main(argv=None, log=None):
             return 2
     there = [str(path) for path in written.values() if Path(path).is_file()] if restart is not None else []
     if Path(out).is_file() or not Path(out).exists():  # no name beside a device (/dev/null)
-        written["the last State of a run that stops"] = Path(out).with_suffix(".failed.npz")
+        written["the State of a run that fails"] = Path(out).with_suffix(".failed.npz")
     if run_file is not None:
         read["the run file"] = run_file.path
         if run_file.reference is not None:
@@ -598,16 +598,19 @@ def main(argv=None, log=None):
             written[f"the State kept at time {t:g}"] = KeptStates.path(out, t)
         written["the record"] = Path(out).with_suffix(".run.json")
     try:
+        # `run` makes the folders of its output; the FEBio-style command, as
+        # FEBio, makes none and has checked its names by now (`name_files`).
+        for path in (out, log_path, *data_files.values()) if log is None else ():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
         check_files(written, read)
+    except OSError as err:
+        say(f"the folder of the output cannot be made: {err}")
+        return 2
     except NotRun as err:
         say(f"--restart: {err}" if restart is not None else str(err))
         return 2
     if there:
         say(f"--restart: there already, and written over: {', '.join(there)}")
-    Path(out).parent.mkdir(parents=True, exist_ok=True)
-    if write_log:
-        for target in (log_path, *data_files.values()):
-            target.parent.mkdir(parents=True, exist_ok=True)
     if log is None:
         for tag, path in (("logfile", log_path), ("plotfile", out)):
             named = [s.attrs["file"] for s in model.output.all(tag) if s.attrs.get("file")]

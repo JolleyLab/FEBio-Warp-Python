@@ -3,6 +3,8 @@
 """Where a run file starts and the States it keeps: `restart_sha256` and
 `keep` (src/febio_warp/runfile.py; docs/design/run_path.md, section 2)."""
 
+import contextlib
+import io
 import pathlib
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ import numpy as np
 from support import DEVICE, setUpModule, tearDownModule  # noqa: F401
 from three_step_case import JUMP, command, edit_by_hand, three_steps
 
+from febio_warp import febio_command
 from febio_warp.exit_codes import COMPLETED, FILE_MISSING, NOT_RUN
 from febio_warp.io import read_feb
 from febio_warp.io.state_file import read_provenance
@@ -194,6 +197,16 @@ class Kept(Folder):
                 ran = command(["run", self.write("over_before", text)])
                 self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None), ran.text)
                 self.assertIn(said, ran.text)
+        ran = command(["run", self.write("no_folder", 'output = "kept.xplt/a.xplt"\n')])
+        self.assertEqual((ran.code, ran.arguments), (NOT_RUN, None))
+        self.assertIn("the folder of the output cannot be made", ran.text)
+        # The febio-warp command knows the State of `keep` too.
+        printed = io.StringIO()
+        start = self.dir / "kept_state_t1.npz"
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+            code = febio_command.main(["-i", str(self.feb), "--restart", str(start), "-p", str(self.dir / "kept.xplt")])
+        self.assertEqual(code, 1)
+        self.assertIn("the plot file would be written over the plot file of the run before", printed.getvalue())
         self.assertEqual({p: p.read_bytes() for p in before}, before)
         self.assertEqual(self.feb.read_text(), three_steps())
 

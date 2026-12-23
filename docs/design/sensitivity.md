@@ -62,7 +62,8 @@ pairs. The last two lines are one reverse pass of a `wp.Tape` over the step's fo
 lambda_n and the sensitivities of v_n and a_n. `linearize` is never taped. An output may read any
 kept State. Each state's exact tangent is factored anew, since Newton's factors are of its last
 iterate; cuDSS's transpose mode gave no gain
-([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)).
+([record](../../findings/2026-12-20_cudss-transpose-adjoint.md)). An entry that takes one State works
+in the analysis step of that State (`State.step`) and puts the caller's step back.
 
 `equilibrium_gradient` treats a dynamic state at rest as a static equilibrium: one solve with the
 static stiffness. `parameter_gradient` there would use the step's tangent, with the mass, and be
@@ -404,6 +405,7 @@ the template.
 | `test_history_adjoint.py`, `test_truss_history.py` | Section 7; D9 of restart.md |
 | `test_gradients_through_anchors.py`, `test_edge_to_surface_sliding.py` | Section 14 |
 | `test_forward_sensitivity.py` | Section 11 |
+| `test_gradient_at_its_step.py` | Section 2: a State of an earlier analysis step |
 | `test_gradient_refusals.py` | Section 3: what `solve_on_tape` and the forward sweep refuse |
 | `test_tangent_coloring.py` | Sections 4 and 12 |
 | `test_fit_with_jacobian.py`, `test_gradient_sweep.py`, `test_template_gradient.py` | Sections 13, 15, 16 |
