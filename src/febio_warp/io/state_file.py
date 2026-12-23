@@ -255,7 +255,11 @@ def write_state(path, state: State, system: System | None = None, *, source=None
             # Positions of the `relative` conditions whose offsets follow.
             "offsets": sorted(record.offsets),
             "equilibrated": record.equilibrated,
+            # The rigid outputs, their arrays numbered as those of the terms.
+            "rigid_outputs": list(record.rigid_outputs),
         }
+        for k, values in enumerate(record.rigid_outputs.values()):
+            arrays[f"rigid_output{k}"] = np.asarray(values)
         for k, values in record.offsets.items():
             arrays[f"offset{k}"] = np.asarray(values)
         for k, (_, data) in enumerate(record.terms.items()):
@@ -418,6 +422,9 @@ def read_state(path, system: System) -> State:
         )
         state.restart.offsets = {int(k): arrays[f"offset{k}"] for k in saved.get("offsets", [])}
         state.restart.equilibrated = bool(saved.get("equilibrated", False))
+        # A file written before they were kept has none (`rigid_data.restore` warns).
+        names = saved.get("rigid_outputs", [])
+        state.restart.rigid_outputs = {name: arrays[f"rigid_output{k}"] for k, name in enumerate(names)}
     return state
 
 
